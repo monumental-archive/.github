@@ -57,7 +57,7 @@ runs:
     # The mise binary alone: the derivation below runs stele from the belt
     # of the canon tree this action was fetched in.
     - name: Install mise
-      uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       with:
         version: 2026.11.12
         cache: false
