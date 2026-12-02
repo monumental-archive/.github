@@ -313,7 +313,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          version: 2026.11.13
+          version: 2026.11.14
           cache: false
           # Only what this job's steps call (#1333).
           install_args: jq github:monumental-archive/stele
@@ -399,7 +399,7 @@ jobs:
         # whose output every image build consumes.
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          version: 2026.11.13
+          version: 2026.11.14
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
@@ -499,7 +499,7 @@ jobs:
         # ships with the release.
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          version: 2026.11.13
+          version: 2026.11.14
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
@@ -1392,7 +1392,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          version: 2026.11.13
+          version: 2026.11.14
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
@@ -1551,7 +1551,7 @@ jobs:
         # cache in a job that holds the decision's signing identity.
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          version: 2026.11.13
+          version: 2026.11.14
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
