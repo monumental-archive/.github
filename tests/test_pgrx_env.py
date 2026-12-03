@@ -1099,14 +1099,14 @@ def test_prepare_is_the_sdk_and_the_check(with_icu: WithIcu) -> None:
 # org_pgrx_provision names beside its per-extension one (#1940).
 # fix:rust's, lint:msrv's and lint:pg-clippy's compiles left their
 # bodies for belt/rust_lint.py, belt/msrv_lint.py and belt/pg_clippy.py
-# (#1911), whose one call is belt/rust_task.py's `at_major`:
-# test_pgrx_task_majors.py proves each of them carries its own major's
-# headers and not the last one's.
+# (#1911), and audit:semver's for belt/semver_audit.py (#2191), whose
+# one call is belt/rust_task.py's `at_major`: test_pgrx_task_majors.py
+# and test_semver_audit.py prove each carries its own major's headers
+# and not the last one's.
 SITES = {
     "mise/pgrx-test.sh": 3,
     "mise/pg-schema.sh": 1,
     "mise/mutants-rust.sh": 2,
-    "mise/semver-audit.sh": 2,
 }
 CANON = ENV_SH.parent.parent
 COMPILE = re.compile(r"\bcargo(-semver-checks)? |\bmutate ")

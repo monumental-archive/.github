@@ -1,15 +1,16 @@
-"""Table tests for break:check, mise/break-check.sh (#1906).
+"""Table tests for break:check, belt/break_check.py (#1906).
 
-Each row plants a real git repository: a base commit, the pull request's
-commit on a branch, and the merge commit the gate checks out, whose
-first parent is the base. Each commit tracks a `metadata.json`, and the
-stub `cargo` answers `metadata` with the one in its working directory —
+Each row runs the command in this process, in a planted real git
+repository: a base commit, the pull request's commit on a branch, and
+the merge commit the gate checks out, whose first parent is the base.
+Each commit tracks a `metadata.json`, and the stub `cargo` answers
+`metadata` with the one in its working directory —
 so the base's answer is whatever `git archive HEAD^1` really wrote, and
 the head's is the checkout's. `cargo-semver-checks` is a stub that logs
 its arguments and `CARGO_TARGET_DIR`, and exits with the status the row
 plants for the crate. Each red row asserts its message.
 
-The declaration's reading (belt/declared_break.py) is held to the
+The declaration's reading (`break_check.declared`) is held to the
 reader: a class runs the belt's pinned stele over scratch commits and
 asserts it files a commit under "Breaking" exactly when the reading says
 the pull request declares a break.
@@ -24,14 +25,12 @@ from pathlib import Path
 
 import pytest
 
-from belt import declared_break, workflow_yaml
+from belt import break_check, workflow_yaml
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 BELT = support.MISE
-SCRIPT = BELT / "break-check.sh"
 CI = BELT.parent / ".github" / "workflows" / "ci.yml"
-BASH = support.tool("bash")
 GIT = support.tool("git")
 STELE = support.optional_tool("stele")
 LABEL = "break:check"
@@ -131,8 +130,18 @@ def measured(crate: str) -> str:
 class Planted:
     """A planted repository, stub PATH and belt; the rows are below."""
 
-    def __init__(self, tmp_path: Path, *, belt: support.Belt, env: support.Env) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        belt: support.Belt,
+        env: support.Env,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
         """Plant an empty repository, the stubs and a belt."""
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
         self.plant_belt = belt
         self.make_env = env
         self.tmp = tmp_path
@@ -158,6 +167,8 @@ class Planted:
             "ORG_BELT_DIR": str(self.plant_belt(self.tmp / "belt")),
             "PLANT_LOG": str(self.log),
             "PLANT_EXITS": str(self.exits),
+            "MISE_TASK_NAME": LABEL,
+            "ORG_FINDINGS": "",
         }
         self.git("init", "-q", "-b", "main")
 
@@ -214,36 +225,42 @@ class Planted:
     def run_check(
         self, title: str | None = "feat: x", body: str = ""
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-        """Run the task's body in the planted tree, as the step does.
+        """Run the command in the planted tree, as the task does.
 
         Returns:
-            The finished process and the stubs' call log.
+            Its status and output, and the stubs' call log.
 
         """
         env = self.env | {"PR_BODY": body}
         if title is not None:
             env["PR_TITLE"] = title
-        done = subprocess.run(
-            [BASH, str(SCRIPT)],
-            cwd=self.tree,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=120,
-        )
+        self.monkeypatch.chdir(self.tree)
+        for name in list(os.environ):
+            self.monkeypatch.delenv(name)
+        for name, value in env.items():
+            self.monkeypatch.setenv(name, value)
+        self.capfd.readouterr()
+        status = break_check.main([])
+        out, err = self.capfd.readouterr()
+        done = subprocess.CompletedProcess([], status, out, err)
         return done, self.log.read_text(encoding="utf-8").splitlines()
 
 
 @fixture
-def planted(tmp_path: Path, belt: support.Belt, env: support.Env) -> Planted:
+def planted(
+    tmp_path: Path,
+    belt: support.Belt,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, belt=belt, env=env)
+    return Planted(tmp_path, belt=belt, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def assert_lines(actual: list[str], expected: list[str]) -> None:
@@ -275,7 +292,11 @@ class TheDeclaration(Planted):
 
 @fixture
 def the_declaration(
-    tmp_path: Path, belt: support.Belt, env: support.Env
+    tmp_path: Path,
+    belt: support.Belt,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> TheDeclaration:
     """Give each row its own TheDeclaration.
 
@@ -283,7 +304,9 @@ def the_declaration(
         The row's TheDeclaration.
 
     """
-    return TheDeclaration(tmp_path, belt=belt, env=env)
+    return TheDeclaration(
+        tmp_path, belt=belt, env=env, monkeypatch=monkeypatch, capfd=capfd
+    )
 
 
 def test_an_undeclared_break_is_red(the_declaration: TheDeclaration) -> None:
@@ -531,13 +554,69 @@ def test_one_parent_is_red_by_name(planted: Planted) -> None:
     assert_lines(log, [])
 
 
-def test_no_cargo_toml_is_skipped(planted: Planted) -> None:
-    """No tracked Cargo.toml: the skip line, and nothing runs."""
-    planted.merge({"README.md": "x\n"}, {"README.md": "y\n"})
+def test_no_cargo_toml_is_skipped_by_the_task(
+    env: support.Env, task_run: support.TaskRunner, tmp_path: Path
+) -> None:
+    """No tracked Cargo.toml: the task's skip line, green, and no command."""
+    subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
+    as_mise = task_run(LABEL)
+    overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": "/nonexistent"}
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=tmp_path,
+        env=env() | overrides | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{LABEL}: no Cargo.toml tracked, skipped\n",
+    )
+
+
+def test_nothing_to_hold_is_said(planted: Planted) -> None:
+    """A workspace with no crate and no snapshot: one line, green."""
+    planted.crates([], [])
     done, log = planted.run_check()
     assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout == f"{LABEL}: no Cargo.toml tracked, skipped\n"
+    assert done.stdout == f"{LABEL}: no crate or schema snapshot to hold\n"
+    assert_lines(measurements(log), [])
+
+
+def test_no_cargo_is_red_by_name(planted: Planted) -> None:
+    """A tracked Cargo.toml and no cargo on PATH: the pin to add."""
+    planted.crates([package("core")], [package("core")])
+    (planted.tmp / "bin" / "cargo").unlink()
+    planted.env["PATH"] = f"{planted.tmp / 'bin'}{os.pathsep}{Path(GIT).parent}"
+    done, log = planted.run_check()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert done.stderr == (
+        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
+    )
     assert_lines(log, [])
+
+
+def test_a_head_cargo_cannot_read_ends_with_its_status(planted: Planted) -> None:
+    """Cargo's own refusal is the status, and nothing is measured."""
+    planted.crates([package("core")], [package("core")])
+    planted.git("rm", "-q", "metadata.json")
+    planted.git("commit", "-q", "--amend", "--no-edit")
+    done, log = planted.run_check()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert not done.stdout
+    assert_lines(measurements(log), [])
+
+
+def test_a_base_cargo_cannot_read_ends_with_its_status(planted: Planted) -> None:
+    """The base's refusal too: an unread base is never a new workspace."""
+    planted.merge(
+        {"Cargo.toml": "[workspace]\n"}, {"metadata.json": metadata(package("core"))}
+    )
+    done, log = planted.run_check()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert not done.stdout
+    assert_lines(measurements(log), [])
 
 
 # ci.yml runs the task on every pull request, in the test leg.
@@ -644,6 +723,6 @@ def the_reader_agrees(tmp_path: Path, env: support.Env) -> TheReaderAgrees:
 def test_every_declaration(the_reader_agrees: TheReaderAgrees) -> None:
     """The reading and the reader agree, row by row."""
     for title, body, breaking in DECLARATIONS.values():
-        reading = declared_break.declared(title, body)
+        reading = break_check.declared(title, body)
         filed = the_reader_agrees.filed_breaking(title, body)
         assert (reading, filed) == (breaking, breaking)
