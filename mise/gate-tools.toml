@@ -108,6 +108,7 @@ tasks = [
   "lint:from-digests",
   "lint:fuzz-build",
   "lint:gate-stub",
+  "lint:gate-surface",
   "lint:msrv",
   "lint:pg-clippy",
   "lint:pg-schema",
