@@ -2304,9 +2304,10 @@ dir = "{{cwd}}"
 # lines per block, heredoc bodies included (a config file written inline
 # is a file that should be tracked).
 #
-# The blocks over it today are listed in security/workflow-shell-debt.txt
-# by file and step name, each with the issue that moves it. The list only
-# shrinks: red on a block over the ceiling and not listed, on a listed
+# The blocks over it are listed in security/workflow-shell-debt.txt by
+# file and step name, each with the issue that moves it. A repository
+# with no block over the ceiling carries no debt file and passes: a
+# missing file is an empty debt. The list only shrinks: red on a block over the ceiling and not listed, on a listed
 # block that grew, on an entry whose block is gone or now fits, and on an
 # oversized block whose step has no name or shares it (the name is the
 # key; line numbers rot). There is no per-block ignore: the debt file is
