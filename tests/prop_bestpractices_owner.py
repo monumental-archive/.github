@@ -7,17 +7,14 @@ over generated repository URLs and issuer answers:
   the comparison ignores (case, surrounding whitespace, one trailing
   slash, one trailing `.git`) belongs to it; an entry naming another
   owner or another repository does not.
-- Refusal (R): whatever text arrives on stdin, `main` answers with
-  its own verdict (0 or 1) and never raises.
+- Refusal (R): whatever text the issuer answers, `verdict` answers
+  with its own verdict (None or a message) and never raises.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
-import io
 import json
-import sys
 
 import pytest
 from hypothesis import example
@@ -136,16 +133,7 @@ def test_another_repository_does_not(drawn: tuple[str, str]) -> None:
 @given(st.one_of(JSON.map(dumped), st.text(max_size=80)), PART)
 @example('{"repo_url": 5}', "x")
 @example("[]", "x")
-def test_main_answers_any_stdin(stdin: str, repo: str) -> None:
-    """Exit 0 or 1, with its own message when 1."""
-    out = io.StringIO()
-    old = sys.stdin
-    sys.stdin = io.StringIO(stdin)
-    try:
-        with contextlib.redirect_stdout(out):
-            status = bo.main([url("o", repo)])
-    finally:
-        sys.stdin = old
-    assert status in {0, 1}
-    if status == 1:
-        assert out.getvalue().strip()
+def test_verdict_answers_any_text(text: str, repo: str) -> None:
+    """None, or its own non-empty message."""
+    said = bo.verdict(text, url("o", repo))
+    assert said is None or said.strip()

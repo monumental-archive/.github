@@ -1,68 +1,76 @@
-"""audit:badges asks the Scorecard API as it asks every issuer (#1621).
+"""audit:badges asks every issuer one way (#1621, #1633; in the package since #2191).
 
-The task's own file, runs in a planted canon
-tree against stub `gh` and `curl`. The stub org holds two repositories,
-`alpha` then `beta`, each wearing one Scorecard shield. The stub `curl`
-answers each project with a planted status and body, keeps curl's own
-`-f` (a non-2xx answer is exit 22 and no output) and `-w`, and logs the
-User-Agent of every request.
+The walk is `belt audit-badges` (belt/audit_badges.py), called in
+process in a planted canon tree against stub `gh` and `curl` on PATH.
+The stub org holds two repositories, `alpha` then `beta`, each wearing
+one shield. The stub `curl` answers each question with a planted status
+and body, keeps curl's own `-f` (a non-2xx answer is exit 22 and no
+output) and `-w`, and logs the User-Agent of every request.
 
-The defect: the scorecard read was `curl -sf … | jq`, so a 404 (the API
-holds nothing for the repository) left the pipeline non-zero and
-errexit ended the task one line above the finding written for exactly
-that answer. Measured on canon audit run 44595395692: the last line was
-stele's workflow shield, then `ERROR task failed`, no finding, and every
-repository after stele unchecked.
+The defect that made the Scorecard rows: the scorecard read was
+`curl -sf … | jq`, so a 404 (the API holds nothing for the repository)
+left the pipeline non-zero and errexit ended the task one line above
+the finding written for exactly that answer. Measured on canon audit run
+44595395692: the last line was stele's workflow shield, then `ERROR task
+failed`, no finding, and every repository after stele unchecked.
 
 The rows: a 404 is the "shield over nothing" finding and the walk goes
 on to `beta`; a 503 is a question unanswered; a 200 below its floor and
-a 200 above it read as before, asked by the identified client. And the
-class row: no command substitution pipes a bare `curl` into a reader.
-Since #1633 the walk is the delivered `audit-badges.sh` and the task is
-its guard and call, so the behaviour rows run the task body as before
-and the class row reads the script, through lint:task-shell's scrub.
-
-GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
+a 200 above it read as before, asked by the identified client. One row
+runs the task file itself: its canon-only guard, then the command.
 """
 
+import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
 import pytest
 
-from belt import embedded_shell as es
+from belt import audit_badges, tracked, typed_std
 from tests import support
 
 # The two legs that ask: the project's JSON, then its shield.
 ASKS = 2
 
-BELT = support.MISE
-SCRIPT = BELT / "audit-badges.sh"
-BASH = support.tool("bash")
 GIT = support.tool("git")
 OWNER = "monumental-archive"
 PROJECT = f"https://api.scorecard.dev/projects/github.com/{OWNER}"
 UA = f"User-Agent: {OWNER}/.github audit:badges"
 
 # The org's repository list and each README: the two markers around one
-# shield, as fix:badges renders it. The shield is the row's SHIELD with
-# @REPO@ standing for the repository asked about. Anything else
-# (.badge-states) is absent.
+# shield, as fix:badges renders it, or the row's planted `readme.md`.
+# The shield is the row's SHIELD with @REPO@ standing for the repository
+# asked about. A row's `gh.answers` lines (`<path glob>\t<status>\t
+# <output>`) answer first; anything else (.badge-states) is absent.
 GH_STUB = """#!/usr/bin/env bash
+if [[ -f ${STUBS}/gh.answers ]]; then
+  while IFS=$'\\t' read -r path rc out; do
+    if [[ $2 == ${path} ]]; then
+      [[ -z ${out} ]] || printf '%s\\n' "${out}"
+      exit "${rc}"
+    fi
+  done < "${STUBS}/gh.answers"
+fi
 case "$2" in
   orgs/*/repos) printf 'alpha\\nbeta\\n' ;;
   repos/*/readme)
     r="${2%/readme}"
+    if [[ -f ${STUBS}/readme.md ]]; then
+      sed "s|@REPO@|${r##*/}|g" "${STUBS}/readme.md" | base64 | tr -d '\\n'
+      exit 0
+    fi
     printf '<!-- badges:begin -->\\n[![s](%s)](x)\\n<!-- badges:end -->\\n' \\
       "${SHIELD//@REPO@/${r##*/}}" | base64 | tr -d '\\n'
     ;;
@@ -107,28 +115,41 @@ cat "${STUBS}/${name}.body"
 """
 
 
-def bare_curls(source: str) -> list[str]:
-    """Name each `curl` outside the body of `ask`.
+@dataclass(frozen=True)
+class Done:
+    """One run of the walk: its status and what it printed."""
 
-    Read through lint:task-shell's scrub, so a `curl` in a comment or a
-    quoted string does not count; `ask` is the function from its
-    `ask() {` line to the first line that is a lone `}`.
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+@dataclass(frozen=True)
+class Tools:
+    """The fixtures every planted run takes."""
+
+    canon: support.Canon
+    env: support.Env
+    task_run: support.TaskRunner
+    monkeypatch: pytest.MonkeyPatch
+    capfd: pytest.CaptureFixture[str]
+
+
+@fixture
+def tools(
+    canon: support.Canon,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Tools:
+    """Hand a planted run the fixtures it takes.
 
     Returns:
-        `<line>: <text>` for each such `curl`.
+        The five, together.
 
     """
-    clean = es.scrub(source).splitlines()
-    lines = source.splitlines()
-    found, inside = [], False
-    for number, line in enumerate(clean, start=1):
-        if line.startswith("ask() {"):
-            inside = True
-        elif inside and line.rstrip() == "}":
-            inside = False
-        elif not inside and re.search(r"\bcurl\b", line):
-            found.append(f"{number}: {lines[number - 1].strip()}")
-    return found
+    return Tools(canon, env, task_run, monkeypatch, capfd)
 
 
 class Planted:
@@ -137,30 +158,24 @@ class Planted:
     def __init__(
         self,
         tmp_path: Path,
-        *,
-        canon: support.Canon,
-        env: support.Env,
-        task_run: support.TaskRunner,
+        tools: Tools,
     ) -> None:
         """Plant the canon tree, the floors and the stub tools."""
-        self.task_run = task_run
-        self.plant_canon = canon
-        self.make_env = env
+        self.task_run = tools.task_run
+        self.monkeypatch = tools.monkeypatch
+        self.capfd = tools.capfd
         tmp = tmp_path
-        self.tree = self.plant_canon(
+        self.tree = tools.canon(
             tmp / "tree",
             "security/identity.toml",
             stubs={"security/scorecard-floors.txt": "alpha 5.0\nbeta 5.0\n"},
         )
-        self.env = self.make_env(
+        self.env = tools.env(
             tmp,
-            ORG_BELT_DIR=str(BELT),
             ORG_CANON_DIR=str(self.tree),
             GITHUB_REPOSITORY_OWNER=OWNER,
             STUBS=str(tmp / "stubs"),
             SHIELD=f"{PROJECT}/@REPO@/badge",
-            # The bestpractices legs start the belt's owner helper.
-            ORG_PYTHON=os.environ.get("ORG_PYTHON") or sys.executable,
         )
         tracked = ["security/identity.toml", "security/scorecard-floors.txt"]
         for argv in (["init", "-q"], ["add", *tracked]):
@@ -183,18 +198,39 @@ class Planted:
             stub.with_name(f"{stub.name}.code").write_text(str(code), encoding="utf-8")
             stub.with_name(f"{stub.name}.body").write_text(text, encoding="utf-8")
 
-    def run_audit(self) -> subprocess.CompletedProcess[str]:
-        """Run the task in the planted tree.
+    def run_audit(self) -> Done:
+        """Run the walk in process, in the planted tree, as the task names it.
+
+        Returns:
+            Its status and what it printed.
+
+        """
+        for name, value in self.env.items():
+            self.monkeypatch.setenv(name, value)
+        self.monkeypatch.setenv("MISE_TASK_NAME", "audit:badges")
+        self.monkeypatch.setenv("ORG_FINDINGS", "")
+        self.monkeypatch.chdir(self.tree)
+        self.capfd.readouterr()
+        status = audit_badges.main([])
+        said = self.capfd.readouterr()
+        return Done(status, said.out, said.err)
+
+    def run_task(self) -> subprocess.CompletedProcess[str]:
+        """Run the task's own file: its guard, then the command.
 
         Returns:
             The finished process.
 
         """
         as_mise = self.task_run("audit:badges")
+        environ = self.env | {
+            "ORG_BELT_DIR": str(self.tree / "mise"),
+            "ORG_PYTHON": os.environ.get("ORG_PYTHON") or sys.executable,
+        }
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
-            env=self.env | as_mise.env,
+            env=environ | as_mise.env,
             capture_output=True,
             text=True,
             check=False,
@@ -225,7 +261,8 @@ class Planted:
 
 @fixture
 def planted_state(
-    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    tools: Tools,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -233,7 +270,7 @@ def planted_state(
         The row's Planted.
 
     """
-    return Planted(tmp_path, canon=canon, env=env, task_run=task_run)
+    return Planted(tmp_path, tools)
 
 
 class ScorecardRead(Planted):
@@ -251,7 +288,8 @@ class ScorecardRead(Planted):
 
 @fixture
 def scorecard_read(
-    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    tools: Tools,
 ) -> ScorecardRead:
     """Give each row its own ScorecardRead.
 
@@ -259,7 +297,7 @@ def scorecard_read(
         The row's ScorecardRead.
 
     """
-    return ScorecardRead(tmp_path, canon=canon, env=env, task_run=task_run)
+    return ScorecardRead(tmp_path, tools)
 
 
 def test_404_is_a_shield_over_nothing_and_the_walk_goes_on(
@@ -337,20 +375,18 @@ class BestPracticesRead(Planted):
     def __init__(
         self,
         tmp_path: Path,
-        *,
-        canon: support.Canon,
-        env: support.Env,
-        task_run: support.TaskRunner,
+        tools: Tools,
     ) -> None:
         """Wear the passing badge, whose id the stub reads as the repo."""
-        super().__init__(tmp_path, canon=canon, env=env, task_run=task_run)
+        super().__init__(tmp_path, tools)
         self.env["SHIELD"] = "https://www.bestpractices.dev/projects/@REPO@/badge"
         self.ok = (200, entry("beta", badge_percentage_0=100))
 
 
 @fixture
 def best_practices_read(
-    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    tools: Tools,
 ) -> BestPracticesRead:
     """Give each row its own BestPracticesRead.
 
@@ -358,7 +394,7 @@ def best_practices_read(
         The row's BestPracticesRead.
 
     """
-    return BestPracticesRead(tmp_path, canon=canon, env=env, task_run=task_run)
+    return BestPracticesRead(tmp_path, tools)
 
 
 def test_404_names_the_missing_project(best_practices_read: BestPracticesRead) -> None:
@@ -430,20 +466,18 @@ class BaselineRead(Planted):
     def __init__(
         self,
         tmp_path: Path,
-        *,
-        canon: support.Canon,
-        env: support.Env,
-        task_run: support.TaskRunner,
+        tools: Tools,
     ) -> None:
         """Wear the Baseline shield on the same entry."""
-        super().__init__(tmp_path, canon=canon, env=env, task_run=task_run)
+        super().__init__(tmp_path, tools)
         self.env["SHIELD"] = "https://www.bestpractices.dev/projects/@REPO@/baseline"
         self.ok = (200, entry("beta", achieved_baseline_1_at="2026-01-01"))
 
 
 @fixture
 def baseline_read(
-    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    tools: Tools,
 ) -> BaselineRead:
     """Give each row its own BaselineRead.
 
@@ -451,7 +485,7 @@ def baseline_read(
         The row's BaselineRead.
 
     """
-    return BaselineRead(tmp_path, canon=canon, env=env, task_run=task_run)
+    return BaselineRead(tmp_path, tools)
 
 
 def test_baseline_read_404_names_the_missing_project(
@@ -500,13 +534,10 @@ class LevelShieldRead(Planted):
     def __init__(
         self,
         tmp_path: Path,
-        *,
-        canon: support.Canon,
-        env: support.Env,
-        task_run: support.TaskRunner,
+        tools: Tools,
     ) -> None:
         """Wear a shields endpoint over a document named for the repo."""
-        super().__init__(tmp_path, canon=canon, env=env, task_run=task_run)
+        super().__init__(tmp_path, tools)
         self.env["SHIELD"] = (
             "https://img.shields.io/endpoint?url=https%3A%2F%2Fpages.example%2F@REPO@.json"
         )
@@ -515,7 +546,8 @@ class LevelShieldRead(Planted):
 
 @fixture
 def level_shield_read(
-    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    tools: Tools,
 ) -> LevelShieldRead:
     """Give each row its own LevelShieldRead.
 
@@ -523,7 +555,7 @@ def level_shield_read(
         The row's LevelShieldRead.
 
     """
-    return LevelShieldRead(tmp_path, canon=canon, env=env, task_run=task_run)
+    return LevelShieldRead(tmp_path, tools)
 
 
 def test_404_is_a_shield_over_nothing(level_shield_read: LevelShieldRead) -> None:
@@ -679,7 +711,8 @@ class StaleAnswer(Planted):
 
 @fixture
 def stale_answer(
-    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    tools: Tools,
 ) -> StaleAnswer:
     """Give each row its own StaleAnswer.
 
@@ -687,7 +720,7 @@ def stale_answer(
         The row's StaleAnswer.
 
     """
-    return StaleAnswer(tmp_path, canon=canon, env=env, task_run=task_run)
+    return StaleAnswer(tmp_path, tools)
 
 
 def test_a_stale_404_is_a_question_unanswered(stale_answer: StaleAnswer) -> None:
@@ -849,13 +882,10 @@ class CodecovRead(Planted):
     def __init__(
         self,
         tmp_path: Path,
-        *,
-        canon: support.Canon,
-        env: support.Env,
-        task_run: support.TaskRunner,
+        tools: Tools,
     ) -> None:
         """Wear the Codecov shield."""
-        super().__init__(tmp_path, canon=canon, env=env, task_run=task_run)
+        super().__init__(tmp_path, tools)
         self.env["SHIELD"] = CODECOV
 
     def branch(self, code: int, text: str) -> None:
@@ -876,7 +906,8 @@ class CodecovRead(Planted):
 
 @fixture
 def codecov_read(
-    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    tools: Tools,
 ) -> CodecovRead:
     """Give each row its own CodecovRead.
 
@@ -884,7 +915,7 @@ def codecov_read(
         The row's CodecovRead.
 
     """
-    return CodecovRead(tmp_path, canon=canon, env=env, task_run=task_run)
+    return CodecovRead(tmp_path, tools)
 
 
 def test_the_detail_route_is_never_asked(codecov_read: CodecovRead) -> None:
@@ -967,20 +998,653 @@ def test_codecov_read_503_is_a_question_unanswered(codecov_read: CodecovRead) ->
     )
 
 
-# `ask` is the walk's one curl (#1633).
-def test_script_curls_only_inside_ask() -> None:
-    """Every issuer read in the script goes through `ask`."""
-    assert bare_curls(SCRIPT.read_text(encoding="utf-8")) == list[str]()
+class GhRead(Planted):
+    """The legs GitHub answers, and the walk's own refusals (#2191).
+
+    Each row plants what `gh` answers (`gh.answers`), and the README
+    when the default one-shield block is not the point.
+    """
+
+    def answer(self, *lines: tuple[str, int, str]) -> None:
+        """Plant what gh answers, first match wins, as path glob, status, output."""
+        text = "".join(f"{path}\t{rc}\t{out}\n" for path, rc, out in lines)
+        (self.stubs / "gh.answers").write_text(text, encoding="utf-8")
+
+    def readme(self, text: str) -> None:
+        """Plant each repository's README, @REPO@ standing for its name."""
+        (self.stubs / "readme.md").write_text(text, encoding="utf-8")
+
+    def wear(self, shield: str) -> None:
+        """Wear one shield, linked to `x`, in the rendered block."""
+        self.env["SHIELD"] = shield
+
+    def judged(self, code: int, out: list[str], red: str = "") -> Done:
+        """Run the walk; assert its status, its notes and its first red line.
+
+        Returns:
+            The run.
+
+        """
+        done = self.run_audit()
+        assert done.returncode == code, done.stderr
+        for line in out:
+            assert line in done.stdout.splitlines()
+        if red:
+            assert done.stderr.splitlines()[0] == red
+        return done
 
 
-def test_a_bare_read_is_found() -> None:
-    """A planted bare read is named; ask's own curl and comments are not."""
-    planted = (
-        "# a bare `curl -sf` in prose\n"
-        "ask() {\n"
-        '  out=$(curl -s -w "%{http_code}" "$@" || true)\n'
-        "}\n"
-        'bp=$(curl -sf "https://y/${id}.json" || true)\n'
+@fixture
+def gh_read(
+    tmp_path: Path,
+    tools: Tools,
+) -> GhRead:
+    """Give each row its own GhRead.
+
+    Returns:
+        The row's GhRead.
+
+    """
+    return GhRead(tmp_path, tools)
+
+
+SHIELDS = "https://img.shields.io"
+WORKFLOW = f"https://github.com/{OWNER}/@REPO@/actions/workflows/ci.yml/badge.svg"
+GHCR = f"{SHIELDS}/badge/ghcr.io-monumental--archive%2F@REPO@-blue"
+RELEASE = f"{SHIELDS}/github/v/release/{OWNER}/@REPO@"
+LICENCE = f"{SHIELDS}/badge/licence-MIT%20OR%20Apache--2.0-blue"
+STATIC = f"{SHIELDS}/badge/fuzzed-yes-green"
+FULL = "%E2%97%8F"
+EMPTY = "%E2%97%8B"
+DOTS = f"{FULL}%20{FULL}%20{EMPTY}%20{FULL}%20{EMPTY}"
+FAIR = f"{SHIELDS}/badge/fair--software.eu-{DOTS}-green"
+RUNS = "repos/*/actions/workflows/*/runs*"
+
+type GhLeg = tuple[str, list[tuple[str, int, str]], str, int]
+
+# Each leg GitHub answers: its shield, what gh answers, then the line
+# alpha's branch prints (a note for status 0, the defect for 1).
+GH_LEGS: dict[str, GhLeg] = {
+    "workflow-green": (
+        WORKFLOW,
+        [(RUNS, 0, "success")],
+        "audit:badges: alpha: workflow ci.yml green on main",
+        0,
+    ),
+    "workflow-red": (
+        WORKFLOW,
+        [(RUNS, 0, "failure")],
+        "(workflow-shield: ci.yml latest completed run on main is failure)",
+        1,
+    ),
+    "workflow-no-runs": (
+        WORKFLOW,
+        [(RUNS, 0, "")],
+        (
+            "(workflow-shield: ci.yml has no completed runs on main — a status"
+            " badge over nothing)"
+        ),
+        1,
+    ),
+    "workflow-no-branch": (
+        WORKFLOW,
+        [("repos/*/alpha", 1, ""), ("repos/*/beta", 1, "")],
+        "(workflow-shield: could not read alpha's default branch)",
+        1,
+    ),
+    "ghcr-exists": (
+        GHCR,
+        [("orgs/*/packages/container/*", 0, "{}")],
+        "audit:badges: alpha: ghcr package alpha exists",
+        0,
+    ),
+    "ghcr-missing": (
+        GHCR,
+        [],
+        "(ghcr: package 'alpha' does not exist in the org registry)",
+        1,
+    ),
+    "release-published": (
+        RELEASE,
+        [("repos/*/releases/latest", 0, "{}")],
+        "audit:badges: alpha: a published release stands behind the release shield",
+        0,
+    ),
+    "release-none": (
+        RELEASE,
+        [("repos/*/releases/latest", 1, "")],
+        "(release: shield worn, no published release)",
+        1,
+    ),
+    "release-elsewhere": (
+        f"{SHIELDS}/github/v/release/someone/@REPO@?sort=semver",
+        [],
+        "(release: the shield names someone/alpha, not this repository)",
+        1,
+    ),
+    "licence-agrees": (
+        LICENCE,
+        [("repos/*/contents/LICENSES/*", 0, "{}")],
+        "audit:badges: alpha: licence shield agrees with LICENSES/",
+        0,
+    ),
+    "licence-missing": (
+        LICENCE,
+        [("repos/*/contents/LICENSES/MIT.txt", 0, "{}")],
+        (
+            "(licence: shield names Apache-2.0, and the tree carries no LICENSES/"
+            " text for it)"
+        ),
+        1,
+    ),
+    "licence-unnamed": (
+        f"{SHIELDS}/badge/license-%28OR%29-blue",
+        [],
+        "(licence: the shield names no SPDX identifier)",
+        1,
+    ),
+    "fair-agrees": (
+        FAIR,
+        [("repos/*/contents/CITATION.cff", 0, "{}")],
+        "audit:badges: alpha: fair-software dots agree with the evidence",
+        0,
+    ),
+    "fair-disagrees": (
+        FAIR,
+        [],
+        (
+            f"(fair-software: dots {FULL}%20{FULL}%20{EMPTY}%20{FULL}%20{EMPTY}"
+            " disagree with the repo's own evidence"
+            f" {FULL}%20{FULL}%20{EMPTY}%20{EMPTY}%20{EMPTY})"
+        ),
+        1,
+    ),
+    "static-stands": (
+        STATIC,
+        [("repos/*/contents/x", 0, "{}")],
+        "audit:badges: alpha: static shield stands on x",
+        0,
+    ),
+    "static-not-in-tree": (
+        STATIC,
+        [],
+        f"(static shield links x, which is not in the tree: {STATIC})",
+        1,
+    ),
+    "unrecognised": (
+        "https://example.com/badge.svg",
+        [],
+        "(unrecognised shield — nobody is checking it: https://example.com/badge.svg)",
+        1,
+    ),
+}
+
+
+@pytest.mark.parametrize("row", list(GH_LEGS.values()), ids=list(GH_LEGS))
+def test_every_gh_leg_says_its_branch(gh_read: GhRead, row: GhLeg) -> None:
+    """Each leg GitHub answers: its note when clean, its defect when not."""
+    shield, answers, said, code = row
+    gh_read.wear(shield)
+    gh_read.answer(*answers)
+    if code == 0:
+        gh_read.judged(0, [said, said.replace("alpha", "beta")])
+    else:
+        gh_read.judged(1, [], both(said))
+
+
+@pytest.mark.parametrize(
+    ("target", "said"),
+    [
+        (
+            "",
+            (
+                "(static shield links to nothing — it must link the file in this"
+                f" repository that enforces it: {STATIC})"
+            ),
+        ),
+        (
+            "https://elsewhere.example/x",
+            (
+                "(static shield links outside the repository — it must link the file"
+                f" in this tree that enforces it: {STATIC})"
+            ),
+        ),
+    ],
+)
+def test_a_static_shield_must_link_its_own_tree(
+    gh_read: GhRead, target: str, said: str
+) -> None:
+    """The link is the claim's enforcer; nothing, or another host, is red."""
+    gh_read.readme(f"<!-- badges:begin -->\n[![s]({STATIC})]({target})\n")
+    gh_read.judged(1, [], both(said))
+
+
+def test_a_static_link_drops_its_fragment_and_dot(gh_read: GhRead) -> None:
+    """`./x#part` is the file `x`."""
+    gh_read.readme(f"<!-- badges:begin -->\n[![s]({STATIC})](./x#part)\n")
+    gh_read.answer(("repos/*/contents/x", 0, "{}"))
+    gh_read.judged(0, ["audit:badges: alpha: static shield stands on x"])
+
+
+def test_codecov_reads_the_branch_the_badge_names(gh_read: GhRead) -> None:
+    """A badge naming a branch is asked about that branch, not the default."""
+    gh_read.wear(f"https://codecov.io/gh/{OWNER}/@REPO@/branch/dev/graph/badge.svg")
+    (gh_read.stubs / "dev.code").write_text("200", encoding="utf-8")
+    (gh_read.stubs / "dev.body").write_text(COVERED, encoding="utf-8")
+    gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at abc1234"])
+
+
+@pytest.mark.parametrize(
+    ("answers", "said"),
+    [
+        (
+            [("repos/*/alpha", 1, ""), ("repos/*/beta", 1, "")],
+            "(codecov: could not read alpha's default branch from GitHub)",
+        ),
+        (
+            [("repos/*/commits/*", 1, "")],
+            "(codecov: could not read alpha's main head from GitHub)",
+        ),
+    ],
+)
+def test_codecov_needs_the_forges_branch_and_head(
+    gh_read: GhRead, answers: list[tuple[str, int, str]], said: str
+) -> None:
+    """What GitHub cannot say is named, never judged."""
+    gh_read.wear(CODECOV)
+    gh_read.answer(*answers)
+    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
+    (gh_read.stubs / "main.body").write_text(COVERED, encoding="utf-8")
+    gh_read.judged(1, [], both(said))
+
+
+def test_declared_states_are_reported_by_name(gh_read: GhRead) -> None:
+    """Pending and exemplary are named; any other line claims nothing."""
+    states = "# a comment\nreuse pending\nfuzz exemplary\nother  maybe\n\n"
+    encoded = base64.b64encode(states.encode()).decode()
+    gh_read.answer(("repos/*/contents/.badge-states", 0, encoded))
+    gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
+    done = gh_read.judged(
+        0,
+        [
+            "audit:badges: alpha: reuse pending a human step (declared)",
+            "audit:badges: alpha: fuzz exemplary, no data by construction (declared)",
+        ],
     )
-    expected = ['5: bp=$(curl -sf "https://y/${id}.json" || true)']
-    assert bare_curls(planted) == expected
+    assert "other" not in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("readme", "said"),
+    [
+        (
+            "[![s](x)](y)\n",
+            (
+                "(badge block not machine-rendered — no badges:begin marker;"
+                " presence-blindness is only closed where fix:badges owns the block)"
+            ),
+        ),
+        (
+            "<!-- badges:begin -->\n<!-- [![s](x)](y) -->\n<!--\n[![s](z)](y)\n-->\n",
+            (
+                "(badge block rendered no shields — the derivation always emits the"
+                " SLSA row, so this block is truncated or unparsable)"
+            ),
+        ),
+    ],
+)
+def test_a_block_that_is_not_the_render_is_red(
+    gh_read: GhRead, readme: str, said: str
+) -> None:
+    """No marker, or nothing live inside it (comments cut, one line or many)."""
+    gh_read.readme(readme)
+    gh_read.judged(1, [], both(said))
+
+
+def test_a_shield_after_a_closed_comment_is_live(gh_read: GhRead) -> None:
+    """A comment that opens and closes on one line hides only itself."""
+    gh_read.readme(
+        "<!-- badges:begin -->\n<!--\nold\n--> [![s](https://example.com/a)](y)\n"
+    )
+    gh_read.judged(
+        1,
+        [],
+        both("(unrecognised shield — nobody is checking it: https://example.com/a)"),
+    )
+
+
+def test_a_repository_with_no_readme_asserts_nothing(gh_read: GhRead) -> None:
+    """Named, and a walk that then checked nothing is broken, not quiet."""
+    gh_read.answer(("repos/*/readme", 1, ""))
+    gh_read.judged(
+        1,
+        [
+            "audit:badges: alpha: no README, nothing asserted",
+            "audit:badges: beta: no README, nothing asserted",
+        ],
+        "audit:badges: walked the org and checked zero shields — the walk is"
+        " broken, not the org",
+    )
+
+
+def test_an_org_listing_gh_cannot_give_ends_the_walk(gh_read: GhRead) -> None:
+    """Gh's own status, and nothing judged."""
+    gh_read.answer(("orgs/*/repos", 4, ""))
+    assert not gh_read.judged(4, []).stdout
+
+
+@pytest.mark.parametrize(
+    ("floors", "score", "said"),
+    [
+        (
+            "beta 5.0\n",
+            "5.0",
+            (
+                "(scorecard: no floor in security/scorecard-floors.txt"
+                " — an unfloored badge is unwatched)"
+            ),
+        ),
+    ],
+)
+def test_a_scorecard_shield_with_no_floor_is_unwatched(
+    gh_read: GhRead, floors: str, score: str, said: str
+) -> None:
+    """Only alpha is unfloored."""
+    (gh_read.tree / "security/scorecard-floors.txt").write_text(
+        floors, encoding="utf-8"
+    )
+    gh_read.org((200, f'{{"score": {score}}}'), (200, f'{{"score": {score}}}'))
+    gh_read.judged(1, [], f"{DEFECTS}alpha{said}")
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        (
+            '{"score": 5.3}',
+            (
+                "audit:badges: alpha: scorecard 5.3 well above floor 5.0 — ratchet:"
+                " raise the floor"
+            ),
+        ),
+        (
+            '{"score": 5.3, "date": "2026-11-18T18:00:22Z"}',
+            (
+                "audit:badges: alpha: scorecard 5.3 well above floor 5.0 — ratchet:"
+                " raise the floor (result of 2026-11-18)"
+            ),
+        ),
+    ],
+)
+def test_a_score_well_above_its_floor_asks_for_the_ratchet(
+    gh_read: GhRead, body: str, said: str
+) -> None:
+    """0.3 above the floor is a note to raise it, dated when the result is."""
+    gh_read.org((200, body), (200, '{"score": 5.0}'))
+    gh_read.judged(0, [said])
+
+
+@pytest.mark.parametrize(
+    ("fields", "said"),
+    [
+        ({"badge_percentage_0": 99}, "(bestpractices: passing percentage below 100)"),
+        (
+            {"badge_percentage_0": 100, "lost_baseline_2_at": "x"},
+            "(bestpractices: issuer records a LOST baseline)",
+        ),
+    ],
+)
+def test_a_best_practices_entry_short_of_passing_is_red(
+    gh_read: GhRead, fields: dict[str, object], said: str
+) -> None:
+    """Below 100, or a lost baseline."""
+    gh_read.wear("https://www.bestpractices.dev/projects/@REPO@/badge")
+    gh_read.org(
+        (200, entry("alpha", **fields)), (200, entry("beta", **fields)), ".json"
+    )
+    gh_read.judged(1, [], both(said))
+
+
+@pytest.mark.parametrize("shield", ["badge", "baseline"])
+def test_an_entry_bound_to_another_repository_is_red(
+    gh_read: GhRead, shield: str
+) -> None:
+    """The entry's repo_url must be the wearer's (#1197)."""
+    gh_read.wear(f"https://www.bestpractices.dev/projects/@REPO@/{shield}")
+    bound: dict[str, object] = {"id": 1, "repo_url": "https://github.com/x/y"}
+    stranger = json.dumps(bound)
+    gh_read.org((200, stranger), (200, stranger), ".json")
+    leg = "bestpractices" if shield == "badge" else "baseline"
+    gh_read.judged(
+        1,
+        [],
+        f"{DEFECTS}alpha({leg}: project 1's repo_url is https://github.com/x/y,"
+        f" not https://github.com/{OWNER}/alpha, the repository wearing it)"
+        f" beta({leg}: project 1's repo_url is https://github.com/x/y,"
+        f" not https://github.com/{OWNER}/beta, the repository wearing it)",
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "said"),
+    [
+        ({}, "(baseline: shield worn but the issuer records no achieved level)"),
+        (
+            {"achieved_baseline_1_at": "x", "lost_baseline_1_at": "y"},
+            "(baseline: issuer records a LOST level)",
+        ),
+    ],
+)
+def test_a_baseline_entry_with_no_standing_level_is_red(
+    gh_read: GhRead, fields: dict[str, object], said: str
+) -> None:
+    """None achieved, or one lost."""
+    gh_read.wear("https://www.bestpractices.dev/projects/@REPO@/baseline")
+    gh_read.org(
+        (200, entry("alpha", **fields)), (200, entry("beta", **fields)), ".json"
+    )
+    gh_read.judged(1, [], both(said))
+
+
+def test_the_highest_achieved_level_is_named(gh_read: GhRead) -> None:
+    """Level 3 over the others."""
+    gh_read.wear("https://www.bestpractices.dev/projects/@REPO@/baseline")
+    three = {f"achieved_baseline_{n}_at": "x" for n in (1, 2, 3)}
+    gh_read.org((200, entry("alpha", **three)), (200, entry("beta", **three)), ".json")
+    gh_read.judged(0, ["audit:badges: alpha: OSPS Baseline level 3 achieved"])
+
+
+@pytest.mark.parametrize(
+    ("shield", "answer", "said"),
+    [
+        (
+            "https://api.reuse.software/badge/@REPO@",
+            (200, '{"status": "non-compliant"}'),
+            "(reuse: status 'non-compliant' is not compliant)",
+        ),
+        (
+            "https://api.reuse.software/badge/@REPO@",
+            (404, ""),
+            "(reuse: alpha is not registered at api.reuse.software)",
+        ),
+        (
+            "https://img.shields.io/endpoint?url=https%3A%2F%2Fpages.example%2F@REPO@.json",
+            (200, '{"schemaVersion": 2}'),
+            f"(level-shield: {PAGES}/alpha.json is not a shields endpoint document)",
+        ),
+        (
+            "https://zenodo.org/badge/DOI/10.5281/@REPO@.svg",
+            (404, ""),
+            "(doi: 10.5281/alpha does not resolve)",
+        ),
+        (
+            "https://img.shields.io/crates/v/@REPO@",
+            (404, ""),
+            "(crates: alpha not on crates.io)",
+        ),
+        (
+            "https://img.shields.io/npm/v/@REPO@",
+            (404, ""),
+            "(npm: package not on the registry)",
+        ),
+    ],
+)
+def test_an_issuer_saying_no_is_red_by_leg(
+    gh_read: GhRead, shield: str, answer: tuple[int, str], said: str
+) -> None:
+    """The issuer's own no, worded by its leg."""
+    suffix = ".json" if "pages.example" in shield else ""
+    gh_read.wear(shield)
+    gh_read.org(answer, answer, suffix)
+    gh_read.judged(1, [], both(said))
+
+
+def test_the_task_runs_the_command_in_the_canon(gh_read: GhRead) -> None:
+    """The task's file: guard passed, the command's own verdict."""
+    gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
+    done = gh_read.run_task()
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[-1] == (
+        "audit:badges: 2 shield(s) checked, all agree with their issuers"
+    )
+
+
+def test_the_task_skips_a_tree_that_is_not_the_canon(gh_read: GhRead) -> None:
+    """No tracked identity declaration: skipped by name."""
+    subprocess.run(
+        [GIT, "rm", "-q", "--cached", "security/identity.toml"],
+        cwd=gh_read.tree,
+        env=gh_read.env,
+        check=True,
+    )
+    done = gh_read.run_task()
+    assert (done.returncode, done.stdout) == (
+        0,
+        "audit:badges: no tracked security/identity.toml, not the canon, skipped\n",
+    )
+
+
+def test_untracked_floors_are_red_on_the_canon(gh_read: GhRead) -> None:
+    """A canon-only audit reds on a missing input, never skips (#738)."""
+    subprocess.run(
+        [GIT, "rm", "-q", "--cached", "security/scorecard-floors.txt"],
+        cwd=gh_read.tree,
+        env=gh_read.env,
+        check=True,
+    )
+    done = gh_read.judged(
+        1,
+        [],
+        "audit:badges: on the canon, and the input this leg reads is missing:"
+        " security/scorecard-floors.txt",
+    )
+    assert done.stderr.splitlines()[1] == (
+        "  a canon-only audit reds on a missing input, never skips (#738)."
+    )
+
+
+def test_no_gh_is_red(gh_read: GhRead, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The walk asks GitHub; without gh it cannot."""
+    monkeypatch.setattr(shutil, "which", support.answers_none)
+    gh_read.judged(1, [], "audit:badges: gh missing")
+
+
+def test_no_owner_is_red(gh_read: GhRead) -> None:
+    """The org walked is the environment's to name (#579)."""
+    gh_read.env["GITHUB_REPOSITORY_OWNER"] = ""
+    gh_read.judged(
+        1,
+        [],
+        "audit:badges: GITHUB_REPOSITORY_OWNER: audit:badges walks an org the"
+        " environment names (#579) — Actions sets it; a local run exports it",
+    )
+
+
+def test_an_undeclared_shield_endpoint_is_refused(gh_read: GhRead) -> None:
+    """The shield prefixes are identity; one missing ends the walk by name."""
+    declaration = gh_read.tree / "security/identity.toml"
+    declaration.unlink()
+    declaration.write_text('owner = "o"\n', encoding="utf-8")
+    gh_read.judged(
+        1,
+        [],
+        f"audit:badges: field 'shield-scorecard' missing from {declaration} —"
+        " declare it; a task never defaults an identity (#579)",
+    )
+
+
+def test_a_curl_that_cannot_start_is_a_question_unanswered(
+    gh_read: GhRead, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No curl answers nothing: HTTP none, never an absence."""
+    found = typed_std.on_path
+    absent = str(gh_read.tree / "no-curl")
+
+    def no_curl(name: str, env: Mapping[str, str] | None = None) -> str:
+        return absent if name == "curl" else found(name, env)
+
+    monkeypatch.setattr(typed_std, "on_path", no_curl)
+    gh_read.judged(
+        1,
+        [],
+        both(
+            "(scorecard: api.scorecard.dev, about alpha, did not answer — HTTP"
+            " none, a question unanswered, not an absence)"
+        ),
+    )
+
+
+def test_each_note_reaches_the_step_summary(gh_read: GhRead, tmp_path: Path) -> None:
+    """A Monday summary carries every note."""
+    summary = tmp_path / "summary.md"
+    gh_read.env["GITHUB_STEP_SUMMARY"] = str(summary)
+    gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
+    gh_read.judged(0, [])
+    assert summary.read_text(encoding="utf-8") == (
+        "- alpha: scorecard 5.0 (floor 5.0)\n- beta: scorecard 5.0 (floor 5.0)\n"
+    )
+
+
+def test_a_git_that_cannot_answer_ends_the_walk(
+    gh_read: GhRead, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether the floors are tracked is git's to say, or the task ends (#2013)."""
+
+    def unanswerable(path: str, _root: Path | None = None) -> bool:
+        msg = f"git could not say whether {path} is tracked (exit 128)"
+        raise tracked.GitUnanswerableError(msg)
+
+    monkeypatch.setattr(tracked, "has", unanswerable)
+    gh_read.judged(
+        1,
+        [],
+        "audit:badges: git could not say whether security/scorecard-floors.txt"
+        " is tracked (exit 128)",
+    )
+
+
+def test_an_unlinked_static_shield_links_nothing(gh_read: GhRead) -> None:
+    """An image with no link around it names no enforcer."""
+    gh_read.readme(f"<!-- badges:begin -->\n![s]({STATIC})\n")
+    gh_read.judged(
+        1,
+        [],
+        both(
+            "(static shield links to nothing — it must link the file in this"
+            f" repository that enforces it: {STATIC})"
+        ),
+    )
+
+
+def test_content_that_is_not_base64_reads_as_none() -> None:
+    """`base64 -d` printed nothing for it; neither does the reader."""
+    assert not audit_badges.unbase64("abc")
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [(None, ""), (False, ""), (True, "true"), (0, "0"), (5.0, "5.0"), ("x", "x")],
+)
+def test_a_value_is_read_as_jq_prints_it(value: object, text: str) -> None:
+    """`jq -r '.x // empty'`: null and false are empty, the rest printed."""
+    assert audit_badges.scalar(value) == text

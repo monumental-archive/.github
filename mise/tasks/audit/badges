@@ -4,4 +4,4 @@ org_tracked_has security/identity.toml || {
   echo "audit:badges: no tracked security/identity.toml, not the canon, skipped"
   exit 0
 }
-bash "${ORG_BELT_DIR:?}/audit-badges.sh"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" audit-badges

@@ -1598,7 +1598,7 @@ def test_a_colon_command_message_is_not_a_call(
 def test_a_sourced_path_message_is_not_a_call(
     op: str, canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`. "${V:?…}/f.sh"`, the audit-badges.sh shape; `?` alone too."""
+    """`. "${V:?…}/f.sh"`, a sourced helper's shape; `?` alone too."""
     helper = f'. "${{V{op}run: lefthook run post-checkout}}/f.sh"\n'
     assert strings() == planted_shell(
         helper, canon=canon, env=env, monkeypatch=monkeypatch
