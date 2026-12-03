@@ -1,16 +1,17 @@
 """Derive a pgrx extension's upgrade script from two generated schemas (#772).
 
-release/generate-pgrx-upgrade.sh downloads the previous release's
+`belt generate-pgrx-upgrade` downloads the previous release's
 schema, builds the candidate's, and hands both here; this is the pure
 part between them: two schemas in, one upgrade script or one refusal
 out. It understands pgrx's own regular, deterministic output, not
 arbitrary SQL, and refuses anything it cannot soundly migrate, naming
-the statement. The script's round-trip proof (ALTER EXTENSION UPDATE
+the statement. The derivation's round-trip proof (ALTER EXTENSION UPDATE
 against a live installation, catalog compared with a fresh install) is
 the authority either way.
 
-Usage: belt upgrade-script PREV NEW OUT [DATA], with EXT_NAME, PREV_V
-and NEW_V naming the extension and the two versions. DATA is the
+The derivation calls `write` in process. Usage as a command: belt
+upgrade-script PREV NEW OUT [DATA], with EXT_NAME, PREV_V and NEW_V
+naming the extension and the two versions. DATA is the
 cycle's sql/next-data.sql, the author's declaration that an underivable
 change is handled there.
 
@@ -490,6 +491,8 @@ def render(release: Release, diff: Diff, data: str) -> str:
     lines = [
         guard(release.ext),
         "",
+        # The provenance line every shipped script carries, kept as
+        # shipped: tests/release/testdata holds a real one byte for byte.
         (
             f"-- Derived by release/generate-pgrx-upgrade.sh: {release.prev_v}"
             f" -> {release.new_v}."
@@ -589,18 +592,32 @@ def main(argv: list[str]) -> int:
     parser.add_argument("out", metavar="OUT")
     parser.add_argument("data", nargs="?", default="", metavar="DATA")
     args = parser.parse_args(argv, namespace=Args())
-    prev_path, new_path, out_path, data_path = args.prev, args.new, args.out, args.data
     release = Release(os.environ["EXT_NAME"], os.environ["PREV_V"], os.environ["NEW_V"])
-    prev_text = Path(prev_path).read_text(encoding="utf-8")
-    new_text = Path(new_path).read_text(encoding="utf-8")
-    data = Path(data_path).read_text(encoding="utf-8").strip() if data_path else ""
+    data = Path(args.data) if args.data else None
+    return write(release, Path(args.prev), Path(args.new), Path(args.out), data)
+
+
+def write(release: Release, prev: Path, new: Path, out: Path, data: Path | None) -> int:
+    """Derive the upgrade script from the two schemas and write it to `out`.
+
+    `data` is the author's sql/next-data.sql, where there is one: the
+    explicit declaration that what the generator cannot derive is
+    handled there.
+
+    Returns:
+        0 written, 1 refused, each refusal said.
+
+    """
+    prev_text = prev.read_text(encoding="utf-8")
+    new_text = new.read_text(encoding="utf-8")
+    fragment = data.read_text(encoding="utf-8").strip() if data else ""
     try:
         diff = derive(prev_text, new_text, release)
-        if not accepted(diff, release, declared=bool(data_path)):
+        if not accepted(diff, release, declared=data is not None):
             return EXIT_REFUSED
-        text = render(release, diff, data)
+        text = render(release, diff, fragment)
     except RefusedError as refused:
         findings.finding("", str(refused))
         return EXIT_REFUSED
-    Path(out_path).write_text(text, encoding="utf-8")
+    out.write_text(text, encoding="utf-8")
     return 0
