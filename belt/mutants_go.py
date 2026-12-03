@@ -94,7 +94,7 @@ SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes the k-th of every n packages in `go list` order, sorted.
 EXCLUDED IS THE WHOLE POPULATION'S: the number of well-formed records
 in mutated files, the same figure in every shard, because the totals
-across shards take it once (mutation-totals.sh refuses shards that
+across shards take it once (`belt mutation-totals` refuses shards that
 disagree). Given MUTANTS_SUMMARY_DIR, the leg writes its counts to
 `go.tsv` there (creating it) for the job that states the totals, when
 it judged everything it was given.

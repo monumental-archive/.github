@@ -415,7 +415,8 @@ def test_each_language_has_its_own_jobs(lang: str) -> None:
     assert f"\n  mutants-{lang}:\n" in own
     assert f"\n  mutants-{lang}-totals:\n" in own
     assert f"MUTANTS_LEG: {lang}\n" in own
-    assert f'mutation-totals.sh "${{SUMMARIES}}" {lang}\n' in own
+    summaries = '"${SUMMARIES}"'
+    assert f"belt mutation-totals {summaries} {lang}'\n" in own
 
 
 def test_every_leg_is_one_line_of_the_task() -> None:
