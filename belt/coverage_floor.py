@@ -1124,7 +1124,7 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> int:
 def planned_majors(text: str) -> list[str]:
     """Decode the plan's majors output: a JSON array of major strings (#1880).
 
-    The plan writes `pgrx-plan.sh`'s stdout as it is, and this is the
+    The plan writes `belt pgrx-plan`'s stdout as it is, and this is the
     one reader of it: no shell takes the JSON apart first.
 
     Returns:
@@ -1153,7 +1153,7 @@ def planned(path: Path, majors_json: str) -> int:
 
     Every recorded leg must have its owning job planned: the gate job
     always is, and `pgrx:NN` is when NN is among the majors the plan
-    made, `majors_json` being `pgrx-plan.sh`'s output verbatim (#1880).
+    made, `majors_json` being `belt pgrx-plan`'s output verbatim (#1880).
     Run by the `plan` job, before any leg starts, so a recorded leg no
     job will measure is red once, by name, rather than judged by no one.
 

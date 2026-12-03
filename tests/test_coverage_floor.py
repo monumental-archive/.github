@@ -1737,7 +1737,7 @@ def plan_step() -> str:
 
 
 class ThePlanFeedsTheHelper:
-    """pgrx-plan.sh's real output, read by `planned` as the plan passes it (#1880).
+    """`belt pgrx-plan`'s real output, read by `planned` as the plan passes it (#1880).
 
     The rows the helper's own table holds are hand-written; these run
     the producer against a workspace declaring pg15 to pg18 and hand
@@ -1791,7 +1791,7 @@ class ThePlanFeedsTheHelper:
             "PLANT_METADATA": str(metadata),
             "GITHUB_OUTPUT": str(self.output),
         }
-        # pgrx-plan.sh plans a tracked workspace only (#2013).
+        # `belt pgrx-plan` plans a tracked workspace only (#2013).
         git = support.tool("git")
         for step in (["init", "-q"], ["add", "Cargo.toml"]):
             subprocess.run([git, *step], cwd=self.tree, env=self.env, check=True)
@@ -1843,12 +1843,13 @@ def test_the_producers_stdout_is_the_helpers_input(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """pgrx-plan.sh's literal stdout, given to `planned --majors-json`."""
+    """`belt pgrx-plan`'s literal stdout, given to `planned --majors-json`."""
     legs, status, err = row
     plan = the_plan_feeds_the_helper.run_in_tree([
-        BASH,
-        str(the_plan_feeds_the_helper.canon / "mise" / "pgrx-plan.sh"),
-        str(the_plan_feeds_the_helper.canon),
+        sys.executable,
+        "-I",
+        str(the_plan_feeds_the_helper.canon / "belt"),
+        "pgrx-plan",
     ])
     assert plan.returncode == 0, plan.stderr
     assert plan.stdout == '["15","16","17","18"]\n'
