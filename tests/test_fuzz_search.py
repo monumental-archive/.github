@@ -1773,7 +1773,7 @@ def rule(
     return Select(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
-def test_candidates_are_taken_in_name_order_and_kept_only_when_higher(
+def test_only_a_higher_figure_keeps_a_candidate(
     rule: Select,
 ) -> None:
     """Of c, a and b, only b raises the figure: it alone is kept."""
