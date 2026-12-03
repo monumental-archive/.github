@@ -49,8 +49,10 @@ and every bash a body starts, can call `org_finding` and
 `org_finding_annotated`, and `org_tracked` and `org_tracked_read`,
 the one producer of the tracked-file list (`mise/tracked.sh`, #1986),
 and `org_tracked_has`, which asks it whether one path is tracked
-(#2013). It holds locally through the clone's belt link and in CI through
-`MISE_GLOBAL_CONFIG_FILE`, as `ORG_BELT_DIR` does. With no belt,
+(#2013). It holds wherever `ORG_BELT_DIR` is stated (#2190): locally
+by the clone's `belt-dir.toml` beside its belt link, in the canon's
+checkout by its tracked file of that name, and in CI by
+`MISE_GLOBAL_CONFIG_FILE`. With no belt,
 `BASH_ENV` is empty and nothing is sourced. A `sh` script never reads
 it.
 

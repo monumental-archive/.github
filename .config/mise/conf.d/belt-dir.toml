@@ -1,0 +1,15 @@
+# WHERE THE BELT IS, stated by the canon's checkout (#2190). The canon is
+# its own belt, so it states its own `mise/`, and the belt's `[env]`
+# reads the statement rather than working it out. The file name is the
+# one the org hooks write in a linked clone; in the canon they write
+# nothing (it pins no canon), so this tracked file is the one statement,
+# and the one file `lint:belt-link` allows under `.config/mise/`.
+#
+# A `conf.d` file, not the root mise.toml: mise reads `conf.d` before
+# `mise/config.toml`, so the statement exists when the belt's `[env]`
+# derives ORG_CANON_DIR, ORG_PYTHON and BASH_ENV from it, under
+# `mise env`, `mise exec` and an activated shell as under a task. Its
+# `config_root` is the repository's top from any directory in it. A
+# config file CI names wins, as it does over every carrier.
+[env]
+ORG_BELT_DIR = "{{ get_env(name='MISE_GLOBAL_CONFIG_FILE', default=config_root ~ '/mise/config.toml') | dirname }}"

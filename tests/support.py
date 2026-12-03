@@ -360,6 +360,58 @@ def task_run(name: str, body: str) -> TaskRun:
     )
 
 
+def config_lines(config: Path, table: str, *keys: str) -> dict[str, str]:
+    """Read keys of one table of a config, each its whole line, verbatim.
+
+    A row that plants a stub of the belt carries the belt's REAL lines,
+    never a copy of them: `config` is one of the canon's own files. Each
+    line must say what the parsed file says, so a value split over
+    several lines is caught here rather than planted half.
+
+    Returns:
+        Each key to its `key = value` line.
+
+    Raises:
+        AssertionError: a key is not one whole line of `config`.
+
+    """
+    text = config.read_text("utf-8")
+    lines = text.splitlines()
+    parsed = decoded.as_object(decoded.load_toml(text)[table], f"[{table}]")
+    found: dict[str, str] = {}
+    for key in keys:
+        hits = [ln for ln in lines if ln.startswith(f"{key} = ")]
+        if len(hits) != 1:
+            msg = f"{config.name} holds {len(hits)} `{key} = ` lines, not one"
+            raise AssertionError(msg)
+        if decoded.load_toml(hits[0])[key] != parsed[key]:
+            msg = f"the `{key} = ` line of {config.name} is not the whole value"
+            raise AssertionError(msg)
+        found[key] = hits[0]
+    return found
+
+
+def belt_statement(tree: Path | str, sha: str) -> str:
+    """Name what the hooks' `belt` job states for a cache tree (#2190).
+
+    `.config/mise/conf.d/belt-dir.toml`, beside the clone's links: the
+    belt's path in `tree`, unless MISE_GLOBAL_CONFIG_FILE names one, and
+    the pin's sha. tests/test_belt_link_hook.py asserts the job writes
+    exactly this; the rows that read a statement plant it.
+
+    Returns:
+        The file's text.
+
+    """
+    default = f"{tree}/mise/config.toml"
+    return (
+        "[env]\n"
+        "ORG_BELT_DIR = \"{{ get_env(name='MISE_GLOBAL_CONFIG_FILE',"
+        f" default='{default}') | dirname }}}}\"\n"
+        f'ORG_BELT_PIN = "{sha}"\n'
+    )
+
+
 def tracked(root: Path | str, *pathspecs: str, **overrides: str) -> list[str]:
     """Name the files a tree tracks, relative to the tree's root (#1618).
 

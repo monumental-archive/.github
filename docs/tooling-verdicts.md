@@ -618,7 +618,10 @@ begun carrying private resolution blocks — six of them. `ORG_BELT_DIR` is
 computed once in the belt's `[env]` via `exec()`, covering both carriers
 (CI's `MISE_GLOBAL_CONFIG_FILE`, the local `conf.d` symlink) in one
 expression, identifying the belt by a file only the belt has so a
-differently-named symlink still resolves. 28ms per invocation.
+differently-named symlink still resolves. 28ms per invocation. That
+`exec()` needed six fixes, each one way its inspection of the machine
+landed on the wrong tree, and was deleted (#2190): each carrier now
+states the path, and the belt's `[env]` reads the statement.
 
 **taplo was the last belt linter with no delivered config, and TOML width
 was per-repo by accident** (#691, 2026-08-21). `lint:toml` passed no
