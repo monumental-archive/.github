@@ -157,7 +157,10 @@ echo "TN:" > "${dir}/lcov.info"
 """
 
 # A vitest tree's test command, through `measured` (#2105).
-MEASURED_VITEST = '"${ORG_BELT_DIR}/measured" node_modules/.bin/vitest run'
+MEASURED_VITEST = (
+    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+    ' "${ORG_CANON_DIR:?}/belt" measured node_modules/.bin/vitest run'
+)
 
 # Lockfile entries, in pnpm's form, by what the row plants.
 PNPM_VITEST = "  vitest@4.1.12:\n    resolution: {integrity: stub}\n"
@@ -548,7 +551,8 @@ def test_python_run_outside_measured_reports_no_figure(
     assert done.returncode == 0, done.stderr
     assert (
         "coverage:check: python: the test run measured no Python — its test"
-        ' command runs\n  pytest through "${ORG_BELT_DIR}/measured" (#1667,'
+        ' command runs\n  pytest through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+        ' "${ORG_CANON_DIR:?}/belt" measured (#1667,'
         " #2177): `measured pytest …` or\n  `measured python3 -m pytest …`;"
         " any other Python command is not measured,\n  or no suite ran under"
         " mise\n"
@@ -599,7 +603,8 @@ def test_python_without_a_test_task_is_red_by_name(
     done, _ = run_in_tree("coverage:check", test_task=False, env=env, task_run=task_run)
     needs = (
         "  the python leg needs tracked *.py and a `test` task whose test"
-        ' command runs through "${ORG_BELT_DIR}/measured"; or record the'
+        ' command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+        ' "${ORG_CANON_DIR:?}/belt" measured; or record the'
         " leg's removal on purpose: `# dropped: LEG <reason>` in"
         " .coverage-floor\n"
     )
@@ -1024,7 +1029,13 @@ def run_python_leg(
         for args in (["init", "-q"], ["add", "sub/helper.py"]):
             subprocess.run([GIT, *args], cwd=tree, env=environ, check=True)
         subprocess.run(
-            [str(BELT / "measured"), *test_run.split()],
+            [
+                environ["ORG_PYTHON"],
+                "-I",
+                str(support.CANON / "belt"),
+                "measured",
+                *test_run.split(),
+            ],
             cwd=tree,
             env=environ,
             capture_output=True,
@@ -1112,7 +1123,8 @@ def test_a_run_with_no_counters_is_refused_by_name(
     assert done.returncode == 1
     assert (
         "coverage:check: the test task ran no measured Go — its test command"
-        ' runs\n  through "${ORG_BELT_DIR}/measured" (#1651), or no suite ran'
+        ' runs\n  through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+        ' "${ORG_CANON_DIR:?}/belt" measured (#1651), or no suite ran'
         " under mise\n"
     ) in done.stderr
     assert "go leg holds" not in done.stdout

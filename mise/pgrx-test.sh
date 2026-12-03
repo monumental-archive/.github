@@ -212,7 +212,7 @@ measure_one() { # usage: measure_one <dir> <crate> <major>
     # rides RUSTC_WRAPPER, which cargo's fingerprint does not see, so in a
     # directory a plain build used it reuses uninstrumented binaries and
     # writes no profile at all.
-    # And of its own compiler (#1877, rust-coverage-env.sh says why).
+    # And of its own compiler (#1877, belt/coverage_run.py says why).
     compiler=$("${ORG_PYTHON}" -I "${belt%/*}/belt" gate-cache-key digest) || exit 1
     export CARGO_TARGET_DIR="${root}/llvm-cov-${leg}-${compiler}"
     # Its clang driver (#2022), its major's ICU headers and Postgres,
