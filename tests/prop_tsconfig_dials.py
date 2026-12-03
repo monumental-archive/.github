@@ -9,7 +9,7 @@ generated flag files and resolved configs:
 - Invariance (V): a config stating the level, in any key order and
   with any other keys beside it, has no finding; removing a dial or
   flipping it is exactly one finding, naming that dial.
-- Refusal (R): whatever tsc's resolved config holds, `main` answers 0
+- Refusal (R): whatever tsc's resolved config holds, `check` answers 0
   or 1 with its own sentence, never a traceback (#1555: a top-level
   array raised AttributeError).
 
@@ -20,7 +20,6 @@ the ordinary suite (`mise run test`) never imports this file.
 import contextlib
 import io
 import json
-import sys
 import tempfile
 from pathlib import Path
 
@@ -129,25 +128,20 @@ NO_CONFIG: list[object] = []
 # Any resolved config is judged, never a traceback.
 @given(RESOLVED)
 @example(NO_CONFIG)
-def test_main_answers_any_config(resolved: object) -> None:
+def test_check_answers_any_config(resolved: object) -> None:
     """0, or 1 with the reason on stderr."""
     with tempfile.TemporaryDirectory() as scratch:
         flags = Path(scratch) / "tsc-flags.txt"
         flags.write_text("--strict\n--exactOptionalPropertyTypes false\n", "utf-8")
         out, err = io.StringIO(), io.StringIO()
-        old = sys.stdin
-        sys.stdin = io.StringIO(json.dumps(resolved))
-        try:
-            with (
-                pytest.MonkeyPatch.context() as patched,
-                contextlib.redirect_stdout(out),
-                contextlib.redirect_stderr(err),
-            ):
-                patched.setenv("MISE_TASK_NAME", "lint:tsconfig-dials")
-                patched.setenv("ORG_FINDINGS", "")
-                status = td.main(["--flags", str(flags), "--name", "t"])
-        finally:
-            sys.stdin = old
+        with (
+            pytest.MonkeyPatch.context() as patched,
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            patched.setenv("MISE_TASK_NAME", "lint:tsconfig-dials")
+            patched.setenv("ORG_FINDINGS", "")
+            status = td.check(flags, "t", json.dumps(resolved))
     assert status in {0, 1}
     if status:
         assert "lint:tsconfig-dials: " in err.getvalue()

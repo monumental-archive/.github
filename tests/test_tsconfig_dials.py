@@ -11,7 +11,6 @@ and observed to fail. A floor check that admits a weaker config looks
 exactly like a floor check that works.
 """
 
-import io
 import json
 import tempfile
 from pathlib import Path
@@ -196,41 +195,30 @@ def test_findings_keep_the_flags_file_order() -> None:
     assert keys == want
 
 
-# End to end, through the entry point the belt task pipes into.
-@fixture
-def fed(monkeypatch: pytest.MonkeyPatch) -> Callable[[object], None]:
-    """Put one resolved config, as JSON, on stdin, as the task pipes it.
+# One resolved config, as tsc printed it, judged.
+def judged(doc: object, flags_file: Path = FLAGS_FILE) -> int:
+    """Judge one document as `main` judges each config it resolves.
 
     Returns:
-        A function that feeds one document; None feeds a truncated one.
+        The status; None judges a truncated document.
 
     """
-
-    def feed(doc: object) -> None:
-        text = json.dumps(doc) if doc is not None else "{"
-        monkeypatch.setattr("sys.stdin", io.StringIO(text))
-
-    return feed
+    text = json.dumps(doc) if doc is not None else "{"
+    return tsconfig_dials.check(flags_file, "tsconfig.json", text)
 
 
 def test_a_config_at_the_org_level_passes(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Built from the delivered level itself, so it cannot drift."""
-    fed({"compilerOptions": dict(REQUIRED)})
-    status = tsconfig_dials.main([
-        "--flags",
-        str(FLAGS_FILE),
-        "--name",
-        "tsconfig.json",
-    ])
+    status = judged({"compilerOptions": dict(REQUIRED)})
     out = capfd.readouterr().out
     assert status == 0
     assert f"{len(REQUIRED)} dial(s)" in out
 
 
 def test_the_scaffold_stub_passes_its_own_check(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A scaffold that fails the org's gate is worse than none."""
     stub = decoded.load_json(
@@ -238,28 +226,16 @@ def test_the_scaffold_stub_passes_its_own_check(
             encoding="utf-8",
         ),
     )
-    fed(stub)
-    status = tsconfig_dials.main([
-        "--flags",
-        str(FLAGS_FILE),
-        "--name",
-        "tsconfig.json",
-    ])
+    status = judged(stub)
     err = capfd.readouterr().err
     assert status == 0, err
 
 
 def test_a_stripped_config_fails_with_every_dial_named(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The old scaffold instruction, refused, and told what is missing."""
-    fed({"compilerOptions": {"lib": ["es2025"], "module": "nodenext"}})
-    status = tsconfig_dials.main([
-        "--flags",
-        str(FLAGS_FILE),
-        "--name",
-        "tsconfig.json",
-    ])
+    status = judged({"compilerOptions": {"lib": ["es2025"], "module": "nodenext"}})
     err = capfd.readouterr().err
     assert status == 1
     for key in REQUIRED:
@@ -267,130 +243,197 @@ def test_a_stripped_config_fails_with_every_dial_named(
 
 
 def test_one_weaker_dial_fails_the_whole_config(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The fixture's actual state."""
     options = dict(REQUIRED)
     options["skipLibCheck"] = True
-    fed({"compilerOptions": options})
-    status = tsconfig_dials.main([
-        "--flags",
-        str(FLAGS_FILE),
-        "--name",
-        "tsconfig.json",
-    ])
+    status = judged({"compilerOptions": options})
     err = capfd.readouterr().err
     assert status == 1
     assert "skipLibCheck" in err
 
 
 def test_a_config_without_ts_extension_imports_fails(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One import form, the file on disk, so every config states it (#2107)."""
     options = dict(REQUIRED)
     options.pop("allowImportingTsExtensions", None)
-    fed({"compilerOptions": options})
-    status = tsconfig_dials.main([
-        "--flags",
-        str(FLAGS_FILE),
-        "--name",
-        "tsconfig.json",
-    ])
+    status = judged({"compilerOptions": options})
     err = capfd.readouterr().err
     assert status == 1
     assert '"allowImportingTsExtensions" is absent' in err
 
 
-def test_a_config_with_no_compiler_options_fails(fed: Callable[[object], None]) -> None:
+def test_a_config_with_no_compiler_options_fails() -> None:
     """Nothing stated is nothing enforced."""
-    fed({})
-    status = tsconfig_dials.main([
-        "--flags",
-        str(FLAGS_FILE),
-        "--name",
-        "tsconfig.json",
-    ])
+    status = judged({})
     assert status == 1
 
 
 def test_a_compileroptions_that_is_not_an_object_fails(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Malformed input gets a sentence, not a traceback."""
-    fed({"compilerOptions": []})
-    status = tsconfig_dials.main([
-        "--flags",
-        str(FLAGS_FILE),
-        "--name",
-        "tsconfig.json",
-    ])
+    status = judged({"compilerOptions": []})
     err = capfd.readouterr().err
     assert status == 1
     assert "not an object" in err
 
 
 def test_a_resolved_config_that_is_not_an_object_fails(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The shrunk example, `[]`: a sentence, not AttributeError (#1555)."""
     shapes: tuple[object, ...] = ([], 1, "x")
     for resolved in shapes:
-        fed(resolved)
-        status = tsconfig_dials.main([
-            "--flags",
-            str(FLAGS_FILE),
-            "--name",
-            "tsconfig.json",
-        ])
+        status = judged(resolved)
         err = capfd.readouterr().err
         assert status == 1
         assert "did not resolve to an object" in err
 
 
 def test_unresolvable_json_fails(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Output from tsc that is not JSON must not pass."""
-    fed(None)
-    status = tsconfig_dials.main([
-        "--flags",
-        str(FLAGS_FILE),
-        "--name",
-        "tsconfig.json",
-    ])
+    status = judged(None)
     err = capfd.readouterr().err
     assert status == 1
     assert "did not resolve" in err
 
 
 def test_a_flags_file_naming_no_dial_fails(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An empty level would silently pass every repo in the org."""
-    fed({"compilerOptions": {}})
-    status = tsconfig_dials.main([
-        "--flags",
-        str(flags("# nothing but prose")),
-        "--name",
-        "tsconfig.json",
-    ])
+    status = judged({"compilerOptions": {}}, flags("# nothing but prose"))
     err = capfd.readouterr().err
     assert status == 1
     assert "no dial" in err
 
 
 def test_a_flags_file_the_check_cannot_read_fails(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Refuse rather than enforce a subset nobody chose."""
-    fed({"compilerOptions": {"strict": True}})
-    status = tsconfig_dials.main([
-        "--flags",
-        str(flags("--strict", "--target es2025")),
-        "--name",
-        "tsconfig.json",
-    ])
+    level = flags("--strict", "--target es2025")
+    status = judged({"compilerOptions": {"strict": True}}, level)
     err = capfd.readouterr().err
     assert status == 1
     assert "cannot read" in err
+
+
+# The command: every tracked project, resolved and judged (#2191).
+TASK = "lint:tsconfig-dials"
+SCAFFOLD = (support.CANON / "scaffold" / "tsconfig.json").read_text(encoding="utf-8")
+# A config tsc refuses: the scaffold's, with one option tsc does not know.
+UNKNOWN = SCAFFOLD.replace(
+    '"compilerOptions": {', '"compilerOptions": {\n    "nonsense": true,', 1
+)
+PASSED = f"tsconfig-dials: tsconfig.json: {len(REQUIRED)} dial(s) at the org's level\n"
+
+
+@fixture
+def planted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+    track: support.Track,
+) -> Callable[[dict[str, str]], None]:
+    """Stand each row in a tracked tree of its files, as the task does.
+
+    Returns:
+        A function that plants and tracks `files`, then steps in.
+
+    """
+
+    def plant(files: dict[str, str]) -> None:
+        as_task(TASK)
+        for name, text in files.items():
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text(text, encoding="utf-8")
+        track(tmp_path)
+        monkeypatch.chdir(tmp_path)
+
+    return plant
+
+
+def command() -> int:
+    """Run the command as the task file does.
+
+    Returns:
+        Its status.
+
+    """
+    return tsconfig_dials.main(["--flags", str(FLAGS_FILE)])
+
+
+def test_no_tracked_tsconfig_is_a_skip(
+    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[dict[str, str]], None],
+    tmp_path: Path,
+) -> None:
+    """An untracked config is not a project."""
+    planted({"README": "x\n"})
+    (tmp_path / "tsconfig.json").write_text("{", encoding="utf-8")
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (0, f"{TASK}: no tsconfig.json tracked, skipped\n", "")
+
+
+def test_tsc_missing_is_a_finding(
+    capfd: pytest.CaptureFixture[str],
+    planted: Callable[[dict[str, str]], None],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Named, before any config is read."""
+    planted({"tsconfig.json": SCAFFOLD})
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (1, "", f"{TASK}: tsc missing from the belt\n")
+
+
+def test_every_project_at_the_level_passes(
+    capfd: pytest.CaptureFixture[str], planted: Callable[[dict[str, str]], None]
+) -> None:
+    """One line per project, nothing on stderr."""
+    planted({"tsconfig.json": SCAFFOLD, "apps/a/tsconfig.json": SCAFFOLD})
+    status = command()
+    out, err = capfd.readouterr()
+    nested = PASSED.replace("tsconfig.json", "apps/a/tsconfig.json")
+    assert (status, err) == (0, "")
+    assert sorted(out.splitlines(keepends=True)) == sorted([PASSED, nested])
+
+
+def test_a_refused_project_does_not_stop_the_others(
+    capfd: pytest.CaptureFixture[str], planted: Callable[[dict[str, str]], None]
+) -> None:
+    """The refusal, the other's pass, then the count: red."""
+    planted({"tsconfig.json": SCAFFOLD, "apps/a/tsconfig.json": UNKNOWN})
+    status = command()
+    out, err = capfd.readouterr()
+    lines = err.splitlines()
+    assert status == 1
+    assert out == PASSED
+    assert lines[0] == f"{TASK}: apps/a/tsconfig.json does not resolve"
+    assert "error TS5023: Unknown compiler option 'nonsense'" in lines[1]
+    said = f"{TASK}: 2 config(s) checked, at least one below the org's level"
+    assert lines[-1] == said
+
+
+def test_a_project_below_the_level_is_named_then_counted(
+    capfd: pytest.CaptureFixture[str], planted: Callable[[dict[str, str]], None]
+) -> None:
+    """Its own finding, then the count."""
+    planted({"tsconfig.json": '{"compilerOptions": {"strict": true}}\n'})
+    status = command()
+    out, err = capfd.readouterr()
+    lines = err.splitlines()
+    assert (status, out) == (1, "")
+    assert lines[0] == f"{TASK}: tsconfig.json does not state the org's level"
+    said = f"{TASK}: 1 config(s) checked, at least one below the org's level"
+    assert lines[-1] == said
