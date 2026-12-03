@@ -3537,14 +3537,15 @@ dir = "{{cwd}}"
 # a pin here never goes stale. Exempt: `FROM scratch` and references to
 # named build stages. Tracked files only, like every belt linter.
 #
-# The FROM parse is dockerfile-bases.sh's, not this task's (#715):
-# build-oci-image.yml's base-approval step asks the same question of
-# the same text on the build path — which bases does this Dockerfile
+# The FROM parse is `belt dockerfile-bases`' (#715), and this task's
+# logic is `belt from-digests` (belt/from_digests.py, #2191):
+# build-oci-image.yml's `bases` job asks the same question of the same
+# text on the build path — which bases does this Dockerfile
 # instantiate? — and two parsers of one format are the drift pair a
-# DELIVERED config exists to prevent (#445). The helper refuses loudly
-# on an unreadable file or a FROM naming no image, and errexit carries
-# that refusal out of the command substitution below: a parse that
-# failed must never read here as a Dockerfile with no bases.
+# DELIVERED config exists to prevent (#445). The reader refuses loudly
+# on an unreadable file or a FROM naming no image, and the task exits 2
+# on that refusal: a parse that failed must never read here as a
+# Dockerfile with no bases.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/from-digests"
 
 [tasks."lint:installer-pinned"]
