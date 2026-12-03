@@ -46,9 +46,7 @@ binary runs and the shim never does.
 
 `locked()` is the same reader asked for a version (#2145): the
 versions a lockfile resolves one package to, for the four lockfiles
-above and for Cargo.lock beside them. lint:subject-budget measures a
-lock-file update's subject with it, so the leg and the budget read a
-lockfile one way.
+above and for Cargo.lock beside them.
 """
 
 import argparse

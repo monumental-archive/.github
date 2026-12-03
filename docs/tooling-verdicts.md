@@ -786,8 +786,9 @@ over 72 columns are on main, the longest 86, while `chore(canon):
 update dependency github:monumental-archive/stele to v0.16.0 (#574)`
 at 81 could not merge. `hard_line_length` is the knob that makes 72
 literal for everyone; it is deliberately unset (a human subject ending
-in a URL has an excuse) and `lint:subject-budget` holds MACHINE-minted
-subjects to the literal ceiling instead, where no such excuse exists.
+in a URL has an excuse). A bot's title is not held to the gate at all:
+the squash-message step skips a pull request a bot authored, because
+the bot regenerates its title and nobody present can fix it (#576).
 
 **Duplicate-version skips now expire** (#445). cargo-deny is silent about
 a `skip`/`skip-tree` entry that matches nothing, so an exception written
@@ -1062,8 +1063,8 @@ filename fact the belt is named for.
 The canary's message was friendlier than the failures that replace it —
 it named both carriers and said which to fix. `unknown command: ci` is
 loud and terser. The messages that used to defer to it by name
-(`identity.sh`, `committed.sh`, `subject_budget.py` twice,
-`audit:go-vulns`) now state both carriers in place, so the guidance
+(`identity.sh`, `committed.sh`, a Python helper twice since deleted
+by #2235, `audit:go-vulns`) now state both carriers in place, so the guidance
 survives at the points a reader actually meets it.
 
 **This is not a verdict against canaries as a class**, and the contrast
@@ -3072,7 +3073,7 @@ Measured 2026-11-20 on Python 3.15.2:
   time, 34 mutants, all judged, the child-only function's mutants
   killed. Two canon helpers against their own test files:
   `belt/squash_message.py` 52 mutants, 47 killed, 5 survived, 24 s;
-  `belt/subject_budget.py` 577, 429 killed, 148 survived, 139 s. The
+  a helper since deleted (#2235) 577, 429 killed, 148 survived, 139 s. The
   tree was clean after both. The leg itself reproduced the first on
   the Mac, judging each mutant against the test files coverage shows
   reaching its line: 52, 47, 5, in 80 s.
@@ -3837,8 +3838,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   **Amended 2026-08-20 (#576):** the clause that used to sit here — two
   helpers, "no unit-testable corpus of its own" — was true of a
   100-line skip emitter and a shell extractor and stopped being true
-  with `belt/subject_budget.py`, 700 lines of manager walks, template
-  resolution and budget arithmetic. It now has `tests/test_subject_budget.py`,
+  with a 700-line belt helper of manager walks and template
+  resolution (#576, deleted by #2235). It had a test file,
   42 stdlib-`unittest` table tests reached by the gate through the
   ordinary `ci` contract (a repo-level `mise.toml` defining `test`,
   which `ci` collects optionally). Nothing joins the belt to run them:

@@ -240,15 +240,15 @@ def test_a_start_by_first_line_is_named() -> None:
     """Planted: a helper executed by its own `#!` line, in a pipe."""
     text = (
         '[tasks."lint:y"]\n'
-        "run = ['git ls-files | \"${ORG_BELT_DIR}/subject_budget.py\"']\n"
+        "run = ['git ls-files | \"${ORG_BELT_DIR}/testing_adoption.py\"']\n"
     )
     want: list[str] = [
         (
-            "mise/config.toml lint:y: starts belt subject-budget by its own"
-            f" first line; run it as {LAUNCHER} subject-budget (#1582)"
+            "mise/config.toml lint:y: starts belt testing-adoption by its own"
+            f" first line; run it as {LAUNCHER} testing-adoption (#1582)"
         )
     ]
-    assert want == findings({"mise/config.toml": text}, {"subject_budget.py"})
+    assert want == findings({"mise/config.toml": text}, {"testing_adoption.py"})
 
 
 def test_a_file_or_a_launcher_without_isolation_is_named() -> None:
@@ -392,9 +392,9 @@ def test_a_belt_task_runs_its_helper_under_the_belts_python(
     a_scratch_repository_pinning_its_own_python: AScratchRepositoryPinningItsOwnPython,
 ) -> None:
     """The belt's stub answers, never the repository's."""
-    done = a_scratch_repository_pinning_its_own_python.run_task("lint:subject-budget")
+    done = a_scratch_repository_pinning_its_own_python.run_task("lint:test-adoption")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert f"belt -I {CANON / 'belt'} subject-budget\n" in done.stdout
+    assert f"belt -I {CANON / 'belt'} testing-adoption\n" in done.stdout
     assert "repo " not in done.stdout
 
 
@@ -418,7 +418,7 @@ def test_an_absent_belt_python_is_refused_with_its_install(
         / "python"
         / belt_version()
     )
-    done = a_scratch_repository_pinning_its_own_python.run_task("lint:subject-budget")
+    done = a_scratch_repository_pinning_its_own_python.run_task("lint:test-adoption")
     assert done.returncode != 0, done.stdout
     assert (
         "ORG_PYTHON: unset — the belt Python is not installed here; run:"

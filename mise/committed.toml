@@ -16,9 +16,7 @@ style = "conventional"
 subject_capitalized = false
 # 50 is the classic git norm; conventional prefixes eat into it, and the
 # org's house style favours sentence-length subjects. 72 is the hard
-# ceiling — and the ONE definition of it, which is what makes a subject
-# budget possible at all (lint:subject-budget reads this number rather
-# than restating it).
+# ceiling, and this is the one definition of it.
 #
 # What committed enforces here is WRAP-AWARE, and the difference matters
 # enough to record: a subject fails only when whitespace sits past column
@@ -31,9 +29,9 @@ subject_capitalized = false
 # everyone; it is deliberately unset — a human subject ending in a URL or
 # an identifier has an excuse, and ~40 subjects on main rely on it.
 #
-# A MACHINE-minted subject has no such excuse, so lint:subject-budget
-# holds the templates to a literal 72. The budget is therefore stricter
-# than the gate on purpose: anything it passes, committed passes.
+# A MACHINE-minted subject is not held to this at all: the gate's
+# squash-message step skips a pull request a bot authored (#576), and
+# a bot title merges at any length (#2235).
 subject_length = 72
 # Classic git imperative mood: "if applied, this commit will <subject>".
 # The default, restated here so nobody softens it quietly again.
