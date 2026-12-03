@@ -10,6 +10,63 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.79.2](https://github.com/monumental-archive/.github/compare/v1.79.1...v1.79.2) - 2026-12-03
+
+### Changed
+
+- make the belt's python one package ([#2185](https://github.com/monumental-archive/.github/pull/2185))
+- delete four lints that guard nothing ([#2241](https://github.com/monumental-archive/.github/pull/2241))
+- move task shell into file tasks ([#2250](https://github.com/monumental-archive/.github/pull/2250))
+
+### Fixed
+
+- update monumental-archive/signer to 2d429c2 ([#2194](https://github.com/monumental-archive/.github/pull/2194))
+- update jdx/mise to 2026.11.12 ([#2196](https://github.com/monumental-archive/.github/pull/2196))
+- update jdx/mise-action to v5.3.0 ([#2198](https://github.com/monumental-archive/.github/pull/2198))
+- update zizmor to 1.33.0 ([#2201](https://github.com/monumental-archive/.github/pull/2201))
+- update zizmor to 1.33.1 ([#2202](https://github.com/monumental-archive/.github/pull/2202))
+- lock file maintenance ([#2203](https://github.com/monumental-archive/.github/pull/2203))
+- update jdx/mise to 2026.11.13 ([#2207](https://github.com/monumental-archive/.github/pull/2207))
+- update postgres to 0cb9256 ([#2208](https://github.com/monumental-archive/.github/pull/2208))
+- update postgres to 1eff563 ([#2209](https://github.com/monumental-archive/.github/pull/2209))
+- update postgres to e742a26 ([#2211](https://github.com/monumental-archive/.github/pull/2211))
+- update postgres to cd0e951 ([#2210](https://github.com/monumental-archive/.github/pull/2210))
+- update postgres to f8b8264 ([#2213](https://github.com/monumental-archive/.github/pull/2213))
+- update aqua:astral-sh/uv to 0.13.10 ([#2214](https://github.com/monumental-archive/.github/pull/2214))
+- update aqua:embarkstudios/cargo-deny to 0.22.1 ([#2215](https://github.com/monumental-archive/.github/pull/2215))
+- update aqua:sigstore/cosign to 3.1.5 ([#2216](https://github.com/monumental-archive/.github/pull/2216))
+- update github/codeql-action to v4.39.5 ([#2217](https://github.com/monumental-archive/.github/pull/2217))
+- update lefthook to 2.2.3 ([#2219](https://github.com/monumental-archive/.github/pull/2219))
+- update jdx/mise to 2026.11.14 ([#2218](https://github.com/monumental-archive/.github/pull/2218))
+- update rumdl to 0.3.6 ([#2220](https://github.com/monumental-archive/.github/pull/2220))
+- update aqua:sigstore/cosign to 3.1.6 ([#2221](https://github.com/monumental-archive/.github/pull/2221))
+- make the red-check step a canon action ([#2226](https://github.com/monumental-archive/.github/pull/2226))
+- update lefthook to 2.2.4 ([#2228](https://github.com/monumental-archive/.github/pull/2228))
+- update postgres to 64c8b0d ([#2233](https://github.com/monumental-archive/.github/pull/2233))
+- update postgres to 4ea94de ([#2232](https://github.com/monumental-archive/.github/pull/2232))
+- record dependabot reachability in both security records (#2222) ([#2239](https://github.com/monumental-archive/.github/pull/2239))
+- update rumdl to 0.3.7 ([#2240](https://github.com/monumental-archive/.github/pull/2240))
+- delete lint:subject-budget, which guards nothing ([#2242](https://github.com/monumental-archive/.github/pull/2242))
+- judge both security shapes as live enforced configurations (#2223) ([#2243](https://github.com/monumental-archive/.github/pull/2243))
+- state the belt's path from each carrier ([#2244](https://github.com/monumental-archive/.github/pull/2244))
+- count shards from 1 and ask git for the tree ([#2225](https://github.com/monumental-archive/.github/pull/2225))
+- check each python environment on its own interpreter ([#2246](https://github.com/monumental-archive/.github/pull/2246))
+- update postgres to 97fb533 ([#2247](https://github.com/monumental-archive/.github/pull/2247))
+- run the canon's python mutation leg on sixteen shards (#2248) ([#2249](https://github.com/monumental-archive/.github/pull/2249))
+
+### Documentation
+
+- list the hypofuzz watch with the others ([#2184](https://github.com/monumental-archive/.github/pull/2184))
+- make idiomatic code the written default ([#2188](https://github.com/monumental-archive/.github/pull/2188))
+- say the canon is the org's own plumbing (#2230) ([#2231](https://github.com/monumental-archive/.github/pull/2231))
+
+### Dependencies
+
+- update monumental-archive-db to fb14ff4 ([#2183](https://github.com/monumental-archive/.github/pull/2183))
+- update monumental-archive-db to 37257a5 ([#2193](https://github.com/monumental-archive/.github/pull/2193))
+- update monumental-archive-db to 8ccfd9c ([#2212](https://github.com/monumental-archive/.github/pull/2212))
+- update monumental-archive-db to 5ee5cdf ([#2227](https://github.com/monumental-archive/.github/pull/2227))
+
 ## [1.79.1](https://github.com/monumental-archive/.github/compare/v1.79.0...v1.79.1) - 2026-11-28
 
 ### Fixed

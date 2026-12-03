@@ -47,7 +47,7 @@ jobs:
     # capability-boundary: this job holds `id-token: write` for exactly
     # one step — gitsign minting the keyless signature on the release
     # tag object (#349 S4). It runs no caller-supplied code: its steps
-    # are the canon's tag-release.sh and the `stele derive release-plan`
+    # are the canon's `belt tag-release` and the `stele derive release-plan`
     # it invokes with the canonical configuration; the caller
     # contributes a tree to read, never a step to execute. The same case
     # that admitted the scheduled workflows and verify-release: refusing
@@ -82,7 +82,7 @@ jobs:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # `stele derive release-plan`, run by tag-release.sh, derives
+          # `stele derive release-plan`, run by `belt tag-release`, derives
           # the version and the notes from the whole local history: its
           # --git-dir is "a local clone with full history and tags
           # fetched (required)", and the engine refuses to network for
@@ -96,9 +96,9 @@ jobs:
         uses: $/.github/actions/canon
 
       - name: Install the tools the tag step runs, and nothing else
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.11.14
+          version: 2026.12.2
           # No tool cache in a job that tags a release (cache poisoning):
           # everything downstream of this tag gets signed.
           cache: false
@@ -108,12 +108,13 @@ jobs:
           # was 48 tools in 236 s, cargo-pgrx compiled from source, while
           # the push it was waiting to make took four seconds. A
           # workflow-changing merge landing in that window makes the push
-          # refusable (see tag-release.sh). So only the belt tools
-          # tag-release.sh itself runs are installed: `stele` derives the
-          # plan, `gitsign` signs the tag, `jq` reads the plan. git and
-          # gh are the runner's. `tests/release/test_job_installs.py` holds
-          # this list to the script's calls.
-          install_args: jq github:monumental-archive/stele aqua:sigstore/gitsign
+          # refusable (see belt/release/tag_release.py). So only the belt
+          # tools `belt tag-release` runs are installed: `stele` derives
+          # the plan, `gitsign` signs the tag. git and gh are the runner's,
+          # and the belt's Python the canon action's.
+          # `tests/release/test_job_installs.py` holds this list to the
+          # command's calls.
+          install_args: github:monumental-archive/stele aqua:sigstore/gitsign
 
       - name: Mint the tag token
         id: token
@@ -127,7 +128,7 @@ jobs:
         env:
           # The App token, and the only one this step carries: gh reads
           # GH_TOKEN in preference to GITHUB_TOKEN, so the `gh release`
-          # calls in tag-release.sh and the tag push both authenticate
+          # calls in `belt tag-release` and the tag push both authenticate
           # as the App. The `stele derive release-plan` beside them
           # reads no token at all — the notes come from local history.
           GH_TOKEN: ${{ steps.token.outputs.token }}
@@ -136,7 +137,7 @@ jobs:
           git config user.email "tag-mint[bot]@users.noreply.github.com"
           git remote set-url origin \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          .org-canon/release/tag-release.sh
+          "${ORG_PYTHON}" -I .org-canon/belt tag-release
   release-pr:
     name: Maintain the Release PR
     # The release-published leg closes seam 5 of #358: this job runs on
@@ -150,7 +151,7 @@ jobs:
     # it) re-run this leg when the in-flight publish lands, so the open
     # Release PR refreshes itself with the then-true previous version.
     # The backstop for a merge inside the remaining window is
-    # tag-release.sh, which refuses to mint on a stale path.
+    # `belt tag-release`, which refuses to mint on a stale path.
     if: >-
       (github.event_name == 'push' &&
       !startsWith(github.event.head_commit.message, 'chore: release v')) ||
@@ -196,9 +197,9 @@ jobs:
       - name: Install mise and the pinned toolchain
         # The whole config, the one exemption from #1333's named lists:
         # the coverage floor below runs the caller's own test suite.
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.11.14
+          version: 2026.12.2
           cache: false
 
       - name: Prepare the release
@@ -278,19 +279,19 @@ jobs:
           # measurement of the tree the plan describes. Everything else
           # the commit carries is the plan's own file list (stele#155).
           EXTRA_FILES: ${{ steps.upgrade.outputs.files }} ${{ steps.floor.outputs.files }}
-        run: .org-canon/release/open-release-pr.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt release-pr open'
 
       - name: Close a Release PR left with nothing to release
         # Merging a Release PR is the commitment point, and its title
         # names a version: one left open when main holds nothing to
         # release would tag a version that exists, or one main no longer
         # carries. The branch is the prepare step's output, never the
-        # plan's — a nothing plan names no branch. The script makes the
+        # plan's — a nothing plan names no branch. The command makes the
         # same head check as the step above, so a stale run cannot close
         # a PR a newer run just opened.
         if: steps.prepare.outputs.release == 'false'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           RELEASE_BRANCH: ${{ steps.prepare.outputs.branch }}
-        run: .org-canon/release/close-release-pr.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt release-pr close'
 ...

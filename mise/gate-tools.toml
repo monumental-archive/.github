@@ -110,7 +110,6 @@ tasks = [
   "lint:fuzz-build",
   "lint:gate-stub",
   "lint:gate-surface",
-  "lint:input-forwarding",
   "lint:msrv",
   "lint:pg-clippy",
   "lint:pg-schema",
@@ -136,8 +135,8 @@ tasks = [
 [tools.yq]
 # belt/embedded_shell.py reads every run: value through
 # belt/workflow_yaml.py (#1846), one yq call per selected file: the
-# action lints' selection (action-files.sh) and, for the ceiling, the
-# workflow templates. lint:task-shell runs the same helper over mise
+# action lints' selection (belt/action_files.py) and, for the ceiling,
+# the workflow templates. lint:task-shell runs the same helper over mise
 # configs and task files (#2189), so the derivation, which reads a
 # helper whole, counts it too.
 tasks = [
@@ -258,7 +257,9 @@ when = []
 tasks = [
   "break:check",
   "coverage:check",
+  "lint:action-pins",
   "lint:actions",
+  "lint:actions-allowed",
   "lint:audit-scheduled",
   "lint:badges",
   "lint:bash-portability",
@@ -270,12 +271,14 @@ tasks = [
   "lint:citation",
   "lint:cold-attested",
   "lint:coverage-exclusions",
+  "lint:dco",
   "lint:deny",
   "lint:fuzz-build",
   "lint:licence",
   "lint:gate-stub",
   "lint:gate-surface",
   "lint:installer-pinned",
+  "lint:input-forwarding",
   "lint:lock-platforms",
   "lint:msrv",
   "lint:nested-permissions",
@@ -299,6 +302,7 @@ tasks = [
   "lint:vex-one-per-merge",
   "lint:workflow-shell",
   "lint:workspace-inherit",
+  "lint:zizmor",
   "test:pgrx",
   "test:python-properties",
   "test:typescript-properties",
