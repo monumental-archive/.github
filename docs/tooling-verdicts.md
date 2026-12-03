@@ -3131,12 +3131,15 @@ is one package, `belt/`, run one way, `"${ORG_PYTHON}" -I
 "${ORG_CANON_DIR}/belt" <command>`, every command's arguments read by
 argparse. Its tests are one root, `tests/`, run in process by pytest
 under the belt's `mise/pytest.toml` (`-c`, maximum strictness, every
-warning an error). No belt Python runs in a child process: mutmut does
-not follow children (#2177's probe: a helper reached only through a
-child left all 27 of its mutants `no tests`; called in process, 27 of
-29 were killed and the 2 survivors were a real gap). A shell body run
-as a process may start `belt <command>`, and that command's code is
-tested in process too.
+warning an error). Belt logic is tested in process, and only there:
+mutmut does not follow children (#2177's probe: a helper reached only
+through a child left all 27 of its mutants `no tests`; called in
+process, 27 of 29 were killed and the 2 survivors were a real gap). A
+test starts a process to test what is not belt Python (git, stele, a
+shell body, a tool); when that process starts `belt <command>`, it runs
+the repository's tracked belt under `ORG_PYTHON`, unseen by coverage
+and mutation, and that command's code is tested in process too
+(#2199).
 
 - **The venv.** pytest 9.2.0, pytest-xdist 3.8.0, coverage 7.17.4,
   Hypothesis 6.170.17 and mutmut 3.8.1, one `pipx:pytest` tool, every
@@ -3150,7 +3153,11 @@ tested in process too.
   `[mutmut]`), keeps its own map of which tests reach each function
   from one baseline run, and judges each mutant by those alone, so the
   per-file map cosmic-ray needed is gone too. A mutant no test reaches
-  in process (`no tests`) is red by name.
+  in process (`no tests`) is red by name. `mutants/` is where the
+  rewritten package is imported from, never a checkout (#2199): the
+  leg copies nothing into it beyond mutmut's defaults, the suite names
+  the repository by asking git (`tests/support.py` `CANON`), and the
+  package reads its tree from `ORG_CANON_DIR` (`belt/tree.py`).
 - **Lint.** `tests/` and `belt/` carry no suppression: no `# ruff:
   ignore`, no `# fmt: skip`, no `# type: ignore`. The one ignore in the
   config is S101 for test and property files, pytest's bare `assert`.

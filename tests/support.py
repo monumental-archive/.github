@@ -103,10 +103,47 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
 
-# The canon this module is part of: its checkout, and the directories
-# a test reads the delivered files from (#2177): the belt's own (task
-# bodies, tool configs, tables), the release scripts, and the package.
-CANON = Path(__file__).resolve().parent.parent
+def toplevel(here: Path) -> Path:
+    """Ask git for the top of the repository a directory sits in (#2199).
+
+    git runs with an environment of PATH alone: the suite runs under
+    `belt git-decoy`, which sets GIT_DIR at a decoy, and git obeys that
+    whatever `-C` names. `environment` cannot serve here: it reads CANON.
+
+    Returns:
+        The repository's top, as git names it.
+
+    Raises:
+        RuntimeError: git is not on PATH, or the directory is in no
+            repository.
+
+    """
+    path = os.environ.get("PATH", "")
+    git = shutil.which("git", path=path)
+    if git is None:
+        msg = "support.CANON: git is not on PATH"
+        raise RuntimeError(msg)
+    asked = subprocess.run(
+        [git, "-C", str(here), "rev-parse", "--show-toplevel"],
+        env={"PATH": path},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if asked.returncode != 0:
+        msg = f"support.CANON: {here} is in no git repository: {asked.stderr.strip()}"
+        raise RuntimeError(msg)
+    return Path(asked.stdout.strip())
+
+
+# The canon under test: the repository this module's directory sits in,
+# asked of git, never named from this file's place. Under mutmut the
+# suite runs from the rewritten copy in `mutants/`, and the tree a child
+# runs, a planted tree links and a source file is read from is still the
+# repository's (#2199). Then the directories a test reads the delivered
+# files from (#2177): the belt's own (task bodies, tool configs,
+# tables), the release scripts, and the package.
+CANON = toplevel(Path(__file__).resolve().parent)
 MISE = CANON / "mise"
 RELEASE = CANON / "release"
 PACKAGE = CANON / "belt"

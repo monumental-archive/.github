@@ -121,8 +121,10 @@ belt=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mkdir -p "${run}"
 
 # python: a pytest run, measured where it runs (#2177). The belt keeps
-# no start-up hook: no belt Python runs in a test's child, so the run
-# that holds the suite is the measurement. The command's first word is
+# no start-up hook: belt logic is tested in the suite's own process,
+# and a child that starts the belt runs the repository's tracked belt
+# under ORG_PYTHON, unmeasured (#2199), so the run that holds the
+# suite is the measurement. The command's first word is
 # read: `pytest`, or a Python (`python`, `python3`, `python3.N`, or a
 # path to one) followed by `-m pytest`, is rewritten to the pytest tool
 # venv's interpreter running

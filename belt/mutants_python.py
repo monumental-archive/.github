@@ -19,19 +19,27 @@ nothing excluded, no `type_check_command`). The org writes every
 repository's section, so the leg does not police it.
 
 The belt adds what is not the repository's: pytest reads the belt's
-own `mise/pytest.toml` (`-c`), and the copy holds every tracked
-top-level path and `.git`, so a test reads the tree it reads in the
-gate. mutmut
-runs in a process of its own, which imports nothing of the package
-before the mutated copy is on its path.
+own `mise/pytest.toml` (`-c`). mutmut runs in a process of its own,
+which imports nothing of the package before the mutated copy is on its
+path.
+
+`mutants/` IS WHERE THE REWRITTEN PACKAGE IS IMPORTED FROM, never a
+checkout (#2199). mutmut's own defaults copy the package, the tests and
+`setup.cfg` there, and the leg copies nothing of its own. The suite
+names the repository by asking git (tests/support.py `CANON`), and the
+package reads its tree from `ORG_CANON_DIR` (belt/tree.py), so a child
+a test starts runs the tracked belt under the belt's own Python, and a
+source file a test reads as data is the tracked one. Only what a test
+imports in process comes from the copy, which is all mutmut can judge.
 
 EVERY EXCLUSION CARRIES ITS REASON, the line form only
 (belt/mutation_pragmas.py): a pragma with no reason, or a region form
 (`block`, `start`, `end`), is red before anything runs.
 
 THE VERDICT. A survivor is red by its module and function; a mutant no
-test reaches in process (`no tests`) is red by name, since code only a
-child process runs is the shape #2177 removed; a timeout is red; so is
+test reaches in process (`no tests`) is red by name, since belt logic
+is tested in process and a child the suite starts runs the tracked
+belt, which mutmut never sees (#2177, #2199); a timeout is red; so is
 every other outcome that is not a kill (`suspicious`, `segfault`, `not
 checked`). The counts are written for the totals job.
 
@@ -41,12 +49,6 @@ k-th, and runs mutmut on those modules' mutants; each shard pays the
 baseline run once. Unset is 1/1, every module. It is not ORG_SHARD: the
 repository's tests, which mutmut runs, read that for their own share.
 
-MUTMUT'S COPY IS A CHECKOUT (#2199). mutmut runs the suite from its copy
-in `mutants/`, and a test that asks git what the repository tracks must
-get the tree's answer there, so the copy holds `.git` too: a directory,
-or a linked worktree's file naming its repository, either answers git
-as the tree does.
-
     belt mutants-python adopted      `adopted=true|false`, for GITHUB_OUTPUT
     belt mutants-python              run the leg
 """
@@ -55,7 +57,6 @@ from __future__ import annotations
 
 import argparse
 import configparser
-import json
 import os
 import re
 import shutil
@@ -71,8 +72,6 @@ LABEL = "audit:mutants: python"
 SHARD = "MUTANTS_SHARD"
 SETUP = "setup.cfg"
 COPY = "mutants"
-# What git reads the tree from: copied, mutmut's copy answers as the tree.
-GIT = ".git"
 KILLED = "killed"
 EXIT_RED = 1
 EXIT_USAGE = 2
@@ -84,22 +83,18 @@ MUTANT = re.compile(r"(?P<module>.+)\.x(?P<function>[^.]+)__mutmut_(?P<n>[0-9]+)
 # Run in mutmut's own process: the belt's policy added to the
 # repository's configuration, then mutmut's command line.
 BOOTSTRAP = """\
-import json
 import sys
 from dataclasses import replace
-from pathlib import Path
 
 from mutmut import configuration
 
-loaded = configuration._load_config()
 configuration._config = replace(
-    loaded,
+    configuration._load_config(),
     pytest_add_cli_args=["-c", sys.argv[1], "-p", "no:cacheprovider"],
-    also_copy=[*loaded.also_copy, *(Path(p) for p in json.loads(sys.argv[2]))],
 )
 from mutmut.__main__ import cli
 
-sys.argv = ["mutmut", *sys.argv[3:]]
+sys.argv = ["mutmut", *sys.argv[2:]]
 cli()
 """
 
@@ -281,15 +276,12 @@ def mutmut(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
         The finished process; `results` is read from its output.
 
     """
-    tops = {p.split("/", 1)[0] for p in tracked(root=Path.cwd())} - {COPY}
-    copied = sorted(tops | {GIT})
     return subprocess.run(
         [
             venv,
             "-c",
             BOOTSTRAP,
             str(MISE / "pytest.toml"),
-            json.dumps(copied),
             *args,
         ],
         capture_output=args[0] == "results",
