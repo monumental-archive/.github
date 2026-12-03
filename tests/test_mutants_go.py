@@ -1,6 +1,6 @@
-"""Table tests for audit:mutants' Go leg, mise/mutants-go.sh + .py (#1356).
+"""Table tests for audit:mutants' Go leg, belt/mutants_go.py (#1356, #2191).
 
-The leg runs for real in a planted git tree — a module with two
+The leg runs in process, in a planted git tree — a module with two
 packages, `a` and `b`, whose files and `//mutants:equivalent` comments
 are real tracked files, because the leg reads them with `git grep` —
 with `go` and `gomu` as stubs. No row runs gomu: the Mac it was chosen
@@ -29,7 +29,7 @@ caller's index when this suite runs from the pre-push hook.
 import json
 import os
 import subprocess
-from pathlib import Path
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
@@ -40,6 +40,7 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 # The gomu runs a leg over the planted module makes.
 GOMU_RUNS = 2
@@ -56,10 +57,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 pytestmark = pytest.mark.usefixtures("_task")
 
-
-BELT = support.MISE
-SCRIPT = BELT / "mutants-go.sh"
-BASH = support.tool("bash")
 
 GIT = support.tool("git")
 LABEL = "audit:mutants: go"
@@ -81,7 +78,7 @@ case "$*" in
     [[ -z ${PLANT_GOMU_TAIL:-} ]] \\
       || head -c "${PLANT_GOMU_TAIL}" /dev/zero | tr '\\0' '\\n'
     ;;
-  list*) cat "${PLANT_LIST}" ;;
+  list*) cat "${PLANT_LIST}"; exit "${PLANT_LIST_STATUS:-0}" ;;
   test*)
     for a in "$@"; do
       [[ ${a} != -coverprofile=* ]] || cp "${PLANT_COVER}" "${a#-coverprofile=}"
@@ -194,12 +191,30 @@ def measuring(count: int = 2) -> str:
     return f"{LABEL}: measuring coverage of {count} package(s)\n"
 
 
+@dataclass(frozen=True)
+class Ran:
+    """One run of the leg: its status and what it printed."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+
+
 class Planted:
     """A planted module, a real GOROOT, a shim first on PATH, stub gomu."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        env: support.Env,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
         """Plant the module, the stubs and the default answers."""
         self.make_env = env
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
         (self.tree / "a").mkdir(parents=True)
@@ -227,9 +242,9 @@ class Planted:
         self.listing = self.tmp / "list"
         self.cover = self.tmp / "cover.out"
         self.baseline = self.tmp / "baseline"
-        self.env = clean_env(env=self.make_env) | {
+        # What the row's environment adds to the suite's.
+        self.env = {
             "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}",
-            "ORG_BELT_DIR": str(BELT),
             "PLANT_GOROOT": str(self.goroot),
             "PLANT_LOG": str(self.log),
             "PLANT_LIST": str(self.listing),
@@ -311,21 +326,20 @@ class Planted:
         self.report("a", ("KILLED", 4, "arithmetic"), ("KILLED", 8, "conditional"))
         self.report("b", ("KILLED", 4, "arithmetic"))
 
-    def run_leg(self) -> subprocess.CompletedProcess[str]:
-        """Run the leg in the planted tree.
+    def run_leg(self) -> Ran:
+        """Run the leg in the planted tree, in this process.
 
         Returns:
-            The completed process.
+            Its status and what it printed.
 
         """
-        return subprocess.run(
-            [BASH, str(SCRIPT)],
-            cwd=self.tree,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        for name, value in self.env.items():
+            self.monkeypatch.setenv(name, value)
+        self.monkeypatch.chdir(self.tree)
+        self.capfd.readouterr()
+        status = mutants_go.main([])
+        out, err = self.capfd.readouterr()
+        return Ran(status, out, err)
 
     def calls(self, prefix: str) -> list[str]:
         """Read the stub log's lines that start with `prefix`.
@@ -339,14 +353,19 @@ class Planted:
 
 
 @fixture
-def planted(tmp_path: Path, env: support.Env) -> Planted:
+def planted(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env)
+    return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def test_no_gomuignore_skips_clean_by_name(planted: Planted) -> None:
@@ -398,10 +417,14 @@ def test_clean_run_is_green_with_the_summary(planted: Planted) -> None:
         ("NOT_VIABLE", 9, "return"),
     )
     planted.report("b", ("KILLED", 4, "arithmetic"))
+    planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.summary)
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
     assert got.stdout == measuring() + summary_line((4, 3, 0, 0, 1, 0))
     assert not got.stderr
+    assert (planted.summary / "go.tsv").read_text(
+        encoding="utf-8"
+    ) == "1/1\t4\t3\t0\t0\twhole\n"
 
 
 def test_one_survivor_is_red_with_file_and_line(planted: Planted) -> None:
@@ -469,12 +492,14 @@ def test_a_file_gomu_skipped_with_an_error_is_red(planted: Planted) -> None:
         "[1/1] b.go (error: parse failed)\n", encoding="utf-8"
     )
     (planted.reports / "b.json").unlink()
+    planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.summary)
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
         f"{LABEL}: not judged: [1/1] b.go (error: parse failed)\n"
         f"{LABEL}: not judged: b/b.go: gomu wrote no report\n" + RED_TAIL
     )
+    assert not (planted.summary / "go.tsv").exists()
 
 
 def test_a_failing_gomu_shows_its_own_output_once(planted: Planted) -> None:
@@ -595,14 +620,19 @@ class Records(Planted):
 
 
 @fixture
-def records(tmp_path: Path, env: support.Env) -> Records:
+def records(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Records:
     """Give each row its own Records.
 
     Returns:
         The row's Records.
 
     """
-    return Records(tmp_path, env=env)
+    return Records(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def test_a_record_above_the_line_explains_it_and_is_counted(records: Records) -> None:
@@ -884,7 +914,7 @@ def test_a_malformed_shard_is_red(planted: Planted, bad: str) -> None:
     assert not planted.calls("gomu")
 
 
-# The comparison `build-go` makes: older or unreadable is refused.
+# The build check: a gomu built by an older or unreadable Go is refused.
 def test_an_older_build_is_refused() -> None:
     """The v0.3.0 release binary under Go 1.27; a patch behind too."""
     assert mutants_go.older("go1.24.13", "go1.27.4")
@@ -908,209 +938,146 @@ def test_an_unreadable_build_is_refused() -> None:
     assert mutants_go.older("devel +abc123", "go1.27.4")
 
 
-class Main:
-    """The verdict half over a planted scratch directory, in this process.
-
-    The scratch directory is what mutants-go.sh leaves for the helper:
-    package `a` holds `a.go`, lines 3-5 covered and 9 not.
-    """
-
-    def __init__(self, tmp_path: Path) -> None:
-        """Plant the scratch tables for one package and an empty report."""
-        self.root = Path(str(tmp_path), "tree")
-        self.scratch = Path(str(tmp_path), "scratch")
-        (self.scratch / "reports").mkdir(parents=True)
-        package = f"{MODULE}/a\t{self.root}/a\ta.go\n"
-        self.write("all.tsv", package)
-        self.write("shard.tsv", package)
-        self.write("files.tsv", f"{MODULE}/a\t{self.root}/a/a.go\n")
-        self.write("cover.out", f"mode: set\n{MODULE}/a/a.go:3.1,5.2 1 1\n")
-        for name in ("gomu.log", "runs.log", "records.txt"):
-            self.write(name, "")
-        self.summary = Path(str(tmp_path), "summary")
-
-    def write(self, name: str, text: str) -> None:
-        """Write one file of the scratch directory."""
-        (self.scratch / name).write_text(text, encoding="utf-8")
-
-    def results(self, *rows: tuple[str, int, str]) -> None:
-        """Plant gomu's report for a.go: (status, line, type) per mutant."""
-        body = {
-            "totalMutants": len(rows),
-            "results": [
-                {
-                    "mutant": {
-                        "filePath": f"{self.root}/a/a.go",
-                        "line": line,
-                        "column": 9,
-                        "type": kind,
-                    },
-                    "status": status,
-                }
-                for status, line, kind in rows
-            ],
-        }
-        self.write("reports/1.json", json.dumps(body))
-
-    def judge(self) -> list[str]:
-        """Spell main's argv as the shell half does, its summary dir planted.
-
-        Returns:
-            The argv.
-
-        """
-        return [
-            "judge",
-            "--label",
-            LABEL,
-            "--where",
-            "",
-            "--shard",
-            "1/1",
-            "--root",
-            str(self.root),
-            "--scratch",
-            str(self.scratch),
-            "--summary-dir",
-            str(self.summary),
-        ]
+def test_a_failing_go_list_is_red_before_any_mutant(planted: Planted) -> None:
+    """A tree go cannot list (no go.mod, say) is named, go's own words above."""
+    planted.adopt()
+    planted.env["PLANT_LIST_STATUS"] = "1"
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert not got.stdout
+    assert got.stderr == f"{LABEL}: go list exited 1\n"
+    none: list[str] = []
+    assert planted.calls("gomu") == none
 
 
-@fixture
-def main_state(tmp_path: Path) -> Main:
-    """Give each row its own Main.
+def isolated(planted: Planted, *names: str) -> str:
+    """Make a PATH holding only the named stubs from the shims.
 
     Returns:
-        The row's Main.
+        The directory, as a PATH.
 
     """
-    return Main(tmp_path)
+    alone = planted.tmp / "alone"
+    alone.mkdir()
+    for name in names:
+        (alone / name).symlink_to(planted.shims / name)
+    return str(alone)
 
 
-def line(*counts: int) -> str:
-    """Spell the summary line.
-
-    Returns:
-        Total, killed, survived, not covered, not viable, excluded.
-
-    """
-    total, killed, survived, uncovered, viable, excluded = counts
-    return (
-        f"{LABEL}: {total} mutants, {killed} killed, {survived} survived,"
-        f" {uncovered} not covered, {viable} not viable, {excluded} excluded\n"
+def test_a_missing_go_is_red_by_name(planted: Planted) -> None:
+    """Adopted with no go on PATH: pin it."""
+    planted.adopt()
+    planted.env["PATH"] = isolated(planted, "gomu")
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: .gomuignore is tracked but go is missing — pin go in mise.toml\n"
     )
 
 
-def test_a_clean_shard_is_green_and_writes_its_counts(
-    main_state: Main, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Every mutant killed: exit 0, the summary, go.tsv."""
-    main_state.results(("KILLED", 4, "arithmetic"), ("TIMED_OUT", 5, "branch"))
-    status = mutants_go.main(main_state.judge())
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (0, line(2, 2, 0, 0, 0, 0), "")
-    assert (main_state.summary / "go.tsv").read_text(
-        encoding="utf-8"
-    ) == "1/1\t2\t2\t0\t0\twhole\n"
-
-
-def test_a_covered_survivor_and_an_uncovered_one_are_red(
-    main_state: Main, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Survived on line 4 is a survivor; on line 9 it is not covered."""
-    main_state.results(("SURVIVED", 4, "arithmetic"), ("SURVIVED", 9, "return"))
-    status = mutants_go.main(main_state.judge())
-    out, err = capfd.readouterr()
-    assert status == 1
-    assert out == (
-        f"{LABEL}: survived: a/a.go:4:9 arithmetic\n"
-        f"{LABEL}: not covered: a/a.go:9:9 return\n" + line(2, 0, 1, 1, 0, 0)
-    )
-    assert err == RED_TAIL
-
-
-def test_a_record_at_the_site_explains_its_survivor(
-    main_state: Main, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A sound record of the survivor's type, trailing its line, is excluded."""
-    main_state.results(("SURVIVED", 4, "arithmetic"), ("KILLED", 5, "branch"))
-    main_state.write(
-        "records.txt",
-        "a/a.go:4:\treturn x + y //mutants:equivalent arithmetic same value\n",
-    )
-    status = mutants_go.main(main_state.judge())
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (0, line(2, 1, 0, 0, 0, 1), "")
-
-
-def test_a_malformed_and_a_stale_record_are_red_by_name(
-    main_state: Main, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No reason is malformed; a sound record over nothing is stale."""
-    main_state.results(("KILLED", 4, "arithmetic"))
-    main_state.write(
-        "records.txt",
-        "a/a.go:3://mutants:equivalent arithmetic\n"
-        "a/a.go:5:\tx++ //mutants:equivalent branch why\n",
-    )
-    status = mutants_go.main(main_state.judge())
-    err = capfd.readouterr().err
-    assert status == 1
-    assert err == (
-        f"{LABEL}: a/a.go:3: //mutants:equivalent arithmetic gives no reason\n"
-        f"{LABEL}: a/a.go:5: //mutants:equivalent branch is stale: nothing"
-        " survives at line 5 — delete it\n" + RED_TAIL
-    )
-
-
-def test_a_skipped_file_and_a_failed_run_are_not_judged(
-    main_state: Main, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The skip line gomu printed and the shell's failed-run line, each named."""
-    main_state.results(("KILLED", 4, "arithmetic"))
-    main_state.write("gomu.log", "  a.go (error: no package)\n")
-    main_state.write("runs.log", "a/a.go: gomu exited 2\n")
-    status = mutants_go.main(main_state.judge())
-    err = capfd.readouterr().err
-    assert status == 1
-    assert err == (
-        f"{LABEL}: not judged: a.go (error: no package)\n"
-        f"{LABEL}: not judged: a/a.go: gomu exited 2\n" + RED_TAIL
-    )
-    assert not (main_state.summary / "go.tsv").exists()
-
-
-@pytest.mark.usefixtures("main_state")
-def test_build_go_refuses_an_older_gomu(capfd: pytest.CaptureFixture[str]) -> None:
-    """`build-go` names the gomu, both Go releases and the rebuild."""
-    status = mutants_go.main([
-        "build-go",
-        "--label",
-        LABEL,
-        "--gomu",
-        "/bin/gomu",
-        "--built",
-        "go1.24.13",
-        "--running",
-        "go1.27.4",
-    ])
-    err = capfd.readouterr().err
-    assert status == 1
-    assert err == (
-        f"{LABEL}: /bin/gomu was built with go1.24.13, older than the go1.27.4"
-        " it runs under —\n"
-        "  it cannot read this toolchain's export data; rebuild it with the"
-        " repository's go:\n"
+def test_a_missing_gomu_is_red_with_its_install(planted: Planted) -> None:
+    """Gomu is lazy: the leg names the install that brings it."""
+    planted.adopt()
+    planted.env["PATH"] = isolated(planted, "go")
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: gomu missing — the belt pins it lazy; install it by name:\n"
         "    mise install go:github.com/sivchari/gomu/cmd/gomu\n"
     )
 
 
-@pytest.mark.usefixtures("main_state")
-def test_build_go_passes_an_equal_gomu_silently(
-    capfd: pytest.CaptureFixture[str],
+def test_a_mise_shim_naming_no_binary_is_red(planted: Planted) -> None:
+    """`mise which gomu` printing nothing leaves no binary to run."""
+    planted.adopt()
+    misebin = planted.tmp / "misebin"
+    misebin.mkdir()
+    (misebin / "mise").write_text(MISE_STUB, encoding="utf-8")
+    (misebin / "mise").chmod(0o755)
+    (misebin / "gomu").symlink_to(misebin / "mise")
+    planted.env["PATH"] = f"{misebin}{os.pathsep}{planted.env['PATH']}"
+    planted.env["PLANT_REAL_GOMU"] = ""
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: gomu resolves to a mise shim and `mise which gomu` names no binary\n"
+    )
+
+
+def test_a_go_outside_the_goroot_is_refused(planted: Planted) -> None:
+    """With no go in GOROOT/bin, the shim would answer: red, both named."""
+    planted.adopt()
+    (planted.goroot / "bin" / "go").unlink()
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: go resolves to {planted.shims}/go, not {planted.goroot}/bin/go\n"
+    )
+
+
+def test_an_unreadable_gomu_build_is_refused_by_name(planted: Planted) -> None:
+    """`go version -m` naming no release reads as an unreadable Go."""
+    planted.adopt()
+    planted.env["PLANT_GOMU_GO"] = ""
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr.startswith(
+        f"{LABEL}: {planted.shims}/gomu was built with an unreadable Go, older"
+        " than the go1.27.4 it runs under —\n"
+    )
+
+
+def test_a_shard_holding_no_package_mutates_nothing(planted: Planted) -> None:
+    """Shard 3/3 of two packages: no baseline, no gomu, zero counts."""
+    planted.adopt()
+    planted.env |= {"MUTANTS_SHARD": "3/3", "MUTANTS_SUMMARY_DIR": str(planted.summary)}
+    got = planted.run_leg()
+    assert got.returncode == 0, got.stderr
+    assert got.stdout == (
+        f"{LABEL}: shard 3/3: 0 mutants, 0 killed, 0 survived,"
+        " 0 not covered, 0 not viable, 0 excluded\n"
+    )
+    none: list[str] = []
+    assert planted.calls("go test") == none
+    assert planted.calls("gomu") == none
+    assert (planted.summary / "go.tsv").read_text(
+        encoding="utf-8"
+    ) == "3/3\t0\t0\t0\t0\twhole\n"
+
+
+# A package's timeout: ten times its own test time, at least 30 s.
+@pytest.mark.parametrize(
+    ("log", "want"),
+    [
+        (f"ok  \t{MODULE}/a\t12.3s\n", 124),
+        (f"ok  \t{MODULE}/a\t2.9s\n", 30),
+        (f"ok  \t{MODULE}/a\t3s\n", 31),
+        (f"ok  \t{MODULE}/a\t(cached)\n", 30),
+        (f"ok  \t{MODULE}/b\t12.3s\nok  \t{MODULE}/a\t5s\n", 51),
+        (f"FAIL\t{MODULE}/a\t12.3s\n", 30),
+        (f"ok  \t{MODULE}/a\n", 30),
+        ("", 30),
+    ],
+)
+def test_the_timeout_follows_the_package_test_time(log: str, want: int) -> None:
+    """Only the package's own `ok` line counts; anything else is the floor."""
+    assert mutants_go.timeout(log, f"{MODULE}/a") == want
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("// Code generated by x. DO NOT EDIT.\n\npackage a\n", True),
+        ("package a\n\n// Code generated by x. DO NOT EDIT.\n", False),
+        ("// Code generated by x. DO NOT EDIT\npackage a\n", False),
+        ("// Code generated by x. DO NOT EDIT.\n", True),
+        ("// a file with no package clause\n", False),
+    ],
+)
+def test_the_generated_marker_counts_only_before_the_package(
+    tmp_path: Path, text: str, *, want: bool
 ) -> None:
-    """The same release: exit 0, nothing printed."""
-    argv = ["build-go", "--label", LABEL, "--gomu", "g", "--built", "go1.27"]
-    status = mutants_go.main([*argv, "--running", "go1.27.0"])
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (0, "", "")
+    """Go's marker, exactly, above the package clause, and nowhere else."""
+    path = tmp_path / "x.go"
+    path.write_text(text, encoding="utf-8")
+    assert mutants_go.generated(path) is want

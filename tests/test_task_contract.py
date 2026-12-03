@@ -347,8 +347,8 @@ def leg_files() -> list[str]:
         The languages, sorted.
 
     """
-    # A shell leg may keep its own helper in the package (mutants_go.py
-    # beside mutants-go.sh); a language with no shell leg is a command.
+    # A shell leg may keep its own helper in the package; a language
+    # with no shell leg is a command.
     shell = {path.stem.removeprefix("mutants-") for path in BELT.glob("mutants-*.sh")}
     package = {
         path.stem.removeprefix("mutants_")

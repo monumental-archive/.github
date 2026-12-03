@@ -42,8 +42,8 @@ MUTATION = "tracking it adopts the leg; docs/tooling-verdicts.md says what it ho
 ADOPT = "mise run coverage:adopt writes it"
 SKIPPED = f"{TASK}: ships none of Rust, Go, Python, TypeScript, skipped\n"
 GUARD = re.compile(r'^if ! org_tracked_has "\$\{(\w+)\}"', re.MULTILINE)
-# The Python leg is a belt command: its adoption file is a constant.
-SETUP = re.compile(r'^SETUP = "([^"]+)"$', re.MULTILINE)
+# A leg that is a belt command names its adoption file in a constant.
+SETUP = re.compile(r'^(?:SETUP|ADOPTION) = "([^"]+)"$', re.MULTILINE)
 
 
 def run(
@@ -283,12 +283,12 @@ def test_the_table_matches_the_legs() -> None:
 def test_a_renamed_leg_file_is_red_by_name() -> None:
     """A planted copy whose Go leg guards on another file drifts, named."""
     texts = legs()
-    text = texts["mutants-go.sh"]
-    planted = text.replace('adoption=".gomuignore"', 'adoption=".gomutants"')
+    text = texts["mutants_go.py"]
+    planted = text.replace('ADOPTION = ".gomuignore"', 'ADOPTION = ".gomutants"')
     assert text != planted
-    texts["mutants-go.sh"] = planted
+    texts["mutants_go.py"] = planted
     expected: list[str] = [
-        "Go: the table names .gomuignore, mutants-go.sh guards on .gomutants"
+        "Go: the table names .gomuignore, mutants_go.py guards on .gomutants"
     ]
     assert expected == drift(texts)
 

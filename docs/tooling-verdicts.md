@@ -2340,7 +2340,7 @@ Coverage counts a line as covered when a test runs it, whether or not
 any test would notice a change to it, and Go's own coverage has no
 branch figure either (gobco's condition figure, below, answers that
 half since #1546). The leg
-(`mise/mutants-go.sh`, its verdict in `belt/mutants_go.py`) runs on the
+(`belt mutants-go`, `belt/mutants_go.py`) runs on the
 Monday cron, never in `ci` and never on a pull request, because the run
 repeats the suite once per mutant; `tests/test_task_contract.py` holds
 `ci` to reaching no audit task.

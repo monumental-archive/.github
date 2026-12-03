@@ -1,71 +1,127 @@
-"""The verdict half of audit:mutants' Go leg (#1356), called by mutants-go.sh.
+"""The Go leg of `audit:mutants` (#1356): would the suite fail? (#2191).
 
-The shell half runs gomu, one file at a time, from a scratch directory
-holding what this reads:
+gomu changes the code one site at a time and runs the package's tests
+against each change; a mutant the tests still pass is a SURVIVOR, and a
+survivor is a named line to fix.
 
-- `all.tsv`: every package — import path, directory, its Go files —
-  and `shard.tsv`, the packages this shard mutated;
-- `files.tsv`: the mutated population, import path and absolute file,
-  generated files already removed;
-- `cover.out`: the shard's packages' own coverage profile (`set` mode);
-- `reports/*.json`: the JSON report of gomu v0.3.0, one per file;
-- `gomu.log`: gomu's console output, and `runs.log`: a line per file
-  whose run failed outright;
-- `records.txt`: `git grep -n` of every `//mutants:equivalent` comment.
+THE MEASURE IS "NO UNEXPLAINED SURVIVOR", NEVER A SCORE (#1336). Red
+while any survivor stands. Its three outcomes, in order (#1981): delete
+code it proves redundant, kill it with an assertion, or (the code must
+stay and no input can tell) record it, at its site, as equivalent, with
+a reason.
+
+ADOPTION IS THE TOOL'S OWN FILE. gomu has no config file; the one file
+it reads is `.gomuignore`. A repository adopts by tracking one at its
+root, and without it this skips clean, by name. It must hold NO
+pattern: a pattern drops whole files from the run and from the count, a
+denominator bought (#1336, "no number can be bought"). gomu finds the
+nearest `.gomuignore` walking up from each file, so a pattern in ANY
+tracked one is red, by name.
+
+THE RECORD OF AN EQUIVALENT MUTANT IS A COMMENT AT ITS SITE:
+
+    //mutants:equivalent <type> <reason>
+
+either trailing the mutant's line (code before the comment: its site is
+that line) or alone on the line directly above it (its site is the next
+line). <type> is gomu's mutator name (`gomu run --list`). It explains
+every covered survivor of its type at its site. It is red, by name, when
+it gives no type or no reason, when it is in no mutated file, and (in
+the shard that mutated its file) when the survivor at its site is of
+another type, when that survivor is NOT COVERED (untested is not
+equivalent: only a test fixes it), or when nothing survives there at all
+(stale: the mutant is now killed, or gone). The belt delivers the
+reader, never a record.
+
+NOT COVERED IS ITS OWN VERDICT. gomu takes no coverage, so it runs a
+mutant on a line no test executes and calls it SURVIVED. This leg takes
+the shard's packages' own coverage profile first (`set` mode: gomu runs
+only the package's own tests against its mutants, so the package's own
+tests are the coverage that counts), and a survivor on a line no test
+executes is reported NOT COVERED.
 
 Each gomu result is classed by its `status`:
 
-- KILLED and TIMED_OUT are killed;
+- KILLED and TIMED_OUT are killed: the suite noticed, by hanging; the
+  timeout is ten times the package's own measured test time, never less
+  than gomu's 30 s default, so a slow package is not read as a hang;
 - NOT_VIABLE is counted on its own and is never killed: gomu's compile
   check rejected the mutant, so no test was asked anything. It counts
   only when the error is the compiler's, naming a `.go` file and line;
   any other failure of the check (a shim, a missing toolchain) was not a
   judgement of the mutant, and is red as not judged;
-- SURVIVED on a line no test executes is NOT COVERED — gomu takes no
-  coverage, so this is where that verdict is made, keyed on the
-  report's file and line against the profile's executed blocks;
 - SURVIVED on a covered line is explained by a record at its site of
   its type, or is a survivor;
 - ERROR, or any other status, was not judged, and is red.
 
-A RECORD is `//mutants:equivalent <type> <reason>`, either trailing the
-mutant's line (code before the comment: its site is that line) or alone
-on the line directly above it (its site is the next line). It explains
-every covered survivor of its type at its site. It is red, by name, when
-it gives no type or no reason, when it is in no mutated file, and — in
-the shard that mutated its file — when the survivor at its site is of
-another type, when that survivor is NOT COVERED (untested is not
-equivalent: only a test fixes it), or when nothing survives there at all
-(stale: the mutant is now killed, or gone).
+GOMU EXITS 0 WHATEVER HAPPENED (v0.3.0, outside --ci-mode), and it
+SKIPS A FILE SILENTLY when generating or executing its mutants fails:
+it prints "(error: ...)" or "(execution error: ...)" and carries on. So
+the verdict is read from its JSON, never its exit status, and either
+message is red. A file whose run exits non-zero, or writes no report,
+is red by name, and the first failure's own output is shown once.
 
-EXCLUDED IS THE WHOLE POPULATION'S: the number of well-formed records in
-mutated files, the same figure in every shard, because the totals across
-shards take it once (mutation-totals.sh refuses shards that disagree).
-Each record is held to its site in the one shard that mutated its file.
+NOTHING IS WRITTEN INTO THE TREE. gomu writes `.gomu_history.json` and
+`mutation-report.json` to its working directory, so it runs from a
+scratch directory with the file's absolute path; `--incremental=false`,
+always, because an incremental run judges only what changed. ONE
+WORKER: four parallel `-overlay` workers were running when a Mac ran
+out of memory (93 GB, 2026-11-17).
 
-Prints each survivor and one summary line; writes `go.tsv` for the
-totals when a summary directory is given and the run judged everything
-it was given. Exit 1 on any red.
+THE REAL TOOLCHAIN, NEVER A SHIM: `$(go env GOROOT)/bin` goes first on
+the PATH every child is given, and the leg refuses to run if `go`
+resolves anywhere else. A shim that fails `go test` for a reason of its
+own exits 1, and a mutation tool reads exit 1 as killed (measured on
+gremlins and on gomu, #1356). gomu itself runs as its binary, never
+mise's shim: a shim runs it under mise's own environment, which puts
+the shims back ahead of the real toolchain, and every mutant read as
+NOT_VIABLE (measured, #1356).
 
-`build-go` is the shell half's other question, asked before gomu runs:
-is the Go gomu was built with (`go version -m`) older than the `go` it
-runs under? gomu reads export data with the importer it was built with,
-so an older build cannot read the newer toolchain's (the v0.3.0 release
-binary, built with Go 1.24.13, panicked on every import against Go
-1.27). An unreadable build version is refused the same way. Prints the
-refusal and exits 1, or exits 0 silently.
+A GOMU BUILT WITH AN OLDER GO IS REFUSED: gomu reads export data with
+the importer of the Go it was built with, so an older build cannot read
+the newer toolchain's (the v0.3.0 release binary, built with Go
+1.24.13, panicked on every import against Go 1.27). An unreadable build
+version is refused the same way. The belt builds it with the
+repository's own go; a stale local binary or a cache restored across a
+Go bump is refused here, by name.
+
+GENERATED FILES ARE NOT MUTATED (gomu's own default; a survivor there
+is fixed by the generator): Go's marker, before the package clause,
+takes a file out of the population, so a record in one is in no
+mutated file.
+
+SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
+#2199) takes the k-th of every n packages in `go list` order, sorted.
+EXCLUDED IS THE WHOLE POPULATION'S: the number of well-formed records
+in mutated files, the same figure in every shard, because the totals
+across shards take it once (mutation-totals.sh refuses shards that
+disagree). Given MUTANTS_SUMMARY_DIR, the leg writes its counts to
+`go.tsv` there (creating it) for the job that states the totals, when
+it judged everything it was given.
+
+    belt mutants-go      run the leg on this shard
 """
 
 import argparse
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, shard, typed_std
+from belt.tracked import has, tracked
 
-# The leg's language: the subject of its findings, as the shell half's
-# label names it (`audit:mutants: go`).
+# The leg's language: the subject of its findings, as its label names it.
 LANGUAGE = "go"
+LABEL = "audit:mutants: go"
+SHARD = "MUTANTS_SHARD"
+ADOPTION = ".gomuignore"
+GOMU = "go:github.com/sivchari/gomu/cmd/gomu"
+EXIT_RED = 1
 
 MARK = "//mutants:equivalent"
 KILLED = frozenset({"KILLED", "TIMED_OUT"})
@@ -74,6 +130,29 @@ SKIPPED = ("(error:", "(execution error:")
 GO_RELEASE = re.compile(r"go(\d+)\.(\d+)(?:\.(\d+))?")
 # A compiler error names its place: `file.go:LINE:COL: message`.
 COMPILER = re.compile(r"\.go:\d+:\d+: ")
+# Go's generated-code marker, which must precede the package clause.
+GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
+# Every package: its import path, its directory, its files, tab-separated.
+LISTING = (
+    '{{.ImportPath}}{{"\\t"}}{{.Dir}}{{range .GoFiles}}{{"\\t"}}{{.}}{{end}}'
+    '{{range .CgoFiles}}{{"\\t"}}{{.}}{{end}}'
+)
+# gomu's floor for a mutant's run, in seconds, and the multiple of the
+# package's own test time it is given beyond that.
+FLOOR = 30
+FACTOR = 10
+# The lines of a failed gomu run's output shown once.
+SHOWN = 40
+
+
+class RefusedError(Exception):
+    """The leg cannot run: its finding's message and detail."""
+
+    def __init__(self, message: str, detail: list[str] | None = None) -> None:
+        """Hold the finding."""
+        super().__init__(message)
+        self.message = message
+        self.detail = detail or []
 
 
 @dataclass
@@ -118,9 +197,18 @@ class Verdict:
         return not (self.survived or self.not_covered or self.red or self.unjudged)
 
 
+@dataclass(frozen=True)
+class Package:
+    """One package `go list` names: its import path, directory and files."""
+
+    path: str
+    directory: str
+    files: tuple[str, ...]
+
+
 @dataclass
 class Shard:
-    """The scratch directory's tables, read once."""
+    """The population, this shard's share of it, its coverage and records."""
 
     root: str
     packages: dict[str, str]
@@ -158,39 +246,23 @@ class Report:
     results: tuple[Result, ...]
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, each a string: `judge`'s, or `build-go`'s."""
+@dataclass(frozen=True)
+class Toolchain:
+    """The real go, the gomu binary, and the environment every child is given."""
 
-    mode: str
-    label: str
-    where: str
-    shard: str
-    root: str
-    scratch: str
-    summary_dir: str
+    go: str
     gomu: str
-    built: str
-    running: str
+    env: dict[str, str]
 
 
-def parse_args(argv: list[str]) -> Args:
-    """Read the shell half's arguments.
+@dataclass
+class Runs:
+    """What the gomu runs left: each report, gomu's output, failed runs."""
 
-    Returns:
-        The parsed arguments.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt mutants-go", description="Judge a shard of Go mutants"
-    )
-    modes = parser.add_subparsers(dest="mode", required=True)
-    judging = modes.add_parser("judge", help="judge one shard's reports")
-    for name in ("label", "where", "shard", "root", "scratch", "summary-dir"):
-        judging.add_argument(f"--{name}", required=True)
-    building = modes.add_parser("build-go", help="refuse a gomu built by an older Go")
-    for name in ("label", "gomu", "built", "running"):
-        building.add_argument(f"--{name}", required=True)
-    return parser.parse_args(argv, namespace=Args())
+    reports: list[tuple[str, bytes]] = field(default_factory=list)
+    log: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
+    shown: bool = False
 
 
 def read_result(item: object, where: str) -> Result:
@@ -240,17 +312,6 @@ def read_report(source: bytes) -> Report:
     )
 
 
-def rows(path: Path) -> list[list[str]]:
-    """Read a tab-separated file.
-
-    Returns:
-        Its non-empty lines, split on tabs.
-
-    """
-    text = path.read_text(encoding="utf-8")
-    return [line.split("\t") for line in text.splitlines() if line]
-
-
 def relative(path: str, root: str) -> str:
     """Spell a path from the repository root.
 
@@ -263,25 +324,24 @@ def relative(path: str, root: str) -> str:
     return path.removeprefix(root.rstrip("/") + "/")
 
 
-def read_records(scratch: Path) -> list[Record]:
-    """Parse every `//mutants:equivalent` comment `git grep -n` found.
+def records_in(path: str, text: str) -> list[Record]:
+    """Parse every `//mutants:equivalent` comment in one file's text.
 
     Returns:
         One record per comment, malformed ones included.
 
     """
     found = []
-    text = (scratch / "records.txt").read_text(encoding="utf-8")
-    for hit in text.splitlines():
-        path, number, content = hit.split(":", 2)
-        before, _, after = content.partition(MARK)
+    for number, content in enumerate(text.splitlines(), 1):
+        before, mark, after = content.partition(MARK)
+        if not mark:
+            continue
         words = after.split(None, 1)
-        line = int(number)
         found.append(
             Record(
                 path=path,
-                line=line,
-                site=line if before.strip() else line + 1,
+                line=number,
+                site=number if before.strip() else number + 1,
                 kind=words[0] if words else "",
                 reason=words[1].strip() if len(words) > 1 else "",
             )
@@ -289,7 +349,21 @@ def read_records(scratch: Path) -> list[Record]:
     return found
 
 
-def read_coverage(scratch: Path, packages: dict[str, str]) -> dict[str, list[range]]:
+def read_records(root: Path) -> list[Record]:
+    """Parse every record in a tracked Go file outside `vendor/`.
+
+    Returns:
+        One record per comment, malformed ones included.
+
+    """
+    return [
+        record
+        for path in tracked("*.go", ":!vendor/**", root=root)
+        for record in records_in(path, (root / path).read_text(encoding="utf-8"))
+    ]
+
+
+def read_coverage(text: str, packages: dict[str, str]) -> dict[str, list[range]]:
     """Read the profile's executed blocks, keyed by file from the root.
 
     `packages` maps an import path to its directory from the root; the
@@ -301,7 +375,6 @@ def read_coverage(scratch: Path, packages: dict[str, str]) -> dict[str, list[ran
 
     """
     covered: dict[str, list[range]] = {}
-    text = (scratch / "cover.out").read_text(encoding="utf-8")
     for entry in text.splitlines():
         if not entry or entry.startswith("mode:"):
             continue
@@ -318,26 +391,281 @@ def read_coverage(scratch: Path, packages: dict[str, str]) -> dict[str, list[ran
     return covered
 
 
-def read_shard(args: Args) -> Shard:
-    """Read the scratch directory's tables.
+def patterns(root: Path) -> list[str]:
+    """Read every pattern in a tracked `.gomuignore`, at any depth.
 
     Returns:
-        The shard's population, coverage and records.
+        `file:line: pattern` for each line that is neither blank nor a
+        comment.
 
     """
-    scratch = Path(args.scratch)
-    root = args.root
-    packages = {r[0]: relative(r[1], root) for r in rows(scratch / "all.tsv")}
-    mutated = {s[0] for s in rows(scratch / "shard.tsv")}
-    files = rows(scratch / "files.tsv")
-    return Shard(
-        root=root,
-        packages=packages,
-        population={relative(r[1], root) for r in files},
-        mine={relative(r[1], root) for r in files if r[0] in mutated},
-        covered=read_coverage(scratch, packages),
-        records=read_records(scratch),
+    found = []
+    for path in tracked(ADOPTION, f"*/{ADOPTION}", root=root):
+        text = (root / path).read_text(encoding="utf-8")
+        for number, line in enumerate(text.splitlines(), 1):
+            bare = line.strip()
+            if bare and not bare.startswith("#"):
+                found.append(f"{path}:{number}: {line}")
+    return found
+
+
+def run_tool(
+    argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run a tool, its output read whole and its errors passed through.
+
+    Returns:
+        The finished process.
+
+    """
+    return subprocess.run(
+        argv, stdout=subprocess.PIPE, text=True, check=False, env=env, cwd=cwd
     )
+
+
+def release(spelled: str) -> tuple[int, int, int] | None:
+    """Read a Go release from `go version`'s spelling.
+
+    Returns:
+        (major, minor, patch), a missing patch as 0; None when unreadable.
+
+    """
+    found = GO_RELEASE.fullmatch(spelled) or GO_RELEASE.match(spelled)
+    if not found:
+        return None
+    major, minor = typed_std.group(found, 1), typed_std.group(found, 2)
+    patch = typed_std.group(found, 3)
+    return int(major or 0), int(minor or 0), int(patch or 0)
+
+
+def older(built: str, running: str) -> bool:
+    """Whether gomu's build Go cannot read the running Go's export data.
+
+    Returns:
+        True when `built` is unreadable or an earlier release than
+        `running`; False when equal or later.
+
+    """
+    have, need = release(built), release(running)
+    return have is None or (need is not None and have < need)
+
+
+def binary(gomu: str) -> str:
+    """Resolve gomu to its binary where it is mise's shim.
+
+    Returns:
+        The binary's path.
+
+    Raises:
+        RefusedError: it is a shim, and mise names no binary.
+
+    """
+    try:
+        target = Path(gomu).readlink()
+    except OSError:
+        return gomu
+    if target.name != "mise":
+        return gomu
+    done = run_tool([str(Path(gomu).parent / target), "which", "gomu"])
+    named = done.stdout.strip()
+    if done.returncode != 0 or not named:
+        msg = "gomu resolves to a mise shim and `mise which gomu` names no binary"
+        raise RefusedError(msg)
+    return named
+
+
+def toolchain() -> Toolchain:
+    """Find gomu and the real go, and refuse a gomu go cannot feed.
+
+    Returns:
+        The gomu binary, and the environment with the toolchain first.
+
+    Raises:
+        RefusedError: go or gomu is missing, go resolves to anything but
+            the toolchain's own, or gomu was built with an older Go.
+
+    """
+    first = shutil.which("go")
+    if first is None:
+        msg = f"{ADOPTION} is tracked but go is missing — pin go in mise.toml"
+        raise RefusedError(msg)
+    found = shutil.which("gomu")
+    if found is None:
+        msg = "gomu missing — the belt pins it lazy; install it by name:"
+        raise RefusedError(msg, [f"  mise install {GOMU}"])
+    gomu = binary(found)
+    goroot = run_tool([first, "env", "GOROOT"]).stdout.strip()
+    go = f"{goroot}/bin/go"
+    path = f"{goroot}/bin{os.pathsep}{os.environ.get('PATH', '')}"
+    env = os.environ | {"PATH": path}
+    resolved = shutil.which("go", path=path)
+    if resolved != go:
+        msg = f"go resolves to {resolved}, not {go}"
+        raise RefusedError(msg)
+    report = run_tool([go, "version", "-m", gomu], env).stdout.splitlines()
+    words = report[0].split() if report else []
+    built = words[1] if len(words) > 1 else ""
+    running = run_tool([go, "env", "GOVERSION"], env).stdout.strip()
+    if older(built, running):
+        msg = (
+            f"{gomu} was built with {built or 'an unreadable Go'}, older than"
+            f" the {running} it runs under —"
+        )
+        raise RefusedError(
+            msg,
+            [
+                (
+                    "it cannot read this toolchain's export data; rebuild it"
+                    " with the repository's go:"
+                ),
+                f"  mise install {GOMU}",
+            ],
+        )
+    return Toolchain(go, gomu, env)
+
+
+def listing(root: Path, tools: Toolchain) -> list[Package]:
+    """List every package, sorted so every shard cuts the same list.
+
+    Returns:
+        Each package with its directory and Go files.
+
+    Raises:
+        RefusedError: `go list` failed.
+
+    """
+    done = run_tool([tools.go, "list", "-f", LISTING, "./..."], tools.env, root)
+    if done.returncode != 0:
+        msg = f"go list exited {done.returncode}"
+        raise RefusedError(msg)
+    packages = []
+    for line in sorted(done.stdout.splitlines()):
+        fields = line.split("\t")
+        packages.append(Package(fields[0], fields[1], tuple(fields[2:])))
+    return packages
+
+
+def generated(path: Path) -> bool:
+    """Whether Go's generated-code marker precedes the package clause.
+
+    Returns:
+        True for a generated file.
+
+    """
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("package "):
+            return False
+        if GENERATED.match(line):
+            return True
+    return False
+
+
+def timeout(baseline: str, package: str) -> int:
+    """Give a package's mutants ten times its own test time, at least 30 s.
+
+    Returns:
+        The timeout in seconds, from the baseline run's `ok` line.
+
+    """
+    for line in baseline.splitlines():
+        match line.split():
+            case ["ok", name, spent, *_] if name == package:
+                try:
+                    seconds = float(spent.removesuffix("s"))
+                except ValueError:
+                    seconds = 0
+                return max(FLOOR, int(seconds * FACTOR) + 1)
+            case _:
+                pass
+    return FLOOR
+
+
+def baseline(tools: Toolchain, scratch: Path, packages: list[str]) -> str:
+    """Run the shard's packages' own tests once, for coverage and time.
+
+    Returns:
+        The run's output.
+
+    Raises:
+        RefusedError: the suite fails before any mutant, its output shown.
+
+    """
+    done = subprocess.run(
+        [
+            tools.go,
+            "test",
+            "-vet=off",
+            "-covermode=set",
+            f"-coverprofile={scratch / 'cover.out'}",
+            *packages,
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+        env=tools.env,
+    )
+    if done.returncode != 0:
+        sys.stderr.write(done.stdout)
+        msg = f"the suite fails before any mutant (go test exited {done.returncode})"
+        raise RefusedError(msg)
+    return done.stdout
+
+
+def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, str]:
+    """Run gomu on one file from its own scratch directory.
+
+    Returns:
+        gomu's exit status and its output.
+
+    """
+    run.mkdir()
+    done = subprocess.run(
+        [
+            tools.gomu,
+            "run",
+            file,
+            "--workers",
+            "1",
+            "--timeout",
+            str(seconds),
+            "--incremental=false",
+            "--output",
+            "json",
+            "--fail-on-gate=false",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+        env=tools.env,
+        cwd=run,
+    )
+    return done.returncode, done.stdout
+
+
+def gather(runs: Runs, gomu: str, run: Path, name: str, done: tuple[int, str]) -> None:
+    """Keep one file's run: its report, or why it has none."""
+    status, output = done
+    runs.log.append(output)
+    report = run / "mutation-report.json"
+    if status != 0:
+        runs.failed.append(f"{name}: gomu exited {status}")
+        if not runs.shown:
+            # The first failure's own output, once: without it a run that
+            # failed for every file says only "exited N" (#1356, stele's
+            # first run: exit 2 on all 26 files of a shard).
+            runs.shown = True
+            print(
+                f"{LABEL}: gomu ({gomu}) exited {status} on {name}; its output:",
+                file=sys.stderr,
+            )
+            for line in output.splitlines()[-SHOWN:]:
+                print(f"    {line}", file=sys.stderr)
+    elif report.is_file() and report.stat().st_size:
+        runs.reports.append((f"{len(runs.log)}.json", report.read_bytes()))
+    else:
+        runs.failed.append(f"{name}: gomu wrote no report")
 
 
 def class_survivor(shard: Shard, verdict: Verdict, mutant: Mutant, site: str) -> None:
@@ -360,21 +688,21 @@ def class_survivor(shard: Shard, verdict: Verdict, mutant: Mutant, site: str) ->
         verdict.survived.append(site)
 
 
-def class_report(shard: Shard, verdict: Verdict, report: Path) -> None:
+def class_report(shard: Shard, verdict: Verdict, name: str, source: bytes) -> None:
     """Class every result in one of gomu's JSON reports.
 
     A report that is not gomu's shape is not judged, by name.
     """
     try:
-        data = read_report(report.read_bytes())
+        data = read_report(source)
     except decoded.UndecodableError as err:
-        verdict.unjudged.append(f"{report.name}: {err}")
+        verdict.unjudged.append(f"{name}: {err}")
         return
     results = data.results
     counted = data.counted
     if counted != len(results):
         verdict.unjudged.append(
-            f"{report.name}: gomu counted {counted} mutants and reported {len(results)}"
+            f"{name}: gomu counted {counted} mutants and reported {len(results)}"
         )
     for result in results:
         verdict.total += 1
@@ -441,32 +769,35 @@ def unmatched(shard: Shard, verdict: Verdict) -> list[str]:
     return found
 
 
-def report(args: Args, verdict: Verdict, excluded: int) -> None:
+def summary(row: str) -> None:
+    """Write the shard's counts for the totals job, where it reads them."""
+    folder = os.environ.get("MUTANTS_SUMMARY_DIR", "")
+    if not folder:
+        return
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    (Path(folder) / "go.tsv").write_text(f"{row}\n", encoding="utf-8")
+
+
+def report(named: tuple[int, int], verdict: Verdict, excluded: int) -> None:
     """Print the survivors, the reds and the summary line; write go.tsv."""
-    label = args.label
     for site in verdict.survived:
-        print(f"{label}: survived: {site}")
+        print(f"{LABEL}: survived: {site}")
     for site in verdict.not_covered:
-        print(f"{label}: not covered: {site}")
+        print(f"{LABEL}: not covered: {site}")
     for line in verdict.unjudged:
         findings.finding(LANGUAGE, f"not judged: {line}")
     for line in verdict.red:
         findings.finding(LANGUAGE, line)
-    shard = args.where.removeprefix(", ")
-    scope = f" {shard}:" if shard else ""
+    k, n = named
+    scope = f" shard {k}/{n}:" if n > 1 else ""
     print(
-        f"{label}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
+        f"{LABEL}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {excluded} excluded"
     )
-    if args.summary_dir and not verdict.unjudged:
+    if not verdict.unjudged:
         red = len(verdict.survived) + len(verdict.not_covered)
-        Path(args.summary_dir).mkdir(parents=True, exist_ok=True)
-        Path(args.summary_dir, "go.tsv").write_text(
-            f"{args.shard}\t{verdict.total}\t{verdict.killed}\t{red}"
-            f"\t{excluded}\twhole\n",
-            encoding="utf-8",
-        )
+        summary(f"{k}/{n}\t{verdict.total}\t{verdict.killed}\t{red}\t{excluded}\twhole")
     if not verdict.green:
         findings.finding(
             LANGUAGE,
@@ -477,94 +808,147 @@ def report(args: Args, verdict: Verdict, excluded: int) -> None:
         )
 
 
-def release(spelled: str) -> tuple[int, int, int] | None:
-    """Read a Go release from `go version`'s spelling.
-
-    Returns:
-        (major, minor, patch), a missing patch as 0; None when unreadable.
-
-    """
-    found = GO_RELEASE.fullmatch(spelled) or GO_RELEASE.match(spelled)
-    if not found:
-        return None
-    major, minor = typed_std.group(found, 1), typed_std.group(found, 2)
-    patch = typed_std.group(found, 3)
-    return int(major or 0), int(minor or 0), int(patch or 0)
-
-
-def older(built: str, running: str) -> bool:
-    """Whether gomu's build Go cannot read the running Go's export data.
-
-    Returns:
-        True when `built` is unreadable or an earlier release than
-        `running`; False when equal or later.
-
-    """
-    have, need = release(built), release(running)
-    return have is None or (need is not None and have < need)
-
-
-def build_go(args: Args) -> int:
-    """Refuse a gomu built with an older Go than the toolchain it runs under.
-
-    Returns:
-        0 when it may run, 1 after printing the refusal.
-
-    """
-    if not older(args.built, args.running):
-        return 0
-    spelled = args.built or "an unreadable Go"
-    findings.finding(
-        LANGUAGE,
-        f"{args.gomu} was built with {spelled}, older than the"
-        f" {args.running} it runs under —",
-        [
-            (
-                "it cannot read this toolchain's export data; rebuild it with the"
-                " repository's go:"
-            ),
-            "  mise install go:github.com/sivchari/gomu/cmd/gomu",
-        ],
-    )
-    return 1
-
-
-def report_number(path: Path) -> int:
-    """Order the reports as the shell half numbered them.
-
-    Returns:
-        The number the report is named by.
-
-    """
-    return int(path.stem)
-
-
-def main(argv: list[str]) -> int:
-    """Judge one shard, or answer `build-go`.
+def judge(shard_: Shard, runs: Runs, named: tuple[int, int]) -> int:
+    """Class every report and record, and say what the shard found.
 
     Returns:
         0 when nothing is unexplained, 1 otherwise.
 
     """
-    args = parse_args(argv)
-    if args.mode == "build-go":
-        return build_go(args)
-    scratch = Path(args.scratch)
-    shard = read_shard(args)
     verdict = Verdict()
-
-    log = (scratch / "gomu.log").read_text(encoding="utf-8")
     verdict.unjudged.extend(
-        line.strip() for line in log.splitlines() if any(s in line for s in SKIPPED)
+        line.strip()
+        for output in runs.log
+        for line in output.splitlines()
+        if any(s in line for s in SKIPPED)
     )
-    runs = (scratch / "runs.log").read_text(encoding="utf-8")
-    verdict.unjudged.extend(runs.splitlines())
+    verdict.unjudged.extend(runs.failed)
+    verdict.red.extend(malformed(shard_))
+    for name, source in runs.reports:
+        class_report(shard_, verdict, name, source)
+    verdict.red.extend(unmatched(shard_, verdict))
+    excluded = sum(1 for r in shard_.records if r.sound and r.path in shard_.population)
+    report(named, verdict, excluded)
+    return 0 if verdict.green else EXIT_RED
 
-    verdict.red.extend(malformed(shard))
-    for path in sorted((scratch / "reports").glob("*.json"), key=report_number):
-        class_report(shard, verdict, path)
-    verdict.red.extend(unmatched(shard, verdict))
 
-    excluded = sum(1 for r in shard.records if r.sound and r.path in shard.population)
-    report(args, verdict, excluded)
-    return 0 if verdict.green else 1
+def mutate_shard(
+    tools: Toolchain,
+    scratch: Path,
+    mine: list[Package],
+    files: list[tuple[str, str]],
+    top: str,
+) -> Runs:
+    """Measure the shard's packages, then run gomu on each of their files.
+
+    `files` holds every unmarked file as (import path, absolute file);
+    each is named from `top`, the repository root.
+
+    Returns:
+        What the runs left.
+
+    """
+    runs = Runs()
+    if not mine:
+        return runs
+    seen = baseline(tools, scratch, [p.path for p in mine])
+    for package in mine:
+        seconds = timeout(seen, package.path)
+        for owner, file in files:
+            if owner == package.path:
+                run = scratch / f"run-{len(runs.log) + 1}"
+                done = mutate(tools, run, file, seconds)
+                gather(runs, tools.gomu, run, relative(file, top), done)
+    return runs
+
+
+def mutated(root: Path, named: tuple[int, int], scratch: Path) -> int:
+    """Measure, mutate and judge this shard of an adopting tree.
+
+    Returns:
+        0 when nothing is unexplained, 1 otherwise.
+
+    """
+    tools = toolchain()
+    k, n = named
+    every = listing(root, tools)
+    mine = every[k - 1 :: n]
+    top = str(root)
+    files = [
+        (p.path, f"{p.directory}/{f}")
+        for p in every
+        for f in p.files
+        if not generated(Path(p.directory, f))
+    ]
+    if mine:
+        where = f", shard {k}/{n}" if n > 1 else ""
+        print(f"{LABEL}: measuring coverage of {len(mine)} package(s){where}")
+    runs = mutate_shard(tools, scratch, mine, files, top)
+    cover = scratch / "cover.out"
+    packages = {p.path: relative(p.directory, top) for p in every}
+    picked = {p.path for p in mine}
+    shard_ = Shard(
+        root=top,
+        packages=packages,
+        population={relative(f, top) for _, f in files},
+        mine={relative(f, top) for o, f in files if o in picked},
+        covered=read_coverage(
+            cover.read_text(encoding="utf-8") if cover.is_file() else "", packages
+        ),
+        records=read_records(root),
+    )
+    return judge(shard_, runs, named)
+
+
+def run(root: Path, named: tuple[int, int]) -> int:
+    """Run the leg on this shard.
+
+    Returns:
+        0 when nothing is unexplained or the leg skips, 1 otherwise.
+
+    """
+    k, n = named
+    if not has(ADOPTION, root=root):
+        print(f"{LABEL}: no {ADOPTION} tracked, skipped")
+        summary(f"{k}/{n}\tskipped")
+        return 0
+    found = patterns(root)
+    for hit in found:
+        findings.finding(
+            LANGUAGE,
+            f"pattern in {hit}",
+            [
+                f"a {ADOPTION} pattern drops whole files from the run and the count;",
+                (
+                    "record an equivalent mutant at its site instead:"
+                    f" {MARK} <type> <reason>"
+                ),
+            ],
+        )
+    if found:
+        return EXIT_RED
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            return mutated(root, named, Path(scratch))
+    except RefusedError as bad:
+        findings.finding(LANGUAGE, bad.message, bad.detail)
+        return EXIT_RED
+
+
+def main(argv: list[str]) -> int:
+    """Run the leg on the shard MUTANTS_SHARD names.
+
+    Returns:
+        The leg's status: 0 green or skipped, 1 red.
+
+    """
+    parser = argparse.ArgumentParser(
+        prog="belt mutants-go", description="Run this shard's Go mutants"
+    )
+    parser.parse_args(argv)
+    try:
+        named = shard.parse(os.environ.get(SHARD, ""), SHARD)
+    except shard.ShardError as bad:
+        findings.finding("", str(bad))
+        return EXIT_RED
+    return run(Path.cwd().resolve(), named or (1, 1))

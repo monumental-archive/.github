@@ -139,7 +139,7 @@ class Language:
 
 LANGUAGES = (
     Language("Rust", _rust, ".cargo/mutants.toml", "mutants-rust.sh"),
-    Language("Go", _go, ".gomuignore", "mutants-go.sh"),
+    Language("Go", _go, ".gomuignore", "mutants_go.py"),
     Language("Python", _python, "setup.cfg", "mutants_python.py"),
     Language("TypeScript", _typescript, "stryker.config.json", "mutants-typescript.sh"),
 )
