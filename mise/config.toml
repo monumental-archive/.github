@@ -8450,9 +8450,10 @@ files=() && workflow_files files
 description = "Workflow templates pin one released SHA; scorecard pins no reusable workflow"
 dir = "{{cwd}}"
 # Every canon pin in workflow-templates/ is one full SHA, an ancestor of
-# HEAD, that names a released tag; scorecard.yml pins the canon action
-# alone, never a reusable workflow. belt/template_pins.py has the rules
-# and their history (#28, #233, #1887); the canon is the identity's.
+# HEAD, that names a released tag; scorecard.yml pins the two canon
+# actions alone, never a reusable workflow. belt/template_pins.py has the
+# rules and their history (#28, #233, #1887, #2224); the canon is the
+# identity's.
 run = '''
 . "${ORG_BELT_DIR}/action-files.sh"
 files=() && workflow_template_files files

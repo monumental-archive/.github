@@ -13,8 +13,10 @@ Nothing reads a finding back out of a log.
    `org_finding <subject> <message> [<detail>…]`; Python imports
    `belt/findings.py` and calls `finding(subject, message, detail)`.
    Nothing else writes a record.
-2. **Each red job's issue is written from records.** The report
-   (`belt standing-issue --findings <dir>`) reads every `*.jsonl`
+2. **Each red job's issue is written from records.** The report,
+   the canon action `.github/actions/standing-issue` given
+   `findings: <dir>` (#2224), runs
+   `belt standing-issue --findings <dir>`, which reads every `*.jsonl`
    in the directory. A red job's issue lists the findings whose task
    one of its failing steps ran: named after `mise run` in the step's
    name, in a `[<task>]` prefix of its output, or the file name of a
@@ -120,12 +122,13 @@ nothing, so a check run by hand behaves as it always has. No step and
 no `[env]` names the file. The writer creates the file's directory and
 appends one line per finding.
 
-Every job of a reporting workflow (one whose `report` job runs
-`belt/standing_issue.py`) that has steps ends by uploading
-`${RUNNER_TEMP}/findings/` as `findings-<job>-<index>`, unless the run
-was cancelled, and the report job downloads every job's into one
-directory (#1933). Every job, not only those that run a belt task, so
-no way of writing a record falls outside the set;
+Every job of a reporting workflow (one whose `report` job runs the
+standing-issue action, `belt/standing_issue.py`) that has steps ends
+by uploading `${RUNNER_TEMP}/findings/` as `findings-<job>-<index>`,
+unless the run was cancelled, and the report job downloads every
+job's into one directory (#1933), which it gives the action as
+`findings:`. Every job, not only those that run a belt task, so no
+way of writing a record falls outside the set;
 `tests/test_findings_handoff.py` holds each job to it. A job that calls
 a reusable workflow has no steps of its own and uploads nothing.
 

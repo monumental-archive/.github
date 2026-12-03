@@ -1,0 +1,50 @@
+# The red-check step every reporting workflow's `report` job ends with
+# (#1887, #1966), as one canon action (#2224). The shared workflows
+# call it as `uses: $/.github/actions/standing-issue`; the copied
+# scorecard stub pins it at the same released SHA as its `canon` pin
+# (lint:template-pins). Either way the caller's contract with the belt
+# is a pin Renovate moves, never a command line a copy would freeze.
+#
+# Run it after `$/.github/actions/canon`, which exports ORG_PYTHON:
+# unset is refused by name. The belt is found from this action's own
+# path, three levels up, as the canon action's link.sh and python.sh
+# find their tree, so it reads nothing the caller wrote. It is one `run`
+# step and names no other action: inside a composite action `$/` and
+# `./` resolve against the caller, so the caller keeps the canon step.
+# It names no organisation or repository; everything else comes from
+# the `github` context.
+---
+name: standing-issue
+description: >-
+  Keep one red-check issue per red job of this run (belt
+  standing-issue). The calling step carries `if: !cancelled()` in a job
+  that runs `if: always()`: a cancelled run changes nothing, and a
+  composite action cannot skip itself on cancellation
+inputs:
+  findings:
+    description: >-
+      Directory of the run's findings records, passed as --findings
+      when given (docs/findings.md)
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Keep the red-check issue
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WORKFLOW: ${{ github.workflow }}
+        RUN_ID: ${{ github.run_id }}
+        REF: ${{ github.ref }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        FINDINGS: ${{ inputs.findings }}
+      run: |
+        : "${ORG_PYTHON:?ORG_PYTHON is unset: run the canon action before this one}"
+        args=(--workflow "${WORKFLOW}" --run-id "${RUN_ID}" --ref "${REF}"
+          --default-branch "${DEFAULT_BRANCH}")
+        if [[ -n ${FINDINGS} ]]; then
+          args+=(--findings "${FINDINGS}")
+        fi
+        "${ORG_PYTHON}" -I "${GITHUB_ACTION_PATH}/../../../belt" standing-issue "${args[@]}"
+...

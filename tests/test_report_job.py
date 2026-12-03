@@ -35,7 +35,7 @@ REMOTE = re.compile(r"^[^/]+/\.github/\.github/workflows/([^/@]+)@")
 GRANTS = {"issues": "write", "actions": "read"}
 ALWAYS = "${{ always() }}"
 NOT_CANCELLED = "${{ !cancelled() }}"
-HELPER = "belt standing-issue"
+HELPER = ".github/actions/standing-issue"
 
 Mapping = dict[str, object]
 
@@ -43,6 +43,19 @@ Mapping = dict[str, object]
 def same[T](got: T, want: T, msg: str = "") -> None:
     """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
     assert got == want, msg or None
+
+
+def helper(step: Mapping) -> bool:
+    """Say whether a step is the standing-issue action, by `$/` or a pin.
+
+    Returns:
+        True when its `uses:` names the action (#2224).
+
+    """
+    used = step.get("uses")
+    return isinstance(used, str) and (
+        used.endswith(f"/{HELPER}") or f"/{HELPER}@" in used
+    )
 
 
 def scheduled(document: Mapping) -> bool:
@@ -130,10 +143,10 @@ def report_problems(path: Path) -> list[str]:
         problems.append(f"{path.name}: report's needs: misses {', '.join(missing)}")
     if job.get("if") != ALWAYS:
         problems.append(f"{path.name}: report runs if: {job.get('if')!r}, not {ALWAYS}")
-    helper = [s for s in workflow_yaml.steps(job) if HELPER in str(s.get("run", ""))]
-    if not helper:
+    steps = [s for s in workflow_yaml.steps(job) if helper(s)]
+    if not steps:
         problems.append(f"{path.name}: report runs no {HELPER}")
-    elif any(s.get("if") != NOT_CANCELLED for s in helper):
+    elif any(s.get("if") != NOT_CANCELLED for s in steps):
         problems.append(
             f"{path.name}: report's {HELPER} step is not if: {NOT_CANCELLED}"
         )
@@ -184,7 +197,7 @@ REPORT = """\
       actions: read
     steps:
       - if: ${{{{ !cancelled() }}}}
-        run: $ORG_PYTHON -I .org-canon/belt standing-issue
+        uses: $/.github/actions/standing-issue
 """
 
 PLANTED = """\
@@ -262,7 +275,7 @@ def test_needs_misses_a_job() -> None:
 def test_cancelled_run_reaches_the_helper() -> None:
     """A helper step without the cancelled guard is red by name."""
     report = REPORT.format(needs="      - one\n      - two").replace(
-        "      - if: ${{ !cancelled() }}\n        run", "      - run"
+        "      - if: ${{ !cancelled() }}\n        uses", "      - uses"
     )
     found = plant(report)
     same(
