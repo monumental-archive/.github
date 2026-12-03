@@ -1950,7 +1950,7 @@ jobs:
       zenodo-token: ${{ secrets.zenodo-token }}
 
   # A tag is immutable, so a publish that dies spends its version number
-  # and leaves the draft `release/tag-release.sh` cut sitting there — the
+  # and leaves the draft `belt tag-release` cut sitting there — the
   # release correctly burned, the residue outside the taxonomy. Nothing
   # cleaned it up and nothing noticed: the evidence walk, the tag walk
   # and `derive vex-subjects` all enumerate NON-DRAFT releases and
