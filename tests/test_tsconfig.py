@@ -18,7 +18,6 @@ tests/test_tsconfig_dials.py and tests/test_biome.py.
 """
 
 import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -29,6 +28,7 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 # The task the rows report under, as a caller's name reaches the module.
 TASK = "lint:tsconfig-dials"

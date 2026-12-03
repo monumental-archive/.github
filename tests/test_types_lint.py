@@ -7,26 +7,28 @@ before tsc runs (no project, tsc missing, `@ts-nocheck`, a bare
 `@ts-expect-error`, dependencies not installed), tsc's own red, a
 listing that fails, the escaped file and the pass.
 
-Two rows hold the cull of #2191: a tsconfig tsc cannot parse, and a
-project that follows `references` into another, are tsc's own reds
-under `-p`, so the command asks nothing of the config before the run.
+Three rows hold the cull of #2191: a tsconfig tsc cannot parse, and a
+project declaring `references` beside a program of its own, are tsc's
+own reds under `-p` and the org's flags; a solution config checks
+nothing while its projects are checked. The command asks nothing of
+the config before the run.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
 import re
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import types_lint
+from belt import typed_std, types_lint
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 TASK = "lint:types"
 FLAGS = support.MISE / "tsc-flags.txt"
@@ -39,8 +41,7 @@ NOCHECK_REMEDY = (
     "  use @ts-expect-error with a written reason on the single line that needs it"
 )
 BARE_REMEDY = (
-    "  the compiler retires the directive when the error goes; it cannot supply"
-    " the why"
+    "  the compiler retires the directive when the error goes; it cannot supply the why"
 )
 # A stand-in tsc that checks clean and cannot list a program's files.
 NO_LISTING = """\
@@ -135,7 +136,11 @@ def test_tsc_missing_is_a_finding(
     tree = planted(CLEAN)
     monkeypatch.setenv("PATH", str(tree / "nothing"))
     status = command()
-    assert (status, *capfd.readouterr()) == (1, "", f"{TASK}: tsc missing from the belt\n")
+    assert (status, *capfd.readouterr()) == (
+        1,
+        "",
+        f"{TASK}: tsc missing from the belt\n",
+    )
 
 
 def test_ts_nocheck_is_refused_by_file_and_line(
@@ -196,8 +201,10 @@ def test_dependencies_not_installed_are_refused(
     assert (status, out) == (1, "")
     assert err.splitlines() == [
         f"{TASK}: dependencies are not installed, so their types cannot be read",
-        "  install from the tracked lockfile before checking (a check against"
-        " absent types",
+        (
+            "  install from the tracked lockfile before checking (a check against"
+            " absent types"
+        ),
         "  is not a weaker check, it is a green one that resolved nothing)",
     ]
 
@@ -236,7 +243,7 @@ def test_every_project_clean_and_every_file_covered_passes(
 def test_tsc_s_own_red_is_the_status(
     planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """tsc prints why; nothing is added and nothing else is checked."""
+    """Tsc prints why; nothing is added and nothing else is checked."""
     planted(CLEAN | {"src/b.ts": 'export const b: number = "two";\n'})
     status = command()
     out, err = capfd.readouterr()
@@ -298,8 +305,27 @@ def test_a_project_declaring_references_is_tsc_s_red(
     status = command()
     out, err = capfd.readouterr()
     assert (status, err) == (1, "")
-    found = re.findall(r"app/tsconfig\.json\(2,18\): error (TS[0-9]+):", out)
+    found = [
+        typed_std.group(m, 1)
+        for m in re.finditer(r"app/tsconfig\.json\(2,18\): error (TS[0-9]+):", out)
+    ]
     assert found == codes, out
+
+
+def test_a_solution_config_checks_nothing_and_its_projects_are_checked(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`files: []` + `references`: inert, every file in a project's program."""
+    planted({
+        "package.json": MODULE,
+        "tsconfig.json": '{"files": [], "references": [{"path": "./lib"}]}\n',
+        "lib/tsconfig.json": COMPOSITE,
+        "lib/src/b.ts": "export const b: number = 1;\n",
+    })
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out == f"{TASK}: 2 project(s) checked, 1 files covered\n"
 
 
 def test_tracked_typescript_no_project_checks_is_named(
@@ -347,7 +373,11 @@ def test_the_flags_are_every_word_outside_the_comments(tmp_path: Path) -> None:
 def test_a_listing_is_read_relative_to_the_tree() -> None:
     """Under the tree, relative; anywhere else, as printed."""
     text = "/t/src/a.ts\n/lib/lib.es5.d.ts\n/tx/b.ts\n"
-    assert types_lint.listed(text, "/t") == {"src/a.ts", "/lib/lib.es5.d.ts", "/tx/b.ts"}
+    assert types_lint.listed(text, "/t") == {
+        "src/a.ts",
+        "/lib/lib.es5.d.ts",
+        "/tx/b.ts",
+    }
 
 
 def test_a_line_that_is_not_utf8_is_shown_replaced(tmp_path: Path) -> None:

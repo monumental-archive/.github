@@ -26,10 +26,13 @@ In order, each a red that ends the run:
 - tsc's own red on a project, with its status: tsc printed why.
 - Tracked TypeScript no project's program lists.
 
-A tsconfig tsc cannot parse, and a project that follows `references`
-into another, are tsc's own reds under `-p` (TS1005, TS5023, TS6046,
-TS5024, TS5083, TS6305; measured, tsc 7.0.2), so neither is asked of
-the config before the run.
+Neither a tsconfig tsc cannot parse nor `references` is asked of the
+config before the run (#2191, measured on tsc 7.0.2). The first is
+tsc's own red under `-p`, by its diagnostic (TS1005, TS5023, TS6046,
+TS5024, TS5083). References are never followed: a project declaring
+them beside a program of its own is tsc's red under the org's
+`--noEmit` (TS6306, TS6310), and a solution config (`files: []`)
+checks nothing while each project it names is checked on its own.
 
 Usage: belt types-lint --flags <tsc-flags.txt>
 """
@@ -107,8 +110,10 @@ def suppressions(sources: list[str]) -> bool:
             "@ts-nocheck disables checking for an entire file",
             [
                 *banned,
-                "use @ts-expect-error with a written reason on the single line "
-                "that needs it",
+                (
+                    "use @ts-expect-error with a written reason on the single line "
+                    "that needs it"
+                ),
             ],
         )
         return True
@@ -119,8 +124,10 @@ def suppressions(sources: list[str]) -> bool:
             "@ts-expect-error without a written reason",
             [
                 *bare,
-                "the compiler retires the directive when the error goes; it "
-                "cannot supply the why",
+                (
+                    "the compiler retires the directive when the error goes; it "
+                    "cannot supply the why"
+                ),
             ],
         )
         return True
@@ -147,7 +154,7 @@ def check(tsc: str, configs: list[str], flags: list[str]) -> tuple[int, set[str]
 
     """
     seen: set[str] = set()
-    here = os.getcwd()
+    here = str(Path.cwd())
     # tsc is Go, whose working directory is $PWD where that names this
     # one: stated, its listing is prefixed by `here`, symlinks and all.
     env = os.environ | {"PWD": here}
@@ -162,8 +169,16 @@ def check(tsc: str, configs: list[str], flags: list[str]) -> tuple[int, set[str]
             if done.returncode != 0:
                 return done.returncode, seen
             files = subprocess.run(
-                [tsc, "-p", cfg, "--noEmit", "--noCheck", "--listFiles"]
-                + ["--tsBuildInfoFile", str(Path(work) / f"{count}.info")],
+                [
+                    tsc,
+                    "-p",
+                    cfg,
+                    "--noEmit",
+                    "--noCheck",
+                    "--listFiles",
+                    "--tsBuildInfoFile",
+                    str(Path(work) / f"{count}.info"),
+                ],
                 capture_output=True,
                 text=True,
                 env=env,
@@ -197,23 +212,20 @@ def main(argv: list[str]) -> int:
     if not configs:
         findings.finding(
             "",
-            "TypeScript is tracked but no tsconfig.json is — copy scaffold/tsconfig.json",
-            ["tsc refuses a file list when a project exists, so a project is how the org checks"],
+            (
+                "TypeScript is tracked but no tsconfig.json is — copy "
+                "scaffold/tsconfig.json"
+            ),
+            [
+                (
+                    "tsc refuses a file list when a project exists, so a project "
+                    "is how the org checks"
+                )
+            ],
         )
         return 1
     tsc = tsconfig.compiler()
-    if tsc is None or suppressions(sources):
-        return 1
-    if tracked.tracked(*MANIFESTS) and not Path("node_modules").is_dir():
-        findings.finding(
-            "",
-            "dependencies are not installed, so their types cannot be read",
-            [
-                "install from the tracked lockfile before checking (a check against "
-                "absent types",
-                "is not a weaker check, it is a green one that resolved nothing)",
-            ],
-        )
+    if tsc is None or suppressions(sources) or uninstalled():
         return 1
     status, seen = check(tsc, configs, flag_words(args.flags))
     if status:
@@ -225,8 +237,10 @@ def main(argv: list[str]) -> int:
             "tracked TypeScript that no project checks",
             [
                 *escaped,
-                "add it to a project's include, or give it a project — an excluded "
-                "file is",
+                (
+                    "add it to a project's include, or give it a project — an "
+                    "excluded file is"
+                ),
                 "unchecked, and the gate cannot tell that apart from checked-and-clean",
             ],
         )
@@ -234,3 +248,26 @@ def main(argv: list[str]) -> int:
     covered = len(set(sources))
     print(f"{TASK}: {len(configs)} project(s) checked, {covered} files covered")
     return 0
+
+
+def uninstalled() -> bool:
+    """Refuse a check that would resolve no dependency's types.
+
+    Returns:
+        True after a finding: a package.json tracked, no node_modules.
+
+    """
+    if tracked.tracked(*MANIFESTS) and not Path("node_modules").is_dir():
+        findings.finding(
+            "",
+            "dependencies are not installed, so their types cannot be read",
+            [
+                (
+                    "install from the tracked lockfile before checking (a check "
+                    "against absent types"
+                ),
+                "is not a weaker check, it is a green one that resolved nothing)",
+            ],
+        )
+        return True
+    return False

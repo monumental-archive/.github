@@ -207,9 +207,7 @@ def judged(doc: object, flags_file: Path = FLAGS_FILE) -> int:
     return tsconfig_dials.check(flags_file, "tsconfig.json", text)
 
 
-def test_a_config_at_the_org_level_passes(
-    capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_config_at_the_org_level_passes(capfd: pytest.CaptureFixture[str]) -> None:
     """Built from the delivered level itself, so it cannot drift."""
     status = judged({"compilerOptions": dict(REQUIRED)})
     out = capfd.readouterr().out
@@ -218,7 +216,7 @@ def test_a_config_at_the_org_level_passes(
 
 
 def test_the_scaffold_stub_passes_its_own_check(
-    capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A scaffold that fails the org's gate is worse than none."""
     stub = decoded.load_json(
@@ -232,7 +230,7 @@ def test_the_scaffold_stub_passes_its_own_check(
 
 
 def test_a_stripped_config_fails_with_every_dial_named(
-    capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The old scaffold instruction, refused, and told what is missing."""
     status = judged({"compilerOptions": {"lib": ["es2025"], "module": "nodenext"}})
@@ -243,7 +241,7 @@ def test_a_stripped_config_fails_with_every_dial_named(
 
 
 def test_one_weaker_dial_fails_the_whole_config(
-    capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The fixture's actual state."""
     options = dict(REQUIRED)
@@ -255,7 +253,7 @@ def test_one_weaker_dial_fails_the_whole_config(
 
 
 def test_a_config_without_ts_extension_imports_fails(
-    capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """One import form, the file on disk, so every config states it (#2107)."""
     options = dict(REQUIRED)
@@ -273,7 +271,7 @@ def test_a_config_with_no_compiler_options_fails() -> None:
 
 
 def test_a_compileroptions_that_is_not_an_object_fails(
-    capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Malformed input gets a sentence, not a traceback."""
     status = judged({"compilerOptions": []})
@@ -283,7 +281,7 @@ def test_a_compileroptions_that_is_not_an_object_fails(
 
 
 def test_a_resolved_config_that_is_not_an_object_fails(
-    capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The shrunk example, `[]`: a sentence, not AttributeError (#1555)."""
     shapes: tuple[object, ...] = ([], 1, "x")
@@ -294,9 +292,7 @@ def test_a_resolved_config_that_is_not_an_object_fails(
         assert "did not resolve to an object" in err
 
 
-def test_unresolvable_json_fails(
-    capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_unresolvable_json_fails(capfd: pytest.CaptureFixture[str]) -> None:
     """Output from tsc that is not JSON must not pass."""
     status = judged(None)
     err = capfd.readouterr().err
@@ -304,9 +300,7 @@ def test_unresolvable_json_fails(
     assert "did not resolve" in err
 
 
-def test_a_flags_file_naming_no_dial_fails(
-    capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_flags_file_naming_no_dial_fails(capfd: pytest.CaptureFixture[str]) -> None:
     """An empty level would silently pass every repo in the org."""
     status = judged({"compilerOptions": {}}, flags("# nothing but prose"))
     err = capfd.readouterr().err
@@ -315,7 +309,7 @@ def test_a_flags_file_naming_no_dial_fails(
 
 
 def test_a_flags_file_the_check_cannot_read_fails(
-    capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Refuse rather than enforce a subset nobody chose."""
     level = flags("--strict", "--target es2025")

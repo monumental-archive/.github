@@ -34,6 +34,7 @@ Usage: belt biome {lint,fix} --org F --domains F --nursery F
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -74,12 +75,18 @@ def refused(task: str, paths: list[str]) -> bool:
             "a repo declares its biome domains in a root biome.json and nowhere else",
             [
                 *(f"tracked: {path}" for path in nested),
-                "a nested config takes root:false + extends and may then switch a "
-                "rule off in one",
-                "subtree — biome's own monorepo guide demonstrates exactly that; the "
-                "org has no",
-                "such surface. A .jsonc root is refused for the plainer reason: one "
-                "shape, one name.",
+                (
+                    "a nested config takes root:false + extends and may then switch a "
+                    "rule off in one"
+                ),
+                (
+                    "subtree — biome's own monorepo guide demonstrates exactly that; "
+                    "the org has no"
+                ),
+                (
+                    "such surface. A .jsonc root is refused for the plainer reason: "
+                    "one shape, one name."
+                ),
             ],
         )
         return True
@@ -89,6 +96,17 @@ def refused(task: str, paths: list[str]) -> bool:
         )
         return True
     return task == "lint:biome" and biome_suppressions.check(paths) != 0
+
+
+def executable() -> str:
+    """Find the belt's biome on PATH, as the run finds it.
+
+    Returns:
+        Its path; the bare name where PATH has none, for the run's own
+        error.
+
+    """
+    return shutil.which("biome") or "biome"
 
 
 def counts(report: Path) -> list[int] | None:
@@ -123,8 +141,14 @@ def lint(paths: list[str]) -> int:
     with tempfile.TemporaryDirectory() as work:
         report = Path(work) / "report.json"
         subprocess.run(
-            ["biome", "ci", *config, "--reporter=json", f"--reporter-file={report}"]
-            + paths,
+            [
+                executable(),
+                "ci",
+                *config,
+                "--reporter=json",
+                f"--reporter-file={report}",
+                *paths,
+            ],
             stdout=subprocess.DEVNULL,
             check=False,
         )
@@ -134,16 +158,20 @@ def lint(paths: list[str]) -> int:
             "",
             "biome's JSON summary is not the shape this task reads — the reporter is",
             [
-                "experimental and may move in a PATCH release, so a shape change "
-                "fails rather than",
-                "silently counting zero. Re-read the reporter output and update the "
-                "task.",
+                (
+                    "experimental and may move in a PATCH release, so a shape change "
+                    "fails rather than"
+                ),
+                (
+                    "silently counting zero. Re-read the reporter output and update "
+                    "the task."
+                ),
             ],
         )
         return 1
     errors, warnings, infos = found
     if errors + warnings + infos:
-        subprocess.run(["biome", "ci", *config, *paths], check=False)
+        subprocess.run([executable(), "ci", *config, *paths], check=False)
         findings.finding(
             "",
             f"{errors} error(s), {warnings} warning(s), {infos} info(s) — every "
@@ -162,7 +190,7 @@ def fix(paths: list[str]) -> int:
         biome's status.
 
     """
-    command = ["biome", "check", "--config-path", GENERATED, "--write", *paths]
+    command = [executable(), "check", "--config-path", GENERATED, "--write", *paths]
     return subprocess.run(command, check=False).returncode
 
 

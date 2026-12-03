@@ -1496,9 +1496,9 @@ dir = "{{cwd}}"
 # browser project the compiler refuses `node:fs` (TS2591) only until a
 # dependency's own types pull Node in (vite's do), so biome's rule is
 # the only check there. A tsconfig tsc refuses ends the task by name:
-# `mise/tsconfig-resolve.sh` does the resolving for this task,
-# `fix:biome` and `lint:tsconfig-dials` (#2133), and
-# `mise/biome-generate.sh` the generator call for the first two.
+# belt/tsconfig.py does the resolving for this task, `fix:biome` and
+# `lint:tsconfig-dials` (#2133), and `belt biome` (belt/biome.py) runs
+# the generator and biome for the first two (#2191).
 # Measured on monumental-archive with its 46 per-file comments removed:
 # noNodejsModules 55 → 0, every diagnostic 583 → 528.
 #
@@ -2549,11 +2549,15 @@ dir = "{{cwd}}"
 # Per project with `-p`, never `tsc -b`: build mode refuses every
 # compiler option it is handed (TS5094), so the org's flags and
 # reference-following are mutually exclusive, and enforcement wins.
-# Project references are therefore refused outright rather than half
-# supported — under `-p` a referenced project's declarations do not
-# exist (TS6305) and the alternative is a build that writes. TS 7 checks
-# ~360 files a second, so the build-orchestration case references exist
-# to solve is not one the org has.
+# References are never followed, and need no refusal of their own
+# (#2191, measured on tsc 7.0.2): a project that declares them and has a
+# program of its own is tsc's red under the org's `--noEmit` (a
+# referenced project may not disable emit, TS6310, and must be
+# composite, TS6306); a solution config (`files: []`) checks nothing,
+# and each project it names is a tracked tsconfig checked here on its
+# own, at the org's level. TS 7 checks ~360 files a second, so the
+# build-orchestration case references exist to solve is not one the org
+# has.
 #
 # `--noEmit` is not optional: without it tsc writes .js beside the
 # sources, and writes it even when checking FAILED (noEmitOnError
@@ -2564,12 +2568,12 @@ dir = "{{cwd}}"
 # is checked instead: every tracked .ts file must appear in some
 # project's program. A repo cannot `exclude` its way to a green gate.
 #
-# What each config SAYS is asked of the compiler, through the one
-# resolver (mise/tsconfig-resolve.sh, #2133), never of the file's text:
-# `references` used to be found by a grep, so the word in a comment was
-# a finding (mise/tsconfig-references.sh). A config tsc cannot parse
-# ends the task there, with the compiler's message. The projects are mise/tsconfig-files.sh's, the
-# selection `lint:tsconfig-dials` and `lint:biome` read too.
+# What each config SAYS is the compiler's to answer, never the file's
+# text: a config tsc cannot parse is tsc's own red under `-p`, with its
+# diagnostic (measured, tsc 7.0.2, #2191). The projects are
+# belt/tsconfig.py's, the selection `lint:tsconfig-dials` and
+# `lint:biome` read too. The logic is `belt types-lint`
+# (belt/types_lint.py, #2191).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/types"
 
 # The other half of the TypeScript level, and the half `lint:types`
@@ -2616,15 +2620,15 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/types"
 # `--showConfig` does not materialise a default for a dial the config
 # never mentions, which is the only reason "absent" is detectable.
 #
-# The resolving is mise/tsconfig-resolve.sh's, shared with `lint:biome`
+# The resolving is belt/tsconfig.py's, shared with `lint:biome`
 # (#2133): `--showConfig` exits 0 on a tsconfig it cannot parse and
 # prints the keys it could read, so a config with every dial beside one
-# unknown option used to pass here. The script asks tsc a second time
+# unknown option used to pass here. The resolver asks tsc a second time
 # whether the config parses, and a config it refuses is a finding with
 # the compiler's message, never "every dial absent".
 #
 # Same config enumeration as `lint:types`, because it is the same
-# function: mise/tsconfig-files.sh (#2133). A config one task checks and
+# function: belt/tsconfig.py's `projects` (#2133). A config one task checks and
 # the other does not is a program checked at a level nobody stated.
 [tasks."lint:tsconfig-dials"]
 description = "Every tracked tsconfig.json states the org's dials, none weaker (#699)"

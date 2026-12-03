@@ -456,7 +456,8 @@ def run(
     named = ", ".join(sorted(claimed)) if claimed else "none"
     print(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "
-        f"noNodejsModules off in {node} Node project(s)"
+        f"noNodejsModules off in {node} Node project(s)",
+        flush=True,
     )
     return 0
 

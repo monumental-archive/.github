@@ -88,9 +88,7 @@ when = []
 [tools.jq]
 # lint:audit-scheduled calls it with no guard. The finding writer
 # (findings.sh) encodes each record with it, so every task whose belt
-# script reports a finding calls it too (#1934). tsconfig-resolve.sh
-# writes its scratch tsconfig with it, and tsconfig-references.sh reads
-# the resolved document with it, for lint:types (#2133).
+# script reports a finding calls it too (#1934).
 tasks = [
   "break:check",
   "commits:check",
@@ -100,7 +98,6 @@ tasks = [
   "lint:badges",
   "lint:belt-current",
   "lint:bestpractices",
-  "lint:biome",
   "lint:biome-domains",
   "lint:canon-pins",
   "lint:citation",
@@ -121,8 +118,6 @@ tasks = [
   "lint:source-attest",
   "lint:sql",
   "lint:template-pins",
-  "lint:tsconfig-dials",
-  "lint:types",
   "lint:typescript-properties",
   "lint:vendored",
   "test:pgrx",
@@ -175,32 +170,16 @@ tasks = ["lint:python", "lint:scaffold-assembly"]
 when = ["*.py", "*.pyi", "scaffold/"]
 
 [tools."aqua:biomejs/biome"]
-# Everything lint:biome selects, JSON and CSS included: every repository
-# tracks renovate.json, so in practice every repository needs it.
+# Every repository: lint:biome's guard is belt/biome.py's (#2191), and
+# it selects JSON and CSS too, which every repository tracks
+# (renovate.json), so a `when` would name every repository anyway.
 tasks = ["lint:biome", "lint:biome-domains", "lint:scaffold-assembly"]
-when = [
-  "*.cjs",
-  "*.css",
-  "*.cts",
-  "*.gql",
-  "*.graphql",
-  "*.js",
-  "*.json",
-  "*.jsonc",
-  "*.jsx",
-  "*.mjs",
-  "*.mts",
-  "*.ts",
-  "*.tsx",
-  "mise/biome-domains.tsv",
-  "scaffold/",
-]
 
 [tools."github:microsoft/typescript-go"]
 # lint:tsc-flags rules on the pinned compiler's options with no guard.
-# lint:biome resolves every tracked tsconfig.json through
-# mise/biome-generate.sh (#2116), before biome runs; the resolving is
-# mise/tsconfig-resolve.sh's, for it and lint:tsconfig-dials (#2133).
+# lint:biome resolves every tracked tsconfig.json before biome runs
+# (#2116); the resolving is belt/tsconfig.py's, for it and
+# lint:tsconfig-dials (#2133).
 tasks = [
   "lint:biome",
   "lint:scaffold-assembly",
@@ -297,6 +276,7 @@ tasks = [
   "lint:test-adoption",
   "lint:tracks",
   "lint:tsconfig-dials",
+  "lint:types",
   "lint:typescript-properties",
   "lint:vex-one-per-merge",
   "lint:workflow-shell",
