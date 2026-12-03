@@ -724,7 +724,8 @@ def test_a_major_that_is_no_number_is_red_by_name(
     """A major that is not a number stops the union, named."""
     as_task(TASK)
     for bad in ("pg16", "016", ""):
-        refused(lambda bad=bad: pgrx_env.union([("first@0.1.0", "17"), ("s@1", bad)]))
+        with pytest.raises(pgrx_env.RefusedError):
+            pgrx_env.union([("first@0.1.0", "17"), ("s@1", bad)])
         want = [f"{TASK}: s@1 names no Postgres major: '{bad}'"]
         assert want == capsys.readouterr().err.splitlines()
 
@@ -1114,6 +1115,16 @@ def test_a_failed_icu_listing_is_red(
     assert "pin them" not in capsys.readouterr().err
 
 
+def no_postgres(_major: str, _env: object) -> dict[str, str]:
+    """Stand in for pgrx_env.postgres: PostgresCase holds it.
+
+    Returns:
+        Nothing.
+
+    """
+    return {}
+
+
 @fixture
 def with_icu(icu_case: IcuCase, monkeypatch: pytest.MonkeyPatch) -> IcuCase:
     """Pin pg17 and pg18 against ICU 78 and 79, both pinned.
@@ -1127,7 +1138,7 @@ def with_icu(icu_case: IcuCase, monkeypatch: pytest.MonkeyPatch) -> IcuCase:
     """
     icu_case.postgres({"17.6.0": homebrew(78), "18.1.0": homebrew(79)})
     icu_case.icu({"78.3": True, "79.1": True})
-    monkeypatch.setattr(pgrx_env, "postgres", lambda *_: {})
+    monkeypatch.setattr(pgrx_env, "postgres", no_postgres)
     monkeypatch.setenv("CLANG_PATH", "/opt/clang")
     return icu_case
 

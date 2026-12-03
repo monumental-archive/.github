@@ -20,7 +20,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import gate_surface, pgrx_env, pgrx_postgres, rust_task, tree, typed_std
+from belt import (
+    belt_scripts,
+    gate_surface,
+    pgrx_env,
+    pgrx_postgres,
+    rust_task,
+    tree,
+    typed_std,
+)
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -265,7 +273,7 @@ def test_a_belt_call_sources_the_script_and_calls_the_function(
 ) -> None:
     """The function's status and output; stdin reaches it."""
     os.environ |= {"PLANT_STDOUT": "16,17", "PLANT_STDIN_STATUS": "2"}
-    ladder = rust_task.script(planted.belt, "clippy-ladder.sh")
+    ladder = belt_scripts.script(planted.belt, "clippy-ladder.sh")
     got = rust_task.belt_call(ladder, "org_plant_stdin", stdin="lines")
     assert got == (2, "16,17\n")
     assert (planted.tmp / "stdin").read_text(encoding="utf-8") == "lines"

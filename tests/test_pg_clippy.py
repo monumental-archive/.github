@@ -288,6 +288,16 @@ def test_a_red_surface_is_never_a_workspace_with_no_extension(
     assert not out
 
 
+def no_number(_records: str) -> list[tuple[str, str]]:
+    """Stand in for pgrx_env.highest: a major no build could take.
+
+    Returns:
+        One extension, its major not a number.
+
+    """
+    return [("ext@0.1.0", "pg17")]
+
+
 def test_a_major_that_is_not_a_number_is_red(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
@@ -298,7 +308,7 @@ def test_a_major_that_is_not_a_number_is_red(
     The derivation names a major no build could take, which
     gate_surface.py never writes.
     """
-    monkeypatch.setattr(pgrx_env, "highest", lambda _: [("ext@0.1.0", "pg17")])
+    monkeypatch.setattr(pgrx_env, "highest", no_number)
     planted_state.enter(monkeypatch)
     status = pg_clippy.main([])
     out, err = capfd.readouterr()

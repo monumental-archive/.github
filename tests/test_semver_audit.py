@@ -91,6 +91,16 @@ def provisioned(_env: object) -> str:
     return os.environ.get("PLANT_DEFAULT", "")
 
 
+def corrected(_env: object) -> dict[str, str]:
+    """Stand in for pgrx_env.sdk: nothing to correct off a Mac.
+
+    Returns:
+        No correction.
+
+    """
+    return {}
+
+
 def checked(majors: str, _env: object) -> None:
     """Stand in for pgrx_env.icu_check (#1774): log, answer PLANT_ICU_CHECK.
 
@@ -277,7 +287,7 @@ class Planted:
         for name, value in (self.env | env).items():
             self.monkeypatch.setenv(name, value)
         self.monkeypatch.setattr(pgrx_env, "provision", provisioned)
-        self.monkeypatch.setattr(pgrx_env, "sdk", lambda _: {})
+        self.monkeypatch.setattr(pgrx_env, "sdk", corrected)
         self.monkeypatch.setattr(pgrx_env, "icu_check", checked)
         self.monkeypatch.setattr(pgrx_env, "major_env", marked)
         self.capfd.readouterr()

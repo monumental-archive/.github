@@ -1077,20 +1077,25 @@ def test_a_leg_that_lets_mise_run_install_is_named() -> None:
 
 
 def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
+    tmp_path: Path,
+    canon: support.Canon,
     env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The reader follows a script's code, never its comments (#1408).
 
-    coverage-run.sh's comments name `coverage:check`. `scripts()` once
-    reassigned the text it searched for task names to each followed
-    file's whole source, comments included, so a step sourcing such a
-    script (pgrx-env.sh, until #2191) seemed to reach
-    coverage-measure.sh and call Go.
+    `scripts()` once reassigned the text it searched for task names to
+    each followed file's whole source, comments included, so a step
+    sourcing a script whose comments name `coverage:check` (pgrx-env.sh,
+    until #2191) seemed to reach coverage-measure.sh and call Go. The
+    script is planted, so the row outlives the canon's own shell.
     """
+    planted = "# Named, never run: coverage:check.\nplanted() { :; }\n"
+    root = canon(tmp_path, stubs={"mise/planted-comment.sh": planted})
+    monkeypatch.setattr(f"{__name__}.CANON", root)
     job: Job = {
-        "steps": [{"name": "Planted", "run": '. "${ORG_BELT_DIR}/coverage-run.sh"'}]
+        "steps": [{"name": "Planted", "run": '. "${ORG_BELT_DIR}/planted-comment.sh"'}]
     }
-    assert "coverage:check" in (CANON / "mise" / "coverage-run.sh").read_text("utf-8")
     nothing: tuple[set[str], set[str]] = (set(), set())
     assert nothing == calls(job, carries=True, env=env)
 
