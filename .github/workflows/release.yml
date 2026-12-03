@@ -160,8 +160,9 @@ jobs:
     permissions:
       # Two readers, both of them ambient-token reads of this
       # repository's own contents: the checkout below, and the
-      # `gh release` view and asset download generate-pgrx-upgrade.sh
-      # performs against `github.token` to derive the pgrx upgrade path.
+      # `gh` release listing and asset download that
+      # `belt generate-pgrx-upgrade` performs against `github.token` to
+      # derive the pgrx upgrade path.
       #
       # The notes need nothing here. `stele derive release-plan` builds
       # the changelog from the local history and renders pull-request
@@ -225,7 +226,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.prepare.outputs.version }}
           PREV_MANIFEST: ${{ steps.prepare.outputs.current }}
-        run: .org-canon/release/generate-pgrx-upgrade.sh
+        run: |
+          "${ORG_PYTHON}" -I .org-canon/belt generate-pgrx-upgrade \
+            --repo "${GITHUB_REPOSITORY}" --version "${VERSION}" \
+            --prev-manifest "${PREV_MANIFEST}"
 
       - name: Re-derive the coverage floor
         # Derived state, like the version and the changelog beside it

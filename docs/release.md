@@ -1291,7 +1291,7 @@ correctness-by-patching; this is the same knowledge by design):
   state written by humans, and forgetting it burned immutable version
   numbers; PostGIS and TimescaleDB both generate theirs from the
   canonical schema for the same reason). On every Release-PR refresh,
-  `release/generate-pgrx-upgrade.sh` takes the previous release's
+  `belt generate-pgrx-upgrade` takes the previous release's
   generated schema — out of its own signed tarball — and the
   candidate's, and derives `<ext>--<prev>--<new>.sql`:
   `CREATE OR REPLACE` for changed and new functions, `DROP` for removed
