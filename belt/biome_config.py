@@ -29,8 +29,7 @@ trigger package MUST claim it, because a react repo that stays silent
 would otherwise get react's rules turned off by this very mechanism.
 
 Over-claiming is deliberately legal. Naming a domain the repo has no
-dependency for turns rules ON, and the hazard is one-directional — the
-`lint:python-target` shape.
+dependency for turns rules ON, and the hazard is one-directional.
 
 One rule has no domain and is still a fact about the project rather than
 the org: `correctness/noNodejsModules`, which forbids `node:fs` and is

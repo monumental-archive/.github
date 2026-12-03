@@ -20,7 +20,7 @@ org_identity() { # usage: org_identity <field> -> value on stdout
   : "${ORG_CANON_DIR:?unset — no belt (CI: MISE_GLOBAL_CONFIG_FILE; local: lefthook run post-checkout)}"
   local file="${ORG_CANON_DIR}/security/identity.toml"
   if [[ ! -f ${file} ]]; then
-    org_finding "" "${file} missing — a tree carrying the belt owes the identity declaration (#579, lint:canon-policy)"
+    org_finding "" "${file} missing — a tree carrying the belt owes the identity declaration (#579)"
     return 1
   fi
   local value

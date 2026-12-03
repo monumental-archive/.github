@@ -10,8 +10,7 @@
 # Read via `${ORG_BELT_DIR}/identity.sh`, the one reader — tasks never
 # parse this file themselves, so the belt cannot disagree with itself
 # about what a field means. An adopter of the belt states their own
-# facts here instead of grepping the tasks; lint:canon-policy refuses
-# a tree that carries the belt without this document.
+# facts here instead of grepping the tasks.
 
 # The canon repository: the tree every pin, lefthook ref and preset
 # reference must name (lint:canon-pins, lint:template-pins,
