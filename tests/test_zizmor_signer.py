@@ -926,11 +926,8 @@ class Task:
         doc.write_text(json.dumps(document), encoding="utf-8")
         self.log = tmp / "zizmor.log"
         self.file = tmp / "findings.jsonl"
-        config = decoded.load_toml((HERE / "config.toml").read_bytes())
-        tasks = decoded.as_object(config["tasks"], "tasks")
-        body = decoded.as_str(decoded.as_object(tasks[TASK], TASK)["run"], "run")
         self.track_tree(root)
-        run = self.task_run(TASK, body)
+        run = self.task_run(TASK)
         return subprocess.run(
             run.argv,
             capture_output=True,

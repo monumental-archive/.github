@@ -8,7 +8,7 @@ GitHub-owned action was reported forbidden (reproduced by the stele#386
 lane). And an action published from `actions/<name>/action.yml` was read
 by none of the three. The three now share mise/action-files.sh.
 
-Each task's own body, read from mise/config.toml, runs in a planted git
+Each task's own file, runs in a planted git
 tree with the belt directory as ORG_BELT_DIR, so the selection, the
 identity reader and pinact's config are the real ones. zizmor is
 replaced by a stub that records what it was given: the row is about
@@ -26,6 +26,7 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 
 import json
 import os
+import re
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -42,16 +43,6 @@ BELT = support.MISE
 GIT = support.tool("git")
 SHA = "0123456789abcdef0123456789abcdef01234567"
 CHECKOUT = f"actions/checkout@{SHA} # v6.0.0"
-
-
-def body(task: str) -> str:
-    """Read a task's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    return decoded.as_str(task_table(task)["run"], f"{task}.run")
 
 
 def task_table(task: str) -> dict[str, object]:
@@ -192,8 +183,9 @@ class Planted:
         """
         as_mise = self.task_run(
             "lint:zizmor",
+            "#!/usr/bin/env bash\nset -euo pipefail\n"
             '. "${ORG_BELT_DIR}/action-files.sh"; files=() && action_files files;'
-            ' printf "%s\\0" "${files[@]}"',
+            ' printf "%s\\0" "${files[@]}"\n',
         )
         done = subprocess.run(
             as_mise.argv,
@@ -677,9 +669,10 @@ def test_a_widened_live_setting_is_drift_by_name(
 @pytest.mark.usefixtures("allowlist_audit")
 @pytest.mark.parametrize("task", ["lint:actions-allowed", "audit:actions-allowlist"])
 def test_the_lint_and_the_audit_read_one_list(task: str) -> None:
-    """Neither task body spells a pattern of its own."""
-    text = body(task)
-    assert '. "${ORG_BELT_DIR}/actions-allowed.sh"' in text
+    """Neither task file spells a pattern of its own."""
+    text = support.task_file(task).read_text(encoding="utf-8")
+    source = r'^\. "\$\{ORG_BELT_DIR(:\?)?\}/actions-allowed\.sh"$'
+    assert re.search(source, text, re.MULTILINE)
     assert "mise-action@" not in text
 
 

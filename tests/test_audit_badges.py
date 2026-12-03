@@ -1,6 +1,6 @@
 """audit:badges asks the Scorecard API as it asks every issuer (#1621).
 
-The task's own body, read from mise/config.toml, runs in a planted canon
+The task's own file, runs in a planted canon
 tree against stub `gh` and `curl`. The stub org holds two repositories,
 `alpha` then `beta`, each wearing one Scorecard shield. The stub `curl`
 answers each project with a planted status and body, keeps curl's own

@@ -4,7 +4,7 @@ Each row plants workflow templates in a git tree with tagged commits,
 and asserts the exit status and every line of the message: a pin that
 holds, each way a pin can fail, a clone with no tags, a template that
 is not UTF-8, and a call with no canon. Two rows run the task's own
-body, read from mise/config.toml: the skip when there are no templates,
+file: the skip when there are no templates,
 and the canon action pin end to end; the rest call the helper's `main`
 in this process, in the planted tree.
 

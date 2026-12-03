@@ -4,9 +4,8 @@
 `.coverage-floor` on the Monday cron, measured by
 `mise/coverage-measure.sh`'s `rust-branches` leg on the repository's
 dated nightly; `coverage:adopt` writes that line. The bodies under test
-are the tasks' own `run` strings, read out of mise/config.toml with
-decoded.load_toml and run by bash in a planted git tree, and they call
-the real measurement script, the real `coverage_floor.py` and the real
+are the tasks' own files (#2189), run by bash in a planted git tree,
+and they call the real measurement script, the real `coverage_floor.py` and the real
 `pgrx-env.sh`. Only `cargo` and `rustup` are stubs: cargo answers
 `metadata` with a workspace holding no extension and `llvm-cov` with
 the numbers the row planted, and logs every `llvm-cov` call with the

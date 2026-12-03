@@ -79,9 +79,6 @@ when = ["scaffold/"]
 [lint.cost."lint:shell"]
 seconds = 44
 
-[lint.cost."lint:belt-shell"]
-seconds = 38
-
 [lint.cost."lint:go-fuzz-seeds"]
 seconds = 36
 when = ["go.mod"]

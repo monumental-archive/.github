@@ -11,12 +11,13 @@ parent's belt answers.
 Each row plants a consumer and the cache trees of two shas, A and B,
 each a whole belt (support.belt) whose config.toml is a stub holding
 the belt's REAL `ORG_BELT_DIR`, `ORG_BELT_REFUSED` and `BASH_ENV`
-lines, read out of mise/config.toml, plus one file task (#2189). A link is planted as the hooks' `belt` job makes it: the link
-and the statement beside it (support.belt_statement). A real mise
-renders the templates, as it does for every task (`{{ cwd }}` is mise's
-own, so nothing else renders it truly); the value it renders is then
-handed to the task's file as mise hands it, under the `task_run`
-fixture, and one row runs the task through mise itself.
+lines, read out of mise/config.toml, plus one file task (#2189). A
+link is planted as the hooks' `belt` job makes it: the link and the
+statement beside it (support.belt_statement). A real mise renders the
+templates, as it does for every task (`{{ cwd }}` is mise's own, so
+nothing else renders it truly); the value it renders is then handed to
+the task's file as mise hands it, under the `task_run` fixture, and one
+row runs the task through mise itself.
 """
 
 from __future__ import annotations

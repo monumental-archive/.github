@@ -8,7 +8,7 @@ which is why the failure looked intermittent; on a large tree it is
 total. The belt's probes read the first line with `sed -n 1p`, which
 reads its input to the end.
 
-The row runs lint:licence's own `run` body, read from mise/config.toml,
+The row runs lint:licence's own file,
 under the belt's task shell, in a planted git tree whose `git ls-files`
 listing is several times a pipe buffer.
 """

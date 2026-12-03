@@ -3,7 +3,7 @@
 Two VEX decisions in one pull request went green through the gate and
 reddened main on the push, when `vex-attest.yml` refused them (#1551).
 Each row plants a git tree with an `origin/main` and a branch ahead of
-it, then runs the task's own `run` body, read out of mise/config.toml,
+it, then runs the task's own file,
 under bash with ORG_BELT_DIR at this belt, so the real helper and the
 real message file answer. Before #1603 the task does not exist and
 every row fails on the lookup.
@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, vex_one_per_merge
+from belt import vex_one_per_merge
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -46,18 +46,6 @@ A = "security/vex/RUSTSEC-0000-0001.openvex.json"
 B = "security/vex/RUSTSEC-0000-0002.openvex.json"
 C = "security/vex/RUSTSEC-0000-0003.openvex.json"
 README = "security/vex/README.md"
-
-
-def body() -> str:
-    """Read the task's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    task = decoded.as_object(decoded.as_object(config["tasks"], "tasks")[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
 
 
 class Tree:

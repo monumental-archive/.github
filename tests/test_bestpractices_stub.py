@@ -8,9 +8,8 @@ false for. The stub now answers only what an org-level control makes
 true of every repository, and every answer that is not `?` cites that
 control by a URL under the canon repository. The lint holds it there.
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml with decoded.load_toml and run by bash in a planted git
-tree, not a copy of it, so a change to the lint has to face these rows.
+The task under test is its own file (#2189), run by bash in a planted
+git tree, not a copy of it, so a change to the lint has to face these rows.
 
 Each red row asserts the message, not just the exit status: a planted
 row scored on exit alone can pass for the wrong reason. The green rows

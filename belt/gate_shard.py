@@ -332,14 +332,18 @@ def task_table(files: list[str], root: Path, belt: Path = BELT) -> dict[str, Tas
             continue
         for name, value in table.items():
             if decoded.is_object(value):
-                tasks.setdefault(name, sourced(value, path))
+                given = {"ORG_BELT_DIR": str(belt.parent)} if path == belt else {}
+                tasks.setdefault(name, sourced(value, path, given))
             elif isinstance(value, str) or decoded.is_strings(value):
                 tasks.setdefault(name, {"run": value})
     return tasks
 
 
-def sourced(task: Task, path: Path) -> Task:
+def sourced(task: Task, path: Path, given: dict[str, str] | None = None) -> Task:
     """Give a file task its file's text, where the file resolves.
+
+    `given` states variables its `file` names ahead of the environment:
+    the belt's own directory, for the belt's tasks.
 
     Returns:
         The task, with `source` beside its `file` when the file is there.
@@ -348,7 +352,7 @@ def sourced(task: Task, path: Path) -> Task:
     raw = task.get("file")
     if not isinstance(raw, str):
         return task
-    target = embedded_shell.resolved(raw, path)
+    target = embedded_shell.resolved(raw, path, given)
     if isinstance(target, str) or not target.is_file():
         return task
     return {**task, "source": target.read_text(encoding="utf-8")}

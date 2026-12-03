@@ -8,7 +8,7 @@ through a matrix include, a floating label in a comment (not counted),
 two floating lines (the first named), a carriage return, the order
 across workflows and templates, a file that is not UTF-8, a missing
 file, and a call with no separator. Three rows run the task's own
-body, read from mise/config.toml: the skip with nothing tracked, an
+file: the skip with nothing tracked, an
 untracked workflow (still a skip), and offenders in both lists end to
 end; the rest call the helper's `main` in this process.
 

@@ -524,7 +524,7 @@ class TwoRoots:
         monkeypatch.chdir(self.tree)
 
     def task(self) -> subprocess.CompletedProcess[str]:
-        """Run the task's own body in the tree, as mise does.
+        """Run the task's own file in the tree, as mise does.
 
         Returns:
             The finished run, both streams captured.
@@ -535,10 +535,7 @@ class TwoRoots:
         subprocess.run(
             [git, "add", "--", *TWO_ROOTS], cwd=self.tree, env=self.env, check=True
         )
-        config = decoded.load_toml((BELT / "config.toml").read_bytes())
-        tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-        entry = decoded.as_object(tasks[TASK], TASK)
-        as_mise = self.task_run(TASK, decoded.as_str(entry["run"], "run"))
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,

@@ -1,6 +1,6 @@
 """lint:python-types runs mypy on the belt's terms (#1604).
 
-Each row runs the task's own `run` body, read from mise/config.toml, in
+Each row runs the task's own file, in
 a planted git tree, against a belt directory holding this tree's
 python-types.sh, python_types_seams.py, mypy.ini and config.toml (the
 pin). The STUB rows put a `mypy` on PATH that records its arguments and
@@ -317,10 +317,12 @@ def _pytest_venv() -> None:
 
 
 @pytest.mark.usefixtures("_pytest_venv")
-def test_each_population_is_its_own_run(belt: support.Belt, env: support.Env) -> None:
+def test_each_population_is_its_own_run(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A command on `python3`, then a test on the venv's interpreter."""
     files = {**CLEAN, "test_a.py": "X: int = 1\n"}
-    done = run(files, stub={}, belt=belt, env=env)
+    done = run(files, stub={}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     [command, test] = done.runs
     assert command[2:] == ["--python-executable", support.tool("python3"), "a.py"]
@@ -333,21 +335,29 @@ def test_each_population_is_its_own_run(belt: support.Belt, env: support.Env) ->
 @pytest.mark.usefixtures("_pytest_venv")
 @pytest.mark.parametrize("name", ["a.py", "test_a.py"], ids=["python3", "venv"])
 def test_one_population_is_one_run(
-    name: str, belt: support.Belt, env: support.Env
+    name: str, belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """A tree whose files are all one population's runs mypy once."""
-    done = run({name: "X: int = 1\n"}, stub={}, belt=belt, env=env)
+    done = run({name: "X: int = 1\n"}, stub={}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     [args] = done.runs
     assert args[4:] == [name]
 
 
 @pytest.mark.usefixtures("_pytest_venv")
-def test_either_run_red_is_red(belt: support.Belt, env: support.Env) -> None:
+def test_either_run_red_is_red(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Both runs' findings print, and a red second run reds the task."""
     out = 'a.py:1: error: Expression has type "Any"  [misc]'
     files = {**CLEAN, "test_a.py": "X: int = 1\n"}
-    done = run(files, stub={"STUB_OUT": out, "STUB_RC": "1"}, belt=belt, env=env)
+    done = run(
+        files,
+        stub={"STUB_OUT": out, "STUB_RC": "1"},
+        belt=belt,
+        env=env,
+        task_run=task_run,
+    )
     assert done.returncode == 1
     [command, test] = done.runs
     assert (command[4:], test[4:]) == (["a.py"], ["test_a.py"])
@@ -816,13 +826,13 @@ NOT_FOUND = (
 
 @pytest.mark.usefixtures("_real_mypy")
 def test_a_command_that_imports_pytest_is_red(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """A module no test path names runs on `python3`, where pytest is not (#2229).
 
     It fails before the split, where every file was read on the venv.
     """
-    done = run({"tool.py": PYTEST_IMPORT}, belt=belt, env=env)
+    done = run({"tool.py": PYTEST_IMPORT}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert f"tool.py:1: {NOT_FOUND}" in done.stdout
     assert f"{LABEL}: mypy exited 1" in done.stderr
@@ -840,7 +850,7 @@ def test_a_command_that_imports_pytest_is_red(
     ids=["a test", "a conftest", "beside a conftest", "a testing package"],
 )
 def test_a_tests_own_file_imports_pytest_clean(
-    name: str, belt: support.Belt, env: support.Env
+    name: str, belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """Each venv path form imports pytest clean, on the venv's interpreter."""
     files = {
@@ -848,7 +858,7 @@ def test_a_tests_own_file_imports_pytest_clean(
         "suite/conftest.py": PYTEST_IMPORT,
         "pkg/testing/__init__.py": "",
     }
-    done = run(files, belt=belt, env=env)
+    done = run(files, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 0, done.stdout + done.stderr
     assert NOT_FOUND not in done.stdout
 

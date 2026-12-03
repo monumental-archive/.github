@@ -1,6 +1,7 @@
 r"""Table tests for lint:bash-portability and its helper (#1911).
 
-Each row plants workflows, shell files and mise configs and asserts
+Each row plants workflows and shell files (a mise task file among
+them, #2189) and asserts
 the exit status and every line of the bash 4+ message: each forbidden
 form, the near misses that are not one, comment lines (dropped before
 numbering), several hits in one file and across files, a named path
@@ -8,9 +9,9 @@ that is not a regular file, the `printf %b` expansion the message went
 through (escapes, `\c`, a NUL, an unknown escape), an unguarded EXIT
 trap (belt/exit_trap.py's finding, red alone or beside the syntax), a
 file that is not UTF-8, and the usage error. Four rows run the task's
-own body, read from mise/config.toml: the skip, untracked files (never
-read), a clean tree counted, and hits end to end; the rest call the
-helper's `main` in this process.
+own file: the skip, untracked files (never read), a clean tree
+counted, and hits end to end; the rest call the helper's `main` in
+this process.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -132,10 +133,10 @@ class Planted:
             The arguments that check it.
 
         """
-        return ["--workflows", "--scripts", self.plant("a.sh", text), "--configs"]
+        return ["--workflows", "--scripts", self.plant("a.sh", text)]
 
     def task(self) -> subprocess.CompletedProcess[str]:
-        """Run the task body in the planted tree.
+        """Run the task in the planted tree.
 
         Returns:
             The finished process.
@@ -164,7 +165,7 @@ def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> P
 
 
 def test_nothing_to_check_is_skipped(planted: Planted) -> None:
-    """No workflow, shell file or mise config: skipped, by name."""
+    """No workflow or shell file: skipped, by name."""
     planted.plant("README.md", "hi\n")
     done = planted.task()
     same(done.returncode, 0, done.stderr)
@@ -181,16 +182,13 @@ def test_untracked_files_are_never_read(planted: Planted) -> None:
 
 
 def test_a_clean_tree_is_counted(planted: Planted) -> None:
-    """Workflows and shell files counted, mise configs read for traps only."""
+    """Workflows and shell files counted, a task file among them (#2189)."""
     planted.plant(".github/workflows/ci.yml", "jobs: {}\n")
     planted.plant("a.sh", SCRIPT + "echo ok\n")
-    planted.plant("mise.toml", "[tasks.a]\nrun = 'true'\n")
+    planted.plant("mise-tasks/a", SCRIPT + "true\n")
     done = planted.task()
     same(done.returncode, 0, done.stderr)
-    expected = [
-        "exit-trap: 2 script(s) and task body(ies), every EXIT trap guarded",
-        clean(2),
-    ]
+    expected = ["exit-trap: 2 script(s), every EXIT trap guarded", clean(3)]
     same(done.stdout.splitlines(), expected)
 
 
@@ -280,7 +278,7 @@ def test_hits_in_one_file_and_across_files(
     one = planted.plant(".github/workflows/a.yml", "a: ${x,}\nb: ok\nc: ${y^}\n")
     two = planted.plant("b.sh", SCRIPT + "mapfile x\n")
     planted.enter(monkeypatch)
-    status = bash_portability.main(["--workflows", one, "--scripts", two, "--configs"])
+    status = bash_portability.main(["--workflows", one, "--scripts", two])
     _out, err = capfd.readouterr()
     same(status, bash_portability.EXIT_RED)
     expected = red(f"  {one}: 1:a: ${{x,}}", "3:c: ${y^}", f"  {two}: 2:mapfile x")
@@ -298,7 +296,6 @@ def test_a_path_that_is_not_a_file_is_counted_unread(
         ".github/workflows/gone.yml",
         "d.yml",
         "--scripts",
-        "--configs",
     ])
     out, err = capfd.readouterr()
     same(status, 0, err)
@@ -343,7 +340,7 @@ def test_backslash_c_and_nul_end_the_text(
     one = planted.plant("a.sh", SCRIPT + f"echo ${{v,,}} x{stop}y\n")
     two = planted.plant("b.sh", SCRIPT + "mapfile x\n")
     planted.enter(monkeypatch)
-    status = bash_portability.main(["--workflows", "--scripts", one, two, "--configs"])
+    status = bash_portability.main(["--workflows", "--scripts", one, two])
     _out, err = capfd.readouterr()
     same(status, bash_portability.EXIT_RED)
     expected = red("  a.sh: 2:echo ${v,,} x")
@@ -391,7 +388,7 @@ def test_a_workflow_not_utf8_is_judged_on_its_bytes(
     """A workflow that is not UTF-8 is read as grep reads it."""
     rel = planted.plant("a.yml", b"x: \xff\nmapfile x\n")
     planted.enter(monkeypatch)
-    status = bash_portability.main(["--workflows", rel, "--scripts", "--configs"])
+    status = bash_portability.main(["--workflows", rel, "--scripts"])
     _out, err = capfd.readouterr()
     same(status, bash_portability.EXIT_RED)
     same(err.splitlines(), red(f"  {rel}: 2:mapfile x"))
@@ -400,18 +397,15 @@ def test_a_workflow_not_utf8_is_judged_on_its_bytes(
 def test_a_script_exit_trap_cannot_read_is_an_error(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A shell file or config not UTF-8, or a directory: exit 2."""
+    """A shell file not UTF-8, or a directory: exit 2."""
     rel = planted.plant("a.sh", b"#!/bin/bash\n\xff\n")
-    conf = planted.plant("mise.toml", b"[tasks.a]\nrun = '\xff'\n")
     (planted.tree / "d.sh").mkdir()
     for name, said in (
         (rel, f"{TASK}: {rel}: cannot be read as UTF-8:"),
-        (conf, f"{TASK}: {conf}: cannot be read as UTF-8:"),
         ("d.sh", f"{TASK}: belt/exit_trap.py cannot read a file:"),
     ):
-        lists = ("--configs", name) if name == conf else ("--scripts", name)
         planted.enter(monkeypatch)
-        status = bash_portability.main([*lists])
+        status = bash_portability.main(["--scripts", name])
         _out, err = capfd.readouterr()
         same(status, bash_portability.EXIT_ERROR)
         assert err.startswith(said), err

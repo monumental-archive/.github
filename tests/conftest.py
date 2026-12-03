@@ -252,7 +252,7 @@ def as_task(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
     nothing.
 
     Returns:
-        The namer: `as_task("lint:belt-shell")`.
+        The namer: `as_task("lint:task-shell")`.
 
     """
 

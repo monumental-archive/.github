@@ -4,7 +4,7 @@ A repository could ship a language with no mutation file and no
 `.coverage-floor`, and every leg skipped clean, by name, green. Each
 row hands the judgment, in this process, a tracked list of the named
 files on stdin, as `org_tracked` pipes it. One row runs the task's
-own `run` body, read out of mise/config.toml, under bash with
+own file, under bash with
 ORG_BELT_DIR at this belt, over the canon's own tree: the wiring.
 
 Each red row asserts its message, not just the exit status: a planted

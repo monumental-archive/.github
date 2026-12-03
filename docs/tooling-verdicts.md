@@ -63,7 +63,7 @@ honestly blocked on.
 | `lint:test-adoption` (the belt's own rule, `belt/testing_adoption.py`; no tool) | Adoption is required, not opt-in (#1910): the four mutation legs and `coverage:check` skip clean where their file is absent, so the gate requires the file — a repository that ships Rust (a `Cargo.toml` outside `vendor/` and `fuzz/`), Go (a root `go.mod`), Python (a `*.py` that is not `test_*.py`, `prop_*.py` or `conftest.py`) or TypeScript (a source that is not a declaration, test or spec) tracks that language's mutation file above and a `.coverage-floor`, red by name otherwise; file names only, nothing opened; what each file holds stays its leg's business |
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
 | sqlfluff (`pipx:` backend via aqua-backed uv) | SQL lint in the gate (`lint:sql`, all core rules, dialect postgres) + `fix:sql` — proven first in monumental-archive-db |
-| shellcheck + shfmt over mise task bodies (`belt/belt_shell.py`) | The third shell surface in the gate (`lint:belt-shell`) at the delivered level (`enable=all`, SC2310 held off, #1997), this file's own tasks included — plus `fix:belt-shell` |
+| shellcheck + shfmt over mise task files (`lint:shell`) | Task shell lives in files (#2189): every belt task is an executable bash file under `mise/tasks/`, named by its stanza's `file =`, and `shfmt --find` names it by its shebang, so `lint:shell` holds it at the delivered level (`enable=all`, SC2310 held off, #1997) as it holds every shell file — plus `fix:shell`. `lint:task-shell` reds shell in a `run`. `belt/belt_shell.py`, the extractor that linted TOML strings (#619), is deleted with `lint:belt-shell` and `fix:belt-shell` |
 | clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every group at deny, restriction minus thirteen named contradictions, `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks (a cargo-fuzz crate is its own) linted as its own package, workspace by workspace (#2004) — plus `fix:rust` |
 | rustfmt (rustup component of the repo's own pin) | Rust format check in the gate (`lint:rust`, same task): the canon's `mise/rustfmt.toml` at rustfmt's **stable** maximum, `style_edition` pinned, over every workspace the tree tracks (#2004) — plus `fix:rust` |
 | a second pinned `rust` toolchain (`core:rust`, repo-side) | The declared minimum compiled in the gate (`lint:msrv`): every crate declaring `rust-version` is built at a pin of exactly that version, and `belt/msrv_plan.py` holds `Cargo.toml` and `mise.toml` in agreement about which version that is |
@@ -902,6 +902,8 @@ had the same shape with a trailing `echo`.
 
 The cure is **global**: `[task_config] shell = "bash -euo pipefail -c"`.
 All 78 bodies inherit it and none carries a `set` line of its own.
+(Since #2189 task shell lives in files that run on their shebang, so
+the same flags are every file's opening line, `set -euo pipefail`.)
 
 This entry previously recorded the opposite — "the obvious one-line cure
 does not work" and "the cure is per-task, not global" — and the
@@ -3139,8 +3141,9 @@ mutmut judges it.
 **pytest as Python's test runner; mutmut over the belt package**
 (#2177, overruling the "stdlib only (#364)" rule, which cited a bash
 standup that never weighed a Python test framework). The belt's Python
-is one package, `belt/`, run one way, `"${ORG_PYTHON}" -I
-"${ORG_CANON_DIR}/belt" <command>`, every command's arguments read by
+is one package, `belt/`, run one way,
+`"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" <command>`
+(#2189), every command's arguments read by
 argparse. Its tests are one root, `tests/`, run in process by pytest
 under the belt's `mise/pytest.toml` (`-c`, maximum strictness, every
 warning an error). Belt logic is tested in process, and only there:
@@ -4319,11 +4322,13 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   condition level.
 - **`lint:belt-shell` (shellcheck/shfmt over the belt's own task
   bodies)** — **this skip was revoked and the task built (#619,
-  2026-08-20).** The entry stays here rather than being deleted, because
-  the reasoning that skipped it belongs beside the reasoning that
-  reversed it. The gap was stated correctly and remains the entry's
-  value: `lint:toml` lints the *container* (taplo exits **0** on a task
-  body containing an unclosed `[[`, a missing `fi` and
+  2026-08-20); the task is gone again since #2189, which moved task
+  shell into files that `lint:shell` reads directly.** The entry stays
+  here rather than being deleted, because the reasoning that skipped it
+  belongs beside the reasoning that reversed it. The gap was stated
+  correctly and remains the entry's value: `lint:toml` lints the
+  *container* (taplo exits **0** on a task body containing an unclosed
+  `[[`, a missing `fi` and
   `rm -rf $UNQUOTED` — a TOML string is a string under every
   configuration, so this was never a config gap); `lint:shell` selects
   with `shfmt --find`, which identifies by shebang or extension and

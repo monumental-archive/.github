@@ -11,8 +11,8 @@ the list by hand, one way per task, and both are planted here:
   (`a b.md` became `a` and `b.md`) or a non-ASCII letter (git quoted
   `é.md` as its octal escapes), and the linter blamed a missing file.
 
-Each row plants one repository, runs the task body as mise does
-(`support.task_run`), and asserts its message, not only its status
+Each row plants one repository, runs the task's file as mise does
+(the `task_run` fixture), and asserts its message, not only its status
 (#650). The misspellings are assembled at runtime: written out here,
 they would red this repository's own `lint:typos`.
 """
@@ -493,6 +493,23 @@ def test_a_finding_in_the_accented_script_is_red_by_name(
     assert done.returncode != 0
     assert "In é.sh line 3:" in done.stdout
     assert "SC2250" in done.stdout
+
+
+# A mise task file is a shell file (#2189): `shfmt --find` names it by
+# its shebang, so lint:shell holds it at the org's shellcheckrc.
+def test_a_task_file_is_linted_as_shell(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
+    """An unquoted `$x` planted in mise/tasks/: SC2086, by the file's name."""
+    files = {
+        "mise/tasks/lint/probe": (
+            '#!/usr/bin/env bash\nset -euo pipefail\nx="a b"\necho $x\n'
+        )
+    }
+    done = run_task("lint:shell", files, env=env, task_run=task_run)
+    assert done.returncode != 0
+    assert "In mise/tasks/lint/probe line 4:" in done.stdout
+    assert "SC2086" in done.stdout
 
 
 # lint:python hands ruff one argument per tracked name.

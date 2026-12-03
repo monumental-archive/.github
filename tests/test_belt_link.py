@@ -6,9 +6,8 @@ belt claims that directory: a tracked file there is red by name. One
 allowance (#2190): the canon, the tree tracking mise/config.toml, tracks
 its own statement, `.config/mise/conf.d/belt-dir.toml`.
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml through decoded.py and run by bash in a planted git tree, not
-a copy of it. Red rows assert the whole message.
+The task under test is its own file (#2189), run by bash in a planted
+git tree, not a copy of it. Red rows assert the whole message.
 """
 
 from __future__ import annotations

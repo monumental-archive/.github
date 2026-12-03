@@ -46,6 +46,20 @@ GIT = support.tool("git")
 CONFIG = BELT / "config.toml"
 
 
+def shell(task: dict[str, object]) -> str:
+    """Read what a belt task runs: its file (#2189), or its references.
+
+    Returns:
+        The task file's text, or a `run`'s task references by name.
+
+    """
+    file = task.get("file")
+    if isinstance(file, str):
+        path = file.replace("{{ env.ORG_BELT_DIR }}", str(support.MISE))
+        return Path(path).read_text(encoding="utf-8")
+    return str(task.get("run", ""))
+
+
 def tasks() -> dict[str, dict[str, object]]:
     """Read every task the belt defines.
 
@@ -137,9 +151,7 @@ def test_ci_runs_no_mutation_leg() -> None:
     defined = tasks()
     leg = re.compile(r"mutants-[a-z]+\.sh|cargo[ -]mutants")
     hits = sorted(
-        name
-        for name in closure("ci", defined)
-        if leg.search(str(defined[name].get("run", "")))
+        name for name in closure("ci", defined) if leg.search(shell(defined[name]))
     )
     none: list[str] = []
     assert hits == none
@@ -411,7 +423,8 @@ def test_every_leg_is_one_line_of_the_task() -> None:
 
     A leg file nobody runs cannot exist, nor a line naming a missing leg.
     """
-    assert tasks()["audit:mutants"]["run"] == '"${ORG_BELT_DIR}/mutants.sh"'
+    task = support.task_file("audit:mutants").read_text(encoding="utf-8")
+    assert task.endswith('\n"${ORG_BELT_DIR:?}/mutants.sh"\n')
     body = (BELT / "mutants.sh").read_text(encoding="utf-8")
     named = [typed_std.group(m, 1) or "" for m in LEG_LINE.finditer(body)]
     none: list[str] = []
@@ -542,6 +555,10 @@ FLOOR = (
 SUITE_COMMAND = "pytest -q -p no:cacheprovider -n 2 tests"
 
 
+# How every task file opens (#2189).
+OPENING = "#!/usr/bin/env bash\nset -euo pipefail\n"
+
+
 def plant(
     base: Path,
     name: str,
@@ -574,15 +591,24 @@ def plant(
         f'"${{ORG_BELT_DIR}}/measured" {SUITE_COMMAND}' if measured else SUITE_COMMAND
     )
     stubs = "".join(
-        f'[tasks."{n}"]\nrun = "true"\n'
+        f'[tasks."{n}"]\nfile = "mise-tasks/noop"\n'
         for n in sorted(tasks())
         if n.startswith(("lint:", "test:"))
     )
+    # Every task a file task (#2189), as a repository's own are.
+    for rel, body in (
+        ("noop", "true"),
+        ("test/_default", "echo suite done"),
+        ("test/unit", f"echo ran >> ../{name}.counter\n{command}"),
+    ):
+        path = tree / "mise-tasks" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{OPENING}{body}\n", encoding="utf-8")
+        path.chmod(0o755)
     (tree / "mise.toml").write_text(
-        '[task_config]\nshell = "bash -euo pipefail -c"\n'
-        '[tasks.test]\ndepends = ["test:unit"]\nrun = "echo suite done"\n'
+        '[tasks.test]\ndepends = ["test:unit"]\nfile = "mise-tasks/test/_default"\n'
         '[tasks."test:unit"]\nenv = { PYTHONPATH = "src" }\n'
-        f"run = '''\necho ran >> ../{name}.counter\n{command}\n'''\n" + stubs,
+        'file = "mise-tasks/test/unit"\n' + stubs,
         encoding="utf-8",
     )
     if floor:
@@ -706,7 +732,6 @@ def test_measured_reaches_a_file_task(env: support.Env) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tree = plant(Path(tmp), "py", env=env)
         tasks_dir = tree / "mise-tasks"
-        tasks_dir.mkdir()
         probe = tasks_dir / "probe"
         probe.write_text(
             '#!/bin/sh\nPYTHONPATH=src "$ORG_BELT_DIR/measured" python3 -m pytest -q'

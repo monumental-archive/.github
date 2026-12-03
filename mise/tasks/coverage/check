@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 floor=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-floor read) || exit 1
-tracked=$(org_tracked '*.py' | tr '\0' '\n' && "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR}/belt" coverage-floor legs) || tracked=""
+tracked=$(org_tracked '*.py' | tr '\0' '\n' && "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-floor legs) || tracked=""
 if [[ -z ${floor} ]] || { ! org_tracked_has Cargo.toml && ! org_tracked_has go.mod && [[ -z ${tracked} ]] && ! org_tracked_has package.json; }; then
   if [[ -z ${floor} ]]; then
     echo "coverage:check: no .coverage-floor, skipped"
@@ -12,5 +12,5 @@ if [[ -z ${floor} ]] || { ! org_tracked_has Cargo.toml && ! org_tracked_has go.m
 fi
 legs=$("${ORG_BELT_DIR:?}/coverage-measure.sh" coverage:check reports) || exit 1
 upload=${legs##*$'\n'} legs=${legs%$'\n'*}
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR}/belt" coverage-floor hold --label coverage:check --job gate <<< "${legs}" || exit 1
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-floor hold --label coverage:check --job gate <<< "${legs}" || exit 1
 echo "${upload}"

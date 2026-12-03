@@ -40,6 +40,6 @@ for m in "${mods[@]}"; do
     org_finding "" "${m} names no module"
     exit 1
   }
-  "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR}/belt" stele-findings assert advisories -- --scan "${scan}" --vex "${vex}" --subject "${module}"
+  "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" stele-findings assert advisories -- --scan "${scan}" --vex "${vex}" --subject "${module}"
 done
 org_done=1

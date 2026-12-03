@@ -333,7 +333,7 @@ class Task:
         subprocess.run([*git, "init", "-q"], env=self.make_env(), check=True)
 
     def run_task(self) -> subprocess.CompletedProcess[str]:
-        """Track the tree and run audit:links' body in it.
+        """Track the tree and run audit:links in it.
 
         Returns:
             The finished process.
@@ -341,10 +341,7 @@ class Task:
         """
         git = [GIT, "-C", str(self.root)]
         subprocess.run([*git, "add", "-A"], env=self.make_env(), check=True)
-        config = decoded.load_toml((HERE / "config.toml").read_bytes())
-        tasks = decoded.as_object(config["tasks"], "tasks")
-        body = decoded.as_str(decoded.as_object(tasks[TASK], TASK)["run"], "run")
-        run = self.task_run(TASK, body)
+        run = self.task_run(TASK)
         return subprocess.run(
             run.argv,
             capture_output=True,

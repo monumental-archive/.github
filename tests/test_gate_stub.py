@@ -367,12 +367,14 @@ def assert_rewritten(
     workflow: str,
     *,
     capfd: pytest.CaptureFixture[str],
-    env: support.Env,
-    track: support.Track,
     caller: Callable[[str], Path],
-    task_run: support.TaskRunner,
-) -> None:
-    """Assert the fixer makes the stub the canon's, which the lint passes."""
+) -> str:
+    """Assert the fixer makes the stub the canon's.
+
+    Returns:
+        The rewritten stub, for the row to lint.
+
+    """
     gate = caller(workflow)
     status = gate_stub_fix.main([CANON_NAME, ".github/workflows/gate.yml"])
     out, err = capfd.readouterr()
@@ -383,7 +385,7 @@ def assert_rewritten(
         " .github/workflows/gate.yml\nfix:gate-stub: ok\n"
     )
     assert after == STUB
-    assert lint(after, env=env, track=track, task_run=task_run).returncode == 0
+    return after
 
 
 @pytest.mark.usefixtures("caller")
@@ -416,14 +418,8 @@ def test_the_pre_1617_stub_is_rewritten_and_then_passes(
     task_run: support.TaskRunner,
 ) -> None:
     """The stub every repository carries today becomes the canon's."""
-    assert_rewritten(
-        planted(GROUP, PRE_1617_GROUP),
-        capfd=capfd,
-        env=env,
-        track=track,
-        caller=caller,
-        task_run=task_run,
-    )
+    after = assert_rewritten(planted(GROUP, PRE_1617_GROUP), capfd=capfd, caller=caller)
+    assert lint(after, env=env, track=track, task_run=task_run).returncode == 0
 
 
 def test_the_pre_1195_stub_is_rewritten_and_then_passes(
@@ -434,14 +430,12 @@ def test_the_pre_1195_stub_is_rewritten_and_then_passes(
     task_run: support.TaskRunner,
 ) -> None:
     """Both lines wrong: both rewritten, nothing else touched."""
-    assert_rewritten(
+    after = assert_rewritten(
         planted(GROUP, OLD_GROUP).replace(CANCEL, OLD_CANCEL),
         capfd=capfd,
-        env=env,
-        track=track,
         caller=caller,
-        task_run=task_run,
     )
+    assert lint(after, env=env, track=track, task_run=task_run).returncode == 0
 
 
 def test_a_missing_cancel_line_is_written(
@@ -452,14 +446,8 @@ def test_a_missing_cancel_line_is_written(
     task_run: support.TaskRunner,
 ) -> None:
     """A block without the cancel line gets it at the block's end."""
-    assert_rewritten(
-        planted(CANCEL, ""),
-        capfd=capfd,
-        env=env,
-        track=track,
-        caller=caller,
-        task_run=task_run,
-    )
+    after = assert_rewritten(planted(CANCEL, ""), capfd=capfd, caller=caller)
+    assert lint(after, env=env, track=track, task_run=task_run).returncode == 0
 
 
 def test_a_trailing_comment_is_kept(

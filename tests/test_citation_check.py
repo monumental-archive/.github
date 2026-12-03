@@ -5,7 +5,7 @@ the message: with no CITATION.cff, a workflow requesting DOI minting
 (red, each named) or none (a named skip, a request only in a comment
 included); a CITATION.cff with no REUSE.toml; one that agrees with its
 render; and a workflow that is not UTF-8. Three rows run the task's own
-body, read from mise/config.toml, in a git tree: the skip with no
+file, in a git tree: the skip with no
 tracked workflow, a drift end to end (its diff on stdout), and a render
 that fails (its own message and status); the rest call the helper's
 `main` in this process.

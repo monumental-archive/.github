@@ -102,7 +102,7 @@ for control in "${controls[@]}"; do
     exit 1
   fi
 
-  RECORD="${record}" "${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" pg-upgrade-path \
+  RECORD="${record}" "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" pg-upgrade-path \
     "${name}" "${version}" "${sql_dir}" "${scripts[@]}"
   checked=$((checked + 1))
 done

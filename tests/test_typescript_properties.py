@@ -1,8 +1,7 @@
 """Table tests for the TypeScript property legs and their lint (#1549).
 
-The bodies under test are the tasks' own `run` strings, read out of
-mise/config.toml with tomllib and run by bash in a planted git tree,
-and they call the real `mise/typescript-properties.sh` and
+The tasks under test are their own files (#2189), run by bash in a
+planted git tree, and they call the real `mise/typescript-properties.sh` and
 `belt/typescript_properties.py`. The runner is a STUB standing at
 `node_modules/.bin/vitest`, where the leg looks for the repository's
 own: the belt pins neither vitest nor fast-check (#1357's rule), so
@@ -191,13 +190,12 @@ class Ran:
 
 
 def run(
-    task: str,
+    as_mise: support.TaskRun,
     files: dict[str, str],
     *,
     runner: bool = True,
     env: dict[str, str] | None = None,
     make_env: support.Env,
-    task_run: support.TaskRunner,
 ) -> Ran:
     """Run a task in a planted tree.
 
@@ -219,7 +217,6 @@ def run(
             STUB_OUT=str(out),
             **env or {},
         )
-        as_mise = task_run(task)
         done = subprocess.run(
             as_mise.argv,
             cwd=root,
@@ -268,7 +265,7 @@ def test_no_fast_check_skips_clean_by_name(
 ) -> None:
     """A vitest lockfile without fast-check: every leg skips."""
     files = {"pnpm-lock.yaml": LOCK_VITEST, "a.prop.test.ts": PROPERTY}
-    done = run(body, files, make_env=env, task_run=task_run)
+    done = run(task_run(body), files, make_env=env)
     assert done.returncode == 0, done.stderr
     assert done.stdout == f"{label}: no fast-check in a tracked lockfile, skipped\n"
     assert done.argv is None
@@ -278,7 +275,7 @@ def test_no_lockfile_skips_clean_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """No lockfile tracked at all: the same skip."""
-    done = run(GATE, {"a.prop.test.ts": PROPERTY}, make_env=env, task_run=task_run)
+    done = run(task_run(GATE), {"a.prop.test.ts": PROPERTY}, make_env=env)
     assert done.returncode == 0, done.stderr
     assert done.stdout == (
         "test:typescript-properties: no fast-check in a tracked lockfile, skipped\n"
@@ -290,10 +287,9 @@ def test_an_untracked_lockfile_is_not_read(
 ) -> None:
     """A lockfile git does not track is not the repository's."""
     done = run(
-        GATE,
+        task_run(GATE),
         {"a.prop.test.ts": PROPERTY, ".gitignore": "pnpm-lock.yaml\n"},
         make_env=env,
-        task_run=task_run,
     )
     assert "no fast-check in a tracked lockfile, skipped" in done.stdout
 
@@ -303,10 +299,9 @@ def test_no_property_file_skips_clean_by_name(
 ) -> None:
     """fast-check locked, no *.prop.test.*: skipped, named."""
     done = run(
-        GATE,
+        task_run(GATE),
         {"pnpm-lock.yaml": LOCK_BOTH, "a.test.ts": ORDINARY},
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout == (
@@ -321,10 +316,9 @@ def test_no_vitest_in_the_lockfile_is_red(
 ) -> None:
     """fast-check locked, vitest not: red, named."""
     done = run(
-        GATE,
+        task_run(GATE),
         {"pnpm-lock.yaml": LOCK_FC_ONLY, "a.prop.test.ts": PROPERTY},
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == 1
     assert (
@@ -338,11 +332,10 @@ def test_vitest_not_installed_is_red(
 ) -> None:
     """Locked but no node_modules/.bin/vitest: red, with the remedy."""
     done = run(
-        GATE,
+        task_run(GATE),
         {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY},
         runner=False,
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == 1
     assert (
@@ -356,11 +349,10 @@ def test_a_bad_audit_seed_is_a_usage_error(
 ) -> None:
     """ORG_PROPERTY_SEED that is not an integer: exit 2, named."""
     done = run(
-        AUDIT,
+        task_run(AUDIT),
         {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY},
         env={"ORG_PROPERTY_SEED": "seven"},
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == tp.EXIT_USAGE
     assert (
@@ -385,7 +377,7 @@ def test_the_runner_gets_the_fixed_seed_and_only_property_files(
     task_run: support.TaskRunner,
 ) -> None:
     """Seed 1336, 200 runs, the two property files and nothing else."""
-    done = run(GATE, GATE_FILES, make_env=env, task_run=task_run)
+    done = run(task_run(GATE), GATE_FILES, make_env=env)
     assert done.returncode == 0, done.stderr
     assert (done.seed, done.runs) == ("1336", "200")
     argv = done.handed()
@@ -409,8 +401,8 @@ def test_two_runs_hand_the_runner_the_same_seed(
 ) -> None:
     """Deterministic: the seed does not move between runs."""
     first, second = (
-        run(GATE, GATE_FILES, make_env=env, task_run=task_run),
-        run(GATE, GATE_FILES, make_env=env, task_run=task_run),
+        run(task_run(GATE), GATE_FILES, make_env=env),
+        run(task_run(GATE), GATE_FILES, make_env=env),
     )
     assert (first.seed, first.handed()[5:]) == (second.seed, second.handed()[5:])
 
@@ -420,11 +412,10 @@ def test_the_gate_ignores_a_given_seed(
 ) -> None:
     """ORG_PROPERTY_SEED is the audit's replay, never the gate's."""
     done = run(
-        GATE,
+        task_run(GATE),
         GATE_FILES,
         env={"ORG_PROPERTY_SEED": "7"},
         make_env=env,
-        task_run=task_run,
     )
     assert done.seed == "1336"
 
@@ -433,7 +424,7 @@ def test_the_wrapper_imports_the_repository_config(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """The repo's config, the exact files and the belt's setup file."""
-    done = run(GATE, GATE_FILES, make_env=env, task_run=task_run)
+    done = run(task_run(GATE), GATE_FILES, make_env=env)
     assert (
         f"import * as repo from {json.dumps(done.root + '/vitest.config.ts')};"
         in done.written()
@@ -455,7 +446,7 @@ def test_every_project_has_no_per_test_limit(
     body: str, files: dict[str, str], env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """No per-test limit per project, in both profiles; hooks untouched (#2144)."""
-    done = run(body, files, make_env=env, task_run=task_run)
+    done = run(task_run(body), files, make_env=env)
     assert done.returncode == 0, done.stderr
     written = done.written()
     assert "project.config.testTimeout = 0;" in written
@@ -466,7 +457,7 @@ def test_a_config_without_projects_narrows_include(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """No test.projects: include is exactly the tracked property files."""
-    done = run(GATE, GATE_FILES, make_env=env, task_run=task_run)
+    done = run(task_run(GATE), GATE_FILES, make_env=env)
     assert (
         "const narrowed = test.projects === undefined"
         " ? { include: files, exclude } : {};"
@@ -479,7 +470,7 @@ def test_no_repository_config_still_runs(
 ) -> None:
     """No vitest config: the wrapper stands alone, named so."""
     files = {k: v for k, v in GATE_FILES.items() if k != "vitest.config.ts"}
-    done = run(GATE, files, make_env=env, task_run=task_run)
+    done = run(task_run(GATE), files, make_env=env)
     assert done.returncode == 0, done.stderr
     assert "200 runs per property, no vitest config\n" in done.stdout
     assert "let config: any = {};" in done.written()
@@ -491,7 +482,7 @@ def test_vitest_config_wins_over_vite_config(
 ) -> None:
     """Follow vitest's own lookup order: vitest.config.* first."""
     files = {**GATE_FILES, "vite.config.ts": "export default {};\n"}
-    done = run(GATE, files, make_env=env, task_run=task_run)
+    done = run(task_run(GATE), files, make_env=env)
     assert "200 runs per property, vitest.config.ts\n" in done.stdout
 
 
@@ -500,11 +491,10 @@ def test_a_config_excluding_the_properties_passes(
 ) -> None:
     """The repo's own run collects only ordinary tests: green."""
     done = run(
-        GATE,
+        task_run(GATE),
         GATE_FILES,
         env={"STUB_COLLECTS": "src/c.test.ts"},
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     assert done.argv is not None
@@ -515,11 +505,10 @@ def test_a_config_collecting_a_property_is_red_by_name(
 ) -> None:
     """The repo's own run would run a property unseeded: red, the fix."""
     done = run(
-        GATE,
+        task_run(GATE),
         GATE_FILES,
         env={"STUB_COLLECTS": "src/c.test.ts src/b.prop.test.tsx"},
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == 1
     assert done.stderr == (
@@ -539,9 +528,7 @@ def test_a_listing_that_fails_is_red(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """Refuse when vitest cannot resolve the repo's config: red, its output kept."""
-    done = run(
-        GATE, GATE_FILES, env={"STUB_LIST_EXIT": "1"}, make_env=env, task_run=task_run
-    )
+    done = run(task_run(GATE), GATE_FILES, env={"STUB_LIST_EXIT": "1"}, make_env=env)
     assert done.returncode == 1
     assert (
         "test:typescript-properties: vitest could not list the files the"
@@ -552,11 +539,10 @@ def test_a_listing_that_fails_is_red(
 def test_the_audit_does_not_ask(env: support.Env, task_run: support.TaskRunner) -> None:
     """The refusal is the gate's: the audit runs regardless."""
     done = run(
-        AUDIT,
+        task_run(AUDIT),
         AUDIT_FILES,
         env={"STUB_COLLECTS": "a.prop.test.ts"},
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
 
@@ -565,9 +551,7 @@ def test_a_failing_property_is_red(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """The runner's red is the leg's red, its status kept."""
-    done = run(
-        GATE, GATE_FILES, env={"STUB_EXIT": "1"}, make_env=env, task_run=task_run
-    )
+    done = run(task_run(GATE), GATE_FILES, env={"STUB_EXIT": "1"}, make_env=env)
     assert done.returncode == 1
     assert "every property file held" not in done.stdout
 
@@ -577,11 +561,10 @@ def test_a_file_that_ran_unseeded_is_red_by_name(
 ) -> None:
     """In the report but not in the seeded list: red (#2104)."""
     done = run(
-        GATE,
+        task_run(GATE),
         GATE_FILES,
         env={"STUB_UNSEEDED": "src/a.prop.test.ts"},
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == 1
     assert done.stderr == (
@@ -596,11 +579,10 @@ def test_a_file_the_runner_did_not_run_is_red(
 ) -> None:
     """Green from the runner but a file absent from its report: red."""
     done = run(
-        GATE,
+        task_run(GATE),
         GATE_FILES,
         env={"STUB_SKIP": "src/b.prop.test.tsx"},
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == 1
     assert (
@@ -665,11 +647,10 @@ def test_each_project_s_property_runs_seeded_and_an_orphan_is_red(
         "orphan/o.prop.test.ts": PROPERTY,
     }
     done = run(
-        GATE,
+        task_run(GATE),
         files,
         env={"STUB_SKIP": "orphan/o.prop.test.ts"},
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == 1
     for name in ("tests/stack/trig.prop.test.ts", "tests/unit/h.prop.test.ts"):
@@ -687,11 +668,10 @@ def test_the_audit_prints_its_seed_first_and_honours_a_given_one(
 ) -> None:
     """ORG_PROPERTY_SEED reproduces a run; the seed line comes first."""
     done = run(
-        AUDIT,
+        task_run(AUDIT),
         AUDIT_FILES,
         env={"ORG_PROPERTY_SEED": "7"},
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.startswith(
@@ -704,7 +684,7 @@ def test_an_unset_seed_is_random_and_printed(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """No seed given: a fresh one, and the printed one is the one used."""
-    done = run(AUDIT, AUDIT_FILES, make_env=env, task_run=task_run)
+    done = run(task_run(AUDIT), AUDIT_FILES, make_env=env)
     printed = re.match(
         r"audit:typescript-properties: seed (\d+)"
         r" \(reproduce: ORG_PROPERTY_SEED=\1\)\n",
@@ -719,11 +699,10 @@ def test_a_failure_says_where_the_example_lands(
 ) -> None:
     """Red at a seed: the seed and the remedy, on stderr."""
     done = run(
-        AUDIT,
+        task_run(AUDIT),
         AUDIT_FILES,
         env={"ORG_PROPERTY_SEED": "7", "STUB_EXIT": "1"},
         make_env=env,
-        task_run=task_run,
     )
     assert done.returncode == 1
     assert (
@@ -742,11 +721,10 @@ def lint(
 
     """
     return run(
-        LINT,
+        task_run(LINT),
         {"pnpm-lock.yaml": LOCK_BOTH, **files},
         runner=False,
         make_env=env,
-        task_run=task_run,
     )
 
 

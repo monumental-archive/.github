@@ -4,12 +4,11 @@ No fuzz target is a leg of the floor: coverage-measure.sh measures no
 fuzz target, coverage:check holds no `fuzz-*` line, coverage:adopt
 writes none, and a floor file that still states one is refused by name.
 The bodies under test are the real `mise/coverage-measure.sh` and the
-`coverage:check` task's own `run` string, read out of mise/config.toml,
-run by bash in a planted git tree holding a cargo-fuzz crate and a Go
-fuzz target. Only the measuring tools are stubs (`cargo`, `cargo-fuzz`,
-`rustup`, `rustc`, the toolchain's `llvm-cov`, `go`, `mise`), each
-logging what it was handed, so a row proves no fuzz target was built,
-replayed or measured.
+`coverage:check` task's own file (#2189), run by bash in a planted git
+tree holding a cargo-fuzz crate and a Go fuzz target. Only the measuring
+tools are stubs (`cargo`, `cargo-fuzz`, `rustup`, `rustc`, the
+toolchain's `llvm-cov`, `go`, `mise`), each logging what it was handed,
+so a row proves no fuzz target was built, replayed or measured.
 
 Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.

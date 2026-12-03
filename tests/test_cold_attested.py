@@ -8,8 +8,8 @@ prose naming the marker below a block's first line, the two
 cache-by-default shapes with and without `cache: false`, a step closed
 by a dedent or by the next file, a nested list item that is not a step,
 a commented-out cache, and an empty file. Two rows run the task's own
-body, read from mise/config.toml, as mise runs it
-(`support.task_run`): the skip when there are no workflows, a clean
+file, as mise runs it
+(the `task_run` fixture): the skip when there are no workflows, a clean
 tree, an unmarked cache, and two findings in one file, each its own
 line in the order found. CASES call the helper's `main` in this
 process, in the planted tree. Two more call it with no workflow and

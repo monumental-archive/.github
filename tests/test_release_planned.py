@@ -7,8 +7,8 @@ writes `Planned-At: <sha>` into the Release PR body, which the squash
 carries into the release commit; the lint reds a release commit whose
 parent is not that sha, so the queue removes it before it lands.
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml with tomllib and run by bash in a real git history.
+The task under test is its own file (#2189), run by bash in a real git
+history.
 Every row asserts the exact output (#650).
 """
 

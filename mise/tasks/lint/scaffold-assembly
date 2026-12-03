@@ -22,21 +22,10 @@ org_tracked_has "mise/config.toml" || {
     "the assembled repository is run against this repository's own belt"
   exit 1
 }
-# stub:destination. A tracked stub must appear here or in the list
-# below, so a stub added to scaffold/ without a decision reds this check
-# instead of escaping it.
-assembled="mise.toml:mise.toml
-tsconfig.json:tsconfig.json
-biome.json.stub:biome.json
-deny.toml:deny.toml
-renovate.json:renovate.json
-lefthook.yml:lefthook.yml
-.editorconfig:.editorconfig
-.bestpractices.json:.bestpractices.json
-.golangci.yml:.golangci.yml
-SECURITY-INSIGHTS.yml:SECURITY-INSIGHTS.yml
-CHANGELOG.md:CHANGELOG.md
-CODEOWNERS:.github/CODEOWNERS"
+# Every tracked file under scaffold/ is a stub at the path it takes in a
+# new repository, a trailing `.stub` stripped (#2189): it is assembled
+# there unless the list below declines it, so a stub added to scaffold/
+# is exercised with no table to edit.
 # stub:why not. Printed with the run: a stub this check does not
 # exercise is a stub it does not speak for.
 declined="README.md:the directory's own documentation, not a file a repo copies
@@ -54,33 +43,22 @@ CITATION.cff:fix:citation renders it from REUSE.toml; a copy would be hand-fille
 # exclusion nobody can see is a hole. The | is not decoration: a task
 # name carries a colon, so this table cannot be split on one.
 excluded=""
-decided=$(cut -d: -f1 <<< "${assembled}
-${declined}")
-missing=""
-for f in "${tracked[@]}"; do
-  stub="${f#scaffold/}"
-  grep -qxF "${stub}" <<< "${decided}" && continue
-  missing="${missing} ${stub}"
-done
-if [[ -n ${missing} ]]; then
-  org_finding "" "tracked stub(s) the assembly does not name:${missing}" \
-    "add each to the assembled list with a destination, or to the declined list with" \
-    "the reason — an unnamed stub is one nothing ever runs"
-  exit 1
-fi
+declined_names=$(cut -d: -f1 <<< "${declined}")
 tmp=$(mktemp -d)
 rc=0
 trap 'rc=$?; rm -rf "${tmp}"; [[ -n ${org_done:-} || ${rc} -ne 0 ]] || rc=1; exit "${rc}"' EXIT
 count=0
-while IFS=: read -r stub dest; do
-  [[ -n ${stub} ]] || continue
+for f in "${tracked[@]}"; do
+  stub="${f#scaffold/}"
+  grep -qxF "${stub}" <<< "${declined_names}" && continue
+  dest="${stub%.stub}"
   mkdir -p "${tmp}/$(dirname "${dest}")"
-  cp "scaffold/${stub}" "${tmp}/${dest}" || {
-    org_finding "" "scaffold/${stub} is tracked but unreadable here"
+  cp "${f}" "${tmp}/${dest}" || {
+    org_finding "" "${f} is tracked but unreadable here"
     exit 1
   }
   count=$((count + 1))
-done <<< "${assembled}"
+done
 # The probe's own files, which are NOT the scaffold: mise/scaffold-probe.sh
 # says what each is and why. This commit's copy, as with the belt above.
 "${PWD}/mise/scaffold-probe.sh" "${tmp}"
@@ -153,7 +131,7 @@ echo "    a .tsx file needs (TS6142), and under verbatimModuleSyntax +"
 echo "    erasableSyntaxOnly a .cts file can hold no module syntax at all (#868)"
 echo "  not exercised: the Rust and Go legs — the belt pins no rust or go toolchain, so"
 echo "    deny.toml and .golangci.yml are assembled as files and their tasks skip clean"
-echo "  not exercised: ci's test/build collection — the stub mise.toml ships a failing"
+echo "  not exercised: ci's test/build collection — the stub mise-tasks/test is a failing"
 echo "    TODO test on purpose, so this runs the lint:* layer the same collection gathers"
 while IFS= read -r line; do
   [[ -n ${line} ]] || continue

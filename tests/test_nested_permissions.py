@@ -6,7 +6,7 @@ not (first, middle and last in the file), a file with no `uses:` job
 (not counted), the job keys before `jobs:` (not jobs), a second
 `jobs:` line, a key with trailing blanks or a carriage return, a file
 that is not UTF-8, a missing file, and a call with no workflows. Two
-rows run the task's own body, read from mise/config.toml: the skip when
+rows run the task's own file: the skip when
 there are no workflows, and an offender end to end; the rest call the
 helper's `main` in this process, in the planted tree.
 

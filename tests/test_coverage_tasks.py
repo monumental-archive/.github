@@ -6,9 +6,8 @@ measure it: every `coverage:*` task skipped unless `Cargo.toml` or
 under coverage.py and prints `python <percent>` and `python-branches
 <percent>`, and each leg is held to a floor of its own (#2143).
 
-The bodies under test are the tasks' own `run` strings, read out of
-mise/config.toml with decoded.load_toml and run by bash in a planted
-git tree, not copies of them, and they call the real
+The tasks under test are their own files (#2189), run by bash in a
+planted git tree, not copies of them, and they call the real
 `mise/coverage-measure.sh`. Only the measuring tools are stubs
 (`coverage`, `go`, and `mise`'s read of the test task), each
 answering with a planted number, so a row states the measurement and
@@ -437,7 +436,9 @@ def run_task(
     # The test runs without the measuring stubs: they answer the coverage
     # task's reads, and `measured` would start the stub `coverage` as
     # coverage.py.
-    as_test = task_run("test", test_run or "true")
+    as_test = task_run(
+        "test", f"#!/usr/bin/env bash\nset -euo pipefail\n{test_run or 'true'}\n"
+    )
     test_path = environ["PATH"].removeprefix(f"{stubs}{os.pathsep}")
     test_env = environ | as_test.env | {"PATH": test_path}
     tested = run_test_step(tree, test_env, as_test.argv) if facts["run_test"] else None

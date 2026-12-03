@@ -10,10 +10,9 @@ archetype, a stream with no release — holds its tag job to a job that
 calls the signer's sign.yml instead: the signature is the last thing
 before the name.
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml with tomllib and run by bash in a planted tree — not a
-copy of it — so a change to the lint has to face these rows. The Tera
-raw markers are dropped the way mise's render drops them.
+The task under test is its own file (#2189), run by bash in a planted
+tree — not a copy of it — so a change to the lint has to face these
+rows.
 
 Each red row asserts the whole of stderr, not just the exit status: a
 planted row scored on exit alone can pass for the wrong reason (another

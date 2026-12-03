@@ -288,6 +288,9 @@ def _task_bodies(text: str) -> str:
     for task in tasks.values():
         run = task.get("run", "") if decoded.is_object(task) else task
         bodies.extend(run if decoded.is_array(run) else [run])
+        # A file task's path, so the caller's walk follows it (#2189).
+        if decoded.is_object(task):
+            bodies.append(task.get("file"))
     return "\n".join(b for b in bodies if isinstance(b, str))
 
 

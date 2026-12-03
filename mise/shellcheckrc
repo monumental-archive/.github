@@ -28,7 +28,8 @@
 # by the `disable=` below and its measurement (#1997).
 # The belt holds embedded `run:` blocks to this bar too — lint:actions
 # sets SHELLCHECK_OPTS=--enable=all --exclude=SC2310 for actionlint's
-# delegation, and lint:shell-embedded and lint:belt-shell read THIS FILE. Holding a
+# delegation, and lint:shell-embedded reads THIS FILE; mise task files
+# are shell files, which lint:shell reads at it (#2189). Holding a
 # standalone script to a LOWER bar than the same code pasted into a
 # workflow would be incoherent, so it is one setting for every surface
 # that can reach it.

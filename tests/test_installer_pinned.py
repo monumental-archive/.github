@@ -5,7 +5,7 @@ the message: each way a workflow holds (no mise-action step, as many
 pins as steps, more pins than steps, a step only in a comment), each way
 it falls short (no pin, fewer pins than steps, a pin only in a comment),
 a file that is not UTF-8, and a call with no workflows. Two rows run the
-task's own body, read from mise/config.toml: the skip when there are no
+task's own file: the skip when there are no
 tracked workflows, and a shortfall end to end; the rest call the
 helper's `main` in this process, in the planted tree.
 

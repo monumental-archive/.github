@@ -1,11 +1,11 @@
 """Table tests for lint:go-fuzz-seeds' package selection (#1413).
 
-The body under test is the task's own `run` string from
-mise/config.toml, run by bash in a planted git checkout. `go` is a
-stub (the canon pins no Go): it answers `test -list` with the listing
-planted in the module directory, logs every call with the directory it
-ran in, and answers the run with the planted outcome. Each row asserts
-the calls, so a row cannot pass by stopping somewhere else.
+The task under test is its own file (#2189), run by bash in a planted
+git checkout. `go` is a stub (the canon pins no Go): it answers `test
+-list` with the listing planted in the module directory, logs every call
+with the directory it ran in, and answers the run with the planted
+outcome. Each row asserts the calls, so a row cannot pass by stopping
+somewhere else.
 
 The listings are measured, never written by hand: go 1.27.4's
 `go test -list '^Fuzz' ./...` in a scratch module of five packages, a

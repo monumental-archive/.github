@@ -99,7 +99,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from belt import launcher
+from belt import decoded, launcher
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -161,7 +161,8 @@ NOT_FOUND = 127  # the shell's, for a command it could not find
 GIT_FATAL = 128  # git's, for a fatal error
 
 # A belt command as a call site names it (#2177): the launcher's
-# directory, then the command, `"${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt"
+# directory, then the command,
+# `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"
 # testing-adoption`. The directory may be spelled any way that ends `/belt`.
 LAUNCHED = re.compile(r'/belt"?\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\b')
 

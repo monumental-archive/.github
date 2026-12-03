@@ -160,8 +160,9 @@ ORG_BELT_REFUSED = '''{{ exec(command=`c='` ~ cwd | replace(from=`'`, to=`'"'"'`
 # stated above — `dirname` of empty is empty, not an error.
 ORG_CANON_DIR = "{{ env.ORG_BELT_DIR | dirname }}"
 # THE BELT'S PYTHON, as an absolute path: every helper a belt script
-# starts runs as `"${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" <command>`
-# (#1543, #2177), the same
+# starts runs as
+# `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" <command>`
+# (#1543, #2177, #2189), the same
 # interpreter CI's `$/.github/actions/canon` installs and exports under
 # this name. It is the belt's own `[tools]` pin, read from the belt's
 # file, at the place mise installs it — not `python3` on PATH, which a
@@ -832,7 +833,7 @@ dir = "{{cwd}}"
 # config is DELIVERED, never copied: mise/sqlfluff.cfg is passed
 # explicitly as --config from ORG_BELT_DIR (it joined the delivered set
 # in dd5eea7, #455), so a repo tracks no .sqlfluff and there is nothing
-# here to assert — the run body goes from the tracked-file guard
+# here to assert — the task file goes from the tracked-file guard
 # straight to the lint. The dialect reasoning is why that delivered
 # file states `dialect = postgres`: sqlfluff refuses to guess a
 # dialect, so a run without one is a loud error, never a weak green —
@@ -985,7 +986,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/editorconfig"
 [tasks."lint:yaml"]
 description = "YAML lint (yamllint, full rule inventory at error + --strict)"
 dir = "{{cwd}}"
-# The org's yamllint config is DELIVERED, never copied: the run body
+# The org's yamllint config is DELIVERED, never copied: the task file
 # passes -c "${ORG_BELT_DIR}/yamllint.yaml" explicitly, so delivery
 # never depends on yamllint's upward discovery and a repo tracks no
 # copy of its own (it joined the delivered set in dd5eea7, #455). The
@@ -1943,8 +1944,10 @@ dir = "{{cwd}}"
 # carries no ORG_BELT_DIR, so it must come through mise like every other
 # hook job) and ci.yml's squash-subject step (which composes the subject
 # the merge will mint). The path arrives in the environment rather than
-# as an argument because mise APPENDS task arguments to the last command
-# as text — $1 is never set inside a task body (measured on 2026.8.3).
+# as an argument: while this task was an inline `run`, mise APPENDED
+# task arguments to its last command as text, so $1 was never set
+# (measured on 2026.8.3). A file task (#2189) receives them as $1, and
+# both callers still pass the environment, which is the one contract.
 file = "{{ env.ORG_BELT_DIR }}/tasks/commits/check"
 
 [tasks."lint:zizmor"]
@@ -2657,7 +2660,7 @@ dir = "{{cwd}}"
 # already runs on itself. What the assembly cannot provide is printed,
 # never silently dropped — the Rust and Go legs (the belt pins no `rust`
 # or `go`; a repo declares its own) and `ci`'s `test`/`build` collection
-# (the stub `mise.toml` ships a deliberately failing TODO test, which is
+# (the stub `mise-tasks/test` is a deliberately failing TODO test, which is
 # the scaffold working). No FIXER is excluded any more: the two this
 # check found unguarded were the defect, not the assembly, and #860
 # guarded them.

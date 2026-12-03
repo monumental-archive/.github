@@ -1,11 +1,10 @@
 """Table tests for what the scheduled fuzz search keeps (#1897).
 
-The bodies under test are the real `audit:fuzz` and `audit:go-fuzz`
-run strings, read out of mise/config.toml, with the real
-fuzz-search-lib.sh and fuzz-corpus-lib.sh they source, run by bash in a
-planted git tree. Only the tools are stubs (`cargo`, `cargo-fuzz`,
-`rustup`, `rustc`, the toolchain's `llvm-cov`, `go`), each logging what
-it was handed:
+The bodies under test are the real `audit:fuzz` and `audit:go-fuzz` task
+files (#2189), with the real fuzz-search-lib.sh and fuzz-corpus-lib.sh
+they source, run by bash in a planted git tree. Only the tools are stubs
+(`cargo`, `cargo-fuzz`, `rustup`, `rustc`, the toolchain's `llvm-cov`,
+`go`), each logging what it was handed:
 
 - the search (`cargo fuzz run … <finds> <base>`, `go test -fuzz`)
   writes the planted finds where the real engine does and prints the

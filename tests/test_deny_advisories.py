@@ -10,15 +10,15 @@ are an empty array and no `[advisories]` table. Each red row asserts
 the exact message. `test_a_bare_id_is_red_by_name` fails before #1926,
 when there was no such rule.
 
-`audit:deny`, the task's own `run` string read out of mise/config.toml
-(which runs mise/deny-audit.sh from ORG_BELT_DIR, this belt) and run
-by bash in a planted git tree, over stub `cargo`, `cargo-deny`
-and `stele` (the form test_semver_audit.py uses). The stubs log their
-arguments; cargo hands `cargo deny` to cargo-deny as cargo does;
-cargo-deny writes its JSON to stderr and exits 1, as the real one does
-for a finding; stele prints the row's report and exits the row's
-status. The real belt/stele_findings.py reads it. So a row asserts
-that cargo-deny's status is not the verdict and stele's is.
+`audit:deny`, the task's own file (#2189) (which runs mise/deny-audit.sh
+from ORG_BELT_DIR, this belt) and run by bash in a planted git tree,
+over stub `cargo`, `cargo-deny` and `stele` (the form
+test_semver_audit.py uses). The stubs log their arguments; cargo hands
+`cargo deny` to cargo-deny as cargo does; cargo-deny writes its JSON to
+stderr and exits 1, as the real one does for a finding; stele prints the
+row's report and exits the row's status. The real belt/stele_findings.py
+reads it. So a row asserts that cargo-deny's status is not the verdict
+and stele's is.
 """
 
 import json

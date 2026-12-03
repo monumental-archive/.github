@@ -8,7 +8,7 @@ the gate stuck. #317 deleted the file and made the `uses:` lines the
 single statement; the lint now refuses the second copy coming back,
 and any workflow that still reads it.
 
-Each row runs the task's own `run` body, read from mise/config.toml,
+Each row runs the task's own file,
 in a planted git tree, with the belt as ORG_BELT_DIR and this
 repository as ORG_CANON_DIR, so the identity it reads is the real one.
 The `Branches` rows call belt/signer_pin.py's `main` in this process,

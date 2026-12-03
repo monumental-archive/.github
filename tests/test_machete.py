@@ -7,8 +7,8 @@ reddened the gate for a file that is not in the commit. The task now
 passes the tracked manifests, from the one tracked-file producer
 (#1986), as the tool's arguments.
 
-The task's own body, read from mise/config.toml, runs through
-`support.task_run` in a planted git tree with the belt's real
+The task's own file runs through the `task_run` fixture in a
+planted git tree with the belt's real
 cargo-machete. Red rows assert the manifest the tool names, not just
 the exit status.
 

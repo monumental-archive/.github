@@ -132,13 +132,18 @@ def found(pattern: re.Pattern[str] | str, text: str) -> list[str]:
 
 
 def body(task: Task) -> str:
-    """Read a task's run text.
+    """Read a task's shell: its file (#2189), or a row's planted `run`.
 
     Returns:
-        The `run` string, a list's scripts joined by lines; a `{ task }`
-        entry in the list is a reference, not a script (#1667).
+        The task file's text; else the `run` string, a list's scripts
+        joined by lines, where a `{ task }` entry is a reference, not a
+        script (#1667).
 
     """
+    file = task.get("file")
+    if isinstance(file, str):
+        path = file.replace("{{ env.ORG_BELT_DIR }}", str(BELT))
+        return Path(path).read_text("utf-8")
     run = task.get("run", "")
     if isinstance(run, str):
         return run
@@ -292,7 +297,7 @@ def belt_imports(name: str) -> list[str]:
 
     A helper calls what a belt module it imports calls: embedded_shell.py
     reads `run:` values through workflow_yaml.py, which runs yq (#1846),
-    and exit_trap.py imports belt_shell.py inside a `try:` (#2037).
+    and lint:task-shell's embedded_shell.py reads task files (#2189).
 
     Returns:
         File names in the belt, the helper's own first.
@@ -724,7 +729,10 @@ def test_a_helper_calls_what_its_belt_import_spawns() -> None:
     Read alone, the helper names no yq; the table's yq row would be
     stale and a consumer's gate would lack the parser.
     """
-    text = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" embedded-shell ${files}'
+    text = (
+        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
+        " embedded-shell ${files}"
+    )
     assert "workflow_yaml.py" in belt_imports("embedded_shell.py")
     assert first_call(expand(text, set()), ["yq"]) == 1
 
@@ -765,7 +773,10 @@ def test_a_helper_calls_what_a_belt_script_it_runs_calls(
             monkeypatch.delitem(_CODE, key)
         planted: list[str] = ["planted.sh"]
         assert planted == python_code("runs.py").scripts
-        runs = expand('"${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" runs', set())
+        runs = expand(
+            '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" runs',
+            set(),
+        )
         assert first_call(runs, ["hadolint"]) == HADOLINT_AT
         assert first_call(runs, ["shfmt"]) is None
 
@@ -794,7 +805,10 @@ def test_a_name_in_a_message_is_charged_nothing(
             monkeypatch.delitem(_SOURCES, key)
         for key in list(_CODE):
             monkeypatch.delitem(_CODE, key)
-        says = expand('"${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" says', set())
+        says = expand(
+            '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" says',
+            set(),
+        )
         assert first_call(says, ["hadolint"]) is None
         assert first_call(says, ["git"]) == 1
 
@@ -817,7 +831,10 @@ def test_a_list_a_wrapper_runs_is_a_call(monkeypatch: pytest.MonkeyPatch) -> Non
             monkeypatch.delitem(_SOURCES, key)
         for key in list(_CODE):
             monkeypatch.delitem(_CODE, key)
-        wraps = expand('"${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" wraps', set())
+        wraps = expand(
+            '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" wraps',
+            set(),
+        )
         assert first_call(wraps, ["hadolint"]) == 1
 
 
@@ -837,20 +854,24 @@ def test_the_belt_helpers_that_run_belt_scripts() -> None:
         assert {"clippy-ladder.sh", "pgrx-env.sh"} <= reached
         command = helper.removesuffix(".py").replace("_", "-")
         lines = expand(
-            f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR}}/belt" {command}', set()
+            f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}/belt" {command}', set()
         )
         assert first_call(lines, ["jq"]) is not None
     none: list[str] = []
     assert none == python_code("testing_adoption.py").scripts
     adoption = expand(
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" testing-adoption', set()
+        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
+        " testing-adoption",
+        set(),
     )
     assert first_call(adoption, ["cargo-mutants", "mutmut"]) is None
 
 
 def test_the_venv_check_uses_its_command() -> None:
     """`belt tool-python LABEL COMMAND` uses COMMAND's tool (#1788)."""
-    run = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" tool-python'
+    run = (
+        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" tool-python'
+    )
     for text, used in (
         (f'v=$({run} "${{label}}" hypothesis) || exit 1', True),
         (f"{run} x hypothesis --site hypothesis > /dev/null || exit 1", True),

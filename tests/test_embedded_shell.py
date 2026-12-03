@@ -1201,27 +1201,30 @@ def test_untracked_workflow_is_not_read(
     assert "skipped" in r.stdout
 
 
-def config(**tasks: int | list[int]) -> str:
-    """Build a mise config whose tasks carry bodies of the given weights.
+def config(root: Path, **tasks: int) -> str:
+    """Plant file tasks of the given weights, and the config naming them.
 
-    A list weight is a `run` given as a list of commands, one per entry.
+    Each task's file opens as every task file does (#2189), then holds a
+    comment, a blank line and that many counted lines.
 
     Returns:
-        The TOML text.
+        The TOML text, each stanza naming its file under mise-tasks/.
 
     """
     out = ""
     for name, lines in tasks.items():
-        out += f'[tasks."{name.replace("_", ":")}"]\n'
-        if isinstance(lines, list):
-            cmds = ", ".join(
-                '"' + "\\n".join(f"echo {i}" for i in range(n)) + '"' for n in lines
-            )
-            out += f"run = [{cmds}]\n"
-        else:
-            body = "# why\n\n" + "".join(f"echo {i}\n" for i in range(lines))
-            out += f"run = '''\n{body}'''\n"
+        task = name.replace("_", ":")
+        rel = f"mise-tasks/{task.replace(':', '/')}"
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = "# why\n\n" + "".join(f"echo {i}\n" for i in range(lines))
+        path.write_text(OPENING + body, encoding="utf-8")
+        out += f'[tasks."{task}"]\nfile = "{rel}"\n'
     return out
+
+
+# How every task file opens (#2189); the ceiling counts neither line.
+OPENING = "#!/usr/bin/env bash\nset -euo pipefail\n"
 
 
 class Tasks:
@@ -1268,7 +1271,7 @@ def test_tasks_at_the_ceiling_passes(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Fifteen counted lines, comments and blanks free, needs no entry."""
-    tasks_state.enter(monkeypatch, config(lint_a=15), write=False)
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=15), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     out, err = capfd.readouterr()
     assert (rc, err) == (0, "")
@@ -1311,7 +1314,9 @@ def test_no_debt_file_and_no_long_body_passes(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A repository with nothing over the ceiling carries no file."""
-    tasks_state.enter(monkeypatch, config(lint_a=3, fix_a=[2, 2]), write=False)
+    tasks_state.enter(
+        monkeypatch, config(tasks_state.root, lint_a=3, fix_a=4), write=False
+    )
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     out = capfd.readouterr().out
     assert rc == 0
@@ -1325,7 +1330,7 @@ def test_over_the_ceiling_and_unlisted_is_red_by_name(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Sixteen lines with no entry is red, naming the task."""
-    tasks_state.enter(monkeypatch, config(lint_a=16), write=False)
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=16), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
@@ -1336,21 +1341,144 @@ def test_over_the_ceiling_and_unlisted_is_red_by_name(
     assert "lint:task-shell: 1 finding(s)" in err
 
 
-def test_list_run_is_one_body(
+# Shell in a `run` (#2189): a string, or a list holding one, is red by
+# file and task; a list of task references is mise's sequence and
+# passes. On main the lint weighed a `run` string as a body, so the
+# first row's message is one main's lint never printed.
+def test_a_run_string_is_red_naming_the_file_and_task(
     tasks_state: Tasks,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A `run` list of 8 + 8 commands is a 16-line body, not two."""
-    tasks_state.cfg.write_text(config(lint_a=[8, 8]), encoding="utf-8")
-    bodies = list(es.task_bodies(tasks_state.cfg))
-    one_body: list[tuple[str, int]] = [("lint:a", 16)]
-    assert bodies == one_body
-    tasks_state.enter(monkeypatch, config(lint_a=[8, 8]), write=False)
+    """`run = "echo x"` is shell outside a file."""
+    tasks_state.enter(monkeypatch, '[tasks."lint:x"]\nrun = "echo x"\n', write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
-    assert "task 'lint:a' holds a body of 16 lines" in err
+    assert (
+        f"lint:task-shell: {tasks_state.cfg}: task 'lint:x' carries shell in `run`"
+        " — move it to an executable file and name it with `file =` (a `run`"
+        " may only list task references, #2189)\n"
+    ) in err
+
+
+def test_a_run_list_holding_a_string_is_red(
+    tasks_state: Tasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A string beside a task reference is shell in a `run`."""
+    text = '[tasks."cov:a"]\nrun = [{ task = "test" }, "echo x"]\n'
+    tasks_state.enter(monkeypatch, text, write=False)
+    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    err = capfd.readouterr().err
+    assert rc == 1
+    assert f"{tasks_state.cfg}: task 'cov:a' carries shell in `run`" in err
+
+
+def test_a_run_list_of_task_references_is_green(
+    tasks_state: Tasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """coverage:adopt's shape: references alone are mise's sequence."""
+    text = '[tasks."cov:a"]\nrun = [{ task = "cov:start" }, { task = "test" }]\n'
+    tasks_state.enter(monkeypatch, text, write=False)
+    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    out, err = capfd.readouterr()
+    assert (rc, err) == (0, "")
+    assert "every task body fits 15 lines" in out
+
+
+def test_a_file_that_names_nothing_is_red(
+    tasks_state: Tasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A stanza's `file` that is not there has no shell to hold."""
+    text = '[tasks."lint:x"]\nfile = "mise-tasks/lint/x"\n'
+    tasks_state.enter(monkeypatch, text, write=False)
+    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    err = capfd.readouterr().err
+    assert rc == 1
+    gone = tasks_state.root / "mise-tasks" / "lint" / "x"
+    assert f"{tasks_state.cfg}: task 'lint:x': {gone} is not a file" in err
+
+
+def test_a_file_names_its_env_like_mise(
+    tasks_state: Tasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """`{{ env.NAME }}` resolves from the environment; unset is red."""
+    text = config(tasks_state.root, lint_a=16).replace(
+        '"mise-tasks/', '"{{ env.ORG_PROBE_DIR }}/mise-tasks/'
+    )
+    tasks_state.enter(monkeypatch, text, write=False)
+    monkeypatch.setenv("ORG_PROBE_DIR", str(tasks_state.root))
+    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    assert rc == 1
+    assert "task 'lint:a' holds a body of 16 lines" in capfd.readouterr().err
+    monkeypatch.delenv("ORG_PROBE_DIR")
+    rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
+    assert rc == 1
+    assert "names a variable this environment does not set" in capfd.readouterr().err
+
+
+def test_an_undeclared_task_file_is_a_task_of_its_own(
+    tasks_state: Tasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A file in mise-tasks/ no stanza names is weighed, keyed by its path."""
+    config(tasks_state.root, lint_a=16)
+    path = tasks_state.root / "mise-tasks" / "lint" / "a"
+    tasks_state.enter(monkeypatch, "", write=False)
+    rc = es.task_ceiling(
+        [str(tasks_state.cfg), str(path)], tasks_state.debt, write=False
+    )
+    err = capfd.readouterr().err
+    assert rc == 1
+    assert f"{path}: task 'lint:a' holds a body of 16 lines" in err
+
+
+@pytest.mark.parametrize(
+    ("path", "name"),
+    [
+        ("mise-tasks/lint/a", "lint:a"),
+        ("sub/.mise-tasks/test", "test"),
+        ("mise/tasks/ci/_default", "ci"),
+        (".config/mise/tasks/fix/x", "fix:x"),
+        ("src/lint/a", None),
+        ("not-mise-tasks/a", None),
+    ],
+)
+def test_a_task_file_is_named_by_its_path(path: str, name: str | None) -> None:
+    """`:` for `/` below a task directory; `_default` names the group."""
+    assert es.task_name(path) == name
+
+
+# The leading `set -euo pipefail` is the old pin's flags, moved into the
+# file (#2189): the ceiling does not count it. Anywhere else it is a line.
+@pytest.mark.parametrize(
+    ("source", "weight"),
+    [
+        pytest.param(OPENING + "echo 1\necho 2\n", 2, id="leading set"),
+        pytest.param("#!/usr/bin/env bash\necho 1\necho 2\n", 2, id="no set"),
+        pytest.param(
+            "#!/usr/bin/env bash\n# why\n\nset -euo pipefail\necho 1\n",
+            1,
+            id="set after comments",
+        ),
+        pytest.param(
+            "#!/usr/bin/env bash\necho 1\nset -euo pipefail\n", 2, id="set not leading"
+        ),
+        pytest.param(OPENING + "set -euo pipefail\n", 1, id="a second set"),
+    ],
+)
+def test_the_leading_set_line_is_not_counted(source: str, weight: int) -> None:
+    """One leading `set -euo pipefail` is free; any other counts."""
+    assert es.task_weight(source) == weight
 
 
 def test_listed_passes(
@@ -1360,7 +1488,7 @@ def test_listed_passes(
 ) -> None:
     """A body at or under its entry is green."""
     tasks_state.debt.write_text(tasks_state.entry("lint:a", 20), encoding="utf-8")
-    tasks_state.enter(monkeypatch, config(lint_a=20), write=False)
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=20), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     out, err = capfd.readouterr()
     assert (rc, err) == (0, "")
@@ -1374,7 +1502,7 @@ def test_listed_body_that_grew_is_red(
 ) -> None:
     """A body past its entry's number is red; the debt only shrinks."""
     tasks_state.debt.write_text(tasks_state.entry("lint:a", 20), encoding="utf-8")
-    tasks_state.enter(monkeypatch, config(lint_a=21), write=False)
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=21), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
@@ -1394,7 +1522,7 @@ def test_stale_entries_are_red(
         tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30),
         encoding="utf-8",
     )
-    tasks_state.enter(monkeypatch, config(lint_a=15), write=False)
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=15), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
@@ -1419,12 +1547,12 @@ def test_shrunk_entry_is_noted_and_lowered(
     tasks_state.debt.write_text(
         "# head\n" + tasks_state.entry("lint:a", 20), encoding="utf-8"
     )
-    tasks_state.enter(monkeypatch, config(lint_a=18), write=False)
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=18), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     out = capfd.readouterr().out
     assert rc == 0
     assert f"{tasks_state.debt}:2: the body now holds 18 lines" in out
-    tasks_state.enter(monkeypatch, config(lint_a=18), write=True)
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=18), write=True)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=True)
     out = capfd.readouterr().out
     assert rc == 0
@@ -1444,7 +1572,9 @@ def test_fix_removes_stale_and_never_adds_to_a_file(
         tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30),
         encoding="utf-8",
     )
-    tasks_state.enter(monkeypatch, config(lint_a=20, lint_b=17), write=True)
+    tasks_state.enter(
+        monkeypatch, config(tasks_state.root, lint_a=20, lint_b=17), write=True
+    )
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=True)
     out = capfd.readouterr().out
     assert rc == 0
@@ -1452,7 +1582,9 @@ def test_fix_removes_stale_and_never_adds_to_a_file(
     assert tasks_state.debt.read_text(encoding="utf-8") == tasks_state.entry(
         "lint:a", 20
     )
-    tasks_state.enter(monkeypatch, config(lint_a=20, lint_b=17), write=False)
+    tasks_state.enter(
+        monkeypatch, config(tasks_state.root, lint_a=20, lint_b=17), write=False
+    )
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
@@ -1465,7 +1597,9 @@ def test_fix_generates_an_absent_file(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """With no debt file, fix writes every body over the ceiling."""
-    tasks_state.enter(monkeypatch, config(lint_a=16, lint_b=3, fix_c=40), write=True)
+    tasks_state.enter(
+        monkeypatch, config(tasks_state.root, lint_a=16, lint_b=3, fix_c=40), write=True
+    )
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=True)
     out = capfd.readouterr().out
     assert rc == 0
@@ -1475,7 +1609,11 @@ def test_fix_generates_an_absent_file(
     assert text.removeprefix(es.TASK_HEADER) == tasks_state.entry(
         "lint:a", 16
     ) + tasks_state.entry("fix:c", 40)
-    tasks_state.enter(monkeypatch, config(lint_a=16, lint_b=3, fix_c=40), write=False)
+    tasks_state.enter(
+        monkeypatch,
+        config(tasks_state.root, lint_a=16, lint_b=3, fix_c=40),
+        write=False,
+    )
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     out, err = capfd.readouterr()
     assert (rc, err) == (0, "")
@@ -1488,7 +1626,7 @@ def test_fix_with_nothing_over_writes_no_file(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A repository with nothing over the ceiling gets no debt file."""
-    tasks_state.enter(monkeypatch, config(lint_a=3), write=True)
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=3), write=True)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=True)
     out = capfd.readouterr().out
     assert rc == 0
@@ -1507,7 +1645,9 @@ def test_umbrella_is_1544(
         + tasks_state.entry("lint:b", 20, "# #1352"),
         encoding="utf-8",
     )
-    tasks_state.enter(monkeypatch, config(lint_a=20, lint_b=20), write=False)
+    tasks_state.enter(
+        monkeypatch, config(tasks_state.root, lint_a=20, lint_b=20), write=False
+    )
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
@@ -1529,16 +1669,13 @@ def test_listed_twice_names_the_task(tasks_state: Tasks) -> None:
     assert errors == want
 
 
-def test_non_bodies_are_not_weighed(tasks_state: Tasks) -> None:
-    """A `file =` task, a non-table task and a blank body carry nothing."""
+def test_non_tasks_carry_nothing(tasks_state: Tasks) -> None:
+    """A non-table task, and one with neither `run` nor `file`, carry nothing."""
     tasks_state.cfg.write_text(
-        '[tasks]\nalias = "x"\n[tasks.f]\nfile = "a.sh"\n'
-        '[tasks.blank]\nrun = "  "\n[tasks.n]\nrun = [1, "echo"]\n',
-        encoding="utf-8",
+        '[tasks]\nalias = "x"\n[tasks.d]\ndepends = ["alias"]\n', encoding="utf-8"
     )
-    bodies = list(es.task_bodies(tasks_state.cfg))
-    one_body: list[tuple[str, int]] = [("n", 1)]
-    assert bodies == one_body
+    bodies, findings = es.task_files([str(tasks_state.cfg)])
+    assert (bodies, findings) == ([], [])
 
 
 class TaskShellTask:
@@ -1594,7 +1731,7 @@ def test_tracked_long_body_is_red_then_generated(
 ) -> None:
     """The lint reaches the helper; fix generates; the lint goes green."""
     root = task_shell_task.repo()
-    track(root, config(lint_a=16), env=env)
+    track(root, config(root, lint_a=16), env=env)
     r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
     assert r.returncode == 1
     assert (
@@ -1612,8 +1749,8 @@ def test_tracked_long_body_is_red_then_generated(
 @pytest.mark.parametrize(
     ("name", "message"),
     [
-        ("lint:task-shell", "no mise config tracked, skipped"),
-        ("fix:task-shell", "no mise config tracked, nothing to fix"),
+        ("lint:task-shell", "no mise config or task file tracked, skipped"),
+        ("fix:task-shell", "no mise config or task file tracked, nothing to fix"),
     ],
 )
 def test_no_mise_config_skips_clean(
@@ -1635,7 +1772,7 @@ def test_untracked_config_is_not_read(
 ) -> None:
     """Tracked files only: an untracked long body leaves the tree skipped."""
     root = task_shell_task.repo()
-    (root / "mise.toml").write_text(config(lint_a=16), encoding="utf-8")
+    (root / "mise.toml").write_text(config(root, lint_a=16), encoding="utf-8")
     r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
     assert r.returncode == 0, r.stderr
     assert "skipped" in r.stdout
@@ -1664,7 +1801,7 @@ def test_task_ceiling_exit_status(capfd: pytest.CaptureFixture[str]) -> None:
     """`--task-ceiling` red, then green when listed."""
     with TemporaryDirectory() as tmp:
         cfg, debt = Path(tmp) / "mise.toml", Path(tmp) / "debt.txt"
-        cfg.write_text(config(lint_a=16), encoding="utf-8")
+        cfg.write_text(config(Path(tmp), lint_a=16), encoding="utf-8")
         argv = ["--task-ceiling", str(debt), str(cfg)]
         red = es.main(argv)
         _out, said = capfd.readouterr()
@@ -1674,3 +1811,234 @@ def test_task_ceiling_exit_status(capfd: pytest.CaptureFixture[str]) -> None:
     assert red == 1
     assert "task 'lint:a' holds a body of 16 lines" in said
     assert green == 0, err
+
+
+# A task never executes `mise run` (#764), held by lint:task-shell over
+# the task files (#2189).
+#
+# A nested mise races the parallel lint fan-out and cannot resolve its
+# own lockfile (#82). What the table adds is both directions of every
+# branch: an echoed remedy MAY say "run mise run fix:x" to a human, and
+# lint:audit-scheduled greps the workflows for that exact string, so a
+# check that cannot tell text from a command would red the belt for
+# documenting its own rule.
+def nested(body: str) -> list[str]:
+    """Run the nested-mise check over one planted task file.
+
+    Returns:
+        The findings, which the row then reads or asserts empty.
+
+    """
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        path = root / "mise-tasks" / "lint" / "probe"
+        path.parent.mkdir(parents=True)
+        path.write_text(OPENING + body, encoding="utf-8")
+        cfg = root / "mise.toml"
+        cfg.write_text(
+            '[tasks."lint:probe"]\nfile = "mise-tasks/lint/probe"\n', encoding="utf-8"
+        )
+        bodies, _ = es.task_files([str(cfg)])
+        return [f.removeprefix(f"{path}") for f in es.nested(bodies)]
+
+
+def test_a_planted_invocation_reds_naming_the_task_and_line() -> None:
+    """The finding has to be actionable: which task, which line."""
+    found = nested('echo "one"\nmise run fix:probe\n')
+    assert len(found) == 1
+    # The file opens with two lines, so the body's second is line 4.
+    assert found[0].startswith(":4: lint:probe: the task executes `mise run`")
+    assert "nested mise races the parallel lint fan-out" in found[0]
+
+
+def test_an_unplanted_body_is_green() -> None:
+    """The other direction, so the row above is not vacuously true."""
+    assert nested('echo "hello"\n') == list[str]()
+
+
+def test_an_echoed_remedy_stays_green() -> None:
+    """A message MAY tell a human to run the task. It may not run it."""
+    assert nested('echo "  run mise run fix:probe" >&2\n') == list[str]()
+
+
+def test_a_grep_pattern_stays_green() -> None:
+    """lint:audit-scheduled greps the workflows for this exact string."""
+    assert nested('grep -rEq "mise run audit:${t}" .github/workflows/\n') == list[str]()
+
+
+def test_a_comment_inside_a_body_stays_green() -> None:
+    """The belt states the rule in prose beside the code obeying it."""
+    assert nested("# never obtained via `mise run fix:probe`\ntrue\n") == list[str]()
+
+
+def test_an_unquoted_argument_is_not_a_command() -> None:
+    """Position decides, not the presence of the words."""
+    assert nested("echo mise run fix:probe\n") == list[str]()
+
+
+def test_a_quoted_span_across_lines_stays_quoted() -> None:
+    """The belt's awk programs run to fifty lines inside one `'…'`."""
+    body = "awk '\nBEGIN { print \"x\" }\nmise run not-a-command\n' file\n"
+    assert nested(body) == list[str]()
+
+
+def test_an_assignment_prefix_is_still_a_command() -> None:
+    """`CITATION_OUT=… mise run fix:citation` was the #764 site itself."""
+    assert len(nested('OUT="${tmp}" mise run fix:probe > /dev/null\n')) == 1
+
+
+def test_an_operator_leaves_command_position() -> None:
+    """lint:tracks reached its fix half through `&&` inside a subshell."""
+    assert len(nested('(cd "${tmp}" && mise run fix:probe) || true\n')) == 1
+
+
+def test_a_command_substitution_is_a_command() -> None:
+    """fix:input-forwarding read its API out of `$(mise run …)`."""
+    assert len(nested("missing=$(mise run lint:probe 2>&1)\n")) == 1
+
+
+def test_scrub_preserves_offsets() -> None:
+    """Findings name lines, so the scrub may not move a character."""
+    source = "echo \"a#b\" 'c'  # tail\nmise run x\n"
+    assert len(es.scrub(source)) == len(source)
+    assert es.scrub(source).count("\n") == source.count("\n")
+
+
+def test_a_marker_above_the_line_excuses_it() -> None:
+    """Where dispatching by name IS the job, the reason is written down."""
+    body = '# nested-mise: dispatching by name is the job\nmise run "${t}"\n'
+    assert nested(body) == list[str]()
+
+
+def test_a_marker_may_end_a_block_of_comment_lines() -> None:
+    """A reason long enough to be a reason takes more than one line."""
+    body = (
+        "# nested-mise: the names come from the caller's own config\n"
+        "# and this task is collected by nothing, so the fan-out the\n"
+        "# race needs never runs it.\n"
+        'mise run "${t}"\n'
+    )
+    assert nested(body) == list[str]()
+
+
+def test_a_trailing_marker_excuses_its_own_line() -> None:
+    """On the line is as close as a marker can sit to what it excuses."""
+    assert (
+        nested('mise run "${t}"  # nested-mise: dispatch is the job\n') == list[str]()
+    )
+
+
+def test_a_marker_with_no_reason_is_not_a_marker() -> None:
+    """An empty exemption is the seam the marker exists to prevent."""
+    assert len(nested("# nested-mise:\nmise run fix:probe\n")) == 1
+
+
+def test_code_between_the_marker_and_the_line_breaks_the_block() -> None:
+    """A marker must answer for the invocation, not for its neighbour."""
+    body = "# nested-mise: a reason\necho hi\nmise run fix:probe\n"
+    assert len(nested(body)) == 1
+
+
+def test_a_marker_above_a_continued_command_excuses_its_run() -> None:
+    """The run sits two continuations down; the marker is above line one."""
+    body = (
+        "# nested-mise: running the assembled gate is the job\n"
+        'if out=$(cd "${tmp}" \\\n'
+        '  X="${belt}" \\\n'
+        '  mise run "${task}" 2>&1); then\n'
+        "  true\n"
+        "fi\n"
+    )
+    assert nested(body) == list[str]()
+
+
+def test_a_run_after_a_continuation_is_named_on_its_own_line() -> None:
+    """Counted in the source, so a continuation above moves nothing."""
+    found = nested("echo a \\\n  b\nmise run fix:probe\n")
+    assert len(found) == 1
+    assert found[0].startswith(":5:")
+
+
+# lint:badges never runs fix:badges through a nested mise (#394): the
+# derivation is mise/derive-badges.sh, which both tasks run directly.
+# These rows run the check over the REAL task file, as it is and with
+# #394's old line put back.
+BADGES = support.task_file("lint:badges")
+BADGES_NOW = 'BADGES_OUT="${tmp}" "${ORG_BELT_DIR:?}/derive-badges.sh" > /dev/null\n'
+BADGES_OLD = 'BADGES_OUT="${tmp}" mise run fix:badges > /dev/null\n'
+
+
+def badges_findings(source: str) -> list[str]:
+    """Run the check over lint:badges' file holding `source`.
+
+    Returns:
+        The findings.
+
+    """
+    body = es.TaskBody("mise/config.toml", "lint:badges", BADGES, source)
+    return es.nested([body])
+
+
+def test_the_belt_as_it_is_runs_the_derivation_directly() -> None:
+    """The real file calls derive-badges.sh, and the check is silent."""
+    source = BADGES.read_text(encoding="utf-8")
+    assert badges_findings(source) == list[str]()
+    assert source.count(BADGES_NOW) == 1
+
+
+def test_the_old_nested_call_is_named() -> None:
+    """#394's line, back in the real file, is refused by task name."""
+    source = BADGES.read_text(encoding="utf-8").replace(BADGES_NOW, BADGES_OLD)
+    found = badges_findings(source)
+    assert len(found) == 1, found
+    assert ": lint:badges: the task executes `mise run` — a nested mise" in found[0]
+
+
+# The Done-when rows of #2189, through the task itself in a planted
+# repository: a `run` string, and `mise run test` in a task file with
+# and without its marker.
+def test_the_task_reds_a_run_string(
+    task_shell_task: TaskShellTask, env: support.Env, task_run: support.TaskRunner
+) -> None:
+    """`run = "echo x"` is red, naming the file and the task."""
+    root = task_shell_task.repo()
+    track(root, '[tasks."lint:x"]\nrun = "echo x"\n', env=env)
+    r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
+    assert r.returncode == 1
+    assert (
+        "lint:task-shell: mise.toml: task 'lint:x' carries shell in `run`" in r.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    ("marker", "red"),
+    [
+        pytest.param("", True, id="unanswered"),
+        pytest.param(
+            "# nested-mise: dispatching the suite is the job\n", False, id="marked"
+        ),
+    ],
+)
+def test_the_task_holds_a_nested_mise_run(
+    task_shell_task: TaskShellTask,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    *,
+    marker: str,
+    red: bool,
+) -> None:
+    """`mise run test` in a task file is refused unless a marker answers."""
+    root = task_shell_task.repo()
+    path = root / "mise-tasks" / "lint" / "probe"
+    path.parent.mkdir(parents=True)
+    path.write_text(OPENING + marker + "mise run test\n", encoding="utf-8")
+    track(root, '[tasks."lint:probe"]\nfile = "mise-tasks/lint/probe"\n', env=env)
+    r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
+    if red:
+        assert r.returncode == 1
+        assert (
+            "lint:task-shell: mise-tasks/lint/probe:3: lint:probe: the task executes"
+            " `mise run`"
+        ) in r.stderr
+    else:
+        assert r.returncode == 0, r.stderr

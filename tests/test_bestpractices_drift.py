@@ -4,9 +4,8 @@ The leg compares a repository's published bestpractices.dev entry with
 its own `.bestpractices.json`, criterion by criterion, and names the
 step a red asks for: re-enter the form from the file.
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml with tomllib and run by bash in a planted git tree,
-with `curl` a stub on PATH that serves the row's planted entry and
+The task under test is its own file (#2189), run by bash in a planted
+git tree, with `curl` a stub on PATH that serves the row's planted entry and
 status and logs the URL it was asked. Each red row asserts the whole
 message, not just the exit status.
 
@@ -297,14 +296,12 @@ def test_a_repository_with_no_file_is_skipped(
 def assert_red(
     message: str,
     *,
-    entry: dict[str, object] | str | None = None,
-    code: str = "200",
-    readme: str | None = README,
     env: support.Env,
     task_run: support.TaskRunner,
+    **options: Unpack[Planted],
 ) -> None:
     """Assert exit 1 and exactly this message on stderr."""
-    done, _ = run(entry=entry, code=code, readme=readme, env=env, task_run=task_run)
+    done, _ = run(env=env, task_run=task_run, **options)
     assert done.returncode == 1, done.stdout
     assert done.stderr == message
 

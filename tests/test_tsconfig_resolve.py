@@ -258,9 +258,14 @@ def tracked_tree(tree: Path, config: str, env: dict[str, str]) -> None:
 
 
 def run_body(
-    name: str, body: str, tree: Path, *, env: support.Env, task_run: support.TaskRunner
+    name: str,
+    body: str | None,
+    tree: Path,
+    *,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> subprocess.CompletedProcess[str]:
-    """Run one task body in the tree, as mise runs it.
+    """Run a task's file, or `body` in its place, in the tree, as mise runs it.
 
     Returns:
         The finished process.
@@ -280,26 +285,17 @@ def run_body(
 def run_task(
     name: str, tree: Path, *, env: support.Env, task_run: support.TaskRunner
 ) -> subprocess.CompletedProcess[str]:
-    """Run one belt task's own body in the tree.
+    """Run one belt task's own file in the tree.
 
     Returns:
         The finished process.
 
     """
-    tasks = decoded.as_object(
-        decoded.load_toml((BELT / "config.toml").read_bytes())["tasks"], "tasks"
-    )
-    task = decoded.as_object(tasks[name], name)
-    return run_body(
-        name,
-        decoded.as_str(task["run"], f"{name}.run"),
-        tree,
-        env=env,
-        task_run=task_run,
-    )
+    return run_body(name, None, tree, env=env, task_run=task_run)
 
 
-SELECT = """
+SELECT = """#!/usr/bin/env bash
+set -euo pipefail
 . "${ORG_BELT_DIR}/tsconfig-files.sh"
 found=() && tsconfig_files found
 printf '%s\\n' ${found[@]+"${found[@]}"}

@@ -643,9 +643,7 @@ def prose(node: object) -> Iterator[tuple[int, int]]:
         yield from prose(value)
 
 
-def followed(
-    module: Path, seen: set[str], *, env: support.Env, task_run: support.TaskRunner
-) -> str:
+def followed(module: Path, seen: set[str], *, env: support.Env) -> str:
     """Follow a belt module: what it runs, and the belt modules it imports.
 
     A helper's own text is never scanned (#1903): each command, as one
@@ -667,19 +665,15 @@ def followed(
     source = module.read_text("utf-8")
     runs = python_code(source, rel)
     out = [f"{c};" for c in sorted(runs.commands)]
-    out.append(
-        scripts("\n".join(runs.scripts + runs.tasks), seen, env=env, task_run=task_run)
-    )
+    out.append(scripts("\n".join(runs.scripts + runs.tasks), seen, env=env))
     out += [
-        followed(imported, seen, env=env, task_run=task_run)
+        followed(imported, seen, env=env)
         for imported in support.belt_modules(source, CANON / "belt")
     ]
     return "\n".join(out)
 
 
-def scripts(
-    text: str, seen: set[str], *, env: support.Env, task_run: support.TaskRunner
-) -> str:
+def scripts(text: str, seen: set[str], *, env: support.Env) -> str:
     """Follow the canon scripts, belt commands and belt tasks a body runs.
 
     Returns:
@@ -692,7 +686,7 @@ def scripts(
     for command in support.launched(text):
         module = support.command_module(command, CANON / "belt")
         if module is not None:
-            out.append(followed(module, seen, env=env, task_run=task_run))
+            out.append(followed(module, seen, env=env))
     for name in [m.group() for m in re.finditer(r"[\w-]+\.sh\b", text)]:
         if name in seen or name in PRE_INSTALL:
             continue
@@ -701,35 +695,36 @@ def scripts(
             if path.is_file():
                 seen.add(name)
                 body = code(path.read_text("utf-8"), env=env)
-                out += [body, scripts(body, seen, env=env, task_run=task_run)]
+                out += [body, scripts(body, seen, env=env)]
     # A task is reached by name, however it is run: `mise run audit:deny`
     # and `for task in audit:deny audit:go-vulns; do mise run "${task}"`.
     for task in [t for t in tasks if ":" in t and word(t, text)]:
         if task in seen:
             continue
         seen.add(task)
-        body = code(task_run(tasks, task), env=env)
-        out += [body, scripts(body, seen, env=env, task_run=task_run)]
+        body = code(task_text(tasks, task), env=env)
+        out += [body, scripts(body, seen, env=env)]
     return "\n".join(out)
 
 
-def task_run(tasks: dict[str, object], task: str) -> str:
-    """Read one belt task's run, a list of lines joined.
+def task_text(tasks: dict[str, object], task: str) -> str:
+    """Read what one belt task runs (#2189).
+
+    A file task is its file. A `run` holds task references only: each
+    is named on a line of its own, so the walk follows it by name.
 
     Returns:
-        The task's run as one text.
-
-    Raises:
-        UndecodableError: a run that is not text.
+        The task's text; a `run` holding anything but task references
+        is refused by the decoder.
 
     """
-    run = decoded.as_object(tasks[task], f"[tasks.{task}]")["run"]
-    if isinstance(run, str):
-        return run
-    if decoded.is_strings(run):
-        return "\n".join(run)
-    msg = f"[tasks.{task}] run is neither a string nor strings"
-    raise decoded.UndecodableError(msg)
+    table = decoded.as_object(tasks[task], f"[tasks.{task}]")
+    run = table.get("run")
+    if run is None:
+        return support.task_file(task).read_text("utf-8")
+    steps = decoded.as_array(run, f"[tasks.{task}] run")
+    refs = [decoded.as_object(s, f"[tasks.{task}] run step") for s in steps]
+    return "\n".join(decoded.as_str(r["task"], f"[tasks.{task}] task") for r in refs)
 
 
 def word(name: str, text: str) -> bool:
@@ -783,9 +778,7 @@ def carries_belt(workflow: str, job: Job) -> bool:
     return "MISE_GLOBAL_CONFIG_FILE" in envs(job) or not called
 
 
-def calls(
-    job: Job, *, carries: bool, env: support.Env, task_run: support.TaskRunner
-) -> tuple[set[str], set[str]]:
+def calls(job: Job, *, carries: bool, env: support.Env) -> tuple[set[str], set[str]]:
     """Name every tool a job's run steps call.
 
     Returns:
@@ -794,7 +787,7 @@ def calls(
 
     """
     body = "\n".join(code(field(s, "run"), env=env) for s in workflow_yaml.steps(job))
-    body += "\n" + scripts(body, set(), env=env, task_run=task_run)
+    body += "\n" + scripts(body, set(), env=env)
     commands = {m.group(1) for m in CARGO_SUB.finditer(body)}
     commands = {f"cargo-{c}" for c in commands}
     for pattern, execs in [*STELE_EXECS.items(), *PROVISIONS.items()]:
@@ -808,14 +801,7 @@ def calls(
     return keys, caller
 
 
-def uninstalled(
-    workflow: str,
-    job_id: str,
-    job: Job,
-    *,
-    env: support.Env,
-    task_run: support.TaskRunner,
-) -> list[str]:
+def uninstalled(workflow: str, job_id: str, job: Job, *, env: support.Env) -> list[str]:
     """Name each tool a job calls and does not install.
 
     Returns:
@@ -824,7 +810,7 @@ def uninstalled(
     """
     keys, needed, optional = installs(job)
     called_keys, called_caller = calls(
-        job, carries=carries_belt(workflow, job), env=env, task_run=task_run
+        job, carries=carries_belt(workflow, job), env=env
     )
     missing = sorted(called_keys - set(keys)) + sorted(
         called_caller - set(needed) - set(optional)
@@ -1000,12 +986,10 @@ def test_every_belt_key_is_a_belt_key() -> None:
     ("workflow", "job_id"), [j for j in IN_SCOPE if j not in WHOLE_CONFIG]
 )
 def test_every_job_installs_what_it_calls(
-    workflow: str, job_id: str, env: support.Env, task_run: support.TaskRunner
+    workflow: str, job_id: str, env: support.Env
 ) -> None:
     """The real jobs against their real steps and scripts."""
-    assert strings() == uninstalled(
-        workflow, job_id, load(workflow)[job_id], env=env, task_run=task_run
-    )
+    assert strings() == uninstalled(workflow, job_id, load(workflow)[job_id], env=env)
 
 
 def test_the_tag_job_installs_three_belt_tools() -> None:
@@ -1017,29 +1001,25 @@ def test_the_tag_job_installs_three_belt_tools() -> None:
     )
 
 
-def test_a_dropped_install_is_named(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_dropped_install_is_named(env: support.Env) -> None:
     """Planted: the tag job without gitsign, which signs the tag."""
     job = planted_job("release.yml", "tag", " aqua:sigstore/gitsign")
     assert strings(
         "release.yml tag: calls aqua:sigstore/gitsign and does not install it"
-    ) == uninstalled("release.yml", "tag", job, env=env, task_run=task_run)
+    ) == uninstalled("release.yml", "tag", job, env=env)
 
 
-def test_a_dropped_caller_input_is_named(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_dropped_caller_input_is_named(env: support.Env) -> None:
     """Planted: the binary build without cargo-auditable."""
     job = planted_job(
         "build-rust-binary.yml", "build", "rust cargo-auditable >>", "rust >>"
     )
     assert strings(
         "build-rust-binary.yml build: calls cargo-auditable and does not install it"
-    ) == uninstalled("build-rust-binary.yml", "build", job, env=env, task_run=task_run)
+    ) == uninstalled("build-rust-binary.yml", "build", job, env=env)
 
 
-def test_a_new_call_is_named(env: support.Env, task_run: support.TaskRunner) -> None:
+def test_a_new_call_is_named(env: support.Env) -> None:
     """Planted: a step starts calling a belt tool the job lacks."""
     job = appended(
         load("attach-release.yml")["attach"],
@@ -1047,12 +1027,10 @@ def test_a_new_call_is_named(env: support.Env, task_run: support.TaskRunner) -> 
     )
     assert strings(
         "attach-release.yml attach: calls aqua:sigstore/cosign and does not install it"
-    ) == uninstalled("attach-release.yml", "attach", job, env=env, task_run=task_run)
+    ) == uninstalled("attach-release.yml", "attach", job, env=env)
 
 
-def test_a_new_indirect_call_is_named(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_new_indirect_call_is_named(env: support.Env) -> None:
     """Planted: stele's VEX derivation execs osv-scanner."""
     job = appended(
         load("attach-release.yml")["attach"],
@@ -1061,31 +1039,25 @@ def test_a_new_indirect_call_is_named(
     assert strings(
         "attach-release.yml attach: calls aqua:google/osv-scanner and does"
         " not install it"
-    ) == uninstalled("attach-release.yml", "attach", job, env=env, task_run=task_run)
+    ) == uninstalled("attach-release.yml", "attach", job, env=env)
 
 
-def test_a_tool_named_only_in_a_comment_is_not_a_call(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_tool_named_only_in_a_comment_is_not_a_call(env: support.Env) -> None:
     """Prose about a tool installs nothing and needs nothing."""
     job = appended(
         load("attach-release.yml")["attach"],
         {"name": "Planted", "run": "# cosign could verify this one day\ntrue\n"},
     )
-    assert strings() == uninstalled(
-        "attach-release.yml", "attach", job, env=env, task_run=task_run
-    )
+    assert strings() == uninstalled("attach-release.yml", "attach", job, env=env)
 
 
 # The gate's pgrx legs install what they call (#1408).
 @pytest.mark.parametrize(("workflow", "job_id"), GATE_LISTS)
 def test_every_gate_list_installs_what_it_calls(
-    workflow: str, job_id: str, env: support.Env, task_run: support.TaskRunner
+    workflow: str, job_id: str, env: support.Env
 ) -> None:
     """The real jobs against pgrx-test.sh and pgrx-env.sh."""
-    assert strings() == uninstalled(
-        workflow, job_id, load(workflow)[job_id], env=env, task_run=task_run
-    )
+    assert strings() == uninstalled(workflow, job_id, load(workflow)[job_id], env=env)
 
 
 @pytest.mark.parametrize(("workflow", "job_id"), GATE_LISTS)
@@ -1106,7 +1078,6 @@ def test_a_leg_that_lets_mise_run_install_is_named() -> None:
 
 def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
     env: support.Env,
-    task_run: support.TaskRunner,
 ) -> None:
     """The reader follows a script's code, never its comments (#1408).
 
@@ -1120,7 +1091,7 @@ def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
         "steps": [{"name": "Planted", "run": '. "${ORG_BELT_DIR}/pgrx-env.sh"'}]
     }
     assert ({"jq"}, {"rust", "postgresql-binaries"}) == calls(
-        job, carries=True, env=env, task_run=task_run
+        job, carries=True, env=env
     )
 
 
@@ -1133,19 +1104,15 @@ def test_a_leg_installs_rust_cargo_pgrx_and_its_postgres() -> None:
     )
 
 
-def test_a_leg_that_drops_cargo_pgrx_is_named(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_leg_that_drops_cargo_pgrx_is_named(env: support.Env) -> None:
     """Planted: cargo-pgrx gone from the leg, which runs `cargo pgrx`."""
     job = planted_job("ci.yml", "pgrx", "rust cargo-pgrx >>", "rust >>")
     assert strings(
         "ci.yml pgrx: calls cargo-pgrx and does not install it"
-    ) == uninstalled("ci.yml", "pgrx", job, env=env, task_run=task_run)
+    ) == uninstalled("ci.yml", "pgrx", job, env=env)
 
 
-def test_a_leg_that_drops_its_postgres_is_named(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_leg_that_drops_its_postgres_is_named(env: support.Env) -> None:
     """Planted: no `--major`, so no Postgres for pgrx_postgres.py."""
     job = planted_job(
         "ci.yml",
@@ -1154,12 +1121,10 @@ def test_a_leg_that_drops_its_postgres_is_named(
     )
     assert strings(
         "ci.yml pgrx: calls postgresql-binaries and does not install it"
-    ) == uninstalled("ci.yml", "pgrx", job, env=env, task_run=task_run)
+    ) == uninstalled("ci.yml", "pgrx", job, env=env)
 
 
-def test_a_new_call_in_a_leg_is_named(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_new_call_in_a_leg_is_named(env: support.Env) -> None:
     """Planted: a leg starts building the fuzz targets."""
     job = appended(
         load("ci.yml")["pgrx"],
@@ -1167,29 +1132,20 @@ def test_a_new_call_in_a_leg_is_named(
     )
     assert strings(
         "ci.yml pgrx: calls cargo-fuzz and does not install it"
-    ) == uninstalled("ci.yml", "pgrx", job, env=env, task_run=task_run)
+    ) == uninstalled("ci.yml", "pgrx", job, env=env)
 
 
-def test_a_new_belt_call_in_a_leg_is_named(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_new_belt_call_in_a_leg_is_named(env: support.Env) -> None:
     """Planted: a leg starts running a belt linter."""
     job = appended(
         load("ci.yml")["pgrx"], {"name": "Planted", "run": "typos --format brief"}
     )
     assert strings("ci.yml pgrx: calls typos and does not install it") == uninstalled(
-        "ci.yml", "pgrx", job, env=env, task_run=task_run
+        "ci.yml", "pgrx", job, env=env
     )
 
 
-def measures(
-    workflow: str,
-    job_id: str,
-    job: Job,
-    *,
-    env: support.Env,
-    task_run: support.TaskRunner,
-) -> list[str]:
+def measures(workflow: str, job_id: str, job: Job, *, env: support.Env) -> list[str]:
     """Name every way a job that must measure nothing installs or runs a tool.
 
     Returns:
@@ -1207,7 +1163,7 @@ def measures(
         found.append(f"{workflow} {job_id}: installs the caller's build inputs")
     if re.search(r"(?<![\w-])mise\s+run\b", body):
         found.append(f"{workflow} {job_id}: runs a mise task")
-    keys, caller = calls(job, carries=True, env=env, task_run=task_run)
+    keys, caller = calls(job, carries=True, env=env)
     found += [f"{workflow} {job_id}: calls {t}" for t in sorted(keys | caller)]
     return found
 
@@ -1307,19 +1263,13 @@ def test_the_figures_step_follows_the_gate() -> None:
 
 
 # The coverage upload installs no measurement tool (#1528).
-def test_the_upload_installs_and_runs_nothing(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_the_upload_installs_and_runs_nothing(env: support.Env) -> None:
     """The real job: download, list, hand to Codecov."""
     for workflow, job_id in GATE_NONE:
-        assert strings() == measures(
-            workflow, job_id, load(workflow)[job_id], env=env, task_run=task_run
-        )
+        assert strings() == measures(workflow, job_id, load(workflow)[job_id], env=env)
 
 
-def test_the_upload_that_hung_on_main_is_named(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_the_upload_that_hung_on_main_is_named(env: support.Env) -> None:
     """Planted: the job as it was, re-measuring with five tools."""
     job = appended(
         load("ci.yml")["coverage-upload"],
@@ -1334,7 +1284,7 @@ def test_the_upload_that_hung_on_main_is_named(
         },
         {"name": "Generate the report", "run": "report=$(mise run coverage:check)"},
     )
-    found = measures("ci.yml", "coverage-upload", job, env=env, task_run=task_run)
+    found = measures("ci.yml", "coverage-upload", job, env=env)
     assert (
         strings(
             "ci.yml coverage-upload: installs tools with jdx/mise-action",
@@ -1347,9 +1297,7 @@ def test_the_upload_that_hung_on_main_is_named(
         assert f"ci.yml coverage-upload: calls {tool}" in found
 
 
-def test_a_measuring_call_in_the_upload_is_named(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_measuring_call_in_the_upload_is_named(env: support.Env) -> None:
     """Planted: the upload starts rendering a report itself."""
     job = appended(
         load("ci.yml")["coverage-upload"],
@@ -1361,7 +1309,7 @@ def test_a_measuring_call_in_the_upload_is_named(
     assert strings(
         "ci.yml coverage-upload: calls aqua:taiki-e/cargo-llvm-cov",
         "ci.yml coverage-upload: calls rust",
-    ) == measures("ci.yml", "coverage-upload", job, env=env, task_run=task_run)
+    ) == measures("ci.yml", "coverage-upload", job, env=env)
 
 
 def test_no_gate_job_is_both_listed_and_measureless() -> None:
@@ -1420,14 +1368,12 @@ def test_a_job_without_the_setting_is_named() -> None:
     ) == task_auto_install("publish.yml", "sbom", job)
 
 
-def test_a_tool_only_a_task_calls_must_be_listed(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_tool_only_a_task_calls_must_be_listed(env: support.Env) -> None:
     """Planted: cargo-deny is reached only through `mise run audit:deny`."""
     job = planted_job("publish.yml", "sbom", " aqua:EmbarkStudios/cargo-deny")
     assert strings(
         "publish.yml sbom: calls aqua:EmbarkStudios/cargo-deny and does not install it"
-    ) == uninstalled("publish.yml", "sbom", job, env=env, task_run=task_run)
+    ) == uninstalled("publish.yml", "sbom", job, env=env)
 
 
 # A Python helper is read through its syntax tree alone (#1903).
@@ -1466,10 +1412,7 @@ def test_an_unreadable_helper_fails_by_name() -> None:
 
 
 def test_a_tool_in_a_string_is_not_a_call(
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Measured on #1895: a message naming a belt tool. Red on main."""
     helper = (
@@ -1478,15 +1421,12 @@ def test_a_tool_in_a_string_is_not_a_call(
         'subprocess.run(["git", "status"], check=True)\n'
     )
     assert strings() == planted_uninstalled(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
+        helper, canon=canon, env=env, monkeypatch=monkeypatch
     )
 
 
 def test_a_function_or_variable_name_is_not_a_call(
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`def ruff()` and `coverage = 1` read code. Red on main."""
     helper = (
@@ -1496,7 +1436,7 @@ def test_a_function_or_variable_name_is_not_a_call(
         'subprocess.run(["git", "status"], check=True)\n'
     )
     assert strings() == planted_uninstalled(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
+        helper, canon=canon, env=env, monkeypatch=monkeypatch
     )
 
 
@@ -1506,26 +1446,16 @@ def test_an_imported_tool_module_is_a_call(
     canon: support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
 ) -> None:
     """A helper that imports a belt tool's module needs it installed."""
     assert (
-        planted_uninstalled(
-            f"{line}\n",
-            canon=canon,
-            env=env,
-            monkeypatch=monkeypatch,
-            task_run=task_run,
-        )
+        planted_uninstalled(f"{line}\n", canon=canon, env=env, monkeypatch=monkeypatch)
         == PLANTED_RED
     )
 
 
 def test_a_script_handed_to_script_is_followed(
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`script()` reaches a script; a string or a docstring does not (#2037).
 
@@ -1548,15 +1478,11 @@ def test_a_script_handed_to_script_is_followed(
             canon=canon,
             env=env,
             monkeypatch=monkeypatch,
-            task_run=task_run,
         )
 
 
 def test_a_task_in_an_argv_is_followed(
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A task a subprocess call runs is reached; one a message names is not."""
     git = 'subprocess.run(["git", "status"], check=True)\n'
@@ -1569,7 +1495,6 @@ def test_a_task_in_an_argv_is_followed(
             canon=canon,
             env=env,
             monkeypatch=monkeypatch,
-            task_run=task_run,
         )
 
 
@@ -1592,7 +1517,6 @@ def planted_uninstalled(
     canon: support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
 ) -> list[str]:
     """Plant `helper` as `belt planted-call` and read the attach job (#1499).
 
@@ -1613,9 +1537,7 @@ def planted_uninstalled(
             },
         )
         monkeypatch.setattr(f"{__name__}.CANON", root)
-        return uninstalled(
-            "attach-release.yml", "attach", job, env=env, task_run=task_run
-        )
+        return uninstalled("attach-release.yml", "attach", job, env=env)
 
 
 UNSET_RED = ["attach-release.yml attach: calls lefthook and does not install it"]
@@ -1627,7 +1549,6 @@ def planted_shell(
     canon: support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
 ) -> list[str]:
     """Plant `helper` as release/planted-call.sh and read the attach job (#1782).
 
@@ -1645,9 +1566,7 @@ def planted_shell(
             },
         )
         monkeypatch.setattr(f"{__name__}.CANON", root)
-        return uninstalled(
-            "attach-release.yml", "attach", job, env=env, task_run=task_run
-        )
+        return uninstalled("attach-release.yml", "attach", job, env=env)
 
 
 # A `${NAME:?message}` message is prose, not a call (#1782).
@@ -1656,60 +1575,44 @@ def planted_shell(
 # not install, in the message of an unset expansion. The shell prints
 # that message and exits; it runs nothing in it.
 def test_a_local_assignment_message_is_not_a_call(
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`local x="${V:?…}"`, the pgrx-env.sh shape."""
     helper = 'f() {\n  local x="${V:?run: lefthook run post-checkout}"\n}\n'
     assert strings() == planted_shell(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
+        helper, canon=canon, env=env, monkeypatch=monkeypatch
     )
 
 
 def test_a_colon_command_message_is_not_a_call(
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`: "${V:?…}"`, the identity.sh shape."""
     helper = ': "${V:?run: lefthook run post-checkout}"\n'
     assert strings() == planted_shell(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
+        helper, canon=canon, env=env, monkeypatch=monkeypatch
     )
 
 
 @pytest.mark.parametrize("op", [":?", "?"])
 def test_a_sourced_path_message_is_not_a_call(
-    op: str,
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    op: str, canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`. "${V:?…}/f.sh"`, the audit-badges.sh shape; `?` alone too."""
     helper = f'. "${{V{op}run: lefthook run post-checkout}}/f.sh"\n'
     assert strings() == planted_shell(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
+        helper, canon=canon, env=env, monkeypatch=monkeypatch
     )
 
 
 @pytest.mark.parametrize("sub", ["$(lefthook version)", "`lefthook version`"])
 def test_a_substitution_in_a_message_is_a_call(
-    sub: str,
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    sub: str, canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`${V:?$(lefthook …)}`: the shell runs it, so it stays code."""
     helper = f': "${{V:?{sub}}}"\n'
     assert (
-        planted_shell(
-            helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
-        )
+        planted_shell(helper, canon=canon, env=env, monkeypatch=monkeypatch)
         == UNSET_RED
     )
 
@@ -1732,13 +1635,10 @@ def test_a_call_beside_prose_is_named(
     canon: support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
 ) -> None:
     """A quoted substitution and a pipe out of a print are calls."""
     assert (
-        planted_shell(
-            helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
-        )
+        planted_shell(helper, canon=canon, env=env, monkeypatch=monkeypatch)
         == UNSET_RED
     )
 
@@ -1755,11 +1655,10 @@ def test_a_remedy_line_names_nothing(
     canon: support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
 ) -> None:
     """A quoted literal assigned or printed is prose."""
     assert strings() == planted_shell(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
+        helper, canon=canon, env=env, monkeypatch=monkeypatch
     )
 
 
@@ -1833,33 +1732,23 @@ def test_a_job_is_only_uncommented() -> None:
 # canon root whose mise/ is the real belt, and the attach job gains a
 # step that runs it. The job installs no ruff.
 def test_a_list_argv_is_a_call(
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`subprocess.run(["ruff", "check"])`: red on main, which saw nothing."""
     helper = 'import subprocess\nsubprocess.run(["ruff", "check"], check=True)\n'
     assert (
-        planted_uninstalled(
-            helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
-        )
+        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch)
         == PLANTED_RED
     )
 
 
 def test_a_string_command_is_a_call(
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The first word of a string argv is the command."""
     helper = 'import subprocess\nsubprocess.run("ruff check .", shell=True)\n'
     assert (
-        planted_uninstalled(
-            helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
-        )
+        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch)
         == PLANTED_RED
     )
 
@@ -1870,7 +1759,6 @@ def test_a_module_constant_argv_is_a_call(
     canon: support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
 ) -> None:
     """A module name bound to the command, plain or through which()."""
     helper = (
@@ -1879,18 +1767,13 @@ def test_a_module_constant_argv_is_a_call(
         'subprocess.check_output([RUFF, "check"])\n'
     )
     assert (
-        planted_uninstalled(
-            helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
-        )
+        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch)
         == PLANTED_RED
     )
 
 
 def test_a_name_in_a_message_is_not_a_call(
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A tool named in a message string runs nothing (#1903)."""
     helper = (
@@ -1899,7 +1782,7 @@ def test_a_name_in_a_message_is_not_a_call(
         'subprocess.run(["git", "status"], check=True)\n'
     )
     assert strings() == planted_uninstalled(
-        helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
+        helper, canon=canon, env=env, monkeypatch=monkeypatch
     )
 
 
@@ -1919,17 +1802,14 @@ def test_a_tool_headed_list_is_a_call_wherever_it_stands(
     canon: support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
 ) -> None:
     """An argv literal is a call in a constant or a wrapper's list (#2037).
 
-    belt_shell.py splats `SHFMT`, and rust_lint.py hands its argvs
+    embedded_shell.py splats `SHFMT`, and rust_lint.py hands its argvs
     to rust_task.run: the list is the call, not the subprocess line.
     """
     assert (
-        planted_uninstalled(
-            helper, canon=canon, env=env, monkeypatch=monkeypatch, task_run=task_run
-        )
+        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch)
         == PLANTED_RED
     )
 

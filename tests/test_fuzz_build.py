@@ -1,10 +1,10 @@
 """Table tests for lint:fuzz-build's probe, manifest guard and corpus (#1290, #1889).
 
-The body under test is the task's own `run` string from
-mise/config.toml, run by bash in a planted `fuzz/` crate. `cargo` and
-`cargo-fuzz` are stubs (the canon pins no Rust): the stub answers
-`metadata` with what the row plants and logs every call, which each
-row asserts, so a row cannot pass by stopping somewhere else.
+The task under test is its own file (#2189), run by bash in a planted
+`fuzz/` crate. `cargo` and `cargo-fuzz` are stubs (the canon pins no
+Rust): the stub answers `metadata` with what the row plants and logs
+every call, which each row asserts, so a row cannot pass by stopping
+somewhere else.
 
 The cargo texts are measured, never written by hand. The stale-lock
 refusal was produced in a scratch crate whose parent version moved

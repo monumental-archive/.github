@@ -6,7 +6,7 @@ comment, a short SHA, a branch, a pre-release), comment lines and
 other owners (not counted), a lefthook remote on a tag or a branch, a
 Renovate preset with and without its tag, canon checkouts (counted,
 each named), and the skip when nothing names the canon. Three rows run
-the task's own body, read from mise/config.toml: the skip, every
+the task's own file: the skip, every
 surface end to end, and untracked files (never read); the rest call
 the helper's `main` in this process: the order of the offenders, a
 file that is not UTF-8 (read as bytes), a missing file, and the usage

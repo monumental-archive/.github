@@ -6,7 +6,7 @@ gate scanned the belt's own Dockerfiles and failed on findings whose
 `.trivyignore` lives in the canon. The task now copies the tracked set
 into a scratch tree and points trivy there.
 
-The row runs the task's own `run` body, read from mise/config.toml, in a
+The row runs the task's own file, in a
 planted git tree holding one tracked file and an untracked checkout
 beside it. trivy is a stub that records every file in the tree it was
 given: the row is about what reaches the scanner, and trivy's verdict on

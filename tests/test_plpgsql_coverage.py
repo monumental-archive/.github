@@ -3,10 +3,9 @@
 Two tables. The helper's rows run `belt/plpgsql_coverage.py collect`
 against a stub `psql` that answers with planted figures, then `totals`
 over the report it wrote, and assert the exact messages. The leg's rows
-run `coverage:check`'s own `run` string, read out of mise/config.toml,
-in a planted git tree whose `test` task calls the real helper in its
-teardown position, so a row states the database's figures and asserts
-what the gate does with them.
+run `coverage:check`'s own file (#2189) in a planted git tree whose
+`test` task calls the real helper in its teardown position, so a row
+states the database's figures and asserts what the gate does with them.
 
 The leg searches no file (#1666): which legs a floor holds is the
 floor's own `legs:` record, and a report written by the suite's
@@ -1200,9 +1199,7 @@ def run_leg(
             teardown=teardown,
             monkeypatch=monkeypatch,
         )
-        check = as_object(TASKS["coverage:check"], "coverage:check")
-        script = as_str(check["run"], "coverage:check's run")
-        as_mise = task_run("coverage:check", script)
+        as_mise = task_run("coverage:check")
         done = run(as_mise.argv, environ | as_mise.env, tree)
         return Leg(done, tree / ".coverage-floor", floor)
 

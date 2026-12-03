@@ -1,6 +1,6 @@
 """Table tests for the EXIT-trap completion guard (#1233).
 
-Three tables. The lint rows plant scripts and task bodies and assert
+Three tables. The lint rows plant scripts and task files and assert
 the exact message each one reds with, strict on the clean rows, so a
 row cannot pass by reddening for some other reason; each form of the
 guard is planted under each shebang (#1251). The pattern rows run the
@@ -111,6 +111,7 @@ def plant(tmp_path: Path) -> Plant:
         paths = []
         for name, text in named:
             path = scratch / name
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
             paths.append(str(path))
         return paths
@@ -278,21 +279,15 @@ def test_bare_trap_under_sh_reds_as_unguarded(
     assert lines == want
 
 
-def test_task_body_takes_either_form(
+def test_a_task_file_takes_either_form(
     capfd: pytest.CaptureFixture[str], plant: Plant
 ) -> None:
-    """A task body runs under the belt's bash: both forms are clean."""
-    config = (
-        '[tasks."lint:a"]\n'
-        "run = '''\n"
-        f"{et.PREASSIGN}\n{GUARDED}\norg_done=1\n"
-        "'''\n\n"
-        '[tasks."lint:b"]\n'
-        "run = '''\n"
-        f"{et.PREASSIGN}\n{BASH_GUARDED}\norg_done=1\n"
-        "'''\n"
+    """A task file is a bash script (#2189): both forms are clean."""
+    head = "#!/usr/bin/env bash\nset -euo pipefail\n"
+    paths = plant(
+        ("mise-tasks/a", f"{head}{et.PREASSIGN}\n{GUARDED}\norg_done=1\n"),
+        ("mise-tasks/b", f"{head}{et.PREASSIGN}\n{BASH_GUARDED}\norg_done=1\n"),
     )
-    paths = plant(("mise.toml", config))
     status = et.main(paths)
     assert (status, *said(capfd.readouterr().err, paths)) == (0, [], False)
 
@@ -308,49 +303,6 @@ def test_no_trap_and_reset_owe_nothing(
     status = et.main(paths)
     lines, shaped = said(capfd.readouterr().err, paths)
     assert (status, lines, shaped) == (0, [], False)
-
-
-def test_task_body_points_at_the_config_line(
-    capfd: pytest.CaptureFixture[str], plant: Plant
-) -> None:
-    """Each body is its own script; findings carry the file line."""
-    config = (
-        '[tasks."lint:a"]\n'
-        "run = '''\n"
-        "tmp=$(mktemp)\n"
-        f"{BARE}\n"
-        "echo ok\n"
-        "'''\n\n"
-        '[tasks."lint:b"]\n'
-        "run = '''\n"
-        f"{GUARDED}\n"
-        "org_done=1\n"
-        "'''\n"
-    )
-    paths = plant(("mise.toml", config))
-    status = et.main(paths)
-    lines, shaped = said(capfd.readouterr().err, paths)
-    assert (status, shaped) == (1, True)
-    want: list[str] = [
-        f"mise.toml:4: task lint:a: {NOT_GUARDED}",
-        f"mise.toml:5: task lint:a: {NOT_MARKED}",
-    ]
-    assert lines == want
-
-
-def test_one_line_body_is_its_run_line(
-    capfd: pytest.CaptureFixture[str], plant: Plant
-) -> None:
-    """A `run = "…"` body starts on the `run =` line itself."""
-    paths = plant(("mise.toml", "[tasks.a]\nrun = \"trap 'rm -f x' EXIT\"\n"))
-    status = et.main(paths)
-    lines, shaped = said(capfd.readouterr().err, paths)
-    assert (status, shaped) == (1, True)
-    want: list[str] = [
-        f"mise.toml:2: task a: {NOT_GUARDED}",
-        f"mise.toml:2: task a: {NOT_MARKED}",
-    ]
-    assert lines == want
 
 
 def run_bash(*body: str, shell: str = str(BASH), shebang: str = "") -> int:

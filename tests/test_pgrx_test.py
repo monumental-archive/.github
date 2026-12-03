@@ -45,28 +45,6 @@ BASH = support.tool("bash")
 GIT = support.tool("git")
 
 
-def task_body(name: str) -> str:
-    """Read one task's `run` body out of the belt's own config.
-
-    Returns:
-        The body, exactly as mise runs it.
-
-    Raises:
-        LookupError: no such task, or one with no literal body.
-
-    """
-    text = (BELT / "config.toml").read_text(encoding="utf-8")
-    found = re.search(
-        rf'^\[tasks\."{re.escape(name)}"\]\n.*?^run = \'\'\'\n(.*?)^\'\'\'$',
-        text,
-        re.MULTILINE | re.DOTALL,
-    )
-    if found is None:
-        msg = f"no `run = '''` body for {name} in mise/config.toml"
-        raise LookupError(msg)
-    return found.group(1)
-
-
 # A floor the derived-state law accepts: the gate's rust leg and both
 # majors, each measured 82.0 minus the band, each its own (#2143).
 FLOOR = coverage_floor.render(
@@ -685,9 +663,8 @@ def test_check_runs_no_suite_names_the_legs_and_excludes_the_crate(
 ) -> None:
     """Zero suite runs, both majors named, lab-pg's files out of the report."""
     coverage_tasks.floor()
-    body = task_body("coverage:check")
     done, log = coverage_tasks.run_bash(
-        ["-c", body],
+        [str(support.task_file("coverage:check"))],
         PLANT_LF="10",
         PLANT_LH="9",
         **coverage_tasks.as_mise("coverage:check"),
@@ -718,9 +695,8 @@ def test_coverage_exclude_naming_the_extension_is_refused(
 ) -> None:
     """The removed variable is refused whatever it names (#1653)."""
     coverage_tasks.floor()
-    body = task_body("coverage:check")
     done, _ = coverage_tasks.run_bash(
-        ["-c", body],
+        [str(support.task_file("coverage:check"))],
         COVERAGE_EXCLUDE="lab-pg",
         **coverage_tasks.as_mise("coverage:check"),
     )

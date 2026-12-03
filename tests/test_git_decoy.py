@@ -23,7 +23,6 @@ from pathlib import Path
 
 import pytest
 
-from belt import decoded
 from belt import git_decoy as gd
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -73,18 +72,6 @@ def test_stage_a_fixture(tmp_path):
 # The careful harness's environment, planted as code into a module that
 # cannot import support.py: what git needs and nothing of git's own.
 SCRUB = '{"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]}'
-
-
-def body() -> str:
-    """Decode the `test` task's body from the canon's own mise.toml.
-
-    Returns:
-        The bash source mise runs.
-
-    """
-    config = decoded.load_toml((_HERE.parent / "mise.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the [tasks] table")
-    return decoded.as_str(decoded.as_object(tasks["test"], "test")["run"], "the run")
 
 
 def throwaway(root: pathlib.Path, *, env: support.Env) -> pathlib.Path:
@@ -161,14 +148,14 @@ def task(tmp_path: Path, belt: support.Belt, env: support.Env) -> Task:
 def run_body(
     tree: pathlib.Path, real: pathlib.Path, *, env: support.Env
 ) -> subprocess.CompletedProcess[str]:
-    """Run the body as a pre-push hook in a linked worktree would.
+    """Run the test task's file as a pre-push hook in a linked worktree would.
 
     Returns:
         The finished process.
 
     """
     return subprocess.run(
-        [BASH, "-euo", "pipefail", "-c", body()],
+        [BASH, str(_HERE.parent / "mise-tasks" / "test")],
         cwd=tree,
         env={**env(), "GIT_DIR": str(real / ".git")},
         capture_output=True,

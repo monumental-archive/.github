@@ -5,9 +5,8 @@ was minted: wasm-pack and node were locked for three platforms, not the
 four the release builds on, and the gate never asks for macos-x64. The
 lint joins the publish stub's declared binary targets to the lock.
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml with tomllib and run by bash in a planted git tree — not
-a copy of it. The defaults come from the canon's real publish.yml, so
+The task under test is its own file (#2189), run by bash in a planted
+git tree — not a copy of it. The defaults come from the canon's real publish.yml, so
 the lint and the input it derives from cannot drift apart.
 
 Each guard is planted both directions: the baseline tree is red with

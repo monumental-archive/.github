@@ -57,7 +57,7 @@ FOLDED_NOTE = (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator, Sequence
+    from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 
 SHFMT = ["shfmt", "-i", "2", "-bn", "-ci", "-sr", "-s"]
 
@@ -917,16 +917,22 @@ def shell_in_run(run: object) -> bool:
     )
 
 
-def resolved(raw: str, path: Path) -> Path | str:
+def resolved(
+    raw: str, path: Path, given: Mapping[str, str] | None = None
+) -> Path | str:
     """Resolve a stanza's `file` as mise does: its env, then its root.
+
+    `given` names variables ahead of the environment: a caller that
+    knows the belt's directory states it (belt/gate_shard.py).
 
     Returns:
         The task file's path, or what stops it resolving.
 
     """
+    known = {**os.environ, **(given or {})}
 
     def env(match: re.Match[str]) -> str:
-        return os.environ.get(match.group(1), "\0")
+        return known.get(match.group(1), "\0")
 
     text = ENV_RE.sub(env, raw)
     if "\0" in text:

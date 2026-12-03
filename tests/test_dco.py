@@ -7,7 +7,7 @@ killed writing the rest, and pipefail called a signed-off commit
 unsigned. The trailers are captured now and the address is matched
 against the captured text.
 
-The rows run the task's own `run` body, read from mise/config.toml, in
+The rows run the task's own file, in
 a planted git tree whose `origin/main` is its first commit.
 """
 

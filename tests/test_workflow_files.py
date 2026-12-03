@@ -5,8 +5,8 @@ a tracked one, so a task that chose its files that way linted, rewrote
 or skipped on a file CI never sees. Every such task now takes its list
 from mise/action-files.sh (`workflow_files`, `workflow_template_files`).
 
-Each row runs a task's own body, read from mise/config.toml, through
-`support.task_run` in a planted git repository, and was red on the
+Each row runs a task's own file through the `task_run` fixture in a
+planted git repository, and was red on the
 glob: an untracked `stray.yml` that breaks the task's rule, beside one
 clean tracked workflow, is not read (exit 0, never named); the same
 file tracked is the task's finding, naming it. `fix:gate-stub` leaves an

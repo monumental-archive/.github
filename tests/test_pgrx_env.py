@@ -1112,31 +1112,25 @@ CANON = ENV_SH.parent.parent
 COMPILE = re.compile(r"\bcargo(-semver-checks)? |\bmutate ")
 CALL = re.compile(r'\borg_pgrx_major(_env)? "')
 CHECK = re.compile(r"\borg_pgrx_darwin_(prepare|icu_check) ")
-BODY = "^run = '''\n(.*?)^'''$"
 
 
 def site_text(site: str) -> str:
-    """Read one call site: a script, or a task's `run` body.
+    """Read one call site: a script, or a task's file (#2189).
 
     Returns:
         The text bash runs.
 
     Raises:
-        LookupError: no such task in mise/config.toml.
+        LookupError: no such task file under mise/tasks/.
 
     """
     if site.startswith("mise/"):
         return (CANON / site).read_text(encoding="utf-8")
-    config = (CANON / "mise" / "config.toml").read_text(encoding="utf-8")
-    found = re.search(
-        rf'^\[tasks\."{re.escape(site)}"\]\n.*?{BODY}',
-        config,
-        re.MULTILINE | re.DOTALL,
-    )
-    if found is None:
-        msg = f"no run body for {site} in mise/config.toml"
+    path = support.task_file(site)
+    if not path.is_file():
+        msg = f"no task file for {site} under mise/tasks/"
         raise LookupError(msg)
-    return found.group(1)
+    return path.read_text(encoding="utf-8")
 
 
 def indent(line: str) -> int:

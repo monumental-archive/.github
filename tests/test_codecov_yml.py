@@ -7,9 +7,8 @@ replaces that default. The lint is red by name on any tracked file at a
 location Codecov reads: four names, at the root or under dev/ or
 .github/ (codecov/umbrella libs/shared/shared/yaml/fetcher.py).
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml with decoded.load_toml and run by bash in a planted git
-tree, not a copy of it. Every red row asserts the exact message (#650).
+The task under test is its own file (#2189), run by bash in a planted
+git tree, not a copy of it. Every red row asserts the exact message (#650).
 """
 
 import subprocess

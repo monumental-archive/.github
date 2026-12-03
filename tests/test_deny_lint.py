@@ -7,18 +7,17 @@ takes the tree's roots from `org_rust_workspace_roots` (#2004) and runs
 once per root, against the `deny.toml` beside that root's manifest,
 past a red root.
 
-Each row runs the task's own `run` string, read out of mise/config.toml
-(which runs mise/deny-lint.sh or mise/deny-audit.sh from ORG_BELT_DIR,
-this belt), in a planted git tree with two roots: `Cargo.toml`, and
-`fuzz/Cargo.toml` as its own workspace, each with its lock and its
-deny.toml. cargo, cargo-deny and stele are stubs that log their
-arguments: cargo answers `locate-project` by path and hands `cargo
-deny` to cargo-deny as cargo does; cargo-deny refuses the root
-PLANT_DENY_FAILS names and otherwise passes (its advisories scan writes
-JSON to stderr and exits 1, as the real one does for a finding); stele
-prints a PASS report. The real rust_workspaces.py, deny_advisories.py,
-deny_skips.py and stele_findings.py run. Each refusing row asserts its
-message (#650).
+Each row runs the task's own file (#2189) (which runs mise/deny-lint.sh
+or mise/deny-audit.sh from ORG_BELT_DIR, this belt), in a planted git
+tree with two roots: `Cargo.toml`, and `fuzz/Cargo.toml` as its own
+workspace, each with its lock and its deny.toml. cargo, cargo-deny and
+stele are stubs that log their arguments: cargo answers `locate-project`
+by path and hands `cargo deny` to cargo-deny as cargo does; cargo-deny
+refuses the root PLANT_DENY_FAILS names and otherwise passes (its
+advisories scan writes JSON to stderr and exits 1, as the real one does
+for a finding); stele prints a PASS report. The real rust_workspaces.py,
+deny_advisories.py, deny_skips.py and stele_findings.py run. Each
+refusing row asserts its message (#650).
 """
 
 import json

@@ -1,6 +1,6 @@
 """Table tests for lint:audit-scheduled (#358 seam 1, #1355, #1858).
 
-The task's own body, read from mise/config.toml, runs in a planted tree
+The task's own file, runs in a planted tree
 that carries a belt config and workflows. Its second half (the
 repository's OWN audit tasks) asks mise for the task list; that is
 own-audits.sh's to prove, so the belt directory here holds a stub
@@ -180,10 +180,8 @@ class OwnTasks:
         canon: support.Canon,
         env: support.Env,
         track: support.Track,
-        task_run: support.TaskRunner,
     ) -> None:
         """Plant a consumer tree (no belt config) defining one audit task."""
-        self.task_run = task_run
         self.plant_belt = belt
         self.plant_canon = canon
         self.make_env = env
@@ -209,15 +207,17 @@ class OwnTasks:
             encoding="utf-8",
         )
 
-    def run_lint(self) -> subprocess.CompletedProcess[str]:
-        """Run the task body in the planted tree.
+    def run_lint(
+        self, task_run: support.TaskRunner
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the task in the planted tree.
 
         Returns:
             The finished process.
 
         """
         self.track_tree(self.tree)
-        as_mise = self.task_run("lint:audit-scheduled")
+        as_mise = task_run("lint:audit-scheduled")
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -235,7 +235,6 @@ def own_tasks(
     canon: support.Canon,
     env: support.Env,
     track: support.Track,
-    task_run: support.TaskRunner,
 ) -> OwnTasks:
     """Give each row its own OwnTasks.
 
@@ -243,15 +242,15 @@ def own_tasks(
         The row's OwnTasks.
 
     """
-    return OwnTasks(
-        tmp_path, belt=belt, canon=canon, env=env, track=track, task_run=task_run
-    )
+    return OwnTasks(tmp_path, belt=belt, canon=canon, env=env, track=track)
 
 
-def test_the_own_audits_caller_collects_them(own_tasks: OwnTasks) -> None:
+def test_the_own_audits_caller_collects_them(
+    own_tasks: OwnTasks, task_run: support.TaskRunner
+) -> None:
     """A tree whose only caller is repo-own-audits.yml passes."""
     own_tasks.caller("own-audits.yml", "repo-own-audits.yml")
-    done = own_tasks.run_lint()
+    done = own_tasks.run_lint(task_run)
     assert done.returncode == 0, done.stderr
     expected = (
         "lint:audit-scheduled: 1 repo-defined audit task(s),"
@@ -260,10 +259,12 @@ def test_the_own_audits_caller_collects_them(own_tasks: OwnTasks) -> None:
     assert (done.stdout, done.stderr) == (expected, "")
 
 
-def test_the_retired_caller_collects_nothing(own_tasks: OwnTasks) -> None:
+def test_the_retired_caller_collects_nothing(
+    own_tasks: OwnTasks, task_run: support.TaskRunner
+) -> None:
     """A tree whose only caller is the retired workflow is red, by name."""
     own_tasks.caller("audit.yml", RETIRED)
-    done = own_tasks.run_lint()
+    done = own_tasks.run_lint(task_run)
     assert done.returncode == 1, done.stdout
     expected = [
         (
@@ -278,10 +279,12 @@ def test_the_retired_caller_collects_nothing(own_tasks: OwnTasks) -> None:
     assert done.stderr.splitlines() == expected
 
 
-def test_another_subject_caller_collects_nothing(own_tasks: OwnTasks) -> None:
+def test_another_subject_caller_collects_nothing(
+    own_tasks: OwnTasks, task_run: support.TaskRunner
+) -> None:
     """A caller of a belt-only subject workflow runs no repository task."""
     own_tasks.caller("records.yml", "repo-records.yml")
-    done = own_tasks.run_lint()
+    done = own_tasks.run_lint(task_run)
     assert done.returncode == 1, done.stdout
     assert done.stderr.startswith(
         "lint:audit-scheduled: repo-defined audit task(s) no workflow"

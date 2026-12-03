@@ -576,11 +576,11 @@ def need_sqlfluff() -> None:
 class SqlSkipsOwnedSnapshots:
     """lint:sql and fix:sql leave the belt's snapshots to pg-schema (#1240).
 
-    The body under test is each task's own `run` string from
-    mise/config.toml, run by bash in a planted repository with the real
-    pg-snapshots.sh and gate_surface.py behind it. Only cargo is a shim
-    (the canon pins no Rust); sqlfluff is the belt's own, wrapped to
-    record the file list, which every row asserts.
+    The tasks under test are their own files (#2189), run by bash in a
+    planted repository with the real pg-snapshots.sh and gate_surface.py
+    behind it. Only cargo is a shim (the canon pins no Rust); sqlfluff
+    is the belt's own, wrapped to record the file list, which every row
+    asserts.
 
     Mutation-checked, one mutant at a time: the exclusion emptied reds 5
     rows; a filename match (`*schema.snapshot.sql`) in place of the

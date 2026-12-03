@@ -5,7 +5,7 @@ the message: each way a workflow stays inside the boundary (not
 called, no grant, a grant only in prose, a first-token marker), each
 way it breaches it (no marker, a marker only in prose), a file that is
 not UTF-8, and a call with no workflows. Two rows run the task's own
-body, read from mise/config.toml: the skip when there are no
+file: the skip when there are no
 workflows, and a breach end to end; the rest call the helper's `main`
 in this process, in the planted tree.
 

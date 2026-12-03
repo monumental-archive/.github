@@ -108,7 +108,7 @@ written for two moments: wiring a repository in, and a release going wrong.
    present means the stubs must be, pinned, and a root `CHANGELOG.md`
    must be tracked.
 
-9. Copy `scaffold/CODEOWNERS` to `.github/CODEOWNERS` and grant the
+9. Copy `scaffold/.github/CODEOWNERS` to `.github/CODEOWNERS` and grant the
    `owners` team write access — documentation and reviewer routing now,
    enforcement when a second maintainer flips the Code Owners toggle.
 

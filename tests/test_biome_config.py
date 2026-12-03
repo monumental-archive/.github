@@ -1386,11 +1386,6 @@ def run_body(
         The finished process.
 
     """
-    tasks = decoded.as_object(
-        decoded.load_toml((BELT / "config.toml").read_bytes())["tasks"], "tasks"
-    )
-    table_ = decoded.as_object(tasks[task], task)
-    body = decoded.as_str(table_["run"], f"{task}.run")
     git = support.tool("git")
     tsc = Path(support.tool("tsc")).parent
     with tempfile.TemporaryDirectory() as tmp:
@@ -1409,7 +1404,7 @@ def run_body(
         subprocess.run([git, "init", "-q"], cwd=tree, env=environ, check=True)
         subprocess.run([git, "add", "."], cwd=tree, env=environ, check=True)
         (tree / "apps" / "a" / "tsconfig.json").unlink()
-        as_mise = task_run(task, body)
+        as_mise = task_run(task)
         done = subprocess.run(
             as_mise.argv,
             cwd=tree,
@@ -1457,11 +1452,6 @@ def test_both_directions_of_drift_are_named_grouped(
     `noA` sorts before `noZ`, so `comm -3` lists the table's rule
     first: the finding still groups the config's rule ahead of it.
     """
-    tasks = decoded.as_object(
-        decoded.load_toml((BELT / "config.toml").read_bytes())["tasks"], "tasks"
-    )
-    task = decoded.as_object(tasks["lint:biome-domains"], "lint:biome-domains")
-    body = decoded.as_str(task["run"], "lint:biome-domains.run")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         stubs = root / "stubs"
@@ -1482,7 +1472,7 @@ def test_both_directions_of_drift_are_named_grouped(
         git = support.tool("git")
         subprocess.run([git, "init", "-q"], cwd=tree, env=environ, check=True)
         subprocess.run([git, "add", "."], cwd=tree, env=environ, check=True)
-        as_mise = task_run("lint:biome-domains", body)
+        as_mise = task_run("lint:biome-domains")
         done = subprocess.run(
             as_mise.argv,
             cwd=tree,

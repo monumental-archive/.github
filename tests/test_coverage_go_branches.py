@@ -4,9 +4,8 @@
 `.coverage-floor` on the Monday cron, measured by
 `mise/coverage-go-branches.sh` with gobco;
 `coverage:adopt` writes that line. The bodies under test are the tasks'
-own `run` strings, read out of mise/config.toml with decoded.load_toml
-and run by bash in a planted git tree, and they call the real
-measurement script and the real `coverage_floor.py`. Only `go` and
+own files (#2189), run by bash in a planted git tree, and they call
+the real measurement script and the real `coverage_floor.py`. Only `go` and
 `gobco` are stubs, and no row runs gobco or a Go suite.
 
 The `go` stub answers what the leg asks of it (GOROOT, GOVERSION, the

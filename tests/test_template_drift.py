@@ -7,7 +7,7 @@ drift with the pin untagged, drift inside and past the post-release
 window (from the next tag in version order, or from the pin's own when
 it is the newest), a negative age, a failed git call, a template that is
 not UTF-8, and a call with no canon or no template. Two rows run the
-task's own body, read from mise/config.toml: the skip when there are no
+task's own file: the skip when there are no
 templates, and a clean pin end to end; the rest call the helper's
 `main` in this process, in the planted tree, at a `now` of the row's.
 
