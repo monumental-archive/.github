@@ -7,13 +7,11 @@ being needed: a `skip`/`skip-tree` entry that matches nothing is silent
 `#[expect(..., reason = "...")]` does, and a skip written for an upstream
 lag outlives the lag by however long nobody looks.
 
-This turns necessity into something testable. For every declared skip it
-writes a copy of the config with exactly that entry gone; `lint:deny`
-then runs `cargo deny check bans` against each. A variant that still
-PASSES proves its entry was doing nothing, and the gate says so by name.
-
-Prints one `crate[@version]<TAB>path` line per entry, nothing when there
-are none.
+This turns necessity into something testable. For every declared skip
+`variants` writes a copy of the config with exactly that entry gone;
+`lint:deny` (belt/deny_lint.py) then runs `cargo deny check bans`
+against each. A variant that still PASSES proves its entry was doing
+nothing, and the gate says so by name.
 
 The removal is line-based on purpose. Rewriting parsed TOML would mean
 re-serialising a file full of the reasons those exceptions exist, and a
@@ -22,10 +20,8 @@ comment lost in that round trip is the whole record of a decision. Every
 is one line, which is what makes the narrow match below safe.
 """
 
-import argparse
 import pathlib
 import re
-import tempfile
 
 from belt import findings
 from belt.decoded import UndecodableError, as_array, as_object, load_toml
@@ -94,35 +90,23 @@ def variant_without(
     return None
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    config: str
-
-
-def main(argv: list[str]) -> int:
-    """Write one variant per declared skip and print `spec<TAB>path`.
+def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]] | None:
+    """Write one variant per declared skip into `out`.
 
     Returns:
-        A process exit status.
+        `(spec, path)` per entry, none when there are none; None when
+        the file cannot be read or an entry cannot be isolated, the
+        finding said.
 
     """
-    parser = argparse.ArgumentParser(
-        prog="belt deny-skips",
-        description="Write one variant per declared skip and print `spec<TAB>path`",
-    )
-    parser.add_argument("config", metavar="DENY_TOML")
-    args = parser.parse_args(argv, namespace=Args())
-    source = pathlib.Path(args.config)
+    source = pathlib.Path(config)
     try:
         skips = entries(load_toml(source.read_text(encoding="utf-8")))
     except UndecodableError as error:
         findings.finding(str(source), str(error))
-        return 1
-    if not skips:
-        return 0
+        return None
     lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
-    out = pathlib.Path(tempfile.mkdtemp(prefix="deny-skips-"))
+    written: list[tuple[str, pathlib.Path]] = []
     counted: dict[tuple[str, str], int] = {}
     for index, (key, spec) in enumerate(skips):
         occurrence = counted.get((key, spec), 0)
@@ -133,8 +117,8 @@ def main(argv: list[str]) -> int:
             # than skip, because a skip this cannot test is a skip
             # nothing is checking.
             findings.finding("", f"cannot isolate {key} '{spec}'")
-            return 1
+            return None
         path = out / f"without-{index}-{spec.replace('/', '_')}.toml"
         path.write_text("".join(kept), encoding="utf-8")
-        print(f"{spec}\t{path}")
-    return 0
+        written.append((spec, path))
+    return written
