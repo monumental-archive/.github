@@ -1,21 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_tracked_read files ':!vendor/**' "*.sh"
-[[ -n ${files[0]+set} ]] || {
-  echo "lint:exec-bits: no shell scripts tracked, skipped"
-  exit 0
-}
-bad=""
-for f in "${files[@]}"; do
-  # The index's mode of one named path: a query, not a list.
-  mode=$(git ls-files -s -- "${f}" | cut -d" " -f1)
-  [[ ${mode} == "100755" ]] || bad="${bad} ${f}(${mode})"
-done
-if [[ -n ${bad} ]]; then
-  org_finding "" "tracked scripts missing the executable bit:${bad}" \
-    "workflows exec these by path; a lost mode is exit 126 after the tag" \
-    "fix with: chmod +x <file> && git add <file>"
-  exit 1
-fi
-count=$(printf '%s\0' "${files[@]}" | tr -cd '\0' | wc -c | tr -d " ")
-echo "lint:exec-bits: ${count} scripts executable"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" exec-bits

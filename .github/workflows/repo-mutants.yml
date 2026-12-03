@@ -182,9 +182,9 @@ jobs:
         uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.11.14
+          version: 2026.12.2
           cache: false
 
       # The belt pins cargo-mutants `lazy`, so the bare install above —
@@ -249,7 +249,7 @@ jobs:
       - name: State the totals across shards
         env:
           SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: bash .org-canon/mise/mutation-totals.sh "${SUMMARIES}" rust
+        run: '"${ORG_PYTHON}" -I .org-canon/belt mutation-totals "${SUMMARIES}" rust'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -291,9 +291,9 @@ jobs:
         uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.11.14
+          version: 2026.12.2
           cache: false
 
       # The belt pins gomu `lazy`, so the bare install above — and every
@@ -357,7 +357,7 @@ jobs:
       - name: State the totals across shards
         env:
           SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: bash .org-canon/mise/mutation-totals.sh "${SUMMARIES}" go
+        run: '"${ORG_PYTHON}" -I .org-canon/belt mutation-totals "${SUMMARIES}" go'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -403,9 +403,9 @@ jobs:
       # The bare install builds the pytest tool venv, mutmut in it, on
       # the belt's pinned Python (#2177).
       - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.11.14
+          version: 2026.12.2
           cache: false
 
       # The leg writes its counts for the totals job into the summary
@@ -462,7 +462,7 @@ jobs:
       - name: State the totals across shards
         env:
           SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: bash .org-canon/mise/mutation-totals.sh "${SUMMARIES}" python
+        run: '"${ORG_PYTHON}" -I .org-canon/belt mutation-totals "${SUMMARIES}" python'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -510,9 +510,9 @@ jobs:
       # repository's, from its lockfile, so the belt installs nothing by
       # name here (#1358).
       - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.11.14
+          version: 2026.12.2
           cache: false
 
       # The caller's own dependencies, StrykerJS among them, from its own
@@ -582,7 +582,7 @@ jobs:
       - name: State the totals across shards
         env:
           SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: bash .org-canon/mise/mutation-totals.sh "${SUMMARIES}" typescript
+        run: '"${ORG_PYTHON}" -I .org-canon/belt mutation-totals "${SUMMARIES}" typescript'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job

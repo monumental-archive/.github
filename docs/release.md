@@ -134,7 +134,7 @@ Phase-1 rules, all proven in iiif-server:
   next push regenerates it.
 - **A queued Release PR is regenerated, not left stale** (#1504). The
   forge refuses to move the branch of a queued pull request (HTTP 422),
-  so on that refusal `open-release-pr.sh` takes the pull request out of
+  so on that refusal `belt release-pr open` takes the pull request out of
   the queue (`dequeuePullRequest`), moves the branch as for any other,
   and comments: "taken out of the merge queue: N commits landed after
   this release was planned; regenerated at <sha>; queue it again". It
@@ -301,16 +301,16 @@ batch as its Release PR (edtf#259), three minutes later (#1322).
 Two things narrow the window, and neither closes it:
 
 - **The tag is minted first.** The tag job installs only the belt
-  tools `tag-release.sh` runs (`stele`, `gitsign`, `jq`), not the
-  belt and the caller's `mise.toml`, so the push comes seconds after
-  the job starts rather than minutes (edtf's install was 48 tools in
-  236 seconds, for a push that took four). A test holds the install
-  list to the script's calls.
+  tools `belt tag-release` runs (`stele`, `gitsign`), not the belt
+  and the caller's `mise.toml`, so the push comes seconds after the
+  job starts rather than minutes (edtf's install was 48 tools in 236
+  seconds, for a push that took four). A test holds the install list
+  to the command's calls.
 - **Do not queue a workflow-changing merge behind a Release PR.** Let
   the tag land first. Nothing enforces this; two queue entries merging
   seconds apart can still beat the push.
 
-When it fires, `tag-release.sh` names it in one `::error` instead of
+When it fires, `belt tag-release` names it in one `::error` instead of
 passing git's output through: nothing was minted, the version is not
 spent, and the recovery is the runbook's ("Tag push refused: the
 default branch's workflows moved"). The worked example is edtf#261.
@@ -379,7 +379,7 @@ consumer runs.
 
 ### A draft explains itself
 
-`tag-release.sh` cuts the release as a **draft** and phase 2 publishes it.
+`belt tag-release` cuts the release as a **draft** and phase 2 publishes it.
 Anything that stops in between leaves the draft behind: the tag is already
 minted and immutable, so the version number is spent and the release is
 correctly *burned* — but the draft is outside that taxonomy, and until
@@ -393,7 +393,7 @@ happen to be written rather than a property anyone designed:
 - the evidence walk, the tag walk and `stele derive vex-subjects` all
   enumerate **non-draft** releases;
 - `gh release view` with no tag argument returns the latest **published**
-  release, which is how `repro-check.yml`, `tag-release.sh` and the pgrx
+  release, which is how `repro-check.yml`, `belt tag-release` and the pgrx
   upgrade derivation each find "the previous release".
 
 Nothing states this anywhere else, so it is stated here: **any future walk
@@ -576,14 +576,11 @@ extension fields — the platform ceiling, not a preference; the same
 trade the `capability-boundary:` marker already makes.
 
 `lint:input-forwarding` enforces both halves in `ci` — deterministic,
-tracked files only. `fix:input-forwarding` is its write-mode sibling:
-missing universal forwarding lines are machine-written, never
-hand-authored, so drift can only exist as an uncommittable dirty tree.
-Two interlocks close the chain, and neither may be "simplified" away:
-the lint forces the forwarding line while **actionlint**, ahead of it in
-the same gate, forces the caller-surface declaration any forwarded
-`${{ inputs.* }}` refers to; and the lint's error-line format is the fix
-task's parsing API, so the two change together. Scope is local
+tracked files only — and names each missing key by caller, job, kind
+and name. The interlock that closes the chain may not be "simplified"
+away: the lint forces the forwarding line while **actionlint**, ahead
+of it in the same gate, forces the caller-surface declaration any
+forwarded `${{ inputs.* }}` refers to. Scope is local
 `uses: ./` call sites only — cross-repo consumers pin the archetype
 entry points and never reach the class builds directly.
 
@@ -1294,7 +1291,7 @@ correctness-by-patching; this is the same knowledge by design):
   state written by humans, and forgetting it burned immutable version
   numbers; PostGIS and TimescaleDB both generate theirs from the
   canonical schema for the same reason). On every Release-PR refresh,
-  `release/generate-pgrx-upgrade.sh` takes the previous release's
+  `belt generate-pgrx-upgrade` takes the previous release's
   generated schema — out of its own signed tarball — and the
   candidate's, and derives `<ext>--<prev>--<new>.sql`:
   `CREATE OR REPLACE` for changed and new functions, `DROP` for removed
