@@ -70,13 +70,11 @@ jobs:
   security-config:
     name: the security records match the live org
     runs-on: ubuntu-26.04
-    # #1213: the records in security/ against the live org — the
-    # derived default configuration both ways, its attachments, and the
-    # private member's effective settings. About a dozen requests, all
-    # reads. The code-security endpoints and a repository's
-    # security_and_analysis need Administration: read on the
-    # organisation and on the repositories, which the default job token
-    # cannot have.
+    # #1213: the records in security/ against the live org — each
+    # shape's derived default configuration both ways, and its
+    # attachments (#2223). A handful of requests, all reads. The
+    # code-security endpoints need Administration: read on the
+    # organisation, which the default job token cannot have.
     environment: audit
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
@@ -101,21 +99,19 @@ jobs:
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
           private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
-          # Read, and only what this leg reads: the org listing, the
-          # code security configurations, and each repository's
-          # security settings. Named so the token cannot widen when the
-          # App's grants do.
+          # Read, and only what this leg reads: the org listing and
+          # the code security configurations. Named so the token cannot
+          # widen when the App's grants do.
           permission-metadata: read
           permission-organization-administration: read
-          permission-administration: read
           # Every repository in the installation: the subject is the
           # population.
           owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
 
       - name: Hold the security records to the live org
-        # Runs after a refused mint too: until the App holds both
-        # Administration grants the mint is refused, and the leg's
-        # honest output is the CANNOT_JUDGE line naming them, not a
+        # Runs after a refused mint too: until the App holds the
+        # organisation Administration grant the mint is refused, and the
+        # leg's honest output is the CANNOT_JUDGE line naming it, not a
         # bare mint failure (#1213).
         if: ${{ !cancelled() && steps.mise.outcome == 'success' }}
         env:

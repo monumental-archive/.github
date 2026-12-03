@@ -1,26 +1,31 @@
 {
   "name": "org-private",
-  "description": "The PRIVATE shape: no metered spend. Secret Protection and Code Security are disabled because on a private repo they attach and meter per 90-day active committer ($19 + $30 per committer per month); the free features — dependency graph, Dependabot alerts and security updates, private vulnerability reporting — stay on, enforced.",
+  "description": "The PRIVATE shape: no metered spend. Secret Protection and Code Security are off (on a private repo they bill per active committer); dependency graph, Dependabot alerts and private vulnerability reporting stay on. Security updates are off (#1146).",
   "advanced_security": "disabled",
   "dependency_graph": "enabled",
   "dependency_graph_autosubmit_action": "not_set",
+  "dependency_graph_autosubmit_action_options": {
+    "labeled_runners": false
+  },
   "dependabot_alerts": "enabled",
   "dependabot_security_updates": "disabled",
-  "dependabot_delegated_alert_dismissal": "not_set",
+  "dependabot_delegated_alert_dismissal": "disabled",
   "dependabot_reachability": "disabled",
   "code_scanning_default_setup": "disabled",
-  "code_scanning_options": {
-    "allow_advanced": false
+  "code_scanning_default_setup_options": {
+    "runner_type": "not_set",
+    "runner_label": null
   },
-  "code_scanning_delegated_alert_dismissal": "not_set",
+  "code_scanning_delegated_alert_dismissal": "disabled",
   "secret_scanning": "disabled",
   "secret_scanning_push_protection": "disabled",
-  "secret_scanning_delegated_bypass": "not_set",
+  "secret_scanning_delegated_bypass": "disabled",
   "secret_scanning_non_provider_patterns": "disabled",
   "secret_scanning_validity_checks": "disabled",
   "secret_scanning_extended_metadata": "disabled",
-  "secret_scanning_generic_secrets": "not_set",
-  "secret_scanning_delegated_alert_dismissal": "not_set",
+  "secret_scanning_generic_secrets": "disabled",
+  "secret_scanning_generic_secrets_push_protection": "disabled",
+  "secret_scanning_delegated_alert_dismissal": "disabled",
   "private_vulnerability_reporting": "enabled",
   "enforcement": "enforced"
 }
