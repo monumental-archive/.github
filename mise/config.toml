@@ -3982,7 +3982,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/audit/release-tags"
 [tasks."audit:drafts"]
 description = "Every draft release org-wide explains itself — a burn, a rehearsal, or unexplained residue (network, canon only)"
 dir = "{{cwd}}"
-# #597. `release/tag-release.sh` cuts a draft at tag time and phase 2
+# #597. `belt tag-release` cuts a draft at tag time and phase 2
 # publishes it; anything that stops in between leaves the draft behind.
 # The tag is immutable and the version spent — correctly burned — but
 # the draft is outside that taxonomy and nothing counted it. Nothing

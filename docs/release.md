@@ -301,16 +301,16 @@ batch as its Release PR (edtf#259), three minutes later (#1322).
 Two things narrow the window, and neither closes it:
 
 - **The tag is minted first.** The tag job installs only the belt
-  tools `tag-release.sh` runs (`stele`, `gitsign`, `jq`), not the
-  belt and the caller's `mise.toml`, so the push comes seconds after
-  the job starts rather than minutes (edtf's install was 48 tools in
-  236 seconds, for a push that took four). A test holds the install
-  list to the script's calls.
+  tools `belt tag-release` runs (`stele`, `gitsign`), not the belt
+  and the caller's `mise.toml`, so the push comes seconds after the
+  job starts rather than minutes (edtf's install was 48 tools in 236
+  seconds, for a push that took four). A test holds the install list
+  to the command's calls.
 - **Do not queue a workflow-changing merge behind a Release PR.** Let
   the tag land first. Nothing enforces this; two queue entries merging
   seconds apart can still beat the push.
 
-When it fires, `tag-release.sh` names it in one `::error` instead of
+When it fires, `belt tag-release` names it in one `::error` instead of
 passing git's output through: nothing was minted, the version is not
 spent, and the recovery is the runbook's ("Tag push refused: the
 default branch's workflows moved"). The worked example is edtf#261.
@@ -379,7 +379,7 @@ consumer runs.
 
 ### A draft explains itself
 
-`tag-release.sh` cuts the release as a **draft** and phase 2 publishes it.
+`belt tag-release` cuts the release as a **draft** and phase 2 publishes it.
 Anything that stops in between leaves the draft behind: the tag is already
 minted and immutable, so the version number is spent and the release is
 correctly *burned* — but the draft is outside that taxonomy, and until
@@ -393,7 +393,7 @@ happen to be written rather than a property anyone designed:
 - the evidence walk, the tag walk and `stele derive vex-subjects` all
   enumerate **non-draft** releases;
 - `gh release view` with no tag argument returns the latest **published**
-  release, which is how `repro-check.yml`, `tag-release.sh` and the pgrx
+  release, which is how `repro-check.yml`, `belt tag-release` and the pgrx
   upgrade derivation each find "the previous release".
 
 Nothing states this anywhere else, so it is stated here: **any future walk

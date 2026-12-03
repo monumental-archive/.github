@@ -2,7 +2,7 @@
 
 Every site that needs the previous release asks it here: the Release
 PR's derivation (release/generate-pgrx-upgrade.sh), the mint guard
-(release/tag-release.sh) and the build's backstop and upgrade execution
+(belt/release/tag_release.py) and the build's backstop and upgrade execution
 (build-pgrx-extension.yml). They used to answer it two ways, the
 derivation from the extension's own upgrade graph and the guards from
 GitHub's "latest" release with a `v` on its tag, and so could name
