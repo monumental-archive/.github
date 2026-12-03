@@ -108,7 +108,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt sql-lint", description="sqlfluff over the repository's own SQL"
     )
-    parser.add_argument("mode", choices=sorted(MODES))
+    parser.add_argument("mode", choices=("fix", "lint"))
     args = parser.parse_args(argv, namespace=Args())
     status, linted, skipped = selected(args.mode)
     if linted is None:
