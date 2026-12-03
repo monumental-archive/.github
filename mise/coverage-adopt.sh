@@ -41,7 +41,7 @@ case "${1:-}" in
     if ! mise tasks info test --json > /dev/null 2>&1; then
       # shellcheck disable=SC2016  # the remedy names the variable, unexpanded
       org_finding "" "no test task — adoption measures the repository's own test run;" \
-        'define one whose test command runs through "${ORG_BELT_DIR}/measured"'
+        'define one whose test command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured'
       exit 1
     fi
     [[ -f .coverage-floor ]] || : > .coverage-floor

@@ -20,9 +20,6 @@ org__here=${BASH_SOURCE[0]%/*}
 [[ ${org__here} != "${BASH_SOURCE[0]}" ]] || org__here=.
 # shellcheck source=mise/findings.sh
 . "${org__here}/findings.sh"
-# The one selection of the workflows (#2007).
-# shellcheck source=mise/action-files.sh
-. "${org__here}/action-files.sh"
 unset org__here
 # The task this script reports for, where mise named none (#1934).
 org_task "fix:badges"
@@ -151,7 +148,7 @@ repo_name="${org_path#*/}"
 # (#2007): a stub git does not track publishes nothing. `|| true` per the
 # note at the top: a matchless search makes grep exit 1, which used to be
 # fatal and silent (#905); an empty list is no search at all.
-workflows=() && workflow_files workflows
+workflows=() && org_nul_read workflows "${ORG_PYTHON}" -I "$(dirname "${BASH_SOURCE[0]}")/../belt" action-files workflows
 stub=""
 [[ -z ${workflows[0]+set} ]] \
   || stub=$(grep -lsE "^[[:space:]]*uses:.*workflows/level\.yml" "${workflows[@]}" 2> /dev/null | sed -n 1p || true)
