@@ -62,8 +62,8 @@ when = [
 tasks = ["commits:check", "lint:commits", "lint:scaffold-assembly"]
 
 [tools.taplo]
-tasks = ["lint:scaffold-assembly", "lint:toml", "lint:tracks"]
-when = ["*.toml", "scaffold/", "security/identity.toml"]
+tasks = ["lint:scaffold-assembly", "lint:toml"]
+when = ["*.toml", "scaffold/"]
 
 [tools.shfmt]
 # lint:shell finds its subject with `shfmt --find`, so it guards with it.
@@ -121,7 +121,6 @@ tasks = [
   "lint:source-attest",
   "lint:sql",
   "lint:template-pins",
-  "lint:tracks",
   "lint:tsconfig-dials",
   "lint:types",
   "lint:typescript-properties",
@@ -296,6 +295,7 @@ tasks = [
   "lint:task-shell",
   "lint:template-pins",
   "lint:test-adoption",
+  "lint:tracks",
   "lint:tsconfig-dials",
   "lint:typescript-properties",
   "lint:vex-one-per-merge",
