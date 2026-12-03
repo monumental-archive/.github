@@ -37,10 +37,11 @@ extension loader ignores only lines BEGINNING WITH `\\echo`, so a bare
 `\\quit` line is parsed and fails. #801 reverted to one shortened line.
 The arithmetic is table-tested below. The half a linter cannot answer —
 whether a database will actually load the file — is answered by a real
-server, and not here: the generator's own proof stage (`proof.sh` of
-`belt generate-pgrx-upgrade`) installs the previous release, lands the
-derived script over it and runs `ALTER EXTENSION UPDATE` on every
-Release PR, before any tag exists. That stage is what refused the
+server, and not here: the generator's own proof stage
+(release/pgrx/upgrade-proof.sh, run by `belt generate-pgrx-upgrade`)
+installs the previous release, lands the derived script over it and
+runs `ALTER EXTENSION UPDATE` on every Release PR, before any tag
+exists. That stage is what refused the
 three-line guard (#792, #801). Without a server, the rows below red on
 that shape too: planting the v1.58.2 guard in the generator fails five
 of them, the byte-for-byte reproduction among them (#1807).

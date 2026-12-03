@@ -127,20 +127,20 @@ exit 1
 # for the proof and 0 for the rest.
 DOCKER_PLAYS = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${STUB_LOG}"
-work=""
+out=""
 for arg in "$@"; do
   case ${arg} in
-    *:/work) work=${arg%:/work} ;;
+    *:/out) out=${arg%:/out} ;;
   esac
 done
 case ${*: -1} in
-  /work/build.sh)
+  /pgrx/upgrade-derive.sh)
     if [[ -n ${STUB_NEW_SCHEMA:-} ]]; then
-      mkdir -p "${work}/out/pkgroot/extension"
-      cp "${STUB_NEW_SCHEMA}" "${work}/out/pkgroot/extension/"
+      mkdir -p "${out}/pkgroot/extension"
+      cp "${STUB_NEW_SCHEMA}" "${out}/pkgroot/extension/"
     fi
     ;;
-  /work/proof.sh) exit "${STUB_PROOF:-0}" ;;
+  /pgrx/upgrade-proof.sh) exit "${STUB_PROOF:-0}" ;;
 esac
 exit 0
 """
@@ -1063,10 +1063,15 @@ def test_each_container_gets_its_cell_and_ownership_comes_back(rig: Rig) -> None
     build, proof, chown = run.calls
     assert build.startswith("run --rm --env PG=18 --env CRATE_DIR=crates/lab-pg")
     assert "--env RUST_VERSION --env PGRX_VERSION" in build
-    assert build.endswith("bash /work/build.sh")
+    assert build.endswith("bash /pgrx/build-root.sh /pgrx/upgrade-derive.sh")
     assert "--env PREV=0.28.1 --env NEW=0.29.0" in proof
     assert ":/work:ro " in proof
-    assert proof.endswith("bash /work/proof.sh")
+    assert proof.endswith("bash /pgrx/upgrade-proof.sh")
+    # The halves, their writer and this command's name, in both (#1934).
+    for call in (build, proof):
+        assert f"{CANON / 'release' / 'pgrx'}:/pgrx:ro" in call
+        assert "--env ORG_FINDINGS_WRITER=/opt/org/findings.sh" in call
+        assert "--env MISE_TASK_NAME=generate-pgrx-upgrade " in call
     assert chown.endswith(f"chown -R {os.getuid()}:{os.getgid()} /work")
 
 
@@ -1191,6 +1196,9 @@ WORKFLOW = CANON / ".github" / "workflows" / "build-pgrx-extension.yml"
 # The build's root half and its floor template, out of the workflow
 # since #1380: the tracked scripts the container runs.
 BUILD_ROOT = CANON / "release" / "pgrx" / "build-root.sh"
+# The derivation's proof and its catalog snapshot (#2191).
+PROOF = CANON / "release" / "pgrx" / "upgrade-proof.sh"
+SNAPSHOT = CANON / "release" / "pgrx" / "upgrade-snapshot.sql"
 FLOOR_SQL = CANON / "release" / "pgrx" / "floor.sql.in"
 HEADER_PIN = '"postgresql-server-dev-${PG}=${server}"'
 SERVER_UNCHANGED = '[[ ${after} == "${server}" ]] || {'
@@ -1243,7 +1251,7 @@ def run_header_install(
     # brings its writer of workflow commands (#1660), before this block;
     # the cut-out block is given it the same way.
     writer = CANON / "mise" / "findings.sh"
-    block = f'. "{writer}"\n' + "\n".join(header_install(generate.BUILD_SH))
+    block = f'. "{writer}"\n' + "\n".join(header_install(BUILD_ROOT.read_text()))
     with TemporaryDirectory() as d:
         tmp = Path(d)
         stubs = tmp / "bin"
@@ -1267,7 +1275,7 @@ def run_header_install(
             STUB_ARGS=str(tmp / "args"),
             STUB_MOVE_TO=move_to,
             # The name the derivation's build container gives its findings.
-            MISE_TASK_NAME="generate-pgrx-upgrade.sh",
+            MISE_TASK_NAME="generate-pgrx-upgrade",
         )
         result = subprocess.run(
             [BASH, "-euo", "pipefail", "-c", block],
@@ -1283,14 +1291,15 @@ def run_header_install(
 #
 # November's minors: apt served 18.7 headers into an 18.6 image, and
 # the library linked against `heap_datum_check`, which the image's
-# server does not export. Both build sites install the same block.
-def test_both_sites_pin_the_headers_and_check_the_server() -> None:
-    """Each site names the pinned headers and the unchanged check."""
-    for text in (generate.BUILD_SH, BUILD_ROOT.read_text()):
-        block = "\n".join(header_install(text))
-        assert HEADER_PIN in block
-        assert SERVER_UNCHANGED in block
-        assert '"postgresql-server-dev-${PG}" ' not in text
+# server does not export. The build leg and the derivation's candidate
+# build share the one block, release/pgrx/build-root.sh's (#2191).
+def test_the_root_half_pins_the_headers_and_checks_the_server() -> None:
+    """The root half names the pinned headers and the unchanged check."""
+    text = BUILD_ROOT.read_text()
+    block = "\n".join(header_install(text))
+    assert HEADER_PIN in block
+    assert SERVER_UNCHANGED in block
+    assert '"postgresql-server-dev-${PG}" ' not in text
     # The image the remedy names reaches each container: the build
     # leg's docker run is release/pgrx/build-in-container.sh (#1660),
     # the derivation's is asserted by test_pkgroot_and_nothing_else.
@@ -1298,20 +1307,14 @@ def test_both_sites_pin_the_headers_and_check_the_server() -> None:
     assert "--env BUILD_IMAGE" in container.read_text()
 
 
-def test_the_two_sites_are_textually_identical() -> None:
-    """They cannot share a script; they must not drift apart."""
-    assert header_install(generate.BUILD_SH) == header_install(BUILD_ROOT.read_text())
-
-
-@pytest.mark.parametrize("site", [generate.BUILD_SH, BUILD_ROOT.read_text()])
-def test_install_line_carries_the_clang_driver_and_llvm(site: str) -> None:
+def test_install_line_carries_the_clang_driver_and_llvm() -> None:
     """A pgrx 0.20 build needs a clang driver and llvm-ar (#1847).
 
     Its bindgen step needs the `clang` and the `llvm-ar` of the
     `libclang` release it binds through. The packages are
     unversioned, so all three follow the image's default LLVM.
     """
-    block = header_install(site)
+    block = header_install(BUILD_ROOT.read_text())
     start = next(
         i for i, line in enumerate(block) if line.startswith("apt-get install")
     )
@@ -1343,7 +1346,7 @@ def test_refuses_with_the_remedy_when_apt_dropped_the_headers(env: support.Env) 
     )
     assert result.returncode == 1
     assert result.stderr == (
-        "::error::generate-pgrx-upgrade.sh: image"
+        "::error::generate-pgrx-upgrade: image"
         " postgres:18-bookworm@sha256:planted carries server"
         " 18.6-1.pgdg120+1; the apt repository no longer serves its"
         " headers — move the image pin in docker/pgrx-base-images.toml\n"
@@ -1360,7 +1363,7 @@ def test_refuses_a_build_that_moved_the_server(env: support.Env) -> None:
     )
     assert result.returncode == 1
     assert result.stderr == (
-        "::error::generate-pgrx-upgrade.sh: the build moved the server"
+        "::error::generate-pgrx-upgrade: the build moved the server"
         " from 18.6-1.pgdg120+1 to 18.7-1.pgdg120+1\n"
     )
 
@@ -1566,27 +1569,6 @@ def test_above_the_floor_is_silent(live_server: PgServer) -> None:
     assert (result.returncode, result.stderr) == (0, "")
 
 
-def snapshot_sql(text: str) -> str:
-    """Pull the shipped snapshot query out of the derivation script.
-
-    Returns:
-        The quoted heredoc's body: the exact text the proof feeds psql.
-
-    Raises:
-        AssertionError: when the script no longer writes that heredoc.
-
-    """
-    match = re.search(
-        r"cat > \"\$\{work\}/snapshot\.sql\" << 'EOSQL'\n(.*?\n)EOSQL\n",
-        text,
-        re.DOTALL,
-    )
-    if match is None:
-        msg = "no snapshot.sql heredoc in generate-pgrx-upgrade.sh"
-        raise AssertionError(msg)
-    return match.group(1)
-
-
 # The shipped snapshot query, against a live server (#1324).
 #
 # `plpgsql` is an extension every server carries, so its member rows
@@ -1595,11 +1577,9 @@ def snapshot_sql(text: str) -> str:
 # two empty files.
 
 
-def test_plpgsql_members_are_read(live_server: PgServer, tmp_path: Path) -> None:
+def test_plpgsql_members_are_read(live_server: PgServer) -> None:
     """The query exits 0 and returns the extension's member rows."""
-    sql = tmp_path / "snapshot.sql"
-    sql.write_text(generate.SNAPSHOT_SQL, encoding="utf-8")
-    result = live_server.psql("", "-v", "ext=plpgsql", "-f", str(sql))
+    result = live_server.psql("", "-v", "ext=plpgsql", "-f", str(SNAPSHOT))
     assert (result.returncode, result.stderr) == (0, "")
     rows = [r for r in result.stdout.splitlines() if r.startswith("(")]
     assert len(rows) >= 1, result.stdout
@@ -1607,7 +1587,8 @@ def test_plpgsql_members_are_read(live_server: PgServer, tmp_path: Path) -> None
 
 
 PSQL_ERROR = (
-    'psql:/work/snapshot.sql:19: ERROR:  operator is not unique: "char" || unknown\n'
+    "psql:/pgrx/upgrade-snapshot.sql:19: ERROR:  operator is not unique:"
+    ' "char" || unknown\n'
 )
 
 # Answers the proof's psql calls the way the real one does: a snapshot
@@ -1642,10 +1623,12 @@ elif [[ -z ${cmd} ]]; then
 fi
 """
 
-# Runs the inner script the proof hands it, as the postgres user would.
+# Runs the phase the proof hands it, as the postgres user would: what
+# follows `-s SHELL` is the script and its phase.
 SU_STUB = """#!/usr/bin/env bash
-while (($#)) && [[ $1 != -c ]]; do shift; done
-exec bash -c "$2"
+while (($#)) && [[ $1 != -s ]]; do shift; done
+shift 2
+exec bash "$@"
 """
 
 TRUE_STUB = "#!/usr/bin/env bash\nexit 0\n"
@@ -1657,38 +1640,19 @@ ROW_A = (
 ROW_B = "(type,public,b,public.b) | b:-1:U:b_in:b_out\n"
 
 
-def proof_sh(text: str) -> str:
-    """Pull proof.sh out of the derivation script.
-
-    Returns:
-        The quoted heredoc's body, the script the build image runs.
-
-    Raises:
-        AssertionError: when the script no longer writes that heredoc.
-
-    """
-    match = re.search(
-        r"cat > \"\$\{work\}/proof\.sh\" << 'EOSH'\n(.*?\n)EOSH\n",
-        text,
-        re.DOTALL,
-    )
-    if match is None:
-        msg = "no proof.sh heredoc in generate-pgrx-upgrade.sh"
-        raise AssertionError(msg)
-    return match.group(1)
-
-
-# proof.sh with a stand-in psql, one row per outcome (#1324).
+# upgrade-proof.sh with a stand-in psql, one row per outcome (#1324).
 #
 # The shipped script runs as written but for one rewrite: its
 # container paths (/usr/lib/postgresql, /usr/share/postgresql, /tmp,
-# /work) are moved under a scratch root, since the rows run on the
-# host. `su`, `cp`, `createdb` and the server binaries stand in as
+# /work, /pgrx) are moved under a scratch root, since the rows run on
+# the host. `su`, `cp`, `createdb` and the server binaries stand in as
 # no-ops; psql answers from the row's files.
 def run_proof(
-    upgraded: str, fresh: str, *, env: support.Env
+    upgraded: str, fresh: str, *phase: str, env: support.Env
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Run the shipped proof.sh against the given snapshot answers.
+    """Run the shipped upgrade-proof.sh against the given snapshot answers.
+
+    `phase` is the script's argument, none for the root sequence.
 
     Returns:
         The completed run, and the argument line of every psql call.
@@ -1699,7 +1663,7 @@ def run_proof(
         stubs = root / "stubs"
         server = root / "usr" / "lib" / "postgresql" / "18" / "bin"
         rows = root / "rows"
-        for d in (stubs, server, rows, root / "tmp", root / "work"):
+        for d in (stubs, server, rows, root / "tmp", root / "work", root / "pgrx"):
             d.mkdir(parents=True)
         for path, body in (
             (stubs / "psql", PSQL_STUB),
@@ -1713,28 +1677,24 @@ def run_proof(
             path.chmod(0o755)
         (rows / "upgraded").write_text(upgraded, encoding="utf-8")
         (rows / "fresh").write_text(fresh, encoding="utf-8")
-        (root / "work" / "snapshot.sql").write_text(
-            generate.SNAPSHOT_SQL, encoding="utf-8"
-        )
-        # The writers the real run copies into /work (#1660, #1934).
-        for writer in ("findings.sh", "workflow-command.sh", "tracked.sh"):
-            (root / "work" / writer).write_bytes((CANON / "mise" / writer).read_bytes())
-        script = generate.PROOF_SH
+        (root / "pgrx" / SNAPSHOT.name).write_bytes(SNAPSHOT.read_bytes())
+        script = PROOF.read_text(encoding="utf-8")
         # One pass, never a replace() per prefix: on Linux the scratch
         # root is itself under /tmp/, so a later replace() rewrote the
         # paths an earlier one produced (/tmp/x/tmp/x/usr/...) and no
         # stand-in was found. The Mac's /var/folders root hid it.
         # The container's prefixes: Postgres's own, the proof's scratch
         # (moved OFF the host's tmp: the opposite of the rule's concern),
-        # and the work directory.
+        # the work directory and the mounted halves.
         container = re.compile(
-            r"/(?:usr/lib/postgresql|usr/share/postgresql|tmp|work)/"
+            r"/(?:usr/lib/postgresql|usr/share/postgresql|tmp|work|pgrx)/"
         )
 
         def rooted(m: re.Match[str]) -> str:
             return f"{root}{m.group(0)}"
 
-        script = container.sub(rooted, script)
+        proof = root / "upgrade-proof.sh"
+        proof.write_text(container.sub(rooted, script), encoding="utf-8")
         log = root / "psql.log"
         environ = hermetic_env(
             root,
@@ -1747,10 +1707,14 @@ def run_proof(
             STUB_ROWS=str(rows),
             STUB_ERROR=PSQL_ERROR,
             STUB_COUNT="2",
+            # The writer the real run mounts and names (#1660, #1934),
+            # and the name the derivation gives its findings.
+            ORG_FINDINGS_WRITER=str(CANON / "mise" / "findings.sh"),
+            MISE_TASK_NAME="generate-pgrx-upgrade",
             env=env,
         )
         result = subprocess.run(
-            [BASH, "-c", script],
+            [BASH, str(proof), *phase],
             env=environ,
             capture_output=True,
             text=True,
@@ -1783,7 +1747,7 @@ def test_an_empty_snapshot_is_refused_by_name(
     result, _ = run_proof(upgraded, fresh, env=env)
     assert result.returncode == 1
     assert (
-        f"::error::generate-pgrx-upgrade.sh: {empty} catalog snapshot"
+        f"::error::generate-pgrx-upgrade: {empty} catalog snapshot"
         " of demo_ext is empty — the proof read nothing\n"
     ) == result.stderr
 
@@ -1804,7 +1768,7 @@ def test_different_snapshots_fail_with_the_diff(env: support.Env) -> None:
     assert result.returncode == 1
     assert "+" + ROW_B in result.stdout
     assert result.stderr == (
-        "::error::generate-pgrx-upgrade.sh: upgraded demo_ext catalog differs"
+        "::error::generate-pgrx-upgrade: upgraded demo_ext catalog differs"
         " from a fresh 1.1.0 install — the derived script is unsound; see the"
         " diff above\n"
     )
@@ -1816,3 +1780,23 @@ def test_every_psql_call_stops_on_error(env: support.Env) -> None:
     assert len(calls) == PROOF_CALLS, calls
     for call in calls:
         assert call.startswith("-v ON_ERROR_STOP=1 "), call
+
+
+def test_an_unknown_phase_is_refused_by_name(env: support.Env) -> None:
+    """A phase the proof does not have is a usage error, named."""
+    result, calls = run_proof(ROW_A, ROW_A, "migrate", env=env)
+    assert result.returncode == support.USAGE
+    assert result.stderr == (
+        "::error::generate-pgrx-upgrade: unknown phase 'migrate' (create or compare)\n"
+    )
+    assert calls == strings()
+
+
+def strings(*items: str) -> list[str]:
+    """List the given strings, typed as strings for the assertions.
+
+    Returns:
+        The strings.
+
+    """
+    return list(items)

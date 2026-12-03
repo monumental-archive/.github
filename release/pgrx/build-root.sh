@@ -4,8 +4,15 @@
 # inside the target Postgres"; #1380). The canon tree's release/pgrx is
 # mounted read-only at /pgrx, the caller's checkout at /src, the output
 # at /out. Root installs the headers, sets the floor, hands the tree to
-# the unprivileged postgres user and becomes it (/pgrx/build.sh).
+# the unprivileged postgres user and becomes it, running the half its
+# argument names: /pgrx/build.sh for the build leg, or
+# /pgrx/upgrade-derive.sh for the Release PR's candidate build (`belt
+# generate-pgrx-upgrade`, #2191), which shares this root half rather
+# than a copy of it.
+#
+#   build-root.sh POSTGRES-HALF
 set -euo pipefail
+half=${1:?usage: build-root.sh POSTGRES-HALF}
 # The canon's writer of findings (#1934), which brings its one writer of
 # workflow commands (#1660): the copy the container run mounts and
 # names, beside its writer of workflow commands, or this tree's own on
@@ -23,9 +30,7 @@ apt-get update -qq
 # Headers at exactly the server the pinned image already carries
 # (#1157): unversioned, apt serves the newest minor, and installing it
 # also upgrades the server, so the suite would pass against a server the
-# image does not contain. Textually identical to the install in
-# belt/release/pgrx/generate_pgrx_upgrade.py, asserted by
-# tests/release/test_generate_pgrx_upgrade.py.
+# image does not contain.
 server=$(dpkg-query -W -f="\${Version}" "postgresql-${PG}")
 if ! apt-cache show "postgresql-server-dev-${PG}=${server}" > /dev/null 2>&1; then
   msg="image ${BUILD_IMAGE} carries server ${server}; the apt repository"
@@ -63,4 +68,4 @@ chown -R postgres:postgres /build /out \
   "$(/usr/bin/pg_config --sharedir)/extension"
 keep=PG,VERSION,CRATE_DIR,RUST_VERSION,PGRX_VERSION,AUDITABLE_VERSION,SOURCE_DATE_EPOCH
 keep+=,FLOOR_XY,FLOOR_NUM,ORG_FINDINGS_WRITER
-exec su -w "${keep}" postgres -s /bin/bash /pgrx/build.sh
+exec su -w "${keep}" postgres -s /bin/bash "${half}"

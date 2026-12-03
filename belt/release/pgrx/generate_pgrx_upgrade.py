@@ -42,8 +42,10 @@ GITHUB_OUTPUT key `files`: the paths to add to the release commit.
 
 The build and the proof run inside the digest-pinned consumer Postgres
 (docker/pgrx-base-images.toml), where the belt's Python is not; what
-runs there is shell, and this command writes it into the work directory
-the containers mount.
+runs there is shell, release/pgrx/'s, mounted read-only at /pgrx: the
+build leg's own root half (build-root.sh) handed upgrade-derive.sh,
+then upgrade-proof.sh with upgrade-snapshot.sql. Their findings carry
+this command's name.
 """
 
 import argparse
@@ -65,159 +67,20 @@ TAR = shutil.which("tar") or "tar"
 # The canon tree this module sits in: belt/release/pgrx/<this>.
 CANON = Path(__file__).resolve().parents[3]
 BASE_IMAGES = CANON / "docker" / "pgrx-base-images.toml"
+# The container halves (#1380), mounted read-only at /pgrx: the build's
+# root half is the build leg's own release/pgrx/build-root.sh, handed
+# this derivation's postgres half; the proof and its catalog snapshot
+# sit beside them.
+PGRX = CANON / "release" / "pgrx"
 # The writers of findings and workflow commands, and the tracked-file
-# producer the findings writer sources (#1986), copied where both
-# containers read /work.
+# producer the findings writer sources (#1934, #1986), mounted where the
+# container halves find them, as release/pgrx/build-in-container.sh
+# mounts them.
 WRITERS = ("findings.sh", "workflow-command.sh", "tracked.sh")
 
 # Derived state the Release PR commits beside the upgrade script (#825).
 RECORD = ".pgrx-installable"
 INPUT_OF = "the pgrx-extension class"
-
-# Build the candidate package inside the digest-pinned consumer
-# Postgres: same container, same pins, same layout as the build leg of
-# build-pgrx-extension.yml, minus the test suite (CI gates tests; this
-# leg needs only the generated schema and the loadable library).
-BUILD_SH = r"""set -euo pipefail
-. /work/findings.sh
-: "${MISE_TASK_NAME:=generate-pgrx-upgrade.sh}"
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-# Headers at exactly the server the pinned image already carries
-# (#1157): unversioned, apt serves the newest minor, and the library
-# links against symbols the image's server does not have. Textually
-# identical to the install in release/pgrx/build-root.sh, asserted by
-# tests/release/test_generate_pgrx_upgrade.py: the two containers mount
-# different trees, so they cannot share one script.
-server=$(dpkg-query -W -f="\${Version}" "postgresql-${PG}")
-if ! apt-cache show "postgresql-server-dev-${PG}=${server}" > /dev/null 2>&1; then
-  msg="image ${BUILD_IMAGE} carries server ${server}; the apt repository"
-  msg+=" no longer serves its headers — move the image pin in"
-  msg+=" docker/pgrx-base-images.toml"
-  org_finding_annotated "" "${msg}"
-  exit 1
-fi
-apt-get install -y -qq --no-install-recommends \
-  "postgresql-server-dev-${PG}=${server}" build-essential \
-  ca-certificates curl pkg-config clang llvm libclang-dev git
-after=$(dpkg-query -W -f="\${Version}" "postgresql-${PG}")
-[[ ${after} == "${server}" ]] || {
-  org_finding_annotated "" "the build moved the server from ${server} to ${after}"
-  exit 1
-}
-mkdir -p /build
-cp -a /src/. /build/
-chown -R postgres:postgres /build /work/out \
-  "$(/usr/bin/pg_config --pkglibdir)" \
-  "$(/usr/bin/pg_config --sharedir)/extension"
-exec su -w PG,CRATE_DIR,RUST_VERSION,PGRX_VERSION \
-  postgres -s /bin/bash /work/build-inner.sh
-"""
-
-BUILD_INNER_SH = r"""set -euo pipefail
-export HOME=/var/lib/postgresql
-curl --proto "=https" --tlsv1.2 -sSf -o /tmp/rustup-init \
-  "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init"
-chmod +x /tmp/rustup-init
-/tmp/rustup-init -y --profile minimal \
-  --default-toolchain "${RUST_VERSION}" --no-modify-path
-. "${HOME}/.cargo/env"
-cargo install cargo-pgrx --version "${PGRX_VERSION}" --locked
-cargo pgrx init "--pg${PG}" /usr/bin/pg_config
-cd "/build/${CRATE_DIR}"
-export CARGO_INCREMENTAL=0
-cargo pgrx package \
-  --no-default-features --features "pg${PG}" \
-  --pg-config /usr/bin/pg_config \
-  --out-dir /work/out/pkgroot
-"""
-
-# Prove it: the exact consumer sequence, then catalog equality. pg_dump
-# cannot see extension members, so equality is read from pg_depend with
-# per-kind definitions. prokind, typtype and typcategory are "char",
-# which has no || of its own: uncast, the query dies at parse time
-# (#1324), so each is cast to text, and typlen with them.
-SNAPSHOT_SQL = """SELECT pg_identify_object(d.classid, d.objid, 0)::text
-       || ' | ' ||
-       CASE
-         WHEN d.classid = 'pg_proc'::regclass AND p.prokind = 'f'
-           THEN pg_get_functiondef(d.objid)
-         WHEN d.classid = 'pg_proc'::regclass
-           THEN p.prokind::text || ':' || pg_get_function_identity_arguments(d.objid)
-         WHEN d.classid = 'pg_type'::regclass
-           THEN t.typtype::text || ':' || t.typlen::text || ':' || t.typcategory::text
-                || ':' || t.typinput::text || ':' || t.typoutput::text
-         ELSE ''
-       END
-FROM pg_depend d
-LEFT JOIN pg_proc p ON d.classid = 'pg_proc'::regclass AND p.oid = d.objid
-LEFT JOIN pg_type t ON d.classid = 'pg_type'::regclass AND t.oid = d.objid
-WHERE d.refclassid = 'pg_extension'::regclass
-  AND d.refobjid = (SELECT oid FROM pg_extension WHERE extname = :'ext')
-  AND d.deptype = 'e'
-ORDER BY 1
-"""
-
-PROOF_SH = r"""set -euo pipefail
-lib="/usr/lib/postgresql/${PG}/lib"
-ext="/usr/share/postgresql/${PG}/extension"
-cp -a "/prev${lib}/." "${lib}/"
-cp -a "/prev${ext}/." "${ext}/"
-su -w PG,NAME,PREV postgres -s /bin/bash -c '
-  set -euo pipefail
-  bin="/usr/lib/postgresql/${PG}/bin"
-  "${bin}/initdb" -D /tmp/pgdata -A trust > /dev/null
-  "${bin}/pg_ctl" -D /tmp/pgdata -o "-c listen_addresses=" -w start > /dev/null
-  createdb upgraded
-  psql -v ON_ERROR_STOP=1 -d upgraded -c "CREATE EXTENSION ${NAME} VERSION '\''${PREV}'\'';" > /dev/null
-'
-# The candidate package lands over the old — exactly what a package
-# upgrade does — together with the derived script under proof.
-cp -a "/new${lib}/." "${lib}/"
-cp -a "/new${ext}/." "${ext}/"
-cp /work/upgrade.sql "${ext}/${NAME}--${PREV}--${NEW}.sql"
-su -w PG,NAME,PREV,NEW postgres -s /bin/bash -c '
-  set -euo pipefail
-  . /work/findings.sh
-  : "${MISE_TASK_NAME:=generate-pgrx-upgrade.sh}"
-  psql -v ON_ERROR_STOP=1 -d upgraded -c "ALTER EXTENSION ${NAME} UPDATE TO '\''${NEW}'\'';" > /dev/null
-  got=$(psql -v ON_ERROR_STOP=1 -d upgraded -tA -c \
-    "SELECT extversion FROM pg_extension WHERE extname = '\''${NAME}'\'';")
-  if [[ ${got} != "${NEW}" ]]; then
-    org_finding_annotated "" "upgrade left extversion ${got}, wanted ${NEW}"
-    exit 1
-  fi
-  createdb fresh
-  psql -v ON_ERROR_STOP=1 -d fresh -c "CREATE EXTENSION ${NAME} VERSION '\''${NEW}'\'';" > /dev/null
-  # ON_ERROR_STOP: without it psql exits 0 on an SQL error, the snapshot
-  # is empty, and two empty files compare equal (#1324). An extension has
-  # at least one member object, so an empty snapshot read nothing.
-  for db in upgraded fresh; do
-    psql -v ON_ERROR_STOP=1 -d "${db}" -tA -v ext="${NAME}" -f /work/snapshot.sql > "/tmp/${db}.snap"
-    if [[ ! -s /tmp/${db}.snap ]]; then
-      org_finding_annotated "" "${db} catalog snapshot of ${NAME} is empty — the proof read nothing"
-      exit 1
-    fi
-  done
-  if ! diff -u /tmp/upgraded.snap /tmp/fresh.snap; then
-    emsg="upgraded ${NAME} catalog differs from a fresh ${NEW} install — the derived script is"
-    emsg+=" unsound; see the diff above"
-    org_finding_annotated "" "${emsg}"
-    exit 1
-  fi
-  # Rows, not lines: a function definition spans several lines.
-  objects=$(psql -v ON_ERROR_STOP=1 -d fresh -tA -v ext="${NAME}" \
-    <<< "SELECT count(*) FROM ($(< /work/snapshot.sql)) AS snapshot;")
-  echo "proof: ${NAME} ${PREV} -> ${NEW} upgraded catalog identical to fresh install (${objects} objects)"
-'
-"""
-
-RECIPES = {
-    "build.sh": BUILD_SH,
-    "build-inner.sh": BUILD_INNER_SH,
-    "snapshot.sql": SNAPSHOT_SQL,
-    "proof.sh": PROOF_SH,
-}
 
 
 class RefusedError(Exception):
@@ -418,29 +281,34 @@ class Cell:
 
 
 def work_dir() -> Path:
-    """Make the directory both containers mount as /work.
-
-    mkdtemp is 0700 owned by the runner. Both inner scripts drop to
-    `postgres` (pgrx refuses to run as root), and that user cannot
-    traverse 0700: bash then reports "Permission denied" for a file it
-    can otherwise read, and the step dies with a bare exit 126. Chowning
-    inside the container is not an option for the proof pass, which
-    mounts /work read-only, so the traversal bit is set here, once, on
-    the host.
+    """Make the work directory: the download, its unpacking, the build's output.
 
     Returns:
-        The directory, holding the writers and the container recipes.
+        The directory.
 
     """
     work = Path(tempfile.mkdtemp())
-    work.chmod(0o755)
     (work / "prevroot").mkdir()
     (work / "out").mkdir()
-    for writer in WRITERS:
-        shutil.copy(CANON / "mise" / writer, work / writer)
-    for recipe, text in RECIPES.items():
-        (work / recipe).write_text(text, encoding="utf-8")
     return work
+
+
+def mounts() -> list[str]:
+    """Mount the container halves and their writers, and name the task.
+
+    Returns:
+        The `docker run` arguments both containers take.
+
+    """
+    writers = CANON / "mise"
+    args = ["--volume", f"{PGRX}:/pgrx:ro"]
+    for writer in WRITERS:
+        args += ["--volume", f"{writers / writer}:/opt/org/{writer}:ro"]
+    return [
+        *args,
+        *("--env", "ORG_FINDINGS_WRITER=/opt/org/findings.sh"),
+        *("--env", f"MISE_TASK_NAME={findings.task_name()}"),
+    ]
 
 
 def fetch(cell: Cell, repo: str) -> tuple[Path, Path]:
@@ -479,8 +347,10 @@ def build(cell: Cell, env: dict[str, str]) -> Path:
             *("--env", f"PG={cell.pg}", "--env", f"CRATE_DIR={crate_dir}"),
             *("--env", f"BUILD_IMAGE={cell.image}"),
             *("--env", "RUST_VERSION", "--env", "PGRX_VERSION"),
-            *("--volume", f"{Path.cwd()}:/src:ro", "--volume", f"{cell.work}:/work"),
-            *(cell.image, "bash", "/work/build.sh"),
+            *("--volume", f"{Path.cwd()}:/src:ro"),
+            *("--volume", f"{cell.work / 'out'}:/out"),
+            *mounts(),
+            *(cell.image, "bash", "/pgrx/build-root.sh", "/pgrx/upgrade-derive.sh"),
         ],
         env=env,
         check=True,
@@ -503,7 +373,8 @@ def prove(cell: Cell, prev_root: Path) -> None:
             *("--volume", f"{prev_root}:/prev:ro"),
             *("--volume", f"{cell.work / 'out' / 'pkgroot'}:/new:ro"),
             *("--volume", f"{cell.work}:/work:ro"),
-            *(cell.image, "bash", "/work/proof.sh"),
+            *mounts(),
+            *(cell.image, "bash", "/pgrx/upgrade-proof.sh"),
         ],
         check=True,
     )
@@ -512,7 +383,7 @@ def prove(cell: Cell, prev_root: Path) -> None:
 def hand_back(cell: Cell) -> None:
     """Give the work tree back to the runner, and remove it.
 
-    The build container chowns /work/out to postgres, so its files, and
+    The build's root half chowns /out to postgres, so its files, and
     the directories holding them, come back owned by a container uid the
     runner cannot write to, and removing the tree dies with Permission
     denied AFTER the upgrade script has already been derived, proven and
