@@ -3,9 +3,7 @@ set -euo pipefail
 # shellcheck source=mise/own-audits.sh
 . "${ORG_BELT_DIR:?}/own-audits.sh"
 own=$(own_audit_tasks)
-# shellcheck source=mise/action-files.sh
-. "${ORG_BELT_DIR}/action-files.sh"
-flows=() && workflow_files flows
+flows=() && org_nul_read flows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" action-files workflows
 canon=""
 if [[ -n ${own} && -n ${flows[0]+set} ]]; then
   # shellcheck source=mise/identity.sh

@@ -175,7 +175,7 @@ propose() {
   fi
 
   # Signed off as the App's bot user, as the release commit is
-  # (open-release-pr.sh says why the users endpoint, not `user`).
+  # (belt/release/release_pr.py says why the users endpoint, not `user`).
   bot_id=$(forge "read the bot user of ${APP_SLUG}" \
     "users/${APP_SLUG}%5Bbot%5D" --jq '.id')
   bot="${APP_SLUG}[bot] <${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com>"

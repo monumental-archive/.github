@@ -75,7 +75,7 @@ toil and the drift hazard this keying removes.
 - One decision per document, one document per merge: enforced before
   the merge by `lint:vex-one-per-merge` in the gate, and on the push to
   main by `vex-attest.yml` as the backstop. Both print one sentence,
-  from `mise/vex-one-per-merge.txt`.
+  from `belt/vex_one_per_merge.py`.
 
 Authoring a statement:
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The committed corpus of one cargo-fuzz target, as the belt reads it
 # (#1889). Sourced, never run: lint:fuzz-build's replay
-# (fuzz-corpus.sh) and the nightly search (fuzz-search-rust.sh) both
-# copy through it, so the corpus the gate replays and the corpus the
-# search starts from cannot differ.
+# (fuzz-corpus.sh) copies through it, and the nightly search through
+# belt/fuzz_corpus.py, which copies the same files the same way, so the
+# corpus the gate replays and the corpus the search starts from cannot
+# differ.
 #
 # org_fuzz_corpus_copy <target> <dest>
 #
