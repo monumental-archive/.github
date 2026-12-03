@@ -8,12 +8,11 @@ collects it — each `depends` entry, a `*` matching within one colon
 group — over the tasks the belt defines, and no task it reaches may be
 an `audit:*` task or run a mutation leg.
 
-The `audit:mutants` half: every delivered leg, `mise/mutants-*.sh`, is
-named by exactly one `leg <language>` line of the task's delivered
-body, `mise/mutants.sh` (extracted under #1544's ceiling), so a leg
-file nobody runs cannot exist and a language is one added line (#1336's
-shared shape); MUTANTS_LEG selects one leg for that language's own jobs
-in repo-mutants.yml, and unset runs them all.
+The `audit:mutants` half: every delivered leg, `mise/mutants-*.sh` or
+the belt's `mutants-<language>`, is named exactly once in the LEGS of
+the task's command, `belt mutants` (#2191), so a leg file nobody runs
+cannot exist and a language is one added name (#1336's shared shape);
+tests/test_mutants.py holds MUTANTS_LEG's selection.
 
 `test` once per gate (#1667): `ci` depends on the repository's `test`
 plainly, and coverage:check depends on the same `test` and reads what
@@ -36,8 +35,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import decoded, typed_std
-from belt.testing.typed_pytest import fixture
+from belt import decoded, mutants
 from tests import support
 
 BELT = support.MISE
@@ -147,9 +145,9 @@ def test_ci_reaches_no_audit_task() -> None:
 
 
 def test_ci_runs_no_mutation_leg() -> None:
-    """No task the gate reaches names a leg or cargo-mutants."""
+    """No task the gate reaches names a leg, `belt mutants` or cargo-mutants."""
     defined = tasks()
-    leg = re.compile(r"mutants-[a-z]+\.sh|cargo[ -]mutants")
+    leg = re.compile(r'mutants-[a-z]+\.sh|cargo[ -]mutants|/belt"? mutants\b')
     hits = sorted(
         name for name in closure("ci", defined) if leg.search(shell(defined[name]))
     )
@@ -337,9 +335,6 @@ def test_a_missing_leg_is_named() -> None:
     assert want == leg_findings(defined)
 
 
-LEG_LINE = re.compile(r"^leg ([a-z]+)$", re.MULTILINE)
-
-
 def leg_files() -> list[str]:
     """Name the delivered legs: mise/mutants-<language>.sh, belt mutants-<language>.
 
@@ -357,33 +352,7 @@ def leg_files() -> list[str]:
     return sorted(shell | package)
 
 
-# A command leg's stand-in: says it ran, red when the row plants one.
-STUB_COMMAND_LEG = """\
-import os
-
-
-def main(argv: list[str]) -> int:
-    print("ran {lang}")
-    return 1 if os.environ.get("PLANT_RED") else 0
-"""
-
-
-def leg_stub(lang: str) -> tuple[str, str]:
-    """Plant one leg that only says it ran, where the belt keeps it.
-
-    Returns:
-        The stub's path in the planted belt and its text.
-
-    """
-    if (BELT / f"mutants-{lang}.sh").exists():
-        return (
-            f"mutants-{lang}.sh",
-            f'echo "ran {lang}"\n[[ -z ${{PLANT_RED:-}} ]]\n',
-        )
-    return f"belt/mutants_{lang}.py", STUB_COMMAND_LEG.replace("{lang}", lang)
-
-
-# Every delivered leg is one line of `audit:mutants`, run on its own.
+# Every delivered leg is one name of `audit:mutants`, run on its own.
 def test_mutants_run_in_their_own_workflow() -> None:
     """repo-mutants.yml runs the task; no other subject workflow does.
 
@@ -415,113 +384,19 @@ def test_each_language_has_its_own_jobs(lang: str) -> None:
     assert f"\n  mutants-{lang}:\n" in own
     assert f"\n  mutants-{lang}-totals:\n" in own
     assert f"MUTANTS_LEG: {lang}\n" in own
-    assert f'mutation-totals.sh "${{SUMMARIES}}" {lang}\n' in own
+    summaries = '"${SUMMARIES}"'
+    assert f"belt mutation-totals {summaries} {lang}'\n" in own
 
 
-def test_every_leg_is_one_line_of_the_task() -> None:
-    """Each delivered leg is exactly one `leg` line.
+def test_every_leg_is_one_name_of_the_task() -> None:
+    """Each delivered leg is exactly one name in the command's LEGS.
 
-    A leg file nobody runs cannot exist, nor a line naming a missing leg.
+    A leg file nobody runs cannot exist, nor a name of a missing leg.
     """
     task = support.task_file("audit:mutants").read_text(encoding="utf-8")
-    assert task.endswith('\n"${ORG_BELT_DIR:?}/mutants.sh"\n')
-    body = (BELT / "mutants.sh").read_text(encoding="utf-8")
-    named = [typed_std.group(m, 1) or "" for m in LEG_LINE.finditer(body)]
-    none: list[str] = []
-    assert named != none
-    ordered: list[str] = sorted(named)
-    assert ordered == leg_files()
-    assert len(named) == len(set(named))
-
-
-class Selection:
-    """MUTANTS_LEG selects one leg; unset, every leg runs."""
-
-    def __init__(
-        self,
-        tmp_path: Path,
-        *,
-        belt: support.Belt,
-        env: support.Env,
-        task_run: support.TaskRunner,
-    ) -> None:
-        """Plant a belt of the real body and stub legs that only say they ran."""
-        self.task_run = task_run
-        self.plant_belt = belt
-        self.make_env = env
-        tmp = tmp_path
-        self.belt = self.plant_belt(
-            tmp / "belt",
-            stubs=dict(leg_stub(lang) for lang in leg_files()),
-        )
-
-    def run_task(self, **env: str) -> subprocess.CompletedProcess[str]:
-        """Run audit:mutants' body against the stub legs.
-
-        Returns:
-            The finished process.
-
-        """
-        as_mise = self.task_run("audit:mutants")
-        return subprocess.run(
-            as_mise.argv,
-            cwd=self.belt,
-            env=self.make_env(ORG_BELT_DIR=str(self.belt), **env) | as_mise.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-
-@fixture
-def selection(
-    tmp_path: Path, belt: support.Belt, env: support.Env, task_run: support.TaskRunner
-) -> Selection:
-    """Give each row its own Selection.
-
-    Returns:
-        The row's Selection.
-
-    """
-    return Selection(tmp_path, belt=belt, env=env, task_run=task_run)
-
-
-def test_unset_runs_every_leg(selection: Selection) -> None:
-    """Locally, `mise run audit:mutants` runs every adopted leg."""
-    done = selection.run_task()
-    assert done.returncode == 0, done.stderr
-    ran: list[str] = [f"ran {g}" for g in leg_files()]
-    assert done.stdout.splitlines() == ran
-
-
-def test_named_leg_runs_alone(selection: Selection) -> None:
-    """A language's job runs only its own leg."""
-    done = selection.run_task(MUTANTS_LEG="rust")
-    assert done.returncode == 0, done.stderr
-    want: list[str] = ["ran rust"]
-    assert done.stdout.splitlines() == want
-
-
-def test_red_leg_is_named(selection: Selection) -> None:
-    """A red leg reds the task, by language."""
-    done = selection.run_task(MUTANTS_LEG="rust", PLANT_RED="1")
-    assert done.returncode == 1
-    want: list[str] = ["audit:mutants: red leg(s): rust"]
-    assert done.stderr.splitlines() == want
-
-
-def test_unknown_leg_is_red_by_name(selection: Selection) -> None:
-    """A typo never runs nothing and passes."""
-    done = selection.run_task(MUTANTS_LEG="cobol")
-    assert done.returncode == 1
-    assert not done.stdout
-    want: list[str] = [
-        (
-            "audit:mutants: MUTANTS_LEG='cobol' names no leg"
-            " (mise/mutants-<language>.sh or belt mutants-<language>)"
-        ),
-    ]
-    assert done.stderr.splitlines() == want
+    assert support.launched(task) == ["mutants"]
+    assert sorted(mutants.LEGS) == leg_files()
+    assert len(mutants.LEGS) == len(set(mutants.LEGS))
 
 
 # The planted repository's code and suite: each test takes one branch of
