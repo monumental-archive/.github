@@ -109,9 +109,9 @@ jobs:
           owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
 
       - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.11.14
+          version: 2026.12.2
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
@@ -144,9 +144,6 @@ jobs:
           BEFORE: ${{ github.event.before }}
           OWNER: ${{ github.repository_owner }}
           REPO: ${{ github.repository }}
-          DECISIONS: security/vex/*.openvex.json
-          # The sentence lint:vex-one-per-merge prints too, from its one home.
-          ONE_PER_MERGE: .org-canon/mise/vex-one-per-merge.txt
           UNREADABLE: the attestation store could not be read — refusing to read that as unsigned
           OUTPUTS: >-
             "matrix=\({include: [.cells[] | {decision, slug, subjects, predicate}]} | tojson)",
@@ -154,10 +151,10 @@ jobs:
             "any=\(.cells | length > 0)"
         run: |
           set -euo pipefail
-          # The decisions to sign, as stele's arguments (mise/vex-decisions.sh,
-          # #1660); the stele call stays here, where the population-read law
-          # reads it (#1602).
-          .org-canon/mise/vex-decisions.sh "${RUNNER_TEMP}/vex-args"
+          # The decisions to sign, as stele's arguments (belt vex-decisions,
+          # #1660, #2191); the stele call stays here, where the
+          # population-read law reads it (#1602).
+          "${ORG_PYTHON}" -I .org-canon/belt vex-decisions --before "${BEFORE}" --store "${REPO}" "${RUNNER_TEMP}/vex-args"
           args=()
           while IFS= read -r -d '' arg; do args+=("${arg}"); done < "${RUNNER_TEMP}/vex-args"
           ((${#args[@]})) || exit 0

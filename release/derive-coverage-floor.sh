@@ -26,8 +26,8 @@
 # Writes GITHUB_OUTPUT keys:
 #   files  `.coverage-floor` when there is a floor to carry, else empty
 #
-# Leaves the working tree modified; open-release-pr.sh commits it via the
-# API, as EXTRA_FILES.
+# Leaves the working tree modified; `belt release-pr open` commits it via
+# the API, as EXTRA_FILES.
 set -euo pipefail
 
 # The writer of findings in this tree, found with no command run (#1934).
