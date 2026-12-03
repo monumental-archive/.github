@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# The identity guard is the whole guard here (#738): the probe, the org
+# listing and each repo's releases are the inputs — nothing in the tree
+# — so this leg has no required input to red on.
+org_tracked_has security/identity.toml || {
+  echo "audit:drafts: no tracked security/identity.toml, not the canon, skipped"
+  exit 0
+}
+command -v gh > /dev/null || {
+  org_finding "" "gh missing"
+  exit 1
+}
+: "${GITHUB_REPOSITORY_OWNER:?audit:drafts walks an org the environment names (#579) — Actions sets it; a local run exports it}"
+# THE VISIBILITY PROBE, and it is the whole reason this task can be
+# trusted (#604). GitHub serves draft releases only to identities it
+# considers entitled to them: a token without that entitlement gets a
+# 200 and a list with every draft silently removed — indistinguishable
+# from a clean org, the exact "reads nothing, reports clean" shape
+# #240/#310 exist to refuse.
+#
+# The first version of this guard asserted `.permissions.push` per repo
+# before believing any listing. Right instinct, wrong measurement: on
+# the first dispatch (run 32393697805) the assert passed on all four
+# repos and GitHub still served none of the thirty-two drafts that
+# existed, because draft visibility is not what that permission bit
+# expresses for a fine-grained token. The general statement, and the
+# reason no permission object is read here any more: **no permission
+# bit is a proof of visibility. The only honest measurement of "can
+# this token see drafts" is seeing a draft.**
+#
+# So the audit makes one. It creates an ephemeral draft in the
+# repository it runs from, asserts that draft comes back in the same
+# release LISTING the walk below believes (never a direct read by id —
+# a direct read succeeds for tokens the listing filters, which would
+# prove the wrong thing), and deletes it. Visibility is proven by
+# construction for the token in hand: no org literal, no sentinel draft
+# that decays the day someone deletes it, and it works unchanged for
+# any adopter. The probe spends the same token the listing spends —
+# probing with a stronger one would prove a capability nobody uses.
+#
+# What the probe proves is the grant of ONE token, which is the whole
+# contract: slsa.yml wires the org-wide fine-grained AUDIT_TOKEN,
+# whose permissions are uniform across its repository selection. A
+# token whose capability varies per repository — `github.token`, push-
+# capable in its own repo and nowhere else — is out of contract, and
+# slsa.yml says so at the wiring.
+probe_repo="${GITHUB_REPOSITORY:-}"
+if [[ -z ${probe_repo} ]]; then
+  probe_repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2> /dev/null) || probe_repo=""
+fi
+[[ -n ${probe_repo} ]] || {
+  org_finding "" "cannot name the repository this audit runs from, so there is" \
+    "nowhere to prove draft visibility. Refusing to judge unproven."
+  exit 1
+}
+# Not v-prefixed, deliberately: nothing here creates a tag (a draft's tag
+# is only cut at publish), but a name no `v*` trigger or ruleset could
+# ever match keeps that true by inspection rather than by argument.
+probe_tag="audit-visibility-probe-$(date -u +%Y%m%d%H%M%S)-$$"
+# Annotated at CREATION, not afterwards: if the delete below fails, the
+# residue has to explain itself the moment it exists, or this audit's own
+# leftovers become the unexplained drafts it reports.
+# shellcheck disable=SC2016  # the backticks quote task and file names in the
+# draft's own markdown; nothing here is a substitution
+probe_body='<!-- draft-record: audit-probe -->
+**`audit:drafts` visibility probe — safe to delete.**
+
+This draft was created by `audit:drafts` to prove that the token running
+the audit can actually see draft releases, and should have been deleted
+seconds later. It is here because the delete failed; the run that created
+it went red saying so. Nothing was tagged and nothing was published.
+'
+probe_err="${TMPDIR:-/tmp}/audit-drafts-probe-$$.err"
+if ! probe_id=$(gh api "repos/${probe_repo}/releases" -X POST \
+  -f tag_name="${probe_tag}" \
+  -f name="audit:drafts visibility probe" \
+  -f body="${probe_body}" \
+  -F draft=true --jq .id 2> "${probe_err}"); then
+  IFS=$'\n' read -r -d '' -a detail < <(sed 's/^/  /' "${probe_err}") || true
+  rm -f "${probe_err}"
+  org_finding "" "could not create the visibility probe in ${probe_repo} —" \
+    "draft visibility is unproven, so no listing is believed and no count" \
+    "is reported. A number from a blind token is worse than no number." ${detail[@]+"${detail[@]}"} \
+    "The token needs Contents: read and write on the audited repositories" \
+    "— read to see drafts at all, write to make the one that proves it." \
+    "slsa.yml carries the environment-scoped AUDIT_TOKEN for this."
+  exit 1
+fi
+rm -f "${probe_err}"
+probe_seen=""
+# Three attempts, and this is read-after-write hygiene rather than a
+# retry that papers over a refusal: a token that cannot see drafts never
+# sees this one, however many times it asks. Read whole, then match —
+# `grep -q` closes the pipe early and `gh --paginate` dies of SIGPIPE,
+# which under this shell's pipefail is a false refusal (the
+# audit:source-vsa lesson, and this is the listing it applies to most).
+for attempt in 1 2 3; do
+  if probe_listing=$(gh api "repos/${probe_repo}/releases" --paginate \
+    --jq '.[] | select(.draft) | .tag_name' 2> /dev/null); then
+    if grep -qxF "${probe_tag}" <<< "${probe_listing}"; then
+      probe_seen="yes"
+      break
+    fi
+  fi
+  [[ ${attempt} == "3" ]] || sleep 2
+done
+# Cleanup runs on BOTH paths and neither swallows the other: a blind
+# token still leaves a probe to delete, and the blindness is the more
+# important of the two findings, so it is the one reported first.
+probe_deleted="yes"
+gh api -X DELETE "repos/${probe_repo}/releases/${probe_id}" > /dev/null 2>&1 || probe_deleted=""
+if [[ -z ${probe_seen} ]]; then
+  hand=()
+  [[ -n ${probe_deleted} ]] || hand=("The probe draft could not be deleted either — remove it by hand:"
+    "  gh api -X DELETE repos/${probe_repo}/releases/${probe_id}")
+  org_finding "" "this token cannot see draft releases." \
+    "The probe draft ${probe_repo}@${probe_tag} was created and GitHub's own" \
+    "release listing did not return it — the listing is being filtered, and" \
+    "an empty listing from a filtered token is indistinguishable from a" \
+    "clean org (#604). Refusing to report a count nobody could trust." \
+    "Fix the token grant (Contents: read on every audited repository), not" \
+    "this check: no permission bit is a proof of visibility, so there is" \
+    "nothing here to loosen." ${hand[@]+"${hand[@]}"}
+  exit 1
+fi
+if [[ -z ${probe_deleted} ]]; then
+  org_finding "" "could not delete the visibility probe" \
+    "${probe_repo}@${probe_tag} (release id ${probe_id})." \
+    "It carries a draft-record marker, so it will not be reported as" \
+    "unexplained residue — but residue is what it is. Delete it:" \
+    "  gh api -X DELETE repos/${probe_repo}/releases/${probe_id}"
+  exit 1
+fi
+if ! population=$(gh api "orgs/${GITHUB_REPOSITORY_OWNER}/repos" --paginate \
+  --jq '.[] | select(.archived or .fork | not) | .name' 2> /dev/null); then
+  org_finding "" "could not enumerate the org's repositories — no population, no audit"
+  exit 1
+fi
+[[ -n ${population} ]] || {
+  org_finding "" "the org listing named zero repositories — the walk is broken, not the org"
+  exit 1
+}
+now=$(date -u +%s)
+cutoff=$((now - 86400))
+unexplained=""
+drafts=0
+recorded=0
+young=0
+walked=0
+for repo in ${population}; do
+  # Read whole, never piped into a reader that closes early: gh
+  # --paginate dies on SIGPIPE (the audit:source-vsa lesson). An errored
+  # listing refuses; it is never read as "this repo has no drafts".
+  if ! listing=$(gh api "repos/${GITHUB_REPOSITORY_OWNER}/${repo}/releases" --paginate --jq '
+      .[] | select(.draft)
+      | [.tag_name, (.created_at | fromdateiso8601 | tostring),
+         (((.body // "") | contains("<!-- draft-record:")) | tostring)]
+      | @tsv' 2> /dev/null); then
+    org_finding "" "could not list ${repo}'s releases — unreadable is never clean"
+    exit 1
+  fi
+  walked=$((walked + 1))
+  while IFS=$'\t' read -r tag created marked; do
+    [[ -n ${tag} ]] || continue
+    drafts=$((drafts + 1))
+    if [[ ${marked} == "true" ]]; then
+      recorded=$((recorded + 1))
+      continue
+    fi
+    if [[ ${created} -ge ${cutoff} ]]; then
+      # In flight, or too fresh to judge. Not a finding.
+      young=$((young + 1))
+      continue
+    fi
+    age=$(((now - created) / 86400))
+    unexplained="${unexplained}
+  ${repo}@${tag} — draft for ${age}d, no draft-record"
+  done <<< "${listing}"
+done
+if [[ -n ${unexplained} ]]; then
+  org_finding "" "${walked} repo(s) walked, drafts that explain nothing:${unexplained}" \
+    "a draft nobody can classify by looking is why this check exists (#597)." \
+    "Record it — do not delete it: the draft is the only artifact of a" \
+    "failed attempt other than run logs, which expire at 90 days." \
+    "  REPO=${GITHUB_REPOSITORY_OWNER}/<repo> TAG=<vX.Y.Z> KIND=burn \\" \
+    "    RUN_URL=<the run that burned it> release/record-draft.sh"
+  exit 1
+fi
+echo "audit:drafts: visibility proven in ${probe_repo}, ${walked} repo(s) walked, ${drafts} draft(s): ${recorded} recorded, ${young} in flight"

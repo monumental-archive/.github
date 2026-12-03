@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+manifests=() && org_tracked_read manifests ':!vendor/**' "Cargo.toml" "*/Cargo.toml"
+[[ -n ${manifests[0]+set} ]] || {
+  echo "lint:machete: no Cargo.toml tracked, skipped"
+  exit 0
+}
+printf '%s\0' "${manifests[@]}" | xargs -0 cargo-machete
+echo "lint:machete: no unused dependencies"

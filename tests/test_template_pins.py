@@ -4,7 +4,7 @@ Each row plants workflow templates in a git tree with tagged commits,
 and asserts the exit status and every line of the message: a pin that
 holds, each way a pin can fail, a clone with no tags, a template that
 is not UTF-8, and a call with no canon. Two rows run the task's own
-body, read from mise/config.toml: the skip when there are no templates,
+file: the skip when there are no templates,
 and the canon action pin end to end; the rest call the helper's `main`
 in this process, in the planted tree.
 
@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, template_pins
+from belt import template_pins
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -69,19 +69,6 @@ def same[T](got: T, want: T, msg: str = "") -> None:
     assert got == want, msg or None
 
 
-def body() -> str:
-    """Read lint:template-pins' run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks["lint:template-pins"], "lint:template-pins")
-    return decoded.as_str(task["run"], "lint:template-pins.run")
-
-
 def template(uses: str, sha: str) -> str:
     """Write a template with one canon pin beside a foreign one.
 
@@ -124,8 +111,11 @@ def red(*violations: str) -> list[str]:
 class Pins:
     """Planted templates in a tree with a released commit."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant a tree whose first commit is released as v1.0.0."""
+        self.task_run = task_run
         self.make_env = env
         self.tree = tmp_path
         self.env = self.make_env(
@@ -189,7 +179,7 @@ class Pins:
             The finished process.
 
         """
-        as_mise = support.task_run("lint:template-pins", body())
+        as_mise = self.task_run("lint:template-pins")
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -201,14 +191,14 @@ class Pins:
 
 
 @fixture
-def pins(tmp_path: Path, env: support.Env) -> Pins:
+def pins(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Pins:
     """Give each row its own Pins.
 
     Returns:
         The row's Pins.
 
     """
-    return Pins(tmp_path, env=env)
+    return Pins(tmp_path, env=env, task_run=task_run)
 
 
 def test_no_templates_is_skipped_by_name(pins: Pins) -> None:

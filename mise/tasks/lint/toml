@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+files=() && org_tracked_read files ":!vendor/**" "*.toml"
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:toml: no TOML tracked, skipped"
+  exit 0
+}
+detail=() && org_tracked_read detail "taplo.toml" "*/taplo.toml" ".taplo.toml" "*/.taplo.toml"
+if [[ -n ${detail[0]+set} ]]; then
+  org_finding "" "the belt delivers the org TOML format; a repo must not track its own" "${detail[@]/#/tracked: }" \
+    "git rm --cached it: --config replaces it, so it changes nothing and reads as if it did" \
+    "its exclude globs steer taplo's walker, which the belt never uses — the file list is git's"
+  exit 1
+fi
+config="${ORG_BELT_DIR:?}/taplo-org.toml"
+[[ -r ${config} ]] || {
+  org_finding "" "the org TOML format is not readable at ${config}" \
+    "taplo only WARNS on an unreadable --config and formats on at its own defaults, so a" \
+    "belt that did not arrive would produce a green run at a level nobody chose."
+  exit 1
+}
+printf '%s\0' "${files[@]}" | xargs -0 taplo fmt --config "${config}" --check --diff || {
+  org_finding "" "formatting differs from the org's — run fix:toml"
+  exit 1
+}
+printf '%s\0' "${files[@]}" | xargs -0 taplo lint --config "${config}"
+count=$(printf '%s\0' "${files[@]}" | tr -cd '\0' | wc -c | tr -d " ")
+echo "lint:toml: ${count} file(s) checked"

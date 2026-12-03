@@ -7,16 +7,14 @@ replaces that default. The lint is red by name on any tracked file at a
 location Codecov reads: four names, at the root or under dev/ or
 .github/ (codecov/umbrella libs/shared/shared/yaml/fetcher.py).
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml with decoded.load_toml and run by bash in a planted git
-tree, not a copy of it. Every red row asserts the exact message (#650).
+The task under test is its own file (#2189), run by bash in a planted
+git tree, not a copy of it. Every red row asserts the exact message (#650).
 """
 
 import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded
 from tests import support
 
 BELT = support.MISE
@@ -32,24 +30,8 @@ DIRS = ("", "dev/", ".github/")
 EDTF = "coverage:\n  status:\n    project: 'off'\n    patch: 'off'\n"
 
 
-def body() -> str:
-    """Read the lint's run string out of the belt config.
-
-    Returns:
-        The task body.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    task = decoded.as_object(tasks[NAME], NAME)
-    return decoded.as_str(task["run"], f"{NAME}'s run")
-
-
-BODY = body()
-
-
 def lint(
-    files: dict[str, str], *, env: support.Env
+    files: dict[str, str], *, env: support.Env, task_run: support.TaskRunner
 ) -> subprocess.CompletedProcess[str]:
     """Run the lint in a git tree holding `files` tracked.
 
@@ -69,7 +51,7 @@ def lint(
             subprocess.run(
                 [GIT, "add", "--", *files], cwd=root, env=environ, check=True
             )
-        as_mise = support.task_run(NAME, BODY)
+        as_mise = task_run(NAME)
         return subprocess.run(
             as_mise.argv,
             cwd=root,
@@ -97,57 +79,79 @@ def red(paths: list[str]) -> str:
 
 
 # No tracked Codecov config is green; every location Codecov reads is red.
-def assert_red(files: dict[str, str], paths: list[str], *, env: support.Env) -> None:
+def assert_red(
+    files: dict[str, str],
+    paths: list[str],
+    *,
+    env: support.Env,
+    task_run: support.TaskRunner,
+) -> None:
     """Assert exit 1 with exactly the message naming `paths`."""
-    done = lint(files, env=env)
+    done = lint(files, env=env, task_run=task_run)
     assert done.returncode == 1, done.stdout + done.stderr
     assert done.stderr == red(paths)
     assert not done.stdout
 
 
-def assert_green(files: dict[str, str], *, env: support.Env) -> None:
+def assert_green(
+    files: dict[str, str], *, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Assert exit 0 with exactly the green line and no stderr."""
-    done = lint(files, env=env)
+    done = lint(files, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert done.stdout == GREEN
     assert not done.stderr
 
 
-def test_a_tree_tracking_none_is_green(env: support.Env) -> None:
+def test_a_tree_tracking_none_is_green(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """No Codecov config anywhere: the org default applies."""
-    assert_green({"README.md": "x\n"}, env=env)
+    assert_green({"README.md": "x\n"}, env=env, task_run=task_run)
 
 
-def test_edtfs_file_is_red_by_name(env: support.Env) -> None:
+def test_edtfs_file_is_red_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The file edtf tracked, .github/codecov.yml, reds by name."""
-    assert_red({".github/codecov.yml": EDTF}, [".github/codecov.yml"], env=env)
+    assert_red(
+        {".github/codecov.yml": EDTF},
+        [".github/codecov.yml"],
+        env=env,
+        task_run=task_run,
+    )
 
 
-def test_every_location_codecov_reads_is_red(env: support.Env) -> None:
+def test_every_location_codecov_reads_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Each of the twelve locations reds alone, named."""
     for folder in DIRS:
         for name in NAMES:
             path = f"{folder}{name}"
-            assert_red({path: EDTF}, [path], env=env)
+            assert_red({path: EDTF}, [path], env=env, task_run=task_run)
 
 
-def test_every_hit_is_named(env: support.Env) -> None:
+def test_every_hit_is_named(env: support.Env, task_run: support.TaskRunner) -> None:
     """Several files are all listed, root first."""
     assert_red(
         {"dev/.codecov.yaml": EDTF, "codecov.yml": EDTF},
         ["codecov.yml", "dev/.codecov.yaml"],
         env=env,
+        task_run=task_run,
     )
 
 
-def test_an_untracked_file_is_green(env: support.Env) -> None:
+def test_an_untracked_file_is_green(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Tracked files only: an untracked config is not the tree's."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         environ = env()
         subprocess.run([GIT, "init", "-q"], cwd=root, env=environ, check=True)
         (root / "codecov.yml").write_text(EDTF, encoding="utf-8")
-        as_mise = support.task_run(NAME, BODY)
+        as_mise = task_run(NAME)
         done = subprocess.run(
             as_mise.argv,
             cwd=root,
@@ -160,7 +164,9 @@ def test_an_untracked_file_is_green(env: support.Env) -> None:
     assert done.stdout == GREEN
 
 
-def test_other_locations_are_green(env: support.Env) -> None:
+def test_other_locations_are_green(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Codecov reads no deeper folder and no other name."""
     assert_green(
         {
@@ -169,4 +175,5 @@ def test_other_locations_are_green(env: support.Env) -> None:
             "codecov.json": EDTF,
         },
         env=env,
+        task_run=task_run,
     )

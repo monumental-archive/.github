@@ -1,12 +1,12 @@
 """Belt task bodies start their helpers under the belt's Python (#1582).
 
 Inside `mise run`, `python3` is whatever the REPOSITORY pins, so a belt
-task that starts `python3 -I "${ORG_CANON_DIR}/belt" <command>` runs the
+task that starts `python3 -I "${ORG_CANON_DIR:?}/belt" <command>` runs the
 belt under the repository's interpreter. #1543 closed this for workflow
 steps and the belt's shell scripts; these rows hold the task bodies to
 the same law: belt Python starts one way, the launcher under the belt's
 interpreter, `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I
-"${ORG_CANON_DIR}/belt" <command>` (#2177), the refusal riding the
+"${ORG_CANON_DIR:?}/belt" <command>` (#2177), the refusal riding the
 expansion so no body gains a line. A tracked `.py` started as a file is
 red under any interpreter.
 
@@ -40,7 +40,7 @@ BELT = CANON / "mise" / "config.toml"
 GUARDED = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}"'
 # The launcher, and the one way to start it (#2177).
 PACKAGE = "belt"
-LAUNCHER = f'{GUARDED} -I "${{ORG_CANON_DIR}}/{PACKAGE}"'
+LAUNCHER = f'{GUARDED} -I "${{ORG_CANON_DIR:?}}/{PACKAGE}"'
 LAUNCHED = re.compile(re.escape(GUARDED) + r"\s+-I\s+$")
 GUARDED_START = re.compile(re.escape(GUARDED) + r"\s+$")
 INTERPRETER = re.compile(r"(?<![\w./$-])(python[\d.]*)(?:\s+-I)?\s+$")
@@ -73,17 +73,25 @@ def tracked_helpers() -> set[str]:
 
 
 def bodies(text: str) -> dict[str, str]:
-    """Read every task's `run` from a mise config.
+    """Read every task's shell from a mise config: its file (#2189).
+
+    A `{{ env.ORG_BELT_DIR }}` file is the belt's own, under mise/; a
+    planted row's `run` is read as it stands, a list's strings joined.
 
     Returns:
-        Task name to its body, a list of commands joined by newlines.
+        Task name to its shell.
 
     """
     out: dict[str, str] = {}
     tasks = decoded.as_object(decoded.load_toml(text).get("tasks", {}), "tasks")
     for name, task in tasks.items():
-        run = task.get("run") if decoded.is_object(task) else None
-        if isinstance(run, str):
+        if not decoded.is_object(task):
+            continue
+        file, run = task.get("file"), task.get("run")
+        if isinstance(file, str):
+            path = file.replace("{{ env.ORG_BELT_DIR }}", str(CANON / "mise"))
+            out[name] = Path(path).read_text("utf-8")
+        elif isinstance(run, str):
             out[name] = run
         elif decoded.is_array(run):
             out[name] = "\n".join(r for r in run if isinstance(r, str))
@@ -189,7 +197,7 @@ def test_the_scan_reaches_the_helper_starts() -> None:
     text = BELT.read_text("utf-8")
     assert {
         "gate_surface.py",
-        "belt_shell.py",
+        "embedded_shell.py",
         "coverage_floor.py",
     } <= tracked_helpers()
     guarded = [b for b in bodies(text).values() if LAUNCHER in b]
@@ -200,8 +208,8 @@ def test_a_python3_start_is_named() -> None:
     """Planted: the shape every belt task had before #1582."""
     text = (
         "[tasks.\"lint:x\"]\nrun = '''\n"
-        'python3 -I "${ORG_CANON_DIR}/belt" gate-surface --exclude ""\n'
-        'plan=$(python3 -I "${ORG_CANON_DIR}/belt" msrv-plan \\\n  --x y)\n'
+        'python3 -I "${ORG_CANON_DIR:?}/belt" gate-surface --exclude ""\n'
+        'plan=$(python3 -I "${ORG_CANON_DIR:?}/belt" msrv-plan \\\n  --x y)\n'
         "'''\n"
     )
     want: list[str] = [
@@ -256,7 +264,7 @@ def test_a_file_or_a_launcher_without_isolation_is_named() -> None:
     text = (
         "[tasks.\"lint:w\"]\nrun = '''\n"
         f'{GUARDED} "${{ORG_BELT_DIR}}/gate_surface.py" --exclude ""\n'
-        f'{GUARDED} "${{ORG_CANON_DIR}}/belt" msrv-plan\n'
+        f'{GUARDED} "${{ORG_CANON_DIR:?}}/belt" msrv-plan\n'
         "'''\n"
     )
     want: list[str] = [

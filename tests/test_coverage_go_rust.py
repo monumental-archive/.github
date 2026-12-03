@@ -444,11 +444,10 @@ class GoOneRun:
         (tree / "go.mod").write_text("module example.com/x\n", encoding="utf-8")
         (tree / ".coverage-floor").write_text(floor_of("go"), encoding="utf-8")
         (tree / "mise.toml").write_text(
-            '[task_config]\nshell = "bash -euo pipefail -c"\n'
-            '[tasks.test]\nenv = { GOFLAGS = "-trimpath" }\n'
-            f"run = '''\necho ran >> ../counter\n{command}\n'''\n",
+            '[tasks.test]\nenv = { GOFLAGS = "-trimpath" }\nfile = "mise-tasks/test"\n',
             encoding="utf-8",
         )
+        plant_test_task(tree, command)
         env = self.make_env()
         for argv in ([GIT, "init", "-q"], [GIT, "add", "-A"]):
             subprocess.run(argv, cwd=tree, env=env, check=True)
@@ -585,16 +584,24 @@ PGRX_METADATA = {
         f"path+file://<root>/crates/{name}#{name}@1.0.0" for name in ("core", "ext")
     ],
 }
-# The repository's test task, as the rows plant it: it counts its runs.
+# The repository's test task, as the rows plant it (#2189): a file task
+# that counts its runs.
 RUST_TASK = """\
-[task_config]
-shell = "bash -euo pipefail -c"
 [tasks.test]
-run = '''
-echo ran >> ../counter
-{command}
-'''
+file = "mise-tasks/test"
 """
+
+
+def plant_test_task(tree: Path, command: str) -> None:
+    """Write a planted repository's test task file, which counts its runs."""
+    path = tree / "mise-tasks" / "test"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        f"#!/usr/bin/env bash\nset -euo pipefail\necho ran >> ../counter\n{command}\n",
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+
 
 RUST_ONE_RUN_MEASURED = (
     '"${ORG_BELT_DIR}/measured" cargo test --workspace --all-features'
@@ -626,9 +633,8 @@ class RustOneRun:
         self.plant_rustc(stubs)
         (tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
         (tree / ".coverage-floor").write_text(floor_of("rust"), encoding="utf-8")
-        (tree / "mise.toml").write_text(
-            RUST_TASK.format(command=command), encoding="utf-8"
-        )
+        (tree / "mise.toml").write_text(RUST_TASK, encoding="utf-8")
+        plant_test_task(tree, command)
         env = self.make_env()
         for argv in ([GIT, "init", "-q"], [GIT, "add", "-A"]):
             subprocess.run(argv, cwd=tree, env=env, check=True)

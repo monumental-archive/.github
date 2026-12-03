@@ -47,8 +47,9 @@ shared lives here and nowhere else. Five layers:
    `shellcheckrc` —
    plus the shell helpers tasks call. The belt's Python is one package,
    `belt/` at the tree root, run one way,
-   `"${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" <command>`, and tested in
-   process by pytest under `tests/` (#2177). Those configs are DELIVERED, never
+   `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"
+   <command>` (#2189), and tested in process by pytest under `tests/`
+   (#2177). Those configs are DELIVERED, never
    copied: `ORG_BELT_DIR` is stated by whatever put the belt in place
    and read once in the belt's `[env]` (#2190), and every task passes
    the file to its tool, so no repo carries a second
@@ -162,8 +163,11 @@ shared lives here and nowhere else. Five layers:
   trap such as `set -e` in task bodies), the rule wins.
   Guard only against drift that happens without a bad decision; a
   check that polices config the org writes itself guards nothing.
-- Tasks are written in bash; `[task_config] shell` pins it (Ubuntu's `sh`
-  is dash).
+- Task shell lives in files (#2189): each task is an executable bash
+  file (`mise/tasks/<group>/<name>`, named by its stanza's `file =`;
+  a repository's own in `mise-tasks/`) opening `#!/usr/bin/env bash`
+  then `set -euo pipefail`. No mise config carries shell in a `run`
+  (lint:task-shell), so lint:shell lints task shell as any shell file.
 - Commits: conventional, **imperative**, lowercase subjects, 72-column
   ceiling — enforced by `committed` at commit-msg, pre-push, and in CI.
   PRs are squash-merged; the PR title and body become the permanent

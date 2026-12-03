@@ -28,8 +28,8 @@ run exits 0, `exit 3` keeps 3. `rc=0` on the line before the trap is
 what tells shellcheck `rc` is assigned (it reads the references inside
 the trap string and not the assignment), so the shape needs no waiver.
 The bash form, `[[ ... ]]`, stays accepted where the shell is bash — a
-bash shebang, or a task body, which the belt runs under bash — and is
-red anywhere else: it does not run under the shell the script names.
+bash shebang, which every task file carries (#2189) — and is red
+anywhere else: it does not run under the shell the script names.
 
 Three rules, all facts about the text, read here because
 `lint:bash-portability` is the lint that holds scripts to bash 3.2:
@@ -37,11 +37,9 @@ Three rules, all facts about the text, read here because
   - every `trap ... EXIT` carries the guard, verbatim around its
     cleanup;
   - the bash form of the guard appears only where the shell is bash;
-  - a script or task body with an EXIT trap ends on `org_done=1`.
+  - a script with an EXIT trap ends on `org_done=1`.
 
-Shell files are read whole. Task bodies are read out of mise configs by
-`belt_shell.py`'s own decoder, the one reader of a body the belt keeps;
-each body is its own script, so its mark is its own last statement.
+Shell files are read whole, and a task file is one (#2189).
 Workflow `run:` steps are not read: they run only on a runner's bash 5,
 where the defect does not exist.
 """
@@ -53,7 +51,6 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import belt_shell
 from belt import findings as writer
 
 if TYPE_CHECKING:
@@ -115,23 +112,14 @@ SHAPE = f"""\
   An early `exit 0` after the trap sets {MARK} first."""
 
 
-def findings(
-    path: str,
-    base: int,
-    what: str,
-    source: str,
-    *,
-    bash: bool,
-) -> Iterator[str]:
+def findings(path: str, source: str, *, bash: bool) -> Iterator[str]:
     """Judge one script: its EXIT traps, then its last statement.
 
-    `base` is the file line before the script's first, so a finding in a
-    task body points at the line of the config that holds it. `bash`
-    says whether the script runs under bash, where the `[[ ]]` form of
-    the guard is valid.
+    `bash` says whether the script runs under bash, where the `[[ ]]`
+    form of the guard is valid.
 
     Yields:
-        One message per finding, as `path:line: [what]problem`.
+        One message per finding, as `path:line: problem`.
 
     """
     lines = source.splitlines()
@@ -149,36 +137,13 @@ def findings(
         if BASH_RE.match(line):
             if not bash:
                 yield (
-                    f"{path}:{base + lineno}: {what}EXIT trap guard uses [[ ]],"
+                    f"{path}:{lineno}: EXIT trap guard uses [[ ]],"
                     " which the script's shell does not run: it has no bash shebang"
                 )
             continue
-        yield f"{path}:{base + lineno}: {what}EXIT trap without the completion guard"
+        yield f"{path}:{lineno}: EXIT trap without the completion guard"
     if traps and not MARK_RE.match(lines[last - 1]):
-        yield (
-            f"{path}:{base + last}: {what}has an EXIT trap and its last statement"
-            f" is not {MARK}"
-        )
-
-
-def scripts(path: Path) -> Iterator[tuple[int, str, str, bool]]:
-    """Every script one file contributes, with where to point at it.
-
-    Yields:
-        (base line, label, source, bash): the whole file for shell, each
-        task body for a config. A `'''` body starts on the line after
-        `run =`. A task body runs under the belt's bash; a file runs
-        under its shebang, and one without a bash shebang is not bash.
-
-    """
-    if path.suffix == ".toml":
-        for body in belt_shell.read(path).bodies:
-            base = body.run_line if body.delim else body.run_line - 1
-            yield base, f"task {body.name}: ", body.source, True
-    else:
-        source = path.read_text(encoding="utf-8")
-        first = source.split("\n", 1)[0]
-        yield 0, "", source, bool(BASH_SHEBANG_RE.match(first))
+        yield (f"{path}:{last}: has an EXIT trap and its last statement is not {MARK}")
 
 
 class Args(argparse.Namespace):
@@ -188,7 +153,7 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Check every shell file and mise config named.
+    """Check every shell file named.
 
     Returns:
         A process exit status.
@@ -203,14 +168,15 @@ def main(argv: list[str]) -> int:
     found: list[str] = []
     checked = 0
     for name in args.files:
-        for base, what, source, bash in scripts(Path(name)):
-            checked += 1
-            found.extend(findings(name, base, what, source, bash=bash))
+        source = Path(name).read_text(encoding="utf-8")
+        bash = bool(BASH_SHEBANG_RE.match(source.split("\n", 1)[0]))
+        checked += 1
+        found.extend(findings(name, source, bash=bash))
     if found:
         shape = [line.removeprefix("  ") for line in SHAPE.splitlines()]
         for line in found:
             subject, _, message = line.partition(": ")
             writer.finding(subject, message, shape)
         return 1
-    print(f"exit-trap: {checked} script(s) and task body(ies), every EXIT trap guarded")
+    print(f"exit-trap: {checked} script(s), every EXIT trap guarded")
     return 0

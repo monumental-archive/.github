@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+org_tracked_has Cargo.toml || {
+  echo "audit:coverage-branches: no Cargo.toml, skipped"
+  exit 0
+}
+floor=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-floor read --leg rust-branches) || exit 1
+[[ -n ${floor} ]] || {
+  echo "audit:coverage-branches: no rust-branches line in .coverage-floor, skipped"
+  exit 0
+}
+measured=$("${ORG_BELT_DIR:?}/coverage-measure.sh" audit:coverage-branches rust-branches) || exit 1
+read -r leg pct <<< "${measured}"
+if [[ ${leg:-} != rust-branches || -z ${pct:-} ]]; then
+  org_finding "" "the measurement printed no rust-branches figure — a check that reads nothing must not pass"
+  exit 1
+fi
+if awk -v p="${pct}" -v f="${floor}" 'BEGIN { exit !(p < f) }'; then
+  org_finding "rust-branches" "${pct}% is below its derived floor ${floor}%"
+  exit 1
+fi
+echo "audit:coverage-branches: rust-branches holds its floor ${floor} (${pct}%)"

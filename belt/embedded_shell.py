@@ -57,7 +57,7 @@ FOLDED_NOTE = (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 
 SHFMT = ["shfmt", "-i", "2", "-bn", "-ci", "-sr", "-s"]
 
@@ -755,14 +755,22 @@ def ceiling(files: list[str], debt: Path, *, write: bool) -> int:
     return 0
 
 
-# The same ceiling on the second place shell lives (#1544): a mise task's
-# `run` body. One number for shell, wherever it lives, counted by the same
-# `weight`. The debt file keys on the task's name, which TOML makes unique
-# within a config, so no body is ever unkeyed.
+# The same ceiling on the second place shell lives (#1544): a mise
+# task's shell. One number for shell, wherever it lives, counted by the
+# same `weight`. The debt file keys on the config that declares the task
+# and the task's name, which TOML makes unique within a config, so no
+# body is ever unkeyed; a task file no config declares is keyed by its
+# own path.
+#
+# Task shell lives in files (#2189): a stanza names its body with
+# `file =`, and a file in one of mise's own task directories is a task
+# by its path. A `run` holds no shell: it is absent, or a list whose
+# every entry is a task reference (`{ task = "name" }`), the sequence
+# mise runs in one process (coverage:adopt).
 TASKS = Kind("task", "body", re.compile(r"(?<!\d)#1544(?!\d)"), "#1544")
 TASK_SETTLE = "mise run fix:task-shell"
 TASK_HEADER = """\
-# Task shell debt (#1544): every mise task `run` body over the 15-line
+# Task shell debt (#1544): every mise task file over the 15-line
 # ceiling that lint:task-shell holds, as the tree had it when the ceiling
 # landed. The list only shrinks. lint:task-shell is red on a body over
 # the ceiling that is not listed, on a listed body that grew past its
@@ -771,31 +779,203 @@ TASK_HEADER = """\
 # It writes entries only when this file does not exist: new logic goes
 # to a helper (CONTRIBUTING.md, "Workflow shell").
 #
-# One entry per line, four tab-separated fields: the config file, the
-# task's name, the body's non-blank non-comment lines, and a `#` note
-# naming the issue that removes it. The issue that extracts a body
-# deletes its entry in the same pull request. A body no issue names yet
-# carries `#1544 unassigned`.
+# One entry per line, four tab-separated fields: the config file that
+# declares the task (or the task file, for one no config declares), the
+# task's name, the file's non-blank non-comment lines after its leading
+# `set -euo pipefail`, and a `#` note naming the issue that removes it.
+# The issue that extracts a body deletes its entry in the same pull
+# request. A body no issue names yet carries `#1544 unassigned`.
 #
 # Generated from the tree by the lint's own counter
 # (belt/embedded_shell.py), never typed.
 """
+# The strict-mode line every task file opens with (#2189). It replaced
+# the `[task_config] shell` pin's flags, which the ceiling never
+# counted, so a leading one is not counted either; anywhere else it is
+# a line like any other.
+STRICT = "set -euo pipefail"
+# mise's own task directories, beside a config's root: a file in one is
+# a task named by its path, `:` for `/`, and `<group>/_default` names the
+# group itself.
+TASK_DIRS = (
+    "mise-tasks",
+    ".mise-tasks",
+    "mise/tasks",
+    ".mise/tasks",
+    ".config/mise/tasks",
+)
+DEFAULT = "_default"
+# The one template a stanza's `file` carries: `{{ env.NAME }}`, the
+# belt's `{{ env.ORG_BELT_DIR }}`. Any other is not resolved here.
+ENV_RE = re.compile(r"\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+# Where a config sits under its root: `mise/config.toml` and
+# `.config/mise/conf.d/x.toml` both belong to the directory above.
+CONFIG_DIRS = frozenset({"mise", ".mise", ".config", "conf.d"})
+
+# `mise run` as a command, and what may legally stand between it and the
+# start of a command. The operators are what ends one command and begins
+# the next — `$(` reaches command position through its `(` — and the
+# words are the ones a command may follow while still being the command:
+# an assignment prefix, and the shell keywords.
+MISE_RUN_RE = re.compile(r"\bmise\s+run\b")
+COMMAND_BREAK_RE = re.compile(r"[;&|(){}`\n]")
+ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+COMMAND_PREFIXES = frozenset(
+    {
+        "!",
+        "if",
+        "elif",
+        "then",
+        "else",
+        "do",
+        "while",
+        "until",
+        "exec",
+        "command",
+        "env",
+        "time",
+        "nohup",
+    },
+)
+# The marker that answers for an invocation, `capability-boundary:`-shaped:
+# absolute by default, and every exception a named, lintable reason. An
+# empty marker is not a marker — the reason is the whole point.
+NESTED_MARKER_RE = re.compile(r"#.*\bnested-mise:\s*\S")
+# What may precede a `#` for it to open a comment: nothing, whitespace, or
+# an operator. Inside a word (`${x#y}`, `url#frag`) it does not.
+COMMENT_OPENERS = frozenset(" \t\n;&|(")
 
 
-def task_bodies(path: Path) -> Iterator[tuple[str, int]]:
-    """Weigh every task's `run` body in one mise config.
+class TaskBody(NamedTuple):
+    """One task's shell: its key in the debt file, and the file it is."""
 
-    A `run` given as a list of commands is one body: mise runs the
-    commands in turn, as one task, so its lines are counted together.
+    config: str  # the declaring config, or the task file for an undeclared one
+    name: str
+    file: Path
+    source: str
 
-    Yields:
-        (task name, weight) per task carrying a body, in file order.
+
+def task_weight(source: str) -> int:
+    """Count a task file's lines that are neither blank nor a comment.
+
+    The leading `set -euo pipefail` is not counted: it is the pin's
+    flags, moved into the file (#2189).
+
+    Returns:
+        The number the ceiling is held against.
+
+    """
+    lines = [x for x in source.splitlines() if depth(x) is not None]
+    if lines and lines[0].strip() == STRICT:
+        lines = lines[1:]
+    return len(lines)
+
+
+def config_root(path: Path) -> Path:
+    """Return the directory a mise config resolves its task paths against.
+
+    Returns:
+        The config's directory, above any `mise/`, `.config/` or
+        `conf.d/` it sits in.
+
+    """
+    root = path.parent
+    while root.name in CONFIG_DIRS:
+        root = root.parent
+    return root
+
+
+def task_name(path: str) -> str | None:
+    """Name the task a file in one of mise's task directories is.
+
+    Returns:
+        The task's name, or None for a file in no task directory.
+
+    """
+    for d in TASK_DIRS:
+        head, sep, rest = path.partition(f"{d}/")
+        if sep and (not head or head.endswith("/")) and rest:
+            name = rest.replace("/", ":")
+            return name.removesuffix(f":{DEFAULT}") if name != DEFAULT else None
+    return None
+
+
+def shell_in_run(run: object) -> bool:
+    """Say whether a task's `run` holds shell.
+
+    Returns:
+        True for a string, or a list holding anything but a task
+        reference.
+
+    """
+    if run is None:
+        return False
+    if not decoded.is_array(run):
+        return True
+    return not all(
+        decoded.is_object(step) and isinstance(step.get("task"), str) for step in run
+    )
+
+
+def resolved(
+    raw: str, path: Path, given: Mapping[str, str] | None = None
+) -> Path | str:
+    """Resolve a stanza's `file` as mise does: its env, then its root.
+
+    `given` names variables ahead of the environment: a caller that
+    knows the belt's directory states it (belt/gate_shard.py).
+
+    Returns:
+        The task file's path, or what stops it resolving.
+
+    """
+    known = {**os.environ, **(given or {})}
+
+    def env(match: re.Match[str]) -> str:
+        return known.get(match.group(1), "\0")
+
+    text = ENV_RE.sub(env, raw)
+    if "\0" in text:
+        return f'`file = "{raw}"` names a variable this environment does not set'
+    if "{{" in text or "{%" in text:
+        return f'`file = "{raw}"` carries a template this lint cannot resolve'
+    out = Path(text)
+    return out if out.is_absolute() else config_root(path) / out
+
+
+def own_belt(data: dict[str, object], path: Path) -> dict[str, str]:
+    """Name the belt a config is, where its own `[env]` says it is one.
+
+    ORG_BELT_DIR is the directory of the belt config that defines it, so
+    a tracked config defining it resolves `{{ env.ORG_BELT_DIR }}` to
+    its own directory: the tree under review, never the belt the
+    environment carries (in CI the delivered `.org-canon`, locally the
+    pin's cache tree), whose files are another commit's.
+
+    Returns:
+        ORG_BELT_DIR as this config's own directory, or nothing.
+
+    """
+    env = data.get("env")
+    tables = env if decoded.is_array(env) else [env]
+    if any(decoded.is_object(t) and "ORG_BELT_DIR" in t for t in tables):
+        return {"ORG_BELT_DIR": str(path.parent)}
+    return {}
+
+
+def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
+    """Read the task shell one mise config declares.
+
+    Returns:
+        Each body its stanzas name with `file`, and one finding per
+        `run` that holds shell and per `file` that names nothing.
 
     Raises:
         UndecodableError: the file is not TOML, or its `tasks` is not a
             table; the text names the file.
 
     """
+    path = Path(f)
     try:
         data = decoded.load_toml(path.read_bytes())
     except decoded.UndecodableError as err:
@@ -805,18 +985,212 @@ def task_bodies(path: Path) -> Iterator[tuple[str, int]]:
     if not decoded.is_object(tasks):
         msg = f"{path}: tasks is not a table"
         raise decoded.UndecodableError(msg)
+    bodies: list[TaskBody] = []
+    findings: list[str] = []
+    given = own_belt(data, path)
     for name, task in tasks.items():
         if not decoded.is_object(task):
             continue
-        run = task.get("run")
-        commands = run if decoded.is_array(run) else [run]
-        source = "\n".join(c for c in commands if isinstance(c, str))
-        if source.strip():
-            yield name, weight(source)
+        if shell_in_run(task.get("run")):
+            findings.append(
+                f"{path}: task '{name}' carries shell in `run` — move it to an "
+                "executable file and name it with `file =` (a `run` may only "
+                "list task references, #2189)"
+            )
+        raw = task.get("file")
+        if not isinstance(raw, str):
+            continue
+        target = resolved(raw, path, given)
+        if isinstance(target, str) or not target.is_file():
+            why = target if isinstance(target, str) else f"{target} is not a file"
+            findings.append(f"{path}: task '{name}': {why}")
+            continue
+        bodies.append(TaskBody(f, name, target, target.read_text(encoding="utf-8")))
+    return bodies, findings
 
 
-def judge_tasks(files: list[str], debt: Path) -> tuple[Verdict, list[Entry]]:
-    """Hold every task body in files to the ceiling, net of the debt.
+def task_files(files: list[str]) -> tuple[list[TaskBody], list[str]]:
+    """Read every task's shell from the configs and task files named.
+
+    A task file a config's stanza names is that stanza's body; one no
+    stanza names is a task of its own, by its path in mise's task
+    directory.
+
+    Returns:
+        Each body with its key, and the configs' findings.
+
+    """
+    bodies: list[TaskBody] = []
+    findings: list[str] = []
+    for f in (x for x in files if x.endswith(".toml")):
+        declared, found = config_tasks(f)
+        bodies += declared
+        findings += found
+    claimed = {b.file.resolve() for b in bodies}
+    for f in (x for x in files if not x.endswith(".toml")):
+        name = task_name(f)
+        target = Path(f)
+        if name is None or target.resolve() in claimed or not target.is_file():
+            continue
+        bodies.append(TaskBody(f, name, target, target.read_text(encoding="utf-8")))
+    return bodies, findings
+
+
+def scrub(source: str) -> str:
+    """Blank every quoted span and comment tail, preserving offsets.
+
+    Quote state is carried ACROSS lines, because a body's quoted spans
+    routinely are: the awk programs in this belt run to fifty lines
+    inside one `'…'`. Scrubbing line by line would end each span at the
+    newline and read the program text as shell.
+
+    The result is the same length as `source`, so an offset into it is
+    an offset into the original. Its newlines are in place except an
+    escaped one: a line continuation is blanked, because the two lines
+    it joins are one command. So a LINE number is counted in the
+    source, never here (#1332).
+
+    Returns:
+        The source with quoted and commented characters replaced by
+        spaces.
+
+    """
+    out: list[str] = []
+    quote = ""
+    comment = False
+    prev = ""
+    index = 0
+    while index < len(source):
+        char = source[index]
+        if char == "\n":
+            comment = False
+            out.append(char)
+        elif comment:
+            out.append(" ")
+        elif quote:
+            # A backslash escapes inside "…" and is literal inside '…'.
+            if quote == '"' and char == "\\" and index + 1 < len(source):
+                out.append(" ")
+                index += 1
+            elif char == quote:
+                quote = ""
+            out.append(" ")
+        elif char in {"'", '"'}:
+            quote = char
+            out.append(" ")
+        elif char == "\\" and index + 1 < len(source):
+            out.append("  ")
+            index += 1
+        elif char == "#" and (not prev or prev in COMMENT_OPENERS):
+            comment = True
+            out.append(" ")
+        else:
+            out.append(char)
+        prev = source[index]
+        index += 1
+    return "".join(out)
+
+
+def nested_runs(source: str) -> Iterator[int]:
+    """Find every `mise run` one body EXECUTES, as a 0-based line index.
+
+    Executed, not merely written: a remedy a task echoes to a human MAY
+    say "run mise run fix:x", and lint:audit-scheduled greps the workflows
+    for that very string. Both are quoted, so `scrub` has already removed
+    them; what is left is judged by position, so `echo mise run fix:x`
+    is text too and only a command is a command.
+
+    Yields:
+        The line index, within `source`, of each executed invocation.
+
+    """
+    scrubbed = scrub(source)
+    for match in MISE_RUN_RE.finditer(scrubbed):
+        before = scrubbed[: match.start()]
+        cut = max((b.end() for b in COMMAND_BREAK_RE.finditer(before)), default=0)
+        head = before[cut:]
+        if all(
+            word in COMMAND_PREFIXES or ASSIGNMENT_RE.match(word)
+            for word in head.split()
+        ):
+            # Counted in the source: scrub blanks a continued newline, so
+            # counting here put every run after one on the line above.
+            yield source.count("\n", 0, match.start())
+
+
+def excused(lines: Sequence[str], index: int) -> bool:
+    """Say whether a marker answers for the invocation on `lines[index]`.
+
+    On the line itself, or anywhere in the run of comment lines directly
+    above it — which is where a reason long enough to BE a reason fits.
+    A blank line or any code between the two ends the block: a marker
+    must sit against the thing it excuses, or it becomes a comment about
+    something else.
+
+    A run on a continued line is answered for at the line its command
+    starts on: the marker sits above the command, not inside it.
+
+    Returns:
+        True when a `# nested-mise: <reason>` marker covers the line.
+
+    """
+    if NESTED_MARKER_RE.search(lines[index]):
+        return True
+    # A continued command starts on its first line, and that is the line
+    # a marker sits against: walk up through every line the backslash
+    # continues onto this one (#1332).
+    while index > 0 and lines[index - 1].rstrip().endswith("\\"):
+        index -= 1
+        if NESTED_MARKER_RE.search(lines[index]):
+            return True
+    for above in range(index - 1, -1, -1):
+        line = lines[above].strip()
+        if not line.startswith("#"):
+            return False
+        if NESTED_MARKER_RE.search(line):
+            return True
+    return False
+
+
+def nested(bodies: list[TaskBody]) -> list[str]:
+    """Name every task file that executes `mise run` without a marker.
+
+    The structural form of #82's lesson, which the belt had been carrying
+    as a comment while three of its own tasks broke it (#764). A nested
+    mise races the parallel `lint:*` fan-out `ci` runs and fails to
+    resolve its own lockfile; the task that does it is usually a lint
+    reaching for its own `fix:` half, and the red it produces names no
+    finding, which is the least debuggable failure a gate can produce.
+
+    The remedy is a derivation both halves invoke — the `derive-badges.sh`
+    pattern — or mise's own `depends`, which composes tasks without a
+    second mise. Where invoking a task BY NAME is genuinely the job, the
+    marker says so and stays lintable.
+
+    Returns:
+        One finding per unexcused invocation, each carrying the remedy.
+
+    """
+    found: list[str] = []
+    for body in bodies:
+        lines = body.source.splitlines()
+        for index in nested_runs(body.source):
+            if excused(lines, index):
+                continue
+            found.append(
+                f"{body.file}:{index + 1}: {body.name}: the task executes `mise run` "
+                "— a nested mise races the parallel lint fan-out and cannot "
+                "resolve its own lockfile, which made `mise run ci` unrunnable "
+                "locally (#82). Share the step as a script both tasks invoke, "
+                "or compose with `depends = [...]`; if dispatching by name is "
+                "the job, answer for it with a `# nested-mise: <why>` comment "
+                "on or above the line.",
+            )
+    return found
+
+
+def judge_tasks(bodies: list[TaskBody], debt: Path) -> tuple[Verdict, list[Entry]]:
+    """Hold every task body to the ceiling, net of the debt.
 
     Returns:
         The verdict, and the bodies over the ceiling as entries.
@@ -824,7 +1198,7 @@ def judge_tasks(files: list[str], debt: Path) -> tuple[Verdict, list[Entry]]:
     """
     entries, findings = read_debt(debt, TASKS)
     listed = {(e.file, e.step): e for e in entries}
-    weighed = {(f, name): n for f in files for name, n in task_bodies(Path(f))}
+    weighed = {(b.config, b.name): task_weight(b.source) for b in bodies}
     over = [Entry(f, name, n, 0) for (f, name), n in weighed.items() if n > CEILING]
     for body in over:
         at = f"{body.file}: task '{body.step}'"
@@ -874,23 +1248,27 @@ def generated(over: list[Entry]) -> str:
 
 
 def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
-    """Run the task-body ceiling in lint or fix mode.
+    """Run the task-shell lint, or settle its debt file.
 
-    Fix mode settles an existing debt file down and never adds to it. A
-    repository with no debt file gets one generated, listing every body
-    over the ceiling: that is how the file is first written (the canon's
-    when the ceiling landed, a consumer's in the pull request that takes
-    the pin), and the lint holds it from then on.
+    Lint mode reds shell in a `run`, a `file` that names nothing, a task
+    that executes `mise run` unanswered (#764), and a body over the
+    ceiling net of the debt. Fix mode settles an existing debt file
+    down and never adds to it. A repository with no debt file gets one
+    generated, listing every body over the ceiling: that is how the
+    file is first written (the canon's when the ceiling landed, a
+    consumer's in the pull request that takes the pin), and the lint
+    holds it from then on.
 
     Returns:
         The process exit status.
 
     """
     try:
-        verdict, over = judge_tasks(files, debt)
+        bodies, shaped = task_files(files)
     except decoded.UndecodableError as err:
         writer.finding("", str(err))
         return 1
+    verdict, over = judge_tasks(bodies, debt)
     if write:
         if not debt.is_file():
             if over:
@@ -917,13 +1295,15 @@ def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
             f"{debt}:{n}: the body now holds {count} lines — {TASK_SETTLE} "
             "lowers the entry"
         )
-    for line in verdict.findings:
+    found = [*shaped, *nested(bodies), *verdict.findings]
+    for line in found:
         writer.finding("", line)
-    if verdict.findings:
+    if found:
         writer.finding(
             "",
-            f"{len(verdict.findings)} finding(s) — a task body holds "
-            f"at most {CEILING} lines, and the debt file only shrinks",
+            f"{len(found)} finding(s) — task shell lives in a file of at most "
+            f"{CEILING} lines, the debt file only shrinks, and no task runs "
+            "`mise run` unanswered",
         )
         return 1
     print(
@@ -964,7 +1344,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument(
         "--task-ceiling",
         metavar="DEBT",
-        help="hold mise task bodies to the line ceiling, net of this debt file",
+        help="hold mise task shell to its rules and the ceiling, net of this debt",
     )
     args = ap.parse_args(argv, namespace=Args())
 

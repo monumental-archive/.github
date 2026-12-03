@@ -63,7 +63,7 @@ def judged(lines: list[str]) -> list[str]:
     """
     source = "\n".join(lines) + "\n"
     bash = bool(et.BASH_SHEBANG_RE.match(lines[0]))
-    return list(et.findings("s.sh", 0, "", source, bash=bash))
+    return list(et.findings("s.sh", source, bash=bash))
 
 
 # The guard and the mark, wherever they sit.
@@ -113,5 +113,5 @@ def test_bash_guard_needs_bash(drawn: tuple[list[str], int, int], cleanup: str) 
 @example("trap x EXIT", "sh")
 def test_findings_judges_any_text(source: str, shell: str) -> None:
     """A list of findings, each naming the path."""
-    for line in et.findings("s.sh", 0, "", source, bash=shell == "bash"):
+    for line in et.findings("s.sh", source, bash=shell == "bash"):
         assert line.startswith("s.sh:")

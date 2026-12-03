@@ -809,16 +809,35 @@ def test_an_unknown_tool_is_refused(env: support.Env) -> None:
         env(tools=("no-such-tool",))
 
 
-def test_a_task_body_runs_under_the_belt_shell_and_writer() -> None:
-    """task_run: the [task_config] shell, the task's name, the writer."""
+def test_a_task_file_runs_under_bash_and_the_writer(
+    task_run: support.TaskRunner,
+) -> None:
+    """task_run: bash and the task's file, the task's name, the writer."""
     writer = support.CANON / "mise" / "findings.sh"
-    run = support.task_run("lint:demo", "true")
-    want: dict[str, str] = {"MISE_TASK_NAME": "lint:demo", "BASH_ENV": str(writer)}
+    run = task_run("lint:dco")
+    want: dict[str, str] = {"MISE_TASK_NAME": "lint:dco", "BASH_ENV": str(writer)}
     assert want == run.env
     bash: str = support.tool("bash")
-    argv: list[str] = [bash, "--norc", "-euo", "pipefail", "-c", "true"]
-    assert argv == run.argv
+    file = support.MISE / "tasks" / "lint" / "dco"
+    assert [bash, str(file)] == run.argv
     assert writer.is_file()
+    assert file.is_file()
+
+
+def test_a_group_task_runs_its_default_file(task_run: support.TaskRunner) -> None:
+    """`ci` is also a group: its file is `ci/_default` (#2189)."""
+    assert task_run("ci").argv[-1] == str(support.MISE / "tasks" / "ci" / "_default")
+
+
+def test_edited_source_runs_from_a_file_of_its_own(
+    task_run: support.TaskRunner,
+) -> None:
+    """A row's own text is written to an executable file, never the belt's."""
+    run = task_run("lint:dco", "#!/usr/bin/env bash\ntrue\n")
+    path = Path(run.argv[-1])
+    assert path != support.MISE / "tasks" / "lint" / "dco"
+    assert path.read_text(encoding="utf-8") == "#!/usr/bin/env bash\ntrue\n"
+    assert path.stat().st_mode & 0o111
 
 
 class Tracked:

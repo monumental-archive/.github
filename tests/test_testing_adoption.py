@@ -4,7 +4,7 @@ A repository could ship a language with no mutation file and no
 `.coverage-floor`, and every leg skipped clean, by name, green. Each
 row hands the judgment, in this process, a tracked list of the named
 files on stdin, as `org_tracked` pipes it. One row runs the task's
-own `run` body, read out of mise/config.toml, under bash with
+own file, under bash with
 ORG_BELT_DIR at this belt, over the canon's own tree: the wiring.
 
 Each red row asserts its message, not just the exit status: a planted
@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import pytest
 
-from belt import decoded, testing_adoption
+from belt import testing_adoption
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -46,21 +46,8 @@ GUARD = re.compile(r'^if ! org_tracked_has "\$\{(\w+)\}"', re.MULTILINE)
 SETUP = re.compile(r'^SETUP = "([^"]+)"$', re.MULTILINE)
 
 
-def body() -> str:
-    """Read the task's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], "the task's run")
-
-
 def run(
-    tree: Path, home: Path, *, env: support.Env
+    tree: Path, home: Path, *, env: support.Env, task_run: support.TaskRunner
 ) -> subprocess.CompletedProcess[str]:
     """Run the lint's body in a tree, with the belt as ORG_BELT_DIR.
 
@@ -68,7 +55,7 @@ def run(
         The finished run.
 
     """
-    as_mise = support.task_run("lint:test-adoption", body())
+    as_mise = task_run("lint:test-adoption")
     return subprocess.run(
         as_mise.argv,
         cwd=tree,
@@ -276,10 +263,12 @@ def test_a_nested_go_mod_is_not_shipped_go(lint: Lint) -> None:
     assert done.stdout == SKIPPED
 
 
-def test_the_canon_tree_is_green(env: support.Env) -> None:
+def test_the_canon_tree_is_green(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The canon's own tracked tree passes."""
     with tempfile.TemporaryDirectory() as tmp:
-        done = run(CANON, Path(tmp) / "home", env=env)
+        done = run(CANON, Path(tmp) / "home", env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert f"{TASK}: ok (Python adopted)\n" == done.stdout
 

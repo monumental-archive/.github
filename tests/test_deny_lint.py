@@ -7,18 +7,17 @@ takes the tree's roots from `org_rust_workspace_roots` (#2004) and runs
 once per root, against the `deny.toml` beside that root's manifest,
 past a red root.
 
-Each row runs the task's own `run` string, read out of mise/config.toml
-(which runs mise/deny-lint.sh or mise/deny-audit.sh from ORG_BELT_DIR,
-this belt), in a planted git tree with two roots: `Cargo.toml`, and
-`fuzz/Cargo.toml` as its own workspace, each with its lock and its
-deny.toml. cargo, cargo-deny and stele are stubs that log their
-arguments: cargo answers `locate-project` by path and hands `cargo
-deny` to cargo-deny as cargo does; cargo-deny refuses the root
-PLANT_DENY_FAILS names and otherwise passes (its advisories scan writes
-JSON to stderr and exits 1, as the real one does for a finding); stele
-prints a PASS report. The real rust_workspaces.py, deny_advisories.py,
-deny_skips.py and stele_findings.py run. Each refusing row asserts its
-message (#650).
+Each row runs the task's own file (#2189) (which runs mise/deny-lint.sh
+or mise/deny-audit.sh from ORG_BELT_DIR, this belt), in a planted git
+tree with two roots: `Cargo.toml`, and `fuzz/Cargo.toml` as its own
+workspace, each with its lock and its deny.toml. cargo, cargo-deny and
+stele are stubs that log their arguments: cargo answers `locate-project`
+by path and hands `cargo deny` to cargo-deny as cargo does; cargo-deny
+refuses the root PLANT_DENY_FAILS names and otherwise passes (its
+advisories scan writes JSON to stderr and exits 1, as the real one does
+for a finding); stele prints a PASS report. The real rust_workspaces.py,
+deny_advisories.py, deny_skips.py and stele_findings.py run. Each
+refusing row asserts its message (#650).
 """
 
 import json
@@ -26,7 +25,6 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -102,18 +100,6 @@ NO_POLICY = (
 )
 
 
-def task_body(name: str) -> str:
-    """Read a task's run string out of the belt.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the [tasks] table")
-    return decoded.as_str(decoded.as_object(tasks[name], name)["run"], "the run")
-
-
 def checks(calls: list[str]) -> list[str]:
     """Pick out the policy checks cargo was asked for.
 
@@ -166,9 +152,15 @@ class Planted:
     """A two-root tree, the stubs and the tools, per row."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: support.Canon,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant the stubs and the tools; the tree is planted per row."""
+        self.task_run = task_run
         self.plant_canon = canon
         self.make_env = env
         self.tmp = tmp_path
@@ -199,7 +191,10 @@ class Planted:
         subprocess.run([GIT, "add", "--", *files], cwd=self.root, env=env, check=True)
 
     def run_task(
-        self, task: str, files: dict[str, str], deny_fails: str = ""
+        self,
+        task: str,
+        files: dict[str, str],
+        deny_fails: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         """Plant `files` and run the task's body over them.
 
@@ -220,7 +215,7 @@ class Planted:
             ORG_FINDINGS="",
             MISE_TASK_NAME=task,
         )
-        as_mise = support.task_run(task, task_body(task))
+        as_mise = self.task_run(task)
         done = subprocess.run(
             as_mise.argv,
             cwd=self.root,
@@ -238,14 +233,16 @@ class Planted:
 
 
 @fixture
-def planted(tmp_path: Path, canon: support.Canon, env: support.Env) -> Planted:
+def planted(
+    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, canon=canon, env=env)
+    return Planted(tmp_path, canon=canon, env=env, task_run=task_run)
 
 
 def test_both_roots_are_checked_each_with_its_own_policy(planted: Planted) -> None:

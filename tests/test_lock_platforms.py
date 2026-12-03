@@ -5,9 +5,8 @@ was minted: wasm-pack and node were locked for three platforms, not the
 four the release builds on, and the gate never asks for macos-x64. The
 lint joins the publish stub's declared binary targets to the lock.
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml with tomllib and run by bash in a planted git tree — not
-a copy of it. The defaults come from the canon's real publish.yml, so
+The task under test is its own file (#2189), run by bash in a planted
+git tree — not a copy of it. The defaults come from the canon's real publish.yml, so
 the lint and the input it derives from cannot drift apart.
 
 Each guard is planted both directions: the baseline tree is red with
@@ -26,7 +25,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded, lock_platforms
+from belt import lock_platforms
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -115,28 +114,12 @@ RED = (
 )
 
 
-def body() -> str:
-    """Read the lint's run string as mise would render it.
-
-    Returns:
-        The task body with any `{% raw %}` / `{% endraw %}` lines removed.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the [tasks] table")
-    run = decoded.as_str(decoded.as_object(tasks[NAME], NAME)["run"], "the run")
-    return "".join(
-        line
-        for line in run.splitlines(keepends=True)
-        if line.strip() not in {"{% raw %}", "{% endraw %}"}
-    )
-
-
-BODY = body()
-
-
 def lint(
-    files: dict[str, str], untracked: dict[str, str] | None = None, *, env: support.Env
+    files: dict[str, str],
+    untracked: dict[str, str] | None = None,
+    *,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> subprocess.CompletedProcess[str]:
     """Run the lint in a git tree holding `files` tracked.
 
@@ -157,7 +140,7 @@ def lint(
             subprocess.run(
                 [GIT, "add", "--", *files], cwd=root, env=environ, check=True
             )
-        as_mise = support.task_run("lint:lock-platforms", BODY)
+        as_mise = task_run("lint:lock-platforms")
         return subprocess.run(
             as_mise.argv,
             cwd=root,
@@ -284,9 +267,11 @@ def assert_out(
     assert not err
 
 
-def assert_body_out(files: dict[str, str], line: str, *, env: support.Env) -> None:
+def assert_body_out(
+    files: dict[str, str], line: str, *, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Assert the task body's own skip line: its subject is the body."""
-    done = lint(files, env=env)
+    done = lint(files, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert done.stdout == f"{NAME}: {line}\n"
     assert not done.stderr
@@ -321,28 +306,40 @@ def test_the_baseline_is_red(
     assert_red(tree(), capfd=capfd, checked=checked)
 
 
-def test_no_mise_config_skips(env: support.Env) -> None:
+def test_no_mise_config_skips(env: support.Env, task_run: support.TaskRunner) -> None:
     """No config: nothing installs, nothing to cover."""
-    assert_body_out(tree(config=None), "no mise config, skipped", env=env)
+    assert_body_out(
+        tree(config=None), "no mise config, skipped", env=env, task_run=task_run
+    )
 
 
-def test_no_lock_skips(env: support.Env) -> None:
+def test_no_lock_skips(env: support.Env, task_run: support.TaskRunner) -> None:
     """No lock: --locked is not in play."""
-    assert_body_out(tree(lock=None), "no mise.lock, skipped", env=env)
+    assert_body_out(
+        tree(lock=None), "no mise.lock, skipped", env=env, task_run=task_run
+    )
 
 
-def test_an_untracked_config_is_no_config(env: support.Env) -> None:
+def test_an_untracked_config_is_no_config(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A mise.toml on disk and not in git is not the tree's (#2013)."""
-    done = lint(tree(config=None), untracked={"mise.toml": CONFIG}, env=env)
+    done = lint(
+        tree(config=None), untracked={"mise.toml": CONFIG}, env=env, task_run=task_run
+    )
     assert (0, f"{NAME}: no mise config, skipped\n") == (
         done.returncode,
         done.stdout,
     )
 
 
-def test_an_untracked_lock_is_no_lock(env: support.Env) -> None:
+def test_an_untracked_lock_is_no_lock(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A mise.lock on disk and not in git is not the tree's (#2013)."""
-    done = lint(tree(lock=None), untracked={"mise.lock": LOCK}, env=env)
+    done = lint(
+        tree(lock=None), untracked={"mise.lock": LOCK}, env=env, task_run=task_run
+    )
     assert (0, f"{NAME}: no mise.lock, skipped\n") == (done.returncode, done.stdout)
 
 
@@ -541,10 +538,10 @@ def assert_refused(
     ],
 )
 def test_a_config_or_lock_it_cannot_read_is_refused_by_name(
-    files: dict[str, str], said: str, env: support.Env
+    files: dict[str, str], said: str, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """Not TOML, or `tools` / an entry not a table: named, exit 2."""
-    done = lint(files, env=env)
+    done = lint(files, env=env, task_run=task_run)
     assert (done.returncode, done.stdout) == (2, "")
     lines = done.stderr.splitlines()
     assert lines[0].startswith(f"{NAME}: {said}"), done.stderr

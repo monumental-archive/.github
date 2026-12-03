@@ -60,7 +60,7 @@ for cfg in ${cfgs[@]+"${cfgs[@]}"}; do
   projects+=(--tsconfig "${cfg}" "${resolved}/${n}.json")
 done
 org_tracked ':!vendor/**' "package.json" "*/package.json" \
-  | "${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" biome-config \
+  | "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" biome-config \
     --org "${ORG_BELT_DIR}/biome-org.json" \
     --domains "${ORG_BELT_DIR}/biome-domains.tsv" \
     --nursery "${ORG_BELT_DIR}/biome-nursery-domains.tsv" \

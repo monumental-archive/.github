@@ -702,28 +702,29 @@ def scripts(text: str, seen: set[str], *, env: support.Env) -> str:
         if task in seen:
             continue
         seen.add(task)
-        body = code(task_run(tasks, task), env=env)
+        body = code(task_text(tasks, task), env=env)
         out += [body, scripts(body, seen, env=env)]
     return "\n".join(out)
 
 
-def task_run(tasks: dict[str, object], task: str) -> str:
-    """Read one belt task's run, a list of lines joined.
+def task_text(tasks: dict[str, object], task: str) -> str:
+    """Read what one belt task runs (#2189).
+
+    A file task is its file. A `run` holds task references only: each
+    is named on a line of its own, so the walk follows it by name.
 
     Returns:
-        The task's run as one text.
-
-    Raises:
-        UndecodableError: a run that is not text.
+        The task's text; a `run` holding anything but task references
+        is refused by the decoder.
 
     """
-    run = decoded.as_object(tasks[task], f"[tasks.{task}]")["run"]
-    if isinstance(run, str):
-        return run
-    if decoded.is_strings(run):
-        return "\n".join(run)
-    msg = f"[tasks.{task}] run is neither a string nor strings"
-    raise decoded.UndecodableError(msg)
+    table = decoded.as_object(tasks[task], f"[tasks.{task}]")
+    run = table.get("run")
+    if run is None:
+        return support.task_file(task).read_text("utf-8")
+    steps = decoded.as_array(run, f"[tasks.{task}] run")
+    refs = [decoded.as_object(s, f"[tasks.{task}] run step") for s in steps]
+    return "\n".join(decoded.as_str(r["task"], f"[tasks.{task}] task") for r in refs)
 
 
 def word(name: str, text: str) -> bool:
@@ -1804,7 +1805,7 @@ def test_a_tool_headed_list_is_a_call_wherever_it_stands(
 ) -> None:
     """An argv literal is a call in a constant or a wrapper's list (#2037).
 
-    belt_shell.py splats `SHFMT`, and rust_lint.py hands its argvs
+    embedded_shell.py splats `SHFMT`, and rust_lint.py hands its argvs
     to rust_task.run: the list is the call, not the subprocess line.
     """
     assert (

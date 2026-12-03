@@ -8,7 +8,7 @@ through a matrix include, a floating label in a comment (not counted),
 two floating lines (the first named), a carriage return, the order
 across workflows and templates, a file that is not UTF-8, a missing
 file, and a call with no separator. Three rows run the task's own
-body, read from mise/config.toml: the skip with nothing tracked, an
+file: the skip with nothing tracked, an
 untracked workflow (still a skip), and offenders in both lists end to
 end; the rest call the helper's `main` in this process.
 
@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, runner_pin
+from belt import runner_pin
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -60,19 +60,6 @@ def same[T](got: T, want: T, msg: str = "") -> None:
     assert got == want, msg or None
 
 
-def body() -> str:
-    """Read lint:runner-pin's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
-
-
 def job(runs_on: str) -> str:
     """Write a workflow with one job on a runner.
 
@@ -97,8 +84,11 @@ def red(*offences: str) -> list[str]:
 class Planted:
     """A planted git tree of workflows and templates."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant an empty tree."""
+        self.task_run = task_run
         self.make_env = env
         self.tree = tmp_path
         self.env = self.make_env(
@@ -158,7 +148,7 @@ class Planted:
             The finished process.
 
         """
-        as_mise = support.task_run(TASK, body())
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -170,14 +160,14 @@ class Planted:
 
 
 @fixture
-def planted(tmp_path: Path, env: support.Env) -> Planted:
+def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env)
+    return Planted(tmp_path, env=env, task_run=task_run)
 
 
 def test_nothing_tracked_is_skipped_by_name(planted: Planted) -> None:

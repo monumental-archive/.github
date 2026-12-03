@@ -1,11 +1,10 @@
-"""The finding writer reaches a task body through BASH_ENV (#1934).
+"""The finding writer reaches a task file through BASH_ENV (#1934).
 
 The belt's `[env]` names `mise/findings.sh` in BASH_ENV, and no task
-body sources it. These rows run a body the way mise runs one, through
-`support.task_run`: the belt's `[task_config]` shell (`bash --norc
--euo pipefail -c`), MISE_TASK_NAME set, and BASH_ENV naming the belt's
-writer. They run under the belt's bash and under `/bin/bash` (3.2 on
-macOS).
+file sources it. These rows run a task file the way mise runs one,
+through the `task_run` fixture: bash and the file (#2189),
+MISE_TASK_NAME set, and BASH_ENV naming the belt's writer. They run
+under the belt's bash and under `/bin/bash` (3.2 on macOS).
 
 A body calls `org_finding`, and a bash the body starts calls it too:
 both print the belt's form and append a record. Without BASH_ENV the
@@ -14,9 +13,9 @@ other route. The belt's `[env]` names the file beside the belt.
 
 bash skips BASH_ENV for a `-c` string whose stdin is a socket, or with
 SSH_CLIENT set, at a shell level under 2: its rsh/sshd branch reads
-~/.bashrc and returns first. The belt's `--norc` turns that branch off
-(#1934), so under it the body keeps the writer where a plain `bash -c`
-loses it.
+~/.bashrc and returns first (#1934). A task file is a script, not a
+`-c` string, so the branch never runs for it: the file keeps the
+writer where a plain `bash -c` loses it.
 
 A script run outside `mise run` states its task with `org_task`
 (#1979), and a Python child it starts records under that name, not
@@ -39,7 +38,9 @@ WRITER = MISE / "findings.sh"
 SYSTEM_BASH = Path("/bin/bash")
 TASK = "lint:demo"
 
-BODY = """org_finding "a/b.toml" "is wrong" "first detail"
+BODY = """#!/usr/bin/env bash
+set -euo pipefail
+org_finding "a/b.toml" "is wrong" "first detail"
 bash -c 'org_finding "" "said by a child"'
 """
 
@@ -100,10 +101,13 @@ def bashes() -> list[tuple[str, str]]:
 
 
 class BashEnvRows:
-    """A body under the belt's shell and BASH_ENV has the writer."""
+    """A task file under BASH_ENV has the writer."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Set up the rows' state."""
+        self.task_run = task_run
         self.make_env = env
         self.set_up_tmp(tmp_path)
         self.set_up_test_bash_env_rows(tmp_path)
@@ -118,15 +122,19 @@ class BashEnvRows:
         self.file = self.root / "out" / "job.jsonl"
 
     def run_body(
-        self, bash: str, *, writer: bool = True, **env: str
+        self,
+        bash: str,
+        *,
+        writer: bool = True,
+        **env: str,
     ) -> subprocess.CompletedProcess[str]:
-        """Run BODY as mise runs a task body, under one bash.
+        """Run BODY as mise runs a task file, under one bash.
 
         Returns:
             The finished process.
 
         """
-        as_mise = support.task_run(TASK, BODY)
+        as_mise = self.task_run(TASK, BODY)
         given = dict(as_mise.env)
         if not writer:
             given.pop("BASH_ENV")
@@ -142,14 +150,16 @@ class BashEnvRows:
 
 
 @fixture
-def bash_env_rows(tmp_path: Path, env: support.Env) -> BashEnvRows:
+def bash_env_rows(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> BashEnvRows:
     """Give each row its own BashEnvRows.
 
     Returns:
         The row's BashEnvRows.
 
     """
-    return BashEnvRows(tmp_path, env=env)
+    return BashEnvRows(tmp_path, env=env, task_run=task_run)
 
 
 def probe(argv: list[str], *, ssh: bool, env: support.Env) -> str:
@@ -184,10 +194,11 @@ def probe(argv: list[str], *, ssh: bool, env: support.Env) -> str:
 
 
 @pytest.mark.usefixtures("bash_env_rows")
-def test_socket_stdin_or_ssh_skips_bash_env_unless_norc(env: support.Env) -> None:
-    """A plain `bash -c` loses the writer there; the belt's shell keeps it."""
-    shell = support.task_run(TASK, PROBE).argv
-    assert "--norc" in shell
+def test_socket_stdin_or_ssh_skips_bash_env_unless_a_file(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
+    """A plain `bash -c` loses the writer there; a task file keeps it."""
+    shell = task_run(TASK, f"#!/usr/bin/env bash\n{PROBE}\n").argv
     for _label, bash in bashes():
         for ssh in (False, True):
             assert probe([bash, "-c", PROBE], ssh=ssh, env=env) == "none"

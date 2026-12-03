@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# The closed list: files a package manager rewrites wholesale. Each entry
+# is matched by NAME, at the root and at any depth — never by a
+# `*lock*` shape, so `my-pnpm-lock.yaml` is ordinary YAML and is linted.
+locks=(pnpm-lock.yaml)
+subject=(':!vendor/**')
+machine=()
+for lock in "${locks[@]}"; do
+  subject+=(":!${lock}" ":!*/${lock}")
+  machine+=("${lock}" "*/${lock}")
+done
+skipped=() && org_tracked_read skipped "${machine[@]}"
+if [[ -n ${skipped[0]+set} ]]; then
+  # Named out loud: a gate that silently drops files reads like one that
+  # read them.
+  echo "lint:yaml: machine-written, outside this check's subject (#718):"
+  for f in "${skipped[@]}"; do org_say "  ${f}"; done
+fi
+files=() && org_tracked_read files "${subject[@]}" "*.yml" "*.yaml"
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:yaml: no hand-written YAML tracked, skipped"
+  exit 0
+}
+printf '%s\0' "${files[@]}" | xargs -0 yamllint -c "${ORG_BELT_DIR:?}/yamllint.yaml" --strict
+count=$(printf '%s\0' "${files[@]}" | tr -cd '\0' | wc -c | tr -d " ")
+echo "lint:yaml: ${count} file(s) linted"

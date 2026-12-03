@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+files=() && org_tracked_read files ':!vendor/**' "Dockerfile" "*/Dockerfile" "*.Dockerfile" "Dockerfile.*"
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:from-digests: no Dockerfiles tracked, skipped"
+  exit 0
+}
+bad=""
+for f in "${files[@]}"; do
+  refs=$("${ORG_BELT_DIR:?}/dockerfile-bases.sh" "${f}")
+  [[ -n ${refs} ]] || continue
+  while IFS= read -r ref; do
+    [[ -n ${ref} ]] || continue
+    [[ ${ref} == *"@sha256:"* ]] || bad="${bad} ${f}(${ref})"
+  done <<< "${refs}"
+done
+if [[ -n ${bad} ]]; then
+  org_finding "" "FROM without a digest pin:${bad}" \
+    "pin as image:tag@sha256:… — Renovate rolls tag and digest together"
+  exit 1
+fi
+echo "lint:from-digests: ok"

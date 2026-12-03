@@ -1,10 +1,10 @@
 """Table tests for lint:fuzz-build's probe, manifest guard and corpus (#1290, #1889).
 
-The body under test is the task's own `run` string from
-mise/config.toml, run by bash in a planted `fuzz/` crate. `cargo` and
-`cargo-fuzz` are stubs (the canon pins no Rust): the stub answers
-`metadata` with what the row plants and logs every call, which each
-row asserts, so a row cannot pass by stopping somewhere else.
+The task under test is its own file (#2189), run by bash in a planted
+`fuzz/` crate. `cargo` and `cargo-fuzz` are stubs (the canon pins no
+Rust): the stub answers `metadata` with what the row plants and logs
+every call, which each row asserts, so a row cannot pass by stopping
+somewhere else.
 
 The cargo texts are measured, never written by hand. The stale-lock
 refusal was produced in a scratch crate whose parent version moved
@@ -50,7 +50,6 @@ from pathlib import Path
 
 import pytest
 
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -192,23 +191,6 @@ CRASHED_REMEDY = (
 )
 
 
-def task_body(name: str) -> str:
-    """Read a task's run string out of the belt as mise would render it.
-
-    Returns:
-        The body with any `{% raw %}` / `{% endraw %}` lines removed.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    run = decoded.as_str(decoded.as_object(tasks[name], name)["run"], f"{name}'s run")
-    return "".join(
-        line
-        for line in run.splitlines(keepends=True)
-        if line.strip() not in {"{% raw %}", "{% endraw %}"}
-    )
-
-
 # What a row expects of the cargo log, named with its element type.
 NO_CALLS: list[str] = []
 ONE_PROBE: list[str] = [PROBE]
@@ -228,9 +210,15 @@ class FuzzBuild:
     """lint:fuzz-build says "stale" only when cargo says the lock is."""
 
     def __init__(
-        self, tmp_path: Path, request: pytest.FixtureRequest, *, env: support.Env
+        self,
+        tmp_path: Path,
+        request: pytest.FixtureRequest,
+        *,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant a fuzz crate with a committed lock, and the stubs."""
+        self.task_run = task_run
         self.make_env = env
         self.root = tmp_path
         (self.root / "fuzz").mkdir()
@@ -290,7 +278,7 @@ class FuzzBuild:
             "PLANT_REFUSAL": str(self.refusal),
             "ORG_BELT_DIR": str(BELT),
         }
-        as_mise = support.task_run("lint:fuzz-build", task_body("lint:fuzz-build"))
+        as_mise = self.task_run("lint:fuzz-build")
         done = subprocess.run(
             as_mise.argv,
             cwd=self.root,
@@ -309,7 +297,10 @@ class FuzzBuild:
 
 @fixture
 def fuzz_build(
-    tmp_path: Path, request: pytest.FixtureRequest, env: support.Env
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> FuzzBuild:
     """Give each row its own FuzzBuild.
 
@@ -317,7 +308,7 @@ def fuzz_build(
         The row's FuzzBuild.
 
     """
-    return FuzzBuild(tmp_path, request, env=env)
+    return FuzzBuild(tmp_path, request, env=env, task_run=task_run)
 
 
 def replays(calls: list[str]) -> list[tuple[str, Path, str]]:

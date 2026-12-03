@@ -1,11 +1,11 @@
 """Table tests for lint:go-fuzz-seeds' package selection (#1413).
 
-The body under test is the task's own `run` string from
-mise/config.toml, run by bash in a planted git checkout. `go` is a
-stub (the canon pins no Go): it answers `test -list` with the listing
-planted in the module directory, logs every call with the directory it
-ran in, and answers the run with the planted outcome. Each row asserts
-the calls, so a row cannot pass by stopping somewhere else.
+The task under test is its own file (#2189), run by bash in a planted
+git checkout. `go` is a stub (the canon pins no Go): it answers `test
+-list` with the listing planted in the module directory, logs every call
+with the directory it ran in, and answers the run with the planted
+outcome. Each row asserts the calls, so a row cannot pass by stopping
+somewhere else.
 
 The listings are measured, never written by hand: go 1.27.4's
 `go test -list '^Fuzz' ./...` in a scratch module of five packages, a
@@ -29,7 +29,6 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -107,30 +106,19 @@ NO_MOD = "lint:go-fuzz-seeds: no go.mod tracked, skipped\n"
 NO_GO = "lint:go-fuzz-seeds: go.mod present but go missing — pin go in mise.toml\n"
 
 
-def task_body(name: str) -> str:
-    """Read a task's run string out of the belt as mise would render it.
-
-    Returns:
-        The body with any `{% raw %}` / `{% endraw %}` lines removed.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the [tasks] table")
-    run = decoded.as_str(decoded.as_object(tasks[name], name)["run"], "the run")
-    return "".join(
-        line
-        for line in run.splitlines(keepends=True)
-        if line.strip() not in {"{% raw %}", "{% endraw %}"}
-    )
-
-
 class GoFuzzSeeds:
     """lint:go-fuzz-seeds runs exactly the packages the listing names."""
 
     def __init__(
-        self, tmp_path: Path, request: pytest.FixtureRequest, *, env: support.Env
+        self,
+        tmp_path: Path,
+        request: pytest.FixtureRequest,
+        *,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant an empty git checkout, the go stub, and the tool links."""
+        self.task_run = task_run
         self.make_env = env
         self.root = tmp_path
         self.git("init", "-q")
@@ -186,9 +174,7 @@ class GoFuzzSeeds:
             "PATH": os.pathsep.join(path),
             "PLANT_LOG": str(self.log),
         }
-        as_mise = support.task_run(
-            "lint:go-fuzz-seeds", task_body("lint:go-fuzz-seeds")
-        )
+        as_mise = self.task_run("lint:go-fuzz-seeds")
         done = subprocess.run(
             as_mise.argv,
             cwd=self.root,
@@ -210,7 +196,10 @@ class GoFuzzSeeds:
 
 @fixture
 def go_fuzz_seeds(
-    tmp_path: Path, request: pytest.FixtureRequest, env: support.Env
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> GoFuzzSeeds:
     """Give each row its own GoFuzzSeeds.
 
@@ -218,7 +207,7 @@ def go_fuzz_seeds(
         The row's GoFuzzSeeds.
 
     """
-    return GoFuzzSeeds(tmp_path, request, env=env)
+    return GoFuzzSeeds(tmp_path, request, env=env, task_run=task_run)
 
 
 def test_runs_only_the_packages_that_declare_a_target(

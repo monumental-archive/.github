@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+policy=slsa/assert-policy.json
+org_tracked_has "${policy}" || {
+  echo "lint:plan-producers: no committed assert policy, skipped"
+  exit 0
+}
+flows=() && org_tracked_read flows '.github/workflows/build-*.yml' '.github/workflows/publish.yml'
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" plan-producers --policy "${policy}" ${flows[@]+"${flows[@]}"}

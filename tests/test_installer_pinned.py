@@ -5,7 +5,7 @@ the message: each way a workflow holds (no mise-action step, as many
 pins as steps, more pins than steps, a step only in a comment), each way
 it falls short (no pin, fewer pins than steps, a pin only in a comment),
 a file that is not UTF-8, and a call with no workflows. Two rows run the
-task's own body, read from mise/config.toml: the skip when there are no
+task's own file: the skip when there are no
 tracked workflows, and a shortfall end to end; the rest call the
 helper's `main` in this process, in the planted tree.
 
@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, installer_pinned
+from belt import installer_pinned
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -51,19 +51,6 @@ def same[T](got: T, want: T, msg: str = "") -> None:
     assert got == want, msg or None
 
 
-def body() -> str:
-    """Read lint:installer-pinned's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
-
-
 def red(*short: str) -> list[str]:
     """Build the red message naming each short workflow with its counts.
 
@@ -82,8 +69,11 @@ def red(*short: str) -> list[str]:
 class Pinned:
     """Planted workflows; the installer pin's verdict on them."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant an empty workflows directory."""
+        self.task_run = task_run
         self.make_env = env
         self.tree = tmp_path
         (self.tree / ".github" / "workflows").mkdir(parents=True)
@@ -125,7 +115,7 @@ class Pinned:
         if tracked:
             add = [GIT, "add", "--", *tracked]
             subprocess.run(add, cwd=self.tree, env=self.env, check=True)
-        as_mise = support.task_run(TASK, body())
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -137,14 +127,14 @@ class Pinned:
 
 
 @fixture
-def pinned(tmp_path: Path, env: support.Env) -> Pinned:
+def pinned(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Pinned:
     """Give each row its own Pinned.
 
     Returns:
         The row's Pinned.
 
     """
-    return Pinned(tmp_path, env=env)
+    return Pinned(tmp_path, env=env, task_run=task_run)
 
 
 def test_no_tracked_workflows_is_skipped_by_name(pinned: Pinned) -> None:

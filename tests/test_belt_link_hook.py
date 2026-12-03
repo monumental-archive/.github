@@ -802,6 +802,7 @@ def stopped(tmp_path: Path, env: support.Env) -> StoppedBeforeTheStatement:
 
 def test_a_job_stopped_before_the_statement_is_refused(
     stopped: StoppedBeforeTheStatement,
+    task_run: support.TaskRunner,
 ) -> None:
     """New links beside the old statement: a belt task refuses, naming A and B."""
     a, b = stopped.shas
@@ -812,7 +813,7 @@ def test_a_job_stopped_before_the_statement_is_refused(
         " Run: lefthook run post-checkout"
     )
     assert stopped.refused() == line
-    as_mise = support.task_run("lint:probe", "echo ran")
+    as_mise = task_run("lint:probe", "#!/usr/bin/env bash\necho ran\n")
     given = as_mise.env | {"ORG_BELT_REFUSED": line}
     done = run(as_mise.argv, stopped.consumer, stopped.env(**given))
     assert (done.returncode, done.stdout, done.stderr) == (1, "", f"{line}\n")

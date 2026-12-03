@@ -258,15 +258,20 @@ def tracked_tree(tree: Path, config: str, env: dict[str, str]) -> None:
 
 
 def run_body(
-    name: str, body: str, tree: Path, *, env: support.Env
+    name: str,
+    body: str | None,
+    tree: Path,
+    *,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> subprocess.CompletedProcess[str]:
-    """Run one task body in the tree, as mise runs it.
+    """Run a task's file, or `body` in its place, in the tree, as mise runs it.
 
     Returns:
         The finished process.
 
     """
-    as_mise = support.task_run(name, body)
+    as_mise = task_run(name, body)
     return subprocess.run(
         as_mise.argv,
         cwd=tree,
@@ -278,22 +283,19 @@ def run_body(
 
 
 def run_task(
-    name: str, tree: Path, *, env: support.Env
+    name: str, tree: Path, *, env: support.Env, task_run: support.TaskRunner
 ) -> subprocess.CompletedProcess[str]:
-    """Run one belt task's own body in the tree.
+    """Run one belt task's own file in the tree.
 
     Returns:
         The finished process.
 
     """
-    tasks = decoded.as_object(
-        decoded.load_toml((BELT / "config.toml").read_bytes())["tasks"], "tasks"
-    )
-    task = decoded.as_object(tasks[name], name)
-    return run_body(name, decoded.as_str(task["run"], f"{name}.run"), tree, env=env)
+    return run_body(name, None, tree, env=env, task_run=task_run)
 
 
-SELECT = """
+SELECT = """#!/usr/bin/env bash
+set -euo pipefail
 . "${ORG_BELT_DIR}/tsconfig-files.sh"
 found=() && tsconfig_files found
 printf '%s\\n' ${found[@]+"${found[@]}"}
@@ -312,7 +314,9 @@ PROJECTS: tuple[tuple[str, bool], ...] = (
 
 
 # mise/tsconfig-files.sh: which projects a repository has.
-def test_a_project_is_a_tracked_tsconfig_at_any_depth(env: support.Env) -> None:
+def test_a_project_is_a_tracked_tsconfig_at_any_depth(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Named exactly, outside vendor/, and tracked."""
     environ = environment(env=env)
     git = support.tool("git")
@@ -325,14 +329,16 @@ def test_a_project_is_a_tracked_tsconfig_at_any_depth(env: support.Env) -> None:
         subprocess.run([git, "add", "."], cwd=tree, env=environ, check=True)
         (tree / "untracked").mkdir()
         (tree / "untracked" / "tsconfig.json").write_text("{}", encoding="utf-8")
-        done = run_body("select", SELECT, tree, env=env)
+        done = run_body("select", SELECT, tree, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     want: list[str] = sorted(name for name, selected in PROJECTS if selected)
     found: list[str] = sorted(done.stdout.splitlines())
     assert found == want
 
 
-def test_a_tree_with_none_selects_nothing(env: support.Env) -> None:
+def test_a_tree_with_none_selects_nothing(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """An empty list, and git's success."""
     environ = environment(env=env)
     with tempfile.TemporaryDirectory() as tmp:
@@ -341,15 +347,17 @@ def test_a_tree_with_none_selects_nothing(env: support.Env) -> None:
         git = support.tool("git")
         subprocess.run([git, "init", "-q"], cwd=tree, env=environ, check=True)
         subprocess.run([git, "add", "."], cwd=tree, env=environ, check=True)
-        done = run_body("select", SELECT, tree, env=env)
+        done = run_body("select", SELECT, tree, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "\n"
 
 
-def test_a_git_that_cannot_answer_is_the_function_s_failure(env: support.Env) -> None:
+def test_a_git_that_cannot_answer_is_the_function_s_failure(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Outside a repository the selection fails; it is never empty."""
     with tempfile.TemporaryDirectory() as tmp:
-        done = run_body("select", SELECT, Path(tmp), env=env)
+        done = run_body("select", SELECT, Path(tmp), env=env, task_run=task_run)
     assert done.returncode != 0, done.stdout
 
 
@@ -366,7 +374,9 @@ def scaffold_with(extra: str) -> str:
 
 
 # `lint:types` asks the compiler what a config says, never its text.
-def test_the_word_references_in_a_comment_is_not_a_finding(env: support.Env) -> None:
+def test_the_word_references_in_a_comment_is_not_a_finding(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A grep of the file's text refused this project."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
@@ -375,18 +385,20 @@ def test_the_word_references_in_a_comment_is_not_a_finding(env: support.Env) -> 
         (tree / "package.json").write_text(MODULE, encoding="utf-8")
         (tree / "node_modules").mkdir()
         tracked_tree(tree, config, environment(env=env))
-        done = run_task("lint:types", tree, env=env)
+        done = run_task("lint:types", tree, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr + done.stdout
     assert "lint:types: 1 project(s) checked, 1 files covered" in done.stdout
 
 
-def test_declared_references_are_refused_by_name(env: support.Env) -> None:
+def test_declared_references_are_refused_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The refusal itself is unchanged."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         config = scaffold_with('"references": [{"path": "../other"}],')
         tracked_tree(tree, config, environment(env=env))
-        done = run_task("lint:types", tree, env=env)
+        done = run_task("lint:types", tree, env=env, task_run=task_run)
     assert done.returncode == 1, done.stderr + done.stdout
     lines = done.stderr.splitlines()
     said = "lint:types: project references are not supported org-wide"
@@ -394,12 +406,14 @@ def test_declared_references_are_refused_by_name(env: support.Env) -> None:
     assert lines[1] == "  declares references: tsconfig.json"
 
 
-def test_a_config_tsc_cannot_parse_ends_the_task_by_name(env: support.Env) -> None:
+def test_a_config_tsc_cannot_parse_ends_the_task_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The one resolver's finding, before any program is built."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         tracked_tree(tree, with_one_unknown_option(), environment(env=env))
-        done = run_task("lint:types", tree, env=env)
+        done = run_task("lint:types", tree, env=env, task_run=task_run)
     assert done.returncode == 1, done.stderr + done.stdout
     lines = done.stderr.splitlines()
     assert lines[0] == "lint:types: tsconfig.json does not resolve"
@@ -407,13 +421,15 @@ def test_a_config_tsc_cannot_parse_ends_the_task_by_name(env: support.Env) -> No
 
 
 # Both sites refuse the config `--showConfig` alone resolved (#2133).
-def test_the_dials_task_refuses_a_config_stating_every_dial(env: support.Env) -> None:
+def test_the_dials_task_refuses_a_config_stating_every_dial(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Every dial is there, so before the resolver this passed."""
     environ = environment(env=env)
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         tracked_tree(tree, with_one_unknown_option(), environ)
-        done = run_task(TASK, tree, env=env)
+        done = run_task(TASK, tree, env=env, task_run=task_run)
     assert done.returncode == 1, done.stderr + done.stdout
     lines = done.stderr.splitlines()
     assert lines[0] == f"{TASK}: tsconfig.json does not resolve"

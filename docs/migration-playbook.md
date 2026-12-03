@@ -210,21 +210,19 @@ a fresh session **started in the target repo's checkout**.
 
 ## Known landmines (learned the hard way, 2026-08-09)
 
-- Ubuntu's `sh` is dash, and `[task_config]` does NOT layer — it governs
-  the file it is written in and reaches no repo's own `mise.toml` (#700).
-  A repo that defines tasks pins its own task shell in that file, and
-  `lint:belt-shell` reds it otherwise; the belt sets no default for it
-  (#1745), so tasks are bash only because the pin says so, and POSIX-only
-  guards are still the wrong compensation:
+- Task shell lives in files (#2189). A repository's task is an
+  executable file in `mise-tasks/` (mise's own task directory), or one
+  a `[tasks.<name>]` stanza names with `file =`; lint:task-shell reds a
+  `run` that holds shell. A file runs on its shebang, so each opens
 
-      [task_config]
-      shell = "bash -euo pipefail -c"
+      #!/usr/bin/env bash
+      set -euo pipefail
 
-  What goes wrong without the pin is worth knowing, because
-  the loud half is not the dangerous half: a body carrying its own
-  `set -euo pipefail` died on the runner with `set: Illegal option -o
-  pipefail`, but a body without one ran under dash with errexit and no
-  pipefail — so a failing tool inside a pipeline passed the check.
+  and no `[task_config] shell` is pinned anywhere: delete the line
+  when converting. Ubuntu's `sh` is dash, and what goes wrong without
+  the opening is worth knowing, because the loud half is not the
+  dangerous half: `[[ ]]` and `<<<` fail outright, but a pipeline
+  without pipefail lets a failing tool inside it pass the check.
 
 - `pull_request` CI sits on a synthetic merge commit; `lint:commits`
   already handles it. Do not "fix" ranges per-repo.

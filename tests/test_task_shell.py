@@ -1,37 +1,32 @@
-"""Every task fails on error, by default (#401, #1745).
+"""Every task fails on error, by default (#401, #1745, #2189).
 
 The belt's tasks ran under `bash -c`, so a body whose middle command
 failed went on to its last line and reported that line's status: a
 check could fail and the task still pass. #401 pinned the task shell to
-`bash -euo pipefail -c` as `[task_config] shell` in mise/config.toml,
-for the tasks in that file. A repository's own tasks run under the pin
-in its own file, which `lint:belt-shell` reds it for leaving out; the
-belt states no default for them (#1745).
+`bash -euo pipefail -c` as `[task_config] shell`. Task shell lives in
+files now (#2189), and a file runs on its shebang, so the flags moved
+into the file: every task file opens `#!/usr/bin/env bash` then
+`set -euo pipefail`.
 
-Each row of the first table runs a body through the declared shell,
-split as mise splits it: a failing command, a failing pipeline and an
-unset name must each stop the body before its last line. The second
-runs mise for real, in a planted repository that pins its own shell
-and loads the belt through a clone's `conf.d` link.
+The first table runs a failing command, a failing pipeline and an unset
+name under that opening, as a file: each stops before its last line,
+and each run is red. The second holds every belt task file to the
+opening. The third runs mise for real, in a planted repository whose
+own task is a file in mise-tasks/ and which loads the belt through a
+clone's `conf.d` link.
 """
 
-import shlex
 import subprocess
 import tempfile
 from pathlib import Path
 
 import pytest
 
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
-BELT = support.MISE
-CONFIG = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-SHELL = decoded.as_str(
-    decoded.as_object(CONFIG["task_config"], "task_config")["shell"],
-    "task_config.shell",
-)
+TASKS = support.MISE / "tasks"
+OPENING = "#!/usr/bin/env bash\nset -euo pipefail\n"
 # Each failure, then the line that must never run.
 BODIES = {
     "a failing command": "false\necho reached\n",
@@ -42,17 +37,18 @@ BODIES = {
 REFUSED = "ignored for security reasons"
 
 
-# The declared shell stops a body at its first failure (#401).
+# The opening stops a file at its first failure (#401).
 @pytest.mark.parametrize(
     "body", [pytest.param(body, id=what) for what, body in BODIES.items()]
 )
-def test_the_declared_shell_stops_at_the_first_failure(
-    body: str, env: support.Env
+def test_the_opening_stops_at_the_first_failure(
+    body: str, env: support.Env, task_run: support.TaskRunner
 ) -> None:
-    """No body reaches its last line, and each run is red."""
+    """No file reaches its last line, and each run is red."""
+    as_mise = task_run("lint:demo", OPENING + body)
     done = subprocess.run(
-        [*shlex.split(SHELL), body],
-        env=env(),
+        as_mise.argv,
+        env=env() | as_mise.env,
         capture_output=True,
         text=True,
         check=False,
@@ -61,7 +57,26 @@ def test_the_declared_shell_stops_at_the_first_failure(
     assert done.returncode != 0
 
 
-class ALinkedCloneThatPinsItsShell:
+# Every belt task file carries the opening, so no task is the one that
+# runs without it.
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param(path, id=str(path.relative_to(TASKS)))
+        for path in sorted(TASKS.rglob("*"))
+        if path.is_file()
+    ],
+)
+def test_every_belt_task_file_opens_strict(path: Path) -> None:
+    """The bash shebang, then `set -euo pipefail` before any command."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "#!/usr/bin/env bash"
+    code = [x for x in lines[1:] if x.strip() and not x.lstrip().startswith("#")]
+    assert code[0] == "set -euo pipefail"
+    assert path.stat().st_mode & 0o111
+
+
+class ALinkedCloneWithAFileTask:
     """A real mise, the belt as a clone's link, no global config (#1745)."""
 
     def __init__(self, tmp_path: Path) -> None:
@@ -70,33 +85,32 @@ class ALinkedCloneThatPinsItsShell:
 
 
 @fixture
-def a_linked_clone_that_pins_its_shell(tmp_path: Path) -> ALinkedCloneThatPinsItsShell:
-    """Give each row its own ALinkedCloneThatPinsItsShell.
+def a_linked_clone_with_a_file_task(tmp_path: Path) -> ALinkedCloneWithAFileTask:
+    """Give each row its own ALinkedCloneWithAFileTask.
 
     Returns:
-        The row's ALinkedCloneThatPinsItsShell.
+        The row's ALinkedCloneWithAFileTask.
 
     """
-    return ALinkedCloneThatPinsItsShell(tmp_path)
+    return ALinkedCloneWithAFileTask(tmp_path)
 
 
-def test_the_pin_holds_and_the_belt_sets_nothing_refused(
-    a_linked_clone_that_pins_its_shell: ALinkedCloneThatPinsItsShell,
+def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
+    a_linked_clone_with_a_file_task: ALinkedCloneWithAFileTask,
     belt: support.Belt,
     env: support.Env,
 ) -> None:
     """The failing pipeline reds the task, and mise warns of nothing."""
-    tmp = Path(tempfile.mkdtemp(dir=a_linked_clone_that_pins_its_shell.tmp)).resolve()
+    tmp = Path(tempfile.mkdtemp(dir=a_linked_clone_with_a_file_task.tmp)).resolve()
     repo = tmp / "repo"
     conf = repo / ".config" / "mise" / "conf.d"
     conf.mkdir(parents=True)
     belt_dir = belt(tmp / "belt")
     (conf / "belt.toml").symlink_to(belt_dir / "config.toml")
-    (repo / "mise.toml").write_text(
-        f'[task_config]\nshell = "{SHELL}"\n\n'
-        '[tasks.t]\nrun = "false | cat; echo reached"\n',
-        encoding="utf-8",
-    )
+    task = repo / "mise-tasks" / "t"
+    task.parent.mkdir()
+    task.write_text(OPENING + "false | cat\necho reached\n", encoding="utf-8")
+    task.chmod(0o755)
     (tmp / "config").mkdir()
     subprocess.run(
         [support.tool("git"), "init", "-q", "."],
@@ -127,4 +141,5 @@ def test_the_pin_holds_and_the_belt_sets_nothing_refused(
     out = done.stdout + done.stderr
     assert done.returncode != 0, out
     assert "reached" not in done.stdout, out
+    assert "[t]" in out, out
     assert REFUSED not in out

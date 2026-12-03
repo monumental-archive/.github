@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+{ org_tracked_has README.md && org_tracked_has REUSE.toml; } || {
+  echo "lint:badges: no README or REUSE.toml, skipped"
+  exit 0
+}
+if ! grep -q "<!-- badges:begin -->" README.md; then
+  echo "lint:badges: no badges:begin marker, machinery not adopted here yet, skipped"
+  exit 0
+fi
+tmp=$(mktemp)
+rc=0
+trap 'rc=$?; rm -f "${tmp}" "${tmp}.cur"; [[ -n ${org_done:-} || ${rc} -ne 0 ]] || rc=1; exit "${rc}"' EXIT
+# The derivation is invoked directly, never via `mise run fix:badges`: a
+# nested mise inside a task races the parallel lint fan-out and fails to
+# resolve its own lockfile, which made `mise run ci` unrunnable locally
+# and forced --no-verify on every push (#82).
+# From the belt (#445), never a two-branch probe: the old resolution
+# skipped clean in any consumer clone, so a local `mise run ci` omitted
+# the badge assertion entirely and passed (#568).
+BADGES_OUT="${tmp}" "${ORG_BELT_DIR:?}/derive-badges.sh" > /dev/null
+awk '/<!-- badges:begin -->/{f=1; next} /<!-- badges:end -->/{f=0} f' README.md > "${tmp}.cur"
+if ! diff -u "${tmp}.cur" "${tmp}"; then
+  org_finding "" "the badge block drifted from the tree's facts — run fix:badges and commit the render"
+  exit 1
+fi
+# The block is the WHOLE badge surface (#1161). A shield written by hand
+# outside the markers is one the derivation never saw: nothing holds it
+# to the tree, and the Monday audit is the first thing to read it. A
+# repository's own claim is declared (`static <path> <label>=<message>`
+# in .badge-states) and rendered with the rest.
+stray=$(awk '/<!-- badges:begin -->/ {f = 1} /<!-- badges:end -->/ {f = 0; next} !f' README.md \
+  | grep -nE '!\[[^]]*\]\(https?://[^)]*(img\.shields\.io|badge\.svg|/badge[)/?]|/badge$|scorecard\.dev|codecov\.io|bestpractices\.dev|api\.reuse\.software)' || true)
+if [[ -n ${stray} ]]; then
+  IFS=$'\n' read -r -d '' -a detail <<< "${stray}" || true
+  org_finding "" "shield(s) outside the rendered block:" ${detail[@]+"${detail[@]}"} \
+    "every badge is rendered by fix:badges — declare a claim of the repository's own in .badge-states" \
+    "as 'static <path> <label>=<message>', where <path> is the tracked file that enforces it"
+  exit 1
+fi
+echo "lint:badges: badge block agrees with the derivation"
+org_done=1

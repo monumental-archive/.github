@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Brace expansion names all twelve; org_tracked prints the tracked ones.
+detail=() && org_tracked_read detail {,dev/,.github/}{codecov,.codecov}.{yml,yaml}
+if [[ -n ${detail[0]+set} ]]; then
+  org_finding "" "tracked Codecov config overrides the org's Global YAML:" "${detail[@]}" \
+    "the org turns Codecov's statuses off once, org-wide (#1532);" \
+    "remove the file; docs/runbook.md's Codecov entry holds the rule"
+  exit 1
+fi
+echo "lint:codecov-yml: no Codecov config tracked; the org's Global YAML applies"

@@ -27,11 +27,7 @@ tasks = ["lint:actions", "lint:scaffold-assembly"]
 
 [tools.shellcheck]
 # lint:shell's guard is every tracked file through `shfmt --find`.
-# lint:bash-portability reads task bodies through exit_trap.py, which
-# imports belt_shell.py inside a `try:`, whose checks run it (#2037).
 tasks = [
-  "lint:bash-portability",
-  "lint:belt-shell",
   "lint:scaffold-assembly",
   "lint:shell",
   "lint:shell-embedded",
@@ -73,7 +69,6 @@ when = ["*.toml", "scaffold/", "security/identity.toml"]
 # lint:shell finds its subject with `shfmt --find`, so it guards with it.
 tasks = [
   "lint:bash-portability",
-  "lint:belt-shell",
   "lint:scaffold-assembly",
   "lint:shell",
   "lint:shell-embedded",
@@ -141,8 +136,9 @@ tasks = [
 # belt/embedded_shell.py reads every run: value through
 # belt/workflow_yaml.py (#1846), one yq call per selected file: the
 # action lints' selection (action-files.sh) and, for the ceiling, the
-# workflow templates. lint:task-shell runs the same helper, so the
-# derivation, which reads a helper whole, counts it too.
+# workflow templates. lint:task-shell runs the same helper over mise
+# configs and task files (#2189), so the derivation, which reads a
+# helper whole, counts it too.
 tasks = [
   "lint:scaffold-assembly",
   "lint:shell-embedded",
@@ -152,10 +148,12 @@ tasks = [
 when = [
   "*/action.yaml",
   "*/action.yml",
+  "*mise-tasks/*",
   "*mise.*.toml",
   "*mise.toml",
   "*mise/config.*.toml",
   "*mise/config.toml",
+  "*mise/tasks/*",
   ".github/workflows/*.y*ml",
   "action.yaml",
   "action.yml",
@@ -263,7 +261,6 @@ tasks = [
   "lint:audit-scheduled",
   "lint:badges",
   "lint:bash-portability",
-  "lint:belt-shell",
   "lint:belt-tree",
   "lint:biome",
   "lint:canon-pins",

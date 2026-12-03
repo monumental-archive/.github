@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import coverage_exclusions as ce
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -175,19 +174,6 @@ def test_other_languages_are_not_read(
     assert out == "lint:coverage-exclusions: 1 file(s), no coverage exclusions\n"
 
 
-def task_body() -> str:
-    """Decode the lint's body from the belt's own config.
-
-    Returns:
-        The bash source mise runs.
-
-    """
-    config = decoded.load_toml((_HERE / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    name = "lint:coverage-exclusions"
-    return decoded.as_str(decoded.as_object(tasks[name], name)["run"], f"{name}'s run")
-
-
 class Task:
     """The task body, in a scratch repository."""
 
@@ -226,14 +212,16 @@ def task(tmp_path: Path, env: support.Env) -> Task:
     return Task(tmp_path, env=env)
 
 
-def run_task(root: Path, *, env: support.Env) -> subprocess.CompletedProcess[str]:
+def run_task(
+    root: Path, *, env: support.Env, task_run: support.TaskRunner
+) -> subprocess.CompletedProcess[str]:
     """Run the body under the interpreter mise uses.
 
     Returns:
         The finished process.
 
     """
-    as_mise = support.task_run("lint:coverage-exclusions", task_body())
+    as_mise = task_run("lint:coverage-exclusions")
     return subprocess.run(
         as_mise.argv,
         cwd=root,
@@ -244,9 +232,13 @@ def run_task(root: Path, *, env: support.Env) -> subprocess.CompletedProcess[str
     )
 
 
-def test_no_measured_language_skips_clean_by_name(task: Task, env: support.Env) -> None:
+def test_no_measured_language_skips_clean_by_name(
+    task: Task, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A tree with none of the languages says so and exits 0."""
-    r = run_task(task.repo({"README.md": f"{PRAGMA} cover\n"}), env=env)
+    r = run_task(
+        task.repo({"README.md": f"{PRAGMA} cover\n"}), env=env, task_run=task_run
+    )
     assert r.returncode == 0, r.stderr
     assert (
         "lint:coverage-exclusions: no Python, Rust, Go, TypeScript or "
@@ -254,14 +246,20 @@ def test_no_measured_language_skips_clean_by_name(task: Task, env: support.Env) 
     ) in r.stdout
 
 
-def test_a_tracked_marker_is_red(task: Task, env: support.Env) -> None:
+def test_a_tracked_marker_is_red(
+    task: Task, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The body hands tracked source to the helper."""
-    r = run_task(task.repo({"src/a.py": f"x = 1  {PRAGMA} cover\n"}), env=env)
+    r = run_task(
+        task.repo({"src/a.py": f"x = 1  {PRAGMA} cover\n"}), env=env, task_run=task_run
+    )
     assert r.returncode == 1, r.stderr
     assert "src/a.py:1: python: pragma no cover" in r.stderr
 
 
-def test_vendor_is_not_read(task: Task, env: support.Env) -> None:
+def test_vendor_is_not_read(
+    task: Task, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A marker under vendor/ is outside the lint; the rest is read."""
     r = run_task(
         task.repo({
@@ -269,6 +267,7 @@ def test_vendor_is_not_read(task: Task, env: support.Env) -> None:
             "src/b.py": "y = 2\n",
         }),
         env=env,
+        task_run=task_run,
     )
     assert r.returncode == 0, r.stderr
     assert "1 file(s), no coverage exclusions" in r.stdout

@@ -37,8 +37,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
 BASH = shutil.which("bash") or "bash"
-# The task shell's flags ([task_config] shell), for the belt functions
-# this module calls: they ran under them in the bodies.
+# The flags every task file opens with (`set -euo pipefail`, #2189), for
+# the belt functions this module calls: they ran under them in the tasks.
 SHELL = [BASH, "--norc", "-euo", "pipefail", "-c"]
 # Source a belt script, then call one of its functions with the rest.
 CALL = '. "$1" && shift && "$@"'

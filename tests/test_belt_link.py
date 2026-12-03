@@ -6,9 +6,8 @@ belt claims that directory: a tracked file there is red by name. One
 allowance (#2190): the canon, the tree tracking mise/config.toml, tracks
 its own statement, `.config/mise/conf.d/belt-dir.toml`.
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml through decoded.py and run by bash in a planted git tree, not
-a copy of it. Red rows assert the whole message.
+The task under test is its own file (#2189), run by bash in a planted
+git tree, not a copy of it. Red rows assert the whole message.
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -51,24 +49,14 @@ def run(
     )
 
 
-def body() -> str:
-    """Read the lint's run string from the belt.
-
-    Returns:
-        The task body.
-
-    """
-    belt = decoded.load_toml((CANON / "mise" / "config.toml").read_text("utf-8"))
-    tasks = decoded.as_object(belt["tasks"], "the belt's [tasks]")
-    task = decoded.as_object(tasks[NAME], NAME)
-    return decoded.as_str(task["run"], f"{NAME}'s run")
-
-
 class TheBeltClaimsItsDirectory:
     """Each row: what the repository tracks under .config/mise/."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant an empty repository."""
+        self.task_run = task_run
         self.make_env = env
         self.tmp = tmp_path
         self.env = self.make_env(self.tmp)
@@ -95,13 +83,13 @@ class TheBeltClaimsItsDirectory:
             The run.
 
         """
-        as_mise = support.task_run("lint:belt-link", body())
+        as_mise = self.task_run("lint:belt-link")
         return run(as_mise.argv, self.repo, self.env | as_mise.env)
 
 
 @fixture
 def the_belt_claims_its_directory(
-    tmp_path: Path, env: support.Env
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> TheBeltClaimsItsDirectory:
     """Give each row its own TheBeltClaimsItsDirectory.
 
@@ -109,7 +97,7 @@ def the_belt_claims_its_directory(
         The row's TheBeltClaimsItsDirectory.
 
     """
-    return TheBeltClaimsItsDirectory(tmp_path, env=env)
+    return TheBeltClaimsItsDirectory(tmp_path, env=env, task_run=task_run)
 
 
 def test_a_tracked_config_toml_is_red(

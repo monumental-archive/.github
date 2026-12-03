@@ -8,8 +8,8 @@ prose naming the marker below a block's first line, the two
 cache-by-default shapes with and without `cache: false`, a step closed
 by a dedent or by the next file, a nested list item that is not a step,
 a commented-out cache, and an empty file. Two rows run the task's own
-body, read from mise/config.toml, as mise runs it
-(`support.task_run`): the skip when there are no workflows, a clean
+file, as mise runs it
+(the `task_run` fixture): the skip when there are no workflows, a clean
 tree, an unmarked cache, and two findings in one file, each its own
 line in the order found. CASES call the helper's `main` in this
 process, in the planted tree. Two more call it with no workflow and
@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cold_attested, decoded
+from belt import cold_attested
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -205,26 +205,19 @@ def same[T](got: T, want: T, msg: str = "") -> None:
     assert got == want, msg or None
 
 
-def body() -> str:
-    """Read lint:cold-attested's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
-
-
 class ColdAttested:
     """Planted workflows; the lint's verdict on them."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, track: support.Track
+        self,
+        tmp_path: Path,
+        *,
+        env: support.Env,
+        track: support.Track,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant an empty workflows directory."""
+        self.task_run = task_run
         self.make_env = env
         self.track_tree = track
         self.tree = tmp_path
@@ -263,7 +256,7 @@ class ColdAttested:
 
         """
         self.track_tree(self.tree)
-        as_mise = support.task_run(TASK, body())
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -276,7 +269,7 @@ class ColdAttested:
 
 @fixture
 def cold_attested_state(
-    tmp_path: Path, env: support.Env, track: support.Track
+    tmp_path: Path, env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> ColdAttested:
     """Give each row its own ColdAttested.
 
@@ -284,7 +277,7 @@ def cold_attested_state(
         The row's ColdAttested.
 
     """
-    return ColdAttested(tmp_path, env=env, track=track)
+    return ColdAttested(tmp_path, env=env, track=track, task_run=task_run)
 
 
 def test_no_workflows_is_skipped_by_name(cold_attested_state: ColdAttested) -> None:

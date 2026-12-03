@@ -8,9 +8,8 @@ false for. The stub now answers only what an org-level control makes
 true of every repository, and every answer that is not `?` cites that
 control by a URL under the canon repository. The lint holds it there.
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml with decoded.load_toml and run by bash in a planted git
-tree, not a copy of it, so a change to the lint has to face these rows.
+The task under test is its own file (#2189), run by bash in a planted
+git tree, not a copy of it, so a change to the lint has to face these rows.
 
 Each red row asserts the message, not just the exit status: a planted
 row scored on exit alone can pass for the wrong reason. The green rows
@@ -52,24 +51,8 @@ def unsourced(*criteria: str) -> str:
     )
 
 
-def body() -> str:
-    """Read the lint's run string as mise would render it.
-
-    Returns:
-        The task body; it carries no Tera, so it renders as written.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    task = decoded.as_object(tasks["lint:bestpractices"], "lint:bestpractices")
-    return decoded.as_str(task["run"], "lint:bestpractices's run")
-
-
-BODY = body()
-
-
 def lint(
-    text: str, path: str = STUB_PATH, *, env: support.Env
+    text: str, path: str = STUB_PATH, *, env: support.Env, task_run: support.TaskRunner
 ) -> subprocess.CompletedProcess[str]:
     """Run the lint against one planted, tracked file.
 
@@ -85,7 +68,7 @@ def lint(
         environ |= {"ORG_BELT_DIR": str(BELT), "ORG_CANON_DIR": str(CANON)}
         subprocess.run([GIT, "init", "-q"], cwd=tmp, env=environ, check=True)
         subprocess.run([GIT, "add", path], cwd=tmp, env=environ, check=True)
-        as_mise = support.task_run("lint:bestpractices", BODY)
+        as_mise = task_run("lint:bestpractices")
         done = subprocess.run(
             as_mise.argv,
             cwd=tmp,
@@ -144,78 +127,124 @@ def kept(criterion: str) -> str:
 
 
 # The shapes the lint must pass.
-def assert_ok(text: str, path: str = STUB_PATH, *, env: support.Env) -> None:
+def assert_ok(
+    text: str, path: str = STUB_PATH, *, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Assert a clean pass with the ok line and nothing on stderr."""
-    done = lint(text, path, env=env)
+    done = lint(text, path, env=env, task_run=task_run)
     assert not done.stderr
     assert done.returncode == 0
     assert done.stdout == CLEAN
 
 
-def test_the_canons_stub_passes(env: support.Env) -> None:
+def test_the_canons_stub_passes(env: support.Env, task_run: support.TaskRunner) -> None:
     """The stub every repository copies is clean."""
-    assert_ok(STUB, env=env)
+    assert_ok(STUB, env=env, task_run=task_run)
 
 
-def test_a_question_mark_needs_no_justification(env: support.Env) -> None:
+def test_a_question_mark_needs_no_justification(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A `?` is ignored by the site, so it owes no citation."""
-    assert_ok(planted({"dco_status": "?", "dco_justification": None}), env=env)
+    assert_ok(
+        planted({"dco_status": "?", "dco_justification": None}),
+        env=env,
+        task_run=task_run,
+    )
 
 
-def test_a_copied_file_is_not_the_stub(env: support.Env) -> None:
+def test_a_copied_file_is_not_the_stub(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A copied file answers for its own repository; no citation rule."""
     assert_ok(
         planted({"dco_justification": "Signed off. No URL."}),
         path=".bestpractices.json",
         env=env,
+        task_run=task_run,
     )
 
 
 # Each red row is red when planted, with the stated message.
-def assert_red(text: str, message: str, *, env: support.Env) -> None:
+def assert_red(
+    text: str, message: str, *, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Assert exit 1 and exactly this message on stderr."""
-    done = lint(text, env=env)
+    done = lint(text, env=env, task_run=task_run)
     assert done.returncode == 1, done.stdout
     assert done.stderr == message
 
 
-def test_an_answer_with_no_url_is_red(env: support.Env) -> None:
+def test_an_answer_with_no_url_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The defect itself: a pre-set answer that says whose fact it is nowhere."""
     text = kept("dco").split(" https://")[0]
-    assert_red(planted({"dco_justification": text}), unsourced("dco"), env=env)
+    assert_red(
+        planted({"dco_justification": text}),
+        unsourced("dco"),
+        env=env,
+        task_run=task_run,
+    )
 
 
-def test_a_url_outside_the_canon_is_red(env: support.Env) -> None:
+def test_a_url_outside_the_canon_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """One repository's file is not an org-level control."""
     text = kept("dco").replace(
         CANON_URL, "https://github.com/monumental-archive/stele/"
     )
-    assert_red(planted({"dco_justification": text}), unsourced("dco"), env=env)
+    assert_red(
+        planted({"dco_justification": text}),
+        unsourced("dco"),
+        env=env,
+        task_run=task_run,
+    )
 
 
-def test_a_sibling_repository_sharing_the_prefix_is_red(env: support.Env) -> None:
+def test_a_sibling_repository_sharing_the_prefix_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The URL is matched to the canon's own path, trailing slash and all."""
     text = kept("dco").replace(
         CANON_URL, "https://github.com/monumental-archive/.github-lab/"
     )
-    assert_red(planted({"dco_justification": text}), unsourced("dco"), env=env)
+    assert_red(
+        planted({"dco_justification": text}),
+        unsourced("dco"),
+        env=env,
+        task_run=task_run,
+    )
 
 
-def test_an_answer_with_no_justification_is_red(env: support.Env) -> None:
+def test_an_answer_with_no_justification_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A Met with nothing beside it cites nothing."""
-    assert_red(planted({"dco_justification": None}), unsourced("dco"), env=env)
+    assert_red(
+        planted({"dco_justification": None}),
+        unsourced("dco"),
+        env=env,
+        task_run=task_run,
+    )
 
 
-def test_a_mixed_case_criterion_is_read(env: support.Env) -> None:
+def test_a_mixed_case_criterion_is_read(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """require_2FA is a real key; a lowercase-only reader skips it."""
     assert_red(
         planted({"require_2FA_justification": "Required org-wide."}),
         unsourced("require_2FA"),
         env=env,
+        task_run=task_run,
     )
 
 
-def test_every_offender_is_named(env: support.Env) -> None:
+def test_every_offender_is_named(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Two unsourced answers are both listed, in file order."""
     assert_red(
         planted({
@@ -224,10 +253,13 @@ def test_every_offender_is_named(env: support.Env) -> None:
         }),
         unsourced("osps_le_01_01", "dco"),
         env=env,
+        task_run=task_run,
     )
 
 
-def test_a_file_not_one_key_per_line_is_red(env: support.Env) -> None:
+def test_a_file_not_one_key_per_line_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The check reads lines; a layout it cannot read is red by name."""
     text = json.dumps(decoded.load_json(STUB)) + "\n"
     keys = STUB.count('_status": ')
@@ -238,4 +270,5 @@ def test_a_file_not_one_key_per_line_is_red(env: support.Env) -> None:
         "  the stub is read one key per line, as json.dumps(indent=2)"
         " writes it\n",
         env=env,
+        task_run=task_run,
     )

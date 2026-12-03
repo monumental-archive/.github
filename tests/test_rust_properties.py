@@ -1,8 +1,7 @@
 """Table tests for the Rust property tasks and the belt's seed (#1930).
 
-The bodies under test are the tasks' own `run` strings, read out of
-mise/config.toml with tomllib and run by bash in a planted git tree,
-and they call the real `mise/rust-properties.sh` and
+The tasks under test are their own files (#2189), run by bash in a
+planted git tree, and they call the real `mise/rust-properties.sh` and
 `belt/rust_properties.py`. `mise` is a STUB on PATH: the audit runs the
 repository's own `test` task through it, and the stub records each
 call, the ORG_PROPERTY_SEED it was handed and whether a PROPTEST_CASES
@@ -38,23 +37,8 @@ GIT = support.tool("git")
 PYTHON = support.tool("python3")
 
 CONFIG = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-TASKS = decoded.as_object(CONFIG["tasks"], "tasks")
-
-
-def run_body(name: str) -> str:
-    """Read one belt task's `run` body.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    return decoded.as_str(decoded.as_object(TASKS[name], name)["run"], f"{name}.run")
-
-
-LINT = run_body("lint:rust-properties")
-AUDIT = run_body("audit:rust-properties")
-# Each body's task name, for the run that hands it to support.task_run.
-NAMES = {LINT: "lint:rust-properties", AUDIT: "audit:rust-properties"}
+LINT = "lint:rust-properties"
+AUDIT = "audit:rust-properties"
 SKIP_LINT = "lint:rust-properties: no tracked Cargo.lock locks proptest, skipped\n"
 # The stub's calls where it must never have been called.
 NONE: list[str] = []
@@ -114,11 +98,12 @@ class Ran:
 
 
 def run(
-    body: str,
+    task: str,
     files: dict[str, str],
     env: dict[str, str] | None = None,
     *,
     make_env: support.Env,
+    task_run: support.TaskRunner,
 ) -> Ran:
     """Run a task body in a planted tree, with the stub mise on PATH.
 
@@ -160,7 +145,7 @@ def run(
         if "ORG_PROPERTY_SEED" not in (env or {}):
             environ.pop("ORG_PROPERTY_SEED", None)
         environ.pop("PROPTEST_CASES", None)
-        as_mise = support.task_run(NAMES[body], body)
+        as_mise = task_run(task)
         done = subprocess.run(
             as_mise.argv,
             cwd=root,
@@ -183,36 +168,55 @@ def run(
 
 
 # lint:rust-properties: a proptest that ignores the seed is red.
-def test_proptest_below_1_7_is_red_by_file_and_version(env: support.Env) -> None:
+def test_proptest_below_1_7_is_red_by_file_and_version(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """1.6.0 predates PROPTEST_RNG_SEED."""
     got = run(
         LINT,
         {"crates/a/Cargo.lock": lock(("proptest", "1.6.0"), ("rand", "0.9.0"))},
         make_env=env,
+        task_run=task_run,
     )
     assert got.returncode == 1, got.stderr
     assert "crates/a/Cargo.lock: proptest 1.6.0 is below 1.7.0" in got.stderr
     assert "ignores PROPTEST_RNG_SEED" in got.stderr
 
 
-def test_a_pre_release_of_1_7_is_red(env: support.Env) -> None:
+def test_a_pre_release_of_1_7_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A pre-release sorts below its release."""
-    got = run(LINT, {"Cargo.lock": lock(("proptest", "1.7.0-alpha.1"))}, make_env=env)
+    got = run(
+        LINT,
+        {"Cargo.lock": lock(("proptest", "1.7.0-alpha.1"))},
+        make_env=env,
+        task_run=task_run,
+    )
     assert got.returncode == 1, got.stderr
     assert "Cargo.lock: proptest 1.7.0-alpha.1 is below 1.7.0" in got.stderr
 
 
 @pytest.mark.parametrize("version", ["1.7.0", "1.12.0"])
-def test_1_7_and_1_12_are_green(version: str, env: support.Env) -> None:
+def test_1_7_and_1_12_are_green(
+    version: str, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The first release that reads the seed, and what edtf locks."""
-    got = run(LINT, {"Cargo.lock": lock(("proptest", version))}, make_env=env)
+    got = run(
+        LINT,
+        {"Cargo.lock": lock(("proptest", version))},
+        make_env=env,
+        task_run=task_run,
+    )
     assert got.returncode == 0, got.stderr
     assert (
         f"lint:rust-properties: Cargo.lock: proptest {version}, reads the belt's seed\n"
     ) == got.stdout
 
 
-def test_one_old_lock_among_good_ones_is_red(env: support.Env) -> None:
+def test_one_old_lock_among_good_ones_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Every lock is read, not the first."""
     got = run(
         LINT,
@@ -221,6 +225,7 @@ def test_one_old_lock_among_good_ones_is_red(env: support.Env) -> None:
             "fuzz/Cargo.lock": lock(("proptest", "1.4.0")),
         },
         make_env=env,
+        task_run=task_run,
     )
     assert got.returncode == 1, got.stderr
     assert "fuzz/Cargo.lock: proptest 1.4.0 is below 1.7.0" in got.stderr
@@ -228,14 +233,20 @@ def test_one_old_lock_among_good_ones_is_red(env: support.Env) -> None:
 
 
 @pytest.mark.parametrize("name", ["vendor/x/Cargo.lock", "crates/vendor/y/Cargo.lock"])
-def test_a_vendored_lock_is_not_read(name: str, env: support.Env) -> None:
+def test_a_vendored_lock_is_not_read(
+    name: str, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """vendor/ is not the repository's, at the root or nested."""
-    got = run(LINT, {name: lock(("proptest", "1.6.0"))}, make_env=env)
+    got = run(
+        LINT, {name: lock(("proptest", "1.6.0"))}, make_env=env, task_run=task_run
+    )
     assert got.returncode == 0, got.stderr
     assert got.stdout == SKIP_LINT
 
 
-def test_no_proptest_locked_skips_clean_by_name(env: support.Env) -> None:
+def test_no_proptest_locked_skips_clean_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A lock without proptest, and no lock at all."""
     rows: list[dict[str, str]] = [
         {"Cargo.lock": lock(("rand", "0.9.0"))},
@@ -243,15 +254,17 @@ def test_no_proptest_locked_skips_clean_by_name(env: support.Env) -> None:
         {},
     ]
     for files in rows:
-        got = run(LINT, files, make_env=env)
+        got = run(LINT, files, make_env=env, task_run=task_run)
         assert got.returncode == 0, got.stderr
         assert got.stdout == SKIP_LINT
         assert got.calls == NONE
 
 
-def test_an_unreadable_lock_is_red_by_name(env: support.Env) -> None:
+def test_an_unreadable_lock_is_red_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A lock that is not TOML is named, never read as empty."""
-    got = run(LINT, {"Cargo.lock": "[[package\n"}, make_env=env)
+    got = run(LINT, {"Cargo.lock": "[[package\n"}, make_env=env, task_run=task_run)
     assert got.returncode == 1, got.stderr
     assert "Cargo.lock: " in got.stderr
     assert "lint:rust-properties: a tracked Cargo.lock could not be read" in got.stderr
@@ -264,9 +277,11 @@ SEED_LINE = re.compile(
 
 
 # audit:rust-properties: the repository's test task at a drawn seed.
-def test_an_unset_seed_is_drawn_printed_and_handed_on(env: support.Env) -> None:
+def test_an_unset_seed_is_drawn_printed_and_handed_on(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The printed seed is the one `mise run test` receives."""
-    got = run(AUDIT, LOCKED, make_env=env)
+    got = run(AUDIT, LOCKED, make_env=env, task_run=task_run)
     assert got.returncode == 0, got.stderr
     found = SEED_LINE.search(got.stdout)
     if found is None:
@@ -279,15 +294,23 @@ def test_an_unset_seed_is_drawn_printed_and_handed_on(env: support.Env) -> None:
     assert got.cases == "unset"
 
 
-def test_two_unset_runs_draw_two_seeds(env: support.Env) -> None:
+def test_two_unset_runs_draw_two_seeds(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """64 random bits: two draws that agree would be a fixed seed."""
-    seeds = {run(AUDIT, LOCKED, make_env=env).seed for _ in range(DRAWS)}
+    seeds = {
+        run(AUDIT, LOCKED, make_env=env, task_run=task_run).seed for _ in range(DRAWS)
+    }
     assert len(seeds) == DRAWS, seeds
 
 
-def test_a_given_seed_is_the_one_handed_on(env: support.Env) -> None:
+def test_a_given_seed_is_the_one_handed_on(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """ORG_PROPERTY_SEED=7 reruns seed 7."""
-    got = run(AUDIT, LOCKED, {"ORG_PROPERTY_SEED": "7"}, make_env=env)
+    got = run(
+        AUDIT, LOCKED, {"ORG_PROPERTY_SEED": "7"}, make_env=env, task_run=task_run
+    )
     assert got.returncode == 0, got.stderr
     assert (
         "audit:rust-properties: seed 7 (reproduce: ORG_PROPERTY_SEED=7)\n" in got.stdout
@@ -298,10 +321,12 @@ def test_a_given_seed_is_the_one_handed_on(env: support.Env) -> None:
 
 @pytest.mark.parametrize("given", ["notanumber", "-1", str(1 << 64)])
 def test_a_seed_proptest_would_not_read_is_a_usage_error(
-    given: str, env: support.Env
+    given: str, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """Proptest ignores a non-number without a word (measured)."""
-    got = run(AUDIT, LOCKED, {"ORG_PROPERTY_SEED": given}, make_env=env)
+    got = run(
+        AUDIT, LOCKED, {"ORG_PROPERTY_SEED": given}, make_env=env, task_run=task_run
+    )
     assert got.returncode == rp.EXIT_USAGE, got.stderr
     assert (
         f"ORG_PROPERTY_SEED must be an integer from 0 to 2^64-1, got '{given}'"
@@ -310,9 +335,11 @@ def test_a_seed_proptest_would_not_read_is_a_usage_error(
 
 
 @pytest.mark.parametrize("status", ["0", "1", "101"])
-def test_the_test_task_status_is_the_task_status(status: str, env: support.Env) -> None:
+def test_the_test_task_status_is_the_task_status(
+    status: str, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A failing test task fails the audit and says where it lands."""
-    got = run(AUDIT, LOCKED, {"STUB_EXIT": status}, make_env=env)
+    got = run(AUDIT, LOCKED, {"STUB_EXIT": status}, make_env=env, task_run=task_run)
     assert int(status) == got.returncode, got.stderr
     if status != "0":
         assert "*.proptest-regressions" in got.stderr
@@ -320,20 +347,24 @@ def test_the_test_task_status_is_the_task_status(status: str, env: support.Env) 
         assert rerun in got.stderr
 
 
-def test_no_proptest_locked_skips_and_calls_no_mise(env: support.Env) -> None:
+def test_no_proptest_locked_skips_and_calls_no_mise(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Nothing to run: the skip line, and the stub never called."""
     rows: list[dict[str, str]] = [{"Cargo.lock": lock(("rand", "0.9.0"))}, {}]
     for files in rows:
-        got = run(AUDIT, files, make_env=env)
+        got = run(AUDIT, files, make_env=env, task_run=task_run)
         assert got.returncode == 0, got.stderr
         assert got.stdout == SKIP_AUDIT
         assert got.calls == NONE
 
 
-def test_no_test_task_is_red_by_lock_file(env: support.Env) -> None:
+def test_no_test_task_is_red_by_lock_file(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Proptest locked and nothing to run it: red, naming the lock."""
     files = {"crates/a/Cargo.lock": lock(("proptest", "1.12.0"))}
-    got = run(AUDIT, files, {"STUB_HAS_TEST": "0"}, make_env=env)
+    got = run(AUDIT, files, {"STUB_HAS_TEST": "0"}, make_env=env, task_run=task_run)
     assert got.returncode == 1, got.stderr
     assert (
         "audit:rust-properties: crates/a/Cargo.lock locks proptest, but the"

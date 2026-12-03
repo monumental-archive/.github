@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_stub, gate_stub_fix
+from belt import gate_stub, gate_stub_fix
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -57,19 +57,6 @@ GOOD = TRIGGERS + CONCURRENCY + JOB
 def same[T](got: T, want: T, msg: str = "") -> None:
     """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
     assert got == want, msg or None
-
-
-def body() -> str:
-    """Read lint:gate-stub's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
 
 
 def unedited(files: str) -> list[str]:
@@ -169,10 +156,12 @@ def lint(tmp_path: Path, env: support.Env) -> Lint:
     return Lint(tmp_path, env=env)
 
 
-def test_no_workflows_is_skipped_by_name(lint: Lint, track: support.Track) -> None:
+def test_no_workflows_is_skipped_by_name(
+    lint: Lint, track: support.Track, task_run: support.TaskRunner
+) -> None:
     """No workflow file: the task says it skipped."""
     track(lint.tree)
-    as_mise = support.task_run(TASK, body())
+    as_mise = task_run(TASK)
     done = subprocess.run(
         as_mise.argv,
         cwd=lint.tree,

@@ -1,6 +1,6 @@
 """audit:badges asks the Scorecard API as it asks every issuer (#1621).
 
-The task's own body, read from mise/config.toml, runs in a planted canon
+The task's own file, runs in a planted canon
 tree against stub `gh` and `curl`. The stub org holds two repositories,
 `alpha` then `beta`, each wearing one Scorecard shield. The stub `curl`
 answers each project with a planted status and body, keeps curl's own
@@ -20,7 +20,7 @@ a 200 above it read as before, asked by the identified client. And the
 class row: no command substitution pipes a bare `curl` into a reader.
 Since #1633 the walk is the delivered `audit-badges.sh` and the task is
 its guard and call, so the behaviour rows run the task body as before
-and the class row reads the script, through belt-shell's scrub.
+and the class row reads the script, through lint:task-shell's scrub.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 import pytest
 
-from belt import belt_shell as bs
+from belt import embedded_shell as es
 from tests import support
 
 # The two legs that ask: the project's JSON, then its shield.
@@ -107,27 +107,10 @@ cat "${STUBS}/${name}.body"
 """
 
 
-def body() -> str:
-    """Read audit:badges' run body the way lint:belt-shell reads it.
-
-    Returns:
-        The bash the task runs.
-
-    Raises:
-        LookupError: the belt defines no audit:badges body.
-
-    """
-    for found in bs.read(BELT / "config.toml").bodies:
-        if found.name == "audit:badges":
-            return found.source
-    msg = "mise/config.toml defines no audit:badges body"
-    raise LookupError(msg)
-
-
 def bare_curls(source: str) -> list[str]:
     """Name each `curl` outside the body of `ask`.
 
-    Read through belt-shell's scrub, so a `curl` in a comment or a
+    Read through lint:task-shell's scrub, so a `curl` in a comment or a
     quoted string does not count; `ask` is the function from its
     `ask() {` line to the first line that is a lone `}`.
 
@@ -135,7 +118,7 @@ def bare_curls(source: str) -> list[str]:
         `<line>: <text>` for each such `curl`.
 
     """
-    clean = bs.scrub(source).splitlines()
+    clean = es.scrub(source).splitlines()
     lines = source.splitlines()
     found, inside = [], False
     for number, line in enumerate(clean, start=1):
@@ -152,9 +135,15 @@ class Planted:
     """A planted canon and org, alpha then beta, each wearing one shield."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: support.Canon,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant the canon tree, the floors and the stub tools."""
+        self.task_run = task_run
         self.plant_canon = canon
         self.make_env = env
         tmp = tmp_path
@@ -195,13 +184,13 @@ class Planted:
             stub.with_name(f"{stub.name}.body").write_text(text, encoding="utf-8")
 
     def run_audit(self) -> subprocess.CompletedProcess[str]:
-        """Run the task body in the planted tree.
+        """Run the task in the planted tree.
 
         Returns:
             The finished process.
 
         """
-        as_mise = support.task_run("audit:badges", body())
+        as_mise = self.task_run("audit:badges")
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -235,14 +224,16 @@ class Planted:
 
 
 @fixture
-def planted_state(tmp_path: Path, canon: support.Canon, env: support.Env) -> Planted:
+def planted_state(
+    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, canon=canon, env=env)
+    return Planted(tmp_path, canon=canon, env=env, task_run=task_run)
 
 
 class ScorecardRead(Planted):
@@ -260,7 +251,7 @@ class ScorecardRead(Planted):
 
 @fixture
 def scorecard_read(
-    tmp_path: Path, canon: support.Canon, env: support.Env
+    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
 ) -> ScorecardRead:
     """Give each row its own ScorecardRead.
 
@@ -268,7 +259,7 @@ def scorecard_read(
         The row's ScorecardRead.
 
     """
-    return ScorecardRead(tmp_path, canon=canon, env=env)
+    return ScorecardRead(tmp_path, canon=canon, env=env, task_run=task_run)
 
 
 def test_404_is_a_shield_over_nothing_and_the_walk_goes_on(
@@ -344,17 +335,22 @@ class BestPracticesRead(Planted):
     """The Best Practices badge leg, asked through `ask` (#1633)."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: support.Canon,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Wear the passing badge, whose id the stub reads as the repo."""
-        super().__init__(tmp_path, canon=canon, env=env)
+        super().__init__(tmp_path, canon=canon, env=env, task_run=task_run)
         self.env["SHIELD"] = "https://www.bestpractices.dev/projects/@REPO@/badge"
         self.ok = (200, entry("beta", badge_percentage_0=100))
 
 
 @fixture
 def best_practices_read(
-    tmp_path: Path, canon: support.Canon, env: support.Env
+    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
 ) -> BestPracticesRead:
     """Give each row its own BestPracticesRead.
 
@@ -362,7 +358,7 @@ def best_practices_read(
         The row's BestPracticesRead.
 
     """
-    return BestPracticesRead(tmp_path, canon=canon, env=env)
+    return BestPracticesRead(tmp_path, canon=canon, env=env, task_run=task_run)
 
 
 def test_404_names_the_missing_project(best_practices_read: BestPracticesRead) -> None:
@@ -432,17 +428,22 @@ class BaselineRead(Planted):
     """The OSPS Baseline leg, asked through `ask` (#1633)."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: support.Canon,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Wear the Baseline shield on the same entry."""
-        super().__init__(tmp_path, canon=canon, env=env)
+        super().__init__(tmp_path, canon=canon, env=env, task_run=task_run)
         self.env["SHIELD"] = "https://www.bestpractices.dev/projects/@REPO@/baseline"
         self.ok = (200, entry("beta", achieved_baseline_1_at="2026-01-01"))
 
 
 @fixture
 def baseline_read(
-    tmp_path: Path, canon: support.Canon, env: support.Env
+    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
 ) -> BaselineRead:
     """Give each row its own BaselineRead.
 
@@ -450,7 +451,7 @@ def baseline_read(
         The row's BaselineRead.
 
     """
-    return BaselineRead(tmp_path, canon=canon, env=env)
+    return BaselineRead(tmp_path, canon=canon, env=env, task_run=task_run)
 
 
 def test_baseline_read_404_names_the_missing_project(
@@ -497,10 +498,15 @@ class LevelShieldRead(Planted):
     """The level shield's published document, asked through `ask` (#1633)."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: support.Canon,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Wear a shields endpoint over a document named for the repo."""
-        super().__init__(tmp_path, canon=canon, env=env)
+        super().__init__(tmp_path, canon=canon, env=env, task_run=task_run)
         self.env["SHIELD"] = (
             "https://img.shields.io/endpoint?url=https%3A%2F%2Fpages.example%2F@REPO@.json"
         )
@@ -509,7 +515,7 @@ class LevelShieldRead(Planted):
 
 @fixture
 def level_shield_read(
-    tmp_path: Path, canon: support.Canon, env: support.Env
+    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
 ) -> LevelShieldRead:
     """Give each row its own LevelShieldRead.
 
@@ -517,7 +523,7 @@ def level_shield_read(
         The row's LevelShieldRead.
 
     """
-    return LevelShieldRead(tmp_path, canon=canon, env=env)
+    return LevelShieldRead(tmp_path, canon=canon, env=env, task_run=task_run)
 
 
 def test_404_is_a_shield_over_nothing(level_shield_read: LevelShieldRead) -> None:
@@ -672,14 +678,16 @@ class StaleAnswer(Planted):
 
 
 @fixture
-def stale_answer(tmp_path: Path, canon: support.Canon, env: support.Env) -> StaleAnswer:
+def stale_answer(
+    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+) -> StaleAnswer:
     """Give each row its own StaleAnswer.
 
     Returns:
         The row's StaleAnswer.
 
     """
-    return StaleAnswer(tmp_path, canon=canon, env=env)
+    return StaleAnswer(tmp_path, canon=canon, env=env, task_run=task_run)
 
 
 def test_a_stale_404_is_a_question_unanswered(stale_answer: StaleAnswer) -> None:
@@ -839,10 +847,15 @@ class CodecovRead(Planted):
     """
 
     def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: support.Canon,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Wear the Codecov shield."""
-        super().__init__(tmp_path, canon=canon, env=env)
+        super().__init__(tmp_path, canon=canon, env=env, task_run=task_run)
         self.env["SHIELD"] = CODECOV
 
     def branch(self, code: int, text: str) -> None:
@@ -862,14 +875,16 @@ class CodecovRead(Planted):
 
 
 @fixture
-def codecov_read(tmp_path: Path, canon: support.Canon, env: support.Env) -> CodecovRead:
+def codecov_read(
+    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+) -> CodecovRead:
     """Give each row its own CodecovRead.
 
     Returns:
         The row's CodecovRead.
 
     """
-    return CodecovRead(tmp_path, canon=canon, env=env)
+    return CodecovRead(tmp_path, canon=canon, env=env, task_run=task_run)
 
 
 def test_the_detail_route_is_never_asked(codecov_read: CodecovRead) -> None:

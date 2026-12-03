@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=mise/own-audits.sh
+. "${ORG_BELT_DIR:?}/own-audits.sh"
+tasks=$(own_audit_tasks)
+if [[ -z ${tasks} ]]; then
+  echo "audit: no repo-defined audit:* tasks, skipped"
+  exit 0
+fi
+failed=""
+count=0
+while IFS= read -r t; do
+  [[ -n ${t} ]] || continue
+  count=$((count + 1))
+  echo "audit: running ${t}"
+  # nested-mise: dispatching by name IS this task's job, and mise offers
+  # no other form of it — the names come from the CALLER's own config, so
+  # there is no derivation to extract the way lint:citation's was (#764).
+  # The #82 race this marker answers for is a race with the PARALLEL lint
+  # fan-out: `audit` is collected by nothing (`ci` wildcards `lint:*`, and
+  # `depends = ["audit:*"]` is the shape own-audits.sh exists to refuse),
+  # so this nesting never runs inside one.
+  mise run "${t}" || failed="${failed} ${t}"
+done <<< "${tasks}"
+if [[ -n ${failed} ]]; then
+  org_finding "" "repo-defined audit task(s) failed:${failed}"
+  exit 1
+fi
+echo "audit: ${count} repo-defined audit task(s), all green"

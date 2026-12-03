@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+org_tracked_has security/identity.toml || {
+  echo "audit:release-tags: no tracked security/identity.toml, not the canon, skipped"
+  exit 0
+}
+org_tracked_has slsa/assert-policy.json || {
+  org_finding "" "on the canon, and the input this leg reads is missing: slsa/assert-policy.json" \
+    "the epochs are policy data, so without it no tag can be judged;" \
+    "a canon-only audit reds on a missing input, never skips (#738)."
+  exit 1
+}
+command -v gh > /dev/null || {
+  org_finding "" "gh missing"
+  exit 1
+}
+command -v stele > /dev/null || {
+  org_finding "" "stele missing from the belt"
+  exit 1
+}
+: "${GITHUB_REPOSITORY_OWNER:?audit:release-tags walks an org the environment names (#579) — Actions sets it; a local run exports it}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" stele-findings assert tags -- \
+  --org "${GITHUB_REPOSITORY_OWNER}" \
+  --policy slsa/assert-policy.json

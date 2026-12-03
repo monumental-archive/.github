@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_scheduled, decoded
+from belt import audit_scheduled
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -55,19 +55,6 @@ NO_FLOWS = [
 def same[T](got: T, want: T, msg: str = "") -> None:
     """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
     assert got == want, msg or None
-
-
-def body() -> str:
-    """Read lint:audit-scheduled's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
 
 
 def unscheduled(names: str) -> list[str]:
@@ -290,7 +277,10 @@ def test_the_canon_collects_its_own_by_path(
 
 
 def test_a_file_outside_the_workflows_schedules_nothing(
-    helper_state: Helper, belt: support.Belt, track: support.Track
+    helper_state: Helper,
+    belt: support.Belt,
+    track: support.Track,
+    task_run: support.TaskRunner,
 ) -> None:
     """Through the body: a file the selection does not name schedules nothing."""
     helper_state.config('[tasks."audit:fuzz"]\nrun = "x"\n')
@@ -299,7 +289,7 @@ def test_a_file_outside_the_workflows_schedules_nothing(
     stubs = {"own-audits.sh": OWN_AUDITS_STUB}
     belt_dir = belt(helper_state.tmp / "belt", stubs=stubs)
     track(helper_state.tree)
-    as_mise = support.task_run(TASK, body())
+    as_mise = task_run(TASK)
     env = helper_state.env | {
         "ORG_BELT_DIR": str(belt_dir),
         "ORG_PYTHON": sys.executable,

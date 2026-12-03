@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+org_tracked_has security/identity.toml || {
+  echo "audit:blast-radius: no tracked security/identity.toml, not the canon, skipped"
+  exit 0
+}
+missing=""
+org_tracked_has slsa/assert-policy.json || missing="${missing} slsa/assert-policy.json"
+# git tracks no directory: the decisions are the files under it.
+vex=() && org_tracked_read vex security/vex
+[[ -n ${vex[0]+set} ]] || missing="${missing} security/vex"
+[[ -z ${missing} ]] || {
+  org_finding "" "on the canon, and input(s) this leg reads are missing:${missing}" \
+    "a canon-only audit reds on a missing input, never skips (#738)."
+  exit 1
+}
+command -v osv-scanner > /dev/null || {
+  org_finding "" "osv-scanner missing from the belt"
+  exit 1
+}
+command -v stele > /dev/null || {
+  org_finding "" "stele missing from the belt"
+  exit 1
+}
+: "${GITHUB_REPOSITORY_OWNER:?audit:blast-radius walks an org the environment names (#579) — Actions sets it; a local run exports it}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" stele-findings assert blast-radius -- \
+  --org "${GITHUB_REPOSITORY_OWNER}" \
+  --policy slsa/assert-policy.json \
+  --vex security/vex

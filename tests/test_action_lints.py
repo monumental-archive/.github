@@ -8,7 +8,7 @@ GitHub-owned action was reported forbidden (reproduced by the stele#386
 lane). And an action published from `actions/<name>/action.yml` was read
 by none of the three. The three now share mise/action-files.sh.
 
-Each task's own body, read from mise/config.toml, runs in a planted git
+Each task's own file, runs in a planted git
 tree with the belt directory as ORG_BELT_DIR, so the selection, the
 identity reader and pinact's config are the real ones. zizmor is
 replaced by a stub that records what it was given: the row is about
@@ -26,6 +26,7 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 
 import json
 import os
+import re
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -42,16 +43,6 @@ BELT = support.MISE
 GIT = support.tool("git")
 SHA = "0123456789abcdef0123456789abcdef01234567"
 CHECKOUT = f"actions/checkout@{SHA} # v6.0.0"
-
-
-def body(task: str) -> str:
-    """Read a task's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    return decoded.as_str(task_table(task)["run"], f"{task}.run")
 
 
 def task_table(task: str) -> dict[str, object]:
@@ -137,8 +128,11 @@ CEILING = (
 class Planted:
     """A planted, tracked tree; a lint's verdict on it."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Make an empty git repository and a scrubbed environment."""
+        self.task_run = task_run
         self.make_env = env
         tmp = tmp_path
         self.tree = tmp / "tree"
@@ -170,7 +164,7 @@ class Planted:
             The finished process.
 
         """
-        as_mise = support.task_run(task, body(task))
+        as_mise = self.task_run(task)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -187,10 +181,11 @@ class Planted:
             The paths it prints, NUL-separated (#1986).
 
         """
-        as_mise = support.task_run(
+        as_mise = self.task_run(
             "lint:zizmor",
+            "#!/usr/bin/env bash\nset -euo pipefail\n"
             '. "${ORG_BELT_DIR}/action-files.sh"; files=() && action_files files;'
-            ' printf "%s\\0" "${files[@]}"',
+            ' printf "%s\\0" "${files[@]}"\n',
         )
         done = subprocess.run(
             as_mise.argv,
@@ -204,14 +199,14 @@ class Planted:
 
 
 @fixture
-def planted(tmp_path: Path, env: support.Env) -> Planted:
+def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env)
+    return Planted(tmp_path, env=env, task_run=task_run)
 
 
 def test_a_top_level_actions_directory_does_not_forbid_github_actions(
@@ -296,9 +291,11 @@ def test_action_pins_no_workflow_and_no_action_skips_clean(planted: Planted) -> 
 class Zizmor(Planted):
     """lint:zizmor, with zizmor stubbed to record its arguments."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Put a recording zizmor first on PATH."""
-        super().__init__(tmp_path, env=env)
+        super().__init__(tmp_path, env=env, task_run=task_run)
         self.args = self.bin / "args"
         stub = self.bin / "zizmor"
         stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{self.args}"\n', "utf-8")
@@ -307,14 +304,14 @@ class Zizmor(Planted):
 
 
 @fixture
-def zizmor(tmp_path: Path, env: support.Env) -> Zizmor:
+def zizmor(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Zizmor:
     """Give each row its own Zizmor.
 
     Returns:
         The row's Zizmor.
 
     """
-    return Zizmor(tmp_path, env=env)
+    return Zizmor(tmp_path, env=env, task_run=task_run)
 
 
 def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
@@ -454,14 +451,16 @@ class CanonSources(Planted):
 
 
 @fixture
-def canon_sources(tmp_path: Path, env: support.Env) -> CanonSources:
+def canon_sources(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> CanonSources:
     """Give each row its own CanonSources.
 
     Returns:
         The row's CanonSources.
 
     """
-    return CanonSources(tmp_path, env=env)
+    return CanonSources(tmp_path, env=env, task_run=task_run)
 
 
 def test_lint_actions_follows_the_canon_source(canon_sources: CanonSources) -> None:
@@ -631,14 +630,16 @@ class AllowlistAudit(Planted):
 
 
 @fixture
-def allowlist_audit(tmp_path: Path, env: support.Env) -> AllowlistAudit:
+def allowlist_audit(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> AllowlistAudit:
     """Give each row its own AllowlistAudit.
 
     Returns:
         The row's AllowlistAudit.
 
     """
-    return AllowlistAudit(tmp_path, env=env)
+    return AllowlistAudit(tmp_path, env=env, task_run=task_run)
 
 
 def test_the_live_setting_matching_the_belt_is_green(
@@ -668,9 +669,10 @@ def test_a_widened_live_setting_is_drift_by_name(
 @pytest.mark.usefixtures("allowlist_audit")
 @pytest.mark.parametrize("task", ["lint:actions-allowed", "audit:actions-allowlist"])
 def test_the_lint_and_the_audit_read_one_list(task: str) -> None:
-    """Neither task body spells a pattern of its own."""
-    text = body(task)
-    assert '. "${ORG_BELT_DIR}/actions-allowed.sh"' in text
+    """Neither task file spells a pattern of its own."""
+    text = support.task_file(task).read_text(encoding="utf-8")
+    source = r'^\. "\$\{ORG_BELT_DIR(:\?)?\}/actions-allowed\.sh"$'
+    assert re.search(source, text, re.MULTILINE)
     assert "mise-action@" not in text
 
 

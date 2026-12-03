@@ -512,8 +512,10 @@ def test_the_pinned_pinact_offline_gives_two_messages(
 class Task(Stubbed):
     """audit:action-pins' body over the stub, in a planted tracked tree."""
 
-    def run_task(self, document: str, status: int) -> subprocess.CompletedProcess[str]:
-        """Plant and track a workflow, then run audit:action-pins' body.
+    def run_task(
+        self, document: str, status: int, *, task_run: support.TaskRunner
+    ) -> subprocess.CompletedProcess[str]:
+        """Plant and track a workflow, then run audit:action-pins.
 
         Returns:
             The finished process.
@@ -525,10 +527,7 @@ class Task(Stubbed):
         git = [GIT, "-C", str(root)]
         subprocess.run([*git, "init", "-q"], env=self.make_env(), check=True)
         subprocess.run([*git, "add", "-A"], env=self.make_env(), check=True)
-        config = decoded.load_toml((HERE / "config.toml").read_bytes())
-        tasks = decoded.as_object(config["tasks"], "tasks")
-        body = decoded.as_str(decoded.as_object(tasks[TASK], TASK)["run"], "run")
-        run = support.task_run(TASK, body)
+        run = task_run(TASK)
         return subprocess.run(
             run.argv,
             capture_output=True,
@@ -553,17 +552,21 @@ def task(tmp_path: Path, env: support.Env) -> Task:
     return Task(tmp_path, env=env)
 
 
-def test_the_quoted_report_is_the_records_and_pinact_s_red(task: Task) -> None:
+def test_the_quoted_report_is_the_records_and_pinact_s_red(
+    task: Task, task_run: support.TaskRunner
+) -> None:
     """The real run's log: its two records, pinact's 3, one call."""
-    done = task.run_task(QUOTED, 3)
+    done = task.run_task(QUOTED, 3, task_run=task_run)
     same(done.returncode, 3, done.stderr)
     same(records(task.file), QUOTED_RECORDS)
     same(len(task.log.read_text(encoding="utf-8").splitlines()), 1)
 
 
-def test_a_clean_report_is_no_record_and_pinact_s_green(task: Task) -> None:
+def test_a_clean_report_is_no_record_and_pinact_s_green(
+    task: Task, task_run: support.TaskRunner
+) -> None:
     """No results: no record, pinact's 0, the adapter's line."""
-    done = task.run_task(sarif(), 0)
+    done = task.run_task(sarif(), 0, task_run=task_run)
     same(done.returncode, 0, done.stderr)
     same(records(task.file), [])
     same(done.stdout, f"{TASK}: pinact: 0 finding(s)\n")

@@ -6,7 +6,7 @@ comment, a short SHA, a branch, a pre-release), comment lines and
 other owners (not counted), a lefthook remote on a tag or a branch, a
 Renovate preset with and without its tag, canon checkouts (counted,
 each named), and the skip when nothing names the canon. Three rows run
-the task's own body, read from mise/config.toml: the skip, every
+the task's own file: the skip, every
 surface end to end, and untracked files (never read); the rest call
 the helper's `main` in this process: the order of the offenders, a
 file that is not UTF-8 (read as bytes), a missing file, and the usage
@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_pins, decoded
+from belt import canon_pins
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -63,19 +63,6 @@ UNTAGGED = "(preset reference must carry #vX.Y.Z)"
 def same[T](got: T, want: T, msg: str = "") -> None:
     """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
     assert got == want, msg or None
-
-
-def body() -> str:
-    """Read lint:canon-pins' run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
 
 
 def ok(found: int) -> list[str]:
@@ -135,8 +122,11 @@ def checkout(tail: str = "") -> str:
 class Planted:
     """A planted git tree."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant an empty tree."""
+        self.task_run = task_run
         self.make_env = env
         self.tree = tmp_path
         self.env = self.make_env(
@@ -204,7 +194,7 @@ class Planted:
             The finished process.
 
         """
-        as_mise = support.task_run(TASK, body())
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -216,14 +206,14 @@ class Planted:
 
 
 @fixture
-def planted(tmp_path: Path, env: support.Env) -> Planted:
+def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env)
+    return Planted(tmp_path, env=env, task_run=task_run)
 
 
 def test_nothing_names_the_canon_is_skipped(planted: Planted) -> None:

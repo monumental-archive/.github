@@ -1,8 +1,9 @@
 # New-repo scaffold
 
-The canonical stubs a repo needs to join the org. Copy these to the repo
-root at creation or migration time — they are the *entire* per-repo
-footprint of the governance stack.
+The canonical stubs a repo needs to join the org. Each sits at the path
+it takes in the repo (`.github/CODEOWNERS` included), a trailing `.stub`
+stripped; copy them there at creation or migration time — they are the
+*entire* per-repo footprint of the governance stack.
 
 What is deliberately NOT here: the config of any tool only the belt runs.
 clippy, rustfmt, pinact, typos, ruff, mypy, biome's RULES, yamllint, rumdl
@@ -124,6 +125,11 @@ it and never will; see the entry below.
 
 - `mise.toml` — repo-specific tools/tasks; the belt arrives through the
   `.config/mise/` link, so a repository tracks nothing there
+
+- `mise-tasks/test` — the repository's `test` task, as a file (#2189):
+  task shell lives in files, each opening `#!/usr/bin/env bash` then
+  `set -euo pipefail`, and no mise config carries shell in a `run`. The
+  stub fails on purpose until the repository writes its suite
 
 - `.golangci.yml` — the Go canon (#392): golangci-lint v2 at
   `default: all` with per-rule written disables, gofumpt (extra rules)

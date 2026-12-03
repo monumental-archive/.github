@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=mise/action-files.sh
+. "${ORG_BELT_DIR:?}/action-files.sh"
+files=() && workflow_files files
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:actions: no workflows, skipped"
+  exit 0
+}
+# The two -ignore flags and the `.org-canon` link: belt/actions_lint.py.
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" actions-lint "${files[@]}"
