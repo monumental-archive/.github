@@ -5,8 +5,9 @@ arguments, says a line on stderr, prints the row's report and exits
 with the row's status, then asserts the exit status and every line
 printed: the skip off the canon, an untracked identity (still a skip),
 each missing-input message, the owner unset or empty, stele's pass and
-its red, and a call with no target. Two rows run audit:attestations'
-own file; the rest call the command's `main` in this process.
+its red, the advice a red adds, and a call with no target. Two rows
+run audit:attestations' own file and two audit:caller-permissions';
+the rest call the command's `main` in this process.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -171,14 +172,14 @@ class Planted:
         # stele as stele_findings resolved it at import, before PATH had the stub.
         monkeypatch.setattr(stele_findings, "STELE", str(self.bin / "stele"))
 
-    def task(self) -> subprocess.CompletedProcess[str]:
-        """Run audit:attestations' file in the planted tree.
+    def task(self, name: str = TASK) -> subprocess.CompletedProcess[str]:
+        """Run a task's file in the planted tree, audit:attestations' by default.
 
         Returns:
             The finished process.
 
         """
-        as_mise = self.task_run(TASK)
+        as_mise = self.task_run(name)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -221,6 +222,78 @@ def test_the_task_asserts_the_evidence(planted: Planted) -> None:
     same(done.stdout.splitlines(), [f"{TASK}: stele: PASS"])
     same(done.stderr.splitlines(), ["stub stele: walking"])
     same(planted.logged(), ["\t".join(EVIDENCE)])
+
+
+PERMISSIONS = "audit:caller-permissions"
+GRANTS = [
+    "assert",
+    "permissions",
+    "--json",
+    "--org",
+    OWNER,
+    "--policy",
+    ASSERT,
+    "--tree",
+    ".",
+]
+
+
+def test_the_task_asserts_the_grants(planted: Planted) -> None:
+    """audit:caller-permissions' file: the policy and the tree, PASS."""
+    planted.plant(canon_assert.IDENTITY, ASSERT)
+    done = planted.task(PERMISSIONS)
+    same(done.returncode, 0, done.stderr)
+    same(done.stdout.splitlines(), [f"{PERMISSIONS}: stele: PASS"])
+    same(planted.logged(), ["\t".join(GRANTS)])
+
+
+def test_a_short_grant_names_the_fix(planted: Planted) -> None:
+    """audit:caller-permissions' file on a FAIL: stele's, then the fix."""
+    planted.plant(canon_assert.IDENTITY, ASSERT)
+    planted.answer(FAIL, 1)
+    done = planted.task(PERMISSIONS)
+    same(done.returncode, 1)
+    same(done.stdout.splitlines(), [f"{PERMISSIONS}: stele: FAIL"])
+    expected = [
+        "stub stele: walking",
+        f"{PERMISSIONS}: planted-org/repo@v1.0.0: evidence-complete: no provenance",
+        f"{PERMISSIONS}: a consumer's grant is below what canon",
+        "  HEAD's callee asks for — its next pin bump dies as",
+        "  startup_failure. Fix the stub before or with the bump (#358).",
+    ]
+    same(done.stderr.splitlines(), expected)
+    same(planted.logged(), ["\t".join(GRANTS)])
+
+
+ADVISED = ["--advice", "fix it", "--advice", "like this", "evidence"]
+
+
+def test_advice_follows_a_red(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--advice` lines on a red: one more finding, after stele's."""
+    planted.plant(canon_assert.IDENTITY)
+    planted.answer(FAIL, 1)
+    planted.enter(monkeypatch)
+    same(canon_assert.main(ADVISED), 1)
+    _, err = capfd.readouterr()
+    expected = [
+        "stub stele: walking",
+        f"{TASK}: planted-org/repo@v1.0.0: evidence-complete: no provenance",
+        f"{TASK}: fix it",
+        "  like this",
+    ]
+    same(err.splitlines(), expected)
+
+
+def test_advice_is_silent_on_a_pass(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--advice` lines on a pass: nothing more said."""
+    planted.plant(canon_assert.IDENTITY)
+    planted.enter(monkeypatch)
+    same(canon_assert.main(ADVISED), 0)
+    same(capfd.readouterr().err.splitlines(), ["stub stele: walking"])
 
 
 def test_an_untracked_identity_is_not_the_canon(
