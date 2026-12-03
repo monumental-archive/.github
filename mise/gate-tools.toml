@@ -275,6 +275,7 @@ tasks = [
   "lint:gate-stub",
   "lint:gate-surface",
   "lint:go",
+  "lint:go-tidy",
   "lint:installer-pinned",
   "lint:lock-platforms",
   "lint:msrv",

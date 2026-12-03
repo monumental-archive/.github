@@ -1,8 +1,9 @@
 """lint:go-tidy and fix:go-tidy: every Go module's go.mod matches its source.
 
 The task's comment in mise/config.toml has the reasons (#374, #445);
-this is the two bodies' logic (#2191). The modules and their two guards
-are belt/go_modules.py's. Each module runs `go mod tidy -diff` in its
+this is the two bodies' logic (#2191). The task files skip when no
+go.mod is tracked; the modules and the missing-go red are
+belt/go_modules.py's. Each module runs `go mod tidy -diff` in its
 own directory, which prints the diff tidy would apply and exits
 non-zero when there is one, writing nothing; the first untidy module
 is red, and green counts the modules.
@@ -56,10 +57,8 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--fix", action="store_true")
     args = parser.parse_args(argv, namespace=Args())
-    status, directories = go_modules.found(
-        "fix:go-tidy" if args.fix else "lint:go-tidy"
-    )
-    if not directories:
+    status, directories = go_modules.found()
+    if status:
         return status
     for directory in directories:
         if args.fix:
