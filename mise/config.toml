@@ -3919,36 +3919,24 @@ dir = "{{cwd}}"
 # repos conform to — direction.md's track table and the three per-track
 # mappings — render from slsa/levels.toml and slsa/requirements.toml
 # between tracks:* markers, the fix:badges pattern. Edit the TOML, run
-# this; lint:tracks reddens a hand-edited render. taplo emits the TOML
-# as JSON and jq builds the rows: no hand parsing on either side.
+# this; lint:tracks reddens a hand-edited render. `belt tracks`
+# (belt/tracks.py) reads the TOML and renders both halves in process,
+# so neither half runs the other (#82, #764): no hand parsing.
 #
-# Guarded on the DATA IT RENDERS, in the TASK BODY, and on neither of
-# the two other things that look right (#860).
-#
-# Not on the identity anchor lint:tracks took in #858, because no fixer
-# guards on identity — all fifteen guard on their own subject, the way
-# fix:rust asks for a Cargo.toml and fix:citation for a REUSE.toml. That
-# rule and #738's are not in tension: #738 is about a CHECK going quietly
-# green, and lint:tracks still reds BY NAME on any input missing on the
-# canon. A fixer that declines to write asserts nothing.
-#
-# And not in tracks.sh, which is the tempting place now that both halves
-# invoke it. lint:tracks renders into a `mktemp -d` copy carrying docs/
-# and slsa/ and nothing else — no security/identity.toml, and not a git
-# repository at all — so an identity-shaped guard down there would skip
-# in the one place the check depends on the render running, and the diff
-# would compare the untouched copy against itself. Measured 2026-08-24
-# with a forged row planted in docs/direction.md: guard in tracks.sh,
-# `lint:tracks: ok`, exit 0, the org's one table checked by nothing;
-# guard here, exit 1 naming the drift. The helper renders; deciding
-# whether to render at all belongs to the caller that knows the tree.
+# Guarded on the DATA IT RENDERS, not on the identity anchor lint:tracks
+# took in #858, because no fixer guards on identity — all fifteen guard
+# on their own subject, the way fix:rust asks for a Cargo.toml and
+# fix:citation for a REUSE.toml. That rule and #738's are not in
+# tension: #738 is about a CHECK going quietly green, and lint:tracks
+# still reds BY NAME on any input missing on the canon. A fixer that
+# declines to write asserts nothing (#860).
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/tracks"
 
 [tasks."lint:tracks"]
 description = "The rendered track tables equal what slsa/*.toml renders (drift is red)"
 dir = "{{cwd}}"
-# The lint half of fix:tracks, lint:badges-shaped: re-render into a
-# copy and diff. A hand edit to a rendered table reddens here with the
+# The lint half of fix:tracks: re-render in memory and diff (belt
+# tracks lint). A hand edit to a rendered table reddens here with the
 # instruction to edit the data instead — which is what makes the TOML
 # the single source the audits can trust. Deterministic; gate-eligible.
 #
