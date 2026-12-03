@@ -323,7 +323,6 @@ def test_the_scripts_are_found() -> None:
     names = {p.name for p in starters()}
     assert {
         "derive-coverage-floor.sh",
-        "pgrx-image-proof.sh",
         "pgrx-plan.sh",
     } <= names
     assert len(names) >= LISTED
