@@ -57,7 +57,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, tracked
+from belt import decoded, pg_upgrade_path, tracked
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.testing.typed_pytest import fixture
@@ -557,7 +557,6 @@ def test_a_failed_listing_is_not_read_as_not_applicable(rig: Rig) -> None:
 
 
 RECORD = ".pgrx-installable"
-LINT = CANON / "mise" / "pg-upgrade-path.sh"
 CARGO = support.optional_tool("cargo")
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -664,10 +663,10 @@ def test_it_rides_the_release_commit(rig: Rig) -> None:
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
-    """End to end, across the two scripts that must agree on the name.
+    """End to end, across the two commands that must agree on the name.
 
     The record's filename is written by `belt generate-pgrx-upgrade`
-    and read in `pg-upgrade-path.sh`. Nothing but this row would
+    and read by `belt pg-upgrade-path`. Nothing but this row would
     notice a rename on one side: the lint would simply find no
     record and take its interim path, in green, forever.
     """
@@ -715,17 +714,17 @@ def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
             check=True,
             capture_output=True,
         )
-        linted = subprocess.run(
-            [BASH, str(LINT)],
-            cwd=repo.root,
-            env=environ,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    assert linted.returncode == 0, linted.stdout + linted.stderr
-    assert "every installable edtf_postgres version reaches 1.2.3" in linted.stdout
-    assert "installable set recorded v1.2.3" in linted.stdout
+        # The lint runs in process, with the derivation's redirected
+        # HOME still in force: cargo is given Rust's homes the same way.
+        for name, value in homes.items():
+            rig.monkeypatch.setenv(name, value)
+        rig.capfd.readouterr()
+        rig.monkeypatch.chdir(repo.root)
+        status = pg_upgrade_path.main([])
+        linted = rig.capfd.readouterr().out
+    assert status == 0, linted
+    assert "every installable edtf_postgres version reaches 1.2.3" in linted
+    assert "installable set recorded v1.2.3" in linted
 
 
 # The three tag histories the predecessor search must tell apart (#762).
