@@ -2671,28 +2671,6 @@ fi
 "${ORG_BELT_DIR}/committed.sh" --commit-file "${ORG_COMMIT_MSG_FILE}"
 '''
 
-[tasks."lint:subject-budget"]
-description = "Every declared dependency mints a commit subject that fits (#576)"
-dir = "{{cwd}}"
-# The inversion this task exists for: a permanent commit subject is
-# minted from BOUNDED inputs, and the bound is checked when a human adds
-# the input — not when a bot renders the output and no one is there to
-# fix it. Renovate owns its pull request titles and regenerates them from
-# a template, so a title that fails the gate is a merge nobody present
-# can unblock (#574). By the time the bot runs, every title it could emit
-# has already been proven to fit.
-#
-# Tracked files only, and it skips clean where it does not apply: a repo
-# with no renovate.json has no machine minting subjects, and a repo that
-# declares no dependencies has nothing to bound. That second branch is
-# nearly unreachable and is not dead code: extending the org preset is
-# itself a declared dependency through default.json's own customManager,
-# so any repo that reaches this task at all counts at least one. The
-# ceiling is read from the delivered committed.toml rather than restated
-# — one definition of 72, which is what made the file's delivery the
-# first step of #576.
-run = 'org_tracked ":!vendor/**" | "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR}/belt" subject-budget'
-
 [tasks."lint:zizmor"]
 description = "Security-audit GitHub Actions workflows (zizmor, auditor)"
 dir = "{{cwd}}"

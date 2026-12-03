@@ -4,7 +4,7 @@
 decides is here, so a test calls it in process.
 
 `<command>` is a module's name with dashes for underscores
-(`subject-budget` is `belt.subject_budget`), looked up in the belt's
+(`testing-adoption` is `belt.testing_adoption`), looked up in the belt's
 packages in the order PACKAGES names them; a name is one module's in
 the whole package (tests/test_launcher.py holds them to that). The
 module's `main(argv)` is called with the arguments after the command,
