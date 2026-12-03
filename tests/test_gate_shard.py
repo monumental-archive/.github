@@ -19,6 +19,7 @@ import pytest
 
 from belt import decoded, gate_shard, shard
 from belt.tracked import tracked
+from belt.tree import MISE
 from belt.typed_pytest import fixture
 from tests import support
 
@@ -1120,7 +1121,7 @@ def test_a_measured_rust_row_exports_its_profiles(
     )
     gate.monkeypatch.setenv("ORG_GATE_COVERAGE_RUN", str(gate.tree / "run"))
     assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == 0
-    export = f"|exec -- bash {support.MISE / 'coverage-measure.sh'} test:ts rust-export"
+    export = f"|exec -- bash {MISE / 'coverage-measure.sh'} test:ts rust-export"
     assert gate.calls() == ["1/1|run test:ts", export]
 
 

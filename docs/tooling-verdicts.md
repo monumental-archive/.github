@@ -3155,9 +3155,10 @@ and mutation, and that command's code is tested in process too
   per-file map cosmic-ray needed is gone too. A mutant no test reaches
   in process (`no tests`) is red by name. `mutants/` is where the
   rewritten package is imported from, never a checkout (#2199): the
-  leg copies nothing into it beyond mutmut's defaults, the suite names
-  the repository by asking git (`tests/support.py` `CANON`), and the
-  package reads its tree from `ORG_CANON_DIR` (`belt/tree.py`).
+  leg copies the tracked tree into it (`also_copy`), since the package
+  reads the files beside it from where it sits, but no `.git`, and the
+  suite names the repository by asking git (`tests/support.py`
+  `CANON`).
 - **Lint.** `tests/` and `belt/` carry no suppression: no `# ruff:
   ignore`, no `# fmt: skip`, no `# type: ignore`. The one ignore in the
   config is S101 for test and property files, pytest's bare `assert`.

@@ -400,7 +400,7 @@ def test_a_suite_that_asks_git_for_its_tree_is_judged(
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """mutants/ copied nothing of the tree: the child, the source and git read it.
+    """The tree asked of git: the child, the source and git read the repository.
 
     `add`'s mutant is killed in process; `shout` only a child runs, so
     its mutants are `no tests`, red by name.

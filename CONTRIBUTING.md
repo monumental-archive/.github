@@ -145,10 +145,10 @@ or its `main(argv)` with pytest's `capsys` and `monkeypatch` where the
 command line is the unit. A test starts a process to test what is
 not belt Python: git, stele, a shell task body, a tool. When that
 process starts the belt, it runs the repository's tracked belt under
-`ORG_PYTHON` ([#2199]): the suite names the repository by asking git,
-and the package reads its tree from `ORG_CANON_DIR`. One row,
-`tests/test_launcher.py`, runs the launcher itself, for what only a
-real process shows: dispatch, `-I` and the exit status.
+`ORG_PYTHON`, since the suite names the repository by asking git
+([#2199]). One row, `tests/test_launcher.py`, runs the launcher
+itself, for what only a real process shows: dispatch, `-I` and the
+exit status.
 
 Coverage and mutation see only what runs in the test's process:
 mutmut's map is one baseline run's, and a function only a child

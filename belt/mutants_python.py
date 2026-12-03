@@ -19,18 +19,19 @@ nothing excluded, no `type_check_command`). The org writes every
 repository's section, so the leg does not police it.
 
 The belt adds what is not the repository's: pytest reads the belt's
-own `mise/pytest.toml` (`-c`). mutmut runs in a process of its own,
-which imports nothing of the package before the mutated copy is on its
-path.
+own `mise/pytest.toml` (`-c`), and the copy holds every tracked
+top-level path (`also_copy`), since the package reads the files that
+travel beside it (`mise/`, `release/`, …) from where it sits. mutmut
+runs in a process of its own, which imports nothing of the package
+before the mutated copy is on its path.
 
 `mutants/` IS WHERE THE REWRITTEN PACKAGE IS IMPORTED FROM, never a
-checkout (#2199). mutmut's own defaults copy the package, the tests and
-`setup.cfg` there, and the leg copies nothing of its own. The suite
-names the repository by asking git (tests/support.py `CANON`), and the
-package reads its tree from `ORG_CANON_DIR` (belt/tree.py), so a child
-a test starts runs the tracked belt under the belt's own Python, and a
-source file a test reads as data is the tracked one. Only what a test
-imports in process comes from the copy, which is all mutmut can judge.
+checkout (#2199): it holds no `.git`. The suite names the repository
+by asking git (tests/support.py `CANON`), so a child a test starts
+runs the tracked belt under the belt's own Python, a planted tree links
+tracked files, and a source file a test reads as data is the tracked
+one. Only what a test imports in process comes from the copy, which is
+all mutmut can judge.
 
 EVERY EXCLUSION CARRIES ITS REASON, the line form only
 (belt/mutation_pragmas.py): a pragma with no reason, or a region form
@@ -57,6 +58,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import json
 import os
 import re
 import shutil
@@ -83,18 +85,22 @@ MUTANT = re.compile(r"(?P<module>.+)\.x(?P<function>[^.]+)__mutmut_(?P<n>[0-9]+)
 # Run in mutmut's own process: the belt's policy added to the
 # repository's configuration, then mutmut's command line.
 BOOTSTRAP = """\
+import json
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 from mutmut import configuration
 
+loaded = configuration._load_config()
 configuration._config = replace(
-    configuration._load_config(),
+    loaded,
     pytest_add_cli_args=["-c", sys.argv[1], "-p", "no:cacheprovider"],
+    also_copy=[*loaded.also_copy, *(Path(p) for p in json.loads(sys.argv[2]))],
 )
 from mutmut.__main__ import cli
 
-sys.argv = ["mutmut", *sys.argv[2:]]
+sys.argv = ["mutmut", *sys.argv[3:]]
 cli()
 """
 
@@ -276,12 +282,14 @@ def mutmut(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
         The finished process; `results` is read from its output.
 
     """
+    copied = sorted({p.split("/", 1)[0] for p in tracked(root=Path.cwd())} - {COPY})
     return subprocess.run(
         [
             venv,
             "-c",
             BOOTSTRAP,
             str(MISE / "pytest.toml"),
+            json.dumps(copied),
             *args,
         ],
         capture_output=args[0] == "results",
