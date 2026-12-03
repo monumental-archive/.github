@@ -36,7 +36,7 @@ it to everything that already exists:
 ```bash
 gh api -X PUT \
   "orgs/monumental-archive/code-security/configurations/<id>/defaults" \
-  -f default_for_new_repos=all
+  -f default_for_new_repos=public
 ```
 
 ```bash
@@ -58,10 +58,12 @@ the meter read 0 only because it lags the first push. The org's decision
 (Carl, 2026-08-21) is **no spend on private members**; the everything-on
 shape for private repos was considered and rejected the same day.
 
-The org configuration is *default for new repos: all*, which hands a
-newly created — or newly **transferred** — private repository the public
-shape. So the import runbook step is: **transfer, then move the repo to
-`org-private` BEFORE the first push.** Until an `org-private`
+The org configuration is the default for new **public** repositories
+only (`default_for_new_repos: public`, measured 2026-12-03). A default
+of `all` would hand a newly created private repository the public
+shape, which bills. A newly **transferred** repository takes no
+default at all. So the import runbook step is: **transfer, then move
+the repo to `org-private` BEFORE the first push.** Until an `org-private`
 configuration exists live, the same end state is set by hand at repo
 level, which is weaker: an unattached repo can drift back to enabled by
 one click, where an enforced attachment cannot.
@@ -125,10 +127,11 @@ as the toolbelt conventions say.
 - **Applied 2026-08-09 via the settings UI** as configuration id `265775`
   (`monumental-archive-org-config-1`): enforced, and attached and
   `enforced` on all **8 public** repos (measured 2026-08-21). The REST
-  API refuses GHAS-marked fields without GHAS billing (HTTP 400) — but
-  the **UI wizard creates the same configuration fine**. On the free
-  plan, apply through the UI; the JSON here is the reviewable record of
-  what the UI should be set to.
+  API refused GHAS-marked fields without GHAS billing (HTTP 400) — but
+  the **UI wizard creates the same configuration fine**. On any plan,
+  apply by REST, and through the UI where the API refuses a field
+  (HTTP 400); the JSON here is the reviewable record of what either
+  route should set.
 - `org-default.json` equals configuration 265775 field for field as
   returned by `gh api
   orgs/monumental-archive/code-security/configurations/265775`, with two
@@ -146,6 +149,12 @@ as the toolbelt conventions say.
 - New repos inherit the default automatically; **transferred** repos do not.
   Attaching is a required step of every repo migration — see the
   visibility rule above for which shape.
+- Dependabot **reachability analysis** (#2222) is on in
+  `org-default.json`: it is free, labels alerts without opening pull
+  requests, and so cannot compete with Renovate. It is off in
+  `org-private.json`: no price is published for after the preview, and
+  a repository's `security_and_analysis` does not report it, so a
+  later charge on a private member could not be seen.
 - Dependabot **version updates** are deliberately absent: they are per-repo
   `dependabot.yml` territory and Renovate owns version PRs org-wide.
 - Dependabot **security updates** are off; Dependabot **alerts** are on

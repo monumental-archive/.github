@@ -1,7 +1,9 @@
 """Table tests for audit:security-config (#1213).
 
-Every live answer here was fetched 2026-11-15 from monumental-archive
-with read-only `gh api` calls and reduced only by `jq`:
+Every live answer here was fetched with read-only `gh api` calls and
+reduced only by `jq`, on 2026-11-15 except `defaults.json`, fetched
+again on 2026-12-03 when the org recorded `dependabot_reachability`
+(#2222):
 
   defaults.json            orgs/<org>/code-security/configurations/defaults
                            (jq .)
@@ -167,7 +169,7 @@ def test_agreement_passes_with_a_line_per_repository(
     assert rc == 0, err
     assert not err
     assert (
-        "org-default.json: 22 fields equal configuration 265775 "
+        "org-default.json: 23 fields equal configuration 265775 "
         "(the default for new public repositories), nothing unstated"
     ) in out
     for repo in (
@@ -187,7 +189,7 @@ def test_agreement_passes_with_a_line_per_repository(
     assert (
         "audit:security-config: monumental-archive: private, 7 fields "
         "equal org-private.json, not attached to configuration 265775 "
-        "(12 fields have no repository-level reading)\n"
+        "(13 fields have no repository-level reading)\n"
     ) in out
 
 

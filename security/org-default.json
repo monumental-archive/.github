@@ -10,6 +10,7 @@
   "dependabot_alerts": "enabled",
   "dependabot_security_updates": "disabled",
   "dependabot_delegated_alert_dismissal": "not_set",
+  "dependabot_reachability": "enabled",
   "code_scanning_default_setup": "enabled",
   "code_scanning_default_setup_options": {
     "runner_type": "not_set",
