@@ -2467,7 +2467,9 @@ statements, the identical covered blocks, in 91 s against the leg's
 
 The flags reach the repository's command through `measured` (#1667),
 appended to the GOFLAGS the command has: `-cover -coverpkg=./...
--covermode=atomic -exec=<belt>/go-test-exec`. Measured on go 1.27.4:
+-covermode=atomic`, and an `-exec` that starts the belt's
+`go-test-exec` (#2191: its words quoted, which GOFLAGS and `-exec`
+both split, probed on go 1.27.4). Measured on go 1.27.4:
 
 - A `-coverprofile` in GOFLAGS names one path, and two `go test` runs
   in one command overwrite it; the figure reads low and nothing is red.
@@ -2508,8 +2510,8 @@ the first 16 hex of the sha256 of `rustc -vV`, `gate_cache_key.py
 digest`) and then what `cargo llvm-cov show-env --sh` prints for it,
 so every cargo the command starts builds instrumented there; the rust
 leg runs `cargo llvm-cov report` under the same environment and
-builds nothing. The two share one sourced derivation,
-`mise/rust-coverage-env.sh`. Measured with cargo-llvm-cov 0.9.1 on
+builds nothing. The two share one derivation,
+`belt/coverage_run.py`. Measured with cargo-llvm-cov 0.9.1 on
 release-lab:
 
 - The order is the mechanism. With CARGO_TARGET_DIR exported first,
@@ -4064,7 +4066,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   no `test` task skips clean, as a Python one does.
   **Amended 2026-11-26 (#2105): the run measured is the `test` run
   itself.** The leg runs nothing: the repository's test command runs
-  through `"${ORG_BELT_DIR}/measured" pnpm exec vitest run`, as every
+  through `measured` (`… measured pnpm exec vitest run`), as every
   other language's does, and `measured` appends the coverage flags to
   that run, so the suite runs once per gate, not twice. vitest's
   coverage has no environment switch, so `measured` reads its own
@@ -4090,7 +4092,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   `plpgsql,plpgsql_check` appended to `shared_preload_libraries` and
   `plpgsql_check.profiler=on`. The database lives only for the suite,
   so the reading is taken inside it: the repository's `test` command
-  runs through `mise/measured`, which sets `ORG_PLPGSQL_COVERAGE`
+  runs through `measured`, which sets `ORG_PLPGSQL_COVERAGE`
   naming a directory of reports, and the repository's teardown calls
   `belt plpgsql-coverage collect <conninfo>` before it stops each
   database; the leg then calls `totals` on the reports the teardowns
@@ -4143,7 +4145,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   786 kB with no new dependency, and a start as shipped loads nothing
   new, so the image carries the files and only a test start preloads
   them. The same amendment drops a walk of the `test` task that #1667
-  had already replaced with `mise/measured`.
+  had already replaced with `measured`.
   **Amended 2026-11-20 (#1666):** the first
   build switched the leg on wherever any tracked file carried the
   `LANGUAGE` clause, so a README or a fixture reddened a gate, and

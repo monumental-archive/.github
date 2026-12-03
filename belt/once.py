@@ -21,16 +21,24 @@ directory the clean is emptying.
 Stdlib only.
 """
 
+from __future__ import annotations
+
 import argparse
 import fcntl
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 # The arguments before the command: the marker and the separator.
 
 
-def once(marker: Path, command: list[str]) -> int:
+def once(marker: Path, command: list[str], env: Mapping[str, str] | None = None) -> int:
     """Run the command unless the marker exists, under the marker's lock.
+
+    `env` is the command's environment, this process's when None.
 
     Returns:
         0 when the marker exists or the command succeeded, else the
@@ -41,7 +49,7 @@ def once(marker: Path, command: list[str]) -> int:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if marker.exists():
             return 0
-        status = subprocess.run(command, check=False).returncode
+        status = subprocess.run(command, check=False, env=env).returncode
         if status == 0:
             marker.mkdir()
         return status

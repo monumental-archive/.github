@@ -215,7 +215,7 @@ belt's `measured`:
 
 ```toml
 [tasks.test]
-run = '"${ORG_BELT_DIR}/measured" pytest'
+run = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured pytest'
 ```
 
 With a `.coverage-floor` in the tree, `measured` adds the measurement
@@ -229,8 +229,13 @@ floor it runs the command unchanged. A suite that does not run through
 is red by name.
 
 A Go suite runs the same way, with the repository's own flags:
-`"${ORG_BELT_DIR}/measured" go test -race ./...`. Every `go test` the
-command starts is measured (#1651), so the command names no
+
+```bash
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured go test -race ./...
+```
+
+Every `go test` the command starts is measured (#1651), so the
+command names no
 `-cover`, `-coverprofile`, `-coverpkg`, `-covermode` or `-exec` of its
 own; `measured` refuses one by name.
 
