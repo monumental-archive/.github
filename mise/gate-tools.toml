@@ -92,7 +92,6 @@ when = []
 # writes its scratch tsconfig with it, and tsconfig-references.sh reads
 # the resolved document with it, for lint:types (#2133).
 tasks = [
-  "break:check",
   "commits:check",
   "coverage:check",
   "lint:actions-allowed",

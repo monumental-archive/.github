@@ -31,6 +31,7 @@ import json
 import os
 import re
 import shutil
+from collections import ChainMap
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -143,7 +144,7 @@ def built(**env: str) -> dict[str, str]:
         The variables it adds.
 
     """
-    return pgrx_env.major_env("16", {**os.environ, **env})
+    return pgrx_env.major_env("16", ChainMap(env, os.environ))
 
 
 def per_major(major: int) -> dict[str, str]:
@@ -153,12 +154,12 @@ def per_major(major: int) -> dict[str, str]:
         What the compile at that major adds.
 
     """
-    return pgrx_env.icu_env(str(major), dict(os.environ))
+    return pgrx_env.icu_env(str(major), os.environ)
 
 
 def icu_check(majors: str) -> None:
     """Run the before-any-compile check over `majors`."""
-    pgrx_env.icu_check(majors, dict(os.environ))
+    pgrx_env.icu_check(majors, os.environ)
 
 
 def refused(call: object) -> None:
@@ -459,7 +460,7 @@ def test_an_unpinned_major_is_red(
     postgres_case: PostgresCase, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """No pin for the major: red in pgrx_postgres.py's words, no clone."""
-    refused(lambda: pgrx_env.major_env("17", dict(os.environ)))
+    refused(lambda: pgrx_env.major_env("17", os.environ))
     assert "no Postgres 17.x is pinned" in capsys.readouterr().err
     assert not postgres_case.cache.exists()
 
@@ -492,10 +493,10 @@ def test_each_libclang_name_is_found(postgres_case: PostgresCase) -> None:
     (lib / "libclang.so.19.1").unlink()
     for name in ("libclang-19.so.1", "libclang.dylib"):
         (lib / name).touch()
-        assert pgrx_env.clang(dict(os.environ))["LIBCLANG_PATH"] == str(lib)
+        assert pgrx_env.clang(os.environ)["LIBCLANG_PATH"] == str(lib)
         (lib / name).unlink()
     want = {"CLANG_PATH": str(postgres_case.llvm / "bin" / "clang-19")}
-    assert want == pgrx_env.clang(dict(os.environ))
+    assert want == pgrx_env.clang(os.environ)
 
 
 def test_a_callers_clang_path_is_passed_through_alone(
@@ -622,13 +623,13 @@ def test_one_extension_names_its_default(
 def test_no_default_major_names_none(provision_state: Provision) -> None:
     """An extension whose default names no major: checked, and empty."""
     provision_state.plant(ext=[])
-    assert not pgrx_env.provision(dict(os.environ))
+    assert not pgrx_env.provision(os.environ)
 
 
 def test_no_extension_leaves_it_empty(provision_state: Provision) -> None:
     """No extension: nothing provisioned, the command runs as it is."""
     provision_state.plant(plain=None)
-    assert not pgrx_env.provision(dict(os.environ))
+    assert not pgrx_env.provision(os.environ)
     assert not (provision_state.root / "mise.log").exists()
 
 
@@ -652,7 +653,7 @@ def test_an_unpinned_declared_major_is_red(
     """A declared major with no pin: pgrx_postgres.py's red, no major."""
     provision_state.plant(ext=["pg18"])
     (provision_state.root / "pg.json").write_text("[]", encoding="utf-8")
-    refused(lambda: pgrx_env.provision(dict(os.environ)))
+    refused(lambda: pgrx_env.provision(os.environ))
     assert "no Postgres 17.x is pinned" in capsys.readouterr().err
 
 
@@ -661,12 +662,12 @@ def test_unreadable_metadata_is_red(
 ) -> None:
     """A cargo failing is its own words; metadata of no shape is named."""
     provision_state.metadata("[]")
-    refused(lambda: pgrx_env.provision(dict(os.environ)))
+    refused(lambda: pgrx_env.provision(os.environ))
     err = capsys.readouterr().err.splitlines()
     assert len(err) == 1
     assert err[0].startswith(f"{TASK}: cargo metadata: ")
     stubs(provision_state.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
-    refused(lambda: pgrx_env.provision(dict(os.environ)))
+    refused(lambda: pgrx_env.provision(os.environ))
     assert not capsys.readouterr().err
 
 
@@ -1046,7 +1047,7 @@ def test_not_macos_adds_nothing_and_reads_nothing(one_icu_major: IcuCase) -> Non
     one_icu_major.kernel("Linux")
     assert per_major(18) == NOTHING
     icu_check("18")
-    assert pgrx_env.check("18", dict(os.environ)) == NOTHING
+    assert pgrx_env.check("18", os.environ) == NOTHING
     assert not (one_icu_major.root / "mise.log").exists()
 
 
@@ -1057,7 +1058,7 @@ def test_sdk_correction_adds_no_icu(one_icu_major: IcuCase) -> None:
         "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot /sdk parent-b",
         "CFLAGS": "-isysroot /sdk parent-c",
     }
-    assert want == pgrx_env.sdk(dict(os.environ))
+    assert want == pgrx_env.sdk(os.environ)
 
 
 def test_no_sdk_is_red_with_the_remedy(
@@ -1065,7 +1066,7 @@ def test_no_sdk_is_red_with_the_remedy(
 ) -> None:
     """An xcrun naming no SDK: the Command Line Tools to install."""
     stubs(one_icu_major.root / "bin", xcrun=NO_XCRUN_STUB)
-    refused(lambda: pgrx_env.sdk(dict(os.environ)))
+    refused(lambda: pgrx_env.sdk(os.environ))
     want = [f"{TASK}: xcrun could not name an SDK — install the Command Line Tools"]
     assert want == capsys.readouterr().err.splitlines()
 
@@ -1135,8 +1136,8 @@ def test_each_compile_sees_its_own_and_the_parent_keeps_its_flags(
     with_icu: IcuCase,
 ) -> None:
     """Sequential compiles: no major's include path reaches the next."""
-    assert with_icu.exported("78.3") == pgrx_env.major_env("17", dict(os.environ))
-    assert with_icu.exported("79.1") == pgrx_env.major_env("18", dict(os.environ))
+    assert with_icu.exported("78.3") == pgrx_env.major_env("17", os.environ)
+    assert with_icu.exported("79.1") == pgrx_env.major_env("18", os.environ)
     assert {name: os.environ[name] for name in PARENT} == PARENT
 
 
@@ -1145,7 +1146,7 @@ def test_missing_headers_refuse_the_compile(
 ) -> None:
     """A major whose headers are not pinned reds before its compile."""
     with_icu.icu({"78.3": True})
-    refused(lambda: pgrx_env.major_env("18", dict(os.environ)))
+    refused(lambda: pgrx_env.major_env("18", os.environ))
     assert other_pinned(18, 79, "78.3") == capsys.readouterr().err.splitlines()[0]
 
 
@@ -1157,7 +1158,7 @@ def test_check_is_the_sdk_and_the_icu_check(
         "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot /sdk parent-b",
         "CFLAGS": "-isysroot /sdk parent-c",
     }
-    assert want == pgrx_env.check("17,18", dict(os.environ))
+    assert want == pgrx_env.check("17,18", os.environ)
     assert pgrx_env.main(["check", "17,18"]) == 0
     with_icu.icu({"79.1": True})
     assert pgrx_env.main(["check", "17,18"]) == 1
