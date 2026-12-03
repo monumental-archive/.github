@@ -1,29 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-tracked=() && org_tracked_read tracked ':!vendor/**' "*.sql"
-[[ -n ${tracked[0]+set} ]] || {
+sql=() && org_tracked_read sql ':!vendor/**' "*.sql"
+[[ -n ${sql[0]+set} ]] || {
   echo "lint:sql: no SQL tracked, skipped"
   exit 0
 }
-# Assigned first: a red derivation must red the task, never read as
-# "the belt owns nothing" and hand sqlfluff the snapshots.
-owned=$("${ORG_BELT_DIR:?}/pg-snapshots.sh")
-owned=$(cut -f1 <<< "${owned}")
-files=()
-skipped=0
-for file in "${tracked[@]}"; do
-  case $'\n'"${owned}"$'\n' in
-    *$'\n'"${file}"$'\n'*) skipped=$((skipped + 1)) ;;
-    *) files+=("${file}") ;;
-  esac
-done
-[[ -n ${files[0]+set} ]] || {
-  echo "lint:sql: only belt-owned SQL tracked (${skipped} pg-schema snapshot(s)), skipped"
-  exit 0
-}
-printf '%s\0' "${files[@]}" | xargs -0 sqlfluff lint --config "${ORG_BELT_DIR}/sqlfluff.cfg" || {
-  org_finding "" "findings above — run fix:sql for the fixable ones; the rest by hand"
-  exit 1
-}
-count=$(printf '%s\0' "${files[@]}" | tr -cd '\0' | wc -c | tr -d " ")
-echo "lint:sql: ${count} file(s) linted, ${skipped} pg-schema snapshot(s) left to lint:pg-schema"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" sql-lint lint

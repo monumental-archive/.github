@@ -1,21 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-tracked=() && org_tracked_read tracked ':!vendor/**' "*.sql"
-[[ -n ${tracked[0]+set} ]] || {
+sql=() && org_tracked_read sql ':!vendor/**' "*.sql"
+[[ -n ${sql[0]+set} ]] || {
   echo "fix:sql: no SQL tracked, skipped"
   exit 0
 }
-owned=$("${ORG_BELT_DIR:?}/pg-snapshots.sh")
-owned=$(cut -f1 <<< "${owned}")
-files=()
-for file in "${tracked[@]}"; do
-  case $'\n'"${owned}"$'\n' in
-    *$'\n'"${file}"$'\n'*) ;;
-    *) files+=("${file}") ;;
-  esac
-done
-[[ -n ${files[0]+set} ]] || {
-  echo "fix:sql: only belt-owned SQL tracked, skipped"
-  exit 0
-}
-printf '%s\0' "${files[@]}" | xargs -0 sqlfluff fix --config "${ORG_BELT_DIR}/sqlfluff.cfg" --force
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" sql-lint fix

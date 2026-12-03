@@ -864,10 +864,11 @@ dir = "{{cwd}}"
 # exactly that — so sqlfluff's fixes would make the snapshot differ
 # from its generator, and its findings are a red no edit can clear.
 # The snapshots are left out of the file list handed to sqlfluff, and
-# they are named by pg-snapshots.sh, the helper `lint:pg-schema` takes
-# them from: derived from the extension crates, never a filename match,
-# so a hand-written `schema.snapshot.sql` outside an extension is still
-# linted. A repository's own .sqlfluffignore keeps working beside it.
+# they are named by `belt pg-snapshots`, the derivation `lint:pg-schema`
+# takes them from: derived from the extension crates, never a filename
+# match, so a hand-written `schema.snapshot.sql` outside an extension is
+# still linted. A repository's own .sqlfluffignore keeps working beside
+# it.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/sql"
 
 [tasks."fix:sql"]
