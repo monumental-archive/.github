@@ -278,19 +278,19 @@ jobs:
           # measurement of the tree the plan describes. Everything else
           # the commit carries is the plan's own file list (stele#155).
           EXTRA_FILES: ${{ steps.upgrade.outputs.files }} ${{ steps.floor.outputs.files }}
-        run: .org-canon/release/open-release-pr.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt release-pr open'
 
       - name: Close a Release PR left with nothing to release
         # Merging a Release PR is the commitment point, and its title
         # names a version: one left open when main holds nothing to
         # release would tag a version that exists, or one main no longer
         # carries. The branch is the prepare step's output, never the
-        # plan's — a nothing plan names no branch. The script makes the
+        # plan's — a nothing plan names no branch. The command makes the
         # same head check as the step above, so a stale run cannot close
         # a PR a newer run just opened.
         if: steps.prepare.outputs.release == 'false'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           RELEASE_BRANCH: ${{ steps.prepare.outputs.branch }}
-        run: .org-canon/release/close-release-pr.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt release-pr close'
 ...
