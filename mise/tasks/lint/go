@@ -1,37 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-mods=() && org_tracked_read mods ':!vendor/**' "go.mod" "*/go.mod" "*/*/go.mod"
-[[ -n ${mods[0]+set} ]] || {
-  echo "lint:go: no go.mod tracked, skipped"
-  exit 0
-}
-# A repo with a go.mod has go pinned as a build input; go absent is a
-# broken toolchain, and skipping would be the vacuous-success failure.
-command -v go > /dev/null || {
-  org_finding "" "go.mod present but go missing — pin go in mise.toml"
-  exit 1
-}
-command -v golangci-lint > /dev/null || {
-  org_finding "" "golangci-lint missing from the belt"
-  exit 1
-}
-# The one language config that stays repo-side: it names the module path
-# (gci's import prefix) and, in stele, wrapcheck globs for that module's
-# own packages. Per-repo CONTENT, like deny.toml's skips — the belt can
-# deliver a config, not invent a repo's identity (#445).
-if ! org_tracked_has ".golangci.yml"; then
-  org_finding "" "Go is tracked but no .golangci.yml is — copy scaffold/.golangci.yml (#392)" \
-    "without it golangci-lint runs its five default linters, not the org's default: all"
-  exit 1
-fi
-count=0
-for m in "${mods[@]}"; do
-  count=$((count + 1))
-  d=$(dirname "${m}")
-  cache="$(cd "${d}" && git rev-parse --absolute-git-dir)/golangci-lint"
-  (cd "${d}" && export GOLANGCI_LINT_CACHE="${cache}" && golangci-lint run) || {
-    org_finding "${d}" "findings above — run fix:go for the fixable ones and the format; the rest by hand"
-    exit 1
-  }
-done
-echo "lint:go: ${count} module(s) linted and format-checked"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" go-lint
