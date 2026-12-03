@@ -7,9 +7,7 @@ files=() && action_files files
   echo "lint:actions-allowed: no workflows or actions, skipped"
   exit 0
 }
-# shellcheck source=mise/identity.sh
-. "${ORG_BELT_DIR}/identity.sh"
-canon_owner=$(org_identity owner)
+canon_owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
 # The list is mise/actions-allowed.sh, the one copy this lint and
 # audit:actions-allowlist both read. An array, quoted at every use: as
 # one unquoted string, `actions/*` expanded against the working

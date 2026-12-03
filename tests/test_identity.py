@@ -124,3 +124,11 @@ def test_no_field_is_a_usage_error() -> None:
     with pytest.raises(SystemExit) as stopped:
         identity.main([])
     assert stopped.value.code == support.USAGE
+
+
+def test_a_tree_handed_in_is_read_without_the_environment(
+    declared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`field(name, canon)` reads that tree's declaration, whatever is stated."""
+    monkeypatch.delenv("ORG_CANON_DIR")
+    assert identity.field("repo", declared.parent.parent) == ".github"

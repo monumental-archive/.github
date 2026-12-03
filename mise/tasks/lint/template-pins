@@ -7,9 +7,7 @@ files=() && workflow_template_files files
   echo "lint:template-pins: no workflow-templates/, skipped"
   exit 0
 }
-# shellcheck source=mise/identity.sh
-. "${ORG_BELT_DIR}/identity.sh"
-owner=$(org_identity owner)
-repo=$(org_identity repo)
+owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
+repo=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity repo)
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" template-pins "${owner}/${repo}" \
   "${files[@]}"

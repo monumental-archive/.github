@@ -3417,7 +3417,7 @@ dir = "{{cwd}}"
 # command, and the lab's literal sat frozen at the signer's FIRST commit
 # while its uses: line was bumped twice — every dispatch a guaranteed
 # identity mismatch, silently.
-# identity.sh fails closed on a missing field, so the helper is never
+# `belt identity` fails closed on a missing field, so the helper is never
 # handed an empty signer. The logic is belt/signer_pin.py (#1911).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/signer-pin"
 

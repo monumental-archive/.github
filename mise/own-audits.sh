@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one reader of "which audit:* tasks does THIS repository define"
 # (#704). Sourced by belt tasks (`. "${ORG_BELT_DIR}/own-audits.sh"`),
-# never executed, on identity.sh's footing and for identity.sh's reason:
+# never executed, as the canon identity has one reader (#579), and why:
 # two callers need this set — the `audit` aggregator that RUNS them and
 # `lint:audit-scheduled` that proves something runs them — and a fact
 # derived at two sites with no join is exactly the seam #358 named.

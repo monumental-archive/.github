@@ -31,24 +31,28 @@ class IdentityError(Exception):
     """The declaration cannot produce a field; the text says why."""
 
 
-def declaration() -> Path:
-    """Name the declaration in the canon tree the environment states.
+def declaration(canon: Path | None = None) -> Path:
+    """Name the declaration in a canon tree.
 
     Returns:
-        `${ORG_CANON_DIR}/security/identity.toml`.
+        `<canon>/security/identity.toml`, the tree ORG_CANON_DIR states
+        unless one is handed in.
 
     Raises:
-        IdentityError: ORG_CANON_DIR is unset or empty.
+        IdentityError: no tree handed in, and ORG_CANON_DIR is unset or
+            empty.
 
     """
-    canon = os.environ.get("ORG_CANON_DIR")
-    if not canon:
-        raise IdentityError(NO_BELT)
-    return Path(canon) / "security" / "identity.toml"
+    if canon is None:
+        stated = os.environ.get("ORG_CANON_DIR")
+        if not stated:
+            raise IdentityError(NO_BELT)
+        canon = Path(stated)
+    return canon / "security" / "identity.toml"
 
 
-def field(name: str) -> str:
-    """Read one field of the declaration.
+def field(name: str, canon: Path | None = None) -> str:
+    """Read one field of the declaration, in `canon` or ORG_CANON_DIR's tree.
 
     Returns:
         The field's value.
@@ -58,7 +62,7 @@ def field(name: str) -> str:
             not TOML, or no string under the name.
 
     """
-    path = declaration()
+    path = declaration(canon)
     try:
         text = path.read_bytes()
     except FileNotFoundError:

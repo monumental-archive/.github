@@ -23,10 +23,8 @@ for f in "${files[@]}"; do
     rc=1
   fi
   [[ ${f} == scaffold/.bestpractices.json ]] || continue
-  # shellcheck source=mise/identity.sh
-  . "${ORG_BELT_DIR:?}/identity.sh"
-  canon_owner=$(org_identity owner)
-  canon_repo=$(org_identity repo)
+  canon_owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
+  canon_repo=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity repo)
   canon_url="https://github.com/${canon_owner}/${canon_repo}/"
   # Mixed case is real: require_2FA, secure_2FA.
   status_re='^  "[A-Za-z0-9_]+_status": "[^"]*",?$'

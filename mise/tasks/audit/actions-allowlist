@@ -19,9 +19,7 @@ command -v gh > /dev/null || {
 # named. The org-scoped endpoint needs an org-admin-capable token
 # (AUDIT_TOKEN via the audit environment in CI); the default job token
 # cannot perform it.
-# shellcheck source=mise/identity.sh
-. "${ORG_BELT_DIR:?}/identity.sh"
-canon_owner=$(org_identity owner)
+canon_owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
 if ! live=$(gh api "orgs/${canon_owner}/actions/permissions/selected-actions" 2> /dev/null); then
   org_finding "" "could not read orgs/${canon_owner}/actions/permissions/selected-actions" \
     "no comparison was made — this red is 'unreadable', not 'drifted'." \
@@ -39,7 +37,7 @@ live_patterns=$(jq -r '.patterns_allowed | sort | join(" ")' <<< "${live}")
 # grep, so a list with nothing left is empty, never an exit status;
 # and an empty list is refused by name rather than compared.
 # shellcheck source=mise/actions-allowed.sh
-. "${ORG_BELT_DIR}/actions-allowed.sh"
+. "${ORG_BELT_DIR:?}/actions-allowed.sh"
 belt_list=$(org_actions_allowed "${canon_owner}")
 belt_patterns=$(awk '$0 != "actions/*" && $0 != "github/*"' <<< "${belt_list}" \
   | LC_ALL=C sort | tr "\n" " " | sed "s| $||")

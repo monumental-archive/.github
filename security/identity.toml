@@ -7,8 +7,8 @@
 # walk) is deliberately absent: scope is the environment's to supply,
 # as `GITHUB_REPOSITORY_OWNER`, and the belt keeps one spelling of it.
 #
-# Read via `${ORG_BELT_DIR}/identity.sh`, the one reader — tasks never
-# parse this file themselves, so the belt cannot disagree with itself
+# Read via `belt identity` (belt/identity.py), the one reader — tasks
+# never parse this file themselves, so the belt cannot disagree with itself
 # about what a field means. An adopter of the belt states their own
 # facts here instead of grepping the tasks.
 

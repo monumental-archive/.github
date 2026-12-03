@@ -170,7 +170,8 @@ class Planted:
             "security/identity.toml",
             stubs={"security/scorecard-floors.txt": "alpha 5.0\nbeta 5.0\n"},
         )
-        self.env = tools.env(
+        self.make_env = tools.env
+        self.env = self.make_env(
             tmp,
             ORG_CANON_DIR=str(self.tree),
             GITHUB_REPOSITORY_OWNER=OWNER,
