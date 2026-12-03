@@ -4388,8 +4388,9 @@ dir = "{{cwd}}"
 # permanent record can no longer contradict the tree that produced it
 # (the v0.22.1 sandbox record said MIT for a 0BSD repo, credited to a
 # machine account — both fields were fallbacks nothing checked).
-# CITATION_OUT overrides the output path; lint:citation renders through
-# it to prove the committed file agrees without writing the tree.
+# The render is belt/citation.py; lint:citation derives through it in
+# its own process to prove the committed file agrees without writing
+# the tree.
 #
 # authors is the one field that is a claim about people rather than a
 # fact about a tree: derived from SPDX-PackageSupplier, honest at one
@@ -4411,7 +4412,7 @@ dir = "{{cwd}}"
 # clean where neither condition applies — a linter that cannot skip
 # cannot be universal.
 # The logic is belt/citation_check.py (#1911); the render it compares
-# against is mise/citation.sh, fix:citation's.
+# against is belt/citation.py, fix:citation's.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/citation"
 
 [tasks."fix:badges"]
