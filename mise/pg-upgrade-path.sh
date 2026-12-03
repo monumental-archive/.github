@@ -38,7 +38,7 @@
 # them "burned", which is green and untrue in the second case.
 #
 # So it does not infer. `.pgrx-installable` is DERIVED STATE written by
-# release/generate-pgrx-upgrade.sh from the same forge walk that picks
+# `belt generate-pgrx-upgrade` from the same forge walk that picks
 # the derivation's predecessor: which versions a non-draft release still
 # carries tarballs for, and therefore which versions a database can be
 # sitting on. This reads that record as data — no forge call of its own,
@@ -77,7 +77,7 @@ fi
 
 # The derived record, at the repository root beside `.coverage-floor` and
 # for the same reason (#652, #825). This name is also written by
-# release/generate-pgrx-upgrade.sh; the two are released together at one
+# `belt generate-pgrx-upgrade`; the two are released together at one
 # canon resolution, and the end-to-end row in
 # tests/release/test_generate_pgrx_upgrade.py derives a tree and lints it, so a
 # rename on one side reds rather than silently reading nothing.
