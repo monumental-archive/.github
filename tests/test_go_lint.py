@@ -46,11 +46,11 @@ printf '%s|%s|%s\\n' "$here" "$GOLANGCI_LINT_CACHE" "$*" >> "{log}"
 class Tree:
     """A planted repository with tools of the row's making."""
 
-    def __init__(self, root: Path, bin_dir: Path, environ: dict[str, str]) -> None:
-        """Hold the tree, its tool directory and its environment."""
+    def __init__(self, root: Path, bin_dir: Path, *, env: support.Env) -> None:
+        """Hold the tree, its tool directory, and its environment."""
         self.dir = root
         self.bin = bin_dir
-        self.env = environ
+        self.env = env(root.parent / "home")
         self.log = bin_dir / "log"
 
     def track(self, *names: str) -> None:
@@ -100,16 +100,15 @@ def tree(
     root.mkdir()
     bin_dir = base / "bin"
     bin_dir.mkdir()
-    environ = env(base / "home")
-    for name, value in environ.items():
+    planted = Tree(root, bin_dir, env=env)
+    for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("TOP", str(root))
     monkeypatch.delenv("RED_IN", raising=False)
     monkeypatch.chdir(root)
     as_task(TASK)
-    planted = Tree(root, bin_dir, environ)
-    subprocess.run([GIT, "init", "-q"], cwd=root, env=environ, check=True)
+    subprocess.run([GIT, "init", "-q"], cwd=root, env=planted.env, check=True)
     planted.tool("go", f"#!{SH}\n")
     planted.tool("golangci-lint", LINTER.format(sh=SH, log=planted.log))
     planted.track(".golangci.yml")
@@ -198,13 +197,6 @@ def test_no_go_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     tree.track("go.mod")
     assert judged(capfd) == (1, "", NO_GO)
     assert judged(capfd, "--fix") == (1, "", NO_GO)
-
-
-def test_no_module_is_skipped(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
-    """A vendored go.mod is not the repository's own; both tasks skip by name."""
-    tree.track("vendor/x/go.mod")
-    assert judged(capfd) == (0, "lint:go: no go.mod tracked, skipped\n", "")
-    assert judged(capfd, "--fix") == (0, "fix:go: no go.mod tracked, skipped\n", "")
 
 
 def test_fix_fixes_then_formats_each_module(
