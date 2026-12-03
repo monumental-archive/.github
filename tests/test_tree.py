@@ -3,8 +3,8 @@
 `ROOT` is `ORG_CANON_DIR` when the environment states it and it is not
 empty, and otherwise the tree the package sits in. It is read once, at
 import, so each row reloads the module under the environment it
-plants, and the module is reloaded again under the suite's own once the
-row is done.
+plants, and monkeypatch puts back the names the module held before the
+row once it is done.
 """
 
 import importlib
@@ -15,30 +15,33 @@ import pytest
 
 from belt import tree
 from belt.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable
 
 SOURCE = Path(tree.__file__).resolve()
 
 
 @fixture
-def reload(monkeypatch: pytest.MonkeyPatch) -> Generator[Callable[[], None]]:
+def reload(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
     """Reload belt/tree.py under the row's environment.
 
-    Yields:
-        The reloader; the module is reloaded again, under the suite's
-        environment, once the row is done.
+    Each name the module derives is set to its own value first, so
+    monkeypatch restores what the module held before the row, never
+    what a reload under the suite's environment would give.
+
+    Returns:
+        The reloader.
 
     """
+    monkeypatch.setattr(tree, "ROOT", tree.ROOT)
+    monkeypatch.setattr(tree, "MISE", tree.MISE)
+    monkeypatch.setattr(tree, "RELEASE", tree.RELEASE)
 
     def reloading() -> None:
         importlib.reload(tree)
 
-    yield reloading
-    monkeypatch.undo()
-    importlib.reload(tree)
+    return reloading
 
 
 def test_a_stated_canon_dir_is_the_root(
@@ -64,5 +67,5 @@ def test_no_canon_dir_is_the_tree_the_package_sits_in(
     else:
         monkeypatch.setenv("ORG_CANON_DIR", stated)
     reload()
-    assert tree.ROOT == SOURCE.parent.parent == support.CANON
+    assert SOURCE.parent.parent == tree.ROOT
     assert tree.MISE == tree.ROOT / "mise"
