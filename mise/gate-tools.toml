@@ -105,7 +105,6 @@ tasks = [
   "lint:canon-pins",
   "lint:citation",
   "lint:commits",
-  "lint:deny",
   "lint:from-digests",
   "lint:fuzz-build",
   "lint:gate-stub",

@@ -2043,7 +2043,7 @@ dir = "{{cwd}}"
 # The gate half of the dependency track (docs/dependency-track.md):
 # bans, licenses and sources over the lock, each `[[bans.skip]]` tested
 # for necessity, and no advisory `ignore` (#1926). The body is
-# mise/deny-lint.sh, which says why each step is there.
+# belt/deny_lint.py, which says why each step is there.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/deny"
 
 [tasks."audit:deny"]
@@ -2053,7 +2053,7 @@ dir = "{{cwd}}"
 # property of the feed, not the diff. The exit is the canon's decision
 # in security/vex/, written once: cargo-deny's scan is judged by `stele
 # assert advisories`, as audit:go-vulns is, and a repository keeps no
-# advisory `ignore` (#1926). The body is mise/deny-audit.sh.
+# advisory `ignore` (#1926). The body is belt/deny_audit.py.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/deny"
 
 [tasks."lint:rust"]
