@@ -1,16 +1,16 @@
 """The body of `audit:mutants` (#1336, property 1; #2191).
 
-One leg per language, each its own: a delivered shell file,
-`mise/mutants-<language>.sh`, or the belt's `mutants-<language>`
-command where the leg is Python's own (#2177). A language is one added
-name in LEGS; tests/test_task_contract.py holds LEGS to the legs the
-belt delivers.
+One leg per language, named in LEGS with how it runs: the belt's own
+module's `main`, called in process, or a delivered shell file,
+`mise/mutants-<language>.sh`, run by bash as a child until its own box
+moves it into the package (#2191), when its entry becomes its `main`.
+A language is one added entry; tests/test_task_contract.py holds LEGS
+to the legs the belt delivers.
 
 EVERY LEG RUNS, THEN THE RED ONES ARE NAMED: one language's survivors
-must not hide another's. Each leg is a child process, so one leg's
-crash is that leg's red and the next still runs. Unset, MUTANTS_LEG
-runs every leg; set, it selects one (repo-mutants.yml's per-language
-jobs). A MUTANTS_LEG naming no leg is red, never a run of nothing.
+must not hide another's. Unset, MUTANTS_LEG runs every leg; set, it
+selects one (repo-mutants.yml's per-language jobs). A MUTANTS_LEG
+naming no leg is red, never a run of nothing.
 """
 
 from __future__ import annotations
@@ -21,11 +21,12 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import belt_scripts, findings, mutants_python
 
-# The languages, in the order a local run runs them.
-LEGS = ("go", "python", "rust", "typescript")
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 SELECT = "MUTANTS_LEG"
 
@@ -43,21 +44,65 @@ def unset(name: str) -> int:
     return 1
 
 
-def leg(language: str, belt: Path, canon: Path) -> int:
-    """Run one leg as a child: its shell file, else its belt command.
+def shell(script: Path) -> int:
+    """Run a delivered shell leg as a child.
 
     Returns:
         The leg's status.
 
     """
-    shell = belt / f"mutants-{language}.sh"
-    if shell.is_file():
-        argv = [BASH, str(shell)]
-    else:
-        argv = [sys.executable, "-I", str(canon / "belt"), f"mutants-{language}"]
     sys.stdout.flush()
     sys.stderr.flush()
-    return subprocess.run(argv, check=False).returncode
+    return subprocess.run([BASH, str(script)], check=False).returncode
+
+
+def go(belt: Path) -> int:
+    """Run the Go leg, mise/mutants-go.sh.
+
+    Returns:
+        The leg's status.
+
+    """
+    return shell(belt_scripts.script(belt, "mutants-go.sh"))
+
+
+def python(_belt: Path) -> int:
+    """Run the Python leg, `belt mutants-python`, in process.
+
+    Returns:
+        The leg's status.
+
+    """
+    return mutants_python.main([])
+
+
+def rust(belt: Path) -> int:
+    """Run the Rust leg, mise/mutants-rust.sh.
+
+    Returns:
+        The leg's status.
+
+    """
+    return shell(belt_scripts.script(belt, "mutants-rust.sh"))
+
+
+def typescript(belt: Path) -> int:
+    """Run the TypeScript leg, mise/mutants-typescript.sh.
+
+    Returns:
+        The leg's status.
+
+    """
+    return shell(belt_scripts.script(belt, "mutants-typescript.sh"))
+
+
+# The languages, in the order a local run runs them, and how each runs.
+LEGS: dict[str, Callable[[Path], int]] = {
+    "go": go,
+    "python": python,
+    "rust": rust,
+    "typescript": typescript,
+}
 
 
 def main(argv: list[str]) -> int:
@@ -75,9 +120,6 @@ def main(argv: list[str]) -> int:
     belt = os.environ.get("ORG_BELT_DIR")
     if not belt:
         return unset("ORG_BELT_DIR")
-    canon = os.environ.get("ORG_CANON_DIR")
-    if not canon:
-        return unset("ORG_CANON_DIR")
     selected = os.environ.get(SELECT, "")
     run = [lang for lang in LEGS if selected in {"", lang}]
     if not run:
@@ -87,7 +129,7 @@ def main(argv: list[str]) -> int:
             " (mise/mutants-<language>.sh or belt mutants-<language>)",
         )
         return 1
-    red = [lang for lang in run if leg(lang, Path(belt), Path(canon)) != 0]
+    red = [lang for lang in run if LEGS[lang](Path(belt)) != 0]
     if red:
         findings.finding("", f"red leg(s): {' '.join(red)}")
         return 1

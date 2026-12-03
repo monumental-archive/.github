@@ -1,19 +1,20 @@
 """`belt mutants`, the body of audit:mutants (#1336, #2191).
 
-Every row calls the command in process against a planted belt whose
-legs only say they ran: a shell leg where the belt delivers one
-(`mise/mutants-<language>.sh`), a command leg where the leg is the
-belt's own `mutants-<language>`. MUTANTS_LEG selects one leg; unset,
-every leg runs; a red leg is named, by language, after every leg ran.
+Every row calls the command in process against legs that only say
+they ran: a planted belt's `mise/mutants-<language>.sh` for a shell
+leg, and `mutants_python.main` replaced for the leg the package runs
+in process. MUTANTS_LEG selects one leg; unset, every leg runs; a red
+leg is named, by language, after every leg ran.
 """
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import mutants
+from belt import mutants, mutants_python
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -22,33 +23,26 @@ if TYPE_CHECKING:
 
 TASK = "audit:mutants"
 
-# A command leg's stand-in: says it ran, red when the row plants one.
-STUB_COMMAND_LEG = """\
-import os
+# The legs the belt still runs as shell, each by its delivered file.
+SHELL = ("go", "rust", "typescript")
 
-
-def main(argv: list[str]) -> int:
-    print("ran {lang}", flush=True)
-    return 1 if "{lang}" in os.environ.get("PLANT_RED", "").split() else 0
-"""
-
-# A shell leg's stand-in, the same.
+# A shell leg's stand-in: says it ran, red when the row plants one.
 STUB_SHELL_LEG = """\
 echo "ran {lang}"
 [[ " ${{PLANT_RED:-}} " != *" {lang} "* ]]
 """
 
 
-def leg_stub(lang: str) -> tuple[str, str]:
-    """Plant one leg that only says it ran, where the belt keeps it.
+def stub_python(argv: list[str]) -> int:
+    """Stand in for the Python leg: say it ran, red when the row plants one.
 
     Returns:
-        The stub's path in the planted belt and its text.
+        1 when PLANT_RED names python, else 0.
 
     """
-    if (support.MISE / f"mutants-{lang}.sh").exists():
-        return f"mutants-{lang}.sh", STUB_SHELL_LEG.format(lang=lang)
-    return f"belt/mutants_{lang}.py", STUB_COMMAND_LEG.replace("{lang}", lang)
+    assert argv == []
+    print("ran python", flush=True)
+    return 1 if "python" in os.environ.get("PLANT_RED", "").split() else 0
 
 
 @fixture
@@ -61,15 +55,23 @@ def planted(
         The planted belt directory (ORG_BELT_DIR).
 
     """
-    mise = belt(tmp_path / "canon", stubs=dict(map(leg_stub, mutants.LEGS)))
+    stubs = {f"mutants-{lang}.sh": STUB_SHELL_LEG.format(lang=lang) for lang in SHELL}
+    mise = belt(tmp_path / "canon", stubs=stubs)
+    monkeypatch.setattr(mutants_python, "main", stub_python)
     monkeypatch.setenv("ORG_BELT_DIR", str(mise))
-    monkeypatch.setenv("ORG_CANON_DIR", str(mise.parent))
     monkeypatch.setenv("MISE_TASK_NAME", TASK)
     monkeypatch.delenv("MUTANTS_LEG", raising=False)
     monkeypatch.delenv("PLANT_RED", raising=False)
     monkeypatch.delenv("ORG_FINDINGS", raising=False)
     monkeypatch.delenv("RUNNER_TEMP", raising=False)
     return mise
+
+
+def test_every_leg_is_shell_or_in_process() -> None:
+    """The table is the stubs': the Python leg in process, the rest shell."""
+    assert sorted(mutants.LEGS) == sorted((*SHELL, "python"))
+    for lang in SHELL:
+        assert (support.MISE / f"mutants-{lang}.sh").is_file()
 
 
 @pytest.mark.usefixtures("planted")
@@ -134,16 +136,15 @@ def test_unknown_leg_is_red_by_name(
 
 
 @pytest.mark.usefixtures("planted")
-@pytest.mark.parametrize("name", ["ORG_BELT_DIR", "ORG_CANON_DIR"])
 def test_an_unstated_belt_is_red_by_name(
-    name: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No belt stated runs no leg, and says which variable is unset."""
-    monkeypatch.delenv(name)
+    """No belt stated runs no leg, and says the variable is unset."""
+    monkeypatch.delenv("ORG_BELT_DIR")
     assert mutants.main([]) == 1
     said = capfd.readouterr()
     assert not said.out
-    assert said.err.splitlines() == [f"{TASK}: {name}: unset — no belt"]
+    assert said.err.splitlines() == [f"{TASK}: ORG_BELT_DIR: unset — no belt"]
 
 
 def test_an_argument_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
