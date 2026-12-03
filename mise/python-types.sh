@@ -63,22 +63,6 @@ running=$(mypy --version | awk '{ print $2 }')
   exit 1
 }
 
-# Fill the named array with one population's files, read NUL-safely
-# from a file so the command's status is the function's.
-population() {
-  local into=$1 list i=0
-  shift
-  list=$(mktemp) || return 1
-  if ! "${ORG_PYTHON}" -I "${belt%/*}/belt" python-populations "$@" > "${list}"; then
-    rm -- "${list}"
-    return 1
-  fi
-  while IFS= read -r -d '' "${into}[i]"; do i=$((i + 1)); done < "${list}"
-  # The read that met the end set one more, empty, element.
-  unset "${into}[i]"
-  rm -- "${list}"
-}
-
 # The venv's files go to the pytest venv's interpreter, which the
 # belt's one check asks sits on the belt's Python (#1788); the rest go
 # to `python3`. With no pytest, there is one population.
@@ -88,8 +72,9 @@ venv=()
 rest=("${args[@]}")
 if command -v pytest > /dev/null; then
   venv_exe=$("${ORG_PYTHON}" -I "${belt%/*}/belt" tool-python "${label}" pytest) || exit 1
-  population venv venv "${args[@]}" || exit 1
-  rest=() && population rest python3 "${args[@]}" || exit 1
+  # Each population's files, NUL-separated (tracked.sh's org_nul_read).
+  org_nul_read venv "${ORG_PYTHON}" -I "${belt%/*}/belt" python-populations venv "${args[@]}" || exit 1
+  rest=() && org_nul_read rest "${ORG_PYTHON}" -I "${belt%/*}/belt" python-populations python3 "${args[@]}" || exit 1
 fi
 
 red=0
