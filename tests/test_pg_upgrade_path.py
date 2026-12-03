@@ -31,8 +31,9 @@ obligation.
 The trees are real: a control file, a crate `cargo pkgid` can resolve,
 a tracked upgrade graph, and `git ls-files` answering for all of it,
 because that is what the command reads. The command runs in process,
-in the tree (`monkeypatch.chdir`); cargo and git are its children. The lockfile is generated
-`--offline` (the crates have no dependencies, so nothing is fetched).
+in the tree (`monkeypatch.chdir`); cargo and git are its children. The
+lockfile is generated `--offline` (the crates have no dependencies, so
+nothing is fetched).
 
 GIT ENVIRONMENT IS SCRUBBED, deliberately — see #857. `git` reads
 `GIT_DIR` and `GIT_INDEX_FILE` from the environment and applies them
@@ -224,7 +225,10 @@ def test_a_target_only_version_absent_from_the_record_passes(
 ) -> None:
     """1.3.1 burned: no release carries it, so nothing can be on it."""
     status, out = Tree(
-        tmp_path, edges=PLANTED, record=record_file("demo_pg 1.3.2 1.2.3 1.2.2"), env=env
+        tmp_path,
+        edges=PLANTED,
+        record=record_file("demo_pg 1.3.2 1.2.3 1.2.2"),
+        env=env,
     ).lint(monkeypatch, capfd)
     assert status == 0, out
     assert "nothing can be installed on it" in out
@@ -300,7 +304,7 @@ def test_no_record_does_not_claim_every_published_version_reaches(
     env: support.Env,
 ) -> None:
     """The success line is the one #825 was filed about. Bound it."""
-    status, out = Tree(tmp_path, edges=PLANTED, env=env).lint(monkeypatch, capfd)
+    _, out = Tree(tmp_path, edges=PLANTED, env=env).lint(monkeypatch, capfd)
     assert "every published demo_pg version" not in out
     assert "was not checked" in out
 
@@ -378,7 +382,8 @@ def test_an_empty_graph_is_a_first_publish_and_skips_clean(
     env: support.Env,
 ) -> None:
     """No upgrade scripts means no published predecessor to strand."""
-    status, out = Tree(tmp_path, version="1.0.0", edges=[], env=env).lint(monkeypatch, capfd)
+    tree = Tree(tmp_path, version="1.0.0", edges=[], env=env)
+    status, out = tree.lint(monkeypatch, capfd)
     assert status == 0, out
     assert "first publish has no predecessor" in out
 
@@ -420,7 +425,7 @@ def test_only_the_record_sourced_accusation_is_explained(
     from the filenames. Printing it for every stranded version buried
     the one line that did.
     """
-    status, out = Tree(
+    _, out = Tree(
         tmp_path,
         version="1.4.0",
         edges=PLANTED,
@@ -481,7 +486,11 @@ def judged(
         (tmp_path / RECORD).write_text(record, encoding="utf-8")
     track(tmp_path)
     version = planted.get("version", CURRENT)
-    monkeypatch.setattr(pg_upgrade_path, "crate_version", lambda _: version)
+
+    def resolved(_crate_dir: str) -> str:
+        return version
+
+    monkeypatch.setattr(pg_upgrade_path, "crate_version", resolved)
     monkeypatch.chdir(tmp_path)
     return pg_upgrade_path.main([])
 
@@ -590,7 +599,7 @@ def test_a_crate_version_cargo_cannot_resolve_is_refused(
 
 
 @pytest.mark.parametrize(
-    ("record", "problem"),
+    "case",
     [
         (
             "# observed: 2026-08-24\n# a comment\n# key: value\n",
@@ -604,14 +613,14 @@ def test_a_crate_version_cargo_cannot_resolve_is_refused(
     ids=["no derivation", "named twice"],
 )
 def test_a_record_off_the_derived_state_law_is_refused(
-    record: str,
-    problem: str,
+    case: tuple[str, str],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A record the release path did not write is drift, and reds."""
+    record, problem = case
     assert judged(tmp_path, monkeypatch, track, scripts(PLANTED), record=record) == 1
     out = capfd.readouterr().out
     assert f"::error::{RECORD} {problem}" in out

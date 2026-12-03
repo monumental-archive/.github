@@ -284,9 +284,7 @@ def judge(name: str, version: str, sql_dir: str, paths: list[str]) -> None:
         workflow_command.notice(
             f"every {name} version a later release was derived from"
         )
-        workflow_command.notice(
-            f"reaches {version}; no {RECORD} here, so whether a"
-        )
+        workflow_command.notice(f"reaches {version}; no {RECORD} here, so whether a")
         workflow_command.notice("target-only version published was not checked")
     else:
         workflow_command.notice(f"every installable {name} version reaches {version}")
