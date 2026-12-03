@@ -9,9 +9,10 @@ and the canon action pin end to end; the rest call the helper's `main`
 in this process, in the planted tree.
 
 scorecard.yml is self-contained by design: Scorecard's publish path
-refuses a reusable workflow. Its `report` job needs the canon action
-for the belt's Python, so that one pin is allowed (owner's ruling,
-2026-11-21) and held to the same released SHA as every other.
+refuses a reusable workflow. Its `report` job needs two canon actions,
+`canon` for the belt's Python (owner's ruling, 2026-11-21) and
+`standing-issue` for the red-check issues (#2224), so those two pins
+are allowed and held to the same released SHA as every other.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -50,12 +51,16 @@ BASH = support.tool("bash")
 GIT = support.tool("git")
 CANON = "monumental-archive/.github"
 ACTION = f"{CANON}/.github/actions/canon"
+STANDING = f"{CANON}/.github/actions/standing-issue"
 REUSABLE = f"{CANON}/.github/workflows/ci.yml"
 SCORECARD = "workflow-templates/scorecard.yml"
 STUB = "workflow-templates/records.yml"
 TAIL = [
     "  templates pin one merged, RELEASED canon SHA and move together",
-    "  (#111, #233); scorecard.yml pins the canon action, never a reusable (#1887).",
+    (
+        "  (#111, #233); scorecard.yml pins the canon actions, never a reusable"
+        " (#1887, #2224)."
+    ),
 ]
 
 
@@ -88,6 +93,20 @@ def template(uses: str, sha: str) -> str:
         "jobs:\n  a:\n    steps:\n"
         "      - uses: ossf/scorecard-action@" + "0" * 40 + " # v2\n"
         f"      - uses: {uses}@{sha} # v1.0.0\n"
+    )
+
+
+def report_job(canon_sha: str, standing_sha: str) -> str:
+    """Write scorecard's report job: the canon action, then standing-issue.
+
+    Returns:
+        The template's text.
+
+    """
+    return (
+        "jobs:\n  report:\n    steps:\n"
+        f"      - uses: {ACTION}@{canon_sha} # v1.0.0\n"
+        f"      - uses: {STANDING}@{standing_sha} # v1.0.0\n"
     )
 
 
@@ -211,6 +230,36 @@ def test_canon_action_pin_passes(pins: Pins) -> None:
         " reusable, released as v1.0.0"
     )
     same(done.stdout.splitlines(), [expected])
+
+
+def test_both_canon_actions_on_one_released_sha_pass(
+    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scorecard's two canon actions, on one released SHA, pass (#2224)."""
+    pins.plant(SCORECARD, report_job(pins.sha, pins.sha))
+    pins.enter(monkeypatch)
+    status = template_pins.main([CANON, SCORECARD])
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    expected = (
+        "lint:template-pins: 2 pins at one ancestor SHA, scorecard calls no"
+        " reusable, released as v1.0.0"
+    )
+    same(out.splitlines(), [expected])
+
+
+def test_canon_actions_on_two_shas_are_red(
+    pins: Pins, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scorecard's two canon actions on two released SHAs are red, both named."""
+    newer = pins.commit("v1.1.0")
+    pins.plant(SCORECARD, report_job(pins.sha, newer))
+    pins.enter(monkeypatch)
+    status = template_pins.main([CANON, SCORECARD])
+    err = capfd.readouterr().err
+    same(status, 1)
+    violation = f"(templates disagree, 2 distinct SHAs: {pins.sha} {newer})"
+    same(err.splitlines(), red(violation))
 
 
 def test_reusable_workflow_pin_is_red(
