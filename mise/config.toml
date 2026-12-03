@@ -2661,9 +2661,9 @@ dir = "{{cwd}}"
 # never silently dropped — the Rust and Go legs (the belt pins no `rust`
 # or `go`; a repo declares its own) and `ci`'s `test`/`build` collection
 # (the stub `mise-tasks/test` is a deliberately failing TODO test, which is
-# the scaffold working). No FIXER is excluded any more: the two this
-# check found unguarded were the defect, not the assembly, and #860
-# guarded them.
+# the scaffold working). No task is excluded: the two fixers this check
+# found unguarded were the defect, not the assembly, and #860 guarded
+# them. The logic is `belt scaffold-assembly` (belt/scaffold_assembly.py).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/scaffold-assembly"
 
 [tasks."lint:go-tidy"]
