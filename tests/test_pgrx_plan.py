@@ -135,13 +135,12 @@ def test_the_plan_is_every_pgrx_members_majors_as_strings(
     other = member(root, "other", ["pgrx"], ["pg18", "pg15"])
     plain = member(root, "plain", ["serde"], ["pg14"])
     dep = member(root, "dep", ["pgrx"], ["pg13"])
-    planted.answer(
-        json.dumps({
-            "packages": [ext, other, plain, dep],
-            "workspace_members": [ext["id"], other["id"], plain["id"]],
-            "workspace_root": str(root),
-        })
-    )
+    document: dict[str, object] = {
+        "packages": [ext, other, plain, dep],
+        "workspace_members": [ext["id"], other["id"], plain["id"]],
+        "workspace_root": str(root),
+    }
+    planted.answer(json.dumps(document))
     planted.enter(monkeypatch)
     want = (0, '["15","17","18"]\n', "stub cargo: reading the workspace\n")
     assert want == said(capfd)
@@ -152,7 +151,10 @@ def test_a_workspace_with_no_extension_plans_nothing(
 ) -> None:
     """A plain member: `[]`."""
     plain = member(planted.tree, "plain", ["serde"], ["default"])
-    document = {"packages": [plain], "workspace_members": [plain["id"]]}
+    document: dict[str, object] = {
+        "packages": [plain],
+        "workspace_members": [plain["id"]],
+    }
     planted.answer(json.dumps(document))
     planted.enter(monkeypatch)
     assert said(capfd) == (0, "[]\n", "stub cargo: reading the workspace\n")
