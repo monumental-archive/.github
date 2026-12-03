@@ -4150,7 +4150,7 @@ dir = "{{cwd}}"
 # repository's, and with what #1897 keeps the search time accumulates. What it finds is never merged
 # unreviewed (#445), and since #1897 it is not thrown away either: the
 # inputs that raise the target's corpus figure, and every crash, are
-# staged (fuzz-search-lib.sh) and repo-deep-tests.yml's `propose` job
+# staged (belt/fuzz_search.py) and repo-deep-tests.yml's `propose` job
 # opens them as a pull request. The task itself never pushes and never
 # writes the tracked corpus. The gate holds the corpus (#1889):
 # lint:fuzz-build reds a target with no tracked seed and replays every

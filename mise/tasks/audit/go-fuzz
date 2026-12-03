@@ -1,3 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-bash "${ORG_BELT_DIR:?}/fuzz-search-go.sh"
+# A tree with nothing to fuzz is skipped, unless FUZZ_TARGET names a
+# target there: the search reds that, naming it.
+mods=() && org_tracked_read mods ':!vendor/**' ':!*/vendor/*' "go.mod" "*/go.mod"
+[[ -n ${mods[0]+set} || -n ${FUZZ_TARGET:-} ]] || {
+  echo "audit:go-fuzz: no go.mod tracked, skipped"
+  exit 0
+}
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" fuzz-search-go
