@@ -28,10 +28,6 @@ if TYPE_CHECKING:
     import pathlib
     from pathlib import Path
 
-# A lower bound that keeps the law from passing vacuously: the release
-# scripts it reads.
-LISTED = 14
-
 CANON = support.CANON
 VERSION = "3.15.2"
 # No apostrophe in it: bash removes one inside `${VAR:?...}`, even
@@ -261,14 +257,16 @@ def test_the_shipped_pin_is_in_the_shipped_lock() -> None:
     assert f'[[tools.python]]\nversion = "{version}"\n' in lock
 
 
-def starters() -> list[pathlib.Path]:
+def starters(root: pathlib.Path = CANON) -> list[pathlib.Path]:
     """Name every tracked shell script that starts a helper as ORG_PYTHON.
+
+    `root` is the tree read: the canon's, unless a row plants one.
 
     Returns:
         Their paths, sorted.
 
     """
-    paths = [CANON / p for p in support.tracked(CANON, "*.sh")]
+    paths = [root / p for p in support.tracked(root, "*.sh")]
     return sorted(p for p in paths if starts_helpers(p.read_text("utf-8")))
 
 
@@ -318,15 +316,25 @@ SOURCED = {"pgrx-env.sh"}
 
 
 # A script that starts a helper names ORG_PYTHON when it is missing.
-def test_the_scripts_are_found() -> None:
-    """Not vacuous: the release and belt scripts that start helpers."""
-    names = {p.name for p in starters()}
-    assert {
-        "derive-coverage-floor.sh",
-        "pgrx-image-proof.sh",
-        "pgrx-plan.sh",
-    } <= names
-    assert len(names) >= LISTED
+def test_the_scripts_are_found(tmp_path: Path, env: support.Env) -> None:
+    """Not vacuous: a planted tree's starter is found, and only it.
+
+    Of three tracked scripts, one starts "${ORG_PYTHON}" in its code,
+    one names it only in a comment, and one does not name it.
+    """
+    scripts = {
+        "starts.sh": '#!/usr/bin/env bash\n"${ORG_PYTHON}" -I belt run\n',
+        "comment.sh": '#!/usr/bin/env bash\n# "${ORG_PYTHON}" -I belt run\necho\n',
+        "plain.sh": "#!/usr/bin/env bash\necho plain\n",
+    }
+    for name, text in scripts.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    git = support.tool("git")
+    for argv in (["init", "-q"], ["add", "--", *scripts]):
+        subprocess.run(
+            [git, *argv], cwd=tmp_path, env=env(), check=True, capture_output=True
+        )
+    assert starters(tmp_path) == [tmp_path / "starts.sh"]
 
 
 def test_every_script_refuses_an_unset_or_empty_org_python(env: support.Env) -> None:
