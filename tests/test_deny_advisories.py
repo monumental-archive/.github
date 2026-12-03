@@ -2,19 +2,20 @@
 
 Two halves, one table each.
 
-`belt/deny_advisories.py`, which `lint:deny` runs in the gate over a
-tracked deny.toml: an `[advisories] ignore` entry that names an
-advisory, a bare string or a table with `id`, is red, named, with the
-remedy; an entry keyed by `crate` (a yanked version) is green, and so
-are an empty array and no `[advisories]` table. Each red row asserts
-the exact message. `test_a_bare_id_is_red_by_name` fails before #1926,
-when there was no such rule.
+`belt/deny_advisories.py`'s `refused`, which `lint:deny`
+(belt/deny_lint.py) calls in the gate over a tracked deny.toml: an
+`[advisories] ignore` entry that names an advisory, a bare string or a
+table with `id`, is red, named, with the remedy; an entry keyed by
+`crate` (a yanked version) is green, and so are an empty array and no
+`[advisories]` table. Each red row asserts the exact message.
+`test_a_bare_id_is_red_by_name` fails before #1926, when there was no
+such rule.
 
-`audit:deny`, the task's own file (#2189) (which runs mise/deny-audit.sh
-from ORG_BELT_DIR, this belt) and run by bash in a planted git tree,
-over stub `cargo`, `cargo-deny` and `stele` (the form
+`audit:deny`'s command, belt/deny_audit.py, run in this process in a
+planted git tree (the no-lock row runs the task's own file, whose
+guard it is), over stub `cargo`, `cargo-deny` and `stele` (the form
 test_semver_audit.py uses). The stubs log their arguments; cargo hands
-`cargo deny` to cargo-deny as cargo does; cargo-deny writes its JSON to
+`cargo deny` to cargo-deny; cargo-deny writes its JSON to
 stderr and exits 1, as the real one does for a finding; stele prints the
 row's report and exits the row's status. The real belt/stele_findings.py
 reads it. So a row asserts that cargo-deny's status is not the verdict
@@ -22,13 +23,14 @@ and stele's is.
 """
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded
+from belt import decoded, deny_audit, rust_workspaces, stele_findings
 from belt import deny_advisories as da
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -95,7 +97,7 @@ def assert_red(
 ) -> None:
     """Assert exit 1 with exactly the message naming `advisories`."""
     deny(text)
-    status = da.main(["deny.toml"])
+    status = da.refused("deny.toml")
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err == refused(*advisories)
@@ -107,7 +109,7 @@ def assert_green(
 ) -> None:
     """Assert exit 0 with nothing said."""
     deny(text)
-    status = da.main(["deny.toml"])
+    status = da.refused("deny.toml")
     out, err = capfd.readouterr()
     assert status == 0, err
     assert (out, err) == ("", "")
@@ -192,7 +194,7 @@ def test_an_ignore_that_is_not_an_array_is_refused_by_name(
 ) -> None:
     """A shape cargo-deny would refuse is never read as no ignore."""
     deny('[advisories]\nignore = "x"\n')
-    status = da.main(["deny.toml"])
+    status = da.refused("deny.toml")
     err = capfd.readouterr().err
     assert status == 1
     assert "advisories.ignore" in err
@@ -211,7 +213,7 @@ def test_each_finding_is_recorded(
         for name, value in environ.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(tmp)
-        status = da.main(["deny.toml"])
+        status = da.refused("deny.toml")
         _out, _err = capfd.readouterr()
         lines = records.read_text(encoding="utf-8").splitlines()
     assert status == 1
@@ -298,10 +300,12 @@ class AuditDeny:
         *,
         canon: support.Canon,
         env: support.Env,
-        task_run: support.TaskRunner,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
     ) -> None:
         """Plant a checkout, a canon with security/vex/, the stubs and tools."""
-        self.task_run = task_run
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
         self.plant_canon = canon
         self.make_env = env
         self.tmp = tmp_path
@@ -336,6 +340,25 @@ class AuditDeny:
             (self.root / name).write_text("# planted\n", encoding="utf-8")
         self.git("add", "Cargo.toml", "Cargo.lock", "deny.toml")
 
+    def in_process(self, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        """Run belt deny-audit, in this process, in the tree.
+
+        Returns:
+            Its status and both streams.
+
+        """
+        self.monkeypatch.chdir(self.root)
+        for name in list(os.environ):
+            self.monkeypatch.delenv(name)
+        for name, value in env.items():
+            self.monkeypatch.setenv(name, value)
+        self.monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bin / "cargo"))
+        self.monkeypatch.setattr(stele_findings, "STELE", str(self.bin / "stele"))
+        self.capfd.readouterr()
+        status = deny_audit.main([])
+        out, err = self.capfd.readouterr()
+        return subprocess.CompletedProcess([], status, out, err)
+
     def audit(
         self,
         *,
@@ -361,15 +384,7 @@ class AuditDeny:
             ORG_FINDINGS="",
             MISE_TASK_NAME=TASK,
         )
-        as_mise = self.task_run(TASK)
-        done = subprocess.run(
-            as_mise.argv,
-            cwd=self.root,
-            env=env | as_mise.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        done = self.in_process(env)
         calls = (
             self.log.read_text(encoding="utf-8").splitlines()
             if self.log.exists()
@@ -380,7 +395,11 @@ class AuditDeny:
 
 @fixture
 def audit_deny(
-    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    canon: support.Canon,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> AuditDeny:
     """Give each row its own AuditDeny.
 
@@ -388,7 +407,13 @@ def audit_deny(
         The row's AuditDeny.
 
     """
-    return AuditDeny(tmp_path, canon=canon, env=env, task_run=task_run)
+    return AuditDeny(
+        tmp_path,
+        canon=canon,
+        env=env,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
+    )
 
 
 def stele_call(calls: list[str]) -> str:
@@ -415,10 +440,9 @@ def test_a_decided_finding_is_green_though_cargo_deny_exits_1(
     where = "--manifest-path Cargo.toml --config deny.toml"
     want = [
         "cargo fetch --locked --quiet --manifest-path Cargo.toml",
-        f"cargo deny {where} {scan}",
         f"cargo-deny deny {where} {scan}",
     ]
-    assert calls[:3] == want
+    assert calls[:2] == want
 
 
 def test_an_undecided_finding_is_red(audit_deny: AuditDeny) -> None:
@@ -452,12 +476,25 @@ def test_stele_is_handed_the_scan_the_vex_and_the_lock(audit_deny: AuditDeny) ->
     )
 
 
-def test_no_lock_prints_the_skip_line(audit_deny: AuditDeny) -> None:
-    """No tracked Cargo.lock: skipped, and nothing is run."""
-    done, calls = audit_deny.audit()
-    assert done.returncode == 0, done.stderr
-    assert done.stdout == f"{TASK}: no Cargo.lock tracked, skipped\n"
-    assert len(calls) == 0, calls
+def test_no_lock_prints_the_skip_line(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> None:
+    """No tracked Cargo.lock: the task's own guard skips, and nothing runs."""
+    subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
+    as_mise = task_run(TASK)
+    overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": "/nonexistent"}
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=tmp_path,
+        env=env() | overrides | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{TASK}: no Cargo.lock tracked, skipped\n",
+    )
 
 
 def test_no_vex_directory_is_red_by_name(audit_deny: AuditDeny) -> None:

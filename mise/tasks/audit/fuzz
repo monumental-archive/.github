@@ -1,3 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
-bash "${ORG_BELT_DIR:?}/fuzz-search-rust.sh"
+# A tree with nothing to fuzz is skipped, unless FUZZ_TARGET names a
+# target there: the search reds that, naming it.
+org_tracked_has fuzz/Cargo.toml || [[ -n ${FUZZ_TARGET:-} ]] || {
+  echo "audit:fuzz: no fuzz/, skipped"
+  exit 0
+}
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" fuzz-search-rust

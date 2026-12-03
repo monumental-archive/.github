@@ -45,7 +45,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import decoded, gate_tools, python_runs, typed_std
+from belt import action_files, decoded, gate_tools, python_runs, typed_std
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -83,6 +83,11 @@ DISPATCH = {"lint:scaffold-assembly": ("lint:", "fix:"), "audit": ("audit:",)}
 
 SCRIPT = re.compile(r"(?<![\w.-])([\w-]+\.(?:sh|py))\b")
 SKIP = re.compile(r"\bexit 0\b")
+SELECTED = re.compile(
+    r"\baction-files((?:\s+(?:"
+    + "|".join(map(re.escape, action_files.SELECTIONS))
+    + r"))+)"
+)
 
 
 # A task, as the belt's config decodes it; and every task by name.
@@ -397,10 +402,10 @@ FUNCTION = re.compile(r"^(\w+)\(\)\s*\{")
 def called_only(text: str) -> str:
     """Drop the shell functions a body defines but never calls.
 
-    A sourced selector file (mise/action-files.sh, #2007) defines one
-    function per selection; a task calls the one it means. Read whole,
-    every function's pathspecs would join every caller's guard, so the
-    workflow templates would become a condition of lint:zizmor. A
+    A sourced library (mise/fuzz-measure-lib.sh) defines functions
+    that select files; a task calls the ones it means. Read whole,
+    every function's pathspecs would join every caller's guard (#2007:
+    the workflow templates became a condition of lint:zizmor). A
     function counts when it is named outside every definition, or inside
     one that counts.
 
@@ -483,6 +488,11 @@ def guard_paths(lines: list[tuple[str, str]]) -> set[str]:
             kept = [w for w in kept if "$" not in w and w != "\\"]
             every: list[str] = ["*"]
             paths.update(kept or ([] if dynamic else every))
+        # A selection read through `belt action-files` (#2191) guards on
+        # the pathspecs belt/action_files.py names for it.
+        for named in found(SELECTED, text):
+            for selection in named.split():
+                paths.update(action_files.SELECTIONS[selection])
         paths.update(found(r'compgen -G "([^"$]+)"', text))
         paths.update(found(r"-[fde] ([\w./-]+)", text))
     return paths
@@ -679,12 +689,12 @@ def test_a_continued_selection_is_read_whole() -> None:
 
 
 @pytest.mark.parametrize(
-    ("call", "want"),
+    ("selections", "want"),
     [
-        ("workflow_files", {".github/workflows/*.y*ml"}),
-        ("workflow_template_files", {"workflow-templates/*.y*ml"}),
+        ("workflows", {".github/workflows/*.y*ml"}),
+        ("templates", {"workflow-templates/*.y*ml"}),
         (
-            "action_files",
+            "actions",
             {
                 ".github/workflows/*.y*ml",
                 "action.yml",
@@ -693,21 +703,25 @@ def test_a_continued_selection_is_read_whole() -> None:
                 "*/action.yaml",
             },
         ),
+        (
+            "workflows templates",
+            {".github/workflows/*.y*ml", "workflow-templates/*.y*ml"},
+        ),
     ],
 )
-def test_a_sourced_selector_guards_with_its_own_pathspec(
-    call: str, want: set[str]
+def test_a_selection_guards_with_its_own_pathspec(
+    selections: str, want: set[str]
 ) -> None:
-    """Only the function a body calls joins its guard (#2007).
+    """A body reading `belt action-files` is guarded on what it selects (#2007).
 
-    mise/action-files.sh defines three selectors; a task calling
-    workflow_files is guarded on the workflows alone, and one calling
-    workflow_template_files on the templates alone. Read whole, every
-    selector's pathspecs would join every caller's guard.
+    belt/action_files.py names three selections; a task reading the
+    workflows is guarded on the workflows alone, and one reading the
+    templates on the templates alone.
     """
     skip = '[[ -n ${f[0]+set} ]] || {\n  echo "x: skipped"\n  exit 0\n}\n'
-    source = '. "${ORG_BELT_DIR}/action-files.sh"\n'
-    lines = expand(f"{source}f=() && {call} f\n{skip}", set())
+    launch = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
+    read = f"f=() && org_nul_read f {launch} action-files {selections}\n"
+    lines = expand(read + skip, set())
     at = first_skip(lines)
     if at is None:
         pytest.fail("the planted body never skips")
