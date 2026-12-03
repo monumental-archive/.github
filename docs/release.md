@@ -576,14 +576,11 @@ extension fields — the platform ceiling, not a preference; the same
 trade the `capability-boundary:` marker already makes.
 
 `lint:input-forwarding` enforces both halves in `ci` — deterministic,
-tracked files only. `fix:input-forwarding` is its write-mode sibling:
-missing universal forwarding lines are machine-written, never
-hand-authored, so drift can only exist as an uncommittable dirty tree.
-Two interlocks close the chain, and neither may be "simplified" away:
-the lint forces the forwarding line while **actionlint**, ahead of it in
-the same gate, forces the caller-surface declaration any forwarded
-`${{ inputs.* }}` refers to; and the lint's error-line format is the fix
-task's parsing API, so the two change together. Scope is local
+tracked files only — and names each missing key by caller, job, kind
+and name. The interlock that closes the chain may not be "simplified"
+away: the lint forces the forwarding line while **actionlint**, ahead
+of it in the same gate, forces the caller-surface declaration any
+forwarded `${{ inputs.* }}` refers to. Scope is local
 `uses: ./` call sites only — cross-repo consumers pin the archetype
 entry points and never reach the class builds directly.
 

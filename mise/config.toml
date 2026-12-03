@@ -3449,23 +3449,9 @@ dir = "{{cwd}}"
 # SHA and never reach the class builds directly. Indentation-keyed
 # parsing is defensible because actionlint guarantees well-formed YAML
 # and the canon's two-space style ahead of this in the same gate.
-# Deterministic, tracked files only — belongs in `ci`. The error line
-# format is fix:input-forwarding's parsing API; change them together.
+# Deterministic, tracked files only — belongs in `ci`. The walk is
+# belt/input_forwarding.py.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/input-forwarding"
-
-[tasks."fix:input-forwarding"]
-description = "Insert the missing universal forwarding lines lint:input-forwarding demands"
-dir = "{{cwd}}"
-# The write-mode sibling (#305): universal forwarding lines are
-# machine-written, never hand-authored — drift can only exist as an
-# uncommittable dirty tree. Consumes the lint's error lines as its API
-# (change the formats together) and inserts `key: ${{ inputs.key }}` /
-# `key: ${{ secrets.key }}` at the top of the offending job's block.
-# The inserted expression is the mechanical guess: review it (the right
-# value may be a `needs.*` output or a literal), and declare the input
-# on the caller's own surface if actionlint then reddens — that
-# interlock is the other half of the chain.
-file = "{{ env.ORG_BELT_DIR }}/tasks/fix/input-forwarding"
 
 [tasks."lint:source-attest"]
 description = "Dry-run the claims derivation against recorded enforcement (#236, stele#40)"
@@ -3499,11 +3485,11 @@ dir = "{{cwd}}"
 # source-track activation (#207): sigstore/cosign-installer passed every
 # local lint, every gate and code review, and died in the lab.
 #
-# The list below is the enforcement copy, delivered to every repo by the
-# belt; security/README.md is the record and audit:actions-allowlist
-# compares both against the live org setting on Mondays. Same shape as
-# the rulesets decision (docs/rulesets.md): the org setting is the
-# enforcement, this is the early warning.
+# belt/actions_allowed.py holds the enforcement copy, delivered to
+# every repo by the belt; security/README.md is the record and
+# audit:actions-allowlist compares both against the live org setting
+# on Mondays. Same shape as the rulesets decision (docs/rulesets.md):
+# the org setting is the enforcement, this is the early warning.
 #
 # Composite actions are linted too, deliberately: every other workflow
 # lint globs .github/workflows/ only, which is exactly the blind spot
