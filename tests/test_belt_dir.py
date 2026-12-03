@@ -3,13 +3,13 @@
 The belt works out nothing: each carrier that puts a belt in place
 states its path, and the belt's `[env]` reads the statement. CI's
 MISE_GLOBAL_CONFIG_FILE names the belt's config.toml; the canon's
-tracked root mise.toml states its own `mise/`; a linked clone's
-`.config/mise/conf.d/belt-dir.toml`, which the org hooks write beside
-the link, states the cache tree's `mise/`. Each row plants the carriers
+tracked `.config/mise/conf.d/belt-dir.toml` states its own `mise/`; a
+linked clone's file of that name, which the org hooks write beside the
+link, states the cache tree's `mise/`. Each row plants the carriers
 it names and asserts the value a real mise renders.
 
 Every belt planted here is a stub holding the belt's REAL ORG_BELT_DIR
-line, and the canon's tree its REAL root mise.toml line, read out of the
+line, and the canon's tree its REAL statement line, read out of the
 canon's files (support.config_lines); a statement is the text the hook
 writes (support.belt_statement). A machine belt, a belt linked from the
 machine's own mise conf.d, never answers (#1739): it states nothing.
@@ -32,6 +32,10 @@ if TYPE_CHECKING:
 
 CANON = support.CANON
 SHA = "a" * 40
+STATEMENT = ".config/mise/conf.d/belt-dir.toml"
+# A Python version no machine installs, so the belt's ORG_PYTHON can
+# only come from the row's own planted install.
+PYTHON = "0.0.1"
 
 
 def belt_config() -> str:
@@ -45,15 +49,32 @@ def belt_config() -> str:
     return f"[env]\n{line['ORG_BELT_DIR']}\n"
 
 
-def root_config() -> str:
-    """Name the canon's root mise.toml statement, its own line.
+def canon_statement() -> str:
+    """Name the canon's own tracked statement, its own line.
 
     Returns:
         A TOML document.
 
     """
-    line = support.config_lines(CANON / "mise.toml", "env", "ORG_BELT_DIR")
+    line = support.config_lines(CANON / STATEMENT, "env", "ORG_BELT_DIR")
     return f"[env]\n{line['ORG_BELT_DIR']}\n"
+
+
+def derived_config() -> str:
+    """Name a belt stub carrying what the belt derives from ORG_BELT_DIR.
+
+    The belt's REAL ORG_BELT_DIR, ORG_CANON_DIR, ORG_PYTHON and BASH_ENV
+    lines, and a `python = ` line naming PYTHON, the version ORG_PYTHON
+    reads out of the belt's file.
+
+    Returns:
+        A TOML document.
+
+    """
+    keys = ("ORG_BELT_DIR", "ORG_CANON_DIR", "ORG_PYTHON", "BASH_ENV")
+    lines = support.config_lines(CANON / "mise" / "config.toml", "env", *keys)
+    body = "\n".join(lines[k] for k in keys)
+    return f'[env]\n{body}\n[vars]\npython = "{PYTHON}"\n'
 
 
 def run(
@@ -108,6 +129,7 @@ class Planted:
         self.global_file: str | None = None
         self.git_vars: dict[str, str] = {}
         self.path: str | None = None
+        self.unset_python = False
         run(
             [support.tool("git"), "init", "-q", "."],
             self.repo,
@@ -136,17 +158,25 @@ class Planted:
             extra["MISE_GLOBAL_CONFIG_FILE"] = self.global_file
         if self.path is not None:
             extra["PATH"] = self.path
+        if self.unset_python:
+            # Not the suite's own ORG_PYTHON, which the belt's falls
+            # back to: the row asserts the one the belt derives.
+            extra["ORG_PYTHON"] = ""
         return self.make_env(self.home, **extra)
 
     def own_tree(self, tree: Path | None = None) -> Path:
         """Make a tree, the repository by default, the canon's checkout.
+
+        Its belt, and the canon's tracked statement beside it.
 
         Returns:
             Its belt directory.
 
         """
         where = tree or self.repo
-        (where / "mise.toml").write_text(root_config(), encoding="utf-8")
+        stated = where / STATEMENT
+        stated.parent.mkdir(parents=True, exist_ok=True)
+        stated.write_text(canon_statement(), encoding="utf-8")
         return plant_belt(where)
 
     def link(
@@ -181,6 +211,21 @@ class Planted:
         conf.mkdir(parents=True)
         (conf / "belt.toml").symlink_to(self.machine / "config.toml")
 
+    def rendered_env(self, where: Path) -> dict[str, str]:
+        """Ask the real mise for the environment it renders in `where`.
+
+        `mise env`, not a task: what `mise exec` and an activated shell
+        see.
+
+        Returns:
+            `mise env --json`, decoded.
+
+        """
+        done = run([support.tool("mise"), "env", "--json"], where, self.env())
+        assert done.returncode == 0, done.stderr
+        loaded = decoded.as_object(decoded.load_json(done.stdout), "mise env")
+        return {k: decoded.as_str(v, k) for k, v in loaded.items()}
+
     def rendered(self, where: Path) -> str | None:
         """Ask the real mise for ORG_BELT_DIR in `where`.
 
@@ -188,11 +233,7 @@ class Planted:
             Its value; None when no config defines it.
 
         """
-        done = run([support.tool("mise"), "env", "--json"], where, self.env())
-        assert done.returncode == 0, done.stderr
-        loaded = decoded.as_object(decoded.load_json(done.stdout), "mise env")
-        found = loaded.get("ORG_BELT_DIR")
-        return None if found is None else decoded.as_str(found, "ORG_BELT_DIR")
+        return self.rendered_env(where).get("ORG_BELT_DIR")
 
     def assert_defined_empty(self) -> None:
         """Assert the belt's line is loaded in the repository and renders empty."""
@@ -224,7 +265,7 @@ def planted(tmp_path: Path, env: support.Env) -> Planted:
 def test_ci_carrier_wins_over_all_three(planted: Planted) -> None:
     """MISE_GLOBAL_CONFIG_FILE, with the canon's tree, a link and a machine belt."""
     planted.own_tree()
-    planted.link(str(planted.cache / "config.toml"))
+    planted.link(str(planted.cache / "config.toml"), stated=False)
     planted.machine_link()
     planted.global_file = str(planted.ci / "config.toml")
     planted.assert_answers(planted.ci)
@@ -238,7 +279,7 @@ def test_ci_carrier_wins_over_the_canons_own_file(planted: Planted) -> None:
 
 
 def test_the_canons_tree_states_its_own_belt(planted: Planted) -> None:
-    """The canon's checkout alone: its root mise.toml answers."""
+    """The canon's checkout alone: its tracked statement answers."""
     own = planted.own_tree()
     planted.assert_answers(own)
     below = planted.repo / "src"
@@ -246,10 +287,45 @@ def test_the_canons_tree_states_its_own_belt(planted: Planted) -> None:
     planted.assert_answers(own, below)
 
 
+def test_the_canons_tree_derives_everything_under_mise_env(
+    planted: Planted,
+) -> None:
+    """`mise env`, not a task, at the top and below it: all four are set.
+
+    The statement must exist before the belt's `[env]` derives
+    ORG_CANON_DIR, ORG_PYTHON and BASH_ENV from it. Red at 770c8ee0,
+    whose statement was the root mise.toml, which mise reads after
+    mise/config.toml: ORG_BELT_DIR was set and the other three empty.
+    """
+    planted.own_tree()
+    belt = planted.repo / "mise"
+    (belt / "config.toml").write_text(derived_config(), encoding="utf-8")
+    python = planted.tmp / "mise-data" / "installs" / "python" / PYTHON / "bin"
+    python.mkdir(parents=True)
+    (python / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    (python / "python3").chmod(0o755)
+    planted.unset_python = True
+    want = {
+        "ORG_BELT_DIR": str(belt),
+        "ORG_CANON_DIR": str(planted.repo),
+        "ORG_PYTHON": str(python / "python3"),
+        "BASH_ENV": str(belt / "findings.sh"),
+    }
+    below = planted.repo / "src"
+    below.mkdir()
+    for where in (planted.repo, below):
+        rendered = planted.rendered_env(where)
+        assert {k: rendered.get(k) for k in want} == want, where
+
+
 def test_the_canons_tree_wins_over_a_link(planted: Planted) -> None:
-    """The canon's own tree, with a stated link and a machine belt present."""
+    """The canon's own tree, with a link and a machine belt present.
+
+    The hook writes nothing in the canon (it pins no canon), so the
+    link has no statement of its own: the canon's tracked one answers.
+    """
     own = planted.own_tree()
-    planted.link(str(planted.cache / "config.toml"))
+    planted.link(str(planted.cache / "config.toml"), stated=False)
     planted.machine_link()
     planted.assert_answers(own)
 

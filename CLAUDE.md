@@ -65,7 +65,10 @@ shared lives here and nowhere else. Five layers:
    beside them in `.config/mise/conf.d/belt-dir.toml`, derived
    by the org hooks at every hook and checked by every belt task, which
    refuses a belt that is not its tree's pin (#1686, #1988) — and in CI
-   via `MISE_GLOBAL_CONFIG_FILE`. There is no machine-wide belt: a
+   via `MISE_GLOBAL_CONFIG_FILE`. The canon's checkout is its own
+   belt and states it in a tracked file of the same name (#2190), the
+   one file `lint:belt-link` allows under `.config/mise/`. There is no
+   machine-wide belt: a
    clone with no link has none, and `lefthook run post-checkout` makes
    the link (#1739).
    The filename is load-bearing: both mise and Renovate's mise manager

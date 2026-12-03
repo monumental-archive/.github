@@ -105,8 +105,12 @@ aqua.registries = [
 #   1. CI: MISE_GLOBAL_CONFIG_FILE names the belt's config.toml in the
 #      canon tree `$/.github/actions/canon` delivered. The directory of
 #      that file is the statement; nothing else is exported.
-#   2. The canon's checkout: its tracked root mise.toml states its own
-#      `mise/`.
+#   2. The canon's checkout: its tracked
+#      `.config/mise/conf.d/belt-dir.toml` states its own `mise/`. A
+#      conf.d file, because mise reads conf.d before this file: the
+#      statement exists when ORG_CANON_DIR, ORG_PYTHON and BASH_ENV are
+#      derived from it below, under `mise env` and `mise exec` as under
+#      a task. It is the one file lint:belt-link allows there.
 #   3. A linked clone: the org hooks' `belt` job writes
 #      `.config/mise/conf.d/belt-dir.toml` beside the two links it makes,
 #      stating the cache tree's `mise/` and the pin's sha (ORG_BELT_PIN).
@@ -202,7 +206,7 @@ ORG_COVERAGE_RUN = "{% set gate = get_env(name='ORG_GATE_COVERAGE_RUN', default=
 # per body would grow every body lint:task-shell holds to its debt.
 # The file is the belt's own (mise/findings.sh), located through
 # ORG_BELT_DIR like every delivered config, so it holds wherever that
-# is stated: the clone's belt-dir.toml, the canon's root mise.toml,
+# is stated: the clone's belt-dir.toml, the canon's tracked one,
 # MISE_GLOBAL_CONFIG_FILE in CI. Empty when the
 # belt did not arrive, and an empty BASH_ENV sources nothing. The cost,
 # accepted: a fault in findings.sh, workflow-command.sh or tracked.sh
@@ -5071,25 +5075,39 @@ canon="${canon_owner}/${canon_repo}"
 '''
 
 [tasks."lint:belt-link"]
-description = "Nothing is tracked under .config/mise/: the belt's link and lock live there (#1686)"
+description = "Nothing is tracked under .config/mise/ but the canon's statement (#1686, #2190)"
 dir = "{{cwd}}"
 # The org hooks link a clone to the belt its gate stub pins (#1686):
 # `.config/mise/conf.d/belt.toml`, which mise loads as a project config,
 # and `.config/mise/mise.lock` beside conf.d, because mise locks a
 # project conf.d file with its config directory's own lock and with
-# nothing else (measured on #1686). mise reads one lock per directory, so
-# a repository that tracked its own config under `.config/mise/` would
-# need that same lock for its own tools. The belt claims the directory:
-# a tracked file there is red by name. Every org repository keeps its own
-# config as `mise.toml` at its root.
+# nothing else (measured on #1686), and state it beside them in
+# `.config/mise/conf.d/belt-dir.toml` (#2190). mise reads one lock per
+# directory, so a repository that tracked its own config under
+# `.config/mise/` would need that same lock for its own tools. The belt
+# claims the directory: a tracked file there is red by name. Every org
+# repository keeps its own config as `mise.toml` at its root.
+# ONE ALLOWANCE (#2190): the canon, the tree that tracks
+# mise/config.toml, tracks its own statement, `conf.d/belt-dir.toml`,
+# because mise reads conf.d before mise/config.toml and the belt's
+# `[env]` derives from it. Anything else there is red in every tree, and
+# a tree that is not the canon tracking belt-dir.toml is red: the hook
+# writes that file in a clone, and a tracked one would state a belt the
+# clone's pin never named.
 run = '''
-detail=() && org_tracked_read detail .config/mise/
-if [[ -n ${detail[0]+set} ]]; then
+detail=() && own=.config/mise/conf.d/belt-dir.toml && stray=()
+org_tracked_read detail .config/mise/
+for f in ${detail[@]+"${detail[@]}"}; do
+  if [[ ${f} == "${own}" ]] && org_tracked_has mise/config.toml; then continue; fi
+  stray+=("${f}")
+done
+if [[ -n ${stray[0]+set} ]]; then
   org_finding "" "the belt's link and lock live in .config/mise/; a repository's" \
-    "own config is mise.toml at its root. Tracked there:" "${detail[@]}"
+    "own config is mise.toml at its root. Tracked there:" "${stray[@]}"
   exit 1
 fi
-echo "lint:belt-link: nothing tracked under .config/mise/"
+allowed=" but the canon's statement, ${own}"
+echo "lint:belt-link: nothing tracked under .config/mise/${detail[0]+${allowed}}"
 '''
 
 [tasks."lint:capability-boundary"]

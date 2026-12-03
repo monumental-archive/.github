@@ -53,13 +53,15 @@
 # temporary name whose hook is no longer running is removed; a sibling
 # whose suffix is not all digits is not the hook's and is left. A line
 # is printed only when a link changes. No pin (the canon, whose tree is
-# its belt) does nothing.
+# its belt) does nothing, so the job never writes over the canon's own
+# tracked statement (below).
 #
 # THE STATEMENT (#2190). Beside the links, by the same write-beside and
 # `mv -f` step, the job writes `.config/mise/conf.d/belt-dir.toml`:
 # `ORG_BELT_DIR`, the cache tree's `mise/` (unless MISE_GLOBAL_CONFIG_FILE
 # names a belt, which wins as it does everywhere), and `ORG_BELT_PIN`,
-# the pin's sha. The belt works out no path; it reads this. The file is
+# the pin's sha. The belt works out no path; it reads this. The canon
+# tracks a file of the same name stating its own `mise/`. The file is
 # written LAST, after both links: a job stopped between them leaves the
 # new link beside the old statement, whose ORG_BELT_PIN is not the
 # tree's pin, so ORG_BELT_REFUSED refuses by name until the next hook

@@ -318,12 +318,13 @@ def test_a_belt_named_by_the_global_carrier_runs(planted: Planted) -> None:
 def test_the_canons_own_tree_runs(planted: Planted, belt: support.Belt) -> None:
     """Carrier 2: the tree is its own belt, whatever stub or link it holds."""
     belt(planted.repo, stubs={"config.toml": belt_lines()})
-    root = support.config_lines(CANON / "mise.toml", "env", "ORG_BELT_DIR")
-    (planted.repo / "mise.toml").write_text(
-        f"[env]\n{root['ORG_BELT_DIR']}\n", encoding="utf-8"
-    )
+    statement = ".config/mise/conf.d/belt-dir.toml"
+    own = support.config_lines(CANON / statement, "env", "ORG_BELT_DIR")
     planted.pin(planted.repo, B)
     planted.link(planted.repo, A)
+    (planted.repo / statement).write_text(
+        f"[env]\n{own['ORG_BELT_DIR']}\n", encoding="utf-8"
+    )
     planted.assert_runs(planted.repo)
 
 

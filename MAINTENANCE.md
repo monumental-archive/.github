@@ -24,7 +24,9 @@ with no change of its own.
   gate stub pins (#1686), and state that tree and sha beside them in
   `.config/mise/conf.d/belt-dir.toml` (#2190), so `.config/mise/` in a
   consuming repository is the belt's, and `lint:belt-link` refuses a
-  tracked file there.
+  tracked file there. The canon states its own belt in a tracked
+  `belt-dir.toml` there, the one file the lint allows, and only in the
+  tree that tracks `mise/config.toml`.
 - **Org hooks** (`lefthook/org-hooks.yml`): the hook set and what it
   enforces. Removing a hook is a minor (loosening); a new blocking hook
   is a minor (tightening is the product); renaming in ways that break

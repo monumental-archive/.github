@@ -1,8 +1,10 @@
-"""Table tests for lint:belt-link (#1686).
+"""Table tests for lint:belt-link (#1686, #2190).
 
-The org hooks put a clone's belt link and its lock under `.config/mise/`,
-and mise reads one lock per config directory, so the belt claims that
-directory: a tracked file there is red by name.
+The org hooks put a clone's belt link, its lock and its statement under
+`.config/mise/`, and mise reads one lock per config directory, so the
+belt claims that directory: a tracked file there is red by name. One
+allowance (#2190): the canon, the tree tracking mise/config.toml, tracks
+its own statement, `.config/mise/conf.d/belt-dir.toml`.
 
 The body under test is the task's own `run` string, read out of
 mise/config.toml through decoded.py and run by bash in a planted git tree, not
@@ -145,3 +147,42 @@ def test_nothing_tracked_there_is_green(
     done = the_belt_claims_its_directory.lint()
     assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout == "lint:belt-link: nothing tracked under .config/mise/\n"
+
+
+STATEMENT = ".config/mise/conf.d/belt-dir.toml"
+
+
+def test_the_canon_tracking_its_statement_is_green(
+    the_belt_claims_its_directory: TheBeltClaimsItsDirectory,
+) -> None:
+    """The tree tracking mise/config.toml may track belt-dir.toml (#2190)."""
+    the_belt_claims_its_directory.track("mise/config.toml")
+    the_belt_claims_its_directory.track(STATEMENT)
+    done = the_belt_claims_its_directory.lint()
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout == (
+        "lint:belt-link: nothing tracked under .config/mise/"
+        f" but the canon's statement, {STATEMENT}\n"
+    )
+
+
+def test_the_canon_tracking_anything_else_there_is_red(
+    the_belt_claims_its_directory: TheBeltClaimsItsDirectory,
+) -> None:
+    """The allowance is one file: the canon's other file there is red."""
+    the_belt_claims_its_directory.track("mise/config.toml")
+    the_belt_claims_its_directory.track(STATEMENT)
+    the_belt_claims_its_directory.track(".config/mise/conf.d/x.toml")
+    done = the_belt_claims_its_directory.lint()
+    assert done.returncode == 1, done.stdout
+    assert done.stderr == CLAIM + "  .config/mise/conf.d/x.toml\n"
+
+
+def test_a_tree_not_the_canon_tracking_belt_dir_is_red(
+    the_belt_claims_its_directory: TheBeltClaimsItsDirectory,
+) -> None:
+    """No mise/config.toml tracked: belt-dir.toml is the hook's, red."""
+    the_belt_claims_its_directory.track(STATEMENT)
+    done = the_belt_claims_its_directory.lint()
+    assert done.returncode == 1, done.stdout
+    assert done.stderr == CLAIM + f"  {STATEMENT}\n"
