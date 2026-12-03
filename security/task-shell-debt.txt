@@ -29,7 +29,6 @@ mise/config.toml	lint:commits	24	# #1544 unassigned
 mise/config.toml	lint:tsc-flags	24	# #1544 unassigned
 mise/config.toml	lint:types	68	# #1544 unassigned
 mise/config.toml	lint:tsconfig-dials	28	# #1544 unassigned
-mise/config.toml	lint:scaffold-assembly	126	# #1544 unassigned
 mise/config.toml	lint:go-tidy	19	# #1544 unassigned
 mise/config.toml	audit:go-vulns	43	# #1544 unassigned
 mise/config.toml	audit:source-vsa	22	# #1544 unassigned
