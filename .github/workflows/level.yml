@@ -146,7 +146,7 @@ jobs:
       - name: Publish to this repository's levels branch
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .org-canon/mise/levels-publish.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt levels-publish --investigate "${investigate}"'
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ !cancelled() }}
