@@ -95,7 +95,9 @@ Usage:
   belt standing-issue --workflow NAME --run-id ID --ref REF
                     [--default-branch BRANCH] [--findings DIR]
 
-The repository is GITHUB_REPOSITORY, the server GITHUB_SERVER_URL, the
+A workflow runs it through the canon action
+.github/actions/standing-issue (#2224), never as a command line of its
+own. The repository is GITHUB_REPOSITORY, the server GITHUB_SERVER_URL, the
 API GITHUB_API_URL (https://api.github.com when unset).
 Exit 0 when the issues were kept (or nothing was to change), 2 when a
 read or write failed. Stdlib only, and `gh` on PATH for every read but

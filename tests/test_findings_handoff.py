@@ -4,16 +4,16 @@ A finding's writer names its own records file on a runner, under
 `${RUNNER_TEMP}/findings/` (docs/findings.md, #1976), whatever ran it:
 `mise run`, a workflow step, a script run bare. Jobs of one run share
 nothing unless the workflow hands it on, so in every workflow whose
-`report` job runs `belt standing-issue`:
+`report` job runs the standing-issue action (#2224):
 
-- every job with `steps` that does not run the helper ends with the
+- every job with `steps` that does not run the action ends with the
   upload of `${{ runner.temp }}/findings/`, as `findings-<job>-<index>`,
   unless the run was cancelled (#1976). Which jobs write records is
   not read from their `run:` text: every job is in the set, so no way
   of writing a record falls outside it. A job that calls a reusable
   workflow has no steps and is not in the set;
 - the report job downloads every `findings-*` artifact into one
-  directory before the helper runs, and passes it as `--findings`.
+  directory before the action runs, and gives it as `findings:`.
 
 The set is computed from the files, never listed. A planted workflow
 missing either half is red by message, naming the workflow and the job.
@@ -29,7 +29,7 @@ from tests import support
 
 CANON = support.CANON
 WORKFLOWS = Path(".github") / "workflows"
-HELPER = "belt standing-issue"
+HELPER = ".github/actions/standing-issue"
 UPLOAD = "actions/upload-artifact@"
 DOWNLOAD = "actions/download-artifact@"
 NOT_CANCELLED = "${{ !cancelled() }}"
@@ -37,7 +37,6 @@ NAME = "findings-${{ github.job }}-${{ strategy.job-index }}"
 UPLOAD_PATH = "${{ runner.temp }}/findings/"
 PATTERN = "findings-*"
 DOWNLOAD_PATH = "${{ runner.temp }}/findings"
-FLAG = '--findings "${RUNNER_TEMP}/findings"'
 NOT_LAST = "the findings upload is not the job's last step"
 
 Step = dict[str, object]
@@ -46,17 +45,6 @@ Step = dict[str, object]
 def same[T](got: T, want: T, msg: str = "") -> None:
     """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
     assert got == want, msg or None
-
-
-def run_text(step: Step) -> str:
-    """Read a step's `run:` text.
-
-    Returns:
-        The text, or empty for a step that runs no command.
-
-    """
-    run = step.get("run")
-    return run if isinstance(run, str) else ""
 
 
 def uses(step: Step, action: str) -> bool:
@@ -68,6 +56,19 @@ def uses(step: Step, action: str) -> bool:
     """
     used = step.get("uses")
     return isinstance(used, str) and used.startswith(action)
+
+
+def helper(step: Step) -> bool:
+    """Say whether a step is the standing-issue action, by `$/` or a pin.
+
+    Returns:
+        True when its `uses:` names the action.
+
+    """
+    used = step.get("uses")
+    return isinstance(used, str) and (
+        used.endswith(f"/{HELPER}") or f"/{HELPER}@" in used
+    )
 
 
 def given(step: Step) -> dict[str, object]:
@@ -93,7 +94,7 @@ def population(root: Path) -> list[Path]:
         report = jobs.get("report")
         if report is None:
             continue
-        if any(HELPER in run_text(s) for s in workflow_yaml.steps(report)):
+        if any(helper(s) for s in workflow_yaml.steps(report)):
             found.append(path)
     return found
 
@@ -137,10 +138,10 @@ def download_problems(where: str, steps: list[Step]) -> list[str]:
         One message per way the job is not as built; empty when it is.
 
     """
-    helper = next(i for i, s in enumerate(steps) if HELPER in run_text(s))
+    found = next(i for i, s in enumerate(steps) if helper(s))
     downloads = [
         i
-        for i, s in enumerate(steps[:helper])
+        for i, s in enumerate(steps[:found])
         if uses(s, DOWNLOAD) and given(s).get("pattern") == PATTERN
     ]
     problems = []
@@ -154,8 +155,8 @@ def download_problems(where: str, steps: list[Step]) -> list[str]:
             problems.append(
                 f"{where}: the findings download's path is not {DOWNLOAD_PATH}"
             )
-    if FLAG not in run_text(steps[helper]):
-        problems.append(f"{where}: {HELPER} is not passed {FLAG}")
+    if given(steps[found]).get("findings") != DOWNLOAD_PATH:
+        problems.append(f"{where}: {HELPER} is not given findings: {DOWNLOAD_PATH}")
     return problems
 
 
@@ -173,7 +174,7 @@ def problems(root: Path) -> list[str]:
             where = f"{path.name}: {name}"
             if name == "report":
                 found += download_problems(where, steps)
-            elif steps and not any(HELPER in run_text(s) for s in steps):
+            elif steps and not any(helper(s) for s in steps):
                 found += upload_problems(where, steps)
     return found
 
@@ -208,14 +209,14 @@ PLAIN = """\
 
 HELPER_STEP = """\
       - if: ${{ !cancelled() }}
-        run: >-
-          $ORG_PYTHON -I .org-canon/belt standing-issue
-          --findings "${RUNNER_TEMP}/findings"
+        uses: $/.github/actions/standing-issue
+        with:
+          findings: ${{ runner.temp }}/findings
 """
 
 BARE_HELPER_STEP = """\
       - if: ${{ !cancelled() }}
-        run: $ORG_PYTHON -I .org-canon/belt standing-issue
+        uses: $/.github/actions/standing-issue
 """
 
 PLANTED = """\
@@ -348,8 +349,8 @@ def test_a_download_after_the_helper() -> None:
 
 
 def test_a_report_that_does_not_pass_the_flag() -> None:
-    """A report job whose helper is not passed `--findings` is red by name."""
+    """A report job whose action is not given `findings:` is red by name."""
     same(
         plant(CHECK + UPLOAD_STEP, DOWNLOAD_STEP + BARE_HELPER_STEP),
-        [f"planted.yml: report: {HELPER} is not passed {FLAG}"],
+        [f"planted.yml: report: {HELPER} is not given findings: {DOWNLOAD_PATH}"],
     )

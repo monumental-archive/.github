@@ -13,10 +13,12 @@ known bugs. The deterministic properties:
   clone with no tags says it skipped this, by name, never silently;
   scorecard.yml calls no reusable workflow: it is self-contained by
   design, since Scorecard's publish validation rejects reusables. Its
-  one canon pin is the canon action (.github/actions/canon), which its
-  `report` job needs for the belt's Python and belt/standing_issue.py
-  (#1887, owner's ruling 2026-11-21); that pin is held to the same
-  released SHA as every other.
+  canon pins are the two canon actions its `report` job needs: `canon`
+  (.github/actions/canon), for the belt's Python (#1887, owner's ruling
+  2026-11-21), and `standing-issue` (.github/actions/standing-issue),
+  which runs belt/standing_issue.py, so the copy holds pins and no
+  belt command line (#2224). Both are held to the one released SHA
+  every other pin is.
 
 Deliberately NOT required: pin == HEAD, which would couple every canon
 commit to a template touch. Staleness within merged history is the
@@ -45,7 +47,8 @@ from belt.arguments import repository
 GIT = shutil.which("git") or "git"
 EXIT_RED = 1
 EXIT_ERROR = 2
-ACTION = "/.github/actions/canon@"
+# The canon actions scorecard.yml may pin (#1887, #2224).
+ACTIONS = ("/.github/actions/canon@", "/.github/actions/standing-issue@")
 SHA = re.compile(r"@([0-9a-f]{40})")
 
 
@@ -80,10 +83,11 @@ def template_pins(path: Path, text: str, canon: str) -> tuple[list[str], list[st
     lines = canon_lines(text, canon)
     bad: list[str] = []
     if path.name.startswith("scorecard."):
-        action = f"{canon}{ACTION}"
-        if any(action not in line for line in lines):
+        actions = [f"{canon}{action}" for action in ACTIONS]
+        allowed = [line for line in lines if any(a in line for a in actions)]
+        if len(allowed) != len(lines):
             bad.append(f"{path}(pins a reusable workflow: self-contained by design)")
-        lines = [line for line in lines if action in line]
+        lines = allowed
     shas: list[str] = []
     for line in lines:
         match = SHA.search(line)
@@ -185,7 +189,10 @@ def main(argv: list[str]) -> int:
         shas, found = template_pins(path, text, canon)
         bad += found
         count += len(shas)
-        distinct += [sha for sha in shas if sha not in distinct]
+        # One template may pin one SHA twice (scorecard's two actions).
+        for sha in shas:
+            if sha not in distinct:
+                distinct.append(sha)
     if len(distinct) > 1:
         listed = "".join(f" {sha}" for sha in distinct)
         bad.append(f"(templates disagree, {len(distinct)} distinct SHAs:{listed})")
@@ -198,8 +205,8 @@ def main(argv: list[str]) -> int:
             [
                 "templates pin one merged, RELEASED canon SHA and move together",
                 (
-                    "(#111, #233); scorecard.yml pins the canon action,"
-                    " never a reusable (#1887)."
+                    "(#111, #233); scorecard.yml pins the canon actions,"
+                    " never a reusable (#1887, #2224)."
                 ),
             ],
         )
