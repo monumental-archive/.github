@@ -1,17 +1,16 @@
 """lint:go and fix:go: golangci-lint over every tracked Go module.
 
 The task's comment in mise/config.toml has the reasons (#392, #445,
-#572); this is the two bodies' logic (#2191). The modules are the
-tracked `go.mod` files outside `vendor/`, each linted in its own
-directory, because golangci-lint resolves one module context per
-invocation. Each run's cache is pinned inside the invoking checkout's
-own git dir (`git rev-parse --absolute-git-dir`), so no run reads
-analysis state another checkout produced (#572).
+#572); this is the two bodies' logic (#2191). The modules are
+belt/go_modules.py's, each linted in its own directory, because
+golangci-lint resolves one module context per invocation. Each run's
+cache is pinned inside the invoking checkout's own git dir (`git
+rev-parse --absolute-git-dir`), so no run reads analysis state another
+checkout produced (#572).
 
 In order, for the lint:
 
-  no go.mod tracked is a skip;
-  go missing is red: a repository with a go.mod pins it;
+  belt/go_modules.py's two guards: no go.mod is a skip, no go is red;
   golangci-lint missing is red: the belt pins it;
   no tracked .golangci.yml is red: without it golangci-lint runs its
   five default linters, not the org's `default: all`;
@@ -33,12 +32,10 @@ import argparse
 import os
 import shutil
 import subprocess
-from pathlib import Path
 
-from belt import findings, tracked
+from belt import findings, go_modules, tracked
 
 GIT = shutil.which("git") or "git"
-MODULES = (":!vendor/**", "go.mod", "*/go.mod", "*/*/go.mod")
 CONFIG = ".golangci.yml"
 DEFAULTS = (
     "without it golangci-lint runs its five default linters, not the org's default: all"
@@ -136,14 +133,7 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--fix", action="store_true")
     args = parser.parse_args(argv, namespace=Args())
-    task = "fix:go" if args.fix else "lint:go"
-    directories = [str(Path(m).parent) for m in tracked.tracked(*MODULES)]
+    status, directories = go_modules.found("fix:go" if args.fix else "lint:go")
     if not directories:
-        print(f"{task}: no go.mod tracked, skipped")
-        return 0
-    # A repo with a go.mod has go pinned as a build input; go absent is a
-    # broken toolchain, and skipping would be the vacuous-success failure.
-    if shutil.which("go") is None:
-        findings.finding("", "go.mod present but go missing — pin go in mise.toml")
-        return 1
+        return status
     return fix(directories) if args.fix else lint(directories)
