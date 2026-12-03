@@ -582,12 +582,31 @@ def test_table_holds_the_tasks() -> None:
     assert none == drift(gate_tools.load_table(), derivation())
 
 
+# A computed task name, run by a body's shell (`mise run "$task"`) or by
+# a belt module the body starts (`[mise, "run", task]`, #2191).
+SHELL_DISPATCH = re.compile(r'mise run "\$\{?\w+\}?"')
+PYTHON_DISPATCH = re.compile(r'"run", (?!")[\w.]+\]')
+
+
+def dispatches(task: Task) -> bool:
+    """Say whether a task runs a task name computed at run time.
+
+    Returns:
+        True when its body, or a belt module its body runs, does.
+
+    """
+    for kind, text in expand(body(task), set()):
+        source = _source(kind.removeprefix("py:")) if kind != "sh" else text
+        pattern = SHELL_DISPATCH if kind == "sh" else PYTHON_DISPATCH
+        if pattern.search(source):
+            return True
+    return False
+
+
 def test_every_dynamic_dispatch_is_named() -> None:
     """A task that runs a computed task name is in DISPATCH."""
     tasks = belt_tasks()
-    dynamic = sorted(
-        t for t in tasks if re.search(r'mise run "\$\{?\w+\}?"', body(tasks[t]))
-    )
+    dynamic = sorted(t for t in tasks if dispatches(tasks[t]))
     named = sorted(DISPATCH)
     assert named == dynamic
 
