@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Sourced, never run: the one way a canon script writes a commit to a
-# branch (#1897). Org canon — see docs/release.md. The Release PR writer
-# (open-release-pr.sh) and the fuzz-corpus proposer
-# (propose-fuzz-corpus.sh) both call it, so the signed commit and the
-# check that it is signed are written once.
+# branch from shell (#1897). Org canon — see docs/release.md. The
+# fuzz-corpus proposer (propose-fuzz-corpus.sh) calls it; the Release PR
+# writer's is belt/release/forge.py's, which says the same.
 #
 # The commit is created through GitHub's API rather than with `git
 # commit`, because org repositories require signed commits and a runner

@@ -134,7 +134,7 @@ Phase-1 rules, all proven in iiif-server:
   next push regenerates it.
 - **A queued Release PR is regenerated, not left stale** (#1504). The
   forge refuses to move the branch of a queued pull request (HTTP 422),
-  so on that refusal `open-release-pr.sh` takes the pull request out of
+  so on that refusal `belt release-pr open` takes the pull request out of
   the queue (`dequeuePullRequest`), moves the branch as for any other,
   and comments: "taken out of the merge queue: N commits landed after
   this release was planned; regenerated at <sha>; queue it again". It
