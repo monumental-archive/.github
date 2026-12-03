@@ -26,9 +26,7 @@ mise/config.toml	lint:biome-domains	77	# #1544 unassigned
 mise/config.toml	lint:shell	27	# #1544 unassigned
 mise/config.toml	lint:belt-tree	63	# #1544 unassigned
 mise/config.toml	lint:commits	24	# #1544 unassigned
-mise/config.toml	lint:dco	24	# #1544 unassigned
 mise/config.toml	lint:exec-bits	18	# #1544 unassigned
-mise/config.toml	lint:gate-surface	22	# #1544 unassigned
 mise/config.toml	lint:go	29	# #1544 unassigned
 mise/config.toml	lint:tsc-flags	24	# #1544 unassigned
 mise/config.toml	lint:types	68	# #1544 unassigned
@@ -45,9 +43,7 @@ mise/config.toml	lint:source-attest	74	# #1544 unassigned
 mise/config.toml	audit:security-config	25	# #1544 unassigned
 mise/config.toml	lint:from-digests	20	# #1544 unassigned
 mise/config.toml	lint:fuzz-build	40	# #1544 unassigned
-mise/config.toml	audit:caller-permissions	23	# #1544 unassigned
 mise/config.toml	audit:spec-drift	65	# #1544 unassigned
-mise/config.toml	lint:tracks	31	# #1544 unassigned
 mise/config.toml	audit:release-tags	22	# #1544 unassigned
 mise/config.toml	audit:drafts	130	# #1544 unassigned
 mise/config.toml	audit:adoption	110	# #1544 unassigned

@@ -34,7 +34,7 @@ command that writes a commit to a branch.
   one writes nothing. The concurrency group cannot say this: it
   serialises runs, it does not tell a run its commit is stale. The
   window left between this read and the first write is backstopped by
-  tag-release.sh, which refuses to mint on a stale path; no second
+  `belt tag-release`, which refuses to mint on a stale path; no second
   lock.
 
 Needs `gh` on PATH, `GH_TOKEN` and `GITHUB_REPOSITORY`.
