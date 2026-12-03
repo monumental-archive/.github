@@ -3933,8 +3933,9 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     statement-classification table and its psql-guard arithmetic
     (`test_upgrade_script.py`); and the applicability and
     input-validation branches of `record-draft.sh`,
-    `derive-coverage-floor.sh`, `rust-build.sh`, `open-release-pr.sh`
-    and `tag-release.sh` (`test_release_guards.py`). Mutation-checked,
+    `derive-coverage-floor.sh`, `rust-build.sh` and `tag-release.sh`
+    (`test_release_guards.py`), and `belt release-pr`'s
+    (`test_release_pr.py`). Mutation-checked,
     not trusted: eight deliberate defects in the generator, each caught
     by the row that claims it.
   - **Server truth, from the generator's own proof stage.** A linter
