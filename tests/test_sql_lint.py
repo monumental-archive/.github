@@ -1,0 +1,605 @@
+"""Table tests for lint:sql, fix:sql and the snapshots they leave out (#1240).
+
+lint:sql and fix:sql leave the belt's pg-schema snapshots to
+lint:pg-schema, and `belt pg-snapshots` is the one derivation of which
+files those are (#2191 moved both from shell). Each row plants a git
+repository and two shims first on PATH: cargo, which answers `metadata`
+with the planted document (the canon pins no Rust) and fails anything
+else, so a row that reaches for a build is red; and sqlfluff, which
+records the paths it was handed and runs the belt's REAL sqlfluff on
+them under the delivered config, so its status is sqlfluff's own. Every
+row asserts the list sqlfluff was handed and the lines printed.
+
+Four rows run the tasks' own files (the guard, lint and fix); the
+rest call `main` in this process.
+
+Mutation-checked when the rows drove the shell, one mutant at a time:
+the exclusion emptied reds 5 rows; a filename match
+(`*schema.snapshot.sql`) in place of the derivation reds 4; the
+derivation's status swallowed reds 1; a root crate's path left as
+`./schema.snapshot.sql` reds 1.
+
+GIT ENVIRONMENT IS SCRUBBED (#857): every git here runs in
+`support.environment`, never the caller's.
+"""
+
+import functools
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import pg_snapshots, sql_lint
+from belt.rust_task import NO_CARGO
+from belt.testing.typed_pytest import fixture
+from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+GIT = support.tool("git")
+BELT = support.MISE
+SNAPSHOT = "crates/ext/schema.snapshot.sql"
+# A file size past what one read of the file takes, so a skip that read
+# only its head would miss the rest.
+PAST_THE_READ = 20000
+# The belt's real sqlfluff, or None. Never a bare-name fallback (#1528):
+# the rows put a shim NAMED sqlfluff first on PATH and exec this from
+# it, so with no real one installed a bare name resolved to the shim,
+# which exec'd itself until the job's timeout. Measured on the canon's
+# own suite with only the badge job's five tools installed: 8,364
+# self-execs in 1m33s on the first lint:sql row, and on main the
+# coverage upload job sat in it for its whole 30 minutes on every push.
+SQLFLUFF_MISSING = (
+    "sqlfluff is not on PATH: these rows run the belt's real sqlfluff behind"
+    " a shim named sqlfluff, and cannot run without it — run: mise install"
+)
+# release-lab's tracked `crates/lab-pg/schema.snapshot.sql` at its
+# v1.66.0 bump (release-lab@f46c3e3), as `fix:pg-schema` wrote it: the
+# file that reddened `lint:sql` with LT05 and RF06 (#1240). Real, so the
+# rows plant the red that was measured, not one written to order.
+LAB_SNAPSHOT = (
+    'CREATE FUNCTION "lab_answer"() RETURNS INT STRICT LANGUAGE c AS '
+    "'MODULE_PATHNAME', 'lab_answer_wrapper';\n"
+    'CREATE FUNCTION "lab_version"() RETURNS TEXT STRICT LANGUAGE c AS '
+    "'MODULE_PATHNAME', 'lab_version_wrapper';\n"
+)
+# SQL the delivered config passes: the file that must still be linted.
+CLEAN_SQL = "SELECT 1;\n"
+
+# Stands in for cargo: answers `metadata` with the planted document and
+# fails anything else, so a row that reaches for a build is red.
+CARGO_SHIM = """#!/usr/bin/env bash
+[[ ${1:-} == metadata ]] || exit 99
+[[ -f ${PLANT_METADATA} ]] || exit 101
+cat "${PLANT_METADATA}"
+"""
+# Records the paths sqlfluff was handed, then runs the REAL sqlfluff on
+# them under the delivered config, so its exit status is sqlfluff's own.
+SQLFLUFF_SHIM = """#!/usr/bin/env bash
+for arg in "$@"; do
+  [[ ${arg} == *.sql ]] && printf '%s\\n' "${arg}" >> "${PLANT_SQLFLUFF_LOG}"
+done
+exec "${PLANT_SQLFLUFF}" "$@"
+"""
+FINDINGS_ABOVE = (
+    "lint:sql: findings above — run fix:sql for the fixable ones; the rest by hand"
+)
+
+
+def same[T](got: T, want: T, msg: str = "") -> None:
+    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
+    assert got == want, msg or None
+
+
+def real_sqlfluff() -> str:
+    """Find the belt's sqlfluff, or fail by name without it (#1528).
+
+    Returns:
+        Its absolute path.
+
+    """
+    found = support.optional_tool("sqlfluff")
+    if found is None:
+        pytest.fail(SQLFLUFF_MISSING)
+    return found
+
+
+class Planted:
+    """A planted repository, its cargo metadata, and the two shims."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        request: pytest.FixtureRequest,
+        *,
+        env: support.Env,
+        task_run: support.TaskRunner,
+    ) -> None:
+        """Make a repository, the shims, and an empty member list.
+
+        The tool is asserted first, as the belt's tasks assert theirs: a
+        row that needs sqlfluff fails by name without it (#1528).
+        """
+        self.task_run = task_run
+        self.root = tmp_path
+        self.shims = Path(tempfile.mkdtemp()).resolve()
+        request.addfinalizer(
+            functools.partial(shutil.rmtree, self.shims, ignore_errors=True)
+        )
+        for name, text in (("cargo", CARGO_SHIM), ("sqlfluff", SQLFLUFF_SHIM)):
+            shim = self.shims / name
+            shim.write_text(text, encoding="utf-8")
+            shim.chmod(0o755)
+        self.log = self.shims / "sqlfluff.log"
+        self.metadata = self.shims / "metadata.json"
+        self.packages: list[dict[str, object]] = []
+        base = env(
+            ORG_BELT_DIR=str(BELT),
+            PLANT_METADATA=str(self.metadata),
+            PLANT_SQLFLUFF=real_sqlfluff(),
+            PLANT_SQLFLUFF_LOG=str(self.log),
+        )
+        self.env = base | {"PATH": f"{self.shims}:{base.get('PATH', '')}"}
+        self.git("init", "-q")
+
+    def git(self, *args: str) -> None:
+        """Run git in the planted repository."""
+        subprocess.run(
+            [GIT, *args], cwd=self.root, env=self.env, capture_output=True, check=True
+        )
+
+    def member(self, where: str, *, pgrx: bool, manifest: str | None = None) -> None:
+        """Plant a tracked crate, an extension when `pgrx` is set.
+
+        `manifest` is the path cargo reports for it; by default the
+        crate's own Cargo.toml.
+        """
+        crate = self.root / where
+        crate.mkdir(parents=True, exist_ok=True)
+        (crate / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+        self.git("add", str(Path(where) / "Cargo.toml"))
+        name = Path(where).name if where != "." else "rootext"
+        features: dict[str, list[str]] = (
+            {"pg17": [], "pg18": [], "pg_test": []} if pgrx else {}
+        )
+        self.packages.append({
+            "id": f"path+file://{crate}#0.1.0",
+            "name": name,
+            "version": "0.1.0",
+            "features": features,
+            "dependencies": [{"name": "pgrx" if pgrx else "serde"}],
+            "manifest_path": manifest or str(crate / "Cargo.toml"),
+        })
+
+    def sql(self, path: str, text: str) -> None:
+        """Plant and track one SQL file."""
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(text, encoding="utf-8")
+        self.git("add", path)
+
+    def document(self) -> None:
+        """Write cargo's metadata for the planted members, if any."""
+        doc: dict[str, object] = {
+            "workspace_root": str(self.root),
+            "workspace_members": [pkg["id"] for pkg in self.packages],
+            "packages": self.packages,
+        }
+        if self.packages:
+            self.metadata.write_text(json.dumps(doc), encoding="utf-8")
+
+    def enter(self, monkeypatch: pytest.MonkeyPatch, task: str) -> None:
+        """Stand in the planted repository as the task's `main` meets it."""
+        self.document()
+        for name, value in self.env.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("MISE_TASK_NAME", task)
+        monkeypatch.setenv("ORG_FINDINGS", "")
+        monkeypatch.chdir(self.root)
+
+    def handed(self) -> list[str]:
+        """Read the paths sqlfluff was handed.
+
+        Returns:
+            Them sorted; empty when it never ran.
+
+        """
+        if not self.log.exists():
+            return []
+        return sorted(self.log.read_text(encoding="utf-8").splitlines())
+
+    def task(self, task: str) -> subprocess.CompletedProcess[str]:
+        """Run one task's own file in the planted repository.
+
+        Returns:
+            The finished process.
+
+        """
+        self.document()
+        as_mise = self.task_run(task)
+        return subprocess.run(
+            as_mise.argv,
+            cwd=self.root,
+            env=self.env | {"ORG_FINDINGS": ""} | as_mise.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+
+@fixture
+def planted(
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+    env: support.Env,
+    task_run: support.TaskRunner,
+) -> Planted:
+    """Give each row its own Planted.
+
+    Returns:
+        The row's Planted.
+
+    """
+    return Planted(tmp_path, request, env=env, task_run=task_run)
+
+
+type Run = Callable[[str], tuple[int, str, str]]
+
+
+@fixture
+def run(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> Run:
+    """Give a row the in-process call of `belt sql-lint <mode>`.
+
+    Returns:
+        The runner: its status, stdout and stderr.
+
+    """
+
+    def called(mode: str) -> tuple[int, str, str]:
+        planted.enter(monkeypatch, f"{mode}:sql")
+        status = sql_lint.main([mode])
+        out, err = capfd.readouterr()
+        return status, out, err
+
+    return called
+
+
+def test_the_planted_snapshot_is_one_sqlfluff_reds(planted: Planted) -> None:
+    """Precondition: without the skip, the snapshot row would be red."""
+    path = planted.root / "snapshot.sql"
+    path.write_text(LAB_SNAPSHOT, encoding="utf-8")
+    done = subprocess.run(
+        [real_sqlfluff(), "lint", "--config", str(BELT / "sqlfluff.cfg"), str(path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    same(done.returncode, 1)
+    assert "LT05" in done.stdout
+    assert "RF06" in done.stdout
+
+
+def test_the_lint_task_leaves_the_snapshot_out(planted: Planted) -> None:
+    """lint:sql's own file: the snapshot sqlfluff would red is not handed it."""
+    planted.member("crates/ext", pgrx=True)
+    planted.sql(SNAPSHOT, LAB_SNAPSHOT)
+    planted.sql("crates/ext/sql/ext--0.1.0--0.2.0.sql", CLEAN_SQL)
+    done = planted.task("lint:sql")
+    same((done.returncode, done.stderr), (0, ""))
+    same(planted.handed(), ["crates/ext/sql/ext--0.1.0--0.2.0.sql"])
+    assert (
+        "lint:sql: 1 file(s) linted, 1 pg-schema snapshot(s) left to lint:pg-schema\n"
+    ) in done.stdout
+
+
+def test_the_fix_task_leaves_the_snapshot_byte_for_byte(planted: Planted) -> None:
+    """fix:sql's own file hands sqlfluff the same list and never rewrites it."""
+    planted.member("crates/ext", pgrx=True)
+    planted.sql(SNAPSHOT, LAB_SNAPSHOT)
+    planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
+    done = planted.task("fix:sql")
+    same(done.returncode, 0, done.stderr)
+    same(planted.handed(), ["crates/plain/schema.snapshot.sql"])
+    same((planted.root / SNAPSHOT).read_text(encoding="utf-8"), LAB_SNAPSHOT)
+    fixed = (planted.root / "crates/plain/schema.snapshot.sql").read_text(
+        encoding="utf-8"
+    )
+    assert fixed != LAB_SNAPSHOT
+
+
+@pytest.mark.parametrize("mode", ["lint", "fix"])
+def test_no_sql_is_a_skip(mode: str, planted: Planted) -> None:
+    """The task's guard: no SQL tracked (vendor/ is not the repository's)."""
+    planted.member("crates/ext", pgrx=True)
+    planted.sql("vendor/dep/up.sql", CLEAN_SQL)
+    (planted.root / "untracked.sql").write_text(CLEAN_SQL, encoding="utf-8")
+    done = planted.task(f"{mode}:sql")
+    same(
+        (done.returncode, done.stdout, done.stderr),
+        (0, f"{mode}:sql: no SQL tracked, skipped\n", ""),
+    )
+    same(planted.handed(), [])
+
+
+def test_extension_at_the_workspace_root_is_left_out(
+    planted: Planted, run: Run
+) -> None:
+    """A root crate's snapshot is spelled the way git ls-files spells it."""
+    planted.member(".", pgrx=True)
+    planted.sql("schema.snapshot.sql", LAB_SNAPSHOT)
+    planted.sql("sql/up.sql", CLEAN_SQL)
+    status, out, err = run("lint")
+    same((status, err), (0, ""))
+    same(planted.handed(), ["sql/up.sql"])
+    assert out.endswith(
+        "lint:sql: 1 file(s) linted, 1 pg-schema snapshot(s) left to lint:pg-schema\n"
+    ), out
+
+
+def test_same_name_outside_an_extension_is_still_linted(
+    planted: Planted, run: Run
+) -> None:
+    """Derived from the crates, never matched by filename."""
+    planted.member("crates/ext", pgrx=True)
+    planted.member("crates/plain", pgrx=False)
+    planted.sql(SNAPSHOT, LAB_SNAPSHOT)
+    planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
+    planted.sql("db/schema.snapshot.sql", CLEAN_SQL)
+    status, out, err = run("lint")
+    same(status, sql_lint.EXIT_RED)
+    want = ["crates/plain/schema.snapshot.sql", "db/schema.snapshot.sql"]
+    same(planted.handed(), want)
+    assert "crates/plain/schema.snapshot.sql] FAIL" in out
+    same(err.splitlines(), [FINDINGS_ABOVE])
+
+
+def test_no_extension_excludes_nothing(planted: Planted, run: Run) -> None:
+    """A Rust workspace with no pgrx member owns no SQL."""
+    planted.member("crates/plain", pgrx=False)
+    planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
+    planted.sql("db/up.sql", CLEAN_SQL)
+    status, _, err = run("lint")
+    same(status, sql_lint.EXIT_RED)
+    same(planted.handed(), ["crates/plain/schema.snapshot.sql", "db/up.sql"])
+    same(err.splitlines(), [FINDINGS_ABOVE])
+
+
+def test_no_cargo_manifest_excludes_nothing_and_asks_no_cargo(
+    planted: Planted, run: Run
+) -> None:
+    """No Cargo.toml tracked: the shim would exit 101 if asked."""
+    planted.sql("schema.snapshot.sql", CLEAN_SQL)
+    planted.sql("db/up.sql", CLEAN_SQL)
+    status, out, err = run("lint")
+    same((status, err), (0, ""))
+    same(planted.handed(), ["db/up.sql", "schema.snapshot.sql"])
+    assert out.endswith(
+        "lint:sql: 2 file(s) linted, 0 pg-schema snapshot(s) left to lint:pg-schema\n"
+    ), out
+
+
+def test_sql_over_the_size_default_is_linted(planted: Planted, run: Run) -> None:
+    """A file past sqlfluff's 20 000-byte default is linted (#2142).
+
+    The default skips it with a WARNING and exit 0; the delivered
+    config sets no limit, so its one finding, on the last line, reds.
+    """
+    planted.sql("db/big.sql", CLEAN_SQL.upper() * 2100 + "select 1;\n")
+    assert (planted.root / "db/big.sql").stat().st_size > PAST_THE_READ
+    status, out, err = run("lint")
+    same(status, sql_lint.EXIT_RED)
+    same(planted.handed(), ["db/big.sql"])
+    assert "L:2101 | P:   1 | CP01 | Keywords must be consistently upper case." in out
+    assert "Skipping to avoid parser lock" not in out + err
+    same(err.splitlines(), [FINDINGS_ABOVE])
+
+
+@pytest.mark.parametrize(
+    ("mode", "message"),
+    [
+        (
+            "lint",
+            (
+                "lint:sql: only belt-owned SQL tracked"
+                " (1 pg-schema snapshot(s)), skipped\n"
+            ),
+        ),
+        ("fix", "fix:sql: only belt-owned SQL tracked, skipped\n"),
+    ],
+)
+def test_only_belt_owned_sql_skips_without_sqlfluff(
+    mode: str, message: str, planted: Planted, run: Run
+) -> None:
+    """Nothing left to lint is a skip, not sqlfluff with no paths."""
+    planted.member("crates/ext", pgrx=True)
+    planted.sql(SNAPSHOT, LAB_SNAPSHOT)
+    same(run(mode), (0, message, ""))
+    same(planted.handed(), [])
+
+
+@pytest.mark.parametrize("mode", ["lint", "fix"])
+def test_a_red_derivation_reds_before_sqlfluff(
+    mode: str, planted: Planted, run: Run
+) -> None:
+    """A broken cargo must not read as "the belt owns nothing"."""
+    planted.member("crates/ext", pgrx=True)
+    planted.sql(SNAPSHOT, LAB_SNAPSHOT)
+    planted.sql("db/up.sql", CLEAN_SQL)
+    # No metadata document: the shim exits 101.
+    planted.packages.clear()
+    status, out, _ = run(mode)
+    same((status, out), (support.CARGO_FAILED, ""))
+    same(planted.handed(), [])
+
+
+def test_a_fix_is_sqlfluffs_status(planted: Planted, run: Run) -> None:
+    """fix:sql's status is sqlfluff fix's own: 1 for what it cannot fix.
+
+    `SELECT *` is AM04, which sqlfluff reports and never rewrites.
+    """
+    planted.sql("db/up.sql", "SELECT * FROM a;\n")
+    status, _, err = run("fix")
+    same(status, 1)
+    same(planted.handed(), ["db/up.sql"])
+    assert "findings above" not in err, err
+
+
+def test_no_sqlfluff_is_red_by_name(planted: Planted, run: Run) -> None:
+    """No sqlfluff on PATH: one finding naming the remedy, nothing run."""
+    planted.sql("db/up.sql", CLEAN_SQL)
+    (planted.shims / "sqlfluff").unlink()
+    planted.env["PATH"] = str(planted.shims)
+    status, out, err = run("lint")
+    same((status, out), (sql_lint.EXIT_RED, ""))
+    same(err.splitlines(), ["lint:sql: sqlfluff is not on PATH — run: mise install"])
+
+
+def test_wrong_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """The task passes lint or fix: anything else is argparse's exit 2."""
+    with pytest.raises(SystemExit) as ended:
+        sql_lint.main(["check"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, out), (2, ""))
+    same(
+        err.splitlines()[-1],
+        "belt sql-lint: error: argument mode: invalid choice: 'check'"
+        " (choose from 'fix', 'lint')",
+    )
+
+
+# `belt pg-snapshots`, mise/pg-schema.sh's call.
+type Snapshots = Callable[[list[str]], tuple[int, str, str]]
+
+
+@fixture
+def snapshots(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> Snapshots:
+    """Give a row the in-process call of `belt pg-snapshots`.
+
+    Returns:
+        The runner: its status, stdout and stderr.
+
+    """
+
+    def called(argv: list[str]) -> tuple[int, str, str]:
+        planted.enter(monkeypatch, "lint:pg-schema")
+        status = pg_snapshots.main(argv)
+        out, err = capfd.readouterr()
+        return status, out, err
+
+    return called
+
+
+def test_one_record_per_extension(planted: Planted, snapshots: Snapshots) -> None:
+    """Path, package name, highest major, directory; plain crates none."""
+    planted.member(".", pgrx=True)
+    planted.member("crates/ext", pgrx=True)
+    planted.member("crates/plain", pgrx=False)
+    status, out, err = snapshots([])
+    same((status, err), (0, ""))
+    same(
+        out.splitlines(),
+        [
+            "schema.snapshot.sql\trootext\t18\t.",
+            f"{SNAPSHOT}\text\t18\tcrates/ext",
+        ],
+    )
+
+
+def test_no_manifest_is_no_record(planted: Planted, snapshots: Snapshots) -> None:
+    """No Cargo.toml tracked (vendor/ is not): nothing, and no cargo asked."""
+    planted.sql("vendor/dep/Cargo.toml", "[package]\n")
+    same(snapshots([]), (0, "", ""))
+
+
+def test_no_cargo_is_red(planted: Planted, snapshots: Snapshots) -> None:
+    """A tracked Cargo.toml and no cargo: the pin is the remedy."""
+    planted.member("crates/ext", pgrx=True)
+    (planted.shims / "cargo").unlink()
+    planted.env["PATH"] = str(planted.shims)
+    status, out, err = snapshots([])
+    same((status, out), (pg_snapshots.EXIT_RED, ""))
+    same(err.splitlines(), [f"lint:pg-schema: {NO_CARGO}"])
+
+
+def test_a_failed_cargo_is_its_status(planted: Planted, snapshots: Snapshots) -> None:
+    """Cargo metadata fails: its status, never an empty answer."""
+    planted.member("crates/ext", pgrx=True)
+    planted.packages.clear()
+    same(snapshots([]), (support.CARGO_FAILED, "", ""))
+
+
+def test_unreadable_metadata_is_gate_surfaces_red(
+    planted: Planted, snapshots: Snapshots
+) -> None:
+    """A document gate-surface cannot read: its finding and its status."""
+    planted.member("crates/ext", pgrx=True)
+    planted.packages.clear()
+    planted.metadata.write_text("not json\n", encoding="utf-8")
+    status, out, err = snapshots([])
+    same((status, out), (1, ""))
+    same(err.splitlines()[0], "lint:pg-schema: cargo metadata did not give JSON")
+
+
+def test_an_extension_with_no_directory_is_red(
+    planted: Planted, snapshots: Snapshots
+) -> None:
+    """Cargo reports a manifest outside the workspace: no snapshot to name."""
+    planted.member("crates/ext", pgrx=True, manifest="/elsewhere/Cargo.toml")
+    status, out, err = snapshots([])
+    same((status, out), (pg_snapshots.EXIT_RED, ""))
+    same(
+        err.splitlines(),
+        [
+            (
+                "lint:pg-schema: ext@0.1.0 is a pgrx extension"
+                " cargo reports no directory for"
+            )
+        ],
+    )
+
+
+def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """The command takes none: argparse's exit 2."""
+    with pytest.raises(SystemExit) as ended:
+        pg_snapshots.main(["extra"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, out), (2, ""))
+    same(
+        err.splitlines()[-1],
+        "belt pg-snapshots: error: unrecognized arguments: extra",
+    )
+
+
+def without_sqlfluff() -> str:
+    """PATH with every directory that holds a sqlfluff left out.
+
+    Returns:
+        The current PATH less those entries, mise's shims among them.
+
+    """
+    return os.pathsep.join(
+        entry
+        for entry in os.environ.get("PATH", "").split(os.pathsep)
+        if entry and not (Path(entry) / "sqlfluff").exists()
+    )
+
+
+def test_an_absent_sqlfluff_fails_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With sqlfluff off PATH, the rows' guard fails naming it (#1528).
+
+    The guard runs before any shim named sqlfluff is planted, so the
+    shim cannot exec itself: the hang the badge job sat in is a named
+    failure instead.
+    """
+    monkeypatch.setenv("PATH", without_sqlfluff())
+    with pytest.raises(pytest.fail.Exception, match="sqlfluff is not on PATH"):
+        real_sqlfluff()
