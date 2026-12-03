@@ -40,7 +40,7 @@ equivalent: only a test fixes it), or when nothing survives there at all
 
 EXCLUDED IS THE WHOLE POPULATION'S: the number of well-formed records in
 mutated files, the same figure in every shard, because the totals across
-shards take it once (mutation-totals.sh refuses shards that disagree).
+shards take it once (`belt mutation-totals` refuses shards that disagree).
 Each record is held to its site in the one shard that mutated its file.
 
 Prints each survivor and one summary line; writes `go.tsv` for the
