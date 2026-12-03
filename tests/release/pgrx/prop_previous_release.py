@@ -38,7 +38,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt.release.pgrx import previous_release as previous
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 # A small pool, so graphs and listings meet: 1.0.10 beside 1.0.2 is the
 # order a string sort gets wrong.

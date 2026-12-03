@@ -29,7 +29,7 @@ import pytest
 
 from belt import coverage_floor
 from belt.release import coverage_figures as figures
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

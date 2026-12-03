@@ -18,13 +18,13 @@ measure wall time, and wall time on a shared runner is not a property of
 the code. A determinism that depends on the machine's load is not one.
 
 The files run under pytest, which collects Hypothesis tests natively,
-with this module as a plugin (`-p belt.python_properties`), so every
-xdist worker registers the same two profiles before any file is
+with this module as a plugin (`-p belt.testing.python_properties`), so
+every xdist worker registers the same two profiles before any file is
 imported; Hypothesis's own pytest options load the profile and, in the
 audit, the seed. The tree the belt package sits in is put on each
-process's path (pytest's `pythonpath`), so `from belt.typed_hypothesis
-import given` (the typed `given` the belt delivers, #1604) resolves in
-any repository.
+process's path (pytest's `pythonpath`), so `from
+belt.testing.typed_hypothesis import given` (the typed `given` the belt
+delivers, #1604) resolves in any repository.
 
 Before anything runs, the files are collected once, in this process
 and with no workers, and the plugin refuses, by name, a file that holds
@@ -88,7 +88,7 @@ SEED = "ORG_PROPERTY_SEED"
 # Where Hypothesis keeps what it writes, read by each process it runs in.
 STORAGE = "HYPOTHESIS_STORAGE_DIRECTORY"
 # The pytest plugin every run loads: the profiles and the refusals.
-PLUGIN = "belt.property_profiles"
+PLUGIN = "belt.testing.property_profiles"
 # The belt's one pytest configuration, delivered (#2177).
 CONFIG = MISE / "pytest.toml"
 

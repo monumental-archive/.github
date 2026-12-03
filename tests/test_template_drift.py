@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, template_drift
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

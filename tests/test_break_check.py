@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 
 from belt import declared_break, workflow_yaml
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 BELT = support.MISE

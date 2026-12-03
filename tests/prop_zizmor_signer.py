@@ -27,7 +27,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import zizmor_signer as zs
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 from tests.test_zizmor_signer import answers
 
 SIGNER = "Org/Signer"

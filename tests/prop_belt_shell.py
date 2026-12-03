@@ -35,7 +35,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import belt_shell as bs
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 # Shell-shaped text: the characters scrub treats specially, plus ordinary
 # ones, so quotes, escapes and comments open and close at random.

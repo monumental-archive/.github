@@ -22,7 +22,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt.release import build_go_commands as commands
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     import random

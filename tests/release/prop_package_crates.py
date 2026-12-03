@@ -25,7 +25,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt.release import package_crates as crates
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 MEMBER = st.from_regex(r"[a-z][a-z0-9_-]{0,8}", fullmatch=True)
 # Each member's version, the verified run's crates, the unverified

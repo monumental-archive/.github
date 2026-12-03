@@ -32,7 +32,7 @@ import pytest
 
 from belt import decoded, shard, typed_std
 from belt import typescript_properties as tp
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

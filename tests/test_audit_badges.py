@@ -32,7 +32,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable

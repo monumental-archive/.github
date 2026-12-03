@@ -26,7 +26,7 @@ import subprocess
 from pathlib import Path
 
 from belt import decoded, typed_std
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 # A lower bound that keeps the law from passing vacuously.

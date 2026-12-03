@@ -26,7 +26,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt.release import repro_resolve as resolve
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     import random

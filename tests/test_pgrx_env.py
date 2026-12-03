@@ -33,7 +33,7 @@ from typing import override
 
 import pytest
 
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 ENV_SH = support.MISE / "pgrx-env.sh"

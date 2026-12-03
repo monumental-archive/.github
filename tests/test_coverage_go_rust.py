@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TypedDict, Unpack
 
 from belt import gate_cache_key
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 from tests.test_coverage_tasks import (
     BASH,

@@ -21,7 +21,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import gate_tools as gt
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 
 def named(segment: str) -> bool:

@@ -24,7 +24,7 @@ import pytest
 from hypothesis import strategies as st
 
 from belt import lock_arch as la
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 LOCK = Path("mise.lock")
 # A tool name carrying no architecture or OS token of its own.

@@ -27,7 +27,7 @@ import pytest
 
 from belt import coverage_floor as cf
 from belt import decoded, gate_cache_key
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 CANON = support.CANON

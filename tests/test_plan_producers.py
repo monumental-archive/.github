@@ -25,7 +25,7 @@ import pytest
 
 from belt import decoded
 from belt import plan_producers as pp
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

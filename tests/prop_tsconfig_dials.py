@@ -29,7 +29,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import tsconfig_dials as td
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 KEY = st.from_regex(r"[a-z][A-Za-z]{0,15}", fullmatch=True)
 LEVEL = st.dictionaries(KEY, st.booleans(), min_size=1, max_size=8)

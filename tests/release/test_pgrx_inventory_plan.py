@@ -22,7 +22,7 @@ import pytest
 
 from belt import decoded, plan_producers, workflow_yaml
 from belt.release.pgrx import inventory_plan
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 CANON = support.CANON

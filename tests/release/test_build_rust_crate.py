@@ -64,7 +64,7 @@ import pytest
 
 from belt import decoded, workflow_yaml
 from belt.release import package_crates
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

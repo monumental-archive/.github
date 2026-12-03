@@ -2273,20 +2273,28 @@ Proven by running 2.4.1:
   `python_roots.py` refuses them by name first, and
   `explicit_package_bases` keeps every other file's module name its
   path. `cache_dir = /dev/null`: the task writes nothing.
-- The interpreter mypy resolves imports through is the Hypothesis
-  venv's where Hypothesis is installed (the `prop_*.py` files import
-  it; without it, 54 `import-not-found`), asserted to be the same
-  Python as the repository's `python3`.
+- mypy is run once per environment the code runs in (#2229), since a
+  run has one interpreter to resolve imports through. A test, a
+  property, a `conftest.py`, a `.py` in or under a directory tracking
+  a `conftest.py`, and a `.py` under a package named `testing`
+  (`belt/testing/`) are checked on the pytest venv's interpreter
+  (without it, 54 `import-not-found` in the properties), asserted to
+  be the same Python as the repository's `python3`; everything else is
+  checked on `python3`, where a belt command runs with nothing
+  installed. Read from the path by `belt/python_populations.py`, with
+  no package named: one run against the venv let a command import
+  `pytest` green (#2229). With no pytest installed, every file is on
+  `python3`.
 
 **`given`, typed by the belt** (ruled on #1604). Hypothesis types
 `given(...)` as returning `Callable[..., None]`, so on every property
 the strict config reds the decorator expression (`disallow_any_expr`,
 191 on `301cf46`) and the decorated test (`disallow_any_decorated`,
 197). Neither is the property's fault, and neither flag comes off:
-`belt/typed_hypothesis.py` gives `given` an exact type instead, one
-overload per arity, each strategy's value type tied to its parameter
-after `self` and the decorated test taking `self` alone. Every `@given`
-in the canon's 54 property files is that shape (positional strategies
+`belt/testing/typed_hypothesis.py` gives `given` an exact type
+instead, one overload per arity, each strategy's value type tied to its
+parameter after `self` and the decorated test taking `self` alone. Every
+`@given` in the canon's 54 property files is that shape (positional strategies
 on a `unittest.TestCase` method, 1 to 6 of them, `st.data()` and stacked
 `@example` included), so 1 to 6 overloads cover all 191. It is stricter
 than Hypothesis's own type: `@given(st.integers())` over `n: str` is
@@ -2308,7 +2316,7 @@ properties runner puts the belt's directory on the path for the run,
 the types task adds it to `MYPYPATH` after the derived roots, and
 `test:python-properties` reds a property file that takes `given` from
 `hypothesis`, so a repository needs only
-`from typed_hypothesis import given`.
+`from belt.testing.typed_hypothesis import given`.
 
 **Staged, then gated.** The canon held 10 874 findings over its 226
 tracked files when the pin landed: 1719 in the helpers (`mise/` 1295,
@@ -3158,7 +3166,8 @@ tested in process too.
 - **Lint.** `tests/` and `belt/` carry no suppression: no `# ruff:
   ignore`, no `# fmt: skip`, no `# type: ignore`. The one ignore in the
   config is S101 for test and property files, pytest's bare `assert`.
-  Each fixture is typed `belt.typed_pytest.fixture`, never wrapped.
+  Each fixture is typed `belt.testing.typed_pytest.fixture`, never
+  wrapped.
 
 Removed with the flat shape: the belt's own runner
 (`unittest_guarded.py`), the start-up hook (`startup_hook.py`), the
@@ -3597,10 +3606,10 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   and `UV_INDEX_STRATEGY = "first-index"`, and PyPI's own hashes, which
   uv checks at download; a pinned hash per wheel is not available
   through this backend. The profiles are the belt's
-  (`belt/python_properties.py`): the gate derandomizes with a bounded
-  `max_examples`, no example database and no deadline, so two runs print
-  the same bytes; the cron takes a random seed it prints first. A test
-  restating a bound is refused. *Reopen:* an aqua package, or a `pipx:`
+  (`belt/testing/python_properties.py`): the gate derandomizes with a
+  bounded `max_examples`, no example database and no deadline, so two
+  runs print the same bytes; the cron takes a random seed it prints
+  first. A test restating a bound is refused. *Reopen:* an aqua package, or a `pipx:`
   lock entry that carries hashes.
 - **fast-check, adopted for TypeScript property testing (#1549,
   2026-11-19), the repository's own.** The TypeScript half of

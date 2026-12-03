@@ -25,7 +25,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import pgrx_postgres as pp
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 
 class EntryDoc(TypedDict):

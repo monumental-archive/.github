@@ -18,8 +18,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, gate_shard
+from belt.testing.typed_pytest import fixture
 from belt.tracked import tracked
-from belt.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

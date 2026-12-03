@@ -18,7 +18,7 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

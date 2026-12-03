@@ -28,7 +28,7 @@ from typing import TypedDict, Unpack
 import pytest
 
 from belt import decoded, tracked
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 from tests import test_derive_badges as derive
 

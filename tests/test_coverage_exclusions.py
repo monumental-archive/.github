@@ -21,7 +21,7 @@ import pytest
 
 from belt import coverage_exclusions as ce
 from belt import decoded
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

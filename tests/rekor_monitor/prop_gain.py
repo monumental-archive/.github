@@ -28,7 +28,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt.rekor_monitor import gain, verdict
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 # The lines gain.detail writes for any run, read or not.
 DETAIL_LINES = 5

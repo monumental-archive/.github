@@ -25,7 +25,7 @@ from hypothesis import strategies as st
 
 from belt import biome_config as bc
 from belt import decoded
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 DOMAINS = bc.Domains(
     identity={"react": ["react", "react-dom"], "vue": ["vue"], "qwik": []},

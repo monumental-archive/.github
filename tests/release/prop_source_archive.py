@@ -26,7 +26,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt.release import source_archive as source
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     from tests import support

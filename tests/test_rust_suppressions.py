@@ -17,7 +17,7 @@ import pytest
 
 from belt import decoded
 from belt import rust_suppressions as rsup
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable

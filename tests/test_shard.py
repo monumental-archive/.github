@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, shard, shard_runner
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 # The shards the rows run, each writing its report.

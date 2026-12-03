@@ -18,7 +18,7 @@ import pytest
 from hypothesis import example
 from hypothesis import strategies as st
 
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 from tests import support
 
 IDENTITY = {

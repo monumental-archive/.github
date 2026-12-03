@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import exit_trap as et
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

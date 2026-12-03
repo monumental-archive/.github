@@ -22,7 +22,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import crates_index as ci
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 from tests import support
 
 # crates.io names: ASCII letters, digits, `-` and `_`, letter first.

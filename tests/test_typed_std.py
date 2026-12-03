@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Self, override
 import pytest
 
 from belt import call_names, typed_std
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

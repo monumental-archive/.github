@@ -34,7 +34,7 @@ from typing import ClassVar
 import pytest
 
 from belt import coverage_floor, gate_cache_key
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 # The suites run, one per major, pg17 and pg18.

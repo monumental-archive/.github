@@ -21,7 +21,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt import workspace_inherit as wi
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 ROOT = Path("/ws")
 VALUE_KEYS = sorted(set(wi.REPORTED) - set(wi.PATH_KEYS))

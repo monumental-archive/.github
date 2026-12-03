@@ -32,7 +32,7 @@ import pytest
 
 from belt import coverage_floor as cf
 from belt import decoded
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 # The go calls a measured run makes: the version, then gobco's.

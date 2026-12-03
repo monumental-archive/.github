@@ -1,4 +1,4 @@
-"""belt.python_properties and its plugin, as properties (#1696, #2177).
+"""belt.testing.python_properties and its plugin, as properties (#1696, #2177).
 
 The example rows over the runner, its stand-in pytest and the real
 plugin are `test_python_properties.py`'s; these are the properties.
@@ -24,8 +24,9 @@ import pytest
 from hypothesis import settings
 from hypothesis import strategies as st
 
-from belt import findings, property_profiles, python_properties
-from belt.typed_hypothesis import given
+from belt import findings
+from belt.testing import property_profiles, python_properties
+from belt.testing.typed_hypothesis import given
 from tests import support
 
 if TYPE_CHECKING:

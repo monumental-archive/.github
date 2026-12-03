@@ -20,7 +20,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import coverage_exclusions as ce
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 
 def draw_python_marker(draw: st.DrawFn) -> str:

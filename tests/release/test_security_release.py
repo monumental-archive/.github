@@ -36,7 +36,7 @@ import textwrap
 from pathlib import Path
 
 from belt import decoded
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 # The findings of the real report the real main remedies.

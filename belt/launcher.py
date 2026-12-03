@@ -22,7 +22,13 @@ import importlib.util
 import sys
 from typing import Protocol, runtime_checkable
 
-PACKAGES = ("belt", "belt.release", "belt.release.pgrx", "belt.rekor_monitor")
+PACKAGES = (
+    "belt",
+    "belt.release",
+    "belt.release.pgrx",
+    "belt.rekor_monitor",
+    "belt.testing",
+)
 
 
 @runtime_checkable

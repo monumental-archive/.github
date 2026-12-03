@@ -66,7 +66,7 @@ if [[ ${profile} == gate ]]; then
   ordinary=()
   for f in ${python[@]+"${python[@]}"}; do
     case ${f} in
-      */prop_*.py | prop_*.py | belt/property_profiles.py | belt/typed_hypothesis.py) ;;
+      */prop_*.py | prop_*.py | belt/testing/property_profiles.py | belt/testing/typed_hypothesis.py) ;;
       *) ordinary+=("${f}") ;;
     esac
   done
@@ -92,7 +92,7 @@ if [[ ${profile} == gate ]]; then
     while IFS= read -r file; do detail+=("${file}"); done <<< "${untyped}"
     org_finding "" "these take given from hypothesis, not the belt's typed one:" \
       "${detail[@]}" \
-      "write: from belt.typed_hypothesis import given"
+      "write: from belt.testing.typed_hypothesis import given"
     exit 1
   fi
 fi

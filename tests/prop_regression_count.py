@@ -18,7 +18,7 @@ the ordinary suite (`mise run test`) never imports this file.
 from hypothesis import strategies as st
 
 from belt import regression_count as rc
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 WORD = st.from_regex(r"[g-z_]{1,8}", fullmatch=True)  # never a hex run
 PINS = {

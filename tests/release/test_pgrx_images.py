@@ -26,7 +26,7 @@ import pytest
 
 from belt import decoded
 from belt.release import pgrx_images
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 # A shipped library's mode; the FROM lines of a two-stage consumer

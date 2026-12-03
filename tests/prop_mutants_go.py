@@ -26,7 +26,7 @@ from pathlib import Path
 from hypothesis import strategies as st
 
 from belt import mutants_go as mg
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 # A Go module's file paths: no `:` (module zips refuse one), no spaces.
 SEGMENT = st.from_regex(r"[a-z][a-z0-9_.-]{0,6}", fullmatch=True)

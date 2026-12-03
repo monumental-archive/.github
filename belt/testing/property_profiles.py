@@ -1,7 +1,7 @@
 """The belt's two Hypothesis profiles and its collection refusals (#1332, #2177).
 
 The pytest plugin `belt python-properties` runs every property file
-under (`-p belt.property_profiles`): each process pytest starts, every
+under (`-p belt.testing.property_profiles`): each process pytest starts, every
 pytest-xdist worker included, imports it before any file, so the two
 profiles are registered wherever a property runs. They live here and
 nowhere else, so no repository sets its own bounds:

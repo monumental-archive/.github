@@ -29,8 +29,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, python_properties, shard, workflow_yaml
-from belt.typed_pytest import fixture
+from belt import decoded, shard, workflow_yaml
+from belt.testing import python_properties
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -67,7 +68,7 @@ NAMES = {GATE: "test:python-properties", AUDIT: "audit:python-properties"}
 
 HOLDS = """\
 from hypothesis import strategies as st
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 
 @given(st.integers())
@@ -77,7 +78,7 @@ def test_double_is_even(n):
 
 FAILS = """\
 from hypothesis import strategies as st
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 
 @given(st.integers(min_value=0))
@@ -103,7 +104,7 @@ def test_plain():
 
 OWN_BOUNDS = """\
 from hypothesis import settings, strategies as st
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 
 @settings(max_examples=3)
@@ -269,7 +270,7 @@ def test_given_from_hypothesis_is_red(env: support.Env) -> None:
     assert (
         "test:python-properties: these take given from hypothesis,"
         " not the belt's typed one:\n  pkg/prop_y.py\n"
-        "  write: from belt.typed_hypothesis import given\n"
+        "  write: from belt.testing.typed_hypothesis import given\n"
     ) in done.stderr
 
 
@@ -477,7 +478,7 @@ import os
 import time
 from pathlib import Path
 from hypothesis import strategies as st
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 OUTCOME = []
 

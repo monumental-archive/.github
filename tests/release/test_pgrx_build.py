@@ -29,7 +29,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from belt.release.pgrx import previous_release
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 CANON = support.CANON

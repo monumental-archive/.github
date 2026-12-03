@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, lychee_findings
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 HERE = support.MISE

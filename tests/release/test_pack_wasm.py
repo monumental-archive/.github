@@ -23,7 +23,7 @@ import pytest
 
 from belt import workflow_yaml
 from belt.release import pack_wasm
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

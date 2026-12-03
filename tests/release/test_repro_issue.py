@@ -20,7 +20,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from belt.release import repro_issue
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

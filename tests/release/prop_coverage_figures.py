@@ -23,7 +23,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt.release import coverage_figures as figures
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

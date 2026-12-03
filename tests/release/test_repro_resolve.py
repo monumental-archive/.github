@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt.release import repro_resolve
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from pathlib import Path
