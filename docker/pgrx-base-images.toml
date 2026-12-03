@@ -32,7 +32,7 @@
 
 [smoke]
 # renovate: pgrx-base-image
-"15" = "postgres:15-trixie@sha256:5a407822929c3789ff5154d3d35bd7e2090318149344c8a3d4ca942b035822ed"
+"15" = "postgres:15-trixie@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd"
 # renovate: pgrx-base-image
 "16" = "postgres:16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
 # renovate: pgrx-base-image
