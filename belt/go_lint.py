@@ -10,7 +10,8 @@ checkout produced (#572).
 
 In order, for the lint:
 
-  belt/go_modules.py's two guards: no go.mod is a skip, no go is red;
+  the task file's skip, no go.mod tracked; belt/go_modules.py's red,
+  no go;
   golangci-lint missing is red: the belt pins it;
   no tracked .golangci.yml is red: without it golangci-lint runs its
   five default linters, not the org's `default: all`;
@@ -133,7 +134,7 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--fix", action="store_true")
     args = parser.parse_args(argv, namespace=Args())
-    status, directories = go_modules.found("fix:go" if args.fix else "lint:go")
-    if not directories:
+    status, directories = go_modules.found()
+    if status:
         return status
     return fix(directories) if args.fix else lint(directories)
