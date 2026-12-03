@@ -6,17 +6,18 @@ logic (#1911). In order:
   no CITATION.cff: red when a workflow requests `mint-doi: true` on a
   non-comment line, each such workflow named; else a named skip;
   CITATION.cff with no REUSE.toml, its source: red;
-  the render mise/citation.sh writes from the sources, compared to the
-  committed file with `diff -u`: a difference is red, the diff on
-  stdout. A failed render is its own status, its message its own.
+  the render belt/citation.py derives from the sources, in this
+  process, compared to the committed file with `diff -u`: a difference
+  is red, the diff on stdout. A refused render is red with the render's
+  own message.
 
 Usage:
   belt citation-check [WORKFLOW...]
 
 The workflows are the tracked ones the task lists, possibly none. Each
 is read as UTF-8, strictly, when there is no CITATION.cff to compare.
-Exit 0 with one line, 1 with the finding, 2 on a read error, or the
-render's own status. Stdlib only, with bash and diff on PATH.
+Exit 0 with one line, 1 with the finding, 2 on a read error. Stdlib
+only, with git and diff on PATH.
 """
 
 from __future__ import annotations
@@ -31,15 +32,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import findings, tracked
-from belt.belt_scripts import script
-from belt.tree import MISE
+from belt import citation, findings, tracked
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-BASH = shutil.which("bash") or "bash"
 DIFF = shutil.which("diff") or "diff"
-RENDER = script(MISE, "citation.sh")
 # grep's [[:space:]] within one line: lines split on "\n" alone, as grep's.
 SPACE = r"[ \t\r\f\v]"
 MINTING = re.compile(rf"^[^#]*mint-doi:{SPACE}*true")
@@ -105,25 +102,20 @@ def uncited(names: list[str]) -> int:
 def compare() -> int:
     """Render the citation from its sources and compare it to the file.
 
-    The render's stdout is dropped, its stderr passes through; the
-    diff goes to stdout.
+    The diff goes to stdout.
 
     Returns:
-        0 when they agree, EXIT_RED when they differ, or the render's
-        own status when it fails.
+        0 when they agree, EXIT_RED when they differ or the render is
+        refused.
 
     """
+    render = citation.derive()
+    if render is None:
+        return EXIT_RED
     handle, name = tempfile.mkstemp()
-    os.close(handle)
+    with os.fdopen(handle, "w", encoding="utf-8") as out:
+        out.write(render.text)
     try:
-        render = subprocess.run(
-            [BASH, str(RENDER)],
-            env=os.environ | {"CITATION_OUT": name},
-            stdout=subprocess.DEVNULL,
-            check=False,
-        )
-        if render.returncode:
-            return render.returncode
         sys.stdout.flush()
         if subprocess.run([DIFF, "-u", "CITATION.cff", name], check=False).returncode:
             findings.finding(
@@ -149,8 +141,8 @@ def main(argv: list[str]) -> int:
     """Check the tree's citation against its sources.
 
     Returns:
-        0 when it holds or does not apply, EXIT_RED on a violation,
-        EXIT_ERROR on a read error, or a failed render's status.
+        0 when it holds or does not apply, EXIT_RED on a violation or a
+        refused render, EXIT_ERROR on a read error.
 
     """
     # Asked of git, never the directory: an untracked file is not the

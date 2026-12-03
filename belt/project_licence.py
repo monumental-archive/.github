@@ -12,11 +12,11 @@ project's, so the repository says so once in `.badge-states` as
 `licence <SPDX expression>`, and that line must name an expression
 `REUSE.toml` declares: a licence no file is under is not the project's.
 
-Usage: `belt project-licence <caller>`, run in the repository root. The
-caller (`fix:badges`, `fix:citation`) prefixes each message. Prints the
-expression and exits 0; prints nothing and exits 0 when `REUSE.toml`
-names none, which each caller reports in its own words; exits 1 with
-the reason on stderr otherwise.
+Usage: `belt project-licence <caller>`, run in the repository root
+(`fix:badges`; `belt citation` calls `licence` in process). The caller
+prefixes each message. Prints the expression and exits 0; prints
+nothing and exits 0 when `REUSE.toml` names none, which each caller
+reports in its own words; exits 1 with the reason on stderr otherwise.
 """
 
 import argparse
@@ -97,6 +97,53 @@ def decide(caller: str, names: list[str], declaration: str) -> tuple[str, list[s
     return (names[0] if names else ""), []
 
 
+def reuse() -> dict[str, object] | None:
+    """Read the working directory's REUSE.toml.
+
+    Returns:
+        Its top-level table, or None when it does not parse, which is
+        reported as a finding.
+
+    """
+    try:
+        return load_toml(pathlib.Path("REUSE.toml").read_text(encoding="utf-8"))
+    except UndecodableError as error:
+        findings.finding("", f"REUSE.toml does not parse: {error}")
+        return None
+
+
+def licence(caller: str, config: dict[str, object]) -> str | None:
+    """Decide the project's licence expression from REUSE.toml's table.
+
+    Each refusal is reported as a finding.
+
+    Returns:
+        The expression ("" when REUSE.toml names none), or None when it
+        is refused.
+
+    """
+    try:
+        names = expressions(config)
+    except UndecodableError as error:
+        findings.finding("REUSE.toml", str(error))
+        return None
+    # A declaration counts when the repository tracks it (#2013); the
+    # tree is the working directory's, whatever GIT_DIR a hook carries.
+    states = pathlib.Path(".badge-states")
+    tracked_states = tracked.has(str(states), root=pathlib.Path.cwd())
+    text = states.read_text(encoding="utf-8") if tracked_states else ""
+    choice, errors = decide(caller, names, declared(text))
+    if errors:
+        head, *rest = errors
+        findings.finding(
+            "",
+            head.removeprefix(f"{caller}: "),
+            [line.removeprefix("  ") for line in rest],
+        )
+        return None
+    return choice
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
@@ -116,30 +163,9 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("caller")
     args = parser.parse_args(argv, namespace=Args())
-    caller = args.caller
-    try:
-        config = load_toml(pathlib.Path("REUSE.toml").read_text(encoding="utf-8"))
-    except UndecodableError as error:
-        findings.finding("", f"REUSE.toml does not parse: {error}")
-        return 1
-    try:
-        names = expressions(config)
-    except UndecodableError as error:
-        findings.finding("REUSE.toml", str(error))
-        return 1
-    # A declaration counts when the repository tracks it (#2013); the
-    # tree is the working directory's, whatever GIT_DIR a hook carries.
-    states = pathlib.Path(".badge-states")
-    tracked_states = tracked.has(str(states), root=pathlib.Path.cwd())
-    text = states.read_text(encoding="utf-8") if tracked_states else ""
-    choice, errors = decide(caller, names, declared(text))
-    if errors:
-        head, *rest = errors
-        findings.finding(
-            "",
-            head.removeprefix(f"{caller}: "),
-            [line.removeprefix("  ") for line in rest],
-        )
+    config = reuse()
+    choice = None if config is None else licence(args.caller, config)
+    if choice is None:
         return 1
     if choice:
         print(choice)

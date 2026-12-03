@@ -1,3 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-"${ORG_BELT_DIR:?}/belt-current.sh"
+: "${ORG_CANON_DIR:?unset — no belt (CI: MISE_GLOBAL_CONFIG_FILE; local: lefthook run post-checkout)}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" belt-current \
+  "${ORG_CANON_DIR}/.github/workflows/ci.yml"
