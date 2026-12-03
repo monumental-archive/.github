@@ -1,0 +1,250 @@
+"""lint:input-forwarding: every local caller forwards every universal input (#305).
+
+The task's comment in mise/config.toml has the reasons (the #299
+class, why the contract is declared where an input is BORN, the
+actionlint interlock, why the scope is local `uses: ./` callers only);
+this is its walk.
+
+Every input and secret of a `workflow_call` workflow that some local
+caller calls carries a marker comment on its declaration (or a later
+line of it): `# forwarding: universal` (every local caller must set the
+key) or `# forwarding: discretionary`. A file may declare
+`# forwarding-default: discretionary` once, which excuses its unmarked
+declarations. Red, one finding each:
+
+- `<kind> <name> in <callee> carries no forwarding marker`, for an
+  unmarked declaration of a called workflow with no file-level default;
+- `<file>:<job>: does not forward universal <kind> <name> of <callee>`,
+  for a local call site whose `with:` (or `secrets:`) lacks a universal
+  key. `secrets: inherit` forwards every secret.
+
+The walk is keyed on indentation, the canon's two-space style, which
+actionlint holds ahead of this in the same gate. A workflow is known by
+its file name, as the `uses: ./.github/workflows/<name>` that calls it
+names it.
+
+Usage:
+  belt input-forwarding WORKFLOW...
+
+Exit 0 with one line (a skip names why), 1 with the findings, 2 on a
+usage error. Stdlib only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from belt import findings
+
+EXIT_RED = 1
+TASK = "lint:input-forwarding"
+LOCAL = "./.github/workflows/"
+KEY = r"[A-Za-z0-9_-]+"
+DECLARED = re.compile(rf"^      ({KEY}):")
+JOB = re.compile(rf"^  ({KEY}):")
+CALL = re.compile(r"^    uses: \./\.github/workflows/")
+DEFAULT = "# forwarding-default: discretionary"
+
+
+@dataclass
+class Declared:
+    """One input or secret a `workflow_call` workflow declares."""
+
+    base: str
+    kind: str
+    name: str
+    marker: str = ""
+
+
+@dataclass
+class Call:
+    """One job that calls a local reusable workflow."""
+
+    file: str
+    job: str
+    callee: str
+
+
+@dataclass
+class Walk:
+    """What the walk read from every workflow."""
+
+    declared: list[Declared] = field(default_factory=list[Declared])
+    calls: list[Call] = field(default_factory=list[Call])
+    defaulted: set[str] = field(default_factory=set[str])
+    inherited: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
+    forwarded: set[tuple[str, str, str, str]] = field(
+        default_factory=set[tuple[str, str, str, str]]
+    )
+
+
+@dataclass
+class Place:
+    """Where the walk stands in one file."""
+
+    in_call: bool = False
+    section: str = ""
+    current: Declared | None = None
+    in_jobs: bool = False
+    job: str = ""
+    mode: str = ""
+
+
+def opens(line: str, depth: int) -> bool:
+    """Say whether a line's first `depth` characters are spaces and the next is not.
+
+    Returns:
+        True when a key (or anything but a space) stands at `depth`.
+
+    """
+    return line.startswith(" " * depth) and line[depth : depth + 1] not in {"", " "}
+
+
+def declaration(walk: Walk, place: Place, base: str, line: str) -> bool:
+    """Read one line inside `on.workflow_call`.
+
+    Returns:
+        True when the line opened a section and is spent.
+
+    """
+    if line.startswith("    inputs:"):
+        place.section, place.current = "input", None
+        return True
+    if line.startswith("    secrets:"):
+        place.section, place.current = "secret", None
+        return True
+    if opens(line, 4):
+        place.section, place.current = "", None
+    if not place.section:
+        return False
+    match = DECLARED.match(line)
+    if match is not None:
+        place.current = Declared(base, place.section, match.group(1))
+        walk.declared.append(place.current)
+    if place.current is not None:
+        if "# forwarding: universal" in line:
+            place.current.marker = "universal"
+        if "# forwarding: discretionary" in line:
+            place.current.marker = "discretionary"
+    return False
+
+
+def job_line(walk: Walk, place: Place, name: str, line: str) -> None:
+    """Read one line inside `jobs`."""
+    match = JOB.match(line)
+    if match is not None:
+        place.job, place.mode = match.group(1), ""
+    if not place.job:
+        return
+    if CALL.match(line):
+        callee = line.split()[1].removeprefix(LOCAL)
+        walk.calls.append(Call(name, place.job, callee))
+    if line.startswith("    with:"):
+        place.mode = "input"
+        return
+    if line.startswith("    secrets: inherit"):
+        walk.inherited.add((name, place.job))
+        place.mode = ""
+        return
+    if line.startswith("    secrets:"):
+        place.mode = "secret"
+        return
+    if opens(line, 4):
+        place.mode = ""
+    key = DECLARED.match(line)
+    if place.mode and key is not None:
+        walk.forwarded.add((name, place.job, place.mode, key.group(1)))
+
+
+def read(walk: Walk, name: str, text: str) -> None:
+    """Walk one workflow's lines into `walk`."""
+    base = name.rsplit("/", 1)[-1]
+    place = Place()
+    for line in text.split("\n"):
+        if opens(line, 0):
+            place = Place(in_jobs=line.startswith("jobs:"))
+        if line.startswith("  workflow_call:") and not place.in_jobs:
+            place.in_call, place.section = True, ""
+            continue
+        if place.in_call and opens(line, 2):
+            place.in_call, place.section = False, ""
+        if DEFAULT in line:
+            walk.defaulted.add(base)
+        if place.in_call and declaration(walk, place, base, line):
+            continue
+        if place.in_jobs:
+            job_line(walk, place, name, line)
+
+
+def judge(walk: Walk) -> list[tuple[str, str]]:
+    """Find every unmarked declaration and every unforwarded key.
+
+    Returns:
+        (subject, message) per finding, unmarked declarations first.
+
+    """
+    called = {call.callee for call in walk.calls}
+    found = [
+        ("", f"{d.kind} {d.name} in {d.base} carries no forwarding marker")
+        for d in walk.declared
+        if not d.marker and d.base in called and d.base not in walk.defaulted
+    ]
+    for call in walk.calls:
+        for d in walk.declared:
+            if d.base != call.callee or d.marker != "universal":
+                continue
+            if d.kind == "secret" and (call.file, call.job) in walk.inherited:
+                continue
+            if (call.file, call.job, d.kind, d.name) not in walk.forwarded:
+                found.append((
+                    f"{call.file}:{call.job}",
+                    f"does not forward universal {d.kind} {d.name} of {call.callee}",
+                ))
+    return found
+
+
+class Args(argparse.Namespace):
+    """The command's arguments, typed as parsed."""
+
+    workflows: list[str]
+
+
+def main(argv: list[str]) -> int:
+    """Walk every workflow named and judge its local call sites.
+
+    Returns:
+        0 when every universal key is forwarded, else EXIT_RED.
+
+    """
+    parser = argparse.ArgumentParser(
+        prog="belt input-forwarding",
+        description="Judge every local reusable-workflow call site's forwarding",
+    )
+    parser.add_argument("workflows", nargs="*", metavar="WORKFLOW")
+    args = parser.parse_args(argv, namespace=Args())
+    if not args.workflows:
+        print(f"{TASK}: no workflows, skipped")
+        return 0
+    texts: dict[str, str] = {}
+    for name in args.workflows:
+        try:
+            texts[name] = Path(name).read_bytes().decode("utf-8", "surrogateescape")
+        except OSError as err:
+            findings.finding("", f"{name}: cannot be read: {err.strerror}")
+            return EXIT_RED
+    if not any(f"uses: {LOCAL}" in text for text in texts.values()):
+        print(f"{TASK}: no local reusable-workflow callers, skipped")
+        return 0
+    walk = Walk()
+    for name, text in texts.items():
+        read(walk, name, text)
+    found = judge(walk)
+    for subject, message in found:
+        findings.finding(subject, message)
+    if found:
+        return EXIT_RED
+    print(f"{TASK}: every universal input is forwarded at every local call site")
+    return 0
