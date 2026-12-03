@@ -2,8 +2,8 @@
 
 A coverage build directory belongs to the checkout; a measurement run
 belongs to a process. Two `mise run`s measuring at once in one checkout
-get separate run directories (`org-coverage-<pid>`, coverage-run.sh)
-but the same `CARGO_TARGET_DIR` (rust-coverage-env.sh; each pgrx
+get separate run directories (`org-coverage-<pid>`, coverage_run.py)
+but the same `CARGO_TARGET_DIR` (coverage_run.py; each pgrx
 major's in pgrx-test.sh). Each run's first call cleans that directory,
 so without an owner one run deletes what the other is measuring and
 both read a figure from a directory neither owns.
@@ -17,7 +17,7 @@ the file and exits 0. Naming another live run: it exits 1, naming that
 run, and writes nothing. The caller claims before it cleans, so the
 refusal ends the call before anything is cleaned or built.
 
-Liveness is the sweep's rule (coverage-run.sh), here in one place: a
+Liveness is the sweep's rule (coverage_run.py), here in one place: a
 run directory named `org-coverage-<pid>` is live while it exists and
 that pid is a running process; any other name (the gate's
 `ORG_GATE_COVERAGE_RUN`, one run per job machine) is live while it
@@ -59,7 +59,7 @@ from belt import findings
 
 OWNER = ".org-coverage-owner"
 LOCK = ".org-coverage-owner.lock"
-# The name coverage-run.sh gives a run of its own `mise run`.
+# The name the belt's `[env]` gives a run of its own `mise run`.
 PID_NAMED = re.compile(r"org-coverage-([0-9]+)")
 # The tag cargo writes into a build directory it creates, byte for byte
 # (cargo 1.97); `cargo clean` reads the signature line.

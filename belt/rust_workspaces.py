@@ -13,9 +13,8 @@ this tree", and every task that runs cargo loops over it.
   agree. The root `Cargo.toml` comes first when there is one, the rest
   sorted.
 - `resolved()`: the same list, or None having said why, for a Python
-  helper that loops over the roots (lint:msrv, #2011).
-- `belt rust-workspaces roots`: the same list, NUL-separated on stdout,
-  for `org_rust_workspace_roots` in mise/rust-workspaces.sh.
+  helper that loops over the roots (lint:msrv, #2011; lint:deny,
+  audit:deny and lint:workspace-inherit).
 - `built_as(root)`: the environment one root's cargo calls run in, held
   for the calls inside it (#2093). A cargo-fuzz workspace (its root
   manifest carries `[package.metadata] cargo-fuzz = true`, the marker
@@ -34,13 +33,10 @@ Two findings, both red, each reported for every manifest that has it:
 stdlib only.
 """
 
-import argparse
 import contextlib
-import io
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -250,31 +246,3 @@ def built_as(root: str) -> Generator[None]:
                 del os.environ[key]
             else:
                 os.environ[key] = value
-
-
-def main(argv: list[str]) -> int:
-    """Print the roots NUL-separated, for the shell reader.
-
-    Returns:
-        0 with the roots printed, 1 on a finding, 2 on a usage error.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt rust-workspaces", description="Print the tree's Rust workspace roots"
-    )
-    modes = parser.add_subparsers(dest="mode", required=True)
-    modes.add_parser("roots", help="print the roots, NUL-separated")
-    parser.parse_args(argv)
-    listed = resolved()
-    if listed is None:
-        return 1
-    stream: object = sys.stdout
-    if isinstance(stream, io.TextIOWrapper):
-        # The bytes, so a name need not be UTF-8: os.fsencode undoes the
-        # decoding tracked.split did.
-        stream.flush()
-        stream.buffer.write(b"".join(os.fsencode(r) + b"\0" for r in listed))
-        stream.buffer.flush()
-    else:
-        print("".join(f"{r}\0" for r in listed), end="")
-    return 0

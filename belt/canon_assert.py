@@ -13,10 +13,13 @@ stele's own arguments; this decides the rest:
   environment's to name (#579);
   otherwise `belt stele-findings assert TARGET -- --org OWNER
   ARGUMENT...` (belt/stele_findings.py), whose status is this one's,
-  stele missing from PATH included.
+  stele missing from PATH included; on a red, the task's `--advice`
+  lines, if it gives any, are one more finding: the first its
+  message, the rest its detail.
 
 Usage:
-  belt canon-assert [--needs PATH]... TARGET -- [ARGUMENT...]
+  belt canon-assert [--needs PATH]... [--advice LINE]... TARGET --
+    [ARGUMENT...]
 
 Exit 0 on a skip or stele's pass, 1 on a finding, 2 on a usage error.
 Stdlib only, and stele on PATH.
@@ -53,6 +56,7 @@ class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
     needs: list[str]
+    advice: list[str]
     target: str
     rest: list[str]
 
@@ -76,6 +80,13 @@ def main(argv: list[str]) -> int:
         default=NONE,
         metavar="PATH",
         help="a tracked input the assertion reads; repeat for each",
+    )
+    parser.add_argument(
+        "--advice",
+        action="append",
+        default=NONE,
+        metavar="LINE",
+        help="a line of the finding a red adds, naming the fix; repeat for each",
     )
     parser.add_argument("target", metavar="TARGET")
     parser.add_argument(
@@ -101,7 +112,7 @@ def main(argv: list[str]) -> int:
             " Actions sets it; a local run exports it",
         )
         return EXIT_RED
-    return stele_findings.main([
+    status = stele_findings.main([
         "assert",
         args.target,
         "--",
@@ -109,3 +120,6 @@ def main(argv: list[str]) -> int:
         owner,
         *args.rest,
     ])
+    if status and args.advice:
+        findings.finding("", args.advice[0], args.advice[1:])
+    return status

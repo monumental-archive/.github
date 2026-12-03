@@ -1,10 +1,9 @@
 """Table tests for once.py: a command at most once per marker (#2061).
 
-Each row calls the helper's `main` in this process, as `measured`
-starts it, with a command that appends a line to the row's log, and
-asserts what the log and the marker hold afterwards. The race is two
-threads: the lock is `flock`, which each open of the lock file holds
-apart, as two processes would.
+Each row calls the helper's `main` in this process, with a command
+that appends a line to the row's log, and asserts what the log and the
+marker hold afterwards. The race is two threads: the lock is `flock`,
+which each open of the lock file holds apart, as two processes would.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -113,6 +112,14 @@ def test_a_failure_is_the_status_and_the_next_call_runs_again(once_state: Once) 
     assert once.main(once_state.argv('echo ran >> "${LOG}"')) == 0
     assert lines("failed", "ran") == once_state.ran()
     assert once_state.marker.is_dir()
+
+
+def test_the_command_runs_in_the_environment_given(once_state: Once) -> None:
+    """`measured` hands its measured environment: the command sees it."""
+    environ = support.environment(WHO="given", LOG=str(once_state.log))
+    command = [SH, "-c", 'echo "${WHO:-unset}" >> "${LOG}"']
+    assert once.once(once_state.marker, command, env=environ) == 0
+    assert lines("given") == once_state.ran()
 
 
 def test_two_concurrent_callers_run_it_once(once_state: Once) -> None:
