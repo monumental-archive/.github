@@ -1,0 +1,303 @@
+"""Table tests for the FROM reader and lint:from-digests (#715, #2191).
+
+`belt dockerfile-bases` rows plant one Dockerfile and assert every line
+the command prints: each kind of line it drops (scratch, a stage named
+anywhere in the file), the `--platform=` skip, the FROM-line rule, and
+both refusals with their messages. `belt from-digests` rows plant a git
+tree and assert the skip, the pass, the red naming each unpinned
+`file(ref)`, a refusal carried out as its status, and the vendor/
+exclusion. Two rows run lint:from-digests' own file. Every other row
+calls a command's `main` in this process.
+"""
+
+import subprocess
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import dockerfile_bases, from_digests
+from belt.testing.typed_pytest import fixture
+from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+TASK = "lint:from-digests"
+PINNED = "rust:1.97-slim@sha256:" + "a" * 64
+BASE = "debian:trixie-slim@sha256:" + "b" * 64
+HINT = "  pin as image:tag@sha256:… — Renovate rolls tag and digest together"
+
+
+@fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding."""
+    as_task(TASK)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+def same[T](got: T, want: T, msg: str = "") -> None:
+    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
+    assert got == want, msg or None
+
+
+BASES_ROWS = [
+    pytest.param("", [], id="no-from-line"),
+    pytest.param(f"FROM {PINNED}\n", [PINNED], id="one-base"),
+    pytest.param(
+        f"FROM {PINNED} AS build\nFROM {BASE}\nCOPY --from=build /a /a\n",
+        [PINNED, BASE],
+        id="every-base-in-file-order",
+    ),
+    pytest.param("FROM scratch\n", [], id="scratch-dropped"),
+    pytest.param("FROM SCRATCH AS out\n", [], id="scratch-any-case"),
+    pytest.param(f"FROM {PINNED} AS build\nFROM build\n", [PINNED], id="stage-dropped"),
+    pytest.param(
+        f"FROM later\nFROM {PINNED} AS later\n",
+        [PINNED],
+        id="stage-named-later-dropped",
+    ),
+    pytest.param(
+        f"FROM {PINNED} as one AS two\nFROM two\nFROM one\n",
+        [PINNED, "one"],
+        id="last-as-names-the-stage",
+    ),
+    pytest.param(
+        f"FROM --platform=$BUILDPLATFORM {PINNED}\n",
+        [PINNED],
+        id="platform-skipped",
+    ),
+    pytest.param(f"  \tfrom {PINNED}\n", [PINNED], id="indented-lowercase"),
+    pytest.param("FROM\nFROMAGE x\n# FROM x\n", [], id="not-a-from-line"),
+    pytest.param(f"FROM {PINNED}\r\n", [PINNED], id="crlf"),
+]
+
+
+@pytest.mark.parametrize(("text", "want"), BASES_ROWS)
+def test_bases_prints_each_external_reference(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], text: str, want: list[str]
+) -> None:
+    """Each external base, one per line, in file order; nothing else."""
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(text, encoding="utf-8")
+    status = dockerfile_bases.main([str(dockerfile)])
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same((out.splitlines(), err), (want, ""))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("FROM --platform=linux/amd64", id="platform-only"),
+        pytest.param("FROM \t", id="blanks-only"),
+    ],
+)
+def test_a_from_line_naming_no_image_is_refused(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], line: str
+) -> None:
+    """A FROM line with no reference refuses, never prints nothing."""
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(f"FROM {PINNED}\n{line}\n", encoding="utf-8")
+    status = dockerfile_bases.main([str(dockerfile)])
+    out, err = capfd.readouterr()
+    same(status, dockerfile_bases.EXIT_REFUSED)
+    same(
+        (out, err.splitlines()),
+        ("", [f"{TASK}: {dockerfile}: a FROM line names no image: {line}"]),
+    )
+
+
+def test_an_unreadable_dockerfile_is_refused(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A path that cannot be read refuses, never an empty base list."""
+    missing = tmp_path / "Dockerfile"
+    status = dockerfile_bases.main([str(missing)])
+    out, err = capfd.readouterr()
+    same(status, dockerfile_bases.EXIT_REFUSED)
+    same(
+        (out, err.splitlines()),
+        (
+            "",
+            [
+                (
+                    f"{TASK}: {missing} is not readable — a missing Dockerfile is a"
+                    " refusal, never an empty base list"
+                )
+            ],
+        ),
+    )
+
+
+def test_no_dockerfile_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """No argument: argparse's usage error."""
+    with pytest.raises(SystemExit) as raised:
+        dockerfile_bases.main([])
+    same(raised.value.code, support.USAGE)
+    _, err = capfd.readouterr()
+    assert "the following arguments are required: DOCKERFILE" in err, err
+
+
+class Tree:
+    """A planted git tree the lint reads."""
+
+    def __init__(self, root: Path, track: support.Track) -> None:
+        """Hold the tree and its tracker."""
+        self.root = root
+        self.track = track
+
+    def plant(self, files: dict[str, str]) -> None:
+        """Write each file and track the tree."""
+        for rel, text in files.items():
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        self.track(self.root)
+
+
+@fixture
+def tree(tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch) -> Tree:
+    """Stand each row in its own git tree.
+
+    Returns:
+        The row's tree.
+
+    """
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    return Tree(tmp_path, track)
+
+
+SKIPPED = [f"{TASK}: no Dockerfiles tracked, skipped"]
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param({"README.md": "x\n"}, id="none"),
+        pytest.param({"vendor/x/Dockerfile": "FROM rust:1\n"}, id="vendor-only"),
+    ],
+)
+def test_no_dockerfile_tracked_skips(
+    tree: Tree, capfd: pytest.CaptureFixture[str], files: dict[str, str]
+) -> None:
+    """No Dockerfile outside vendor/: a skip."""
+    tree.plant(files)
+    status = from_digests.main([])
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same((out.splitlines(), err), (SKIPPED, ""))
+
+
+def test_every_base_pinned_passes(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every naming the lint reads, each pinned or exempt: ok."""
+    tree.plant({
+        "Dockerfile": f"FROM {PINNED} AS build\nFROM build\n",
+        "docker/Dockerfile": "FROM scratch\n",
+        "docker/app.Dockerfile": f"FROM --platform=$P {BASE}\n",
+        "Dockerfile.dev": f"FROM {BASE}\n",
+        "vendor/y/Dockerfile": "FROM rust:1\n",
+    })
+    status = from_digests.main([])
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same((out.splitlines(), err), ([f"{TASK}: ok"], ""))
+
+
+def test_an_unpinned_base_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
+    """Each unpinned base is named as file(ref), in one finding."""
+    tree.plant({
+        "Dockerfile": f"FROM rust:1.97-slim AS build\nFROM {BASE}\n",
+        "docker/app.Dockerfile": "FROM debian:trixie\nFROM build\n",
+    })
+    status = from_digests.main([])
+    out, err = capfd.readouterr()
+    same(status, from_digests.EXIT_RED)
+    same(
+        (out, err.splitlines()),
+        (
+            "",
+            [
+                (
+                    f"{TASK}: FROM without a digest pin: Dockerfile(rust:1.97-slim)"
+                    " docker/app.Dockerfile(debian:trixie)"
+                    " docker/app.Dockerfile(build)"
+                ),
+                HINT,
+            ],
+        ),
+    )
+
+
+def test_a_refused_dockerfile_is_the_status(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A FROM naming no image ends the lint with the refusal's status."""
+    tree.plant({"Dockerfile": "FROM --platform=linux/amd64\n"})
+    status = from_digests.main([])
+    out, err = capfd.readouterr()
+    same(status, dockerfile_bases.EXIT_REFUSED)
+    same(
+        (out, err.splitlines()),
+        (
+            "",
+            [
+                (
+                    f"{TASK}: Dockerfile: a FROM line names no image:"
+                    " FROM --platform=linux/amd64"
+                )
+            ],
+        ),
+    )
+
+
+def test_from_digests_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> None:
+    """An argument: argparse's usage error."""
+    with pytest.raises(SystemExit) as raised:
+        from_digests.main(["Dockerfile"])
+    same(raised.value.code, support.USAGE)
+    _, err = capfd.readouterr()
+    assert "unrecognized arguments: Dockerfile" in err, err
+
+
+TASK_ROWS = [
+    pytest.param((f"FROM {PINNED}\n", 0, [f"{TASK}: ok"], []), id="pass"),
+    pytest.param(
+        (
+            "FROM rust:1\n",
+            from_digests.EXIT_RED,
+            [],
+            [f"{TASK}: FROM without a digest pin: Dockerfile(rust:1)", HINT],
+        ),
+        id="red",
+    ),
+]
+
+
+@pytest.mark.parametrize("row", TASK_ROWS)
+def test_the_task_file_runs_the_lint(
+    tree: Tree,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    row: tuple[str, int, list[str], list[str]],
+) -> None:
+    """lint:from-digests' own file starts the belt and keeps its status."""
+    text, status, out, err = row
+    tree.plant({"Dockerfile": text})
+    as_mise = task_run(TASK)
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=tree.root,
+        env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    same(done.returncode, status, done.stderr)
+    same((done.stdout.splitlines(), done.stderr.splitlines()), (out, err))
