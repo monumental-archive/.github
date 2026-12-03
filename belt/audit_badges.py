@@ -64,8 +64,9 @@ import subprocess
 import tempfile
 import time
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 from belt import bestpractices_owner, decoded, findings, identity, tracked, typed_std
 from belt.typed_std import group
@@ -86,11 +87,6 @@ FULL_DOT = "%E2%97%8F"
 MARKER = "<!-- badges:begin -->"
 SHIELD = re.compile(r"!\[[^\]]*\]\([^)]+\)")
 SHIELD_URL = re.compile(r"!\[[^\]]*\]\(([^) ]+).*\)")
-# Read one line at a time (the multi-line state is `shields`' own), and
-# DOTALL so a comment holding any character at all is still one comment.
-WHOLE_COMMENT = re.compile(r"<!--.*-->", re.DOTALL)
-COMMENT_END = re.compile(r".*-->", re.DOTALL)
-COMMENT_OPEN = re.compile(r"<!--.*", re.DOTALL)
 AGE = re.compile(r"age: *([0-9]+) *")
 SHARED_LIFE = re.compile(r"s-maxage=([0-9]+)")
 LIFE = re.compile(r"(?:^|[ ,:])max-age=([0-9]+)")
@@ -313,39 +309,97 @@ def number(text: str) -> float:
     return float(found.group(0)) if found else 0.0
 
 
+class Uncommented(HTMLParser):
+    """A README's text as written, with its HTML comments left out.
+
+    html.parser decides where a comment ends, as a browser and GitHub's
+    renderer do: `-->`, `--!>`, and the abrupt `<!-->` and `<!--->`
+    (#2191; a hand-written strip knew only the first). Everything else
+    is kept as written: text, tags, declarations and references.
+    """
+
+    def __init__(self) -> None:
+        """Start an empty reading; references stay as written."""
+        super().__init__(convert_charrefs=False)
+        self.kept: list[str] = []
+
+    @override
+    def handle_data(self, data: str) -> None:
+        """Keep text."""
+        self.kept.append(data)
+
+    @override
+    def handle_starttag(self, tag: str, _attrs: list[tuple[str, str | None]]) -> None:
+        """Keep a start tag as written."""
+        self.kept.append(self.get_starttag_text() or f"<{tag}>")
+
+    @override
+    def handle_startendtag(
+        self, tag: str, _attrs: list[tuple[str, str | None]]
+    ) -> None:
+        """Keep a self-closing tag as written."""
+        self.kept.append(self.get_starttag_text() or f"<{tag}/>")
+
+    @override
+    def handle_endtag(self, tag: str) -> None:
+        """Keep an end tag."""
+        self.kept.append(f"</{tag}>")
+
+    @override
+    def handle_entityref(self, name: str) -> None:
+        """Keep an entity reference as written."""
+        self.kept.append(f"&{name};")
+
+    @override
+    def handle_charref(self, name: str) -> None:
+        """Keep a character reference as written."""
+        self.kept.append(f"&#{name};")
+
+    @override
+    def handle_decl(self, decl: str) -> None:
+        """Keep a declaration."""
+        self.kept.append(f"<!{decl}>")
+
+    @override
+    def handle_pi(self, data: str) -> None:
+        """Keep a processing instruction."""
+        self.kept.append(f"<?{data}>")
+
+    @override
+    def unknown_decl(self, data: str) -> None:
+        """Keep a CDATA section, the one marked section html.parser hands here."""
+        self.kept.append(f"<![{data}]]>")
+
+
+def uncommented(body: str) -> str:
+    """Read a README with its HTML comments left out.
+
+    Returns:
+        The text as written, every comment gone; an unterminated one
+        runs to the end, as a browser reads it.
+
+    """
+    reader = Uncommented()
+    reader.feed(body)
+    reader.close()
+    return "".join(reader.kept)
+
+
 def shields(body: str) -> list[str]:
     """List the URLs of the live markdown images in a README.
 
-    Comments are stripped first so a deferred (commented-out) badge line
-    is not audited as live. The strip handles a comment that opens and
-    closes on ONE line: every marker and every pending line is exactly
-    that shape, and a range that cannot end on the line it started on
+    Comments are left out first, so a deferred (commented-out) badge
+    line is not audited as live. Where a comment ends is html.parser's
+    to say: a strip that could not end a comment on the line it opened
     once swallowed every shield down to the next `-->`, so the walk read
-    25 live shields org-wide as zero and reported clean. Inline comments
-    are cut in place; only a genuinely unterminated one opens the
-    multi-line state.
+    25 live shields org-wide as zero and reported clean (#316).
 
     Returns:
         Each shield's URL, in order.
 
     """
-    live: list[str] = []
-    inside = False
-    for raw in body.split("\n"):
-        line = raw
-        while (found := WHOLE_COMMENT.search(line)) is not None:
-            line = line[: found.start()] + line[found.end() :]
-        if inside:
-            line, cut = COMMENT_END.subn("", line, count=1)
-            if not cut:
-                continue
-            inside = False
-        line, opened = COMMENT_OPEN.subn("", line, count=1)
-        if opened:
-            inside = True
-        live.append(line)
     urls: list[str] = []
-    for line in live:
+    for line in uncommented(body).split("\n"):
         for image in SHIELD.finditer(line):
             whole = image.group(0)
             found = SHIELD_URL.fullmatch(whole)

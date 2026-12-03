@@ -1649,3 +1649,40 @@ def test_content_that_is_not_base64_reads_as_none() -> None:
 def test_a_value_is_read_as_jq_prints_it(value: object, text: str) -> None:
     """`jq -r '.x // empty'`: null and false are empty, the rest printed."""
     assert audit_badges.scalar(value) == text
+
+
+IN = "[![s](https://example.com/hidden)](y)"
+OUT = "[![s](https://example.com/live)](y)"
+
+
+@pytest.mark.parametrize(
+    "readme",
+    [
+        f"<!-- {IN} --> {OUT}",
+        f"<!-- {IN} --!> {OUT}",
+        f"<!-->{IN}\n{OUT}",
+        f"<!--->{IN}\n{OUT}",
+    ],
+    ids=["closed", "bang-closed", "abrupt", "abrupt-dash"],
+)
+def test_each_comment_end_hides_only_its_comment(readme: str) -> None:
+    """html.parser's four ways a comment ends: inside hidden, after it live.
+
+    The abrupt forms close at once, so the shield after them on the same
+    line is live; the planted `IN` there is text, not inside a comment.
+    """
+    found = audit_badges.shields(readme)
+    assert found[-1] == "https://example.com/live"
+    if "<!-- " in readme:
+        assert found == ["https://example.com/live"]
+
+
+def test_an_unterminated_comment_hides_the_rest() -> None:
+    """A comment that never closes runs to the end, as a browser reads it."""
+    assert audit_badges.shields(f"{OUT}\n<!--\n{IN}\n") == ["https://example.com/live"]
+
+
+def test_everything_but_a_comment_is_kept_as_written() -> None:
+    """Tags, declarations, references and marked sections stay in the text."""
+    kept = '<!DOCTYPE html><?pi x?><![CDATA[c]]><p a="1"><br/>&amp;&#38;</p>'
+    assert audit_badges.uncommented(f"{kept}<!-- gone -->") == kept
