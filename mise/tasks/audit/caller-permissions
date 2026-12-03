@@ -1,25 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-org_tracked_has security/identity.toml || {
-  echo "audit:caller-permissions: no tracked security/identity.toml, not the canon, skipped"
-  exit 0
-}
-org_tracked_has slsa/assert-policy.json || {
-  org_finding "" "on the canon, and the input this leg reads is missing: slsa/assert-policy.json" \
-    "a canon-only audit reds on a missing input, never skips (#738)."
-  exit 1
-}
-command -v stele > /dev/null || {
-  org_finding "" "stele missing from the belt"
-  exit 1
-}
-: "${GITHUB_REPOSITORY_OWNER:?audit:caller-permissions walks an org the environment names (#579) — Actions sets it; a local run exports it}"
-if ! "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" stele-findings assert permissions -- \
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" canon-assert \
+  --needs slsa/assert-policy.json \
+  --advice "a consumer's grant is below what canon" \
+  --advice "HEAD's callee asks for — its next pin bump dies as" \
+  --advice "startup_failure. Fix the stub before or with the bump (#358)." \
+  permissions -- \
   --policy slsa/assert-policy.json \
-  --tree . \
-  --org "${GITHUB_REPOSITORY_OWNER}"; then
-  org_finding "" "a consumer's grant is below what canon" \
-    "HEAD's callee asks for — its next pin bump dies as" \
-    "startup_failure. Fix the stub before or with the bump (#358)."
-  exit 1
-fi
+  --tree .

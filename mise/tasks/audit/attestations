@@ -1,29 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-org_tracked_has security/identity.toml || {
-  echo "audit:attestations: no tracked security/identity.toml, not the canon, skipped"
-  exit 0
-}
-missing=""
-for f in slsa/assert-policy.json slsa/verify-policy.json; do
-  org_tracked_has "${f}" || missing="${missing} ${f}"
-done
-[[ -z ${missing} ]] || {
-  org_finding "" "on the canon, and input(s) this leg reads are missing:${missing}" \
-    "a canon-only audit reds on a missing input, never skips (#738)."
-  exit 1
-}
-command -v gh > /dev/null || {
-  org_finding "" "gh missing"
-  exit 1
-}
-command -v stele > /dev/null || {
-  org_finding "" "stele missing from the belt"
-  exit 1
-}
-: "${GITHUB_REPOSITORY_OWNER:?audit:attestations walks an org the environment names (#579) — Actions sets it; a local run exports it}"
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" stele-findings assert evidence -- \
-  --org "${GITHUB_REPOSITORY_OWNER}" \
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" canon-assert \
+  --needs slsa/assert-policy.json --needs slsa/verify-policy.json evidence -- \
   --policy slsa/assert-policy.json \
   --depth full \
   --verify-policy slsa/verify-policy.json

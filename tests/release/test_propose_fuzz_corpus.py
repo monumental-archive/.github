@@ -8,9 +8,9 @@ each refuse the whole artifact, by name, with nothing committed. The
 script runs against a stubbed `gh` that answers every call and records
 each one, so a row asserts exactly what was written.
 
-`signed-commit.sh` is the one signed-commit call, shared with
-open-release-pr.sh (whose own rows are test_release_guards.py's): one
-row each for a signed and an unsigned answer.
+`signed-commit.sh` is the shell signed-commit call (the Release PR's
+is belt/release/forge.py's, rows in test_release_pr.py): one row each
+for a signed and an unsigned answer.
 
 Each row asserts the message, not just the exit status.
 """

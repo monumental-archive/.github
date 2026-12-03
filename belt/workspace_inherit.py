@@ -22,15 +22,14 @@ The rule is minimal and fail-closed: a key NO member takes is red. Not
 only some members want, and release-lab keeps `description` per crate on
 purpose. A key nobody takes is dead in a way a partly-taken key is not.
 
-Runs once per workspace in the tree (#2004): the task reads the roots
-from `org_rust_workspace_roots` (mise/rust-workspaces.sh) and passes
-them here, and for each root `R` this runs `cargo fetch --locked
---manifest-path R` and `cargo metadata --no-deps --format-version 1
---locked --manifest-path R`, then reads the declared keys from the root
-manifest cargo names for `R`. Every root is judged even when an earlier
-one is red, and each line names its root. A cargo-fuzz crate is its own
-workspace, so a root workspace alone left its `[workspace.package]`
-unread.
+Runs once per workspace in the tree (#2004): the roots are
+belt/rust_workspaces.py's `resolved()`, and for each root `R` this runs
+`cargo fetch --locked --manifest-path R` and `cargo metadata --no-deps
+--format-version 1 --locked --manifest-path R`, then reads the declared
+keys from the root manifest cargo names for `R`. Every root is judged
+even when an earlier one is red, and each line names its root. A
+cargo-fuzz crate is its own workspace, so a root workspace alone left
+its `[workspace.package]` unread.
 """
 
 import argparse
@@ -43,6 +42,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from belt import findings as writer
+from belt import rust_workspaces
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -380,27 +380,23 @@ def account(manifest: str) -> str | None:
     return out
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    roots: list[str]
-
-
-def main(roots: list[str]) -> int:
+def main(argv: list[str]) -> int:
     """Run the check once per workspace root, past a red one.
 
     Returns:
-        0 when every root is green, 1 when any is red.
+        0 when every root is green, 1 when any is red or the roots could
+        not be derived.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt workspace-inherit",
         description="Run the check once per workspace root, past a red one",
-    )
-    parser.add_argument("roots", nargs="+", metavar="CARGO_TOML")
-    args = parser.parse_args(roots, namespace=Args())
+    ).parse_args(argv)
+    roots = rust_workspaces.resolved()
+    if roots is None:
+        return 1
     status = 0
-    for manifest in args.roots:
+    for manifest in roots:
         text = account(manifest)
         verdict = 1 if text is None else check(text, manifest)
         status = max(status, verdict)
