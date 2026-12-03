@@ -62,8 +62,8 @@ when = [
 tasks = ["commits:check", "lint:commits", "lint:scaffold-assembly"]
 
 [tools.taplo]
-tasks = ["lint:scaffold-assembly", "lint:toml", "lint:tracks"]
-when = ["*.toml", "scaffold/", "security/identity.toml"]
+tasks = ["lint:scaffold-assembly", "lint:toml"]
+when = ["*.toml", "scaffold/"]
 
 [tools.shfmt]
 # lint:shell finds its subject with `shfmt --find`, so it guards with it.
@@ -105,11 +105,9 @@ tasks = [
   "lint:canon-pins",
   "lint:citation",
   "lint:commits",
-  "lint:deny",
   "lint:from-digests",
   "lint:fuzz-build",
   "lint:gate-stub",
-  "lint:input-forwarding",
   "lint:msrv",
   "lint:pg-clippy",
   "lint:pg-schema",
@@ -122,7 +120,6 @@ tasks = [
   "lint:source-attest",
   "lint:sql",
   "lint:template-pins",
-  "lint:tracks",
   "lint:tsconfig-dials",
   "lint:types",
   "lint:typescript-properties",
@@ -135,8 +132,8 @@ tasks = [
 [tools.yq]
 # belt/embedded_shell.py reads every run: value through
 # belt/workflow_yaml.py (#1846), one yq call per selected file: the
-# action lints' selection (action-files.sh) and, for the ceiling, the
-# workflow templates. lint:task-shell runs the same helper over mise
+# action lints' selection (belt/action_files.py) and, for the ceiling,
+# the workflow templates. lint:task-shell runs the same helper over mise
 # configs and task files (#2189), so the derivation, which reads a
 # helper whole, counts it too.
 tasks = [
@@ -257,7 +254,9 @@ when = []
 tasks = [
   "break:check",
   "coverage:check",
+  "lint:action-pins",
   "lint:actions",
+  "lint:actions-allowed",
   "lint:audit-scheduled",
   "lint:badges",
   "lint:bash-portability",
@@ -269,6 +268,7 @@ tasks = [
   "lint:citation",
   "lint:cold-attested",
   "lint:coverage-exclusions",
+  "lint:dco",
   "lint:deny",
   "lint:exec-bits",
   "lint:fuzz-build",
@@ -276,6 +276,7 @@ tasks = [
   "lint:gate-stub",
   "lint:gate-surface",
   "lint:installer-pinned",
+  "lint:input-forwarding",
   "lint:lock-platforms",
   "lint:msrv",
   "lint:nested-permissions",
@@ -294,11 +295,13 @@ tasks = [
   "lint:task-shell",
   "lint:template-pins",
   "lint:test-adoption",
+  "lint:tracks",
   "lint:tsconfig-dials",
   "lint:typescript-properties",
   "lint:vex-one-per-merge",
   "lint:workflow-shell",
   "lint:workspace-inherit",
+  "lint:zizmor",
   "test:pgrx",
   "test:python-properties",
   "test:typescript-properties",

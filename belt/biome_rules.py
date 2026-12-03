@@ -1,0 +1,264 @@
+"""audit:biome-rules: every nursery rule and rule domain biome ships is named.
+
+The org config's enable-list (mise/biome-org.json) is fail-open in one
+direction: `preset: "all"` covers biome's stable groups and not
+nursery, so a nursery rule biome adds is simply not enforced until the
+config names it (#445). A rule domain the table (mise/biome-domains.tsv)
+does not name is the same direction one level up (#695): it is never
+written into a generated config, so its rules stay on for every repo
+whatever the repo is. Only the pinned version's published schema knows
+what biome ships, so this reads it: network, an audit, never the gate.
+
+  no config at CONFIG: not a tree the belt's biome serves, a skip;
+  no biome, or `biome --version` fails: red, by name;
+  `biome --version` gives no `X.Y.Z`: a skip, by name;
+  the version's schema cannot be fetched: a skip, by name;
+  the schema is not one this reads: red, by name;
+  a nursery rule the config does not name: red, each one listed;
+  with a table at TABLE, a domain it does not name: red, each listed;
+  otherwise the count of nursery rules, all named.
+
+Usage:
+  belt biome-rules CONFIG TABLE
+
+Exit 0 on a skip or all named, 1 on a finding, 2 on a usage error.
+Stdlib only, and biome on PATH.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import urllib.error
+from pathlib import Path
+
+from belt import decoded, findings, typed_std
+
+EXIT_RED = 1
+# The belt's biome, as PATH answers it.
+BIOME = shutil.which("biome") or "biome"
+# Where biome publishes each version's configuration schema.
+SCHEMAS = "https://biomejs.dev/schemas/{version}/schema.json"
+FETCH_SECONDS = 60
+# `Version:` and the version.
+WORDS = 2
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+RULES_ADVICE = (
+    "add them to mise/biome-org.json — an unnamed nursery rule is simply not enforced",
+)
+DOMAINS_ADVICE = (
+    "add each to mise/biome-domains.tsv as identity or org — an unnamed domain runs",
+    "its rules in every repo regardless of what the repo is",
+)
+# Nursery's group-level switches, not rules.
+SWITCHES = frozenset({"recommended", "preset"})
+
+
+def version_of(output: str) -> str | None:
+    """Read the version `biome --version` printed (`Version: X.Y.Z`).
+
+    Returns:
+        The version, or None when the output is not one `X.Y.Z`.
+
+    """
+    words = output.split()
+    if len(words) == WORDS and VERSION.fullmatch(words[-1]):
+        return words[-1]
+    return None
+
+
+def fetch(url: str) -> bytes | None:
+    """Fetch one document, following redirects.
+
+    Returns:
+        Its bytes, or None when it cannot be fetched.
+
+    """
+    try:
+        with typed_std.urlopen(typed_std.request(url), timeout=FETCH_SECONDS) as answer:
+            return answer.read()
+    except urllib.error.HTTPError as err:
+        # An HTTP refusal carries the answer's body; close it.
+        err.close()
+        return None
+    except OSError:
+        return None
+
+
+def definitions(schema: bytes) -> dict[str, object]:
+    """Read the schema's definitions (`$defs`, or `definitions` before it).
+
+    Returns:
+        The definitions.
+
+    """
+    doc = decoded.as_object(decoded.load_json(schema), "the schema")
+    found = doc.get("$defs")
+    if found is None:
+        found = doc.get("definitions")
+    return decoded.as_object(found, "the schema's definitions")
+
+
+def shipped_rules(defs: dict[str, object]) -> list[str]:
+    """List the nursery rules the schema names.
+
+    Returns:
+        Each rule's name, sorted.
+
+    """
+    nursery = decoded.as_object(defs.get("Nursery"), "Nursery")
+    rules = decoded.as_object(nursery.get("properties"), "Nursery.properties")
+    return sorted(name for name in rules if name not in SWITCHES)
+
+
+def shipped_domains(defs: dict[str, object]) -> list[str]:
+    """List the rule domains the schema names.
+
+    Returns:
+        Each domain, sorted.
+
+    """
+    domain = decoded.as_object(defs.get("RuleDomain"), "RuleDomain")
+    listed = decoded.as_array(domain.get("oneOf"), "RuleDomain.oneOf")
+    return sorted(
+        decoded.as_str(
+            decoded.as_object(each, f"RuleDomain.oneOf[{at}]").get("const"),
+            f"RuleDomain.oneOf[{at}].const",
+        )
+        for at, each in enumerate(listed)
+    )
+
+
+def named_rules(config: str) -> set[str]:
+    """List the nursery rules the org config names.
+
+    Returns:
+        The names under `linter.rules.nursery`, none when it has none.
+
+    """
+    doc = decoded.as_object(decoded.load_json(config), "the config")
+    linter = decoded.as_object(doc.get("linter", {}), "linter")
+    rules = decoded.as_object(linter.get("rules", {}), "linter.rules")
+    return set(decoded.as_object(rules.get("nursery", {}), "linter.rules.nursery"))
+
+
+def named_domains(table: str) -> set[str]:
+    """List the domains the table's rows name: each row's first column.
+
+    Returns:
+        The domains; comment and blank lines name none.
+
+    """
+    return {
+        line.split("\t")[0]
+        for line in table.splitlines()
+        if line and not line.startswith("#")
+    }
+
+
+class Args(argparse.Namespace):
+    """The command's arguments, typed as parsed."""
+
+    config: Path
+    table: Path
+
+
+def judge(version: str, schema: bytes, args: Args) -> int:
+    """Hold the schema against the config and the table.
+
+    A schema or config this does not read raises decoded's
+    UndecodableError, for the caller to record.
+
+    Returns:
+        0 when every rule and domain is named, EXIT_RED otherwise.
+
+    """
+    task = findings.task_name()
+    defs = definitions(schema)
+    upstream = shipped_rules(defs)
+    named = named_rules(args.config.read_text(encoding="utf-8"))
+    missing = [rule for rule in upstream if rule not in named]
+    if missing:
+        findings.finding(
+            "",
+            f"biome {version} has nursery rules the org config does not name:",
+            [*missing, *RULES_ADVICE],
+        )
+        return EXIT_RED
+    if args.table.is_file():
+        recorded = named_domains(args.table.read_text(encoding="utf-8"))
+        unnamed = [d for d in shipped_domains(defs) if d not in recorded]
+        if unnamed:
+            findings.finding(
+                "",
+                f"biome {version} has rule domains the org table does not name:",
+                [*unnamed, *DOMAINS_ADVICE],
+            )
+            return EXIT_RED
+    print(
+        f"{task}: all {len(upstream)} nursery rules of {version} are named", flush=True
+    )
+    return 0
+
+
+def asked(task: str) -> str | int:
+    """Ask the belt's biome its version.
+
+    Returns:
+        The version; or the task's status when there is none to judge:
+        EXIT_RED for no biome or a failing one, 0 for an unreadable line.
+
+    """
+    try:
+        ran = subprocess.run(
+            [BIOME, "--version"], capture_output=True, text=True, check=False
+        )
+    except FileNotFoundError:
+        findings.finding("", "biome is not on PATH")
+        return EXIT_RED
+    if ran.returncode:
+        findings.finding("", f"biome --version exited {ran.returncode}")
+        return EXIT_RED
+    version = version_of(ran.stdout)
+    if version is None:
+        print(
+            f"{task}: cannot read a version from `biome --version`, skipped",
+            flush=True,
+        )
+        return 0
+    return version
+
+
+def main(argv: list[str]) -> int:
+    """Hold the org's biome config and domain table against the schema.
+
+    Returns:
+        0 on a skip or when all is named, EXIT_RED on a finding;
+        argparse's 2 on a usage error.
+
+    """
+    task = findings.task_name()
+    parser = argparse.ArgumentParser(
+        prog="belt biome-rules",
+        description="Hold the org's biome config against biome's published schema",
+    )
+    parser.add_argument("config", type=Path, metavar="CONFIG")
+    parser.add_argument("table", type=Path, metavar="TABLE")
+    args = parser.parse_args(argv, namespace=Args())
+    if not args.config.is_file():
+        print(f"{task}: no belt biome config, skipped", flush=True)
+        return 0
+    version = asked(task)
+    if isinstance(version, int):
+        return version
+    schema = fetch(SCHEMAS.format(version=version))
+    if schema is None:
+        print(f"{task}: schema for {version} unreachable, skipped", flush=True)
+        return 0
+    try:
+        return judge(version, schema, args)
+    except decoded.UndecodableError as err:
+        findings.finding("", f"biome {version}: {err}")
+        return EXIT_RED
