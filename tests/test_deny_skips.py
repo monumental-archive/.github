@@ -7,7 +7,6 @@ one of the pair was never caught; and a `deny` entry for the crate was
 dropped beside its skip.
 """
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -19,6 +18,7 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:deny"
@@ -70,17 +70,18 @@ def deny(tmp_path: Path) -> Callable[[str], Path]:
     return write
 
 
-def variants(out: str) -> list[tuple[str, dict[str, object]]]:
-    """Read the helper's stdout: one spec and variant file per line.
+def variants(path: Path) -> list[tuple[str, dict[str, object]]]:
+    """Write the variants beside the row's deny.toml, and read them.
 
     Returns:
-        Each printed spec with its variant's `[bans]` table.
+        Each spec with its variant's `[bans]` table.
 
     """
+    written = ds.variants(str(path), path.parent)
+    assert written is not None
     found: list[tuple[str, dict[str, object]]] = []
-    for line in out.splitlines():
-        spec, variant = line.split("\t")
-        config = decoded.load_toml(Path(variant).read_text("utf-8"))
+    for spec, variant in written:
+        config = decoded.load_toml(variant.read_text("utf-8"))
         found.append((spec, decoded.as_object(config["bans"], "[bans]")))
     return found
 
@@ -103,10 +104,8 @@ def test_two_versions_of_one_crate_are_two_variants(
     capfd: pytest.CaptureFixture[str], deny: Callable[[str], Path]
 ) -> None:
     """Each version's variant keeps the other version's skip."""
-    status = ds.main([str(deny(TWO_VERSIONS))])
-    out = capfd.readouterr().out
-    assert status == 0, out
-    got = variants(out)
+    got = variants(deny(TWO_VERSIONS))
+    assert capfd.readouterr() == ("", "")
     skipped = [(spec, crates(bans, "skip")) for spec, bans in got]
     want: list[tuple[str, list[str]]] = [
         ("windows-sys@0.48", ["windows-sys@0.52"]),
@@ -119,10 +118,8 @@ def test_a_deny_entry_for_the_crate_is_kept(
     capfd: pytest.CaptureFixture[str], deny: Callable[[str], Path]
 ) -> None:
     """Only the skip goes; the deny entry stays."""
-    status = ds.main([str(deny(DENIED_TOO))])
-    out = capfd.readouterr().out
-    assert status == 0, out
-    [(spec, bans)] = variants(out)
+    [(spec, bans)] = variants(deny(DENIED_TOO))
+    assert capfd.readouterr() == ("", "")
     assert spec == "openssl@0.10"
     none: list[object] = []
     assert bans["skip"] == none
@@ -148,8 +145,18 @@ def test_each_wrong_document_is_named(
 ) -> None:
     """Not TOML, `bans` not a table, a skip key not an array."""
     path = deny(text)
-    status = ds.main([str(path)])
+    written = ds.variants(str(path), path.parent)
     out, err = capfd.readouterr()
     err = err.replace(str(path), "PATH")
-    assert (status, out) == (1, "")
+    assert (written, out) == (None, "")
     assert err.startswith(said), err
+
+
+def test_no_skip_writes_no_variant(
+    deny: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A policy with no skip: nothing to test, nothing said."""
+    path = deny('[bans]\nwildcards = "deny"\n')
+    none: list[tuple[str, Path]] = []
+    assert ds.variants(str(path), path.parent) == none
+    assert capfd.readouterr() == ("", "")

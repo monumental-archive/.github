@@ -1,0 +1,219 @@
+"""Rows for coverage_run.py: the sweep and the Rust environment (#1667, #1653).
+
+Each row calls `main` in this process. The sweep's rows plant run
+directories beside one another; the Rust rows put a stand-in cargo and
+rustc first on PATH, the cargo answering as cargo-llvm-cov 0.9.1 does.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import coverage_run, gate_cache_key
+from belt.testing.typed_pytest import fixture
+from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+SH = support.tool("sh")
+TASK = "coverage:check"
+STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
+
+
+@fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the reading task does, recording no finding."""
+    as_task(TASK)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+def dead_pid() -> int:
+    """Start a process and wait for it to end.
+
+    Returns:
+        A pid no process holds any more.
+
+    """
+    done = subprocess.run(
+        [SH, "-c", "echo $$"], capture_output=True, text=True, check=True
+    )
+    return int(done.stdout)
+
+
+def test_a_dead_run_goes_and_a_live_one_stays(tmp_path: Path) -> None:
+    """Siblings by shape: a dead pid's goes, a live pid's and this run's stay."""
+    dead = tmp_path / f"org-coverage-{dead_pid()}"
+    live = tmp_path / f"org-coverage-{os.getpid()}"
+    this = tmp_path / f"org-coverage-{dead_pid()}"
+    other = tmp_path / "org-coverage-x"
+    for one in (dead, live, this, other):
+        (one / "python").mkdir(parents=True)
+    assert coverage_run.main(["sweep", str(this)]) == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([
+        live.name,
+        this.name,
+        other.name,
+    ])
+
+
+def test_a_run_named_another_way_sweeps_nothing(tmp_path: Path) -> None:
+    """A run directory not of the shape: nothing beside it is touched."""
+    dead = tmp_path / f"org-coverage-{dead_pid()}"
+    dead.mkdir()
+    assert coverage_run.main(["sweep", str(tmp_path / "gate-run")]) == 0
+    assert coverage_run.main(["sweep", ""]) == 0
+    assert dead.exists()
+
+
+# The Rust environment, printed for a shell caller.
+CARGO = """#!/bin/sh
+case "$1 ${2:-}" in
+  "metadata --no-deps")
+    [ -n "${STUB_METADATA_FAILS:-}" ] && exit 101
+    [ -n "${STUB_METADATA_ARRAY:-}" ] && echo '[]' && exit 0
+    if [ -n "${STUB_NO_TARGET:-}" ]; then
+      echo '{}'
+    else
+      echo '{"target_directory": "/t/target"}'
+    fi
+    ;;
+  "llvm-cov show-env")
+    [ -n "${STUB_SHOW_ENV_FAILS:-}" ] && exit 1
+    echo "export LLVM_PROFILE_FILE='${CARGO_TARGET_DIR}/a b-%p.profraw'"
+    echo "RUSTFLAGS=\\"-C instrument-coverage\\""
+    echo ""
+    ;;
+esac
+"""
+
+
+@fixture
+def stubs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rustc: support.Rustc
+) -> Path:
+    """Put the stand-in cargo and rustc first on PATH.
+
+    Returns:
+        Their directory.
+
+    """
+    (tmp_path / "cargo").write_text(CARGO, encoding="utf-8")
+    (tmp_path / "cargo").chmod(0o755)
+    rustc(tmp_path)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("RUSTUP_TOOLCHAIN", "stable")
+    return tmp_path
+
+
+@pytest.mark.usefixtures("stubs")
+def test_the_target_directory_comes_first_then_show_env(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Printed as exports, quoted, in the order the mechanism needs."""
+    target = f"/t/target/llvm-cov-target-{STABLE}"
+    assert coverage_run.main(["rust-env", TASK]) == 0
+    assert capsys.readouterr().out == (
+        f"export CARGO_TARGET_DIR={target}\n"
+        f"export LLVM_PROFILE_FILE='{target}/a b-%p.profraw'\n"
+        "export RUSTFLAGS='-C instrument-coverage'\n"
+    )
+
+
+@pytest.mark.usefixtures("stubs")
+def test_no_target_directory_is_refused_under_the_label(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Named by the caller's label; the task's own name is put back."""
+    monkeypatch.setenv("STUB_NO_TARGET", "1")
+    assert coverage_run.main(["rust-env", "coverage:check: rust"]) == 1
+    assert capsys.readouterr() == (
+        "",
+        (
+            "coverage:check: rust: cargo metadata named no target_directory —"
+            " nowhere to measure Rust into\n"
+        ),
+    )
+    assert os.environ["MISE_TASK_NAME"] == TASK
+
+
+@pytest.mark.usefixtures("stubs")
+def test_no_task_name_stays_unset(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Outside a task, the label names the finding and is not left behind."""
+    monkeypatch.setenv("STUB_NO_TARGET", "1")
+    monkeypatch.delenv("MISE_TASK_NAME")
+    assert coverage_run.main(["rust-env", "measured"]) == 1
+    assert capsys.readouterr().err.startswith("measured: cargo metadata named")
+    assert "MISE_TASK_NAME" not in os.environ
+
+
+@pytest.mark.parametrize("failing", ["STUB_METADATA_FAILS", "STUB_SHOW_ENV_FAILS"])
+@pytest.mark.usefixtures("stubs")
+def test_a_failing_cargo_prints_nothing(
+    failing: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Cargo's own failure is red, and no half environment is printed."""
+    monkeypatch.setenv(failing, "1")
+    assert coverage_run.main(["rust-env", TASK]) == 1
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("stubs")
+def test_a_metadata_that_is_no_object_is_named(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A metadata answer that is not an object: red, naming it."""
+    monkeypatch.setenv("STUB_METADATA_ARRAY", "1")
+    assert coverage_run.main(["rust-env", TASK]) == 1
+    assert capsys.readouterr() == ("", f"{TASK}: cargo metadata is not an object\n")
+
+
+@pytest.mark.parametrize(
+    "target", ['{"target_directory": 7}', '{"target_directory": ""}']
+)
+def test_a_target_directory_that_is_no_path_is_refused(
+    target: str,
+    stubs: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Not a string, or empty: nowhere to measure into."""
+    cargo = stubs / "cargo"
+    cargo.write_text(
+        cargo.read_text().replace(
+            """echo '{"target_directory": "/t/target"}'""", f"echo '{target}'"
+        ),
+        encoding="utf-8",
+    )
+    assert coverage_run.main(["rust-env", TASK]) == 1
+    assert "named no target_directory" in capsys.readouterr().err
+
+
+def test_no_cargo_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No cargo on PATH: red, naming it."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert coverage_run.main(["rust-env", TASK]) == 1
+    assert capsys.readouterr().err.startswith("cargo: ")
+
+
+def test_no_rustc_is_named(
+    stubs: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A cargo with no rustc beside it: the digest's reason, by name."""
+    (stubs / "rustc").unlink()
+    monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}/nonexistent")
+    assert coverage_run.main(["rust-env", TASK]) == 1
+    assert capsys.readouterr().err == (
+        f"{TASK}: no rustc on PATH: a cargo cache or a measurement directory"
+        " must name the compiler that fills it\n"
+    )

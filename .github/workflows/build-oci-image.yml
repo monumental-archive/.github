@@ -241,11 +241,11 @@ jobs:
         uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           # mise itself is a build input and floats without this pin
           # (#117: nothing unpinned on an attested path).
-          version: 2026.11.14
+          version: 2026.12.2
           cache: false
           # Only what this job's steps call (#1333): stele. The FROM
           # parse is the belt's Python, which the canon action installs.
@@ -356,12 +356,12 @@ jobs:
         # is the whole point of #295 — the declaration changes who
         # writes the recipe, never whose rust runs it.
         if: ${{ inputs.prepare != '' || inputs.binary-crate != '' }}
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           # mise itself is a build input and floats without this pin
           # (#117: nothing unpinned on an attested path, the installer
           # included).
-          version: 2026.11.14
+          version: 2026.12.2
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is

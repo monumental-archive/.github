@@ -3,33 +3,37 @@
 Both checked the root lockfile only, so a second lockfile in the tree
 (a cargo-fuzz crate's `fuzz/Cargo.lock`, in edtf, iiif-server and
 release-lab) met no licence, ban, source or advisory policy. Each now
-takes the tree's roots from `org_rust_workspace_roots` (#2004) and runs
+takes the tree's roots from belt/rust_workspaces.py (#2004) and runs
 once per root, against the `deny.toml` beside that root's manifest,
 past a red root.
 
-Each row runs the task's own file (#2189) (which runs mise/deny-lint.sh
-or mise/deny-audit.sh from ORG_BELT_DIR, this belt), in a planted git
-tree with two roots: `Cargo.toml`, and `fuzz/Cargo.toml` as its own
-workspace, each with its lock and its deny.toml. cargo, cargo-deny and
-stele are stubs that log their arguments: cargo answers `locate-project`
-by path and hands `cargo deny` to cargo-deny as cargo does; cargo-deny
-refuses the root PLANT_DENY_FAILS names and otherwise passes (its
-advisories scan writes JSON to stderr and exits 1, as the real one does
-for a finding); stele prints a PASS report. The real rust_workspaces.py,
+Each row runs the command the task starts (belt/deny_lint.py or
+belt/deny_audit.py) in this process, in a planted git tree with two
+roots: `Cargo.toml`, and `fuzz/Cargo.toml` as its own workspace, each
+with its lock and its deny.toml. cargo, cargo-deny and stele are stubs
+that log their arguments: cargo answers `locate-project` by path; the
+command starts cargo-deny as `cargo deny` does; cargo-deny refuses the
+root PLANT_DENY_FAILS names and otherwise passes (its advisories scan
+writes JSON to stderr and exits 1, as the real one does for a finding);
+stele prints a PASS report. The real rust_workspaces.py,
 deny_advisories.py, deny_skips.py and stele_findings.py run. Each
 refusing row asserts its message (#650).
 """
 
 import json
+import os
 import subprocess
 import sys
 from typing import TYPE_CHECKING
 
+from belt import deny_audit, deny_lint, rust_workspaces, stele_findings
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import pytest
 
 BELT = support.MISE
 BASH = support.tool("bash")
@@ -55,6 +59,10 @@ ROOTS = ("Cargo.toml", "fuzz/Cargo.toml")
 CARGO_STUB = """#!{bash}
 case "$1" in
   locate-project)
+    [[ $4 != "${PLANT_LOCATE_FAILS:-}" ]] || {
+      echo "error: planted: failed to locate $4" >&2
+      exit 101
+    }
     case "$4" in
       fuzz/*) echo "${PWD}/fuzz/Cargo.toml" ;;
       *) echo "${PWD}/Cargo.toml" ;;
@@ -104,13 +112,14 @@ def checks(calls: list[str]) -> list[str]:
     """Pick out the policy checks cargo was asked for.
 
     Returns:
-        Each `cargo deny … check bans licenses sources` call, in order.
+        Each `cargo-deny deny … check bans licenses sources` call, in order.
 
     """
     return [
         c
         for c in calls
-        if c.startswith("cargo deny ") and c.endswith("check bans licenses sources")
+        if c.startswith("cargo-deny deny ")
+        and c.endswith("check bans licenses sources")
     ]
 
 
@@ -123,7 +132,7 @@ def lint_call(root: str) -> str:
     """
     config = root.replace("Cargo.toml", "deny.toml")
     return (
-        f"cargo deny --manifest-path {root} --config {config}"
+        f"cargo-deny deny --manifest-path {root} --config {config}"
         " check bans licenses sources"
     )
 
@@ -157,10 +166,12 @@ class Planted:
         *,
         canon: support.Canon,
         env: support.Env,
-        task_run: support.TaskRunner,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
     ) -> None:
         """Plant the stubs and the tools; the tree is planted per row."""
-        self.task_run = task_run
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
         self.plant_canon = canon
         self.make_env = env
         self.tmp = tmp_path
@@ -190,11 +201,34 @@ class Planted:
         subprocess.run([GIT, "init", "-q"], cwd=self.root, env=env, check=True)
         subprocess.run([GIT, "add", "--", *files], cwd=self.root, env=env, check=True)
 
+    def in_process(
+        self, task: str, env: dict[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the command the task starts, in this process, in the tree.
+
+        Returns:
+            Its status and both streams.
+
+        """
+        self.monkeypatch.chdir(self.root)
+        for name in list(os.environ):
+            self.monkeypatch.delenv(name)
+        for name, value in env.items():
+            self.monkeypatch.setenv(name, value)
+        self.monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bin / "cargo"))
+        self.monkeypatch.setattr(stele_findings, "STELE", str(self.bin / "stele"))
+        command = deny_lint.main if task == "lint:deny" else deny_audit.main
+        self.capfd.readouterr()
+        status = command([])
+        out, err = self.capfd.readouterr()
+        return subprocess.CompletedProcess([], status, out, err)
+
     def run_task(
         self,
         task: str,
         files: dict[str, str],
         deny_fails: str = "",
+        locate_fails: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         """Plant `files` and run the task's body over them.
 
@@ -208,6 +242,7 @@ class Planted:
             PLANT_LOG=str(self.log),
             PLANT_REPORT=REPORT,
             PLANT_DENY_FAILS=deny_fails,
+            PLANT_LOCATE_FAILS=locate_fails,
             ORG_BELT_DIR=str(BELT),
             ORG_CANON_DIR=str(self.canon),
             ORG_PYTHON=sys.executable,
@@ -215,15 +250,7 @@ class Planted:
             ORG_FINDINGS="",
             MISE_TASK_NAME=task,
         )
-        as_mise = self.task_run(task)
-        done = subprocess.run(
-            as_mise.argv,
-            cwd=self.root,
-            env=env | as_mise.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        done = self.in_process(task, env)
         calls = (
             self.log.read_text(encoding="utf-8").splitlines()
             if self.log.exists()
@@ -234,7 +261,11 @@ class Planted:
 
 @fixture
 def planted(
-    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    canon: support.Canon,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -242,7 +273,13 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, canon=canon, env=env, task_run=task_run)
+    return Planted(
+        tmp_path,
+        canon=canon,
+        env=env,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
+    )
 
 
 def test_both_roots_are_checked_each_with_its_own_policy(planted: Planted) -> None:
@@ -309,9 +346,12 @@ def test_a_stale_skip_in_the_fuzz_policy_is_named_with_its_root(
         "lint:deny: fuzz: duplicate-version skip no longer needed: jobserver@0.1.0\n"
     ) in done.stderr
     assert "  delete the entry from fuzz/deny.toml" in done.stderr
-    variant = [c for c in calls if c.startswith("cargo deny ") and c.endswith(" bans")]
+    variant = [
+        c for c in calls if c.startswith("cargo-deny deny ") and c.endswith(" bans")
+    ]
     assert len(variant) == 1, calls
-    assert variant[0].startswith("cargo deny --manifest-path fuzz/Cargo.toml"), variant
+    fuzz = "cargo-deny deny --manifest-path fuzz/Cargo.toml"
+    assert variant[0].startswith(fuzz), variant
 
 
 def test_a_lock_with_no_manifest_is_red(planted: Planted) -> None:
@@ -332,10 +372,10 @@ def test_each_root_is_scanned_and_judged_against_its_lock(planted: Planted) -> N
     scans = [
         c
         for c in calls
-        if c.startswith("cargo deny ") and c.endswith("check advisories")
+        if c.startswith("cargo-deny deny ") and c.endswith("check advisories")
     ]
     want = [
-        f"cargo deny --manifest-path {r} --config"
+        f"cargo-deny deny --manifest-path {r} --config"
         f" {r.replace('Cargo.toml', 'deny.toml')} --format json check advisories"
         for r in ROOTS
     ]
@@ -358,3 +398,76 @@ def test_a_missing_fuzz_policy_is_red_and_the_top_still_scanned(
     stele = [c for c in calls if c.startswith("stele ")]
     assert len(stele) == 1, calls
     assert "--subject Cargo.lock" in stele[0]
+
+
+def test_no_cargo_is_red_by_name(planted: Planted) -> None:
+    """A tracked lock and no cargo: the pin to add, for both tasks."""
+    (planted.bin / "cargo").unlink()
+    for task in ("lint:deny", "audit:deny"):
+        done, calls = planted.run_task(task, TREE)
+        assert done.returncode == 1
+        assert done.stderr == (
+            f"{task}: Cargo.lock present but cargo missing — pin rust in mise.toml\n"
+        )
+        assert list[str]() == calls
+
+
+def test_no_stele_is_red_by_name(planted: Planted) -> None:
+    """audit:deny with no stele: red before any scan."""
+    (planted.bin / "stele").unlink()
+    done, calls = planted.run_task("audit:deny", TREE)
+    assert done.returncode == 1
+    assert done.stderr == "audit:deny: stele missing from the belt\n"
+    assert list[str]() == calls
+
+
+def test_roots_that_cannot_be_derived_are_red(planted: Planted) -> None:
+    """locate-project refused: cargo's words, and nothing checked."""
+    for task in ("lint:deny", "audit:deny"):
+        done, calls = planted.run_task(task, TREE, locate_fails="fuzz/Cargo.toml")
+        assert done.returncode == 1
+        assert done.stderr == (
+            f"{task}: cargo locate-project failed for fuzz/Cargo.toml\n"
+            "  error: planted: failed to locate fuzz/Cargo.toml\n"
+        )
+        assert list[str]() == calls
+
+
+def test_a_lock_with_no_manifest_is_not_scanned(planted: Planted) -> None:
+    """audit:deny's own words for a lock nothing scans."""
+    done, calls = planted.run_task("audit:deny", {"Cargo.lock": "# planted\n"})
+    assert done.returncode == 1
+    assert done.stderr == (
+        "audit:deny: Cargo.lock tracked but no Cargo.toml"
+        " — a lock with no manifest is scanned by nothing\n"
+    )
+    assert list[str]() == calls
+
+
+def test_a_failed_fetch_reds_the_root_and_the_next_is_still_run(
+    planted: Planted,
+) -> None:
+    """Cargo fetch refused for the top: no check there; fuzz still checked."""
+    stub = planted.bin / "cargo"
+    stub.write_text(
+        stub.read_text(encoding="utf-8").replace(
+            "  fetch) ;;",
+            '  fetch) [[ $* != *"--manifest-path Cargo.toml" ]] || exit 101 ;;',
+        ),
+        encoding="utf-8",
+    )
+    for task in ("lint:deny", "audit:deny"):
+        planted.log.unlink(missing_ok=True)
+        done, calls = planted.run_task(task, TREE)
+        assert done.returncode == 1
+        scans = [c for c in calls if c.startswith("cargo-deny deny --manifest-path")]
+        assert [c.split(" ")[3] for c in scans] == ["fuzz/Cargo.toml"]
+
+
+def test_a_skip_that_cannot_be_isolated_is_red(planted: Planted) -> None:
+    """A one-line skip array: deny_skips.py says so, and the root is red."""
+    files = dict(TREE)
+    files["fuzz/deny.toml"] = POLICY + 'skip = ["jobserver@0.1.0"]\n'
+    done, _ = planted.run_task("lint:deny", files)
+    assert done.returncode == 1
+    assert done.stderr == "lint:deny: cannot isolate skip 'jobserver@0.1.0'\n"

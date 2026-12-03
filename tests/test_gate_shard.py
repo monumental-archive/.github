@@ -154,13 +154,13 @@ THREE = """
 depends = ["test:py", "test:ts", { task = "test:rs", optional = true }]
 
 [tasks."test:py"]
-run = "mise/measured pytest -c mise/pytest.toml tests"
+run = "python3 -I belt measured pytest -c mise/pytest.toml tests"
 
 [tasks."test:ts"]
-run = '"${ORG_BELT_DIR}/measured" pnpm exec vitest run'
+run = "python3 -I belt measured pnpm exec vitest run"
 
 [tasks."test:rs"]
-run = '"${ORG_BELT_DIR}/measured" cargo test --workspace'
+run = "python3 -I belt measured cargo test --workspace"
 """
 
 
@@ -249,7 +249,9 @@ def plan_state(tmp_path: Path) -> Plan:
 
 def test_no_file_is_todays_matrix(plan_state: Plan) -> None:
     """One `test` run line, no file: lint shards, ci:test, ci:properties."""
-    files = planted(plan_state.tree, "mise.toml", "mise/measured pytest tests")
+    files = planted(
+        plan_state.tree, "mise.toml", "python3 -I belt measured pytest tests"
+    )
     want = [*LINT_ROWS, ("test", "ci:test", 1, 1), PROPERTIES_ROW]
     assert want == legs(gate_shard.plan(COSTS, files, plan_state.tree))
 
@@ -508,18 +510,48 @@ def test_the_matrix_stays_under_githubs_limit(planted_state: Planted) -> None:
 @pytest.mark.parametrize(
     ("line", "want"),
     [
-        ('"${ORG_BELT_DIR}/measured" pytest -c mise/pytest.toml tests', "pytest"),
+        (
+            (
+                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+                ' "${ORG_CANON_DIR:?}/belt" measured pytest -c mise/pytest.toml tests'
+            ),
+            "pytest",
+        ),
         ("pytest tests", None),
         ('"${ORG_BELT_DIR}/python-properties.sh" gate', "python-properties"),
         (
             '"${ORG_BELT_DIR}/typescript-properties.sh" gate',
             "typescript-properties",
         ),
-        ('"${ORG_BELT_DIR}/measured" pnpm exec vitest run', "vitest"),
-        ('"${ORG_BELT_DIR}/measured" cargo nextest run --workspace', "nextest"),
-        ('"${ORG_BELT_DIR}/measured" go test ./...', "go test"),
+        (
+            (
+                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+                ' "${ORG_CANON_DIR:?}/belt" measured pnpm exec vitest run'
+            ),
+            "vitest",
+        ),
+        (
+            (
+                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+                ' "${ORG_CANON_DIR:?}/belt" measured cargo nextest run --workspace'
+            ),
+            "nextest",
+        ),
+        (
+            (
+                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+                ' "${ORG_CANON_DIR:?}/belt" measured go test ./...'
+            ),
+            "go test",
+        ),
         ("pnpm exec vitest run", None),
-        ('"${ORG_BELT_DIR}/measured" cargo test', None),
+        (
+            (
+                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+                ' "${ORG_CANON_DIR:?}/belt" measured cargo test'
+            ),
+            None,
+        ),
     ],
 )
 def test_each_runner(line: str, want: str | None) -> None:
@@ -817,11 +849,11 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
 
 OWN_RUN = """
 [tasks.test]
-run = '"${ORG_BELT_DIR}/measured" pytest tests'
+run = "python3 -I belt measured pytest tests"
 depends = ["test:a"]
 
 [tasks."test:a"]
-run = '"${ORG_BELT_DIR}/measured" pytest slow'
+run = "python3 -I belt measured pytest slow"
 
 [tasks.build]
 run = "echo build"
