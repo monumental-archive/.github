@@ -9,6 +9,15 @@ exactly as a laptop's `mise run ci` does.
 
     k, n = shard.read() or (1, 1)
 
+ONE NAME, ONE READER (#2199). Every variable that names a shard names it
+so, and this module is the only code that reads one: `parse` and `read`
+take the variable's name (ORG_SHARD by default), so a refusal names the
+variable that was read. A bash caller asks `belt shard name <VARIABLE>`,
+which prints `k n` (`1 1` when the variable is unset or empty), or the
+finding and exit 2 when it is malformed. A tool that counts shards some
+other way (cargo-mutants from 0) is handed its own terms at the one
+place the caller gives it the shard.
+
 EACH SHARD SAYS WHAT IT RAN. A runner that takes a share calls
 `report(runner, scope, population, ran)`: the whole population it chose
 from (files, packages, tests) and the items it kept. Where
@@ -49,11 +58,11 @@ FORM = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
 
 
 class ShardError(ValueError):
-    """ORG_SHARD is set and is not k/n with 1 <= k <= n."""
+    """A shard's variable is set and is not k/n with 1 <= k <= n."""
 
 
-def parse(raw: str) -> tuple[int, int] | None:
-    """Read a shard's name.
+def parse(raw: str, variable: str = VARIABLE) -> tuple[int, int] | None:
+    """Read a shard's name, as the variable `variable` holds it.
 
     Returns:
         (k, n), or None for an empty name.
@@ -67,13 +76,13 @@ def parse(raw: str) -> tuple[int, int] | None:
         return None
     found = FORM.fullmatch(text)
     if found is None or int(found[1]) > int(found[2]):
-        msg = f"{VARIABLE}={raw!r} is not a shard (k/n, 1 <= k <= n)"
+        msg = f"{variable}={raw!r} is not a shard (k/n, 1 <= k <= n)"
         raise ShardError(msg)
     return int(found[1]), int(found[2])
 
 
-def read() -> tuple[int, int] | None:
-    """Read this process's shard from the environment.
+def read(variable: str = VARIABLE) -> tuple[int, int] | None:
+    """Read this process's shard from the variable `variable`.
 
     Returns:
         (k, n), or None when the run is not sharded (unset, empty or 1/1).
@@ -83,7 +92,7 @@ def read() -> tuple[int, int] | None:
 
     """
     try:
-        named = parse(os.environ.get(VARIABLE, ""))
+        named = parse(os.environ.get(variable, ""), variable)
     except ShardError as err:
         findings.finding("", str(err))
         raise SystemExit(1) from err
@@ -238,24 +247,49 @@ class Args(argparse.Namespace):
     mode: str
     directory: str
     counts: list[tuple[str, int]]
+    variable: str
+
+
+def name(variable: str) -> int:
+    """Print the shard a variable names, `k n`, for a bash caller.
+
+    Returns:
+        0, printing `1 1` when the variable is unset or empty; 2 after
+        the finding when it is malformed.
+
+    """
+    try:
+        named = parse(os.environ.get(variable, ""), variable)
+    except ShardError as err:
+        findings.finding("", str(err))
+        return 2
+    k, n = named or (1, 1)
+    print(f"{k} {n}")
+    return 0
 
 
 def main(argv: list[str]) -> int:
-    """Check the union of every shard's report.
+    """Check the union of every shard's report, or read a shard's name.
 
     Returns:
-        0 when every planned task's shards are its whole population, 1
-        when not, 2 for a malformed command line.
+        0 when every planned task's shards are its whole population (or
+        the name is read), 1 when not, 2 for a malformed command line or
+        a malformed name.
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt shard", description="Hold every shard's share to its population"
+        prog="belt shard",
+        description="Read a shard; hold every shard's share to its population",
     )
     modes = parser.add_subparsers(dest="mode", required=True)
     union_ = modes.add_parser("union", help="hold the shards' reports")
     union_.add_argument("directory", metavar="REPORTS_DIR")
     union_.add_argument("counts", nargs="*", type=planned, metavar="TASK=SHARDS")
+    name_ = modes.add_parser("name", help="print the shard a variable names, `k n`")
+    name_.add_argument("variable", metavar="VARIABLE")
     args = parser.parse_args(argv, namespace=Args())
+    if args.mode == "name":
+        return name(args.variable)
     directory, counts = args.directory, dict(args.counts)
     red = union(load(Path(directory)), counts)
     for line in red:

@@ -73,10 +73,12 @@ label="audit:mutants: rust"
 belt="${ORG_BELT_DIR:?unset — no belt (CI: MISE_GLOBAL_CONFIG_FILE; local: lefthook run post-checkout)}"
 config=".cargo/mutants.toml"
 
-# One shard of the population, `k/n`, when repo-mutants.yml's matrix runs
-# the leg; unset, the whole population (a local run). Anything else is
-# red rather than read as "whole": a typo would quietly run every mutant
-# n times over.
+# One shard of the population, `k/n` with 1 <= k <= n, when
+# repo-mutants.yml's matrix runs the leg; unset, the whole population (a
+# local run), named 1/1. belt/shard.py is the one reader (#2199), and
+# anything else is red rather than read as "whole": a typo would quietly
+# run every mutant n times over. cargo-mutants counts shards from 0, so
+# it is handed `k - 1`, here and nowhere else.
 #
 # A shard takes every n-th mutant (round-robin), as the Go and Python
 # legs do, never cargo-mutants' default contiguous slice. A slice is a
@@ -85,23 +87,21 @@ config=".cargo/mutants.toml"
 # minutes of mutation, while another, mostly edtf-normalize, took six.
 # Listing and run are both cut by these flags, or the plan would name
 # mutants the run never tests.
-shard="${MUTANTS_SHARD:-}"
+named=$("${ORG_PYTHON}" -I "${belt%/*}/belt" shard name MUTANTS_SHARD) || exit 1
+read -r k n <<< "${named}"
+shard="${k}/${n}"
 where=""
 sharding=()
-if [[ -n ${shard} ]]; then
-  if [[ ! ${shard} =~ ^([0-9]+)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] >= BASH_REMATCH[2])); then
-    org_finding "rust" "MUTANTS_SHARD='${shard}' is not k/n with k < n"
-    exit 1
-  fi
+if ((n > 1)); then
   where=", shard ${shard}"
-  sharding=(--shard "${shard}" --sharding round-robin)
+  sharding=(--shard "$((k - 1))/${n}" --sharding round-robin)
 fi
 
 if ! org_tracked_has "${config}"; then
   echo "${label}: no ${config} tracked, skipped"
   if [[ -n ${MUTANTS_SUMMARY_DIR:-} ]]; then
     mkdir -p "${MUTANTS_SUMMARY_DIR}"
-    printf '%s\tskipped\n' "${shard:-whole}" > "${MUTANTS_SUMMARY_DIR}/rust.tsv"
+    printf '%s\tskipped\n' "${shard}" > "${MUTANTS_SUMMARY_DIR}/rust.tsv"
   fi
   exit 0
 fi
@@ -184,7 +184,7 @@ mutate() {
   cargo mutants --list --no-config "$@" > "${out}/all.txt"
   cargo mutants --list ${excludes[@]+"${excludes[@]}"} "$@" > "${out}/listed.txt"
   local here=""
-  if [[ -n ${shard} ]]; then
+  if ((n > 1)); then
     cargo mutants --list "${sharding[@]}" ${excludes[@]+"${excludes[@]}"} "$@" > "${out}/here.txt"
     here="${out}/here.txt"
   fi
@@ -251,5 +251,5 @@ if [[ ${#plain[@]} -eq 0 && ${#pgrx[@]} -eq 0 ]]; then
   exit 1
 fi
 
-"${ORG_PYTHON}" -I "${belt%/*}/belt" mutants-rust verdict "${scratch}" --where "${where}" --shard "${shard:-whole}"
+"${ORG_PYTHON}" -I "${belt%/*}/belt" mutants-rust verdict "${scratch}" --where "${where}" --shard "${shard}"
 org_done=1

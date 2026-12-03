@@ -879,7 +879,7 @@ def shards(tmp_path: Path, belt: support.Belt, env: support.Env) -> Shards:
 def test_shard_runs_its_round_robin_share_and_reports_its_counts(
     shards: Shards,
 ) -> None:
-    """Round-robin --shard cuts listing and run; summary names the shard."""
+    """The first shard, 1/4, is cargo-mutants' 0/4; the summary names 1/4."""
     shards.plant(
         package("alpha", str(shards.tree)),
         shard=NAMES[:2],
@@ -898,9 +898,9 @@ def test_shard_runs_its_round_robin_share_and_reports_its_counts(
         METADATA,
         "cargo mutants --list --no-config --package alpha",
         "cargo mutants --list --package alpha",
-        ("cargo mutants --list --shard 1/4 --sharding round-robin --package alpha"),
+        ("cargo mutants --list --shard 0/4 --sharding round-robin --package alpha"),
         (
-            "cargo mutants --output OUT --shard 1/4 --sharding round-robin"
+            "cargo mutants --output OUT --shard 0/4 --sharding round-robin"
             " --package alpha"
         ),
     ]
@@ -909,20 +909,24 @@ def test_shard_runs_its_round_robin_share_and_reports_its_counts(
 
 
 def test_empty_shard_is_green_by_name(shards: Shards) -> None:
-    """Measured: an empty shard exits 0 and writes no outcomes.json."""
+    """Measured: an empty shard exits 0 and writes no outcomes.json.
+
+    It is the last shard, 4/4, which cargo-mutants is handed as 3/4.
+    """
     shards.plant(package("alpha", str(shards.tree)), shard=[])
-    done, log = shards.run_leg(**shards.shard_env("3/4"))
+    done, log = shards.run_leg(**shards.shard_env("4/4"))
     assert done.returncode == 0, done.stderr
     want = [
-        f"{LABEL}: mutating workspace, shard 3/4 (0 mutants, 0 excluded)",
-        (f"{LABEL}: workspace, shard 3/4: no mutants in this shard, nothing to run"),
-        f"{LABEL}: shard 3/4: 0 mutants, 0 killed, 0 survived, 0 excluded",
+        f"{LABEL}: mutating workspace, shard 4/4 (0 mutants, 0 excluded)",
+        (f"{LABEL}: workspace, shard 4/4: no mutants in this shard, nothing to run"),
+        f"{LABEL}: shard 4/4: 0 mutants, 0 killed, 0 survived, 0 excluded",
     ]
     assert done.stdout.splitlines() == want
     assert (
-        "cargo mutants --output OUT --shard 3/4 --sharding round-robin --package alpha"
-    ) not in calls(log)
-    assert shards.summary() == "3/4\t0\t0\t0\t0\twhole\n"
+        "cargo mutants --list --shard 3/4 --sharding round-robin --package alpha"
+    ) in calls(log)
+    assert not [c for c in calls(log) if c.startswith("cargo mutants --output")]
+    assert shards.summary() == "4/4\t0\t0\t0\t0\twhole\n"
 
 
 def test_excluded_is_the_whole_population(shards: Shards) -> None:
@@ -936,9 +940,9 @@ def test_excluded_is_the_whole_population(shards: Shards) -> None:
         shard=kept[:1],
         result=outcomes(1, 1, 0),
     )
-    done, _ = shards.run_leg(**shards.shard_env("0/4"))
+    done, _ = shards.run_leg(**shards.shard_env("2/4"))
     assert done.returncode == 0, done.stderr
-    assert shards.summary() == "0/4\t1\t1\t0\t1\twhole\n"
+    assert shards.summary() == "2/4\t1\t1\t0\t1\twhole\n"
 
 
 def test_unadopted_shard_writes_skipped(shards: Shards) -> None:
@@ -952,18 +956,18 @@ def test_unadopted_shard_writes_skipped(shards: Shards) -> None:
 def test_red_run_writes_no_counts(shards: Shards) -> None:
     """A run that judged nothing reports nothing; the totals name it."""
     shards.plant(package("alpha", str(shards.tree)), shard=NAMES[:1])
-    done, _ = shards.run_leg(PLANT_STATUS="4", **shards.shard_env("0/4"))
+    done, _ = shards.run_leg(PLANT_STATUS="4", **shards.shard_env("1/4"))
     assert done.returncode == 1
     assert not (shards.tmp / "summary" / "rust.tsv").exists()
 
 
-@pytest.mark.parametrize("bad", ["4/4", "1", "a/4", "1/0"])
+@pytest.mark.parametrize("bad", ["0/4", "5/4", "1", "a/4", "1/0"])
 def test_malformed_shard_is_red(shards: Shards, bad: str) -> None:
-    """Shard k must be below n: a typo never quietly runs everything n times."""
+    """1 <= k <= n: a typo never quietly runs everything n times (#2199)."""
     shards.plant(package("alpha", str(shards.tree)))
     done, log = shards.run_leg(MUTANTS_SHARD=bad)
     assert done.returncode == 1
-    want = [f"{LABEL}: MUTANTS_SHARD='{bad}' is not k/n with k < n"]
+    want = [f"{TASK}: MUTANTS_SHARD='{bad}' is not a shard (k/n, 1 <= k <= n)"]
     assert done.stderr.splitlines() == want
     assert log == list[str]()
 
@@ -1323,7 +1327,7 @@ class Scratch:
             "verdict",
             str(self.root),
             f"--where={where}",
-            "--shard=0/1",
+            "--shard=1/1",
         ])
 
 
@@ -1377,7 +1381,7 @@ def test_a_clean_run_is_green_and_summarised(
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert out == f"{LABEL}:pkg: 3 mutants, 2 killed, 0 survived, 1 excluded\n"
-    assert summary(tmp_path) == "0/1\t3\t2\t0\t1\twhole\n"
+    assert summary(tmp_path) == "1/1\t3\t2\t0\t1\twhole\n"
 
 
 def test_no_run_logged_is_nothing_judged_and_green(

@@ -12,12 +12,16 @@ the two shards reported to the whole suite.
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, shard, shard_runner
 from belt.testing.typed_pytest import fixture
 from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The shards the rows run, each writing its report.
 SHARDS = 2
@@ -68,6 +72,46 @@ def test_bad(raw: str) -> None:
     with pytest.raises(shard.ShardError) as caught:
         shard.parse(raw)
     assert f"ORG_SHARD={raw!r} is not a shard (k/n, 1 <= k <= n)" == str(caught.value)
+
+
+def test_a_named_variable_is_named_in_its_refusal() -> None:
+    """Read from MUTANTS_SHARD, a refusal names MUTANTS_SHARD (#2199)."""
+    assert shard.parse("4/4", "MUTANTS_SHARD") == (4, 4)
+    with pytest.raises(shard.ShardError) as caught:
+        shard.parse("0/4", "MUTANTS_SHARD")
+    want = "MUTANTS_SHARD='0/4' is not a shard (k/n, 1 <= k <= n)"
+    assert want == str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("raw", "want"), [(None, "1 1\n"), ("", "1 1\n"), ("3/4", "3 4\n")]
+)
+def test_name_prints_k_and_n(
+    raw: str | None,
+    want: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """`belt shard name <VARIABLE>`: `k n`, and `1 1` unset or empty."""
+    if raw is None:
+        monkeypatch.delenv("MUTANTS_SHARD", raising=False)
+    else:
+        monkeypatch.setenv("MUTANTS_SHARD", raw)
+    assert shard.main(["name", "MUTANTS_SHARD"]) == 0
+    assert capfd.readouterr() == (want, "")
+
+
+def test_name_refuses_a_malformed_shard(
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Malformed: nothing on stdout, the reader's finding, exit 2."""
+    as_task("audit:mutants")
+    monkeypatch.setenv("MUTANTS_SHARD", "0/4")
+    assert shard.main(["name", "MUTANTS_SHARD"]) == support.USAGE
+    want = "audit:mutants: MUTANTS_SHARD='0/4' is not a shard (k/n, 1 <= k <= n)\n"
+    assert capfd.readouterr() == ("", want)
 
 
 # The union check, planted: each defect red by name.

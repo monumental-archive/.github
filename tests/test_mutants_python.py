@@ -5,12 +5,17 @@ mutmut, the belt's pin, on a planted repository: a package, its tests
 and mutmut's own `[mutmut]` section. Each row asserts the leg's exact
 words: a survivor red by its module and function, a mutant no test
 reaches red by name, a timeout red, a pragma with no reason or a region
-form red.
+form red. The shard rows give it the names repo-mutants.yml gives
+(MUTANTS_SHARD=k/n, 1 <= k <= n). One fixture repository names its
+tree as the canon's suite does, by asking git, and reaches its package
+in process, in a child, as source and through `git ls-files`: the leg
+judges it, and named from the test file's place instead it is red
+(#2199).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypedDict, Unpack
+from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
@@ -70,6 +75,99 @@ def test_spin() -> None:
 """
 
 
+ADD = '''"""Addition."""
+
+
+def add(a: int, b: int) -> int:
+    """Add."""
+    return a + b
+'''
+SUB = '''"""Subtraction."""
+
+
+def sub(a: int, b: int) -> int:
+    """Subtract, and one more."""
+    return a - b - 1
+'''
+SHARED_TESTS = """from pkg import add, sub
+
+
+def test_add() -> None:
+    assert add.add(2, 3) == 5
+
+
+def test_sub() -> None:
+    assert sub.sub(3, 2) == 0
+"""
+CORE = '''"""A fixture module: one function called, one only run."""
+
+
+def add(a: int, b: int) -> int:
+    """Add."""
+    return a + b
+
+
+def shout(word: str) -> str:
+    """Only a child process calls this."""
+    return word.upper()
+'''
+# The canon suite's shape (tests/support.py): its tree named by ROOT, a
+# row that calls the package, one that runs it in a child under
+# ORG_PYTHON, one that reads its source and one that asks git.
+SHAPED_TESTS = """import os
+import subprocess
+from pathlib import Path
+
+from pkg import core
+
+PATH = {{"PATH": os.environ["PATH"]}}
+ROOT = {root}
+CHILD = (
+    "import sys; sys.path.insert(0, sys.argv[1]);"
+    " from pkg import core; print(core.shout('a'))"
+)
+
+
+def test_add() -> None:
+    assert core.add(2, 3) == 5
+
+
+def test_a_child_runs_the_package() -> None:
+    ran = subprocess.run(
+        [os.environ["ORG_PYTHON"], "-I", "-c", CHILD, str(ROOT)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert ran.stdout == "A\\n"
+
+
+def test_its_source_is_read() -> None:
+    assert "def shout(" in (ROOT / "pkg" / "core.py").read_text(encoding="utf-8")
+
+
+def test_the_tree_tracks_its_module() -> None:
+    listed = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "-z", "--", "pkg/"],
+        env=PATH,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\\0")
+    assert "pkg/core.py" in listed
+"""
+ASKED_OF_GIT = """Path(
+    subprocess.run(
+        ["git", "-C", str(Path(__file__).parent), "rev-parse", "--show-toplevel"],
+        env=PATH,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+)"""
+FROM_THE_FILE = "Path(__file__).resolve().parent.parent"
+
+
 class Planting(TypedDict, total=False):
     """What a row plants beside its module, each with its default."""
 
@@ -103,11 +201,20 @@ def plant(
     return root
 
 
+class Enter(Protocol):
+    """Step into a planted repository, as one shard of the matrix if named."""
+
+    def __call__(self, root: Path, shard: str = "") -> None:
+        """Step in; a shard is MUTANTS_SHARD, its counts beside the root."""
+
+
 @fixture
-def leg(
-    as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
-) -> Callable[[Path], None]:
+def leg(as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch) -> Enter:
     """Step into a planted repository, as audit:mutants runs the leg.
+
+    Given a shard, the leg runs as repo-mutants.yml's matrix runs it:
+    MUTANTS_SHARD names it, and MUTANTS_SUMMARY_DIR is `summary`
+    beside the root.
 
     Returns:
         A function that steps into the root.
@@ -116,7 +223,10 @@ def leg(
     as_task(TASK)
     support.tool("pytest")
 
-    def enter(root: Path) -> None:
+    def enter(root: Path, shard: str = "") -> None:
+        if shard:
+            monkeypatch.setenv("MUTANTS_SHARD", shard)
+            monkeypatch.setenv("MUTANTS_SUMMARY_DIR", str(root.parent / "summary"))
         monkeypatch.chdir(root)
 
     return enter
@@ -124,7 +234,7 @@ def leg(
 
 def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    leg: Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -146,7 +256,7 @@ def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
 
 def test_a_timeout_is_red(
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    leg: Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -217,7 +327,7 @@ def test_a_timeout_is_red(
 def test_a_pragma_that_is_not_the_reasoned_line_form_is_red(
     row: tuple[str, str],
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    leg: Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -235,9 +345,97 @@ def test_a_pragma_that_is_not_the_reasoned_line_form_is_red(
     )
 
 
+@pytest.mark.parametrize(
+    "row", [pytest.param(("1/2", 3), id="first"), pytest.param(("2/2", 1), id="last")]
+)
+def test_a_shard_runs_its_share_of_the_modules(
+    row: tuple[str, int],
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Of pkg, pkg.add and pkg.sub, 1/2 takes the first and third, 2/2 the second.
+
+    `pkg` has no function, so 1/2 judges pkg.sub's three mutants and 2/2
+    pkg.add's one.
+    """
+    shard, mutants = row
+    root = plant(tmp_path / "repo", "add", ADD, SHARED_TESTS, track=track)
+    (root / "pkg" / "sub.py").write_text(SUB, encoding="utf-8")
+    track(root)
+    leg(root, shard)
+    status = mutants_python.main([])
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    said = f"{mutants} mutant(s), {mutants} killed, shard {shard}"
+    assert out.endswith(f"audit:mutants: python: {said}\n")
+    tsv = (tmp_path / "summary" / "python.tsv").read_text(encoding="utf-8")
+    assert tsv == f"{shard}\t{mutants}\t{mutants}\t0\t0\tshard\n"
+
+
+@pytest.mark.parametrize("shard", ["0/2", "3/2", "x"])
+def test_a_malformed_shard_is_red_with_the_readers_message(
+    shard: str,
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """0/n, k past n, not k/n: refused by belt/shard.py, nothing run."""
+    leg(plant(tmp_path / "repo", "calc", CALC, CALC_TESTS, track=track), shard)
+    status = mutants_python.main([])
+    out, err = capfd.readouterr()
+    assert (status, out) == (USAGE, "")
+    assert err == (
+        f"audit:mutants: python: MUTANTS_SHARD='{shard}'"
+        " is not a shard (k/n, 1 <= k <= n)\n"
+    )
+    assert not (tmp_path / "repo" / "mutants").exists()
+
+
+def test_a_suite_that_asks_git_for_its_tree_is_judged(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The tree asked of git: the child, the source and git read the repository.
+
+    `add`'s mutant is killed in process; `shout` only a child runs, so
+    its mutants are `no tests`, red by name.
+    """
+    tests = SHAPED_TESTS.format(root=ASKED_OF_GIT)
+    leg(plant(tmp_path / "repo", "core", CORE, tests, track=track))
+    status = mutants_python.main([])
+    out, err = capfd.readouterr()
+    assert status == RED
+    assert (
+        "audit:mutants: 1 mutant(s) no tests: no test reaches them in process\n"
+        "  pkg.core.x_shout__mutmut_1\n"
+    ) in err
+    assert "pkg.core.x_add" not in err
+    assert out.endswith("audit:mutants: python: 2 mutant(s), 1 killed, shard 1/1\n")
+
+
+def test_a_suite_that_names_its_tree_from_the_test_file_is_red(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Named from the file's place, the tree is mutmut's copy: the baseline fails."""
+    tests = SHAPED_TESTS.format(root=FROM_THE_FILE)
+    leg(plant(tmp_path / "repo", "core", CORE, tests, track=track))
+    status = mutants_python.main([])
+    err = capfd.readouterr().err
+    assert status == RED
+    assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
+
+
 def test_no_configuration_skips_clean_by_name(
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    leg: Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -265,7 +463,7 @@ def test_no_configuration_skips_clean_by_name(
 def test_adopted_says_whether_the_section_is_tracked(
     row: tuple[str, str],
     tmp_path: Path,
-    leg: Callable[[Path], None],
+    leg: Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:

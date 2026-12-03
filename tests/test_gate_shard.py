@@ -17,9 +17,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_shard
+from belt import decoded, gate_shard, shard
 from belt.testing.typed_pytest import fixture
 from belt.tracked import tracked
+from belt.tree import MISE
 from tests import support
 
 if TYPE_CHECKING:
@@ -862,13 +863,13 @@ def test_an_unsplit_plan_says_so(
         (
             "mutants",
             [
-                "rust-shards=[0, 1, 2, 3]",
+                "rust-shards=[1, 2, 3, 4]",
                 "rust-of=4",
-                "go-shards=[0, 1, 2, 3]",
+                "go-shards=[1, 2, 3, 4]",
                 "go-of=4",
-                "python-shards=[0, 1]",
+                "python-shards=[1, 2]",
                 "python-of=2",
-                "typescript-shards=[0, 1, 2, 3, 4, 5, 6, 7]",
+                "typescript-shards=[1, 2, 3, 4, 5, 6, 7, 8]",
                 "typescript-of=8",
             ],
         ),
@@ -885,17 +886,43 @@ def test_an_unsplit_plan_says_so(
         ),
     ],
 )
-def test_a_per_language_plan_counts_from_its_base(
+def test_a_per_language_plan_counts_from_one(
     leg: str,
     want: list[str],
     gate: Gate,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The mutation legs count shards from 0, every other from 1."""
+    """Every leg names its shards 1..n, the mutation legs too (#2199)."""
     gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 2\n"}, track)
     assert gate_shard.main(["plan", leg]) == 0
     assert capfd.readouterr().out.splitlines() == want
+
+
+def test_every_planned_mutation_shard_is_read_and_partitions(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The plan's own shards, as the legs read them, cut the whole (#2199).
+
+    Each shard `plan mutants` names, spelled `k/n` as repo-mutants.yml
+    spells MUTANTS_SHARD, is a shard to belt/shard.py, and the shares
+    `every[k - 1 :: n]` hold every item of a population exactly once.
+    """
+    gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 3\n"}, track)
+    assert gate_shard.main(["plan", "mutants"]) == 0
+    plan = dict(line.split("=", 1) for line in capfd.readouterr().out.splitlines())
+    every = [f"item{i}" for i in range(23)]
+    for language in gate_shard.LANGUAGES["mutants"]:
+        n = int(plan[f"{language}-of"])
+        listed = decoded.load_json(plan[f"{language}-shards"])
+        named = decoded.as_array(listed, language)
+        read = [
+            shard.parse(f"{k}/{n}", "MUTANTS_SHARD")
+            for k in (decoded.as_int(k, language) for k in named)
+        ]
+        assert read == [(k, n) for k in range(1, n + 1)]
+        shares = [every[k - 1 :: n] for k in range(1, n + 1)]
+        assert sorted(item for share in shares for item in share) == sorted(every)
 
 
 @pytest.mark.parametrize("command", [["plan"], ["plan", "mutants"], ["union", "r"]])
@@ -1094,7 +1121,7 @@ def test_a_measured_rust_row_exports_its_profiles(
     )
     gate.monkeypatch.setenv("ORG_GATE_COVERAGE_RUN", str(gate.tree / "run"))
     assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == 0
-    export = f"|exec -- bash {support.MISE / 'coverage-measure.sh'} test:ts rust-export"
+    export = f"|exec -- bash {MISE / 'coverage-measure.sh'} test:ts rust-export"
     assert gate.calls() == ["1/1|run test:ts", export]
 
 

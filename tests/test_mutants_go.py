@@ -357,9 +357,7 @@ def test_no_gomuignore_skips_clean_by_name(planted: Planted) -> None:
     assert got.stdout == f"{LABEL}: no .gomuignore tracked, skipped\n"
     assert not got.stderr
     assert not planted.log.read_text(encoding="utf-8")
-    assert (planted.summary / "go.tsv").read_text(
-        encoding="utf-8"
-    ) == "whole\tskipped\n"
+    assert (planted.summary / "go.tsv").read_text(encoding="utf-8") == "1/1\tskipped\n"
 
 
 def test_a_pattern_in_the_root_gomuignore_is_red_by_name(planted: Planted) -> None:
@@ -831,36 +829,59 @@ def test_a_generated_file_is_not_mutated(planted: Planted) -> None:
     assert summary_line((2, 2, 0, 0, 0, 0)) in got.stdout
 
 
-def test_a_shard_mutates_its_packages_and_writes_its_counts(planted: Planted) -> None:
-    """Shard 1/2 is package b alone; excluded is the whole tree's."""
+def test_the_first_shard_mutates_the_first_package(planted: Planted) -> None:
+    """Shard 1/2 is package a alone, the first of `go list`'s order (#2199)."""
+    planted.adopt()
+    planted.report("a", ("KILLED", 4, "arithmetic"))
+    planted.env |= {"MUTANTS_SHARD": "1/2", "MUTANTS_SUMMARY_DIR": str(planted.summary)}
+    got = planted.run_leg()
+    assert got.returncode == 0, got.stderr
+    assert got.stdout == (
+        f"{LABEL}: measuring coverage of 1 package(s), shard 1/2\n"
+        f"{LABEL}: shard 1/2: 1 mutants, 1 killed, 0 survived,"
+        " 0 not covered, 0 not viable, 0 excluded\n"
+    )
+    assert len(planted.calls("gomu")) == 1
+    assert (planted.summary / "go.tsv").read_text(
+        encoding="utf-8"
+    ) == "1/2\t1\t1\t0\t0\twhole\n"
+
+
+def test_the_last_shard_mutates_its_packages_and_writes_its_counts(
+    planted: Planted,
+) -> None:
+    """Shard 2/2 is package b alone; excluded is the whole tree's."""
     planted.adopt()
     planted.write(
         "a/a.go",
         A_GO.replace(IF_LINE, ABOVE),
     )
     planted.report("b", ("KILLED", 4, "arithmetic"), ("SURVIVED", 4, "return"))
-    planted.env |= {"MUTANTS_SHARD": "1/2", "MUTANTS_SUMMARY_DIR": str(planted.summary)}
+    planted.env |= {"MUTANTS_SHARD": "2/2", "MUTANTS_SUMMARY_DIR": str(planted.summary)}
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stdout == (
-        f"{LABEL}: measuring coverage of 1 package(s), shard 1/2\n"
+        f"{LABEL}: measuring coverage of 1 package(s), shard 2/2\n"
         f"{LABEL}: survived: b/b.go:4:9 return\n"
-        f"{LABEL}: shard 1/2: 2 mutants, 1 killed, 1 survived,"
+        f"{LABEL}: shard 2/2: 2 mutants, 1 killed, 1 survived,"
         " 0 not covered, 0 not viable, 1 excluded\n"
     )
     assert len(planted.calls("gomu")) == 1
     assert (planted.summary / "go.tsv").read_text(
         encoding="utf-8"
-    ) == "1/2\t2\t1\t1\t1\twhole\n"
+    ) == "2/2\t2\t1\t1\t1\twhole\n"
 
 
-def test_a_malformed_shard_is_red(planted: Planted) -> None:
-    """A typo must not read as "run everything"."""
+@pytest.mark.parametrize("bad", ["0/2", "3/2", "1", "a/2"])
+def test_a_malformed_shard_is_red(planted: Planted, bad: str) -> None:
+    """A typo must not read as "run everything": the reader's message."""
     planted.adopt()
-    planted.env["MUTANTS_SHARD"] = "2/2"
+    planted.env["MUTANTS_SHARD"] = bad
     got = planted.run_leg()
     assert got.returncode == 1
-    assert got.stderr == f"{LABEL}: MUTANTS_SHARD='2/2' is not k/n with k < n\n"
+    want = f"{TASK}: MUTANTS_SHARD='{bad}' is not a shard (k/n, 1 <= k <= n)\n"
+    assert got.stderr == want
+    assert not planted.calls("gomu")
 
 
 # The comparison `build-go` makes: older or unreadable is refused.
@@ -945,7 +966,7 @@ class Main:
             "--where",
             "",
             "--shard",
-            "whole",
+            "1/1",
             "--root",
             str(self.root),
             "--scratch",
@@ -990,7 +1011,7 @@ def test_a_clean_shard_is_green_and_writes_its_counts(
     assert (status, out, err) == (0, line(2, 2, 0, 0, 0, 0), "")
     assert (main_state.summary / "go.tsv").read_text(
         encoding="utf-8"
-    ) == "whole\t2\t2\t0\t0\twhole\n"
+    ) == "1/1\t2\t2\t0\t0\twhole\n"
 
 
 def test_a_covered_survivor_and_an_uncovered_one_are_red(

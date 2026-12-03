@@ -29,8 +29,9 @@ entry adds what it matches and an entry starting with `!` subtracts,
 as StrykerJS reads the list. Matching is StrykerJS's minimatch, spelled
 for `PurePosixPath.full_match`: braces expanded, a wildcard never
 matching a name that starts with `.`, `\x` a literal `x`. The result
-is sorted and shard `k` takes every file whose index `i` has
-`i % n == k`, the round-robin cut the other legs make. `--out` gets the
+is sorted and shard `k` of `n` (1 <= k <= n, read by belt/shard.py,
+#2199) takes every file whose index `i` has `i % n == k - 1`, the
+round-robin cut the other legs make. `--out` gets the
 share as one `--mutate` argument: comma-separated, each file escaped
 so minimatch reads it literally. Red by name: an entry with a mutation
 range (`file:1-5`), which cannot be shared out by file; an extglob,
@@ -74,11 +75,14 @@ from pathlib import Path, PurePosixPath
 
 from belt import decoded, tracked
 from belt import findings as writer
+from belt import shard as shard_
 
 KILLED = frozenset({"Killed", "Timeout"})
 NO_REASON = "Ignored using a comment"
 # The leg's language: the subject of its findings, as --label names it.
 LANGUAGE = "typescript"
+# The variable mutants-typescript.sh reads the shard from.
+SHARD = "MUTANTS_SHARD"
 MARK = "// Stryker disable next-line <Mutator>: <reason>"
 
 
@@ -231,23 +235,6 @@ SYNTAX = re.compile(r"[\\*?\[\]{}()!]")
 
 class ShareError(ValueError):
     """The config's `mutate` list cannot be shared out by file."""
-
-
-def parse_shard(shard: str) -> tuple[int, int]:
-    """Read `k/n`.
-
-    Returns:
-        k and n.
-
-    Raises:
-        ShareError: it is not two whole numbers with 0 <= k < n.
-
-    """
-    match = re.fullmatch(r"(\d+)/(\d+)", shard)
-    if match is None or int(match[1]) >= int(match[2]):
-        msg = f"MUTANTS_SHARD='{shard}' is not k/n with 0 <= k < n"
-        raise ShareError(msg)
-    return int(match[1]), int(match[2])
 
 
 def groups(pattern: str) -> list[tuple[int, int]]:
@@ -449,10 +436,10 @@ def shares(path: str, shard: str) -> tuple[list[str], int]:
         The shard's files and how many the whole list holds.
 
     Raises:
-        ShareError: the shard, the list or a file cannot be shared out.
+        ShareError: the list or a file cannot be shared out.
 
     """
-    k, n = parse_shard(shard)
+    k, n = shard_.parse(shard, SHARD) or (1, 1)
     mutate = decoded.as_object(decoded.load_json(Path(path).read_bytes()), path).get(
         "mutate"
     )
@@ -461,7 +448,7 @@ def shares(path: str, shard: str) -> tuple[list[str], int]:
         raise ShareError(msg)
     root = Path.cwd()
     every = expand(mutate, tracked.tracked(root=root), root.as_posix())
-    return every[k::n], len(every)
+    return every[k - 1 :: n], len(every)
 
 
 def share(path: str, label: str, shard: str, out: str, summary_dir: str) -> int:
@@ -474,7 +461,7 @@ def share(path: str, label: str, shard: str, out: str, summary_dir: str) -> int:
     try:
         mine, every = shares(path, shard)
         text = argument(mine)
-    except (OSError, decoded.UndecodableError, ShareError) as err:
+    except (OSError, decoded.UndecodableError, ShareError, shard_.ShardError) as err:
         writer.finding(LANGUAGE, str(err))
         return 1
     print(f"{label}: shard {shard}: {len(mine)} of {every} files")
@@ -631,7 +618,7 @@ def classify(
     return verdict
 
 
-def judge(path: str, label: str, summary_dir: str, shard: str = "0/1") -> int:
+def judge(path: str, label: str, summary_dir: str, shard: str = "1/1") -> int:
     """Read the report, print the verdict, write the counts.
 
     Returns:
@@ -704,10 +691,10 @@ def main(argv: list[str]) -> int:
     verdict = sub.add_parser("verdict")
     verdict.add_argument("path")
     verdict.add_argument("--summary-dir", default="")
-    verdict.add_argument("--shard", default="0/1")
+    verdict.add_argument("--shard", default="1/1")
     shares = sub.add_parser("share")
     shares.add_argument("path")
-    shares.add_argument("--shard", default="0/1")
+    shares.add_argument("--shard", default="1/1")
     shares.add_argument("--out", required=True)
     shares.add_argument("--summary-dir", default="")
     args = parser.parse_args(argv, namespace=Args())
