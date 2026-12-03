@@ -519,7 +519,7 @@ jobs:
       # (cargo-semver-checks for a Rust library's API, a pgrx crate's
       # features and tracked SQL snapshot), and a break the title and body
       # do not declare is red here, where editing the title is the remedy.
-      # mise/break-check.sh says what each measurement is. Every author,
+      # belt/break_check.py says what each measurement is. Every author,
       # bots included: a dependency bump that breaks the public API is
       # landed by a person's pull request that declares it. The test leg's
       # (#1740), after the cargo caches are restored. Values via env, never
