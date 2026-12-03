@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+set -euo pipefail
+"${ORG_BELT_DIR:?}/typescript-properties.sh" lint

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=mise/action-files.sh
+. "${ORG_BELT_DIR:?}/action-files.sh"
+files=() && workflow_files files
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:gate-stub: no workflows, skipped"
+  exit 0
+}
+# shellcheck source=mise/identity.sh
+. "${ORG_BELT_DIR}/identity.sh"
+canon_owner=$(org_identity owner)
+canon_repo=$(org_identity repo)
+# The three requirements and their messages: belt/gate_stub.py (#1911).
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" gate-stub \
+  "${canon_owner}/${canon_repo}" "${files[@]}"

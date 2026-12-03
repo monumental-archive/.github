@@ -26,7 +26,7 @@ from typing import TypedDict, Unpack
 import pytest
 
 from belt import coverage_floor as cf
-from belt import decoded, gate_cache_key
+from belt import gate_cache_key
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -122,22 +122,17 @@ esac
 
 
 def measuring_step(task: str) -> str:
-    """Read the step of a coverage task that measures (#1667).
+    """Name the task that measures, of a coverage task (#1667).
 
-    `coverage:adopt` is a run list: create the floor, `test` by
-    reference, then the measurement, which is the step these rows run.
+    `coverage:adopt` is a sequence of task references: create the
+    floor, `test`, then `coverage:adopt:write`, the measurement, which
+    is the step these rows run (#2189).
 
     Returns:
-        The task's script, or its run list's last one.
+        The task's name, or its sequence's last step.
 
     """
-    belt = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(belt["tasks"], "the belt's [tasks]")
-    run = decoded.as_object(tasks[task], task)["run"]
-    if isinstance(run, str):
-        return run
-    steps = decoded.as_array(run, f"{task}'s run")
-    return decoded.as_str(steps[-1], f"{task}'s last step")
+    return "coverage:adopt:write" if task == "coverage:adopt" else task
 
 
 # What a row that names none of them plants.
@@ -159,6 +154,7 @@ def run_task(
     *,
     env: support.Env,
     rustc: support.Rustc,
+    task_run: support.TaskRunner,
     **options: Unpack[Plant],
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run one task's body in a planted Rust tree with stub tools.
@@ -223,7 +219,7 @@ def run_task(
     subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
     if tracked:
         subprocess.run([GIT, "add", *tracked], cwd=tree, env=environ, check=True)
-    as_mise = support.task_run(task, measuring_step(task))
+    as_mise = task_run(measuring_step(task))
     done = subprocess.run(
         as_mise.argv,
         cwd=tree,
@@ -281,7 +277,12 @@ def branch_case(tmp_path: Path) -> BranchCase:
 
 
 def branch_case_run_task(
-    task: str, *, env: support.Env, rustc: support.Rustc, **plant: Unpack[Plant]
+    task: str,
+    *,
+    env: support.Env,
+    rustc: support.Rustc,
+    task_run: support.TaskRunner,
+    **plant: Unpack[Plant],
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[str]]:
     """Run a task and schedule its tree for removal.
 
@@ -291,7 +292,7 @@ def branch_case_run_task(
         the reports directory written as `<reports>`.
 
     """
-    done, tmp = run_task(task, **plant, env=env, rustc=rustc)
+    done, tmp = run_task(task, **plant, env=env, rustc=rustc, task_run=task_run)
     log = (tmp / "llvm-cov.log").read_text(encoding="utf-8")
     calls = log.replace(str(tmp / "reports"), "<reports>").splitlines()
     return done, tmp / "tree", calls
@@ -301,9 +302,11 @@ TASK = "audit:coverage-branches"
 
 
 @pytest.mark.usefixtures("branch_case")
-def test_a_floor_held(env: support.Env, rustc: support.Rustc) -> None:
+def test_a_floor_held(
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
+) -> None:
     """A measurement at or above the line holds it, by name."""
-    done, _, calls = branch_case_run_task(TASK, env=env, rustc=rustc)
+    done, _, calls = branch_case_run_task(TASK, env=env, rustc=rustc, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert (
         done.stdout
@@ -313,9 +316,13 @@ def test_a_floor_held(env: support.Env, rustc: support.Rustc) -> None:
 
 
 @pytest.mark.usefixtures("branch_case")
-def test_below_the_floor_reds_by_name(env: support.Env, rustc: support.Rustc) -> None:
+def test_below_the_floor_reds_by_name(
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
+) -> None:
     """One tenth below the line is red, naming the leg and both numbers."""
-    done, _, _ = branch_case_run_task(TASK, branches="69.9", env=env, rustc=rustc)
+    done, _, _ = branch_case_run_task(
+        TASK, branches="69.9", env=env, rustc=rustc, task_run=task_run
+    )
     assert done.returncode == 1
     assert not done.stdout
     assert (
@@ -325,27 +332,39 @@ def test_below_the_floor_reds_by_name(env: support.Env, rustc: support.Rustc) ->
 
 
 @pytest.mark.usefixtures("branch_case")
-def test_no_such_line_skips_clean(env: support.Env, rustc: support.Rustc) -> None:
+def test_no_such_line_skips_clean(
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
+) -> None:
     """A floor with no rust-branches line measures nothing at all."""
-    done, _, calls = branch_case_run_task(TASK, floor=MAIN, env=env, rustc=rustc)
+    done, _, calls = branch_case_run_task(
+        TASK, floor=MAIN, env=env, rustc=rustc, task_run=task_run
+    )
     assert done.returncode == 0, done.stderr
     assert done.stdout == SKIP
     assert calls == EMPTY
 
 
 @pytest.mark.usefixtures("branch_case")
-def test_no_floor_file_skips_clean(env: support.Env, rustc: support.Rustc) -> None:
+def test_no_floor_file_skips_clean(
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
+) -> None:
     """A repository that adopted no floor owes no branch figure either."""
-    done, _, calls = branch_case_run_task(TASK, floor=None, env=env, rustc=rustc)
+    done, _, calls = branch_case_run_task(
+        TASK, floor=None, env=env, rustc=rustc, task_run=task_run
+    )
     assert done.returncode == 0, done.stderr
     assert done.stdout == SKIP
     assert calls == EMPTY
 
 
 @pytest.mark.usefixtures("branch_case")
-def test_no_cargo_toml_skips_clean(env: support.Env, rustc: support.Rustc) -> None:
+def test_no_cargo_toml_skips_clean(
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
+) -> None:
     """A tree with no Cargo.toml has no Rust branch to measure."""
-    done, _, calls = branch_case_run_task(TASK, cargo_toml=False, env=env, rustc=rustc)
+    done, _, calls = branch_case_run_task(
+        TASK, cargo_toml=False, env=env, rustc=rustc, task_run=task_run
+    )
     assert done.returncode == 0, done.stderr
     assert done.stdout == "audit:coverage-branches: no Cargo.toml, skipped\n"
     assert calls == EMPTY
@@ -353,11 +372,11 @@ def test_no_cargo_toml_skips_clean(env: support.Env, rustc: support.Rustc) -> No
 
 @pytest.mark.usefixtures("branch_case")
 def test_coverage_exclude_is_refused_as_the_rust_leg_refuses_it(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
 ) -> None:
     """The removed variable reds the branch run by name, before any run (#1653)."""
     done, _, calls = branch_case_run_task(
-        TASK, exclude="lab-wasm lab-cli", env=env, rustc=rustc
+        TASK, exclude="lab-wasm lab-cli", env=env, rustc=rustc, task_run=task_run
     )
     assert done.returncode == 1, done.stderr
     assert (
@@ -370,10 +389,12 @@ def test_coverage_exclude_is_refused_as_the_rust_leg_refuses_it(
 
 @pytest.mark.usefixtures("branch_case")
 def test_an_undeclared_nightly_reds_by_name(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
 ) -> None:
     """A committed line with no FUZZ_TOOLCHAIN cannot be held, and says so."""
-    done, _, calls = branch_case_run_task(TASK, toolchain=None, env=env, rustc=rustc)
+    done, _, calls = branch_case_run_task(
+        TASK, toolchain=None, env=env, rustc=rustc, task_run=task_run
+    )
     assert done.returncode == 1
     assert (
         "audit:coverage-branches: FUZZ_TOOLCHAIN is not declared — Rust branch"
@@ -384,10 +405,12 @@ def test_an_undeclared_nightly_reds_by_name(
 
 @pytest.mark.usefixtures("branch_case")
 def test_a_declared_nightly_not_installed_reds_by_name(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
 ) -> None:
     """The nightly rides the pin; a missing one is never installed mid-run."""
-    done, _, calls = branch_case_run_task(TASK, installed=None, env=env, rustc=rustc)
+    done, _, calls = branch_case_run_task(
+        TASK, installed=None, env=env, rustc=rustc, task_run=task_run
+    )
     assert done.returncode == 1
     assert (
         f"audit:coverage-branches: FUZZ_TOOLCHAIN='{NIGHTLY}' is declared but"
@@ -397,10 +420,12 @@ def test_a_declared_nightly_not_installed_reds_by_name(
 
 
 @pytest.mark.usefixtures("branch_case")
-def test_no_branches_counted_is_refused(env: support.Env, rustc: support.Rustc) -> None:
+def test_no_branches_counted_is_refused(
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
+) -> None:
     """Count 0 is an uninstrumented run's shape, never a 0% to compare."""
     done, _, _ = branch_case_run_task(
-        TASK, count="0", branches="0", env=env, rustc=rustc
+        TASK, count="0", branches="0", env=env, rustc=rustc, task_run=task_run
     )
     assert done.returncode == 1
     assert (
@@ -410,11 +435,13 @@ def test_no_branches_counted_is_refused(env: support.Env, rustc: support.Rustc) 
 
 @pytest.mark.usefixtures("branch_case")
 def test_a_typed_line_is_refused_as_drift(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
 ) -> None:
     """A rust-branches number typed over its record reds before measuring."""
     typed = MAIN + "# rust-branches measured: 72.0\nrust-branches 60.0\n"
-    done, _, calls = branch_case_run_task(TASK, floor=typed, env=env, rustc=rustc)
+    done, _, calls = branch_case_run_task(
+        TASK, floor=typed, env=env, rustc=rustc, task_run=task_run
+    )
     assert done.returncode == 1
     assert (
         "rust-branches floor 60.0 disagrees with its own record: measured"
@@ -425,10 +452,12 @@ def test_a_typed_line_is_refused_as_drift(
 
 @pytest.mark.usefixtures("branch_case")
 def test_check_measures_lines_on_stable_beside_a_branch_line(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
 ) -> None:
     """A committed rust-branches line changes nothing the gate runs."""
-    done, tree, calls = branch_case_run_task("coverage:check", env=env, rustc=rustc)
+    done, tree, calls = branch_case_run_task(
+        "coverage:check", env=env, rustc=rustc, task_run=task_run
+    )
     assert done.returncode == 0, done.stderr
     assert (
         "coverage:check: rust leg holds its floor 80.0 (90%)\n"
@@ -439,11 +468,16 @@ def test_check_measures_lines_on_stable_beside_a_branch_line(
 
 @pytest.mark.usefixtures("branch_case")
 def test_adopt_with_the_nightly_writes_a_derived_line(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
 ) -> None:
     """Both legs measured; the file parses with the branch line derived."""
     done, tree, calls = branch_case_run_task(
-        "coverage:adopt", floor=None, branches="73.48", env=env, rustc=rustc
+        "coverage:adopt",
+        floor=None,
+        branches="73.48",
+        env=env,
+        rustc=rustc,
+        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     assert (
@@ -463,11 +497,16 @@ def test_adopt_with_the_nightly_writes_a_derived_line(
 
 @pytest.mark.usefixtures("branch_case")
 def test_adopt_without_the_nightly_writes_no_line(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
 ) -> None:
     """No FUZZ_TOOLCHAIN: the rust leg only, and the reason printed."""
     done, tree, calls = branch_case_run_task(
-        "coverage:adopt", floor=None, toolchain=None, env=env, rustc=rustc
+        "coverage:adopt",
+        floor=None,
+        toolchain=None,
+        env=env,
+        rustc=rustc,
+        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     assert (
@@ -481,15 +520,15 @@ def test_adopt_without_the_nightly_writes_no_line(
 
 @pytest.mark.usefixtures("branch_case")
 def test_adopt_cannot_lower_the_branch_line(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
 ) -> None:
     """Below its floor, nothing is written."""
     done, tree, _ = branch_case_run_task(
-        "coverage:adopt", branches="69.9", env=env, rustc=rustc
+        "coverage:adopt", branches="69.9", env=env, rustc=rustc, task_run=task_run
     )
     assert done.returncode == 1
     assert (
-        "coverage:adopt: rust-branches: measured 69.9% is below its floor 70.0%."
+        "coverage:adopt:write: rust-branches: measured 69.9% is below its floor 70.0%."
         in done.stderr
     )
     assert (tree / ".coverage-floor").read_text(encoding="utf-8") == MAIN + BRANCH
@@ -508,11 +547,11 @@ def targets(tree: Path) -> list[str]:
 
 @pytest.mark.usefixtures("branch_case")
 def test_the_nightly_leg_measures_into_the_nightlys_directory(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
 ) -> None:
     """Never the stable leg's: on main it was unset, so the same one."""
     done, tree, calls = branch_case_run_task(
-        "audit:coverage-branches", env=env, rustc=rustc
+        "audit:coverage-branches", env=env, rustc=rustc, task_run=task_run
     )
     assert done.returncode == 0, done.stderr
     assert calls == BRANCH_ONLY
@@ -524,7 +563,7 @@ def test_the_nightly_leg_measures_into_the_nightlys_directory(
 
 @pytest.mark.usefixtures("branch_case")
 def test_a_pre_filled_directory_is_never_measured_into(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env, rustc: support.Rustc, task_run: support.TaskRunner
 ) -> None:
     """Another compiler's directories, planted full: neither is this run's.
 
@@ -533,7 +572,11 @@ def test_a_pre_filled_directory_is_never_measured_into(
     """
     other = gate_cache_key.directory_digest(support.rustc_verbose("1.97.1"))
     done, tree, _ = branch_case_run_task(
-        "audit:coverage-branches", plant_old=other, env=env, rustc=rustc
+        "audit:coverage-branches",
+        plant_old=other,
+        env=env,
+        rustc=rustc,
+        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     target = tree.resolve() / "target"

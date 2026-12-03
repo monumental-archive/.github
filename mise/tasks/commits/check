@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ -z ${ORG_COMMIT_MSG_FILE:-} || ! -f ${ORG_COMMIT_MSG_FILE} ]]; then
+  org_finding "" "set ORG_COMMIT_MSG_FILE to a commit-message file"
+  exit 1
+fi
+"${ORG_BELT_DIR:?}/committed.sh" --commit-file "${ORG_COMMIT_MSG_FILE}"

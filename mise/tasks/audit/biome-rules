@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cfg="${ORG_BELT_DIR:?}/biome-org.json"
+[[ -f ${cfg} ]] || {
+  echo "audit:biome-rules: no belt biome config, skipped"
+  exit 0
+}
+version=$(biome --version | awk '{print $2}')
+[[ ${version} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+  # shellcheck disable=SC2016  # the backticks quote a command NAME in prose
+  echo 'audit:biome-rules: cannot read a version from `biome --version`, skipped'
+  exit 0
+}
+schema=$(mktemp)
+curl -sfL "https://biomejs.dev/schemas/${version}/schema.json" -o "${schema}" || {
+  echo "audit:biome-rules: schema for ${version} unreachable, skipped"
+  exit 0
+}
+upstream=$(jq -r '(.["$defs"] // .definitions).Nursery.properties | keys[]
+  | select(. != "recommended" and . != "preset")' "${schema}" | sort)
+named=$(jq -r '.linter.rules.nursery // {} | keys[]' "${cfg}" | sort)
+missing=$(comm -23 <(echo "${upstream}") <(echo "${named}"))
+if [[ -n ${missing} ]]; then
+  IFS=$'\n' read -r -d '' -a detail <<< "${missing}" || true
+  org_finding "" "biome ${version} has nursery rules the org config does not name:" "${detail[@]}" \
+    "add them to mise/biome-org.json — an unnamed nursery rule is simply not enforced"
+  exit 1
+fi
+# The same fail-open direction one level up (#695). A domain the table
+# does not name is never written into the generated config, so its rules
+# stay on under `preset: "all"` for every repo whatever they are — the
+# very state #695 was filed about. `lint:biome-domains` re-derives the
+# rows that ARE named and is offline; only the published schema knows
+# that a new domain exists at all.
+table="${ORG_BELT_DIR}/biome-domains.tsv"
+if [[ -f ${table} ]]; then
+  shipped=$(jq -r '(.["$defs"] // .definitions).RuleDomain.oneOf[].const' "${schema}" | sort)
+  recorded=$(awk -F'\t' '!/^#/ && NF { print $1 }' "${table}" | sort)
+  unnamed=$(comm -23 <(echo "${shipped}") <(echo "${recorded}"))
+  if [[ -n ${unnamed} ]]; then
+    IFS=$'\n' read -r -d '' -a detail <<< "${unnamed}" || true
+    org_finding "" "biome ${version} has rule domains the org table does not name:" "${detail[@]}" \
+      "add each to mise/biome-domains.tsv as identity or org — an unnamed domain runs" \
+      "its rules in every repo regardless of what the repo is"
+    exit 1
+  fi
+fi
+count=$(wc -l <<< "${upstream}" | tr -d ' ')
+echo "audit:biome-rules: all ${count} nursery rules of ${version} are named"

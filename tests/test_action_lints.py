@@ -137,8 +137,11 @@ CEILING = (
 class Planted:
     """A planted, tracked tree; a lint's verdict on it."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Make an empty git repository and a scrubbed environment."""
+        self.task_run = task_run
         self.make_env = env
         tmp = tmp_path
         self.tree = tmp / "tree"
@@ -170,7 +173,7 @@ class Planted:
             The finished process.
 
         """
-        as_mise = support.task_run(task, body(task))
+        as_mise = self.task_run(task)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -187,7 +190,7 @@ class Planted:
             The paths it prints, NUL-separated (#1986).
 
         """
-        as_mise = support.task_run(
+        as_mise = self.task_run(
             "lint:zizmor",
             '. "${ORG_BELT_DIR}/action-files.sh"; files=() && action_files files;'
             ' printf "%s\\0" "${files[@]}"',
@@ -204,14 +207,14 @@ class Planted:
 
 
 @fixture
-def planted(tmp_path: Path, env: support.Env) -> Planted:
+def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env)
+    return Planted(tmp_path, env=env, task_run=task_run)
 
 
 def test_a_top_level_actions_directory_does_not_forbid_github_actions(
@@ -296,9 +299,11 @@ def test_action_pins_no_workflow_and_no_action_skips_clean(planted: Planted) -> 
 class Zizmor(Planted):
     """lint:zizmor, with zizmor stubbed to record its arguments."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Put a recording zizmor first on PATH."""
-        super().__init__(tmp_path, env=env)
+        super().__init__(tmp_path, env=env, task_run=task_run)
         self.args = self.bin / "args"
         stub = self.bin / "zizmor"
         stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{self.args}"\n', "utf-8")
@@ -307,14 +312,14 @@ class Zizmor(Planted):
 
 
 @fixture
-def zizmor(tmp_path: Path, env: support.Env) -> Zizmor:
+def zizmor(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Zizmor:
     """Give each row its own Zizmor.
 
     Returns:
         The row's Zizmor.
 
     """
-    return Zizmor(tmp_path, env=env)
+    return Zizmor(tmp_path, env=env, task_run=task_run)
 
 
 def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
@@ -454,14 +459,16 @@ class CanonSources(Planted):
 
 
 @fixture
-def canon_sources(tmp_path: Path, env: support.Env) -> CanonSources:
+def canon_sources(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> CanonSources:
     """Give each row its own CanonSources.
 
     Returns:
         The row's CanonSources.
 
     """
-    return CanonSources(tmp_path, env=env)
+    return CanonSources(tmp_path, env=env, task_run=task_run)
 
 
 def test_lint_actions_follows_the_canon_source(canon_sources: CanonSources) -> None:
@@ -631,14 +638,16 @@ class AllowlistAudit(Planted):
 
 
 @fixture
-def allowlist_audit(tmp_path: Path, env: support.Env) -> AllowlistAudit:
+def allowlist_audit(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> AllowlistAudit:
     """Give each row its own AllowlistAudit.
 
     Returns:
         The row's AllowlistAudit.
 
     """
-    return AllowlistAudit(tmp_path, env=env)
+    return AllowlistAudit(tmp_path, env=env, task_run=task_run)
 
 
 def test_the_live_setting_matching_the_belt_is_green(

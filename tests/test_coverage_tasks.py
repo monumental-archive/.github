@@ -239,22 +239,17 @@ def init_tree(
 
 
 def measuring_step(task: str) -> str:
-    """Read the step of a coverage task that measures (#1667).
+    """Name the task that measures, of a coverage task (#1667).
 
-    `coverage:adopt` is a run list: create the floor, `test` by
-    reference, then the measurement, which is the step these rows run.
+    `coverage:adopt` is a sequence of task references: create the
+    floor, `test`, then `coverage:adopt:write`, the measurement, which
+    is the step these rows run (#2189).
 
     Returns:
-        The task's script, or its run list's last one.
+        The task's name, or its sequence's last step.
 
     """
-    belt = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(belt["tasks"], "the belt's [tasks]")
-    run = decoded.as_object(tasks[task], task)["run"]
-    if isinstance(run, str):
-        return run
-    steps = decoded.as_array(run, f"{task}'s run")
-    return decoded.as_str(steps[-1], f"{task}'s last step")
+    return "coverage:adopt:write" if task == "coverage:adopt" else task
 
 
 def plant_run(
@@ -365,6 +360,7 @@ def run_task(
     task: str,
     *,
     env: support.Env,
+    task_run: support.TaskRunner,
     **options: Unpack[Plant],
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run one coverage task's body in a planted tree with stub tools.
@@ -441,13 +437,13 @@ def run_task(
     # The test runs without the measuring stubs: they answer the coverage
     # task's reads, and `measured` would start the stub `coverage` as
     # coverage.py.
-    as_test = support.task_run("test", test_run or "true")
+    as_test = task_run("test", test_run or "true")
     test_path = environ["PATH"].removeprefix(f"{stubs}{os.pathsep}")
     test_env = environ | as_test.env | {"PATH": test_path}
     tested = run_test_step(tree, test_env, as_test.argv) if facts["run_test"] else None
     if tested is not None and tested.returncode != 0:
         return tested, tmp
-    as_mise = support.task_run(task, measuring_step(task))
+    as_mise = task_run(measuring_step(task))
     done = subprocess.run(
         as_mise.argv,
         cwd=tree,
@@ -509,7 +505,7 @@ class Plant(TypedDict, total=False):
 
 
 def run_in_tree(
-    task: str, *, env: support.Env, **plant: Unpack[Plant]
+    task: str, *, env: support.Env, task_run: support.TaskRunner, **plant: Unpack[Plant]
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run a task in a planted tree.
 
@@ -517,13 +513,15 @@ def run_in_tree(
         The finished process and the planted tree.
 
     """
-    done, tmp = run_task(task, **plant, env=env)
+    done, tmp = run_task(task, **plant, env=env, task_run=task_run)
     return done, tmp / "tree"
 
 
-def test_python_only_tree_measures_and_holds(env: support.Env) -> None:
+def test_python_only_tree_measures_and_holds(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Both Python legs print, and each holds its floor by name."""
-    done, tree = run_in_tree("coverage:check", env=env)
+    done, tree = run_in_tree("coverage:check", env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert (
         "coverage:check: python leg holds its floor 80.0 (90.0%)\n"
@@ -534,10 +532,17 @@ def test_python_only_tree_measures_and_holds(env: support.Env) -> None:
     assert "suite ran" not in done.stderr
 
 
-def test_python_run_outside_measured_reports_no_figure(env: support.Env) -> None:
+def test_python_run_outside_measured_reports_no_figure(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A suite that ran outside `measured`: no python figure, by name."""
     done, _ = run_in_tree(
-        "coverage:check", go="91.0", python_measured=False, legs="go", env=env
+        "coverage:check",
+        go="91.0",
+        python_measured=False,
+        legs="go",
+        env=env,
+        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     assert (
@@ -550,9 +555,11 @@ def test_python_run_outside_measured_reports_no_figure(env: support.Env) -> None
     assert "python" not in done.stdout
 
 
-def test_branches_below_the_floor_red_by_name(env: support.Env) -> None:
+def test_branches_below_the_floor_red_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Statements holding does not carry the branch leg."""
-    done, _ = run_in_tree("coverage:check", branches="79.9", env=env)
+    done, _ = run_in_tree("coverage:check", branches="79.9", env=env, task_run=task_run)
     assert done.returncode == 1
     assert (
         "coverage:check: python-branches: 79.9% is below its derived floor 80.0%\n"
@@ -560,9 +567,11 @@ def test_branches_below_the_floor_red_by_name(env: support.Env) -> None:
     )
 
 
-def test_statements_below_the_floor_red_by_name(env: support.Env) -> None:
+def test_statements_below_the_floor_red_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The line leg reds before the branch leg is read."""
-    done, _ = run_in_tree("coverage:check", py="70.0", env=env)
+    done, _ = run_in_tree("coverage:check", py="70.0", env=env, task_run=task_run)
     assert done.returncode == 1
     assert (
         "coverage:check: python: 70.0% is below its derived floor 80.0%\n"
@@ -570,21 +579,23 @@ def test_statements_below_the_floor_red_by_name(env: support.Env) -> None:
     )
 
 
-def test_no_floor_skips_clean(env: support.Env) -> None:
+def test_no_floor_skips_clean(env: support.Env, task_run: support.TaskRunner) -> None:
     """A repository that tracks Python but adopted no floor owes nothing."""
-    done, _ = run_in_tree("coverage:check", floor=False, env=env)
+    done, _ = run_in_tree("coverage:check", floor=False, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "coverage:check: no .coverage-floor, skipped\n"
     assert "suite ran" not in done.stderr
 
 
-def test_python_without_a_test_task_is_red_by_name(env: support.Env) -> None:
+def test_python_without_a_test_task_is_red_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A floor recording the Python legs and no suite: each leg named.
 
     Every floor records its legs (#2143), so a tracked *.py with no
     suite is a recorded leg that measured nothing, never a skip.
     """
-    done, _ = run_in_tree("coverage:check", test_task=False, env=env)
+    done, _ = run_in_tree("coverage:check", test_task=False, env=env, task_run=task_run)
     needs = (
         "  the python leg needs tracked *.py and a `test` task whose test"
         ' command runs through "${ORG_BELT_DIR}/measured"; or record the'
@@ -601,9 +612,11 @@ def test_python_without_a_test_task_is_red_by_name(env: support.Env) -> None:
     ) == (done.returncode, done.stderr)
 
 
-def test_mixed_go_and_python_prints_every_leg(env: support.Env) -> None:
+def test_mixed_go_and_python_prints_every_leg(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A mixed tree measures each language it tracks."""
-    done, tree = run_in_tree("coverage:check", go="93.0", env=env)
+    done, tree = run_in_tree("coverage:check", go="93.0", env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert (
         "coverage:check: go leg holds its floor 80.0 (93.0%)\n"
@@ -613,9 +626,11 @@ def test_mixed_go_and_python_prints_every_leg(env: support.Env) -> None:
     ) == done.stdout
 
 
-def test_mixed_tree_every_leg_must_hold(env: support.Env) -> None:
+def test_mixed_tree_every_leg_must_hold(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Python holding does not carry a Go leg below the floor."""
-    done, _ = run_in_tree("coverage:check", go="75.0", env=env)
+    done, _ = run_in_tree("coverage:check", go="75.0", env=env, task_run=task_run)
     assert done.returncode == 1
     assert "coverage:check: go: 75.0% is below its derived floor 80.0%\n" in done.stderr
 
@@ -709,9 +724,13 @@ def test_no_report_skips_by_name(env: support.Env) -> None:
     )
 
 
-def test_adopt_derives_each_python_leg_from_its_own_figure(env: support.Env) -> None:
+def test_adopt_derives_each_python_leg_from_its_own_figure(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Branches below statements set the branch floor alone (#2143)."""
-    done, tree = run_in_tree("coverage:adopt", floor=False, branches="83.47", env=env)
+    done, tree = run_in_tree(
+        "coverage:adopt", floor=False, branches="83.47", env=env, task_run=task_run
+    )
     assert done.returncode == 0, done.stderr
     assert done.stdout == (
         "coverage-floor: adopted .coverage-floor: python 88.0 (measured"
@@ -720,9 +739,13 @@ def test_adopt_derives_each_python_leg_from_its_own_figure(env: support.Env) -> 
     assert (tree / ".coverage-floor").is_file()
 
 
-def test_adopt_without_a_measurable_language_measures_nothing(env: support.Env) -> None:
+def test_adopt_without_a_measurable_language_measures_nothing(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """No suite, nothing to adopt."""
-    done, _ = run_in_tree("coverage:adopt", floor=False, test_task=False, env=env)
+    done, _ = run_in_tree(
+        "coverage:adopt", floor=False, test_task=False, env=env, task_run=task_run
+    )
     assert done.returncode == 0, done.stderr
     assert done.stdout == (
         "coverage:adopt: no measurable language (go.mod, Cargo.toml,"
@@ -732,9 +755,11 @@ def test_adopt_without_a_measurable_language_measures_nothing(env: support.Env) 
     )
 
 
-def test_the_line_lists_the_report_the_run_wrote(env: support.Env) -> None:
+def test_the_line_lists_the_report_the_run_wrote(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The Cobertura report is rendered from the leg's own run."""
-    done, tree = run_in_tree("coverage:check", env=env)
+    done, tree = run_in_tree("coverage:check", env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert done.stdout.endswith(upload_line(tree, "coverage.xml")), done.stdout
     assert (tree.parent / "reports" / "coverage.xml").read_text(
@@ -773,9 +798,12 @@ def named(stdout: str) -> list[Path]:
 
 def test_a_named_directory_holds_every_report_and_the_tree_is_clean(
     env: support.Env,
+    task_run: support.TaskRunner,
 ) -> None:
     """The gate's shape: the files the line names exist, outside it."""
-    done, tree = run_in_tree("coverage:check", go="93.0", commit=True, env=env)
+    done, tree = run_in_tree(
+        "coverage:check", go="93.0", commit=True, env=env, task_run=task_run
+    )
     assert done.returncode == 0, done.stderr
     assert not status(tree, env=env)
     listed = named(done.stdout)
@@ -787,9 +815,12 @@ def test_a_named_directory_holds_every_report_and_the_tree_is_clean(
 
 def test_the_figures_the_check_judged_are_kept_beside_the_reports(
     env: support.Env,
+    task_run: support.TaskRunner,
 ) -> None:
     """coverage-figures.txt: the leg lines, for the release job (#1622)."""
-    done, tree = run_in_tree("coverage:check", go="93.0", commit=True, env=env)
+    done, tree = run_in_tree(
+        "coverage:check", go="93.0", commit=True, env=env, task_run=task_run
+    )
     assert done.returncode == 0, done.stderr
     assert (tree.parent / "reports" / "coverage-figures.txt").read_text(
         encoding="utf-8"
@@ -797,10 +828,17 @@ def test_the_figures_the_check_judged_are_kept_beside_the_reports(
     assert "coverage-figures.txt" not in done.stdout
 
 
-def test_unset_writes_a_scratch_directory_and_removes_it(env: support.Env) -> None:
+def test_unset_writes_a_scratch_directory_and_removes_it(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A developer's run: the tree is clean and the scratch is gone."""
     done, tree = run_in_tree(
-        "coverage:check", go="93.0", reports_dir=False, commit=True, env=env
+        "coverage:check",
+        go="93.0",
+        reports_dir=False,
+        commit=True,
+        env=env,
+        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     assert not status(tree, env=env)
@@ -814,12 +852,19 @@ def test_unset_writes_a_scratch_directory_and_removes_it(env: support.Env) -> No
     assert not scratch.exists(), scratch
 
 
-def test_a_run_that_wrote_no_report_is_refused(env: support.Env) -> None:
+def test_a_run_that_wrote_no_report_is_refused(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A leg that ran and left no report is refused by the task."""
     # The Go stub measures but writes no profile, so the Go leg ran
     # and nothing exists to upload.
     done, _ = run_in_tree(
-        "coverage:check", go="90.0", python=False, go_profile=False, env=env
+        "coverage:check",
+        go="90.0",
+        python=False,
+        go_profile=False,
+        env=env,
+        task_run=task_run,
     )
     assert done.returncode == 1, done.stdout
     assert (
@@ -829,9 +874,9 @@ def test_a_run_that_wrote_no_report_is_refused(env: support.Env) -> None:
     assert "upload " not in done.stdout
 
 
-def test_no_floor_lists_nothing(env: support.Env) -> None:
+def test_no_floor_lists_nothing(env: support.Env, task_run: support.TaskRunner) -> None:
     """No floor: skipped, and no upload line for the badge to read."""
-    done, _ = run_in_tree("coverage:check", floor=False, env=env)
+    done, _ = run_in_tree("coverage:check", floor=False, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert "upload" not in done.stdout
 
@@ -865,9 +910,11 @@ def reports(tree: Path, *, env: support.Env) -> subprocess.CompletedProcess[str]
     )
 
 
-def test_the_legs_print_then_the_line_names_each_report(env: support.Env) -> None:
+def test_the_legs_print_then_the_line_names_each_report(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The legs' lines, then the reports in the badge job's order."""
-    done, tree = run_in_tree("coverage:check", go="93.0", env=env)
+    done, tree = run_in_tree("coverage:check", go="93.0", env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert done.stdout.endswith(
         "python-branches leg holds its floor 80.0 (85.0%)\n"
@@ -875,12 +922,16 @@ def test_the_legs_print_then_the_line_names_each_report(env: support.Env) -> Non
     ), done.stdout
 
 
-def test_a_stale_report_in_a_named_directory_is_not_listed(env: support.Env) -> None:
+def test_a_stale_report_in_a_named_directory_is_not_listed(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """An earlier run's report is cleared: the list is this run's."""
     with tempfile.TemporaryDirectory() as tmp:
         stale = Path(tmp) / "lcov.info"
         stale.write_text("stale\n", encoding="utf-8")
-        done, _ = run_in_tree("coverage:check", reports_dir=tmp, env=env)
+        done, _ = run_in_tree(
+            "coverage:check", reports_dir=tmp, env=env, task_run=task_run
+        )
         assert done.returncode == 0, done.stderr
         assert done.stdout.endswith(
             f"coverage:check: upload {Path(tmp) / 'coverage.xml'}\n"
@@ -1028,20 +1079,34 @@ def test_the_same_child_from_the_root_renders_the_report(env: support.Env) -> No
     assert wrote
 
 
-def test_no_test_task_measures_go_test_itself_by_name(env: support.Env) -> None:
+def test_no_test_task_measures_go_test_itself_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """go.mod and no test task: today's command, named."""
     done, _ = run_in_tree(
-        "coverage:check", go="93.0", python=False, test_task=False, env=env
+        "coverage:check",
+        go="93.0",
+        python=False,
+        test_task=False,
+        env=env,
+        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     assert "coverage:check: go: no test task: measuring `go test ./...`" in done.stderr
     assert "coverage:check: go leg holds its floor 80.0 (93.0%)" in done.stdout
 
 
-def test_a_run_with_no_counters_is_refused_by_name(env: support.Env) -> None:
+def test_a_run_with_no_counters_is_refused_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A test task whose run measured no Go: refused, no figure."""
     done, _ = run_in_tree(
-        "coverage:check", go="93.0", python=False, measured=False, env=env
+        "coverage:check",
+        go="93.0",
+        python=False,
+        measured=False,
+        env=env,
+        task_run=task_run,
     )
     assert done.returncode == 1
     assert (

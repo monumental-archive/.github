@@ -29,7 +29,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import (
-    decoded,
     gate_surface,
     msrv_lint,
     msrv_plan,
@@ -152,19 +151,6 @@ def lines(*text: str) -> list[str]:
 
     """
     return list(text)
-
-
-def body() -> str:
-    """Read lint:msrv's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    entry = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(entry["run"], f"{TASK}.run")
 
 
 class Planted:
@@ -723,7 +709,11 @@ def task(tmp_path: Path) -> Task:
 
 
 def run_body(
-    tree: Path, overrides: dict[str, str], *, env: support.Env
+    tree: Path,
+    overrides: dict[str, str],
+    *,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> subprocess.CompletedProcess[str]:
     """Run lint:msrv's body in a tree, as mise runs it.
 
@@ -731,7 +721,7 @@ def run_body(
         The finished process.
 
     """
-    as_mise = support.task_run(TASK, body())
+    as_mise = task_run(TASK)
     return subprocess.run(
         as_mise.argv,
         cwd=tree,
@@ -743,13 +733,15 @@ def run_body(
 
 
 @pytest.mark.usefixtures("task")
-def test_no_cargo_toml_tracked_is_skipped(env: support.Env) -> None:
+def test_no_cargo_toml_tracked_is_skipped(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """No tracked Cargo.toml: the skip line, green, and no helper."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         subprocess.run([GIT, "init", "-q", tmp], check=True, env=env())
         overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": "/nonexistent"}
-        done = run_body(tree, overrides, env=env)
+        done = run_body(tree, overrides, env=env, task_run=task_run)
     assert (done.returncode, done.stdout) == (
         0,
         "lint:msrv: no Cargo.toml tracked, skipped\n",
@@ -759,6 +751,7 @@ def test_no_cargo_toml_tracked_is_skipped(env: support.Env) -> None:
 @pytest.mark.usefixtures("task")
 def test_the_body_starts_the_helper_which_exits_with_its_status(
     env: support.Env,
+    task_run: support.TaskRunner,
 ) -> None:
     """A tracked Cargo.toml and no cargo: the helper's finding and its 1."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -776,6 +769,6 @@ def test_the_body_starts_the_helper_which_exits_with_its_status(
             "ORG_PYTHON": sys.executable,
             "ORG_FINDINGS": "",
         }
-        done = run_body(tree, overrides, env=env)
+        done = run_body(tree, overrides, env=env, task_run=task_run)
     want = f"lint:msrv: {rust_task.NO_CARGO}\n"
     assert (1, "", want) == (done.returncode, done.stdout, done.stderr)

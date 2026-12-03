@@ -1373,7 +1373,9 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
 
 
 # The task resolves each tracked tsconfig; one tsc refuses ends it by name.
-def run_body(task: str, *, env: support.Env) -> subprocess.CompletedProcess[str]:
+def run_body(
+    task: str, *, env: support.Env, task_run: support.TaskRunner
+) -> subprocess.CompletedProcess[str]:
     """Run one belt task body over a tree whose tracked tsconfig is gone.
 
     tsc 7.0.2's `--showConfig` exits 0 on a tsconfig it cannot parse;
@@ -1407,7 +1409,7 @@ def run_body(task: str, *, env: support.Env) -> subprocess.CompletedProcess[str]
         subprocess.run([git, "init", "-q"], cwd=tree, env=environ, check=True)
         subprocess.run([git, "add", "."], cwd=tree, env=environ, check=True)
         (tree / "apps" / "a" / "tsconfig.json").unlink()
-        as_mise = support.task_run(task, body)
+        as_mise = task_run(task, body)
         done = subprocess.run(
             as_mise.argv,
             cwd=tree,
@@ -1424,10 +1426,10 @@ def run_body(task: str, *, env: support.Env) -> subprocess.CompletedProcess[str]
 
 @pytest.mark.parametrize("task", ["lint:biome", "fix:biome"])
 def test_a_tsconfig_tsc_refuses_ends_both_tasks_by_name(
-    task: str, env: support.Env
+    task: str, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """The compiler's own message is printed under the tsconfig's name."""
-    done = run_body(task, env=env)
+    done = run_body(task, env=env, task_run=task_run)
     assert done.returncode == 1, done.stderr
     lines = done.stderr.splitlines()
     said = f"{task}: apps/a/tsconfig.json does not resolve"
@@ -1447,7 +1449,9 @@ ORG_NAMES_NO_Z = '{"linter": {"rules": {"nursery": {"noZ": "error"}}}}\n'
 
 
 # lint:biome-domains, the nursery table against the org config.
-def test_both_directions_of_drift_are_named_grouped(env: support.Env) -> None:
+def test_both_directions_of_drift_are_named_grouped(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Each side's rule is named, every enforced one before every mapped one.
 
     `noA` sorts before `noZ`, so `comm -3` lists the table's rule
@@ -1478,7 +1482,7 @@ def test_both_directions_of_drift_are_named_grouped(env: support.Env) -> None:
         git = support.tool("git")
         subprocess.run([git, "init", "-q"], cwd=tree, env=environ, check=True)
         subprocess.run([git, "add", "."], cwd=tree, env=environ, check=True)
-        as_mise = support.task_run("lint:biome-domains", body)
+        as_mise = task_run("lint:biome-domains", body)
         done = subprocess.run(
             as_mise.argv,
             cwd=tree,

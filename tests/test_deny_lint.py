@@ -26,7 +26,6 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -102,18 +101,6 @@ NO_POLICY = (
 )
 
 
-def task_body(name: str) -> str:
-    """Read a task's run string out of the belt.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the [tasks] table")
-    return decoded.as_str(decoded.as_object(tasks[name], name)["run"], "the run")
-
-
 def checks(calls: list[str]) -> list[str]:
     """Pick out the policy checks cargo was asked for.
 
@@ -166,9 +153,15 @@ class Planted:
     """A two-root tree, the stubs and the tools, per row."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: support.Canon,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant the stubs and the tools; the tree is planted per row."""
+        self.task_run = task_run
         self.plant_canon = canon
         self.make_env = env
         self.tmp = tmp_path
@@ -199,7 +192,10 @@ class Planted:
         subprocess.run([GIT, "add", "--", *files], cwd=self.root, env=env, check=True)
 
     def run_task(
-        self, task: str, files: dict[str, str], deny_fails: str = ""
+        self,
+        task: str,
+        files: dict[str, str],
+        deny_fails: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         """Plant `files` and run the task's body over them.
 
@@ -220,7 +216,7 @@ class Planted:
             ORG_FINDINGS="",
             MISE_TASK_NAME=task,
         )
-        as_mise = support.task_run(task, task_body(task))
+        as_mise = self.task_run(task)
         done = subprocess.run(
             as_mise.argv,
             cwd=self.root,
@@ -238,14 +234,16 @@ class Planted:
 
 
 @fixture
-def planted(tmp_path: Path, canon: support.Canon, env: support.Env) -> Planted:
+def planted(
+    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, canon=canon, env=env)
+    return Planted(tmp_path, canon=canon, env=env, task_run=task_run)
 
 
 def test_both_roots_are_checked_each_with_its_own_policy(planted: Planted) -> None:

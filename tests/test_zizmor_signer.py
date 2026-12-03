@@ -889,8 +889,10 @@ class Task:
         canon: support.Canon,
         env: support.Env,
         track: support.Track,
+        task_run: support.TaskRunner,
     ) -> None:
         """Give the row's scratch directories one home, removed after it."""
+        self.task_run = task_run
         self.plant_canon = canon
         self.make_env = env
         self.track_tree = track
@@ -928,7 +930,7 @@ class Task:
         tasks = decoded.as_object(config["tasks"], "tasks")
         body = decoded.as_str(decoded.as_object(tasks[TASK], TASK)["run"], "run")
         self.track_tree(root)
-        run = support.task_run(TASK, body)
+        run = self.task_run(TASK, body)
         return subprocess.run(
             run.argv,
             capture_output=True,
@@ -954,7 +956,11 @@ class Task:
 
 @fixture
 def task(
-    tmp_path: Path, canon: support.Canon, env: support.Env, track: support.Track
+    tmp_path: Path,
+    canon: support.Canon,
+    env: support.Env,
+    track: support.Track,
+    task_run: support.TaskRunner,
 ) -> Task:
     """Give each row its own Task.
 
@@ -962,7 +968,7 @@ def task(
         The row's Task.
 
     """
-    return Task(tmp_path, canon=canon, env=env, track=track)
+    return Task(tmp_path, canon=canon, env=env, track=track, task_run=task_run)
 
 
 def test_a_remaining_finding_is_recorded_and_zizmor_s_red(task: Task) -> None:

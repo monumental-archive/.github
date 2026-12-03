@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+names=() && org_tracked_read names ":!vendor/**" "*.md" "*.markdown"
+if [[ -z ${names[0]+set} ]]; then
+  echo "audit:links: no markdown tracked, skipped"
+else
+  "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" lychee-findings -- --no-progress --include-fragments --config "${ORG_BELT_DIR:?}/lychee.toml" "${names[@]}"
+fi

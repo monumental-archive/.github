@@ -79,24 +79,6 @@ def belt() -> dict[str, object]:
     return decoded.load_toml((BELT / "config.toml").read_bytes())
 
 
-def body() -> str:
-    """Read the task's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    Raises:
-        TypeError: the config defines no such task.
-
-    """
-    tasks = belt()["tasks"]
-    task = tasks.get(LABEL) if isinstance(tasks, dict) else None
-    if not isinstance(task, dict):
-        msg = f"mise/config.toml defines no {LABEL}"
-        raise TypeError(msg)
-    return str(task["run"])
-
-
 def pinned() -> str:
     """Read the belt's mypy pin.
 
@@ -158,6 +140,7 @@ def run(
     *,
     belt: support.Belt,
     env: support.Env,
+    task_run: support.TaskRunner,
     **options: Unpack[Running],
 ) -> Run:
     """Run the task in a planted tree.
@@ -205,7 +188,7 @@ def run(
                 "RUN_END": RUN_END,
                 **stub,
             }
-        as_mise = support.task_run("lint:python-types", body())
+        as_mise = task_run("lint:python-types")
         done = subprocess.run(
             as_mise.argv,
             cwd=tree,
@@ -233,19 +216,21 @@ CLEAN = {"a.py": "X: int = 1\n"}
 
 
 # The task's own decisions, with a stub mypy.
-def test_no_python_is_skipped_clean(belt: support.Belt, env: support.Env) -> None:
+def test_no_python_is_skipped_clean(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A tree with no .py or .pyi skips, and mypy is never asked."""
-    done = run({"README.md": "x\n"}, stub={}, belt=belt, env=env)
+    done = run({"README.md": "x\n"}, stub={}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert f"{LABEL}: no Python tracked, skipped\n" == done.stdout
     assert list[list[str]]() == done.runs
 
 
 def test_a_pytest_venv_with_no_interpreter_is_red(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """The tool venv mypy would read has no python: refused (#1788)."""
-    done = run(CLEAN, stub={}, stale_venv=True, belt=belt, env=env)
+    done = run(CLEAN, stub={}, stale_venv=True, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert re.search(
         rf"\A{LABEL}: pytest runs on 'no interpreter' but the suite's"
@@ -257,10 +242,12 @@ def test_a_pytest_venv_with_no_interpreter_is_red(
 
 
 def test_the_delivered_config_missing_is_red(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """No mypy.ini in the belt: red by name, mypy never asked."""
-    done = run(CLEAN, missing=("mypy.ini",), stub={}, belt=belt, env=env)
+    done = run(
+        CLEAN, missing=("mypy.ini",), stub={}, belt=belt, env=env, task_run=task_run
+    )
     assert done.returncode == 1
     assert (
         f"{LABEL}: <belt>/mypy.ini is missing — the belt did not arrive\n"
@@ -270,10 +257,12 @@ def test_the_delivered_config_missing_is_red(
 
 
 def test_a_mypy_that_is_not_the_pin_is_red(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """A stale install is named with the pin, before it checks anything."""
-    done = run(CLEAN, stub={"STUB_VERSION": "0.0.1"}, belt=belt, env=env)
+    done = run(
+        CLEAN, stub={"STUB_VERSION": "0.0.1"}, belt=belt, env=env, task_run=task_run
+    )
     assert done.returncode == 1
     assert (
         f"{LABEL}: mypy 0.0.1 is running but the belt pins '{pinned()}'\n"
@@ -283,7 +272,7 @@ def test_a_mypy_that_is_not_the_pin_is_red(
 
 
 def test_the_belt_config_is_the_one_passed(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """The stub gets --config-file <belt>/mypy.ini and every tracked file."""
     done = run(
@@ -291,6 +280,7 @@ def test_the_belt_config_is_the_one_passed(
         stub={},
         belt=belt,
         env=env,
+        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     [args] = done.runs
@@ -301,10 +291,18 @@ def test_the_belt_config_is_the_one_passed(
     assert f"{LABEL}: 1 file(s) clean under mypy {pinned()}\n" in done.stdout
 
 
-def test_a_finding_is_red(belt: support.Belt, env: support.Env) -> None:
+def test_a_finding_is_red(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The task exits as mypy did, with its output kept."""
     out = 'a.py:1: error: Expression has type "Any"  [misc]'
-    done = run(CLEAN, stub={"STUB_OUT": out, "STUB_RC": "1"}, belt=belt, env=env)
+    done = run(
+        CLEAN,
+        stub={"STUB_OUT": out, "STUB_RC": "1"},
+        belt=belt,
+        env=env,
+        task_run=task_run,
+    )
     assert done.returncode == 1
     assert out + "\n" in done.stdout
     assert f"{LABEL}: mypy exited 1;" in done.stderr
@@ -361,27 +359,41 @@ def test_either_run_red_is_red(belt: support.Belt, env: support.Env) -> None:
 
 
 def test_a_config_mypy_could_not_load_is_red(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """A warning about the config is red, though mypy exits 0."""
     out = "@CFG@: [mypy]: Unrecognized option: stirct = True"
-    done = run(CLEAN, stub={"STUB_OUT": out}, belt=belt, env=env)
+    done = run(CLEAN, stub={"STUB_OUT": out}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert "<belt>/mypy.ini: [mypy]: Unrecognized option" in done.stdout
     assert f"{LABEL}: mypy did not load <belt>/mypy.ini cleanly (above)" in done.stderr
 
 
-def test_a_bare_ignore_is_red(belt: support.Belt, env: support.Env) -> None:
+def test_a_bare_ignore_is_red(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """`# type: ignore` with no code is named, even at the module's top."""
-    done = run({"a.py": "# type: ignore\nX: int = 1\n"}, stub={}, belt=belt, env=env)
+    done = run(
+        {"a.py": "# type: ignore\nX: int = 1\n"},
+        stub={},
+        belt=belt,
+        env=env,
+        task_run=task_run,
+    )
     assert done.returncode == 1
     assert f"  a.py:1: {IGNORED}\n" in done.stderr
 
 
-def test_an_inline_config_is_red(belt: support.Belt, env: support.Env) -> None:
+def test_an_inline_config_is_red(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A `# mypy:` comment lowering its file's level is named."""
     done = run(
-        {"a.py": "# mypy: ignore-errors\nX: int = 1\n"}, stub={}, belt=belt, env=env
+        {"a.py": "# mypy: ignore-errors\nX: int = 1\n"},
+        stub={},
+        belt=belt,
+        env=env,
+        task_run=task_run,
     )
     assert done.returncode == 1
     assert (
@@ -390,37 +402,47 @@ def test_an_inline_config_is_red(belt: support.Belt, env: support.Env) -> None:
     )
 
 
-def test_no_type_check_is_red(belt: support.Belt, env: support.Env) -> None:
+def test_no_type_check_is_red(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """`typing.no_type_check`, imported or by attribute, is named."""
     text = "import typing\n\n\n@typing.no_type_check\ndef f(x):\n    return x\n"
-    done = run({"a.py": text}, stub={}, belt=belt, env=env)
+    done = run({"a.py": text}, stub={}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert "  a.py:4: `no_type_check` skips type checking\n" in done.stderr
 
 
-def test_markers_in_strings_are_not_seams(belt: support.Belt, env: support.Env) -> None:
+def test_markers_in_strings_are_not_seams(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The same text inside a string is not a finding."""
     text = 'S = "# type: ignore  # mypy: ignore-errors  no_type_check"\n'
-    done = run({"a.py": text}, stub={}, belt=belt, env=env)
+    done = run({"a.py": text}, stub={}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
 
 
 def test_two_files_that_are_one_module_are_red_by_name(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """Two roots each holding helper.py: named, and mypy never asked."""
     files = {"a/helper.py": "X = 1\n", "b/helper.py": "X = 2\n"}
-    done = run(files, stub={}, belt=belt, env=env)
+    done = run(files, stub={}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert "  helper: a/helper, b/helper\n" in done.stderr
     assert f"{LABEL}: rename one of each pair above" in done.stderr
     assert list[list[str]]() == done.runs
 
 
-def test_a_coded_ignore_is_red(belt: support.Belt, env: support.Env) -> None:
+def test_a_coded_ignore_is_red(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """`# type: ignore[<code>]` hides its finding too (owner, #1604)."""
     done = run(
-        {"a.py": "f(1)  # type: ignore[arg-type]\n"}, stub={}, belt=belt, env=env
+        {"a.py": "f(1)  # type: ignore[arg-type]\n"},
+        stub={},
+        belt=belt,
+        env=env,
+        task_run=task_run,
     )
     assert done.returncode == 1
     assert f"  a.py:1: {IGNORED}\n" in done.stderr
@@ -604,17 +626,19 @@ def _set_up_test_the_config() -> None:
 
 
 @pytest.mark.usefixtures("_set_up_test_the_config")
-def test_the_config_a_finding_is_red(belt: support.Belt, env: support.Env) -> None:
+def test_the_config_a_finding_is_red(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """An unvalidated json value is refused where it is read."""
     text = "import json\n\n\ndef f(s: str) -> int:\n    return len(json.loads(s))\n"
-    done = run({"a.py": text}, belt=belt, env=env)
+    done = run({"a.py": text}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert 'a.py:5: error: Expression has type "Any"  [misc]' in done.stdout
 
 
 @pytest.mark.usefixtures("_set_up_test_the_config")
 def test_an_untyped_fixture_builder_is_red(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """A test's data builder with no signature reds the gate (#1604).
 
@@ -622,7 +646,7 @@ def test_an_untyped_fixture_builder_is_red(
     no signature. It fails before the rename, with no such task.
     """
     text = "def build(name):\n    return {'name': name}\n"
-    done = run({"test_a.py": text}, belt=belt, env=env)
+    done = run({"test_a.py": text}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert (
         "test_a.py:1: error: Function is missing a type annotation  [no-untyped-def]"
@@ -631,9 +655,16 @@ def test_an_untyped_fixture_builder_is_red(
 
 
 @pytest.mark.usefixtures("_set_up_test_the_config")
-def test_an_unused_suppression_is_red(belt: support.Belt, env: support.Env) -> None:
+def test_an_unused_suppression_is_red(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A coded ignore that suppresses nothing is mypy's unused-ignore."""
-    done = run({"a.py": "X: int = 1  # type: ignore[misc]\n"}, belt=belt, env=env)
+    done = run(
+        {"a.py": "X: int = 1  # type: ignore[misc]\n"},
+        belt=belt,
+        env=env,
+        task_run=task_run,
+    )
     assert done.returncode == 1
     assert (
         'a.py:1: error: Unused "type: ignore" comment  [unused-ignore]' in done.stdout
@@ -641,10 +672,15 @@ def test_an_unused_suppression_is_red(belt: support.Belt, env: support.Env) -> N
 
 
 @pytest.mark.usefixtures("_set_up_test_the_config")
-def test_a_used_coded_suppression_is_red(belt: support.Belt, env: support.Env) -> None:
+def test_a_used_coded_suppression_is_red(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """No escape is left: mypy is satisfied, and the seam guard reds it."""
     done = run(
-        {"a.py": 'X: int = "s"  # type: ignore[assignment]\n'}, belt=belt, env=env
+        {"a.py": 'X: int = "s"  # type: ignore[assignment]\n'},
+        belt=belt,
+        env=env,
+        task_run=task_run,
     )
     assert done.returncode == 1
     assert "a.py:1: error" not in done.stdout
@@ -653,7 +689,7 @@ def test_a_used_coded_suppression_is_red(belt: support.Belt, env: support.Env) -
 
 @pytest.mark.usefixtures("_set_up_test_the_config")
 def test_a_neighbour_and_a_sibling_root_are_imported_typed(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """Both imports are read from the derived roots (#1634).
 
@@ -675,7 +711,7 @@ def test_a_neighbour_and_a_sibling_root_are_imported_typed(
             "B: str = shared.COUNT\n"
         ),
     }
-    done = run(files, belt=belt, env=env)
+    done = run(files, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert "import-not-found" not in done.stdout
     wrong = "error: Incompatible types in assignment (expression has type"
@@ -685,7 +721,7 @@ def test_a_neighbour_and_a_sibling_root_are_imported_typed(
 
 @pytest.mark.usefixtures("_set_up_test_the_config")
 def test_a_repository_config_does_not_outrank_the_belt(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """mypy.ini and pyproject.toml saying ignore_errors change nothing."""
     files = {
@@ -693,7 +729,7 @@ def test_a_repository_config_does_not_outrank_the_belt(
         "mypy.ini": "[mypy]\nignore_errors = True\n",
         "pyproject.toml": "[tool.mypy]\nignore_errors = true\n",
     }
-    done = run(files, belt=belt, env=env)
+    done = run(files, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert "a.py:1: error: Incompatible types in assignment" in done.stdout
 
@@ -726,30 +762,34 @@ def _set_up_test_the_typed_given() -> None:
 
 
 @pytest.mark.usefixtures("_set_up_test_the_typed_given")
-def test_a_property_is_clean(belt: support.Belt, env: support.Env) -> None:
+def test_a_property_is_clean(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """No finding on the decorator or the decorated test."""
-    done = run({"prop_a.py": PROPERTY}, belt=belt, env=env)
+    done = run({"prop_a.py": PROPERTY}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"{LABEL}: 1 file(s) clean under mypy" in done.stdout
 
 
 @pytest.mark.usefixtures("_set_up_test_the_typed_given")
-def test_the_body_is_still_checked(belt: support.Belt, env: support.Env) -> None:
+def test_the_body_is_still_checked(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """An `int` parameter used as a `str` is red."""
     text = PROPERTY.replace("% 2 == 0\n", "% 2 == 0\n        n.upper()\n")
     assert text != PROPERTY
-    done = run({"prop_a.py": text}, belt=belt, env=env)
+    done = run({"prop_a.py": text}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert 'error: "int" has no attribute "upper"  [attr-defined]' in done.stdout
 
 
 @pytest.mark.usefixtures("_set_up_test_the_typed_given")
 def test_a_strategy_that_does_not_match_its_parameter_is_red(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """An `int` strategy feeding a `str` parameter names the argument."""
     text = PROPERTY.replace("n: int,", "n: str,")
-    done = run({"prop_a.py": text}, belt=belt, env=env)
+    done = run({"prop_a.py": text}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert (
         'error: Argument 1 to "__call__" of "Given2" has incompatible type'
@@ -829,22 +869,22 @@ def test_pair(n: int, s: str) -> None:
 
 @pytest.mark.usefixtures("_real_mypy")
 def test_given_on_a_module_function_is_clean(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """`given` types a module function's strategies too, no `self` (#2177)."""
-    done = run({"prop_a.py": MODULE_PROPERTY}, belt=belt, env=env)
+    done = run({"prop_a.py": MODULE_PROPERTY}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"{LABEL}: 1 file(s) clean under mypy" in done.stdout
 
 
 @pytest.mark.usefixtures("_real_mypy")
 def test_a_module_strategy_that_does_not_match_is_red(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """An `int` strategy feeding a module function's `str` is red."""
     text = MODULE_PROPERTY.replace("n: int,", "n: str,")
     assert text != MODULE_PROPERTY
-    done = run({"prop_a.py": text}, belt=belt, env=env)
+    done = run({"prop_a.py": text}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert (
         'prop_a.py:7: error: Argument 1 to "__call__" of "Given2" has incompatible type'
@@ -892,43 +932,49 @@ class TestShared:
 
 
 @pytest.mark.usefixtures("_real_mypy")
-def test_the_typed_fixture_is_clean(belt: support.Belt, env: support.Env) -> None:
+def test_the_typed_fixture_is_clean(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Bare, generator, class-scoped and parametrized fixtures, no finding."""
-    done = run({"test_a.py": FIXTURES}, belt=belt, env=env)
+    done = run({"test_a.py": FIXTURES}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"{LABEL}: 1 file(s) clean under mypy" in done.stdout
 
 
 @pytest.mark.usefixtures("_real_mypy")
-def test_pytests_own_fixture_is_red(belt: support.Belt, env: support.Env) -> None:
+def test_pytests_own_fixture_is_red(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """`pytest.fixture` carries `Any` under the belt's config: the reason."""
     text = FIXTURES.replace(
         "from belt.testing.typed_pytest import Requested, fixture",
         "from pytest import fixture\n\nfrom belt.testing.typed_pytest import Requested",
     )
     assert text != FIXTURES
-    done = run({"test_a.py": text}, belt=belt, env=env)
+    done = run({"test_a.py": text}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert 'test_a.py:10: error: Expression type contains "Any"' in done.stdout
 
 
 @pytest.mark.usefixtures("_real_mypy")
-def test_a_fixture_called_directly_is_red(belt: support.Belt, env: support.Env) -> None:
+def test_a_fixture_called_directly_is_red(
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A fixture called directly is red by type, as pytest fails it at run time."""
     text = FIXTURES + '\n\ndef test_call() -> None:\n    """Called."""\n    word()\n'
-    done = run({"test_a.py": text}, belt=belt, env=env)
+    done = run({"test_a.py": text}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert 'error: "object" not callable  [operator]' in done.stdout
 
 
 @pytest.mark.usefixtures("_real_mypy")
 def test_a_parametrized_fixture_s_value_is_typed_by_its_params(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """A request typed for ints, given strings, is red (#2177)."""
     text = FIXTURES.replace("request: Requested[str]", "request: Requested[int]")
     assert text != FIXTURES
-    done = run({"test_a.py": text}, belt=belt, env=env)
+    done = run({"test_a.py": text}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert (
         'test_a.py:14: error: Argument 1 has incompatible type "Callable[[Requested'
@@ -938,10 +984,10 @@ def test_a_parametrized_fixture_s_value_is_typed_by_its_params(
 
 @pytest.mark.usefixtures("_real_mypy")
 def test_a_form_the_belt_does_not_type_is_red(
-    belt: support.Belt, env: support.Env
+    belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """A form no overload names is no overload variant, not `Any`."""
     text = FIXTURES.replace('scope="class"', "autouse=True")
-    done = run({"test_a.py": text}, belt=belt, env=env)
+    done = run({"test_a.py": text}, belt=belt, env=env, task_run=task_run)
     assert done.returncode == 1
     assert 'error: No overload variant of "fixture" matches' in done.stdout

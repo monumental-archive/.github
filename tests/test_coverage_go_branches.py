@@ -31,7 +31,6 @@ from typing import TypedDict, Unpack
 import pytest
 
 from belt import coverage_floor as cf
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -199,22 +198,17 @@ def path_without_gobco(path: str, tmp: Path) -> list[str]:
 
 
 def measuring_step(task: str) -> str:
-    """Read the step of a coverage task that measures (#1667).
+    """Name the task that measures, of a coverage task (#1667).
 
-    `coverage:adopt` is a run list: create the floor, `test` by
-    reference, then the measurement, which is the step these rows run.
+    `coverage:adopt` is a sequence of task references: create the
+    floor, `test`, then `coverage:adopt:write`, the measurement, which
+    is the step these rows run (#2189).
 
     Returns:
-        The task's script, or its run list's last one.
+        The task's name, or its sequence's last step.
 
     """
-    belt = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(belt["tasks"], "the belt's [tasks]")
-    run = decoded.as_object(tasks[task], task)["run"]
-    if isinstance(run, str):
-        return run
-    steps = decoded.as_array(run, f"{task}'s run")
-    return decoded.as_str(steps[-1], f"{task}'s last step")
+    return "coverage:adopt:write" if task == "coverage:adopt" else task
 
 
 # What a row that names none of them plants.
@@ -235,6 +229,7 @@ def run_task(
     task: str,
     *,
     env: support.Env,
+    task_run: support.TaskRunner,
     **options: Unpack[Plant],
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run one task's body in a planted Go tree with stub tools.
@@ -275,7 +270,7 @@ def run_task(
     subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
     if tracked:
         subprocess.run([GIT, "add", *tracked], cwd=tree, env=environ, check=True)
-    as_mise = support.task_run(task, measuring_step(task))
+    as_mise = task_run(measuring_step(task))
     done = subprocess.run(
         as_mise.argv,
         cwd=tree,
@@ -321,7 +316,11 @@ def go_branch_case(tmp_path: Path) -> GoBranchCase:
 
 
 def go_branch_case_run_task(
-    task: str = TASK, *, env: support.Env, **plant: Unpack[Plant]
+    task: str = TASK,
+    *,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    **plant: Unpack[Plant],
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[str]]:
     """Run a task and schedule its tree for removal.
 
@@ -330,32 +329,38 @@ def go_branch_case_run_task(
         per gobco call: the package, its arguments, and its `go`.
 
     """
-    done, tmp = run_task(task, **plant, env=env)
+    done, tmp = run_task(task, **plant, env=env, task_run=task_run)
     calls = (tmp / "gobco.log").read_text(encoding="utf-8").splitlines()
     return done, tmp, calls
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_a_floor_held(env: support.Env) -> None:
+def test_a_floor_held(env: support.Env, task_run: support.TaskRunner) -> None:
     """A measurement at or above the line holds it, by name."""
-    done, _, _ = go_branch_case_run_task(env=env)
+    done, _, _ = go_branch_case_run_task(env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert f"{TASK}: go-branches holds its floor 80.0 (84%)\n" == done.stdout
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_below_the_floor_reds_by_name(env: support.Env) -> None:
+def test_below_the_floor_reds_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """39 of 50 is 78%, under the 80.0 line: red, naming both numbers."""
-    done, _, _ = go_branch_case_run_task(counts="a=5/8 b=34/42", env=env)
+    done, _, _ = go_branch_case_run_task(
+        counts="a=5/8 b=34/42", env=env, task_run=task_run
+    )
     assert done.returncode == 1
     assert not done.stdout
     assert f"{TASK}: go-branches: 78% is below its derived floor 80.0%\n" in done.stderr
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_one_package_per_call_with_the_real_go_first(env: support.Env) -> None:
+def test_one_package_per_call_with_the_real_go_first(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Each package is its own gobco call, default mode, real go first."""
-    done, tmp, calls = go_branch_case_run_task(env=env)
+    done, tmp, calls = go_branch_case_run_task(env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     go = tmp / "goroot" / "bin" / "go"
     both: list[str] = [f"a [] go={go}", f"b [] go={go}"]
@@ -363,9 +368,11 @@ def test_one_package_per_call_with_the_real_go_first(env: support.Env) -> None:
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_a_shim_is_resolved_to_the_binary(env: support.Env) -> None:
+def test_a_shim_is_resolved_to_the_binary(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A gobco found as a mise shim runs as the binary `mise which` names."""
-    done, tmp, calls = go_branch_case_run_task(gobco="shim", env=env)
+    done, tmp, calls = go_branch_case_run_task(gobco="shim", env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     go = tmp / "goroot" / "bin" / "go"
     both: list[str] = [f"a [] go={go}", f"b [] go={go}"]
@@ -373,36 +380,46 @@ def test_a_shim_is_resolved_to_the_binary(env: support.Env) -> None:
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_no_go_module_skips_clean(env: support.Env) -> None:
+def test_no_go_module_skips_clean(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A tree with no go.mod has no Go condition to measure."""
-    done, _, calls = go_branch_case_run_task(go_mod=False, env=env)
+    done, _, calls = go_branch_case_run_task(go_mod=False, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert f"{TASK}: no go.mod, skipped\n" == done.stdout
     assert calls == EMPTY
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_no_such_line_skips_clean(env: support.Env) -> None:
+def test_no_such_line_skips_clean(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A floor with no go-branches line measures nothing at all."""
-    done, _, calls = go_branch_case_run_task(floor=MAIN, env=env)
+    done, _, calls = go_branch_case_run_task(floor=MAIN, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert done.stdout == SKIP
     assert calls == EMPTY
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_no_floor_file_skips_clean(env: support.Env) -> None:
+def test_no_floor_file_skips_clean(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A repository that adopted no floor owes no condition figure either."""
-    done, _, calls = go_branch_case_run_task(floor=None, env=env)
+    done, _, calls = go_branch_case_run_task(floor=None, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert done.stdout == SKIP
     assert calls == EMPTY
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_a_build_go_older_than_the_running_go_is_refused(env: support.Env) -> None:
+def test_a_build_go_older_than_the_running_go_is_refused(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A gobco built with Go 1.24.13 under Go 1.27.4 is red, unrun."""
-    done, tmp, calls = go_branch_case_run_task(built="go1.24.13", env=env)
+    done, tmp, calls = go_branch_case_run_task(
+        built="go1.24.13", env=env, task_run=task_run
+    )
     assert done.returncode == 1
     assert not done.stdout
     assert (
@@ -414,35 +431,45 @@ def test_a_build_go_older_than_the_running_go_is_refused(env: support.Env) -> No
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_an_older_patch_release_is_refused(env: support.Env) -> None:
+def test_an_older_patch_release_is_refused(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """go1.27.3 under go1.27.4 is older too."""
-    done, _, calls = go_branch_case_run_task(built="go1.27.3", env=env)
+    done, _, calls = go_branch_case_run_task(
+        built="go1.27.3", env=env, task_run=task_run
+    )
     assert done.returncode == 1
     assert "was built with go1.27.3, older than the go1.27.4" in done.stderr
     assert calls == EMPTY
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_an_unreadable_build_go_is_refused(env: support.Env) -> None:
+def test_an_unreadable_build_go_is_refused(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """No build version reads as older, never as fine."""
-    done, _, calls = go_branch_case_run_task(built="", env=env)
+    done, _, calls = go_branch_case_run_task(built="", env=env, task_run=task_run)
     assert done.returncode == 1
     assert "was built with an unreadable Go, older than the go1.27.4" in done.stderr
     assert calls == EMPTY
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_a_newer_build_go_runs(env: support.Env) -> None:
+def test_a_newer_build_go_runs(env: support.Env, task_run: support.TaskRunner) -> None:
     """A build Go later than the running one reads its syntax."""
-    done, _, calls = go_branch_case_run_task(built="go1.28.0", env=env)
+    done, _, calls = go_branch_case_run_task(
+        built="go1.28.0", env=env, task_run=task_run
+    )
     assert done.returncode == 0, done.stderr
     assert len(calls) == GO_CALLS
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_gobco_missing_reds_with_the_install_line(env: support.Env) -> None:
+def test_gobco_missing_reds_with_the_install_line(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The belt pins it lazy; a missing gobco is named, never skipped."""
-    done, _, _ = go_branch_case_run_task(gobco="missing", env=env)
+    done, _, _ = go_branch_case_run_task(gobco="missing", env=env, task_run=task_run)
     assert done.returncode == 1
     assert (
         f"{TASK}: gobco missing — the belt pins it lazy; install it by name:\n" + REMEDY
@@ -450,9 +477,11 @@ def test_gobco_missing_reds_with_the_install_line(env: support.Env) -> None:
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_a_failing_package_reds_by_name(env: support.Env) -> None:
+def test_a_failing_package_reds_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A suite that fails under gobco is refused, naming the package."""
-    done, _, calls = go_branch_case_run_task(fail="a", env=env)
+    done, _, calls = go_branch_case_run_task(fail="a", env=env, task_run=task_run)
     assert done.returncode == 1
     assert not done.stdout
     assert f"{TASK}: gobco failed in a — a suite that does not pass\n" in done.stderr
@@ -460,26 +489,34 @@ def test_a_failing_package_reds_by_name(env: support.Env) -> None:
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_no_count_printed_is_refused(env: support.Env) -> None:
+def test_no_count_printed_is_refused(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A gobco run that prints no count is refused, never read as 0."""
-    done, _, _ = go_branch_case_run_task(silent=True, env=env)
+    done, _, _ = go_branch_case_run_task(silent=True, env=env, task_run=task_run)
     assert done.returncode == 1
     assert f"{TASK}: gobco printed no condition count in a — a\n" in done.stderr
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_no_conditions_counted_is_refused(env: support.Env) -> None:
+def test_no_conditions_counted_is_refused(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """0 of 0 is a run that measured nothing, never a 0% to compare."""
-    done, _, _ = go_branch_case_run_task(counts="a=0/0 b=0/0", env=env)
+    done, _, _ = go_branch_case_run_task(
+        counts="a=0/0 b=0/0", env=env, task_run=task_run
+    )
     assert done.returncode == 1
     assert f"{TASK}: gobco counted no conditions in any package — a\n" in done.stderr
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_a_typed_line_is_refused_as_drift(env: support.Env) -> None:
+def test_a_typed_line_is_refused_as_drift(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A go-branches number typed over its record reds before measuring."""
     typed = MAIN + "# go-branches measured: 82.0\ngo-branches 60.0\n"
-    done, _, calls = go_branch_case_run_task(floor=typed, env=env)
+    done, _, calls = go_branch_case_run_task(floor=typed, env=env, task_run=task_run)
     assert done.returncode == 1
     assert (
         "go-branches floor 60.0 disagrees with its own record: measured"
@@ -489,9 +526,11 @@ def test_a_typed_line_is_refused_as_drift(env: support.Env) -> None:
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_the_tree_is_left_untouched(env: support.Env) -> None:
+def test_the_tree_is_left_untouched(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The leg writes nothing into the tree it measures."""
-    done, tmp, _ = go_branch_case_run_task(env=env)
+    done, tmp, _ = go_branch_case_run_task(env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     status = subprocess.run(
         [GIT, "ls-files", "--others", "--modified", "--exclude-standard"],
@@ -505,9 +544,13 @@ def test_the_tree_is_left_untouched(env: support.Env) -> None:
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_check_measures_statements_beside_a_go_branches_line(env: support.Env) -> None:
+def test_check_measures_statements_beside_a_go_branches_line(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A committed go-branches line changes nothing the gate runs."""
-    done, tmp, calls = go_branch_case_run_task("coverage:check", env=env)
+    done, tmp, calls = go_branch_case_run_task(
+        "coverage:check", env=env, task_run=task_run
+    )
     assert done.returncode == 0, done.stderr
     assert (
         "coverage:check: go leg holds its floor 90.0 (95.0%)\n"
@@ -517,9 +560,13 @@ def test_check_measures_statements_beside_a_go_branches_line(env: support.Env) -
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_adopt_writes_a_derived_go_branches_line(env: support.Env) -> None:
+def test_adopt_writes_a_derived_go_branches_line(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Both legs measured; the file parses with the line derived."""
-    done, tmp, calls = go_branch_case_run_task("coverage:adopt", floor=None, env=env)
+    done, tmp, calls = go_branch_case_run_task(
+        "coverage:adopt", floor=None, env=env, task_run=task_run
+    )
     assert done.returncode == 0, done.stderr
     assert (
         "coverage-floor: adopted .coverage-floor: go 90 (measured 95.0),"
@@ -538,14 +585,16 @@ def test_adopt_writes_a_derived_go_branches_line(env: support.Env) -> None:
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_adopt_cannot_lower_the_go_branches_line(env: support.Env) -> None:
+def test_adopt_cannot_lower_the_go_branches_line(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Below its floor, nothing is written."""
     done, tmp, _ = go_branch_case_run_task(
-        "coverage:adopt", counts="a=5/8 b=34/42", env=env
+        "coverage:adopt", counts="a=5/8 b=34/42", env=env, task_run=task_run
     )
     assert done.returncode == 1
     assert (
-        "coverage:adopt: go-branches: measured 78.0% is below its floor 80.0%."
+        "coverage:adopt:write: go-branches: measured 78.0% is below its floor 80.0%."
         in done.stderr
     )
     assert (tmp / "tree" / ".coverage-floor").read_text(
@@ -554,11 +603,13 @@ def test_adopt_cannot_lower_the_go_branches_line(env: support.Env) -> None:
 
 
 @pytest.mark.usefixtures("go_branch_case")
-def test_adopt_with_gobco_missing_writes_nothing(env: support.Env) -> None:
+def test_adopt_with_gobco_missing_writes_nothing(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A Go tree's adoption owes the line; a missing gobco is red."""
     done, tmp, _ = go_branch_case_run_task(
-        "coverage:adopt", floor=None, gobco="missing", env=env
+        "coverage:adopt", floor=None, gobco="missing", env=env, task_run=task_run
     )
     assert done.returncode == 1
-    assert "coverage:adopt: gobco missing — the belt pins it lazy" in done.stderr
+    assert "coverage:adopt:write: gobco missing — the belt pins it lazy" in done.stderr
     assert not (tmp / "tree" / ".coverage-floor").exists()

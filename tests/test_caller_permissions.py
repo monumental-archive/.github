@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import caller_permissions, decoded, stele_findings
+from belt import caller_permissions, stele_findings
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -89,26 +89,19 @@ def same[T](got: T, want: T, msg: str = "") -> None:
     assert got == want, msg or None
 
 
-def body() -> str:
-    """Read lint:caller-permissions' run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
-
-
 class Planted:
     """A planted git tree, and a stub stele first on PATH."""
 
     def __init__(
-        self, tmp_path: Path, request: pytest.FixtureRequest, *, env: support.Env
+        self,
+        tmp_path: Path,
+        request: pytest.FixtureRequest,
+        *,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant an empty tree and the stub, which answers PASS."""
+        self.task_run = task_run
         self.make_env = env
         self.tree = tmp_path
         self.bin = Path(tempfile.mkdtemp())
@@ -186,7 +179,7 @@ class Planted:
             The finished process.
 
         """
-        as_mise = support.task_run(TASK, body())
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -199,7 +192,10 @@ class Planted:
 
 @fixture
 def planted(
-    tmp_path: Path, request: pytest.FixtureRequest, env: support.Env
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -207,7 +203,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, request, env=env)
+    return Planted(tmp_path, request, env=env, task_run=task_run)
 
 
 CALL = "\t".join([

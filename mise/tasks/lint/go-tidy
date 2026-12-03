@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mods=() && org_tracked_read mods ':!vendor/**' "go.mod" "*/go.mod" "*/*/go.mod"
+[[ -n ${mods[0]+set} ]] || {
+  echo "lint:go-tidy: no go.mod tracked, skipped"
+  exit 0
+}
+command -v go > /dev/null || {
+  org_finding "" "go.mod present but go missing — pin go in mise.toml"
+  exit 1
+}
+count=0
+for m in "${mods[@]}"; do
+  count=$((count + 1))
+  if ! (cd "$(dirname "${m}")" && go mod tidy -diff); then
+    org_finding "" "${m} does not match the source — apply the diff above" \
+      "mise run fix:go-tidy"
+    exit 1
+  fi
+done
+echo "lint:go-tidy: ${count} module(s) match their source"

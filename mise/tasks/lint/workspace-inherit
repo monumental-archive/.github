@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+manifests=() && org_tracked_read manifests ':!vendor/**' "Cargo.toml" "*/Cargo.toml"
+[[ -n ${manifests[0]+set} ]] || {
+  echo "lint:workspace-inherit: no Cargo.toml tracked, skipped"
+  exit 0
+}
+command -v cargo > /dev/null || {
+  org_finding "" "Cargo.toml tracked but cargo missing — pin rust in mise.toml"
+  exit 1
+}
+# shellcheck source=mise/rust-workspaces.sh
+. "${ORG_BELT_DIR:?}/rust-workspaces.sh"
+roots=() && org_rust_workspace_roots roots || exit 1
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" workspace-inherit "${roots[@]}"

@@ -17,7 +17,6 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded
 from tests import support
 
 BELT = support.MISE
@@ -28,21 +27,10 @@ FILES = 3000
 NAME = "f" * 200
 
 
-def body() -> str:
-    """Read lint:licence's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    task = decoded.as_object(tasks["lint:licence"], "lint:licence")
-    return decoded.as_str(task["run"], "lint:licence's run")
-
-
 # The probe reads the first tracked file, however many follow (#679).
-def test_a_listing_past_the_pipe_buffer_is_read_whole(env: support.Env) -> None:
+def test_a_listing_past_the_pipe_buffer_is_read_whole(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """lint:licence passes a licensed tree, never dying at 141."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -56,7 +44,7 @@ def test_a_listing_past_the_pipe_buffer_is_read_whole(env: support.Env) -> None:
         subprocess.run([GIT, "add", "."], cwd=tree, env=environ, check=True)
         listing = "".join(f"{name}\n" for name in support.tracked(tree))
         assert len(listing.encode()) > 8 * 65536
-        as_mise = support.task_run("lint:licence", body())
+        as_mise = task_run("lint:licence")
         done = subprocess.run(
             as_mise.argv,
             cwd=tree,

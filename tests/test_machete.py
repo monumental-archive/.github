@@ -22,7 +22,6 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -37,24 +36,14 @@ CLEAN = '[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
 UNUSED = CLEAN + '\n[dependencies]\nserde = "1"\n'
 
 
-def body() -> str:
-    """Read lint:machete's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    table = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(table["run"], f"{TASK}.run")
-
-
 class Machete:
     """A planted tree; lint:machete's verdict on it."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Make an empty git repository and a scrubbed environment."""
+        self.task_run = task_run
         self.make_env = env
         support.tool("cargo-machete")
         tmp = tmp_path
@@ -84,7 +73,7 @@ class Machete:
             The finished process.
 
         """
-        as_mise = support.task_run(TASK, body())
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -96,14 +85,14 @@ class Machete:
 
 
 @fixture
-def machete(tmp_path: Path, env: support.Env) -> Machete:
+def machete(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Machete:
     """Give each row its own Machete.
 
     Returns:
         The row's Machete.
 
     """
-    return Machete(tmp_path, env=env)
+    return Machete(tmp_path, env=env, task_run=task_run)
 
 
 def test_an_untracked_crate_is_not_read(machete: Machete) -> None:

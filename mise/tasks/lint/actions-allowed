@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=mise/action-files.sh
+. "${ORG_BELT_DIR:?}/action-files.sh"
+files=() && action_files files
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:actions-allowed: no workflows or actions, skipped"
+  exit 0
+}
+# shellcheck source=mise/identity.sh
+. "${ORG_BELT_DIR}/identity.sh"
+canon_owner=$(org_identity owner)
+# The list is mise/actions-allowed.sh, the one copy this lint and
+# audit:actions-allowlist both read. An array, quoted at every use: as
+# one unquoted string, `actions/*` expanded against the working
+# directory, and in a repository tracking `actions/<name>/` every
+# GitHub-owned action was reported forbidden (#1448). The patterns are
+# matched against references, never paths.
+# shellcheck source=mise/actions-allowed.sh
+. "${ORG_BELT_DIR}/actions-allowed.sh"
+listed=$(org_actions_allowed "${canon_owner}")
+allowed=()
+while IFS= read -r pat; do allowed+=("${pat}"); done <<< "${listed}"
+bad=""
+checked=0
+for f in "${files[@]}"; do
+  uses_refs=$(grep -hoE "^[^#]*uses:[[:space:]]*[A-Za-z0-9._$/-]+/[A-Za-z0-9._-]+[^[:space:]]*" "${f}" \
+    | sed -E "s|^.*uses:[[:space:]]*||") || true
+  while IFS= read -r ref; do
+    [[ -n ${ref} ]] || continue
+    # Local refs (./path, $/path) are the repo's own tree, never a
+    # third party — the allowlist does not govern them.
+    case "${ref}" in ./* | \$/*) continue ;; *) ;; esac
+    checked=$((checked + 1))
+    owner_repo="${ref%%@*}"
+    ok=""
+    for pat in "${allowed[@]}"; do
+      case "${pat}" in
+        *@\*) [[ ${owner_repo} == "${pat%@\*}" ]] && ok=1 ;;
+        */\*) [[ ${owner_repo} == "${pat%/\*}/"* ]] && ok=1 ;;
+        # A pattern with neither suffix is a literal owner/repo the org does
+        # not use; it matches nothing rather than everything.
+        *) ;;
+      esac
+    done
+    [[ -n ${ok} ]] || bad="${bad} ${f}(${ref})"
+  done <<< "${uses_refs}"
+done
+if [[ -n ${bad} ]]; then
+  org_finding "" "uses: an action the org allowlist forbids:${bad}" \
+    "allowed: GitHub-owned plus ${allowed[*]}" \
+    "GitHub refuses these at 'Set up job', so nothing goes red until a run dies" \
+    "widen the org setting deliberately, or use an allowed action"
+  exit 1
+fi
+echo "lint:actions-allowed: ${checked} action reference(s), all permitted"

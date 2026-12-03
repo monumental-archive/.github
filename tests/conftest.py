@@ -28,7 +28,9 @@ And these are asked for by name:
   Each is a factory with nothing of its own to set up or tear down, so
   each is session-scoped, which a Hypothesis property can take too;
 - `as_task`: the task a helper runs under, named for the finding
-  writer, with nothing recorded.
+  writer, with nothing recorded;
+- `task_run`: how mise runs a belt task's file (#1934, #2189), for a
+  row that runs the task itself.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt.belt_scripts import script
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -258,3 +261,35 @@ def as_task(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
         monkeypatch.setenv("ORG_FINDINGS", "")
 
     return name
+
+
+@fixture(scope="session")
+def task_run(tmp_path_factory: pytest.TempPathFactory) -> support.TaskRunner:
+    """Give a row what mise gives a belt task's file (#1934, #2189).
+
+    `argv` is bash, found by `tool`, then the task's file, which runs on
+    its own shebang and `set -euo pipefail`; a row that runs edited text
+    passes it as `source`, written to a file of its own. `env` is what a
+    row merges into its environment: MISE_TASK_NAME, the task's name,
+    which the finding writer reads (#1890), and BASH_ENV, the belt's
+    findings.sh, which the belt's `[env]` names so every task has
+    `org_finding`.
+
+    Returns:
+        The runner.
+
+    """
+    bash = str(support.tool("bash"))
+    writer = str(script(support.MISE, "findings.sh"))
+
+    def run(name: str, source: str | None = None) -> support.TaskRun:
+        path = support.task_file(name)
+        if source is not None:
+            path = tmp_path_factory.mktemp("task") / path.name
+            path.write_text(source, encoding="utf-8")
+            path.chmod(0o755)
+        return support.TaskRun(
+            [bash, str(path)], {"MISE_TASK_NAME": name, "BASH_ENV": writer}
+        )
+
+    return run

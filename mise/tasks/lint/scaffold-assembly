@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+set -euo pipefail
+tracked=() && org_tracked_read tracked "scaffold/"
+[[ -n ${tracked[0]+set} ]] || {
+  echo "lint:scaffold-assembly: no tracked scaffold/, not the canon, skipped"
+  exit 0
+}
+command -v mise > /dev/null || {
+  org_finding "" "mise missing from the belt"
+  exit 1
+}
+# THE BELT UNDER TEST IS THIS COMMIT'S, not the one the machine happens
+# to wear. ORG_BELT_DIR is right for reading delivered configs and wrong
+# here: locally it resolves through the clone's link to the tree of the
+# gate stub's pin, so a belt change in the branch would be assembled
+# against the pinned belt and the run would prove nothing
+# about the pull request. The canon tracks the belt, so the canon's own
+# copy is the answer, in CI and on a laptop alike.
+belt="${PWD}/mise/config.toml"
+org_tracked_has "mise/config.toml" || {
+  org_finding "" "scaffold/ is tracked but mise/config.toml is not" \
+    "the assembled repository is run against this repository's own belt"
+  exit 1
+}
+# stub:destination. A tracked stub must appear here or in the list
+# below, so a stub added to scaffold/ without a decision reds this check
+# instead of escaping it.
+assembled="mise.toml:mise.toml
+tsconfig.json:tsconfig.json
+biome.json.stub:biome.json
+deny.toml:deny.toml
+renovate.json:renovate.json
+lefthook.yml:lefthook.yml
+.editorconfig:.editorconfig
+.bestpractices.json:.bestpractices.json
+.golangci.yml:.golangci.yml
+SECURITY-INSIGHTS.yml:SECURITY-INSIGHTS.yml
+CHANGELOG.md:CHANGELOG.md
+CODEOWNERS:.github/CODEOWNERS"
+# stub:why not. Printed with the run: a stub this check does not
+# exercise is a stub it does not speak for.
+declined="README.md:the directory's own documentation, not a file a repo copies
+README-badges.md:the badge catalogue fix:badges reads from the canon
+REUSE.toml.stub:its holes are the licence identity only the repo can choose (#214)
+CITATION.cff:fix:citation renders it from REUSE.toml; a copy would be hand-filled"
+# task:why not. EMPTY, and the check is stronger for it: every fixer the
+# belt names runs against the assembled repository. It was two entries on
+# the day this landed — `fix:tracks` and `fix:shell`, both unguarded,
+# both found HERE and neither fixed here — and #860 guarded them (and a
+# third, `fix:markdown`, that only a GNU runner would have reached).
+# An entry belongs here when this check finds a belt defect it must not
+# also fix, and it names that defect's issue; it comes out when the issue
+# closes. An excluded task is printed with every run, because an
+# exclusion nobody can see is a hole. The | is not decoration: a task
+# name carries a colon, so this table cannot be split on one.
+excluded=""
+decided=$(cut -d: -f1 <<< "${assembled}
+${declined}")
+missing=""
+for f in "${tracked[@]}"; do
+  stub="${f#scaffold/}"
+  grep -qxF "${stub}" <<< "${decided}" && continue
+  missing="${missing} ${stub}"
+done
+if [[ -n ${missing} ]]; then
+  org_finding "" "tracked stub(s) the assembly does not name:${missing}" \
+    "add each to the assembled list with a destination, or to the declined list with" \
+    "the reason — an unnamed stub is one nothing ever runs"
+  exit 1
+fi
+tmp=$(mktemp -d)
+rc=0
+trap 'rc=$?; rm -rf "${tmp}"; [[ -n ${org_done:-} || ${rc} -ne 0 ]] || rc=1; exit "${rc}"' EXIT
+count=0
+while IFS=: read -r stub dest; do
+  [[ -n ${stub} ]] || continue
+  mkdir -p "${tmp}/$(dirname "${dest}")"
+  cp "scaffold/${stub}" "${tmp}/${dest}" || {
+    org_finding "" "scaffold/${stub} is tracked but unreadable here"
+    exit 1
+  }
+  count=$((count + 1))
+done <<< "${assembled}"
+# The probe's own files, which are NOT the scaffold: mise/scaffold-probe.sh
+# says what each is and why. This commit's copy, as with the belt above.
+"${PWD}/mise/scaffold-probe.sh" "${tmp}"
+# GIT_DIR, GIT_INDEX_FILE and GIT_WORK_TREE override the working
+# directory, so an inherited one would make this `git init` and commit
+# write into the CALLING repository instead of the scratch tree. Scrubbed
+# for every git and every inner task, not assumed absent.
+clean=(env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY -u GIT_COMMON_DIR)
+(
+  cd "${tmp}"
+  "${clean[@]}" git init -q -b main
+  "${clean[@]}" git config user.name "scaffold probe"
+  "${clean[@]}" git config user.email "probe@invalid"
+  "${clean[@]}" git config commit.gpgsign false
+  "${clean[@]}" git add -A
+  "${clean[@]}" git commit -q -m "chore: assemble a repository from the scaffold" \
+    -m "Signed-off-by: scaffold probe <probe@invalid>"
+) || {
+  org_finding "" "the scratch repository could not be committed"
+  exit 1
+}
+# Every belt linter reads `org_tracked`, so an uncommitted tree measures
+# nothing. Committed ONCE, here: the fixers below rewrite files and are
+# meant to, and re-adding afterwards would track whatever a tool left
+# behind (biome-org.generated.json is written into the tree for the
+# length of one run).
+run_task() { # task -> 0, or 1 with the task's own words on stderr
+  local task="${1}" out
+  # nested-mise: running the assembled repository's OWN gate is what this
+  # check IS (#764, #777). There is no derivation to share and no task to
+  # depend on — the names come from the scratch tree, not from here — so
+  # this is `audit`'s dispatcher case, not lint:citation's.
+  #
+  # It differs from `audit` in the way that matters, and the difference
+  # was weighed rather than missed: `audit` is collected by nothing,
+  # while this task is a `lint:*` and therefore runs inside the parallel
+  # fan-out — the exact condition #82 raced under. What makes it safe is
+  # structural, not luck: the env is scrubbed of every GIT_* above and
+  # the belt is pinned by MISE_GLOBAL_CONFIG_FILE below, so the inner
+  # mise resolves ITS OWN lockfile in the scratch tree instead of racing
+  # the outer run for the caller's. Keep both, or this marker stops
+  # being true.
+  if out=$(cd "${tmp}" && "${clean[@]}" \
+    MISE_GLOBAL_CONFIG_FILE="${belt}" \
+    MISE_TRUSTED_CONFIG_PATHS="${tmp}" mise run "${task}" 2>&1); then
+    return 0
+  fi
+  IFS=$'\n' read -r -d '' -a detail < <(grep -v "^mise WARN" <<< "${out}" | tail -20 | sed 's/^/  /') || true
+  org_finding "" "${task} spoke:" ${detail[@]+"${detail[@]}"}
+  return 1
+}
+tasks_named() { # prefix -> the belt's task names, one per line
+  (cd "${tmp}" && "${clean[@]}" MISE_GLOBAL_CONFIG_FILE="${belt}" \
+    MISE_TRUSTED_CONFIG_PATHS="${tmp}" mise tasks ls --json 2> /dev/null) \
+    | jq -r --arg p "${1}" '.[] | select(.name | startswith($p)) | .name' | sort
+}
+echo "lint:scaffold-assembly: ${count} stub(s) assembled into a scratch repository"
+while IFS=: read -r stub why; do
+  [[ -n ${stub} ]] || continue
+  echo "  not assembled: ${stub} — ${why}"
+done <<< "${declined}"
+echo "  added by the probe, not the scaffold: LICENSE, package.json, src/ts/ and"
+echo "    src/mts/ (an index and a helper each), an empty node_modules/ — the"
+echo "    repository declares no dependencies, so that is what installed means here"
+echo "  added by the probe, not the scaffold: stryker.config.json and .coverage-floor"
+echo "    (a repository shipping TypeScript adopts both, #1910) and .github/workflows/ci.yml"
+echo "    (workflow-templates/ci.yml verbatim, the gate stub a new repository copies)"
+echo "  not exercised: .tsx and .cts — the scaffold's tsconfig declares no jsx, which"
+echo "    a .tsx file needs (TS6142), and under verbatimModuleSyntax +"
+echo "    erasableSyntaxOnly a .cts file can hold no module syntax at all (#868)"
+echo "  not exercised: the Rust and Go legs — the belt pins no rust or go toolchain, so"
+echo "    deny.toml and .golangci.yml are assembled as files and their tasks skip clean"
+echo "  not exercised: ci's test/build collection — the stub mise.toml ships a failing"
+echo "    TODO test on purpose, so this runs the lint:* layer the same collection gathers"
+while IFS= read -r line; do
+  [[ -n ${line} ]] || continue
+  echo "  not exercised: ${line%%|*} — ${line#*|}"
+done <<< "${excluded}"
+rc=0
+fix_tasks=$(tasks_named "fix:")
+gate_tasks=$(tasks_named "lint:")
+skipped=$(cut -d'|' -f1 <<< "${excluded}")
+fixers=0
+while IFS= read -r task; do
+  [[ -n ${task} ]] || continue
+  grep -qxF "${task}" <<< "${skipped}" && continue
+  fixers=$((fixers + 1))
+  # Every task runs and the failures are collected, so one red task cannot
+  # hide the rest (the `audit` task's ruling).
+  run_task "${task}" || rc=1
+done <<< "${fix_tasks}"
+# A run that enumerated nothing and reported success would be this check
+# announcing that it checked nothing — the belt always has both families.
+[[ ${fixers} -gt 0 ]] || {
+  org_finding "" "the belt named no fix:* tasks inside the assembled repo"
+  exit 1
+}
+if [[ ${rc} -ne 0 ]]; then
+  org_finding "" "a fixer failed on a repository built from scaffold/"
+  exit 1
+fi
+gates=0
+while IFS= read -r task; do
+  [[ -n ${task} ]] || continue
+  gates=$((gates + 1))
+  run_task "${task}" || rc=1
+done <<< "${gate_tasks}"
+[[ ${gates} -gt 0 ]] || {
+  org_finding "" "the belt named no lint:* tasks inside the assembled repo"
+  exit 1
+}
+if [[ ${rc} -ne 0 ]]; then
+  org_finding "" "a repository built from scaffold/ fails the org's gate" \
+    "the task above is what spoke — a red is a defect in scaffold/ only if the task" \
+    "is judging a stub; read what it said before changing anything"
+  exit 1
+fi
+echo "lint:scaffold-assembly: ${fixers} fixer(s) then ${gates} gate task(s), all green"
+org_done=1

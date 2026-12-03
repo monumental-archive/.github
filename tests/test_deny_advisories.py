@@ -229,23 +229,6 @@ def test_each_finding_is_recorded(
     assert got == want
 
 
-def task_body(name: str) -> str:
-    """Read a task's run string out of the belt as mise would render it.
-
-    Returns:
-        The body with any `{% raw %}` / `{% endraw %}` lines removed.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the [tasks] table")
-    run = decoded.as_str(decoded.as_object(tasks[name], name)["run"], "the run")
-    return "".join(
-        line
-        for line in run.splitlines(keepends=True)
-        if line.strip() not in {"{% raw %}", "{% endraw %}"}
-    )
-
-
 # locate-project answers that the one manifest is its own root, unlogged:
 # the rows are about the scan, and #2009's rows (test_deny_lint.py) about
 # the roots.
@@ -310,9 +293,15 @@ class AuditDeny:
     """stele's status is the verdict; cargo-deny's is not read."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: support.Canon,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant a checkout, a canon with security/vex/, the stubs and tools."""
+        self.task_run = task_run
         self.plant_canon = canon
         self.make_env = env
         self.tmp = tmp_path
@@ -372,7 +361,7 @@ class AuditDeny:
             ORG_FINDINGS="",
             MISE_TASK_NAME=TASK,
         )
-        as_mise = support.task_run(TASK, task_body(TASK))
+        as_mise = self.task_run(TASK)
         done = subprocess.run(
             as_mise.argv,
             cwd=self.root,
@@ -390,14 +379,16 @@ class AuditDeny:
 
 
 @fixture
-def audit_deny(tmp_path: Path, canon: support.Canon, env: support.Env) -> AuditDeny:
+def audit_deny(
+    tmp_path: Path, canon: support.Canon, env: support.Env, task_run: support.TaskRunner
+) -> AuditDeny:
     """Give each row its own AuditDeny.
 
     Returns:
         The row's AuditDeny.
 
     """
-    return AuditDeny(tmp_path, canon=canon, env=env)
+    return AuditDeny(tmp_path, canon=canon, env=env, task_run=task_run)
 
 
 def stele_call(calls: list[str]) -> str:

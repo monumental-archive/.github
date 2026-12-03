@@ -1127,7 +1127,10 @@ class RunsLeg(Protocol):
 
 @fixture
 def run_leg(
-    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    task_run: support.TaskRunner,
 ) -> RunsLeg:
     """Lay out `coverage:check` over the plpgsql leg, decided by the floor's record.
 
@@ -1199,7 +1202,7 @@ def run_leg(
         )
         check = as_object(TASKS["coverage:check"], "coverage:check")
         script = as_str(check["run"], "coverage:check's run")
-        as_mise = support.task_run("coverage:check", script)
+        as_mise = task_run("coverage:check", script)
         done = run(as_mise.argv, environ | as_mise.env, tree)
         return Leg(done, tree / ".coverage-floor", floor)
 

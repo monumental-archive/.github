@@ -48,7 +48,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, pg_schema
+from belt import pg_schema
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -564,24 +564,6 @@ exec "${PLANT_SQLFLUFF}" "$@"
 """
 
 
-def task_body(name: str) -> str:
-    """Read a task's run string out of the belt as mise would render it.
-
-    Returns:
-        The body with any `{% raw %}` / `{% endraw %}` lines removed.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    task = decoded.as_object(tasks[name], name)
-    run = decoded.as_str(task["run"], f"{name}'s run")
-    return "".join(
-        line
-        for line in run.splitlines(keepends=True)
-        if line.strip() not in {"{% raw %}", "{% endraw %}"}
-    )
-
-
 def need_sqlfluff() -> None:
     """Fail by name when the belt's sqlfluff is not on PATH (#1528).
 
@@ -607,7 +589,12 @@ class SqlSkipsOwnedSnapshots:
     """
 
     def __init__(
-        self, tmp_path: Path, request: pytest.FixtureRequest, *, env: support.Env
+        self,
+        tmp_path: Path,
+        request: pytest.FixtureRequest,
+        *,
+        env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Make a repository, the shims, and an empty member list.
 
@@ -615,6 +602,7 @@ class SqlSkipsOwnedSnapshots:
         row that needs sqlfluff fails by name without it (#1528), which
         TestAbsentSqlfluffFailsByName plants.
         """
+        self.task_run = task_run
         self.make_env = env
         need_sqlfluff()
         self.root = tmp_path
@@ -678,7 +666,7 @@ class SqlSkipsOwnedSnapshots:
             "PLANT_SQLFLUFF": support.tool("sqlfluff"),
             "PLANT_SQLFLUFF_LOG": str(self.log),
         }
-        as_mise = support.task_run(task, task_body(task))
+        as_mise = self.task_run(task)
         done = subprocess.run(
             as_mise.argv,
             cwd=self.root,
@@ -697,7 +685,10 @@ class SqlSkipsOwnedSnapshots:
 
 @fixture
 def sql_skips_owned_snapshots(
-    tmp_path: Path, request: pytest.FixtureRequest, env: support.Env
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> SqlSkipsOwnedSnapshots:
     """Give each row its own SqlSkipsOwnedSnapshots.
 
@@ -705,7 +696,7 @@ def sql_skips_owned_snapshots(
         The row's SqlSkipsOwnedSnapshots.
 
     """
-    return SqlSkipsOwnedSnapshots(tmp_path, request, env=env)
+    return SqlSkipsOwnedSnapshots(tmp_path, request, env=env, task_run=task_run)
 
 
 def test_the_planted_snapshot_is_one_sqlfluff_reds(

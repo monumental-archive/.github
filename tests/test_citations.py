@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import citations, decoded
+from belt import citations
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -291,22 +291,19 @@ def test_a_dot_in_a_name_is_literal(
 
 
 def run_body(
-    files: dict[str, str], *, env: support.Env
+    files: dict[str, str], *, env: support.Env, task_run: support.TaskRunner
 ) -> subprocess.CompletedProcess[str]:
-    """Run the task's body in a tree tracking `files`.
+    """Run the task in a tree tracking `files`.
 
     Returns:
         The finished run.
 
     """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    body = decoded.as_str(decoded.as_object(tasks[TASK], TASK)["run"], TASK)
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "repo"
         tree.mkdir()
         plant(tree, files, env=env)
-        as_mise = support.task_run(TASK, body)
+        as_mise = task_run(TASK)
         environ = env(Path(tmp) / "home", ORG_BELT_DIR=str(BELT))
         return subprocess.run(
             as_mise.argv,
@@ -319,18 +316,20 @@ def run_body(
 
 
 # The task's body: the canon guard, then the helper.
-def test_not_the_canon_skips(env: support.Env) -> None:
+def test_not_the_canon_skips(env: support.Env, task_run: support.TaskRunner) -> None:
     """No tracked security/identity.toml: skipped, exit 0."""
-    done = run_body({"README.md": "x\n"}, env=env)
+    done = run_body({"README.md": "x\n"}, env=env, task_run=task_run)
     assert (
         0,
         f"{TASK}: no tracked security/identity.toml, not the canon, skipped\n",
     ) == (done.returncode, done.stdout)
 
 
-def test_the_canon_reaches_the_helper(env: support.Env) -> None:
+def test_the_canon_reaches_the_helper(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The canon with no docs/: the helper's missing-input red."""
-    done = run_body({"security/identity.toml": "x\n"}, env=env)
+    done = run_body({"security/identity.toml": "x\n"}, env=env, task_run=task_run)
     assert done.returncode == 1
     assert (
         f"{TASK}: on the canon, and the input this leg walks is missing: docs/"

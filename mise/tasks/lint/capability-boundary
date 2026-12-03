@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=mise/action-files.sh
+. "${ORG_BELT_DIR:?}/action-files.sh"
+files=() && workflow_files files
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:capability-boundary: no workflows, skipped"
+  exit 0
+}
+# Only a real grant counts: a workflow that says "no id-token, ever" in
+# a comment is documenting the boundary, not breaching it. The logic is
+# belt/capability_boundary.py (#1911).
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" capability-boundary "${files[@]}"

@@ -22,7 +22,6 @@ import sys
 from typing import TYPE_CHECKING
 
 from belt import coverage_floor as cf
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -173,23 +172,14 @@ LEFT = (
 )
 
 
-def task_body(name: str) -> str:
-    """Read a task's run string out of the belt.
-
-    Returns:
-        The body.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    return decoded.as_str(decoded.as_object(tasks[name], name)["run"], f"{name}'s run")
-
-
 class FuzzCase:
     """A planted repository and the stand-in tools, one per row."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant an empty repository and the stubs beside it."""
+        self.task_run = task_run
         self.make_env = env
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
@@ -282,7 +272,7 @@ class FuzzCase:
             The finished process.
 
         """
-        as_mise = support.task_run("coverage:check", task_body("coverage:check"))
+        as_mise = self.task_run("coverage:check")
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -323,14 +313,16 @@ class FuzzCase:
 
 
 @fixture
-def fuzz_case(tmp_path: Path, env: support.Env) -> FuzzCase:
+def fuzz_case(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> FuzzCase:
     """Give each row its own FuzzCase.
 
     Returns:
         The row's FuzzCase.
 
     """
-    return FuzzCase(tmp_path, env=env)
+    return FuzzCase(tmp_path, env=env, task_run=task_run)
 
 
 def test_a_floor_with_no_fuzz_line_passes_and_no_target_is_measured(

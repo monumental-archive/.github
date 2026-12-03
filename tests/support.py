@@ -38,10 +38,14 @@ A test that lists the canon's own tree calls `tracked`, never `git
 ls-files` itself, so every listing runs under the same environment and
 an empty one is red by name.
 
-A row that runs a belt task's body runs it as mise does (#1934):
+A row that runs a belt task runs its file as mise does (#1934,
+#2189), through the conftest fixture `task_run`:
 
-    run = support.task_run("lint:dco", body)
+    run = task_run("lint:dco")                    # mise/tasks/lint/dco
     subprocess.run(run.argv, env=env(home) | run.env, ...)
+
+`support.task_file` names the file, for a row that reads or edits it;
+`task_run(name, source)` runs edited text in its place.
 
 A test finds the tools it runs here too (#1684):
 
@@ -89,15 +93,13 @@ selects, so a leg's per-command toolchain reaches it.
 import ast
 import os
 import re
-import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from belt import decoded, launcher
-from belt.belt_scripts import script
+from belt import launcher
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -362,39 +364,29 @@ def environment(
     return out
 
 
+# Where the belt's task files are (#2189): the task's name with `:` as
+# `/`, and `<group>/_default` for a name that is also a group.
+TASKS = MISE / "tasks"
+DEFAULT = "_default"
+
+
 @dataclass(frozen=True)
 class TaskRun:
-    """How mise runs one task body: the command line and what it adds."""
+    """How mise runs one task file: the command line and what it adds."""
 
     argv: list[str]
     env: dict[str, str]
 
 
-def task_run(name: str, body: str) -> TaskRun:
-    """Give a harness what mise gives a belt task body (#1934).
-
-    `argv` is the belt's `[task_config]` shell, read from the belt's
-    config and split as mise splits it, its interpreter found by `tool`,
-    then the body. `env` is what a row merges into its environment:
-    MISE_TASK_NAME, the task's name, which the finding writer reads
-    (#1890), and BASH_ENV, the belt's findings.sh, which the belt's
-    `[env]` names so every body has `org_finding`. No SHLVL: the shell's
-    `--norc` is what lets BASH_ENV through without one.
+def task_file(name: str) -> Path:
+    """Name the file a belt task runs (#2189).
 
     Returns:
-        The command line and the variables.
+        The path under mise/tasks/.
 
     """
-    config = decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
-    table = decoded.as_object(config["task_config"], "task_config")
-    words = shlex.split(decoded.as_str(table["shell"], "task_config.shell"))
-    return TaskRun(
-        [tool(words[0]), *words[1:], body],
-        {
-            "MISE_TASK_NAME": name,
-            "BASH_ENV": str(script(CANON / "mise", "findings.sh")),
-        },
-    )
+    path = TASKS / name.replace(":", "/")
+    return path / DEFAULT if path.is_dir() else path
 
 
 def config_lines(config: Path, table: str, *keys: str) -> dict[str, str]:
@@ -530,6 +522,14 @@ class Env(Protocol):
 
 def answers_none(*_args: object, **_kwargs: object) -> None:
     """Stand in for a call whose answer is None: no tool found, nothing opened."""
+
+
+class TaskRunner(Protocol):
+    """The `task_run` fixture: how mise runs one belt task's file."""
+
+    def __call__(self, name: str, source: str | None = None) -> TaskRun:
+        """Run the task's file, or `source` written in its place."""
+        ...
 
 
 class Tool(Protocol):

@@ -483,8 +483,10 @@ class TwoRoots:
         locate_fails: str = "",
         *,
         env: support.Env,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant the tree, the stub and each root's account in `scratch`."""
+        self.task_run = task_run
         self.make_env = env
         base = scratch.resolve()
         self.tree = base / "repo"
@@ -536,7 +538,7 @@ class TwoRoots:
         config = decoded.load_toml((BELT / "config.toml").read_bytes())
         tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
         entry = decoded.as_object(tasks[TASK], TASK)
-        as_mise = support.task_run(TASK, decoded.as_str(entry["run"], "run"))
+        as_mise = self.task_run(TASK, decoded.as_str(entry["run"], "run"))
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -555,9 +557,10 @@ def test_a_key_no_member_of_the_second_root_takes_is_red(
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
+    task_run: support.TaskRunner,
 ) -> None:
     """fuzz/Cargo.toml's `edition`: nonzero, naming the key and the root."""
-    planted = TwoRoots(tmp_path, env=env)
+    planted = TwoRoots(tmp_path, env=env, task_run=task_run)
     planted.enter(monkeypatch)
     status = wi.main(ROOTS)
     out, err = capfd.readouterr()
@@ -572,9 +575,12 @@ def test_a_failing_cargo_is_red_with_its_text_and_the_rest_judged(
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
+    task_run: support.TaskRunner,
 ) -> None:
     """Fetch refused for the top root: cargo's words; fuzz still judged."""
-    TwoRoots(tmp_path, fetch_fails="Cargo.toml", env=env).enter(monkeypatch)
+    TwoRoots(tmp_path, fetch_fails="Cargo.toml", env=env, task_run=task_run).enter(
+        monkeypatch
+    )
     status = wi.main(ROOTS)
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
@@ -614,20 +620,22 @@ def test_no_root_is_a_usage_error(
 
 
 def test_the_task_reads_the_roots_and_judges_both(
-    tmp_path: Path, env: support.Env
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """The body, end to end: the derivation's roots, the fuzz one red."""
-    done = TwoRoots(tmp_path, env=env).task()
+    done = TwoRoots(tmp_path, env=env, task_run=task_run).task()
     assert done.returncode == 1, done.stdout + done.stderr
     assert done.stdout == TOP_GREEN
     assert INERT_IN_FUZZ in done.stderr
 
 
 def test_the_task_stops_when_the_derivation_fails(
-    tmp_path: Path, env: support.Env
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """locate-project refused: its finding, exit 1, the helper never run."""
-    done = TwoRoots(tmp_path, locate_fails="fuzz/Cargo.toml", env=env).task()
+    done = TwoRoots(
+        tmp_path, locate_fails="fuzz/Cargo.toml", env=env, task_run=task_run
+    ).task()
     assert (done.returncode, done.stdout) == (1, "")
     assert (
         f"{TASK}: cargo locate-project failed for fuzz/Cargo.toml\n"

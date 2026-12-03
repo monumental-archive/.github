@@ -12,12 +12,10 @@ holds one pending run per group, a newer one replacing it as `cancelled`:
 pull request the group now names the ref and the commit, and the lint
 holds every gate caller to both lines.
 
-The body under test is the task's own `run` string, read out of
-mise/config.toml with decoded.load_toml and run by bash in a planted
-tree — not a copy of it — so a change to the lint has to face these
-rows. The lint's logic is belt/gate_stub.py (#1911), whose other
-branches tests/test_gate_stub_lint.py holds. A Tera raw marker, should
-a body carry one, is dropped the way mise's render drops it.
+The task under test is its own file (mise/tasks/lint/gate-stub, #2189),
+run by bash in a planted tree — not a copy of it — so a change to the
+lint has to face these rows. The lint's logic is belt/gate_stub.py
+(#1911), whose other branches tests/test_gate_stub_lint.py holds.
 
 Each red row is red-when-planted and asserts the message, not just the
 exit status: a planted row scored on exit alone can pass for the wrong
@@ -34,7 +32,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_stub_fix
+from belt import gate_stub_fix
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -85,36 +83,15 @@ MESSAGE = (
 )
 
 
-def body(task: str = "lint:gate-stub") -> str:
-    """Read a task's run string as mise would render it.
-
-    Returns:
-        The task body with the `{% raw %}` / `{% endraw %}` lines removed.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    run = decoded.as_str(decoded.as_object(tasks[task], task)["run"], f"{task}'s run")
-    return "".join(
-        line
-        for line in run.splitlines(keepends=True)
-        if line.strip() not in {"{% raw %}", "{% endraw %}"}
-    )
-
-
-BODY = body()
-FIX_BODY = body("fix:gate-stub")
-
-
 def run(
-    script: str,
     tree: Path,
     task: str = "lint:gate-stub",
     *,
     env: support.Env,
     track: support.Track,
+    task_run: support.TaskRunner,
 ) -> subprocess.CompletedProcess[str]:
-    """Run one task body in a planted tree.
+    """Run one task in a planted tree.
 
     Returns:
         The finished process, stdout and stderr captured as text.
@@ -128,7 +105,7 @@ def run(
         "ORG_PYTHON_UNSET": "unset",
     }
     track(tree)
-    as_mise = support.task_run(task, script)
+    as_mise = task_run(task)
     return subprocess.run(
         as_mise.argv,
         cwd=tree,
@@ -140,7 +117,11 @@ def run(
 
 
 def lint(
-    workflow: str, *, env: support.Env, track: support.Track
+    workflow: str,
+    *,
+    env: support.Env,
+    track: support.Track,
+    task_run: support.TaskRunner,
 ) -> subprocess.CompletedProcess[str]:
     """Run the lint against one planted gate caller.
 
@@ -152,7 +133,7 @@ def lint(
         flows = Path(tmp) / ".github" / "workflows"
         flows.mkdir(parents=True)
         (flows / "gate.yml").write_text(workflow, encoding="utf-8")
-        return run(BODY, Path(tmp), env=env, track=track)
+        return run(Path(tmp), env=env, track=track, task_run=task_run)
 
 
 def canon_name() -> str:
@@ -218,22 +199,32 @@ def planted(old: str, new: str) -> str:
 
 
 # The shapes the lint must pass.
-def assert_ok(workflow: str, *, env: support.Env, track: support.Track) -> None:
+def assert_ok(
+    workflow: str,
+    *,
+    env: support.Env,
+    track: support.Track,
+    task_run: support.TaskRunner,
+) -> None:
     """Assert a clean pass with the ok line and nothing on stderr."""
-    done = lint(workflow, env=env, track=track)
+    done = lint(workflow, env=env, track=track, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "lint:gate-stub: ok\n"
     assert not done.stderr
 
 
-def test_the_canons_stub_passes(env: support.Env, track: support.Track) -> None:
+def test_the_canons_stub_passes(
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
+) -> None:
     """The template every repository copies is clean."""
-    assert_ok(STUB, env=env, track=track)
+    assert_ok(STUB, env=env, track=track, task_run=task_run)
 
 
-def test_the_canons_own_gate_passes(env: support.Env, track: support.Track) -> None:
+def test_the_canons_own_gate_passes(
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
+) -> None:
     """The canon's self-applied gate is clean."""
-    assert_ok(GATE, env=env, track=track)
+    assert_ok(GATE, env=env, track=track, task_run=task_run)
 
 
 def test_the_canons_own_gate_groups_a_push_by_its_commit() -> None:
@@ -247,16 +238,19 @@ def test_the_canons_own_gate_groups_a_push_by_its_commit() -> None:
 
 
 def test_a_trailing_comment_on_cancel_passes(
-    env: support.Env, track: support.Track
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
     """A comment after the wanted line does not change it."""
     assert_ok(
-        planted(CANCEL, CANCEL.rstrip("\n") + " # see #1195\n"), env=env, track=track
+        planted(CANCEL, CANCEL.rstrip("\n") + " # see #1195\n"),
+        env=env,
+        track=track,
+        task_run=task_run,
     )
 
 
 def test_a_workflow_that_is_not_a_gate_caller_is_not_held(
-    env: support.Env, track: support.Track
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
     """Only a caller of ci.yml owes the group."""
     other = planted(
@@ -267,61 +261,91 @@ def test_a_workflow_that_is_not_a_gate_caller_is_not_held(
         other.replace(GROUP, OLD_GROUP).replace(CANCEL, OLD_CANCEL),
         env=env,
         track=track,
+        task_run=task_run,
     )
 
 
 # Each planted defect reds with the stated message.
-def assert_red(workflow: str, *, env: support.Env, track: support.Track) -> None:
+def assert_red(
+    workflow: str,
+    *,
+    env: support.Env,
+    track: support.Track,
+    task_run: support.TaskRunner,
+) -> None:
     """Assert exit 1 and exactly the concurrency message on stderr."""
-    done = lint(workflow, env=env, track=track)
+    done = lint(workflow, env=env, track=track, task_run=task_run)
     assert done.returncode == 1, done.stdout
     assert done.stderr == MESSAGE
     assert not done.stdout
 
 
-def test_the_pre_1195_stub_is_red(env: support.Env, track: support.Track) -> None:
+def test_the_pre_1195_stub_is_red(
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
+) -> None:
     """The stub every repository carried before #1195."""
     assert_red(
-        planted(GROUP, OLD_GROUP).replace(CANCEL, OLD_CANCEL), env=env, track=track
+        planted(GROUP, OLD_GROUP).replace(CANCEL, OLD_CANCEL),
+        env=env,
+        track=track,
+        task_run=task_run,
     )
 
 
-def test_the_pre_1617_group_is_red(env: support.Env, track: support.Track) -> None:
+def test_the_pre_1617_group_is_red(
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
+) -> None:
     """Every push to the default branch shares the ref's one group."""
-    assert_red(planted(GROUP, PRE_1617_GROUP), env=env, track=track)
+    assert_red(planted(GROUP, PRE_1617_GROUP), env=env, track=track, task_run=task_run)
 
 
 def test_a_group_on_the_ref_alone_is_red(
-    env: support.Env, track: support.Track
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
     """The shared group alone, cancel already right."""
-    assert_red(planted(GROUP, OLD_GROUP), env=env, track=track)
+    assert_red(planted(GROUP, OLD_GROUP), env=env, track=track, task_run=task_run)
 
 
-def test_cancel_true_is_red(env: support.Env, track: support.Track) -> None:
+def test_cancel_true_is_red(
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
+) -> None:
     """A push to main may still be cancelled."""
-    assert_red(planted(CANCEL, OLD_CANCEL), env=env, track=track)
+    assert_red(planted(CANCEL, OLD_CANCEL), env=env, track=track, task_run=task_run)
 
 
-def test_cancel_false_is_red(env: support.Env, track: support.Track) -> None:
+def test_cancel_false_is_red(
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
+) -> None:
     """Five pushes to a pull request would run five gates."""
-    assert_red(planted(CANCEL, "  cancel-in-progress: false\n"), env=env, track=track)
+    assert_red(
+        planted(CANCEL, "  cancel-in-progress: false\n"),
+        env=env,
+        track=track,
+        task_run=task_run,
+    )
 
 
-def test_a_missing_cancel_line_is_red(env: support.Env, track: support.Track) -> None:
+def test_a_missing_cancel_line_is_red(
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
+) -> None:
     """Absent is not the expression."""
-    assert_red(planted(CANCEL, ""), env=env, track=track)
+    assert_red(planted(CANCEL, ""), env=env, track=track, task_run=task_run)
 
 
 def test_a_missing_concurrency_block_is_red(
-    env: support.Env, track: support.Track
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
     """No group at all is not the group."""
-    assert_red(planted("concurrency:\n" + GROUP + CANCEL, ""), env=env, track=track)
+    assert_red(
+        planted("concurrency:\n" + GROUP + CANCEL, ""),
+        env=env,
+        track=track,
+        task_run=task_run,
+    )
 
 
 def test_a_second_cancel_line_that_disagrees_is_red(
-    env: support.Env, track: support.Track
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
     """One right line does not excuse a wrong one."""
     assert_red(
@@ -334,6 +358,7 @@ def test_a_second_cancel_line_that_disagrees_is_red(
         ),
         env=env,
         track=track,
+        task_run=task_run,
     )
 
 
@@ -345,6 +370,7 @@ def assert_rewritten(
     env: support.Env,
     track: support.Track,
     caller: Callable[[str], Path],
+    task_run: support.TaskRunner,
 ) -> None:
     """Assert the fixer makes the stub the canon's, which the lint passes."""
     gate = caller(workflow)
@@ -357,12 +383,12 @@ def assert_rewritten(
         " .github/workflows/gate.yml\nfix:gate-stub: ok\n"
     )
     assert after == STUB
-    assert lint(after, env=env, track=track).returncode == 0
+    assert lint(after, env=env, track=track, task_run=task_run).returncode == 0
 
 
 @pytest.mark.usefixtures("caller")
 def test_the_task_body_hands_the_helper_the_canon(
-    env: support.Env, track: support.Track
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
     """fix:gate-stub's body names the canon from identity.sh and fixes."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -370,7 +396,13 @@ def test_the_task_body_hands_the_helper_the_canon(
         flows.mkdir(parents=True)
         gate = flows / "gate.yml"
         gate.write_text(planted(GROUP, PRE_1617_GROUP), encoding="utf-8")
-        done = run(FIX_BODY, Path(tmp), "fix:gate-stub", env=env, track=track)
+        done = run(
+            Path(tmp),
+            "fix:gate-stub",
+            env=env,
+            track=track,
+            task_run=task_run,
+        )
         after = gate.read_text(encoding="utf-8")
     assert done.returncode == 0, done.stderr
     assert after == STUB
@@ -381,10 +413,16 @@ def test_the_pre_1617_stub_is_rewritten_and_then_passes(
     env: support.Env,
     track: support.Track,
     caller: Callable[[str], Path],
+    task_run: support.TaskRunner,
 ) -> None:
     """The stub every repository carries today becomes the canon's."""
     assert_rewritten(
-        planted(GROUP, PRE_1617_GROUP), capfd=capfd, env=env, track=track, caller=caller
+        planted(GROUP, PRE_1617_GROUP),
+        capfd=capfd,
+        env=env,
+        track=track,
+        caller=caller,
+        task_run=task_run,
     )
 
 
@@ -393,6 +431,7 @@ def test_the_pre_1195_stub_is_rewritten_and_then_passes(
     env: support.Env,
     track: support.Track,
     caller: Callable[[str], Path],
+    task_run: support.TaskRunner,
 ) -> None:
     """Both lines wrong: both rewritten, nothing else touched."""
     assert_rewritten(
@@ -401,6 +440,7 @@ def test_the_pre_1195_stub_is_rewritten_and_then_passes(
         env=env,
         track=track,
         caller=caller,
+        task_run=task_run,
     )
 
 
@@ -409,10 +449,16 @@ def test_a_missing_cancel_line_is_written(
     env: support.Env,
     track: support.Track,
     caller: Callable[[str], Path],
+    task_run: support.TaskRunner,
 ) -> None:
     """A block without the cancel line gets it at the block's end."""
     assert_rewritten(
-        planted(CANCEL, ""), capfd=capfd, env=env, track=track, caller=caller
+        planted(CANCEL, ""),
+        capfd=capfd,
+        env=env,
+        track=track,
+        caller=caller,
+        task_run=task_run,
     )
 
 

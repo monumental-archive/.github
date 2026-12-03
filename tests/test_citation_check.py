@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import citation_check, decoded
+from belt import citation_check
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -55,19 +55,6 @@ def same[T](got: T, want: T, msg: str = "") -> None:
     assert got == want, msg or None
 
 
-def body() -> str:
-    """Read lint:citation's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
-
-
 def source(name: str) -> str:
     """Read one of this repository's citation sources.
 
@@ -81,8 +68,11 @@ def source(name: str) -> str:
 class Citation:
     """Planted trees; the citation's verdict on them."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant an empty repository: the helper asks git (#2013)."""
+        self.task_run = task_run
         self.make_env = env
         self.tree = tmp_path
         self.env = self.make_env(
@@ -139,7 +129,7 @@ class Citation:
         if tracked:
             add = [GIT, "add", "--", *tracked]
             subprocess.run(add, cwd=self.tree, env=self.env, check=True)
-        as_mise = support.task_run(TASK, body())
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -151,14 +141,16 @@ class Citation:
 
 
 @fixture
-def citation_state(tmp_path: Path, env: support.Env) -> Citation:
+def citation_state(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> Citation:
     """Give each row its own Citation.
 
     Returns:
         The row's Citation.
 
     """
-    return Citation(tmp_path, env=env)
+    return Citation(tmp_path, env=env, task_run=task_run)
 
 
 def test_no_tracked_workflow_is_skipped_by_name(citation_state: Citation) -> None:

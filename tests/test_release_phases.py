@@ -27,7 +27,6 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded
 from tests import support
 
 CANON = support.CANON
@@ -139,29 +138,12 @@ def stream_message(job: str) -> str:
     )
 
 
-def body() -> str:
-    """Read the lint's run string as mise would render it.
-
-    Returns:
-        The task body with the `{% raw %}` / `{% endraw %}` lines removed.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    task = decoded.as_object(tasks["lint:release-phases"], "lint:release-phases")
-    run = decoded.as_str(task["run"], "the task's run")
-    return "".join(
-        line
-        for line in run.splitlines(keepends=True)
-        if line.strip() not in {"{% raw %}", "{% endraw %}"}
-    )
-
-
-BODY = body()
-
-
 def lint(
-    workflow: str, name: str = "publish.yml", *, env: support.Env
+    workflow: str,
+    name: str = "publish.yml",
+    *,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> subprocess.CompletedProcess[str]:
     """Run the lint against one planted orchestrator.
 
@@ -178,7 +160,7 @@ def lint(
         # The lint reads a tracked orchestrator only (#2013).
         for step in (["init", "-q"], ["add", "-A"]):
             subprocess.run([GIT, *step], cwd=tmp, env=environ, check=True)
-        as_mise = support.task_run("lint:release-phases", BODY)
+        as_mise = task_run("lint:release-phases")
         return subprocess.run(
             as_mise.argv,
             cwd=tmp,
@@ -217,9 +199,11 @@ def planted(old: str, new: str, text: str = PUBLISH) -> str:
 
 
 # The shapes the rule must pass.
-def test_the_canons_publish_graph_passes(env: support.Env) -> None:
+def test_the_canons_publish_graph_passes(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The real orchestrator, both tag jobs after attach, is clean."""
-    done = lint(PUBLISH, env=env)
+    done = lint(PUBLISH, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert not done.stderr
     assert re.search(
@@ -229,9 +213,11 @@ def test_the_canons_publish_graph_passes(env: support.Env) -> None:
     )
 
 
-def test_a_tag_job_needing_attach_passes(env: support.Env) -> None:
+def test_a_tag_job_needing_attach_passes(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The fixture with the edge in place is clean."""
-    done = lint(fixture("commit-point", "attach"), env=env)
+    done = lint(fixture("commit-point", "attach"), env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert not done.stderr
     assert done.stdout == (
@@ -239,9 +225,11 @@ def test_a_tag_job_needing_attach_passes(env: support.Env) -> None:
     )
 
 
-def test_the_canons_continuous_graph_passes(env: support.Env) -> None:
+def test_the_canons_continuous_graph_passes(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The real stream orchestrator, its tag job after sign, is clean."""
-    done = lint(CONTINUOUS, "continuous.yml", env=env)
+    done = lint(CONTINUOUS, "continuous.yml", env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert not done.stderr
     assert re.search(
@@ -251,10 +239,15 @@ def test_the_canons_continuous_graph_passes(env: support.Env) -> None:
     )
 
 
-def test_a_stream_tag_job_needing_its_signer_passes(env: support.Env) -> None:
+def test_a_stream_tag_job_needing_its_signer_passes(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """With no attach, the edge to the signing job is the rule."""
     done = lint(
-        fixture("commit-point", "sign", graph=STREAM), "continuous.yml", env=env
+        fixture("commit-point", "sign", graph=STREAM),
+        "continuous.yml",
+        env=env,
+        task_run=task_run,
     )
     assert done.returncode == 0, done.stderr
     assert not done.stderr
@@ -265,20 +258,28 @@ def test_a_stream_tag_job_needing_its_signer_passes(env: support.Env) -> None:
 
 
 # A tag job that does not wait for attach, named in the message.
-def assert_red(workflow: str, job: str, *, env: support.Env) -> None:
+def assert_red(
+    workflow: str, job: str, *, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Assert the run is red with exactly the tag-order message."""
-    done = lint(workflow, env=env)
+    done = lint(workflow, env=env, task_run=task_run)
     assert done.returncode == 1
     assert not done.stdout
     assert done.stderr == message(job)
 
 
-def test_a_tag_job_needing_only_commit_point_is_red(env: support.Env) -> None:
+def test_a_tag_job_needing_only_commit_point_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The shape that burned edtf v1.3.2 and v1.3.3."""
-    assert_red(fixture("commit-point"), "tag-extension-images", env=env)
+    assert_red(
+        fixture("commit-point"), "tag-extension-images", env=env, task_run=task_run
+    )
 
 
-def test_the_extension_tag_job_without_attach_is_red(env: support.Env) -> None:
+def test_the_extension_tag_job_without_attach_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The real pgrx tag job, its attach edge dropped."""
     assert_red(
         planted(
@@ -287,10 +288,13 @@ def test_the_extension_tag_job_without_attach_is_red(env: support.Env) -> None:
         ),
         "tag-extension-images",
         env=env,
+        task_run=task_run,
     )
 
 
-def test_the_image_tag_job_without_attach_is_red(env: support.Env) -> None:
+def test_the_image_tag_job_without_attach_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The real oci-image tag job, its attach edge dropped."""
     assert_red(
         planted(
@@ -299,31 +303,45 @@ def test_the_image_tag_job_without_attach_is_red(env: support.Env) -> None:
         ),
         "tag-image",
         env=env,
+        task_run=task_run,
     )
 
 
 # A stream's tag job that does not wait for its signature.
-def red_stream_assert_red(workflow: str, job: str, *, env: support.Env) -> None:
+def red_stream_assert_red(
+    workflow: str, job: str, *, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Assert the run is red with exactly the stream tag-order message."""
-    done = lint(workflow, "continuous.yml", env=env)
+    done = lint(workflow, "continuous.yml", env=env, task_run=task_run)
     assert done.returncode == 1
     assert not done.stdout
     assert done.stderr == stream_message(job)
 
 
-def test_a_stream_tag_job_needing_only_commit_point_is_red(env: support.Env) -> None:
+def test_a_stream_tag_job_needing_only_commit_point_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The name would land before the signature does."""
-    red_stream_assert_red(fixture("commit-point", graph=STREAM), "tag", env=env)
-
-
-def test_a_stream_tag_job_needing_a_non_signer_is_red(env: support.Env) -> None:
-    """Needing the job that pushed the index is not needing its signer."""
     red_stream_assert_red(
-        fixture("commit-point", "assemble", graph=STREAM), "tag", env=env
+        fixture("commit-point", graph=STREAM), "tag", env=env, task_run=task_run
     )
 
 
-def test_the_continuous_tag_job_without_sign_is_red(env: support.Env) -> None:
+def test_a_stream_tag_job_needing_a_non_signer_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
+    """Needing the job that pushed the index is not needing its signer."""
+    red_stream_assert_red(
+        fixture("commit-point", "assemble", graph=STREAM),
+        "tag",
+        env=env,
+        task_run=task_run,
+    )
+
+
+def test_the_continuous_tag_job_without_sign_is_red(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The real stream tag job, its sign edge dropped."""
     red_stream_assert_red(
         planted(
@@ -333,4 +351,5 @@ def test_the_continuous_tag_job_without_sign_is_red(env: support.Env) -> None:
         ),
         "tag",
         env=env,
+        task_run=task_run,
     )

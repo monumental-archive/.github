@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=mise/action-files.sh
+. "${ORG_BELT_DIR:?}/action-files.sh"
+files=() && workflow_files files
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:nested-permissions: no workflows, skipped"
+  exit 0
+}
+# Any file with a `uses:` job — reusable workflows AND caller stubs —
+# since the trap is the same in both; the logic is
+# belt/nested_permissions.py (#1911).
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" nested-permissions "${files[@]}"

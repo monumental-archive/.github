@@ -809,10 +809,12 @@ def test_an_unknown_tool_is_refused(env: support.Env) -> None:
         env(tools=("no-such-tool",))
 
 
-def test_a_task_body_runs_under_the_belt_shell_and_writer() -> None:
+def test_a_task_body_runs_under_the_belt_shell_and_writer(
+    task_run: support.TaskRunner,
+) -> None:
     """task_run: the [task_config] shell, the task's name, the writer."""
     writer = support.CANON / "mise" / "findings.sh"
-    run = support.task_run("lint:demo", "true")
+    run = task_run("lint:demo", "true")
     want: dict[str, str] = {"MISE_TASK_NAME": "lint:demo", "BASH_ENV": str(writer)}
     assert want == run.env
     bash: str = support.tool("bash")

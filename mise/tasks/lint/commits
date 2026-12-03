@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if ! git rev-parse --verify -q origin/main > /dev/null; then
+  echo "lint:commits: no origin/main, skipped"
+  exit 0
+fi
+if [[ ${GITHUB_EVENT_NAME:-} == "merge_group" ]]; then
+  status=0
+  count=0
+  shas=$(git rev-list "origin/main..HEAD")
+  while read -r sha; do
+    [[ -n ${sha} ]] || continue
+    count=$((count + 1))
+    subject=$(mktemp)
+    git log -1 --format=%s "${sha}" > "${subject}"
+    "${ORG_BELT_DIR:?}/committed.sh" --commit-file "${subject}" || status=1
+    rm -f "${subject}"
+  done <<< "${shas}"
+  [[ ${status} -eq 0 ]] || exit 1
+  echo "lint:commits: ${count} queued squash subject(s) hold the canon"
+  exit 0
+fi
+tip=HEAD
+parents=$(git rev-list --parents -n 1 HEAD | wc -w)
+if [[ ${parents} -gt 2 ]]; then tip="HEAD^2"; fi
+"${ORG_BELT_DIR}/committed.sh" "origin/main..${tip}"

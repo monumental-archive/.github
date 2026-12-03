@@ -18,7 +18,6 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded
 from tests import support
 
 BELT = support.MISE
@@ -34,21 +33,10 @@ target="${@: -1}"
 """
 
 
-def body() -> str:
-    """Read lint:trivy's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks["lint:trivy"], "tasks.lint:trivy")
-    return decoded.as_str(task["run"], "tasks.lint:trivy.run")
-
-
 # The checked-out toolbelt never reaches the scanner (#86).
-def test_an_untracked_checkout_is_not_scanned(env: support.Env) -> None:
+def test_an_untracked_checkout_is_not_scanned(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Only the tracked Dockerfile is handed to trivy."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -68,7 +56,7 @@ def test_an_untracked_checkout_is_not_scanned(env: support.Env) -> None:
         log = root / "trivy.log"
         environ["PATH"] = f"{bindir}{os.pathsep}{environ['PATH']}"
         environ["TRIVY_LOG"] = str(log)
-        as_mise = support.task_run("lint:trivy", body())
+        as_mise = task_run("lint:trivy")
         done = subprocess.run(
             as_mise.argv,
             cwd=tree,

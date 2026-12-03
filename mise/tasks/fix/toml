@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+files=() && org_tracked_read files ":!vendor/**" "*.toml"
+[[ -n ${files[0]+set} ]] || {
+  echo "fix:toml: no TOML tracked, nothing to fix"
+  exit 0
+}
+config="${ORG_BELT_DIR:?}/taplo-org.toml"
+[[ -r ${config} ]] || {
+  org_finding "" "the org TOML format is not readable at ${config}"
+  exit 1
+}
+printf '%s\0' "${files[@]}" | xargs -0 taplo fmt --config "${config}"

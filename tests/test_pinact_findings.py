@@ -512,7 +512,9 @@ def test_the_pinned_pinact_offline_gives_two_messages(
 class Task(Stubbed):
     """audit:action-pins' body over the stub, in a planted tracked tree."""
 
-    def run_task(self, document: str, status: int) -> subprocess.CompletedProcess[str]:
+    def run_task(
+        self, document: str, status: int, *, task_run: support.TaskRunner
+    ) -> subprocess.CompletedProcess[str]:
         """Plant and track a workflow, then run audit:action-pins' body.
 
         Returns:
@@ -528,7 +530,7 @@ class Task(Stubbed):
         config = decoded.load_toml((HERE / "config.toml").read_bytes())
         tasks = decoded.as_object(config["tasks"], "tasks")
         body = decoded.as_str(decoded.as_object(tasks[TASK], TASK)["run"], "run")
-        run = support.task_run(TASK, body)
+        run = task_run(TASK, body)
         return subprocess.run(
             run.argv,
             capture_output=True,

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# The files the other action lints read, from the one selection (#1448):
+# every action definition wherever it lives, not only .github/actions/.
+# shellcheck source=mise/action-files.sh
+. "${ORG_BELT_DIR:?}/action-files.sh"
+files=() && action_files files
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:zizmor: no workflows or actions, skipped"
+  exit 0
+}
+printf '%s\0' "${files[@]}" | xargs -0 zizmor --offline --persona=auditor

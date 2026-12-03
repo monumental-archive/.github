@@ -244,22 +244,6 @@ def detail(record: dict[str, object]) -> list[str]:
     return [decoded.as_str(line, "a detail line") for line in lines]
 
 
-def task_body(name: str) -> str:
-    """Read a task's run string out of the belt, as mise renders it.
-
-    The only Tera a fuzz body carries is a `{% raw %}` pair, which
-    renders to nothing.
-
-    Returns:
-        The body.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    body = decoded.as_str(decoded.as_object(tasks[name], name)["run"], name)
-    return body.replace("{% raw %}", "").replace("{% endraw %}", "")
-
-
 def lib(script: str, *args: str) -> str:
     """Run `script` with fuzz-search-lib.sh sourced.
 
@@ -282,8 +266,11 @@ NO_CALLS: list[str] = []
 class SearchCase:
     """A planted repository, the stand-in tools and a stage, per row."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant an empty repository and the stubs beside it."""
+        self.task_run = task_run
         self.make_env = env
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
@@ -392,7 +379,7 @@ class SearchCase:
             The finished process.
 
         """
-        as_mise = support.task_run(name, task_body(name))
+        as_mise = self.task_run(name)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -453,14 +440,16 @@ class SearchCase:
 
 
 @fixture
-def search_case(tmp_path: Path, env: support.Env) -> SearchCase:
+def search_case(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> SearchCase:
     """Give each row its own SearchCase.
 
     Returns:
         The row's SearchCase.
 
     """
-    return SearchCase(tmp_path, env=env)
+    return SearchCase(tmp_path, env=env, task_run=task_run)
 
 
 def test_only_the_find_that_raises_the_figure_is_staged(
@@ -751,14 +740,16 @@ class QuietSteps(SearchCase):
 
 
 @fixture
-def quiet_steps(tmp_path: Path, env: support.Env) -> QuietSteps:
+def quiet_steps(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> QuietSteps:
     """Give each row its own QuietSteps.
 
     Returns:
         The row's QuietSteps.
 
     """
-    return QuietSteps(tmp_path, env=env)
+    return QuietSteps(tmp_path, env=env, task_run=task_run)
 
 
 def test_a_rust_merge_that_succeeds_prints_nothing(quiet_steps: QuietSteps) -> None:

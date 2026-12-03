@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=mise/action-files.sh
+. "${ORG_BELT_DIR:?}/action-files.sh"
+files=() && workflow_files files
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:signer-pin: no workflows, skipped"
+  exit 0
+}
+# shellcheck source=mise/identity.sh
+. "${ORG_BELT_DIR}/identity.sh"
+owner=$(org_identity owner)
+repo=$(org_identity repo)
+signer=$(org_identity signer-workflow)
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" signer-pin "${owner}/${repo}" \
+  "${signer}" "${files[@]}"

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, template_drift
+from belt import template_drift
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -62,19 +62,6 @@ def same[T](got: T, want: T, msg: str = "") -> None:
     assert got == want, msg or None
 
 
-def body() -> str:
-    """Read audit:template-pins' run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
-
-
 def template(*shas: str) -> str:
     """Write a template pinning the canon at some SHAs, beside a foreign pin.
 
@@ -107,8 +94,11 @@ def window(pin_tag: str, age_hours: int, since: str) -> list[str]:
 class Planted:
     """Planted templates in a tree of dated commits."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant a tree whose first commit, day 0, touches mise/."""
+        self.task_run = task_run
         self.make_env = env
         self.tree = tmp_path
         self.env = self.make_env(
@@ -186,7 +176,7 @@ class Planted:
             The finished process.
 
         """
-        as_mise = support.task_run(TASK, body())
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -210,14 +200,14 @@ class Planted:
 
 
 @fixture
-def planted(tmp_path: Path, env: support.Env) -> Planted:
+def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env)
+    return Planted(tmp_path, env=env, task_run=task_run)
 
 
 def test_no_templates_is_skipped_by_name(planted: Planted) -> None:

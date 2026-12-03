@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, nested_permissions
+from belt import nested_permissions
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -56,19 +56,6 @@ def same[T](got: T, want: T, msg: str = "") -> None:
     assert got == want, msg or None
 
 
-def body() -> str:
-    """Read lint:nested-permissions' run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
-
-
 def ok(checked: int) -> list[str]:
     """Build the summary line for some checked workflows.
 
@@ -94,9 +81,15 @@ class Nested:
     """Planted workflows; the lint's verdict on them."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, track: support.Track
+        self,
+        tmp_path: Path,
+        *,
+        env: support.Env,
+        track: support.Track,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant an empty workflows directory."""
+        self.task_run = task_run
         self.make_env = env
         self.track_tree = track
         self.tree = tmp_path
@@ -136,7 +129,7 @@ class Nested:
 
         """
         self.track_tree(self.tree)
-        as_mise = support.task_run(TASK, body())
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -148,14 +141,16 @@ class Nested:
 
 
 @fixture
-def nested(tmp_path: Path, env: support.Env, track: support.Track) -> Nested:
+def nested(
+    tmp_path: Path, env: support.Env, track: support.Track, task_run: support.TaskRunner
+) -> Nested:
     """Give each row its own Nested.
 
     Returns:
         The row's Nested.
 
     """
-    return Nested(tmp_path, env=env, track=track)
+    return Nested(tmp_path, env=env, track=track, task_run=task_run)
 
 
 def test_no_workflows_is_skipped_by_name(nested: Nested) -> None:

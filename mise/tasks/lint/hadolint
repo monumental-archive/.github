@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+files=() && org_tracked_read files ':!vendor/**' "Dockerfile" "*/Dockerfile" "*.Dockerfile" "Dockerfile.*" "*/Dockerfile.*"
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:hadolint: no Dockerfile tracked, skipped"
+  exit 0
+}
+printf '%s\0' "${files[@]}" | xargs -0 hadolint --failure-threshold style --no-color
+count=$(printf '%s\0' "${files[@]}" | tr -cd '\0' | wc -c | tr -d " ")
+echo "lint:hadolint: ${count} Dockerfile(s) clean at style threshold"

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# From the belt (#445). The walk is a delivered script, not a body:
+# fix:input-forwarding consumes these findings as its API, and a nested
+# `mise run` was how it used to reach them — the #82 race, in the file
+# that documents it (#764).
+bash "${ORG_BELT_DIR:?}/input-forwarding.sh"

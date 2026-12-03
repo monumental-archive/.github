@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+org_tracked_has security/identity.toml || {
+  echo "lint:tracks: no tracked security/identity.toml, not the canon, skipped"
+  exit 0
+}
+missing=""
+for f in slsa/levels.toml slsa/requirements.toml docs/direction.md \
+  docs/source-track.md docs/build-track.md docs/dependency-track.md; do
+  org_tracked_has "${f}" || missing="${missing} ${f}"
+done
+[[ -z ${missing} ]] || {
+  org_finding "" "on the canon, and input(s) this render reads are missing:${missing}" \
+    "a canon-only check reds on a missing input, never skips (#738)."
+  exit 1
+}
+tmp=$(mktemp -d)
+cp -R docs "${tmp}/docs"
+cp -R slsa "${tmp}/slsa"
+(cd "${tmp}" && bash "${ORG_BELT_DIR:?}/tracks.sh" > /dev/null 2>&1) || {
+  org_finding "" "the render itself failed — run fix:tracks for the error"
+  exit 1
+}
+drift=0
+for doc in direction source-track build-track dependency-track; do
+  diff -u "docs/${doc}.md" "${tmp}/docs/${doc}.md" || drift=1
+done
+if [[ ${drift} -ne 0 ]]; then
+  org_finding "" "a rendered table drifted from slsa/*.toml — edit the" \
+    "data and run fix:tracks; the table cells are render output (#349 S2)"
+  exit 1
+fi
+echo "lint:tracks: ok"

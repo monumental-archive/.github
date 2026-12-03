@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import bash_portability, decoded
+from belt import bash_portability
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -59,19 +59,6 @@ def same[T](got: T, want: T, msg: str = "") -> None:
     assert got == want, msg or None
 
 
-def body() -> str:
-    """Read lint:bash-portability's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
-
-
 def red(*lines: str) -> list[str]:
     """Build the bash 4+ message with some hit lines.
 
@@ -99,8 +86,11 @@ def clean(count: int) -> str:
 class Planted:
     """A planted git tree."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant an empty tree."""
+        self.task_run = task_run
         self.make_env = env
         self.tree = tmp_path
         self.env = self.make_env(
@@ -151,7 +141,7 @@ class Planted:
             The finished process.
 
         """
-        as_mise = support.task_run(TASK, body())
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -163,14 +153,14 @@ class Planted:
 
 
 @fixture
-def planted(tmp_path: Path, env: support.Env) -> Planted:
+def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env)
+    return Planted(tmp_path, env=env, task_run=task_run)
 
 
 def test_nothing_to_check_is_skipped(planted: Planted) -> None:

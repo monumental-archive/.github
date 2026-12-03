@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+detail=() && own=.config/mise/conf.d/belt-dir.toml && stray=()
+org_tracked_read detail .config/mise/
+for f in ${detail[@]+"${detail[@]}"}; do
+  if [[ ${f} == "${own}" ]] && org_tracked_has mise/config.toml; then continue; fi
+  stray+=("${f}")
+done
+if [[ -n ${stray[0]+set} ]]; then
+  org_finding "" "the belt's link and lock live in .config/mise/; a repository's" \
+    "own config is mise.toml at its root. Tracked there:" "${stray[@]}"
+  exit 1
+fi
+allowed=" but the canon's statement, ${own}"
+echo "lint:belt-link: nothing tracked under .config/mise/${detail[0]+${allowed}}"

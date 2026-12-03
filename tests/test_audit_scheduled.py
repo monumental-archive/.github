@@ -24,7 +24,6 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -44,19 +43,6 @@ RETIRED = "repo-" + "audit.yml"
 CONFIG = '[tasks."audit:fuzz"]\nrun = "x"\n\n[tasks."audit:mutants"]\nrun = "x"\n'
 
 
-def body() -> str:
-    """Read lint:audit-scheduled's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks["lint:audit-scheduled"], "lint:audit-scheduled")
-    return decoded.as_str(task["run"], "lint:audit-scheduled.run")
-
-
 class Scheduled:
     """A planted belt config and workflows; the lint's verdict on them."""
 
@@ -67,8 +53,10 @@ class Scheduled:
         belt: support.Belt,
         env: support.Env,
         track: support.Track,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant a tree with two belt audit tasks and a stub belt."""
+        self.task_run = task_run
         self.plant_belt = belt
         self.make_env = env
         self.track_tree = track
@@ -104,7 +92,7 @@ class Scheduled:
         if untracked:
             rm = [GIT, "rm", "-q", "--cached", "--", *untracked]
             subprocess.run(rm, cwd=self.tree, env=self.env, check=True)
-        as_mise = support.task_run("lint:audit-scheduled", body())
+        as_mise = self.task_run("lint:audit-scheduled")
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -117,7 +105,11 @@ class Scheduled:
 
 @fixture
 def scheduled(
-    tmp_path: Path, belt: support.Belt, env: support.Env, track: support.Track
+    tmp_path: Path,
+    belt: support.Belt,
+    env: support.Env,
+    track: support.Track,
+    task_run: support.TaskRunner,
 ) -> Scheduled:
     """Give each row its own Scheduled.
 
@@ -125,7 +117,7 @@ def scheduled(
         The row's Scheduled.
 
     """
-    return Scheduled(tmp_path, belt=belt, env=env, track=track)
+    return Scheduled(tmp_path, belt=belt, env=env, track=track, task_run=task_run)
 
 
 def test_mutants_scheduled_by_its_own_workflow(scheduled: Scheduled) -> None:
@@ -188,8 +180,10 @@ class OwnTasks:
         canon: support.Canon,
         env: support.Env,
         track: support.Track,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant a consumer tree (no belt config) defining one audit task."""
+        self.task_run = task_run
         self.plant_belt = belt
         self.plant_canon = canon
         self.make_env = env
@@ -223,7 +217,7 @@ class OwnTasks:
 
         """
         self.track_tree(self.tree)
-        as_mise = support.task_run("lint:audit-scheduled", body())
+        as_mise = self.task_run("lint:audit-scheduled")
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -241,6 +235,7 @@ def own_tasks(
     canon: support.Canon,
     env: support.Env,
     track: support.Track,
+    task_run: support.TaskRunner,
 ) -> OwnTasks:
     """Give each row its own OwnTasks.
 
@@ -248,7 +243,9 @@ def own_tasks(
         The row's OwnTasks.
 
     """
-    return OwnTasks(tmp_path, belt=belt, canon=canon, env=env, track=track)
+    return OwnTasks(
+        tmp_path, belt=belt, canon=canon, env=env, track=track, task_run=task_run
+    )
 
 
 def test_the_own_audits_caller_collects_them(own_tasks: OwnTasks) -> None:

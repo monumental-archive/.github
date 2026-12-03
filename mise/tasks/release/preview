@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if org_tracked_has .github/workflows/release.yml; then stele derive version --git-dir .; else echo "release:preview: no release.yml, skipped"; fi

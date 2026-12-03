@@ -316,8 +316,11 @@ def test_no_lychee_is_refused_by_name(
 class Task:
     """audit:links' body under the belt's pinned lychee, offline by planting."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant a tracked tree with one markdown file linking `other.md`."""
+        self.task_run = task_run
         self.make_env = env
         if support.optional_tool("lychee") is None:
             pytest.skip("the belt's lychee is not on PATH")
@@ -341,7 +344,7 @@ class Task:
         config = decoded.load_toml((HERE / "config.toml").read_bytes())
         tasks = decoded.as_object(config["tasks"], "tasks")
         body = decoded.as_str(decoded.as_object(tasks[TASK], TASK)["run"], "run")
-        run = support.task_run(TASK, body)
+        run = self.task_run(TASK, body)
         return subprocess.run(
             run.argv,
             capture_output=True,
@@ -360,14 +363,14 @@ class Task:
 
 
 @fixture
-def task(tmp_path: Path, env: support.Env) -> Task:
+def task(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Task:
     """Give each row its own Task.
 
     Returns:
         The row's Task.
 
     """
-    return Task(tmp_path, env=env)
+    return Task(tmp_path, env=env, task_run=task_run)
 
 
 def test_a_broken_link_is_the_record_and_lychee_s_red(task: Task) -> None:

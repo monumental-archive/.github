@@ -49,19 +49,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-def body() -> str:
-    """Read lint:signer-pin's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    task = decoded.as_object(tasks["lint:signer-pin"], "lint:signer-pin")
-    return decoded.as_str(task["run"], "lint:signer-pin's run")
-
-
 def signer() -> str:
     """Read the signer workflow the identity declares.
 
@@ -84,7 +71,7 @@ def workflow(extra: str = "") -> str:
 
 
 def lint(
-    files: dict[str, str], *, env: support.Env
+    files: dict[str, str], *, env: support.Env, task_run: support.TaskRunner
 ) -> subprocess.CompletedProcess[str]:
     """Run the task's body in a git tree tracking these files.
 
@@ -108,7 +95,7 @@ def lint(
             path.write_text(text, encoding="utf-8")
         subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
         subprocess.run([GIT, "add", "--", *files], cwd=tree, env=environ, check=True)
-        as_mise = support.task_run("lint:signer-pin", body())
+        as_mise = task_run("lint:signer-pin")
         return subprocess.run(
             as_mise.argv,
             cwd=tree,
@@ -120,21 +107,27 @@ def lint(
 
 
 # The `uses:` lines are the signer identity, and nothing else is (#317).
-def test_the_uses_lines_alone_pass(env: support.Env) -> None:
+def test_the_uses_lines_alone_pass(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The baseline: one digest, no pin file."""
-    done = lint({".github/workflows/sign.yml": workflow()}, env=env)
+    done = lint({".github/workflows/sign.yml": workflow()}, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert f"lint:signer-pin: all signer references agree on {SHA}\n" == done.stdout
 
 
-def test_no_workflows_is_skipped_by_name(env: support.Env) -> None:
+def test_no_workflows_is_skipped_by_name(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """No tracked workflow, an untracked one beside: the task skips."""
-    done = lint({"README": "x\n"}, env=env)
+    done = lint({"README": "x\n"}, env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "lint:signer-pin: no workflows, skipped\n"
 
 
-def test_a_pin_file_beside_them_is_refused(env: support.Env) -> None:
+def test_a_pin_file_beside_them_is_refused(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """security/signer.pin back, even agreeing, is the second copy."""
     done = lint(
         {
@@ -142,6 +135,7 @@ def test_a_pin_file_beside_them_is_refused(env: support.Env) -> None:
             "security/signer.pin": f"{SHA}\n",
         },
         env=env,
+        task_run=task_run,
     )
     assert done.returncode == 1
     assert (
@@ -150,11 +144,13 @@ def test_a_pin_file_beside_them_is_refused(env: support.Env) -> None:
     ) in done.stderr
 
 
-def test_a_workflow_reading_the_pin_is_refused(env: support.Env) -> None:
+def test_a_workflow_reading_the_pin_is_refused(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A step still reading the deleted file is named."""
     step = "      - run: cat security/signer.pin\n"
     reader = workflow("  verify:\n    steps:\n" + step)
-    done = lint({".github/workflows/sign.yml": reader}, env=env)
+    done = lint({".github/workflows/sign.yml": reader}, env=env, task_run=task_run)
     assert done.returncode == 1
     assert (
         "lint:signer-pin: workflows read security/signer.pin (on a non-comment"

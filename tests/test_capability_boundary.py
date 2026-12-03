@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import capability_boundary, decoded
+from belt import capability_boundary
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -52,19 +52,6 @@ def same[T](got: T, want: T, msg: str = "") -> None:
     assert got == want, msg or None
 
 
-def body() -> str:
-    """Read lint:capability-boundary's run body from the belt's config.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    task = decoded.as_object(tasks[TASK], TASK)
-    return decoded.as_str(task["run"], f"{TASK}.run")
-
-
 def red(*files: str) -> list[str]:
     """Build the red message naming some workflows.
 
@@ -83,9 +70,15 @@ class Boundary:
     """Planted workflows; the boundary's verdict on them."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, track: support.Track
+        self,
+        tmp_path: Path,
+        *,
+        env: support.Env,
+        track: support.Track,
+        task_run: support.TaskRunner,
     ) -> None:
         """Plant an empty workflows directory."""
+        self.task_run = task_run
         self.make_env = env
         self.track_tree = track
         self.tree = tmp_path
@@ -125,7 +118,7 @@ class Boundary:
 
         """
         self.track_tree(self.tree)
-        as_mise = support.task_run(TASK, body())
+        as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -137,14 +130,16 @@ class Boundary:
 
 
 @fixture
-def boundary(tmp_path: Path, env: support.Env, track: support.Track) -> Boundary:
+def boundary(
+    tmp_path: Path, env: support.Env, track: support.Track, task_run: support.TaskRunner
+) -> Boundary:
     """Give each row its own Boundary.
 
     Returns:
         The row's Boundary.
 
     """
-    return Boundary(tmp_path, env=env, track=track)
+    return Boundary(tmp_path, env=env, track=track, task_run=task_run)
 
 
 def test_no_workflows_is_skipped_by_name(boundary: Boundary) -> None:

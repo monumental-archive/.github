@@ -70,16 +70,6 @@ def depends_of(task: dict[str, object]) -> list[object]:
     return decoded.as_array(task.get("depends") or [], "depends")
 
 
-def run_of(name: str) -> str:
-    """Read one belt task's `run` body.
-
-    Returns:
-        The bash the task runs.
-
-    """
-    return decoded.as_str(tasks()[name]["run"], f"tasks.{name}.run")
-
-
 def named(entry: object) -> str:
     """Spell one `depends` entry as a task name or pattern.
 
@@ -434,8 +424,16 @@ def test_every_leg_is_one_line_of_the_task() -> None:
 class Selection:
     """MUTANTS_LEG selects one leg; unset, every leg runs."""
 
-    def __init__(self, tmp_path: Path, *, belt: support.Belt, env: support.Env) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        belt: support.Belt,
+        env: support.Env,
+        task_run: support.TaskRunner,
+    ) -> None:
         """Plant a belt of the real body and stub legs that only say they ran."""
+        self.task_run = task_run
         self.plant_belt = belt
         self.make_env = env
         tmp = tmp_path
@@ -451,7 +449,7 @@ class Selection:
             The finished process.
 
         """
-        as_mise = support.task_run("audit:mutants", run_of("audit:mutants"))
+        as_mise = self.task_run("audit:mutants")
         return subprocess.run(
             as_mise.argv,
             cwd=self.belt,
@@ -463,14 +461,16 @@ class Selection:
 
 
 @fixture
-def selection(tmp_path: Path, belt: support.Belt, env: support.Env) -> Selection:
+def selection(
+    tmp_path: Path, belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> Selection:
     """Give each row its own Selection.
 
     Returns:
         The row's Selection.
 
     """
-    return Selection(tmp_path, belt=belt, env=env)
+    return Selection(tmp_path, belt=belt, env=env, task_run=task_run)
 
 
 def test_unset_runs_every_leg(selection: Selection) -> None:

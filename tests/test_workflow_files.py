@@ -96,21 +96,6 @@ def task_table(task: str) -> dict[str, object]:
     return decoded.as_object(tasks[task], task)
 
 
-def body(task: str) -> str:
-    """Read a task's run body as mise renders it (raw markers dropped).
-
-    Returns:
-        The bash the task runs.
-
-    """
-    run = decoded.as_str(task_table(task)["run"], f"{task}.run")
-    return "".join(
-        line
-        for line in run.splitlines(keepends=True)
-        if line.strip() not in {"{% raw %}", "{% endraw %}"}
-    )
-
-
 def task_env(task: str) -> dict[str, str]:
     """Read a task's own env table.
 
@@ -125,8 +110,11 @@ def task_env(task: str) -> dict[str, str]:
 class Planted:
     """A planted git repository and the belt's tasks run in it."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Plant an empty repository."""
+        self.task_run = task_run
         self.make_env = env
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
@@ -177,7 +165,7 @@ class Planted:
             The finished process.
 
         """
-        as_mise = support.task_run(task, body(task))
+        as_mise = self.task_run(task)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -189,14 +177,14 @@ class Planted:
 
 
 @fixture
-def planted(tmp_path: Path, env: support.Env) -> Planted:
+def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env)
+    return Planted(tmp_path, env=env, task_run=task_run)
 
 
 class Untracked(Planted):
@@ -216,14 +204,16 @@ class Untracked(Planted):
 
 
 @fixture
-def untracked(tmp_path: Path, env: support.Env) -> Untracked:
+def untracked(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> Untracked:
     """Give each row its own Untracked.
 
     Returns:
         The row's Untracked.
 
     """
-    return Untracked(tmp_path, env=env)
+    return Untracked(tmp_path, env=env, task_run=task_run)
 
 
 def test_lint_actions(untracked: Untracked) -> None:

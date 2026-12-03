@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=mise/action-files.sh
+. "${ORG_BELT_DIR:?}/action-files.sh"
+files=() && action_files files
+[[ -n ${files[0]+set} ]] || {
+  echo "fix:actions: no workflows or actions, skipped"
+  exit 0
+}
+printf '%s\0' "${files[@]}" | xargs -0 pinact run --config "${ORG_BELT_DIR}/pinact.yaml"

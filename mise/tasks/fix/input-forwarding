@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+missing=$(bash "${ORG_BELT_DIR:?}/input-forwarding.sh" 2>&1 | awk '
+/does not forward universal/ {
+  for (i = 4; i < NF; i++)
+    if ($i == "forward" && $(i + 1) == "universal") print $(i - 3), $(i + 2), $(i + 3)
+}' || true)
+if [[ -z ${missing} ]]; then
+  echo "fix:input-forwarding: nothing to fix"
+  exit 0
+fi
+while read -r loc kind key; do
+  [[ -n ${loc} ]] || continue
+  file="${loc%%:*}"
+  jobname="${loc##*:}"
+  # shellcheck disable=SC2016  # ${{ }} is GitHub's expression syntax, written
+  # literally into the workflow — expanding it here is the defect
+  if [[ ${kind} == "secret" ]]; then
+    blk="secrets:"
+    val='${{ secrets.'"${key}"' }}'
+  else
+    blk="with:"
+    val='${{ inputs.'"${key}"' }}'
+  fi
+  awk -v job="${jobname}" -v key="${key}" -v blk="${blk}" -v val="${val}" '
+  { print }
+  /^  [A-Za-z0-9_-]+:/ { cur = $1; sub(/:.*/, "", cur) }
+  cur == job && $0 ~ "^    " blk "$" && !done { printf "      %s: %s\n", key, val; done = 1 }
+  ' "${file}" > "${file}.fix-tmp" && mv "${file}.fix-tmp" "${file}"
+  echo "fix:input-forwarding: ${file}:${jobname} += ${key}"
+done <<< "${missing}"
+echo "fix:input-forwarding: review the inserted expressions; rerun mise run lint:input-forwarding and lint:actions"

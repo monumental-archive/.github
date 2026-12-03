@@ -12,7 +12,7 @@ logic (#1911). Two halves:
   violation, and each hit's number is its line's in what is left, as
   `grep -v | grep -n` numbered it. A named file that is not a regular
   file is counted and not read.
-  EXIT traps in the shell files and mise configs: belt/exit_trap.py,
+  EXIT traps in the shell files, task files among them (#2189): belt/exit_trap.py,
   its findings its own; a regular file it cannot decode as UTF-8 is
   exit 2, by name.
 
@@ -24,7 +24,7 @@ empty lines dropped). Either half red is exit 1; else one line with
 the number of workflows and shell files.
 
 Usage:
-  belt bash-portability WORKFLOW... -- SCRIPT... -- CONFIG...
+  belt bash-portability --workflows WORKFLOW... --scripts SCRIPT...
 
 Each file is read as bytes, as grep reads it. Exit 0 when clean, 1 on
 a finding, 2 on a usage or read error. Stdlib only.
@@ -234,7 +234,6 @@ class Args(argparse.Namespace):
 
     workflows: list[str]
     scripts: list[str]
-    configs: list[str]
 
 
 def main(argv: list[str]) -> int:
@@ -253,13 +252,12 @@ def main(argv: list[str]) -> int:
         "--workflows", nargs="*", default=list[str](), metavar="WORKFLOW"
     )
     parser.add_argument("--scripts", nargs="*", default=list[str](), metavar="SCRIPT")
-    parser.add_argument("--configs", nargs="*", default=list[str](), metavar="CONFIG")
     args = parser.parse_args(argv, namespace=Args())
-    flows, scripts, configs = args.workflows, args.scripts, args.configs
+    flows, scripts = args.workflows, args.scripts
     files = flows + scripts
     try:
         found = "".join(hits(n, read(Path(n))) for n in files if Path(n).is_file())
-        trapped = traps([*scripts, *configs])
+        trapped = traps(scripts)
     except ValueError as err:
         findings.finding("", str(err))
         return EXIT_ERROR

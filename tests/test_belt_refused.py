@@ -11,13 +11,12 @@ parent's belt answers.
 Each row plants a consumer and the cache trees of two shas, A and B,
 each a whole belt (support.belt) whose config.toml is a stub holding
 the belt's REAL `ORG_BELT_DIR`, `ORG_BELT_REFUSED` and `BASH_ENV`
-lines and its `[task_config]` shell, read out of mise/config.toml, plus
-one task. A link is planted as the hooks' `belt` job makes it: the link
+lines, read out of mise/config.toml, plus one file task (#2189). A link is planted as the hooks' `belt` job makes it: the link
 and the statement beside it (support.belt_statement). A real mise
 renders the templates, as it does for every task (`{{ cwd }}` is mise's
 own, so nothing else renders it truly); the value it renders is then
-handed to the task body as mise hands it, under support.task_run, and
-one row runs the task through mise itself.
+handed to the task's file as mise hands it, under the `task_run`
+fixture, and one row runs the task through mise itself.
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ CANON = support.CANON
 A = "a" * 40
 B = "b" * 40
 TASK = "lint:probe"
-BODY = "echo ran"
+PROBE = "#!/usr/bin/env bash\nset -euo pipefail\necho ran\n"
 OWNER_REPO = "example-org/.github"
 REMEDY = "Run: lefthook run post-checkout"
 
@@ -45,23 +44,29 @@ def belt_lines() -> str:
     """Read the belt's own lines this stub carries, verbatim.
 
     Returns:
-        A TOML document: the three `[env]` lines and the task shell.
+        A TOML document: the three `[env]` lines and the probe task.
 
     """
     config = CANON / "mise" / "config.toml"
     found = support.config_lines(
         config, "env", "ORG_BELT_DIR", "ORG_BELT_REFUSED", "BASH_ENV"
-    ) | support.config_lines(config, "task_config", "shell")
+    )
     return (
         "[env]\n"
         f"{found['ORG_BELT_DIR']}\n"
         f"{found['ORG_BELT_REFUSED']}\n"
         f"{found['BASH_ENV']}\n"
-        "[task_config]\n"
-        f"{found['shell']}\n"
         f'[tasks."{TASK}"]\n'
-        f"run = '{BODY}'\n"
+        'file = "{{ env.ORG_BELT_DIR }}/tasks/lint/probe"\n'
     )
+
+
+def probe(tree: Path) -> None:
+    """Write the probe task's file into a planted belt, executable."""
+    path = tree / "mise" / "tasks" / "lint" / "probe"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(PROBE, encoding="utf-8")
+    path.chmod(0o755)
 
 
 def run(
@@ -109,8 +114,16 @@ def stub(tree: Path, sha: str, name: str = "gate.yml") -> None:
 class Planted:
     """The cache trees of A and B, and a consumer with no pin yet."""
 
-    def __init__(self, tmp_path: Path, *, belt: support.Belt, env: support.Env) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        belt: support.Belt,
+        env: support.Env,
+        task_run: support.TaskRunner,
+    ) -> None:
         """Plant both cache trees and an empty consumer repository."""
+        self.task_run = task_run
         self.plant_belt = belt
         self.make_env = env
         self.tmp = tmp_path
@@ -121,6 +134,7 @@ class Planted:
         for sha in (A, B):
             tree = self.tmp / "cache" / "org-belt" / sha
             self.plant_belt(tree, stubs={"config.toml": stub})
+            probe(tree)
             self.trees[sha] = tree
         self.repo = self.tmp / "consumer"
         self.repo.mkdir()
@@ -197,17 +211,17 @@ class Planted:
         return {k: decoded.as_str(v, k) for k, v in loaded.items()}
 
     def task(self, where: Path, **extra: str) -> subprocess.CompletedProcess[str]:
-        """Run the probe's body as mise runs a task body, in `where`.
+        """Run the probe's file as mise runs a task, in `where`.
 
         ORG_BELT_REFUSED and BASH_ENV are what mise rendered there, so
-        the body meets the refusal exactly as a belt task does.
+        the file meets the refusal exactly as a belt task does.
 
         Returns:
             The run.
 
         """
         rendered = self.rendered(where, **extra)
-        as_mise = support.task_run(TASK, BODY)
+        as_mise = self.task_run(TASK, PROBE)
         given = {k: rendered[k] for k in ("ORG_BELT_REFUSED", "BASH_ENV")}
         return run(as_mise.argv, where, self.env(**(extra | as_mise.env | given)))
 
@@ -226,14 +240,16 @@ class Planted:
 
 
 @fixture
-def planted(tmp_path: Path, belt: support.Belt, env: support.Env) -> Planted:
+def planted(
+    tmp_path: Path, belt: support.Belt, env: support.Env, task_run: support.TaskRunner
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, belt=belt, env=env)
+    return Planted(tmp_path, belt=belt, env=env, task_run=task_run)
 
 
 def test_a_link_to_another_pin_refuses(planted: Planted) -> None:
@@ -318,6 +334,7 @@ def test_a_belt_named_by_the_global_carrier_runs(planted: Planted) -> None:
 def test_the_canons_own_tree_runs(planted: Planted, belt: support.Belt) -> None:
     """Carrier 2: the tree is its own belt, whatever stub or link it holds."""
     belt(planted.repo, stubs={"config.toml": belt_lines()})
+    probe(planted.repo)
     statement = ".config/mise/conf.d/belt-dir.toml"
     own = support.config_lines(CANON / statement, "env", "ORG_BELT_DIR")
     planted.pin(planted.repo, B)
@@ -357,16 +374,23 @@ def test_a_tree_with_no_pin_runs(planted: Planted) -> None:
 class OnlyTasksRefuse(Planted):
     """A refused tree: mise's own commands still work, so the remedy can run."""
 
-    def __init__(self, tmp_path: Path, *, belt: support.Belt, env: support.Env) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        belt: support.Belt,
+        env: support.Env,
+        task_run: support.TaskRunner,
+    ) -> None:
         """Plant the refused tree: pin B, link A."""
-        super().__init__(tmp_path, belt=belt, env=env)
+        super().__init__(tmp_path, belt=belt, env=env, task_run=task_run)
         self.pin(self.repo, B)
         self.link(self.repo, A)
 
 
 @fixture
 def only_tasks_refuse(
-    tmp_path: Path, belt: support.Belt, env: support.Env
+    tmp_path: Path, belt: support.Belt, env: support.Env, task_run: support.TaskRunner
 ) -> OnlyTasksRefuse:
     """Give each row its own OnlyTasksRefuse.
 
@@ -374,7 +398,7 @@ def only_tasks_refuse(
         The row's OnlyTasksRefuse.
 
     """
-    return OnlyTasksRefuse(tmp_path, belt=belt, env=env)
+    return OnlyTasksRefuse(tmp_path, belt=belt, env=env, task_run=task_run)
 
 
 def test_mise_env_exits_0(only_tasks_refuse: OnlyTasksRefuse) -> None:

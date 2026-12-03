@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+command -v tsc > /dev/null || {
+  org_finding "" "tsc missing from the belt"
+  exit 1
+}
+list="${ORG_BELT_DIR:?}/tsc-flags.txt"
+[[ -f ${list} ]] || {
+  org_finding "" "${list} missing from the belt"
+  exit 1
+}
+known=$({
+  grep -oE '^--[a-zA-Z]+' "${list}"
+  sed -n 's/^# adjudicated: \([a-zA-Z]*\) .*/--\1/p' "${list}"
+} | sort -u)
+version=$(tsc --version | tr -d '\n')
+have=$(tsc --all | sed -n '/^### Type Checking/,/^### Watch/p' \
+  | awk '/^--/{name=$1} /^type: boolean/{print name}' | tr -d ',' | sort -u)
+unruled=$(comm -23 <(echo "${have}") <(echo "${known}"))
+if [[ -n ${unruled} ]]; then
+  IFS=$'\n' read -r -d '' -a detail <<< "${unruled}" || true
+  org_finding "" "${version} has type-checking options the org has not ruled on:" ${detail[@]+"${detail[@]}"} \
+    "pass it in mise/tsc-flags.txt, or add an '# adjudicated:' line saying why not"
+  exit 1
+fi
+echo "lint:tsc-flags: every type-checking option of ${version} is passed or ruled"

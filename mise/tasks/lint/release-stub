@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+org_tracked_has .github/workflows/release.yml || {
+  echo "lint:release-stub: no release.yml, not a versioned repo, skipped"
+  exit 0
+}
+# shellcheck source=mise/identity.sh
+. "${ORG_BELT_DIR:?}/identity.sh"
+canon_owner=$(org_identity owner)
+canon_repo=$(org_identity repo)
+canon="${canon_owner}/${canon_repo}"
+canon_re="${canon//./\\.}"
+bad=""
+for f in .github/workflows/release.yml .github/workflows/publish.yml; do
+  if ! org_tracked_has "${f}"; then
+    bad="${bad} ${f}(missing)"
+  # In the canon itself these two files ARE the reusable implementations
+  # (they declare workflow_call), not caller stubs; the canon's wiring is
+  # self-release.yml's local `uses:`, exercised on every push to main.
+  elif grep -qE "^[[:space:]]+workflow_call:" "${f}"; then
+    continue
+  elif ! grep -qE "uses: ${canon_re}/.github/workflows/(release|publish)\.yml@[0-9a-f]{40}|uses: \./\.github/workflows/(release|publish)\.yml" "${f}"; then
+    bad="${bad} ${f}(no pinned org uses)"
+  fi
+done
+# Tracked, not merely present: the release runs from a checkout of the
+# ref, so an untracked file on somebody's disk is not the file the
+# deriver will read.
+changelog=ok
+org_tracked_has CHANGELOG.md || changelog=missing
+if [[ -n ${bad} ]]; then
+  org_finding "" "versioned repo with broken release stubs:${bad}" \
+    "copy scaffold/ from ${canon}; the publish.yml filename is load-bearing"
+fi
+if [[ ${changelog} == missing ]]; then
+  org_finding "" "versioned repo with no tracked root CHANGELOG.md" \
+    "copy scaffold/CHANGELOG.md from ${canon}; the release path derives its notes into it"
+fi
+if [[ -n ${bad} || ${changelog} == missing ]]; then
+  exit 1
+fi
+echo "lint:release-stub: ok"

@@ -18,7 +18,6 @@ from pathlib import Path
 
 import pytest
 
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -34,32 +33,14 @@ NAME = "lint:release-planned"
 RELEASE = "chore: release v1.0.0 (#9)\n\nMerging this PR is the commitment point.\n"
 
 
-def body() -> str:
-    """Read the lint's run string as mise would render it.
-
-    Returns:
-        The task body with any `{% raw %}` / `{% endraw %}` lines removed.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    task = decoded.as_object(tasks[NAME], NAME)
-    run = decoded.as_str(task["run"], "the task's run")
-    return "".join(
-        line
-        for line in run.splitlines(keepends=True)
-        if line.strip() not in {"{% raw %}", "{% endraw %}"}
-    )
-
-
-BODY = body()
-
-
 class History:
     """A scratch repository whose commits a row builds one at a time."""
 
-    def __init__(self, root: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, root: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Initialise an empty repository at `root`."""
+        self.task_run = task_run
         self.make_env = env
         self.root = root
         self.env = self.make_env()
@@ -107,7 +88,7 @@ class History:
             The finished process, stdout and stderr captured as text.
 
         """
-        as_mise = support.task_run("lint:release-planned", BODY)
+        as_mise = self.task_run("lint:release-planned")
         return subprocess.run(
             as_mise.argv,
             cwd=self.root,
@@ -121,12 +102,16 @@ class History:
 class ReleasePlanned:
     """Green where planned, red with both commits and the count, else skip."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Build a history with one commit on the default branch."""
         self.make_env = env
         if GIT is None or BASH is None:
             pytest.skip("git (or bash) not on PATH")
-        self.repo = History(Path(str(tmp_path)).resolve(), env=self.make_env)
+        self.repo = History(
+            Path(str(tmp_path)).resolve(), env=self.make_env, task_run=task_run
+        )
         self.planned = self.repo.commit("fix: the commit the release was planned at")
 
     def assert_out(self, line: str) -> None:
@@ -145,14 +130,16 @@ class ReleasePlanned:
 
 
 @fixture
-def release_planned(tmp_path: Path, env: support.Env) -> ReleasePlanned:
+def release_planned(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> ReleasePlanned:
     """Give each row its own ReleasePlanned.
 
     Returns:
         The row's ReleasePlanned.
 
     """
-    return ReleasePlanned(tmp_path, env=env)
+    return ReleasePlanned(tmp_path, env=env, task_run=task_run)
 
 
 def test_a_release_on_its_planned_commit_is_green(

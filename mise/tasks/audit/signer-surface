@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+org_tracked_has security/identity.toml || {
+  echo "audit:signer-surface: no tracked security/identity.toml, not the canon, skipped"
+  exit 0
+}
+org_tracked_has security/signing-surface.toml || {
+  org_finding "" "on the canon, and the input this leg reads is missing: security/signing-surface.toml" \
+    "the declaration is one half of the reconciliation, so without it" \
+    "there is nothing to compare the signer against; a canon-only audit" \
+    "reds on a missing input, never skips (#738)."
+  exit 1
+}
+command -v gh > /dev/null || {
+  org_finding "" "gh missing"
+  exit 1
+}
+# shellcheck source=mise/identity.sh
+. "${ORG_BELT_DIR:?}/identity.sh"
+signer_wf=$(org_identity signer-workflow)
+signer_repo="${signer_wf%%/.github/*}"
+signer_path="${signer_wf#"${signer_repo}"/}"
+if ! signer=$(gh api "repos/${signer_repo}/contents/${signer_path}" \
+  -H "Accept: application/vnd.github.raw" 2> /dev/null); then
+  org_finding "" "could not read the signer's sign.yml — no comparison was made"
+  exit 1
+fi
+# The allowlist arms: URL-shaped case patterns inside the validate step.
+live=$(grep -oE '^[[:space:]]+https://[^)]+\)' <<< "${signer}" \
+  | sed 's|[[:space:]]*||; s|)$||' | sort -u)
+declared=$(sed -n 's|^type = "\(.*\)"$|\1|p' security/signing-surface.toml | sort -u)
+fail=""
+while IFS= read -r t; do
+  [[ -n ${t} ]] || continue
+  grep -qxF "${t}" <<< "${declared}" \
+    || fail="${fail}
+  allowlist arm has no declared row: ${t}"
+done <<< "${live}"
+while IFS= read -r t; do
+  [[ -n ${t} ]] || continue
+  grep -qxF "${t}" <<< "${live}" \
+    || fail="${fail}
+  declared type is not on the signer's allowlist: ${t}"
+done <<< "${declared}"
+# Every declared row's caller exists and actually requests the type.
+rows=$(awk '
+  /^type = / { gsub(/^type = "|"$/, ""); t = $0 }
+  /^caller = / { gsub(/^caller = "|"$/, ""); printf "%s\t%s\n", t, $0 }
+' security/signing-surface.toml)
+n=0
+while IFS=$'\t' read -r t c; do
+  [[ -n ${t} ]] || continue
+  n=$((n + 1))
+  if ! org_tracked_has "${c}"; then
+    fail="${fail}
+  declared caller does not exist: ${c} (for ${t})"
+  elif ! grep -qF "predicate-type: ${t}" "${c}"; then
+    fail="${fail}
+  declared caller ${c} does not request ${t} — dead capability"
+  fi
+done <<< "${rows}"
+[[ ${n} -gt 0 ]] || fail="${fail}
+  signing-surface.toml declares no rows — an empty declaration declares nothing"
+if [[ -n ${fail} ]]; then
+  org_finding "" "the surface and its callers disagree:${fail}" \
+    "reconcile security/signing-surface.toml with the signer's case" \
+    "statement and the callers' predicate-type lines (#349 S5)"
+  exit 1
+fi
+echo "audit:signer-surface: ${n} declared type(s), allowlist and callers agree"

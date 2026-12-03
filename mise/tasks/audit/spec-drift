@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+org_tracked_has security/identity.toml || {
+  echo "audit:spec-drift: no tracked security/identity.toml, not the canon, skipped"
+  exit 0
+}
+# Both halves have a tree input: the pin the live page is compared
+# against, and the mapping the coverage half asserts over. A canon that
+# has lost either has lost the claim, not the applicability (#738).
+missing=""
+for f in slsa/spec-source-matrix.txt slsa/requirements.toml; do
+  org_tracked_has "${f}" || missing="${missing} ${f}"
+done
+[[ -z ${missing} ]] || {
+  org_finding "" "on the canon, and input(s) this leg reads are missing:${missing}" \
+    "a canon-only audit reds on a missing input, never skips (#738)."
+  exit 1
+}
+if ! page=$(curl -sfL "https://slsa.dev/spec/v1.2/source-requirements"); then
+  org_finding "" "could not fetch the spec page — nothing was compared"
+  exit 1
+fi
+live=$(tr -d "\n" <<< "${page}" \
+  | awk 'BEGIN{RS="<tr "} /^id="/ { id=$0; sub(/^id="/,"",id); sub(/".*/,"",id); n=gsub(/<td>✓/,""); print id, n }')
+if [[ -z ${live} ]]; then
+  org_finding "" "extracted zero requirement rows — the page shape changed;" \
+    "that is itself drift: re-derive the extraction and re-map (#349 S2)"
+  exit 1
+fi
+pinned=$(grep -v "^#" slsa/spec-source-matrix.txt)
+pinned_sorted=$(sort <<< "${pinned}")
+live_sorted=$(sort <<< "${live}")
+if [[ ${pinned_sorted} != "${live_sorted}" ]]; then
+  IFS=$'\n' read -r -d '' -a detail < <(diff <(echo "${pinned_sorted}") <(echo "${live_sorted}") || true) || true
+  org_finding "" "the spec's requirement matrix moved:" "${detail[@]}" \
+    "re-map slsa/requirements.toml against the spec, then re-pin" \
+    "slsa/spec-source-matrix.txt (#349 S2, the #203 lesson)"
+  exit 1
+fi
+# COVERAGE, the half the comparison above cannot see (#123 finding 3).
+# Comparing live against pinned notices when the SPEC moves; it can
+# never notice a requirement the spec still has and slsa/requirements
+# .toml never mapped — which is precisely what #349 finding 4 was, and
+# this task's own comment used to claim it would have caught. It would
+# not have. So assert the union of every source row's `spec_ids` plus
+# the [[declined]] ids covers every id in the pin, and that no mapping
+# names an id the pin does not have (a renamed anchor left behind).
+command -v taplo > /dev/null || {
+  org_finding "" "taplo missing from the belt"
+  exit 1
+}
+reqs=$(taplo get -f slsa/requirements.toml -o json)
+mapped=$(jq -r '[(.source[]? | .spec_ids[]?), (.declined[]? | .spec_id)] | unique[]' <<< "${reqs}")
+pinned_ids=$(awk '{print $1}' <<< "${pinned}")
+uncovered=""
+while IFS= read -r id; do
+  [[ -n ${id} ]] || continue
+  grep -qxF "${id}" <<< "${mapped}" || uncovered="${uncovered} ${id}"
+done <<< "${pinned_ids}"
+stale=""
+while IFS= read -r id; do
+  [[ -n ${id} ]] || continue
+  grep -qxF "${id}" <<< "${pinned_ids}" || stale="${stale} ${id}"
+done <<< "${mapped}"
+if [[ -n ${uncovered} || -n ${stale} ]]; then
+  [[ -n ${uncovered} ]] && {
+    org_finding "" "spec requirement(s) neither mapped nor declined:${uncovered}" \
+      "add spec_ids to the discharging [[source]] row, or a [[declined]]" \
+      "entry naming the decision — silence is the defect (#123 finding 3)"
+  }
+  [[ -n ${stale} ]] && {
+    org_finding "" "mapping names id(s) the spec does not have:${stale}" \
+      "an anchor was renamed or removed; re-map against the live page"
+  }
+  exit 1
+fi
+count=$(wc -l <<< "${pinned}" | tr -d ' ')
+echo "audit:spec-drift: ${count} requirement(s), matrix unchanged, all covered"

@@ -1087,20 +1087,8 @@ def test_every_interpreter_is_held_but_shellcheck_reads_bash() -> None:
         assert read == NOTHING
 
 
-def task_body(name: str) -> str:
-    """Decode a task's body from the belt's own config.
-
-    Returns:
-        The bash source mise runs.
-
-    """
-    config = decoded.load_toml((_HERE / "config.toml").read_text(encoding="utf-8"))
-    tasks = decoded.as_object(config["tasks"], "the belt's [tasks]")
-    return decoded.as_str(decoded.as_object(tasks[name], name)["run"], f"{name}'s run")
-
-
 def run_task(
-    root: Path, name: str, *, env: support.Env
+    root: Path, name: str, *, env: support.Env, task_run: support.TaskRunner
 ) -> subprocess.CompletedProcess[str]:
     """Run one task body under the interpreter mise uses.
 
@@ -1109,7 +1097,7 @@ def run_task(
 
     """
     environ = {**env(**GIT_ISOLATED), "ORG_BELT_DIR": str(_HERE)}
-    as_mise = support.task_run(name, task_body(name))
+    as_mise = task_run(name)
     return subprocess.run(
         as_mise.argv,
         cwd=root,
@@ -1167,16 +1155,22 @@ def task_state(tmp_path: Path, env: support.Env) -> Task:
     ],
 )
 def test_no_workflows_skips_clean(
-    task_state: Task, name: str, message: str, env: support.Env
+    task_state: Task,
+    name: str,
+    message: str,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> None:
     """A tree tracking no workflow skips both tasks by name."""
     root = task_state.repo()
-    r = run_task(root, name, env=env)
+    r = run_task(root, name, env=env, task_run=task_run)
     assert r.returncode == 0, r.stderr
     assert f"{name}: {message}" in r.stdout
 
 
-def test_tracked_workflow_is_held(task_state: Task, env: support.Env) -> None:
+def test_tracked_workflow_is_held(
+    task_state: Task, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """The task reaches the helper: an oversized tracked block is red."""
     root = task_state.repo()
     wf = root / ".github" / "workflows" / "w.yml"
@@ -1185,7 +1179,7 @@ def test_tracked_workflow_is_held(task_state: Task, env: support.Env) -> None:
     subprocess.run(
         [GIT, "-C", str(root), "add", "."], check=True, env=env(**GIT_ISOLATED)
     )
-    r = run_task(root, "lint:workflow-shell", env=env)
+    r = run_task(root, "lint:workflow-shell", env=env, task_run=task_run)
     assert r.returncode == 1
     assert (
         ".github/workflows/w.yml:8: step 'Big' holds a run: block of 16 lines, "
@@ -1194,13 +1188,15 @@ def test_tracked_workflow_is_held(task_state: Task, env: support.Env) -> None:
     ) in r.stderr
 
 
-def test_untracked_workflow_is_not_read(task_state: Task, env: support.Env) -> None:
+def test_untracked_workflow_is_not_read(
+    task_state: Task, env: support.Env, task_run: support.TaskRunner
+) -> None:
     """Tracked files only: an untracked workflow leaves the tree skipped."""
     root = task_state.repo()
     wf = root / ".github" / "workflows" / "w.yml"
     wf.parent.mkdir(parents=True)
     wf.write_text(workflow(step("Big", 16)), encoding="utf-8")
-    r = run_task(root, "lint:workflow-shell", env=env)
+    r = run_task(root, "lint:workflow-shell", env=env, task_run=task_run)
     assert r.returncode == 0, r.stderr
     assert "skipped" in r.stdout
 
@@ -1594,21 +1590,21 @@ def track(root: Path, text: str, *, env: support.Env) -> None:
 
 
 def test_tracked_long_body_is_red_then_generated(
-    task_shell_task: TaskShellTask, env: support.Env
+    task_shell_task: TaskShellTask, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """The lint reaches the helper; fix generates; the lint goes green."""
     root = task_shell_task.repo()
     track(root, config(lint_a=16), env=env)
-    r = run_task(root, "lint:task-shell", env=env)
+    r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
     assert r.returncode == 1
     assert (
         "mise.toml: task 'lint:a' holds a body of 16 lines, over the 15-line "
         "ceiling, and security/task-shell-debt.txt does not list it"
     ) in r.stderr
-    r = run_task(root, "fix:task-shell", env=env)
+    r = run_task(root, "fix:task-shell", env=env, task_run=task_run)
     assert r.returncode == 0, r.stderr
     assert "generated security/task-shell-debt.txt with 1 entry(ies)" in r.stdout
-    r = run_task(root, "lint:task-shell", env=env)
+    r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
     assert r.returncode == 0, r.stderr
     assert "(1 over the ceiling, all listed)" in r.stdout
 
@@ -1621,22 +1617,26 @@ def test_tracked_long_body_is_red_then_generated(
     ],
 )
 def test_no_mise_config_skips_clean(
-    task_shell_task: TaskShellTask, name: str, message: str, env: support.Env
+    task_shell_task: TaskShellTask,
+    name: str,
+    message: str,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> None:
     """A tree tracking no mise config skips both tasks by name."""
     root = task_shell_task.repo()
-    r = run_task(root, name, env=env)
+    r = run_task(root, name, env=env, task_run=task_run)
     assert r.returncode == 0, r.stderr
     assert f"{name}: {message}" in r.stdout
 
 
 def test_untracked_config_is_not_read(
-    task_shell_task: TaskShellTask, env: support.Env
+    task_shell_task: TaskShellTask, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """Tracked files only: an untracked long body leaves the tree skipped."""
     root = task_shell_task.repo()
     (root / "mise.toml").write_text(config(lint_a=16), encoding="utf-8")
-    r = run_task(root, "lint:task-shell", env=env)
+    r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
     assert r.returncode == 0, r.stderr
     assert "skipped" in r.stdout
 

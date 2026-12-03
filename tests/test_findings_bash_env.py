@@ -102,8 +102,11 @@ def bashes() -> list[tuple[str, str]]:
 class BashEnvRows:
     """A body under the belt's shell and BASH_ENV has the writer."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+    ) -> None:
         """Set up the rows' state."""
+        self.task_run = task_run
         self.make_env = env
         self.set_up_tmp(tmp_path)
         self.set_up_test_bash_env_rows(tmp_path)
@@ -118,7 +121,11 @@ class BashEnvRows:
         self.file = self.root / "out" / "job.jsonl"
 
     def run_body(
-        self, bash: str, *, writer: bool = True, **env: str
+        self,
+        bash: str,
+        *,
+        writer: bool = True,
+        **env: str,
     ) -> subprocess.CompletedProcess[str]:
         """Run BODY as mise runs a task body, under one bash.
 
@@ -126,7 +133,7 @@ class BashEnvRows:
             The finished process.
 
         """
-        as_mise = support.task_run(TASK, BODY)
+        as_mise = self.task_run(TASK, BODY)
         given = dict(as_mise.env)
         if not writer:
             given.pop("BASH_ENV")
@@ -142,14 +149,16 @@ class BashEnvRows:
 
 
 @fixture
-def bash_env_rows(tmp_path: Path, env: support.Env) -> BashEnvRows:
+def bash_env_rows(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> BashEnvRows:
     """Give each row its own BashEnvRows.
 
     Returns:
         The row's BashEnvRows.
 
     """
-    return BashEnvRows(tmp_path, env=env)
+    return BashEnvRows(tmp_path, env=env, task_run=task_run)
 
 
 def probe(argv: list[str], *, ssh: bool, env: support.Env) -> str:
@@ -184,9 +193,11 @@ def probe(argv: list[str], *, ssh: bool, env: support.Env) -> str:
 
 
 @pytest.mark.usefixtures("bash_env_rows")
-def test_socket_stdin_or_ssh_skips_bash_env_unless_norc(env: support.Env) -> None:
+def test_socket_stdin_or_ssh_skips_bash_env_unless_norc(
+    env: support.Env, task_run: support.TaskRunner
+) -> None:
     """A plain `bash -c` loses the writer there; the belt's shell keeps it."""
-    shell = support.task_run(TASK, PROBE).argv
+    shell = task_run(TASK, PROBE).argv
     assert "--norc" in shell
     for _label, bash in bashes():
         for ssh in (False, True):

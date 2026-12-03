@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=mise/action-files.sh
+. "${ORG_BELT_DIR:?}/action-files.sh"
+workflows=() && workflow_files workflows
+templates=() && workflow_template_files templates
+[[ -n ${workflows[0]+set} || -n ${templates[0]+set} ]] || {
+  echo "lint:runner-pin: no workflows, skipped"
+  exit 0
+}
+# The two checks and their message: belt/runner_pin.py (#1911).
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" runner-pin \
+  --workflows ${workflows[@]+"${workflows[@]}"} --templates ${templates[@]+"${templates[@]}"}

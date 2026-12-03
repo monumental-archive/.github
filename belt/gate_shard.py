@@ -81,7 +81,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import arguments, decoded, findings, shard
+from belt import arguments, decoded, embedded_shell, findings, shard
 from belt.gate_tools import matches
 from belt.tracked import tracked
 from belt.tree import MISE
@@ -306,12 +306,24 @@ type Task = dict[str, object]
 def task_table(files: list[str], root: Path, belt: Path = BELT) -> dict[str, Task]:
     """Read every task the tree's tracked root configs and the belt define.
 
+    A file task carries its file's text as `source`, so its command
+    lines are read as a `run`'s were (#2189). A tracked file in one of
+    mise's task directories at the root that no stanza names is a task
+    of its own, as mise lists it.
+
     Returns:
         Each task by name; a repository's own definition wins over the belt's.
 
     """
     tasks: dict[str, Task] = {}
     for path in (*(root / n for n in reversed(CONFIGS) if n in files), belt):
+        if path == belt:
+            for f in files:
+                name = embedded_shell.task_name(f)
+                if name and f.startswith(
+                    tuple(f"{d}/" for d in embedded_shell.TASK_DIRS)
+                ):
+                    tasks.setdefault(name, sourced({"file": f}, root / "mise.toml"))
         if not path.is_file():
             continue
         doc = decoded.load_toml(path.read_bytes())
@@ -320,10 +332,26 @@ def task_table(files: list[str], root: Path, belt: Path = BELT) -> dict[str, Tas
             continue
         for name, value in table.items():
             if decoded.is_object(value):
-                tasks.setdefault(name, value)
+                tasks.setdefault(name, sourced(value, path))
             elif isinstance(value, str) or decoded.is_strings(value):
                 tasks.setdefault(name, {"run": value})
     return tasks
+
+
+def sourced(task: Task, path: Path) -> Task:
+    """Give a file task its file's text, where the file resolves.
+
+    Returns:
+        The task, with `source` beside its `file` when the file is there.
+
+    """
+    raw = task.get("file")
+    if not isinstance(raw, str):
+        return task
+    target = embedded_shell.resolved(raw, path)
+    if isinstance(target, str) or not target.is_file():
+        return task
+    return {**task, "source": target.read_text(encoding="utf-8")}
 
 
 def runs(task: Task) -> bool:
@@ -341,7 +369,8 @@ def lines(task: Task) -> list[str]:
     """Read a task's command lines.
 
     Returns:
-        Its run line, or each line of its run list; a file task's path.
+        Its run line, each line of its run list, or each line of a file
+        task's file; a file task's path when its file is not there.
 
     """
     run = task.get("run")
@@ -351,6 +380,9 @@ def lines(task: Task) -> list[str]:
         return list(run)
     if decoded.is_array(run):
         return [s for s in run if isinstance(s, str)]
+    source = task.get("source")
+    if isinstance(source, str):
+        return source.splitlines()
     file = task.get("file")
     return [file] if isinstance(file, str) else []
 

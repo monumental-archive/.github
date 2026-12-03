@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+files=() && org_tracked_read files ":!vendor/**" "*.md" "*.markdown"
+[[ -n ${files[0]+set} ]] || {
+  echo "fix:markdown: no markdown tracked, skipped"
+  exit 0
+}
+printf '%s\0' "${files[@]}" | xargs -0 rumdl check --config "${ORG_BELT_DIR:?}/rumdl.toml" --fix
