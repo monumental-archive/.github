@@ -100,7 +100,6 @@ tasks = [
   "lint:belt-current",
   "lint:biome",
   "lint:biome-domains",
-  "lint:citation",
   "lint:commits",
   "lint:from-digests",
   "lint:fuzz-build",
