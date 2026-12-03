@@ -113,7 +113,6 @@ tasks = [
   "lint:msrv",
   "lint:pg-clippy",
   "lint:pg-schema",
-  "lint:python-types",
   "lint:release-stub",
   "lint:rust",
   "lint:rust-properties",

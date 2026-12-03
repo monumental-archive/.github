@@ -2268,12 +2268,13 @@ Proven by running 2.4.1:
   it from its own `__file__` with a `sys.path` entry, which holds under
   every runner and inside mutmut's copy; a law row in
   `tests/test_helper_imports.py` refuses a load by path. mypy follows
-  neither a script's own directory nor that entry, so `python-types.sh`
-  passes the roots as `MYPYPATH`, derived from the tracked files by
-  `belt/python_roots.py` and never listed in the delivered config.
+  neither a script's own directory nor that entry, so
+  `belt/python_types.py` passes the roots as `MYPYPATH`, derived from
+  the tracked files by `belt/python_roots.py` and never listed in the
+  delivered config.
 - Two files that would be one module stop mypy ("Duplicate module");
-  `python_roots.py` refuses them by name first, and
-  `explicit_package_bases` keeps every other file's module name its
+  `belt/python_roots.py` names them and the task refuses them first,
+  and `explicit_package_bases` keeps every other file's module name its
   path. `cache_dir = /dev/null`: the task writes nothing.
 - mypy is run once per environment the code runs in (#2229), since a
   run has one interpreter to resolve imports through. A test, a

@@ -32,13 +32,12 @@
 #   <array>=() && org_nul_read <array> <command> [<argument>…]
 #
 # The reading half of `org_tracked_read`, for any command that prints a
-# NUL-separated list (a belt command that splits the tracked list, as
-# python-types.sh's `python-populations`): runs the command with its
-# output to a file, so the command's status is the function's, then
-# fills the named array as above and removes the file either way.
-# Returns 1, the array untouched, when the command fails. The one way a
-# task reads a NUL-separated list into an array; `org_tracked_read` is
-# it over `org_tracked`.
+# NUL-separated list: runs the command with its output to a file, so
+# the command's status is the function's, then fills the named array
+# as above and removes the file either way. Returns 1, the array
+# untouched, when the command fails. The one way a task reads a
+# NUL-separated list into an array; `org_tracked_read` is it over
+# `org_tracked`.
 #
 #   org_tracked_has <path>
 #

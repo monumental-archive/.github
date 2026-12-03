@@ -1591,7 +1591,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/python"
 description = "Type-check tracked Python with mypy at its strictest, the belt's config"
 dir = "{{cwd}}"
 # #1604: mypy over every tracked .py/.pyi, mise/mypy.ini delivered, and
-# the seams mypy lets through refused (python-types.sh says which):
+# the seams mypy lets through refused (belt/python_types.py says which):
 # every `# type: ignore`, coded or bare, an inline `# mypy:` and
 # `no_type_check`. Staged as audit:python-types while the canon's
 # findings were run down, one lane per slice; in `ci` since the last.

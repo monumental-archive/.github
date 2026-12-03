@@ -3,7 +3,7 @@
 The belt's Python runs in two environments: a command on the belt's
 bare interpreter, which has nothing installed (#1543), and a test or a
 property on the pytest tool venv, where pytest and Hypothesis resolve.
-A mypy run has one interpreter, so python-types.sh runs mypy once per
+A mypy run has one interpreter, so belt python-types runs mypy once per
 environment, and a file's environment is read from its path:
 
 - `venv`: every `test_*.py`, `prop_*.py` and `conftest.py`; every `.py`
@@ -14,15 +14,8 @@ environment, and a file's environment is read from its path:
 
 No package is named here: what a file may import is whatever its
 interpreter has, and mypy says so by file and line.
-
-    belt python-populations venv|python3 FILE...
-
-Prints that population's files in the order given, each ended by a NUL,
-so a name with a newline is one entry. Always exits 0 on a good call.
 """
 
-import argparse
-import sys
 from pathlib import PurePosixPath
 
 POPULATIONS = ("venv", "python3")
@@ -64,28 +57,3 @@ def population(files: list[str], name: str) -> list[str]:
     tracked = frozenset(files)
     venv = name == "venv"
     return [f for f in files if on_venv(PurePosixPath(f), tracked) is venv]
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    population: str
-    files: list[str]
-
-
-def main(argv: list[str]) -> int:
-    """Print one population's files, each ended by a NUL.
-
-    Returns:
-        0; argparse's 2 on bad usage.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt python-populations",
-        description="Print the files one interpreter runs",
-    )
-    parser.add_argument("population", choices=POPULATIONS)
-    parser.add_argument("files", nargs="+", metavar="FILE")
-    args = parser.parse_args(argv, namespace=Args())
-    sys.stdout.write("".join(f"{f}\0" for f in population(args.files, args.population)))
-    return 0

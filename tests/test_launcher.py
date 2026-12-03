@@ -22,10 +22,9 @@ from tests import support
 
 PYTHON = os.environ.get("ORG_PYTHON") or sys.executable
 USAGE = "usage: belt [-h] command\n"
-ROOTS_USAGE = "usage: belt python-roots [-h] BELT_ROOT FILE [FILE ...]\n"
-ROOTS_REFUSED = (
-    ROOTS_USAGE + "belt python-roots: error: the following arguments are required:"
-    " BELT_ROOT, FILE\n"
+TYPES_REFUSED = (
+    "usage: belt python-types [-h]\n"
+    "belt python-types: error: unrecognized arguments: --no-such-flag\n"
 )
 
 
@@ -77,12 +76,13 @@ def test_an_unknown_command_exits_2_with_its_message(env: support.Env) -> None:
 
 
 def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
-    """`python-roots` with no file is its own usage error, 2, through the shell."""
+    """`python-types` with a flag it lacks is its usage error, 2, through the shell."""
     done = subprocess.run(
         [
             support.tool("bash"),
             "-c",
-            f'"{PYTHON}" -I "{support.PACKAGE}" python-roots; echo "status $?"',
+            f'"{PYTHON}" -I "{support.PACKAGE}" python-types --no-such-flag;'
+            ' echo "status $?"',
         ],
         env=env(),
         capture_output=True,
@@ -90,7 +90,7 @@ def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
         check=False,
     )
     assert done.stdout == "status 2\n"
-    assert done.stderr == ROOTS_REFUSED
+    assert done.stderr == TYPES_REFUSED
 
 
 @pytest.mark.parametrize(
@@ -141,10 +141,10 @@ def test_a_command_gets_its_arguments_and_its_name(
     """The rest of argv is the command's; argv[0] becomes the command."""
     monkeypatch.setattr(sys, "argv", ["belt"])
     with pytest.raises(SystemExit) as ended:
-        launcher.launch(["python-roots"])
+        launcher.launch(["python-types", "--no-such-flag"])
     assert ended.value.code == support.USAGE
-    assert sys.argv == ["python-roots"]
-    assert capsys.readouterr().err == ROOTS_REFUSED
+    assert sys.argv == ["python-types", "--no-such-flag"]
+    assert capsys.readouterr().err == TYPES_REFUSED
 
 
 def test_a_release_command_is_found_in_its_package(
