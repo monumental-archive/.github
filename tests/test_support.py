@@ -3,6 +3,8 @@
 The helper: a variable the suite's process carries reaches a fixture
 only if INHERITED or a named tool extension names it; a row's override
 always does. Its reader names the files a checkout tracks (#1618).
+Its CANON is the repository git names, even imported from mutmut's
+copy with a decoy's GIT_DIR in force (#2199).
 The law: no
 test file in the four discovery roots builds a fixture's environment by
 copying the caller's, or asks git for a plain listing of what a tree
@@ -12,7 +14,9 @@ tracks instead of calling support.tracked (#1618).
 import ast
 import contextlib
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -860,6 +864,63 @@ def test_an_empty_listing_is_red_by_name(tracked_state: Tracked) -> None:
     assert str(raised.value) == (
         f"support.tracked: git lists no tracked file under {tracked_state.root} "
         "for ['*.rs']"
+    )
+
+
+# Import the planted copy ahead of the suite's own tests package, the
+# belt beside it, and print what it named.
+IMPORT_COPY = (
+    "import sys; sys.path[:0] = sys.argv[1:]; from tests import support;"
+    " print(support.CANON); print(support.MISE)"
+)
+
+
+def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
+    """Import a copy of support.py planted in `tests`, as mutmut's copy holds it.
+
+    The copy is imported in a process of its own, ahead of the suite's
+    own `tests` package, under the row's overrides.
+
+    Returns:
+        What the import printed: its CANON and MISE, or its error.
+
+    """
+    tests.mkdir(parents=True)
+    (tests / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copyfile(support.CANON / "tests" / "support.py", tests / "support.py")
+    ran = subprocess.run(
+        [sys.executable, "-I", "-c", IMPORT_COPY, str(tests.parent), str(CANON)],
+        env=env(**overrides),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return ran.stdout + ran.stderr
+
+
+def test_canon_is_the_repository_git_names_from_mutmuts_copy(
+    tmp_path: Path, track: support.Track, env: support.Env
+) -> None:
+    """Under mutants/tests/, untracked, with GIT_DIR at another repository."""
+    repo, other = tmp_path / "repo", tmp_path / "other"
+    for tree in (repo, other):
+        tree.mkdir()
+        (tree / "README.md").write_text("A tree.\n", encoding="utf-8")
+        track(tree)
+    said = imported_copy(repo / "mutants" / "tests", env, GIT_DIR=str(other / ".git"))
+    top = repo.resolve()
+    assert said == f"{top}\n{top / 'mise'}\n"
+
+
+def test_canon_in_no_repository_is_red_by_name(
+    tmp_path: Path, env: support.Env
+) -> None:
+    """A copy in no repository names support.CANON and the directory."""
+    tests = tmp_path / "tests"
+    said = imported_copy(tests, env)
+    assert (
+        f"RuntimeError: support.CANON: {tests.resolve()} is in no git repository: "
+        in said
     )
 
 

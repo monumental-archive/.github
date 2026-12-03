@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import gate_surface, pgrx_postgres, rust_task, typed_std
+from belt import gate_surface, pgrx_postgres, rust_task, tree, typed_std
 from belt.typed_pytest import fixture
 from tests import support
 
@@ -175,9 +175,9 @@ def test_the_belt_is_org_belt_dir_else_the_trees_own(planted: Planted) -> None:
     """ORG_BELT_DIR when set; the package's tree's mise/ unset or empty."""
     assert planted.belt == rust_task.belt()
     os.environ["ORG_BELT_DIR"] = ""
-    assert rust_task.belt() == support.MISE
+    assert rust_task.belt() == tree.MISE
     del os.environ["ORG_BELT_DIR"]
-    assert rust_task.belt() == support.MISE
+    assert rust_task.belt() == tree.MISE
 
 
 @pytest.mark.usefixtures("planted")

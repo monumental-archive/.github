@@ -106,7 +106,8 @@ jobs:
       # shards.toml `[mutants] <language>`, else the canon's default in
       # mise/gate-shards.toml. Read by the plan, never an input: this
       # workflow takes none. A count the leg cannot take, or one past
-      # the canon's ceiling, is red here, by name.
+      # the canon's ceiling, is red here, by name. Each shard is named
+      # 1..n, in its job's and its artifact's names alike (#2199).
       - name: Plan each language's shards
         id: shards
         run: '"${ORG_PYTHON}" -I .org-canon/belt gate-shard plan mutants >> "${GITHUB_OUTPUT}"'

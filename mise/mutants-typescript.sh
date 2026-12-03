@@ -57,10 +57,11 @@
 # SHARDED BY FILE (#2153). StrykerJS has no sharding of its own, but its
 # `--mutate` names the files to mutate, so the leg shares them out:
 # mutants_typescript.py expands the config's `mutate` list against the
-# tracked files, sorts them, and shard k of MUTANTS_SHARD=k/n takes every
-# file whose index i has i % n == k, the round-robin cut the other legs
-# make. A `mutate` entry with a mutation range (`file:1-5`) is red by
-# name: a range cannot be shared out by file. A shard whose share is
+# tracked files, sorts them, and shard k of MUTANTS_SHARD=k/n (1 <= k <=
+# n, read by belt/shard.py, #2199) takes every file whose index i has
+# i % n == k - 1, the round-robin cut the other legs make. A `mutate`
+# entry with a mutation range (`file:1-5`) is red by name: a range
+# cannot be shared out by file. A shard whose share is
 # empty runs nothing and counts zero.
 #
 # PROGRESS IN THE JOB LOG. StrykerJS's output, with its
@@ -88,7 +89,7 @@ label="audit:mutants: typescript"
 adoption="stryker.config.json"
 report="reports/mutation/mutation.json"
 
-shard="${MUTANTS_SHARD:-0/1}"
+shard="${MUTANTS_SHARD:-1/1}"
 
 summary() { # summary <row>: the counts the totals job reads
   [[ -n ${MUTANTS_SUMMARY_DIR:-} ]] || return 0

@@ -46,8 +46,10 @@ dir = "{{cwd}}"
 # nothing else: maximum strictness, every warning an error. Belt Python
 # is tested in process (tests/conftest.py clears each test's environment
 # to the hermetic one and fails a test that leaves the working directory
-# moved); the only processes a test starts are git, stele, shell bodies
-# and tools. pytest-xdist spreads the files over the cores, at most
+# moved). A test starts a process to test what is not belt Python (git,
+# stele, a shell body, a tool); one that starts the belt runs the
+# tracked belt under ORG_PYTHON, which coverage and mutation do not
+# see (#2199). pytest-xdist spreads the files over the cores, at most
 # eight (PYTEST_XDIST_AUTO_NUM_WORKERS=1 runs serially, for debugging),
 # and the ten slowest tests are the cost block. `--rootdir .` names
 # every test from the tree's top.

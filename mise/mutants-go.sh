@@ -60,8 +60,8 @@
 # by the first audit runs before this is raised.
 #
 # Run as one shard of repo-mutants.yml's `mutants-go` matrix
-# (MUTANTS_SHARD=k/n), the leg takes the k-th of every n packages in
-# `go list` order and, given MUTANTS_SUMMARY_DIR, writes its counts to
+# (MUTANTS_SHARD=k/n, 1 <= k <= n, read by belt/shard.py, #2199), the
+# leg takes the k-th of every n packages in `go list` order and, given MUTANTS_SUMMARY_DIR, writes its counts to
 # go.tsv there (creating it) for the job that states the totals.
 set -euo pipefail
 
@@ -79,25 +79,17 @@ label="audit:mutants: go"
 belt="${ORG_BELT_DIR:?unset — no belt (CI: MISE_GLOBAL_CONFIG_FILE; local: lefthook run post-checkout)}"
 adoption=".gomuignore"
 
-shard="${MUTANTS_SHARD:-}"
+named=$("${ORG_PYTHON}" -I "${belt%/*}/belt" shard name MUTANTS_SHARD) || exit 1
+read -r k n <<< "${named}"
+shard="${k}/${n}"
 where=""
-k=0
-n=1
-if [[ -n ${shard} ]]; then
-  if [[ ! ${shard} =~ ^([0-9]+)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] >= BASH_REMATCH[2])); then
-    org_finding "go" "MUTANTS_SHARD='${shard}' is not k/n with k < n"
-    exit 1
-  fi
-  k="${BASH_REMATCH[1]}"
-  n="${BASH_REMATCH[2]}"
-  where=", shard ${shard}"
-fi
+((n == 1)) || where=", shard ${shard}"
 
 if ! org_tracked_has "${adoption}"; then
   echo "${label}: no ${adoption} tracked, skipped"
   if [[ -n ${MUTANTS_SUMMARY_DIR:-} ]]; then
     mkdir -p "${MUTANTS_SUMMARY_DIR}"
-    printf '%s\tskipped\n' "${shard:-whole}" > "${MUTANTS_SUMMARY_DIR}/go.tsv"
+    printf '%s\tskipped\n' "${shard}" > "${MUTANTS_SUMMARY_DIR}/go.tsv"
   fi
   exit 0
 fi
@@ -177,7 +169,7 @@ trap 'rc=$?; rm -rf "${scratch}"; [ -n "${org_done:-}" ] || [ "${rc}" -ne 0 ] ||
 # tab-separated line each, sorted so every shard cuts the same list.
 go list -f '{{.ImportPath}}{{"\t"}}{{.Dir}}{{range .GoFiles}}{{"\t"}}{{.}}{{end}}{{range .CgoFiles}}{{"\t"}}{{.}}{{end}}' ./... \
   | LC_ALL=C sort > "${scratch}/all.tsv"
-awk -F '\t' -v k="${k}" -v n="${n}" '(NR - 1) % n == k' "${scratch}/all.tsv" > "${scratch}/shard.tsv"
+awk -F '\t' -v k="${k}" -v n="${n}" '(NR - 1) % n == k - 1' "${scratch}/all.tsv" > "${scratch}/shard.tsv"
 
 # Generated files are not mutated (gomu's own default, and a survivor
 # there is fixed by the generator, not the file): they leave the
@@ -248,6 +240,6 @@ done < "${scratch}/shard.tsv"
 git grep -n -e '//mutants:equivalent' -- ':!vendor/**' '*.go' > "${scratch}/records.txt" || true
 
 "${ORG_PYTHON}" -I "${belt%/*}/belt" mutants-go judge \
-  --label "${label}" --where "${where}" --shard "${shard:-whole}" \
+  --label "${label}" --where "${where}" --shard "${shard}" \
   --root "${root}" --scratch "${scratch}" --summary-dir "${MUTANTS_SUMMARY_DIR:-}"
 org_done=1

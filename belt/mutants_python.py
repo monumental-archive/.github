@@ -20,24 +20,35 @@ repository's section, so the leg does not police it.
 
 The belt adds what is not the repository's: pytest reads the belt's
 own `mise/pytest.toml` (`-c`), and the copy holds every tracked
-top-level path, so a test reads the tree it reads in the gate. mutmut
+top-level path (`also_copy`), since the package reads the files that
+travel beside it (`mise/`, `release/`, …) from where it sits. mutmut
 runs in a process of its own, which imports nothing of the package
 before the mutated copy is on its path.
+
+`mutants/` IS WHERE THE REWRITTEN PACKAGE IS IMPORTED FROM, never a
+checkout (#2199): it holds no `.git`. The suite names the repository
+by asking git (tests/support.py `CANON`), so a child a test starts
+runs the tracked belt under the belt's own Python, a planted tree links
+tracked files, and a source file a test reads as data is the tracked
+one. Only what a test imports in process comes from the copy, which is
+all mutmut can judge.
 
 EVERY EXCLUSION CARRIES ITS REASON, the line form only
 (belt/mutation_pragmas.py): a pragma with no reason, or a region form
 (`block`, `start`, `end`), is red before anything runs.
 
 THE VERDICT. A survivor is red by its module and function; a mutant no
-test reaches in process (`no tests`) is red by name, since code only a
-child process runs is the shape #2177 removed; a timeout is red; so is
+test reaches in process (`no tests`) is red by name, since belt logic
+is tested in process and a child the suite starts runs the tracked
+belt, which mutmut never sees (#2177, #2199); a timeout is red; so is
 every other outcome that is not a kill (`suspicious`, `segfault`, `not
 checked`). The counts are written for the totals job.
 
-SHARDS: MUTANTS_SHARD=k/n (read as ORG_SHARD is, belt/shard.py) takes
-every n-th of the population's modules, sorted, from the k-th, and runs
-mutmut on those modules' mutants; each shard pays the baseline run
-once. Unset is 1/1, every module.
+SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
+#2199) takes every n-th of the population's modules, sorted, from the
+k-th, and runs mutmut on those modules' mutants; each shard pays the
+baseline run once. Unset is 1/1, every module. It is not ORG_SHARD: the
+repository's tests, which mutmut runs, read that for their own share.
 
     belt mutants-python adopted      `adopted=true|false`, for GITHUB_OUTPUT
     belt mutants-python              run the leg
@@ -377,7 +388,6 @@ def run(root: Path, where: str) -> int:
     every = population(root, sources)
     k, n = (int(x) for x in where.split("/"))
     mine = every[k - 1 :: n]
-    shard.report("mutmut", " ".join(sources), every, mine)
     if not mine:
         print(f"{LABEL}: shard {where} holds none of the {len(every)} module(s)")
         summary(where, "0\t0\t0\t0\tshard")
@@ -408,9 +418,9 @@ def main(argv: list[str]) -> int:
     if args.mode == "adopted":
         return adopted(root)
     try:
-        named = shard.parse(os.environ.get(SHARD, ""))
+        named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     except shard.ShardError as bad:
-        findings.finding("python", f"{SHARD}: {bad}")
+        findings.finding("python", str(bad))
         return EXIT_USAGE
     k, n = named or (1, 1)
     return run(root, f"{k}/{n}")

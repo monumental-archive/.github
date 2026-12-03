@@ -3,10 +3,11 @@
 # canon — the body of each language's totals job in repo-mutants.yml.
 #
 # repo-mutants.yml runs a language's leg as a matrix of shards
-# (`--shard k/n`), each printing its own survivors and summary line. The
-# measure is still one answer — no unexplained survivor in the WHOLE
-# population — so this reads what every shard wrote and states the
-# totals: mutants, killed, survived, excluded.
+# (MUTANTS_SHARD=k/n, 1 <= k <= n, #2199), each printing its own
+# survivors and summary line. The measure is still one answer — no
+# unexplained survivor in the WHOLE population — so this reads what
+# every shard wrote and states the totals: mutants, killed, survived,
+# excluded.
 #
 # Usage: mutation-totals.sh <dir> <language>. ONE LANGUAGE PER CALL:
 # each language has its own shard jobs and its own totals job, so a red
@@ -85,7 +86,7 @@ verdict=$(awk -F '\t' -v label="${label}" -v lang="${lang}" '
   }
   END {
     if (skipped > 0 && judged > 0) { printf "%s\037some shards skipped and some judged\n", lang; bad = 1 }
-    for (k = 0; k < n; k++) if (!(k in seen)) {
+    for (k = 1; k <= n; k++) if (!(k in seen)) {
       printf "%s\037shard %d/%s reported nothing — it died or judged nothing\n", lang, k, n
       bad = 1
     }
