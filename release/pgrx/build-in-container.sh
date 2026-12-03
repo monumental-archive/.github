@@ -38,4 +38,4 @@ docker run --rm \
   --env ORG_FINDINGS_WRITER=/opt/org/findings.sh \
   --volume /tmp/out:/out \
   "${BUILD_IMAGE}" \
-  bash /pgrx/build-root.sh
+  bash /pgrx/build-root.sh /pgrx/build.sh

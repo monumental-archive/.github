@@ -1853,16 +1853,14 @@ def test_a_planted_reader_is_named() -> None:
     ) == readers(path, text)
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        WORKFLOWS / "build-pgrx-extension.yml",
-        CANON / "release" / "generate-pgrx-upgrade.sh",
-    ],
-)
-def test_the_pgrx_build_calls_the_reader(path: Path) -> None:
-    """Both pgrx readers moved onto the helper, not merely deleted."""
-    assert "caller-pins" in support.launched(path.read_text("utf-8"))
+def test_the_pgrx_build_calls_the_reader() -> None:
+    """The pgrx build's reader moved onto the helper, not merely deleted.
+
+    The Release PR's derivation calls it in process (#2191), and
+    test_generate_pgrx_upgrade.py's unpinned row reads its refusal.
+    """
+    text = (WORKFLOWS / "build-pgrx-extension.yml").read_text("utf-8")
+    assert "caller-pins" in support.launched(text)
 
 
 # The canon's helpers run under the belt's Python (#1543). The runner's

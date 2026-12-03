@@ -3947,7 +3947,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     rejects a bare `\quit` line because the extension loader ignores
     only lines beginning with `\echo`. That question is answered by a
     real server on every pgrx Release PR, before any tag: the
-    `proof.sh` stage of `generate-pgrx-upgrade.sh` installs the
+    `upgrade-proof.sh` stage of `belt generate-pgrx-upgrade` installs the
     previous release's tarball, lands the derived script over it, runs
     `ALTER EXTENSION UPDATE` and compares the catalog with a fresh
     install. It is what refused the three-line guard — edtf's release

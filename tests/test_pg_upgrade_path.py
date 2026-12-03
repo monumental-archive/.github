@@ -14,7 +14,7 @@ The graph planted below is the one the issue was measured on:
 
 so 1.3.1 is the target nothing was derived from — the open question. It
 resolves from `.pgrx-installable`, the derived record the release path
-writes (release/generate-pgrx-upgrade.sh), and BOTH directions are
+writes (`belt generate-pgrx-upgrade`), and BOTH directions are
 planted here: 1.3.1 present in the record must red, absent must pass,
 and neither message may assert a fact the record does not hold. The
 no-record interim path is a branch in its own right and gets its own

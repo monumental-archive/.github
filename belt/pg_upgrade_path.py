@@ -27,7 +27,7 @@ Which versions owe a path is two questions (#825). A `from` owes one: a
 later release was derived from it. A `to`-only version owes one only if
 it published, which the graph cannot say: it burned (#816, #821), or it
 published and the next release was not derived from it. The release
-path's record (RECORD, written by release/generate-pgrx-upgrade.sh from
+path's record (RECORD, written by `belt generate-pgrx-upgrade` from
 the same forge walk that picks the derivation's predecessor) can. It is
 read as data, with no forge call of its own, because the gate is
 deterministic. The record may ACCUSE, never excuse, and a record that
@@ -65,7 +65,7 @@ EXIT_REFUSED = 1
 TASK = "lint:pg-upgrade-path"
 # The derived record, at the repository root beside `.coverage-floor`
 # and for the same reason (#652, #825). The name is also written by
-# release/generate-pgrx-upgrade.sh; the end-to-end row in
+# `belt generate-pgrx-upgrade`; the end-to-end row in
 # tests/release/test_generate_pgrx_upgrade.py derives a tree and lints
 # it, so a rename on one side reds rather than silently reading nothing.
 RECORD = ".pgrx-installable"
