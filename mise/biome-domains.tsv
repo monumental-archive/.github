@@ -43,9 +43,9 @@
 # cannot invent.
 #
 # A repo may claim a domain it has no dependency for: that turns rules ON
-# and the hazard is one-directional. The
-# reverse — having the dependency and not claiming it — is lowering an
-# org rule by omission, and `lint:biome` refuses it.
+# and the hazard is one-directional. The reverse — having the dependency
+# and not claiming it — is lowering an org rule by omission, and
+# `lint:biome` refuses it.
 react	identity	noChildrenProp	react
 reactNative	identity	noReactNativeDeepImports	react-native
 solid	identity	noSolidDestructuredProps	solid
