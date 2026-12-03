@@ -35,11 +35,20 @@ One rule has no domain and is still a fact about the project rather than
 the org: `correctness/noNodejsModules`, which forbids `node:fs` and is
 right only for code that cannot reach Node (#2116). The repository
 already states which projects run on Node, in each `tsconfig.json`'s
-`compilerOptions.types`, so the belt reads it there: the task resolves
-every tracked tsconfig with `tsc --showConfig` and hands the documents
-here, and a project whose resolved `types` names `node` gets one
-`overrides` entry switching the rule off under the tsconfig's directory.
-No tsconfig text is parsed here, and the repository writes nothing.
+`compilerOptions.types`, so the belt reads it there: every tracked
+tsconfig is resolved by belt/tsconfig.py (`tsc --showConfig`, refused
+by name when tsc cannot parse it, #2133), and a project whose resolved
+`types` names `node` gets one `overrides` entry switching the rule off
+under the tsconfig's directory. No tsconfig text is parsed here, and
+the repository writes nothing.
+
+`write_config` is the one derivation site, for `lint:biome` and
+`fix:biome` both (belt/biome.py): the fixer and the check see one
+project and one identity, or the fixer writes edits the check then
+judges against a different config (#758). Its two inputs are read from
+the tracked tree: every package.json outside vendor/, from which a
+domain the repository has and did not claim is refused (#695), and
+every project belt/tsconfig.py selects.
 """
 
 import argparse
@@ -48,7 +57,7 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings
+from belt import findings, tsconfig
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -57,12 +66,15 @@ from belt.decoded import (
     is_strings,
     load_json,
 )
-from belt.tracked import stdin_paths
+from belt.tracked import tracked
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 NAME = "biome-config"
+
+# The manifests a domain's trigger package is read from.
+MANIFESTS = (":!vendor/**", "package.json", "*/package.json")
 
 # The only value a repository may write. "none" is the belt's to write and
 # "recommended" would be a repo lowering a domain it did claim.
@@ -104,8 +116,7 @@ class Args(argparse.Namespace):
     domains: Path
     nursery: Path
     out: Path
-    declaration: Path
-    tsconfig: list[list[str]] | None = None
+    declaration: Path = Path("biome.json")
 
 
 class Domains(NamedTuple):
@@ -362,8 +373,8 @@ def complain(headline: str, lines: list[str], remedy: str) -> int:
     return 1
 
 
-def read_resolved(pairs: list[list[str]]) -> dict[str, object]:
-    """Read each tsconfig's resolved document, keyed by the tsconfig's path.
+def read_resolved(shown: Mapping[str, str]) -> dict[str, object]:
+    """Decode each tsconfig's resolved document, keyed by the tsconfig's path.
 
     Returns:
         The tracked tsconfig path mapped to its decoded document.
@@ -373,17 +384,21 @@ def read_resolved(pairs: list[list[str]]) -> dict[str, object]:
 
     """
     resolved: dict[str, object] = {}
-    for name, path in pairs:
+    for name, text in shown.items():
         try:
-            resolved[name] = load_json(Path(path).read_text(encoding="utf-8"))
+            resolved[name] = load_json(text)
         except UndecodableError as bad:
             msg = f"{name}: tsc --showConfig printed no JSON: {bad}"
             raise UndecodableError(msg) from bad
     return resolved
 
 
-def run(args: Args, manifests: list[Path]) -> int:
+def run(
+    args: Args, manifests: list[Path], shown: Mapping[str, str] | None = None
+) -> int:
     """Validate the declaration and write the generated config.
+
+    `shown` maps each tracked tsconfig to its `tsc --showConfig` text.
 
     Returns:
         A process exit status.
@@ -420,7 +435,7 @@ def run(args: Args, manifests: list[Path]) -> int:
         )
 
     try:
-        resolved = read_resolved(args.tsconfig or [])
+        resolved = read_resolved(shown or {})
         node = len(node_overrides(resolved))
     except UndecodableError as bad:
         return complain(
@@ -441,33 +456,30 @@ def run(args: Args, manifests: list[Path]) -> int:
     named = ", ".join(sorted(claimed)) if claimed else "none"
     print(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "
-        f"noNodejsModules off in {node} Node project(s)"
+        f"noNodejsModules off in {node} Node project(s)",
+        flush=True,
     )
     return 0
 
 
-def main(argv: list[str]) -> int:
-    """Generate one repository's biome config from stdin's manifest list.
+def write_config(args: Args) -> int:
+    """Generate the config from what the tracked tree states.
 
     Returns:
-        A process exit status.
+        A process exit status: 0 with `args.out` written; 1 after a
+        finding, tsc missing or a tsconfig it refuses included.
 
     """
-    parser = argparse.ArgumentParser(
-        prog="belt biome-config", description="the generated biome config"
-    )
-    parser.add_argument("--org", type=Path, required=True)
-    parser.add_argument("--domains", type=Path, required=True)
-    parser.add_argument("--nursery", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--declaration", type=Path, default=Path("biome.json"))
-    parser.add_argument(
-        "--tsconfig",
-        nargs=2,
-        action="append",
-        metavar=("CONFIG", "RESOLVED"),
-        help="a tracked tsconfig.json and the file holding its tsc --showConfig",
-    )
-    args = parser.parse_args(argv, namespace=Args())
-    manifests = [Path(path) for path in stdin_paths()]
-    return run(args, manifests)
+    manifests = [Path(path) for path in tracked(*MANIFESTS)]
+    shown: dict[str, str] = {}
+    projects = tsconfig.projects()
+    if projects:
+        tsc = tsconfig.compiler()
+        if tsc is None:
+            return 1
+        for cfg in projects:
+            text = tsconfig.resolve(tsc, cfg)
+            if text is None:
+                return 1
+            shown[cfg] = text
+    return run(args, manifests, shown)
