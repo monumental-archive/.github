@@ -1,3 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
+org_tracked_has .github/workflows/publish.yml || {
+  echo "lint:gate-surface: no publish.yml, nothing is published from here, skipped"
+  exit 0
+}
+manifests=() && org_tracked_read manifests ':!vendor/**' "Cargo.toml" "*/Cargo.toml"
+[[ -n ${manifests[0]+set} ]] || {
+  echo "lint:gate-surface: no Cargo.toml tracked, skipped"
+  exit 0
+}
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" gate-surface-lint

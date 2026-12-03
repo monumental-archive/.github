@@ -2,11 +2,11 @@
 
 The task's comment in mise/config.toml has the invariant (#813); the
 check is belt/gate_surface.py's `--publish`, and this is the body that
-feeds it (#2191). In order:
+feeds it (#2191). The task keeps its two skips, no tracked
+.github/workflows/publish.yml and no tracked Cargo.toml outside vendor/,
+so the gate-tools table reads them (mise/gate-tools.toml, #1410). After
+them, in order:
 
-  no tracked .github/workflows/publish.yml is a skip: nothing is
-  published from here;
-  no tracked Cargo.toml outside vendor/ is a skip;
   a tracked Cargo.toml with no cargo on PATH is red: rust is a build
   input there, and skipping would be the vacuous success;
   cargo's own account of the workspace (`cargo metadata --no-deps
@@ -24,12 +24,11 @@ import argparse
 import os
 import shutil
 
-from belt import findings, gate_surface, tracked
+from belt import findings, gate_surface
 from belt.rust_task import NO_CARGO, call, output
 
 NAME = "lint:gate-surface"
 STUB = ".github/workflows/publish.yml"
-MANIFESTS = (":!vendor/**", "Cargo.toml", "*/Cargo.toml")
 
 
 def main(argv: list[str]) -> int:
@@ -42,12 +41,6 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt gate-surface-lint", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    if not tracked.has(STUB):
-        print(f"{NAME}: no publish.yml, nothing is published from here, skipped")
-        return 0
-    if not tracked.tracked(*MANIFESTS):
-        print(f"{NAME}: no Cargo.toml tracked, skipped")
-        return 0
     cargo = shutil.which("cargo")
     if cargo is None:
         findings.finding("", NO_CARGO)

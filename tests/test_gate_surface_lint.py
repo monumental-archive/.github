@@ -1,8 +1,8 @@
 """Table tests for `lint:gate-surface`'s body: belt/gate_surface_lint.py (#2191).
 
 The check itself is belt/gate_surface.py's, tabled in
-tests/test_gate_surface.py; these rows hold the body that feeds it:
-its two skips, its missing-cargo red, the hand-off of cargo's account
+tests/test_gate_surface.py; these rows hold the body that feeds it
+after the task file's two skips: its missing-cargo red, the hand-off of cargo's account
 with CLIPPY_EXCLUDE and the stub, and the count. Each row plants a git
 tree and a `cargo` on PATH that prints a planted metadata document,
 stands in the tree, and calls the command's `main`; each branch's
@@ -41,8 +41,6 @@ HELD_OUT = (
 NO_CARGO = (
     "lint:gate-surface: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
 )
-NO_MANIFEST = "lint:gate-surface: no Cargo.toml tracked, skipped\n"
-NO_STUB = "lint:gate-surface: no publish.yml, nothing is published from here, skipped\n"
 STUB = """\
 on: push
 jobs:
@@ -88,11 +86,11 @@ def metadata(*names: str) -> str:
 class Tree:
     """A planted repository with a `cargo` of the row's making."""
 
-    def __init__(self, root: Path, bin_dir: Path, environ: dict[str, str]) -> None:
-        """Hold the tree, its `cargo` directory and its environment."""
+    def __init__(self, root: Path, bin_dir: Path, *, env: support.Env) -> None:
+        """Hold the tree, its `cargo` directory, and its environment."""
         self.dir = root
         self.bin = bin_dir
-        self.env = environ
+        self.env = env(root.parent / "home")
 
     def track(self, name: str, text: str = "") -> None:
         """Write a file and stage it."""
@@ -143,15 +141,14 @@ def tree(
     root.mkdir()
     bin_dir = base / "bin"
     bin_dir.mkdir()
-    environ = env(base / "home")
-    for name, value in environ.items():
+    planted = Tree(root, bin_dir, env=env)
+    for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.delenv("CLIPPY_EXCLUDE", raising=False)
     monkeypatch.chdir(root)
     as_task(TASK)
-    planted = Tree(root, bin_dir, environ)
-    subprocess.run([GIT, "init", "-q"], cwd=root, env=environ, check=True)
+    subprocess.run([GIT, "init", "-q"], cwd=root, env=planted.env, check=True)
     planted.track(".github/workflows/publish.yml", STUB)
     planted.track("Cargo.toml")
     return planted
@@ -219,30 +216,3 @@ def test_no_cargo_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """A tracked manifest and no cargo is a broken toolchain, never a skip."""
     assert not (tree.bin / "cargo").exists()
     assert judged(capfd) == (1, "", NO_CARGO)
-
-
-def test_no_publish_stub_is_skipped(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Nothing is published from a repository without the stub."""
-    subprocess.run(
-        [GIT, "rm", "-q", "--cached", ".github/workflows/publish.yml"],
-        cwd=tree.dir,
-        env=tree.env,
-        check=True,
-    )
-    assert judged(capfd) == (0, NO_STUB, "")
-
-
-def test_no_manifest_outside_vendor_is_skipped(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A vendored manifest is not the repository's own."""
-    subprocess.run(
-        [GIT, "rm", "-q", "--cached", "Cargo.toml"],
-        cwd=tree.dir,
-        env=tree.env,
-        check=True,
-    )
-    tree.track("vendor/x/Cargo.toml")
-    assert judged(capfd) == (0, NO_MANIFEST, "")
