@@ -86,13 +86,15 @@ FULL_DOT = "%E2%97%8F"
 MARKER = "<!-- badges:begin -->"
 SHIELD = re.compile(r"!\[[^\]]*\]\([^)]+\)")
 SHIELD_URL = re.compile(r"!\[[^\]]*\]\(([^) ]+).*\)")
-WHOLE_COMMENT = re.compile(r"<!--.*-->")
-COMMENT_END = re.compile(r".*-->")
-COMMENT_OPEN = re.compile(r"<!--.*")
+# Read one line at a time (the multi-line state is `shields`' own), and
+# DOTALL so a comment holding any character at all is still one comment.
+WHOLE_COMMENT = re.compile(r"<!--.*-->", re.DOTALL)
+COMMENT_END = re.compile(r".*-->", re.DOTALL)
+COMMENT_OPEN = re.compile(r"<!--.*", re.DOTALL)
 AGE = re.compile(r"age: *([0-9]+) *")
 SHARED_LIFE = re.compile(r"s-maxage=([0-9]+)")
 LIFE = re.compile(r"(?:^|[ ,:])max-age=([0-9]+)")
-REGISTRY = re.compile(r"img.shields.io/(crates|npm)/|img.shields.io/badge/ghcr")
+REGISTRY = re.compile(r"img\.shields\.io/(crates|npm)/|img\.shields\.io/badge/ghcr")
 
 
 def say(line: str) -> None:

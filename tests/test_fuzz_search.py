@@ -1,10 +1,12 @@
 """Table tests for what the scheduled fuzz search keeps (#1897).
 
-The bodies under test are the real `audit:fuzz` and `audit:go-fuzz` task
-files (#2189), with the real fuzz-search-lib.sh and fuzz-corpus-lib.sh
-they source, run by bash in a planted git tree. Only the tools are stubs
-(`cargo`, `cargo-fuzz`, `rustup`, `rustc`, the toolchain's `llvm-cov`,
-`go`), each logging what it was handed:
+The commands under test are `fuzz-search-rust` (audit:fuzz) and
+`fuzz-search-go` (audit:go-fuzz), called in process in a planted git
+tree, with the library they share (belt/fuzz_search.py), the one
+measurement (belt/fuzz_measure.py) and the corpus copy
+(belt/fuzz_corpus.py). Only the tools are stubs (`cargo`, `cargo-fuzz`,
+`rustup`, `rustc`, the toolchain's `llvm-cov`, `go`), each logging what
+it was handed:
 
 - the search (`cargo fuzz run … <finds> <base>`, `go test -fuzz`)
   writes the planted finds where the real engine does and prints the
@@ -16,6 +18,9 @@ they source, run by bash in a planted git tree. Only the tools are stubs
   -coverprofile` then `go tool cover`) answers 10% plus one point per
   corpus file whose bytes start `raise`, so a row states which finds
   raise the figure.
+
+Every stub also fails, or answers nothing, on a STUB_ variable a row
+sets, so each branch of the commands has a row asserting its message.
 
 The run's length is read from planted logs through the library's own
 reader, and the workflow is read through belt/workflow_yaml.py for the
@@ -30,25 +35,40 @@ import re
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, workflow_yaml
+from belt import (
+    decoded,
+    fuzz_corpus,
+    fuzz_measure,
+    fuzz_search,
+    fuzz_search_go,
+    fuzz_search_rust,
+    workflow_yaml,
+)
 from belt.testing.typed_pytest import fixture
 from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The lines a failure is cut at with no SUMMARY in reach; the -fuzz
 # passes the planted go tree's two targets make; and the job's ceiling.
 QUOTED_LINES = 40
 GO_PASSES = 2
 TIMEOUT_MINUTES = 60
+# argparse's status for a usage error, and a stand-in search's failure.
+USAGE = 2
+FAILED = 3
 
 BELT = support.MISE
 CANON = BELT.parent
 BASH = support.tool("bash")
 GIT = support.tool("git")
-SEARCH_LIB = BELT / "fuzz-search-lib.sh"
 WORKFLOW = CANON / ".github" / "workflows" / "repo-deep-tests.yml"
 STUBS = (
     CANON / "workflow-templates" / "deep-tests.yml",
@@ -59,15 +79,20 @@ NIGHTLY = "nightly-2026-11-01"
 
 RUSTC = support.RUSTC_STUB.replace(
     "#!/bin/sh\n",
-    '#!/bin/sh\nif [ "$1" = --print ]; then echo "${STUB_SYSROOT}"; exit 0; fi\n',
+    '#!/bin/sh\nif [ "$1" = --print ]; then'
+    ' [ -z "${STUB_SYSROOT_FAIL:-}" ] || exit 1;'
+    ' echo "${STUB_SYSROOT}"; exit 0; fi\n',
     1,
 )
 
 RUSTUP = f"""\
 #!/usr/bin/env bash
 case "$1 $2" in
-  "toolchain list") echo "{NIGHTLY}-{HOST}" ;;
-  *) printf 'rust-src\\nllvm-tools-{HOST}\\n' ;;
+  "toolchain list") [[ -n ${{STUB_NO_NIGHTLY:-}} ]] || echo "{NIGHTLY}-{HOST}" ;;
+  *)
+    [[ -n ${{STUB_NO_SRC:-}} ]] || echo rust-src
+    echo "llvm-tools-{HOST}"
+    ;;
 esac
 """
 
@@ -82,9 +107,16 @@ CARGO = """\
 echo "$*" >> "${STUB_DIR}/cargo.log"
 case "$1 ${2:-}" in
   "metadata --no-deps")
-    printf '{"target_directory": "%s/fuzz/target"}\\n' "${PWD}"
+    case "${STUB_METADATA:-}" in
+      fail) exit 1 ;;
+      none) echo '{}' ;;
+      *) printf '{"target_directory": "%s/fuzz/target"}\\n' "${PWD}" ;;
+    esac
     ;;
-  "fuzz list") printf '%s\\n' ${STUB_TARGETS:-parse_marker} ;;
+  "fuzz list")
+    [[ -z ${STUB_LIST_FAIL:-} ]] || exit 1
+    printf '%s\\n' ${STUB_TARGETS:-parse_marker}
+    ;;
   "fuzz run")
     target=$6 first=$7 second=$8
     if [[ " $* " == *" -merge=1 "* ]]; then
@@ -100,6 +132,7 @@ case "$1 ${2:-}" in
     [[ -z ${STUB_FINDS:-} ]] || cp "${STUB_FINDS}"/* "${first}/"
     echo "#2\tINITED cov: 10 ft: 10 corp: 1/1b"
     echo "#9\tNEW    cov: 12 ft: 12 corp: 2/2b"
+    [[ -z ${STUB_SEARCH_FAIL:-} ]] || exit 1
     if [[ -n ${STUB_CRASH:-} ]]; then
       mkdir -p "fuzz/artifacts/${target}"
       for name in ${STUB_CRASH}; do
@@ -124,8 +157,8 @@ case "$1 ${2:-}" in
 esac
 """
 
-# llvm-cov: 100 lines, 10 covered plus one per corpus file starting
-# `raise`.
+# llvm-cov: STUB_LINES lines (100), 10 covered plus one per corpus file
+# starting `raise`.
 LLVM_COV = """\
 #!/usr/bin/env bash
 for arg in "$@"; do
@@ -133,8 +166,8 @@ for arg in "$@"; do
 done
 corpus=$(< "${profile}")
 n=$(grep -l '^raise' "${corpus}"/* 2> /dev/null | wc -l | tr -d ' ')
-printf '{"data": [{"totals": {"lines": {"count": 100, "covered": %s}}}]}\\n' \\
-  "$((10 + n))"
+printf '{"data": [{"totals": {"lines": {"count": %s, "covered": %s}}}]}\\n' \\
+  "${STUB_LINES:-100}" "$((10 + n))"
 """
 
 # go: one package with FuzzLoad, at STUB_GO_PKG in the module it is run
@@ -146,10 +179,14 @@ printf '{"data": [{"totals": {"lines": {"count": 100, "covered": %s}}}]}\\n' \\
 # lines and fails. The measurement reads the seeds, and refuses a
 # failing input among them, as the real replay would; it prints
 # STUB_MEASURE_LINES lines first, and fails with STUB_MEASURE_FAIL.
+# STUB_GO_FAIL names the one call (`$1 $2`) that fails; STUB_DEPS=none
+# lists no package, and STUB_NO_TOTAL prints no total. STUB_BREAK_GIT
+# takes the tree's repository away during the race pass.
 GO = """\
 #!/usr/bin/env bash
 echo "$*" >> "${STUB_DIR}/go.log"
 echo "${PWD} $*" >> "${STUB_DIR}/go-dir.log"
+[[ "$1 ${2:-}" != "${STUB_GO_FAIL:-}" ]] || exit 1
 dir=${STUB_GO_PKG:-internal/policy}
 import=${STUB_GO_IMPORT:-example.com/x/internal/policy}
 seeds="${PWD}/${dir}/testdata/fuzz/FuzzLoad"
@@ -161,11 +198,12 @@ done
 case "$1 ${2:-}" in
   "list ./...") echo "${import}" ;;
   "list -f") echo "${PWD}/${dir}" ;;
-  "list -deps") echo "${import}" ;;
+  "list -deps") [[ -n ${STUB_DEPS:-} ]] || echo "${import}" ;;
   "test -list") echo FuzzLoad ;;
   "clean -fuzzcache") rm -rf "${STUB_GOCACHE}/fuzz" ;;
   "env GOCACHE") echo "${STUB_GOCACHE}" ;;
   "test -fuzz" | "test -race")
+    [[ -z ${STUB_BREAK_GIT:-} || $2 != -race ]] || mv .git .git.gone
     mkdir -p "${cache}"
     [[ -z ${STUB_FINDS:-} ]] || cp "${STUB_FINDS}"/* "${cache}/"
     echo "fuzz: elapsed: 0s, gathering baseline coverage: 0/1 completed"
@@ -192,7 +230,10 @@ case "$1 ${2:-}" in
     n=$(grep -l '^raise' "${seeds}"/* 2> /dev/null | wc -l | tr -d ' ')
     echo "$((10 + n))" > "${out}"
     ;;
-  "tool cover") printf 'total:\\t(statements)\\t%s.0%%\\n' "$(< "${out}")" ;;
+  "tool cover")
+    [[ -n ${STUB_NO_TOTAL:-} ]] \\
+      || printf 'total:\\t(statements)\\t%s.0%%\\n' "$(< "${out}")"
+    ;;
   *) exit 1 ;;
 esac
 """
@@ -215,6 +256,9 @@ func FuzzLoad(f *testing.F) {
 """
 
 SEEDS = "internal/policy/testdata/fuzz/FuzzLoad"
+
+# The second line of every finding about a figure that read nothing.
+READS_NOTHING = "  measurement that reads nothing must not decide what the search keeps"
 
 
 def same(want: list[str], got: list[str]) -> None:
@@ -243,70 +287,84 @@ def detail(record: dict[str, object]) -> list[str]:
     return [decoded.as_str(line, "a detail line") for line in lines]
 
 
-def lib(script: str, *args: str) -> str:
-    """Run `script` with fuzz-search-lib.sh sourced.
-
-    Returns:
-        Its standard output.
-
-    """
-    return subprocess.run(
-        [BASH, "-c", f'. "{SEARCH_LIB}"; {script}', "lib", *args],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-
-
 # What a row expects when a stand-in was never called.
 NO_CALLS: list[str] = []
+
+# Each command by the task that runs it.
+COMMANDS: dict[str, Callable[[list[str]], int]] = {
+    "audit:fuzz": fuzz_search_rust.main,
+    "audit:go-fuzz": fuzz_search_go.main,
+}
+
+
+@dataclass
+class Ran:
+    """What a command run in process returned and printed."""
+
+    returncode: int
+    stdout: str
+    stderr: str
 
 
 class SearchCase:
     """A planted repository, the stand-in tools and a stage, per row."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+        self,
+        tmp_path: Path,
+        *,
+        env: support.Env,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+        task_run: support.TaskRunner | None = None,
     ) -> None:
         """Plant an empty repository and the stubs beside it."""
         self.task_run = task_run
-        self.make_env = env
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
         self.stage = self.tmp / "stage"
         self.finds = self.tmp / "finds"
         self.finds.mkdir()
-        stubs = self.tmp / "stubs"
+        self.stubs = self.tmp / "stubs"
         sysroot = self.tmp / "sysroot"
-        tools = sysroot / "lib" / "rustlib" / HOST / "bin"
-        tools.mkdir(parents=True)
+        self.tools = sysroot / "lib" / "rustlib" / HOST / "bin"
+        self.tools.mkdir(parents=True)
         for where, name, text in (
-            (stubs, "cargo", CARGO),
-            (stubs, "cargo-fuzz", CARGO_FUZZ),
-            (stubs, "rustup", RUSTUP),
-            (stubs, "rustc", RUSTC),
-            (stubs, "go", GO),
-            (tools, "llvm-cov", LLVM_COV),
+            (self.stubs, "cargo", CARGO),
+            (self.stubs, "cargo-fuzz", CARGO_FUZZ),
+            (self.stubs, "rustup", RUSTUP),
+            (self.stubs, "rustc", RUSTC),
+            (self.stubs, "go", GO),
+            (self.tools, "llvm-cov", LLVM_COV),
         ):
             where.mkdir(parents=True, exist_ok=True)
             (where / name).write_text(text, encoding="utf-8")
             (where / name).chmod(0o755)
-        environ = self.make_env()
+        environ = env()
         self.env = environ | {
-            "ORG_BELT_DIR": str(BELT),
-            "ORG_PYTHON": sys.executable,
             "ORG_FUZZ_CANDIDATES": str(self.stage),
             "ORG_FUZZ_SUMMARY": str(self.tmp / "summary.md"),
             "FUZZ_TOOLCHAIN": NIGHTLY,
             "FUZZ_SECONDS": "300",
             "RUSTUP_TOOLCHAIN": "stable",
-            "PATH": f"{stubs}{os.pathsep}{environ.get('PATH', '')}",
+            "PATH": f"{self.stubs}{os.pathsep}{environ.get('PATH', '')}",
             "STUB_DIR": str(self.tmp),
             "STUB_SYSROOT": str(sysroot),
             "STUB_GOCACHE": str(self.tmp / "gocache"),
         }
         self.git("init", "-q")
+
+    def bare_path(self) -> str:
+        """Name the stubs and the system's own directories alone.
+
+        Returns:
+            A PATH with no tool the stubs stand in for but theirs.
+
+        """
+        return os.pathsep.join((str(self.stubs), "/usr/bin", "/bin"))
 
     def git(self, *args: str) -> str:
         """Run git in the planted tree.
@@ -371,22 +429,58 @@ class SearchCase:
         self.write("internal/policy/load_test.go", GO_TEST)
         self.write(f"{SEEDS}/seed", "go test fuzz v1\n")
 
-    def run_task(self, name: str) -> subprocess.CompletedProcess[str]:
-        """Run a task's own body in the planted tree.
+    def enter(self, task: str) -> None:
+        """Give the process the row's environment, in the tree, as `task`."""
+        for name in set(os.environ) - set(self.env):
+            self.monkeypatch.delenv(name)
+        for name, value in self.env.items():
+            self.monkeypatch.setenv(name, value)
+        self.monkeypatch.setenv("MISE_TASK_NAME", task)
+        self.monkeypatch.chdir(self.tree)
+        self.capfd.readouterr()
+
+    def call(self, task: str, run: Callable[[], object]) -> tuple[object, str, str]:
+        """Call `run` in the tree as `task`.
 
         Returns:
-            The finished process.
+            What it returned, and what it printed on stdout and stderr.
 
         """
-        as_mise = self.task_run(name)
-        return subprocess.run(
+        self.enter(task)
+        got = run()
+        out, err = self.capfd.readouterr()
+        return got, out, err
+
+    def run_task(self, task: str) -> Ran:
+        """Run a task's command in process in the planted tree.
+
+        Returns:
+            Its status and output.
+
+        """
+        status, out, err = self.call(task, lambda: COMMANDS[task]([]))
+        assert isinstance(status, int)
+        return Ran(status, out, err)
+
+    def run_file(self, task: str) -> Ran:
+        """Run a task's own file in the planted tree, as mise runs it.
+
+        Returns:
+            Its status and output.
+
+        """
+        assert self.task_run is not None
+        as_mise = self.task_run(task)
+        belt = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": sys.executable}
+        done = subprocess.run(
             as_mise.argv,
             cwd=self.tree,
-            env=self.env | as_mise.env,
+            env=self.env | belt | as_mise.env,
             capture_output=True,
             text=True,
             check=False,
         )
+        return Ran(done.returncode, done.stdout, done.stderr)
 
     def staged(self) -> list[str]:
         """List the stage's files by repository path.
@@ -437,10 +531,29 @@ class SearchCase:
         self.result = self.run_task(task)
         return [r for r in self.recorded() if "/crash-" in subject(r)]
 
+    def measured(
+        self, task: str, run: Callable[[Path], str | None]
+    ) -> tuple[str | None, str]:
+        """Measure once in the tree, its replay logged beside the stubs.
+
+        Returns:
+            The figure, and what was printed on stderr.
+
+        """
+        log = self.tmp / "measure.log"
+        got, out, err = self.call(task, lambda: run(log))
+        assert not out
+        assert got is None or isinstance(got, str)
+        return got, err
+
 
 @fixture
 def search_case(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    task_run: support.TaskRunner,
 ) -> SearchCase:
     """Give each row its own SearchCase.
 
@@ -448,7 +561,9 @@ def search_case(
         The row's SearchCase.
 
     """
-    return SearchCase(tmp_path, env=env, task_run=task_run)
+    return SearchCase(
+        tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, task_run=task_run
+    )
 
 
 def test_only_the_find_that_raises_the_figure_is_staged(
@@ -471,6 +586,12 @@ def test_only_the_find_that_raises_the_figure_is_staged(
         "- `parse_marker` (fuzz-parse-marker): corpus 10% to 11%, 1 input(s)"
         " kept, 0 crash(es);"
     ) in result.stdout
+    assert "audit:fuzz: all targets ran 300s clean under ASan" in result.stdout
+    assert (
+        (search_case.tmp / "summary.md")
+        .read_text(encoding="utf-8")
+        .startswith("- `parse_marker` (fuzz-parse-marker): corpus 10% to 11%")
+    )
     # The tracked corpus is byte-identical, and nothing was added to it.
     assert before == search_case.git("ls-files", "-s", "fuzz/corpus/parse_marker")
     assert status == search_case.git(
@@ -486,6 +607,13 @@ def test_only_the_find_that_raises_the_figure_is_staged(
     assert "fuzz/corpus" not in search
     assert search.split(" ")[6].endswith("/finds"), search
     assert not any("cmin" in line for line in search_case.log("cargo"))
+    # The measurement's build directory is the compiler's own (#1877).
+    coverage = next(
+        c for c in search_case.log("cargo") if c.startswith("fuzz coverage")
+    )
+    assert re.search(r"/fuzz/target/coverage-[0-9a-f]{16} parse_marker ", coverage)
+    # A fuzz/coverage the measurement made is gone.
+    assert not (search_case.tree / "fuzz/coverage").exists()
 
 
 def test_a_run_that_finds_nothing_stages_nothing(search_case: SearchCase) -> None:
@@ -495,6 +623,34 @@ def test_a_run_that_finds_nothing_stages_nothing(search_case: SearchCase) -> Non
     assert result.returncode == 0, result.stderr
     same([], search_case.staged())
     assert "corpus 10% to 10%, 0 input(s) kept, 0 crash(es)" in result.stdout
+
+
+def test_a_local_run_says_where_it_staged(search_case: SearchCase) -> None:
+    """With no ORG_FUZZ_CANDIDATES the stage is scratch, and the run names it."""
+    search_case.rust()
+    search_case.find("bbb-raise", "raise me")
+    del search_case.env["ORG_FUZZ_CANDIDATES"]
+    del search_case.env["ORG_FUZZ_SUMMARY"]
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 0, result.stderr
+    said = re.search(r"^audit:fuzz: staged under (.+)$", result.stdout, re.MULTILINE)
+    assert said, result.stdout
+    staged = Path(said.group(1)) / "fuzz/corpus/parse_marker/bbb-raise"
+    assert staged.read_text(encoding="utf-8") == "raise me"
+    assert not (search_case.tmp / "summary.md").exists()
+
+
+def test_a_fuzz_crate_whose_corpus_was_pre_existing_keeps_its_coverage(
+    search_case: SearchCase,
+) -> None:
+    """A fuzz/coverage the measurement did not make is left in place."""
+    search_case.rust()
+    kept = search_case.tree / "fuzz/coverage/keep"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("mine", encoding="utf-8")
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 0, result.stderr
+    assert kept.read_text(encoding="utf-8") == "mine"
 
 
 def test_each_target_prints_its_figure_once(search_case: SearchCase) -> None:
@@ -530,6 +686,50 @@ def test_a_crash_is_staged_into_the_corpus_and_the_run_is_red(
     )
     assert "failing target(s)" not in result.stderr
     assert "1 crash(es)" in result.stdout
+    assert "clean under ASan" not in result.stdout
+
+
+def test_an_artifact_from_before_the_run_is_not_staged(search_case: SearchCase) -> None:
+    """A crash- file already in fuzz/artifacts is an older run's, not this one's."""
+    search_case.rust()
+    old = search_case.tree / "fuzz/artifacts/parse_marker"
+    old.mkdir(parents=True)
+    (old / "crash-old").write_text("boom", encoding="utf-8")
+    (old / "slow-unit-1").write_text("slow", encoding="utf-8")
+    search_case.env["STUB_CRASH"] = "crash-new slow-unit-2"
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 1, result.stdout
+    same(["fuzz/corpus/parse_marker/crash-new"], search_case.staged())
+
+
+def test_a_search_that_fails_with_no_crash_is_named(search_case: SearchCase) -> None:
+    """The closing finding names the target that failed and staged nothing."""
+    search_case.rust()
+    search_case.env["STUB_SEARCH_FAIL"] = "1"
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 1, result.stdout
+    assert result.stderr.endswith(
+        "audit:fuzz: failing target(s): parse_marker\n"
+        "  each failed with no crash staged; the output above says why\n"
+    )
+
+
+def test_a_crash_that_cannot_be_staged_is_named(search_case: SearchCase) -> None:
+    """A stage that cannot be written is red, naming the target's step."""
+    search_case.rust()
+    search_case.env["STUB_CRASH"] = "crash-abc"
+    (search_case.stage / "fuzz").mkdir(parents=True)
+    (search_case.stage / "fuzz/corpus").write_text("a file", encoding="utf-8")
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 1, result.stdout
+    assert (
+        "audit:fuzz: could not stage fuzz/artifacts/parse_marker/crash-abc at"
+        " fuzz/corpus/parse_marker/crash-abc"
+    ) in result.stderr
+    assert (
+        "audit:fuzz: failing target(s): parse_marker(stage) parse_marker"
+        in result.stderr
+    )
 
 
 def test_a_proposal_feeds_the_base_but_its_crash_does_not(
@@ -543,6 +743,9 @@ def test_a_proposal_feeds_the_base_but_its_crash_does_not(
     search_case.git("checkout", "-qb", "proposal")
     search_case.write("fuzz/corpus/parse_marker/proposed", "raise proposed")
     search_case.write("fuzz/corpus/parse_marker/crash-old", "boom")
+    search_case.write("fuzz/corpus/parse_marker/seed", "changed seed")
+    search_case.write("fuzz/corpus/parse_marker/deeper/x", "raise deeper")
+    search_case.write("fuzz/corpus/parse_marker/bad name", "raise bad")
     search_case.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "p")
     search_case.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
     search_case.git("checkout", "-q", "-")
@@ -555,37 +758,40 @@ def test_a_proposal_feeds_the_base_but_its_crash_does_not(
     same([], search_case.staged())
 
 
-def test_an_unset_log_is_refused_before_any_tool_runs(search_case: SearchCase) -> None:
-    """No log, no measurement: red, the variable named, no cargo or go.
-
-    Before #2090's ruling an unset log sent the replay to stderr.
-    """
+def test_a_corpus_that_cannot_be_copied_is_named(search_case: SearchCase) -> None:
+    """A tracked seed missing from disk: the copy is red, naming the file."""
     search_case.rust()
-    search_case.go()
-    measure = BELT / "fuzz-measure-lib.sh"
-    for kind, where, name in (
-        ("rust", "parse_marker", "fuzz/corpus/parse_marker"),
-        ("go", "internal/policy", "FuzzLoad"),
-    ):
-        script = (
-            f'. "{measure}"; unset org_fuzz_measure_log; '
-            f"org_fuzz_measure audit:fuzz fuzz-x {kind} {where} {name}"
-        )
-        done = subprocess.run(
-            [BASH, "-c", script],
-            cwd=search_case.tree,
-            env=search_case.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert done.returncode == 1, done.stdout
-        assert (
-            "fuzz-x: org_fuzz_measure_log is unset — the search sets it to"
-            " the replay's log file before it measures"
-        ) in done.stderr
-        assert not done.stdout
-        assert search_case.log("cargo") + search_case.log("go") == NO_CALLS
+    (search_case.tree / "fuzz/corpus/parse_marker/seed").unlink()
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 1, result.stdout
+    assert (
+        "audit:fuzz: could not copy fuzz/corpus/parse_marker/seed out of the tree"
+    ) in result.stderr
+    assert "audit:fuzz: failing target(s): parse_marker(corpus)" in result.stderr
+    same([], search_case.searched())
+
+
+def test_a_target_with_no_seed_has_nothing_to_merge(search_case: SearchCase) -> None:
+    """No tracked seed, no corpus to merge into: the merge step is named."""
+    search_case.rust()
+    search_case.git("rm", "-qf", "fuzz/corpus/parse_marker/seed")
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 1, result.stdout
+    assert result.stderr.endswith(
+        "audit:fuzz: failing target(s): parse_marker(merge)\n"
+        "  each failed with no crash staged; the output above says why\n"
+    )
+
+
+def test_a_tree_git_cannot_list_is_named(search_case: SearchCase) -> None:
+    """Outside a repository the corpus copy says git could not list it."""
+    search_case.enter("audit:fuzz")
+    search_case.monkeypatch.chdir(search_case.tmp)
+    assert fuzz_corpus.copy("parse_marker", search_case.tmp / "base") is None
+    _out, err = search_case.capfd.readouterr()
+    assert err == (
+        "audit:fuzz: git could not list the tracked fuzz/corpus/parse_marker/\n"
+    )
 
 
 def test_cache_finds_are_staged_under_the_package_testdata(
@@ -607,7 +813,29 @@ def test_cache_finds_are_staged_under_the_package_testdata(
         "- `FuzzLoad` in example.com/x/internal/policy (fuzz-internal-policy-load):"
         " corpus 10.0% to 11.0%, 1 input(s) kept, 0 crash(es)"
     ) in result.stdout
+    assert (
+        "audit:go-fuzz: 1 target(s) ran 150s plain and 150s raced, clean"
+        in result.stdout
+    )
     # The tree is left as found: only the tracked seed remains.
+    assert status == search_case.git("status", "--porcelain", "--untracked-files=all")
+
+
+def test_a_go_proposal_is_placed_among_the_seeds_and_removed(
+    search_case: SearchCase,
+) -> None:
+    """A proposed seed is measured with the corpus, then taken out again."""
+    search_case.go()
+    search_case.git("commit", "-qm", "base")
+    search_case.git("checkout", "-qb", "proposal")
+    search_case.write(f"{SEEDS}/proposed", "raise\n")
+    search_case.git("commit", "-qm", "p")
+    search_case.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
+    search_case.git("checkout", "-q", "-")
+    status = search_case.git("status", "--porcelain", "--untracked-files=all")
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 0, result.stderr
+    assert "corpus 11.0% to 11.0%, 0 input(s) kept" in result.stdout
     assert status == search_case.git("status", "--porcelain", "--untracked-files=all")
 
 
@@ -624,8 +852,28 @@ def test_a_failing_input_is_staged_renamed_crash(search_case: SearchCase) -> Non
         " example.com/x/internal/policy failed;"
     ) in result.stderr
     assert "failing target(s)" not in result.stderr
+    assert ", clean" not in result.stdout
     # Moved out of the tree, where it would fail the measurement.
     assert status == search_case.git("status", "--porcelain", "--untracked-files=all")
+
+
+def test_a_go_input_that_cannot_be_staged_is_named(search_case: SearchCase) -> None:
+    """The failing input stays where Go wrote it, and its step is named."""
+    search_case.go()
+    search_case.env["STUB_GO_CRASH"] = "feedface"
+    search_case.stage.mkdir()
+    (search_case.stage / "internal").write_text("a file", encoding="utf-8")
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert (
+        f"audit:go-fuzz: could not stage {SEEDS}/feedface at {SEEDS}/crash-feedface"
+    ) in result.stderr
+    assert (
+        "audit:go-fuzz: failing target(s):"
+        " example.com/x/internal/policy.FuzzLoad(stage)"
+        " example.com/x/internal/policy.FuzzLoad(plain)"
+        " example.com/x/internal/policy.FuzzLoad(measure)"
+    ) in result.stderr
 
 
 def test_a_rust_crash_names_its_input_and_quotes_the_panic(
@@ -740,7 +988,10 @@ class QuietSteps(SearchCase):
 
 @fixture
 def quiet_steps(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> QuietSteps:
     """Give each row its own QuietSteps.
 
@@ -748,7 +999,7 @@ def quiet_steps(
         The row's QuietSteps.
 
     """
-    return QuietSteps(tmp_path, env=env, task_run=task_run)
+    return QuietSteps(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def test_a_rust_merge_that_succeeds_prints_nothing(quiet_steps: QuietSteps) -> None:
@@ -765,7 +1016,7 @@ def test_a_rust_merge_that_fails_prints_its_last_40_lines(
     err = quiet_steps.loud(
         "audit:fuzz", "STUB_MERGE_LINES", "STUB_MERGE_FAIL", "merge line "
     )
-    named = "audit:fuzz: parse_marker: libFuzzer's merge of the finds failed"
+    named = "audit:fuzz: parse_marker: libFuzzer's merge of the finds failed (above)"
     assert named in err
     assert err.index("merge line 1000") < err.index(named)
     assert "audit:fuzz: failing target(s): parse_marker(merge)" in err
@@ -787,7 +1038,10 @@ def test_a_rust_measurement_that_fails_prints_its_last_40_lines(
     err = quiet_steps.loud(
         "audit:fuzz", "STUB_MEASURE_LINES", "STUB_MEASURE_FAIL", "replay line "
     )
-    named = "cargo fuzz coverage failed"
+    named = (
+        "audit:fuzz: fuzz-parse-marker: cargo fuzz coverage failed replaying the"
+        " committed corpus (above)"
+    )
     assert err.index("replay line 1000") < err.index(named)
     assert "audit:fuzz: failing target(s): parse_marker(measure)" in err
 
@@ -806,7 +1060,10 @@ def test_a_go_measurement_that_fails_prints_its_last_40_lines(
     err = quiet_steps.loud(
         "audit:go-fuzz", "STUB_MEASURE_LINES", "STUB_MEASURE_FAIL", "replay line "
     )
-    named = "failed under measurement"
+    named = (
+        "audit:go-fuzz: fuzz-internal-policy-load: FuzzLoad's seed corpus failed"
+        " under measurement (above)"
+    )
     assert err.index("replay line 1000") < err.index(named)
     assert (
         "audit:go-fuzz: failing target(s):"
@@ -814,72 +1071,53 @@ def test_a_go_measurement_that_fails_prints_its_last_40_lines(
     ) in err
 
 
-class FailureLines:
-    """What a crash's finding quotes from the log (#2120)."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.tmp = tmp_path
-
-    def lines(self, kind: str, log: str) -> str:
-        """Run org_fuzz_failure_lines over a planted log.
-
-        Returns:
-            What it printed.
-
-        """
-        with tempfile.NamedTemporaryFile(
-            "w", dir=self.tmp, encoding="utf-8", suffix=".log", delete=False
-        ) as f:
-            f.write(log)
-        return lib('org_fuzz_failure_lines "$1" "$2"', kind, f.name)
-
-
-@fixture
-def failure_lines(tmp_path: Path) -> FailureLines:
-    """Give each row its own FailureLines.
-
-    Returns:
-        The row's FailureLines.
-
-    """
-    return FailureLines(tmp_path)
-
-
-def test_at_most_40_lines_are_quoted(failure_lines: FailureLines) -> None:
+def test_at_most_40_lines_are_quoted() -> None:
     """A panic with no SUMMARY in reach is cut at 40 lines."""
     log = "1 #2 NEW\n2 thread 'x' panicked at a.rs:1:1:\n"
     log += "".join(f"3 frame {i}\n" for i in range(100))
-    quoted = failure_lines.lines("rust", log).splitlines()
+    quoted = fuzz_search.failure_lines_rust(log)
     assert len(quoted) == QUOTED_LINES
     assert quoted[0] == "thread 'x' panicked at a.rs:1:1:"
+    assert quoted[-1] == "frame 38"
+    go = "--- FAIL: FuzzX\n" + "".join(f"    frame {i}\n" for i in range(100))
+    quoted = fuzz_search.failure_lines_go(go)
+    assert len(quoted) == QUOTED_LINES
+    assert quoted[-1] == "    frame 38"
 
 
-def test_a_log_with_no_crash_line_quotes_nothing(failure_lines: FailureLines) -> None:
+def test_a_rust_log_is_quoted_from_its_error_line() -> None:
+    """An `ERROR: ` line opens the quote as a panic does, unstamped once."""
+    log = "1 #2 NEW\n2 ==7== ERROR: AddressSanitizer: 3 x\n3 SUMMARY: done\n4 after\n"
+    same(
+        ["==7== ERROR: AddressSanitizer: 3 x", "SUMMARY: done"],
+        fuzz_search.failure_lines_rust(log),
+    )
+
+
+def test_a_log_with_no_crash_line_quotes_nothing() -> None:
     """No `panicked at`, `ERROR: ` or `--- FAIL: `: nothing."""
-    assert not failure_lines.lines("rust", "1 #2 NEW cov: 1\n2 Done\n")
-    assert not failure_lines.lines("go", "fuzz: elapsed: 3s\nok\n")
+    same([], fuzz_search.failure_lines_rust("1 #2 NEW cov: 1\n2 Done\n"))
+    same([], fuzz_search.failure_lines_go("fuzz: elapsed: 3s\nok\n    --- FAIL: x\n"))
 
 
+@pytest.mark.parametrize(
+    ("lacking", "says"),
+    [
+        (fuzz_search_rust.LACKING, "(no 'panicked at' or 'ERROR: ' line)"),
+        (fuzz_search_go.LACKING, "(no '--- FAIL: ' line)"),
+    ],
+)
 def test_a_crash_with_no_crash_line_says_so(
-    failure_lines: FailureLines, env: support.Env
+    lacking: str,
+    says: str,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The finding's detail names what the log lacked."""
-    with tempfile.NamedTemporaryFile(
-        "w", dir=failure_lines.tmp, encoding="utf-8", suffix=".log", delete=False
-    ) as f:
-        f.write("1 #2 NEW cov: 1\n")
-    script = f'. "{SEARCH_LIB}"; org_fuzz_crash rust "$1" s m'
-    err = subprocess.run(
-        [BASH, "-c", script, "lib", f.name],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=env() | {"ORG_FINDINGS": "", "MISE_TASK_NAME": "audit:fuzz"},
-    ).stderr
-    assert err == (
-        "audit:fuzz: s: m\n  the run's log holds no line saying what crashed"
-        " (no 'panicked at' or 'ERROR: ' line)\n"
+    as_task("audit:fuzz")
+    fuzz_search.crash([], lacking, "s", "m")
+    assert capfd.readouterr().err == (
+        f"audit:fuzz: s: m\n  the run's log holds no line saying what crashed {says}\n"
     )
 
 
@@ -913,6 +1151,39 @@ def test_a_nested_target_runs_and_is_measured_in_its_module(
     assert measured.endswith(" ./gen"), measured
 
 
+def test_a_nested_crash_says_where_to_replay_it(search_case: SearchCase) -> None:
+    """A failing input in a nested module names the module to replay it from."""
+    search_case.write("tools/go.mod", "module example.com/x/tools\n")
+    search_case.write("tools/gen/gen_test.go", GO_TEST.replace("policy", "gen"))
+    search_case.env |= {
+        "STUB_GO_PKG": "gen",
+        "STUB_GO_IMPORT": "example.com/x/tools/gen",
+        "STUB_GO_CRASH": "feedface",
+    }
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert (
+        "with: go test -run=FuzzLoad/crash-feedface example.com/x/tools/gen"
+        " (from tools)\n"
+    ) in result.stderr
+
+
+def test_a_root_package_target_is_named_by_its_function() -> None:
+    """At the root the leg is the target's name alone; elsewhere its directory's."""
+    assert fuzz_search_go.Target(".", "example.com/x", "FuzzLoad", ".").leg == (
+        "fuzz-load"
+    )
+    root = fuzz_search_go.Target(".", "example.com/x", "FuzzLoad", ".")
+    assert root.seeds == "testdata/fuzz/FuzzLoad"
+    deep = fuzz_search_go.Target(
+        "tools", "example.com/x/tools/gen", "FuzzA", "tools/gen"
+    )
+    assert (deep.leg, deep.seeds) == (
+        "fuzz-tools-gen-a",
+        "tools/gen/testdata/fuzz/FuzzA",
+    )
+
+
 def test_fuzz_target_set_runs_that_target_alone(search_case: SearchCase) -> None:
     """Of two targets, FUZZ_TARGET's is the only one searched."""
     search_case.rust_two()
@@ -938,10 +1209,14 @@ def test_an_unknown_rust_target_is_red_naming_it(search_case: SearchCase) -> Non
     search_case.env["FUZZ_TARGET"] = "parse_time"
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 1, result.stdout
-    assert (
+    assert result.stderr == (
         "audit:fuzz: FUZZ_TARGET 'parse_time' is no fuzz target of"
-        " fuzz/Cargo.toml (cargo fuzz list: parse_marker parse_date)"
-    ) in result.stderr
+        " fuzz/Cargo.toml (cargo fuzz list: parse_marker parse_date)\n"
+        "  repo-deep-tests.yml's matrix lists the targets audit_legs.py reads"
+        " from the tree;\n"
+        "  a local run names one of the targets, or leaves FUZZ_TARGET unset"
+        " to run every one\n"
+    )
     same([], search_case.searched())
 
 
@@ -951,12 +1226,57 @@ def test_a_rust_target_with_no_fuzz_crate_is_red_naming_it(
     """A named target on a tree with no fuzz/ is red, not skipped."""
     search_case.write("Cargo.toml", "[workspace]\n")
     search_case.env["FUZZ_TARGET"] = "parse_marker"
-    result = search_case.run_task("audit:fuzz")
-    assert result.returncode == 1, result.stdout
-    assert (
+    said = (
         "audit:fuzz: FUZZ_TARGET 'parse_marker' is no fuzz target of this"
         " tree (no fuzz/)"
-    ) in result.stderr
+    )
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 1, result.stdout
+    assert said in result.stderr
+    # The task's guard hands a named target on to the search.
+    ran = search_case.run_file("audit:fuzz")
+    assert ran.returncode == 1, ran.stdout
+    assert said in ran.stderr
+
+
+def test_a_tree_with_nothing_to_fuzz_is_skipped(search_case: SearchCase) -> None:
+    """No fuzz/, no go.mod: each task says it skipped, green, before the belt."""
+    search_case.write("README.md", "x\n")
+    rust = search_case.run_file("audit:fuzz")
+    assert (rust.returncode, rust.stdout) == (0, "audit:fuzz: no fuzz/, skipped\n")
+    go = search_case.run_file("audit:go-fuzz")
+    assert (go.returncode, go.stdout) == (
+        0,
+        "audit:go-fuzz: no go.mod tracked, skipped\n",
+    )
+    assert search_case.log("cargo") + search_case.log("go") == NO_CALLS
+
+
+def test_a_go_tree_with_no_fuzz_target_is_skipped(search_case: SearchCase) -> None:
+    """A module whose packages hold no Fuzz test is skipped, green."""
+    search_case.write("go.mod", "module example.com/x\n")
+    search_case.env["STUB_GO_FAIL"] = "test -list"
+    result = search_case.run_task("audit:go-fuzz")
+    assert (result.returncode, result.stdout) == (
+        0,
+        "audit:go-fuzz: no Go fuzz targets, skipped\n",
+    )
+
+
+def test_a_go_target_with_no_go_mod_is_red_naming_it(search_case: SearchCase) -> None:
+    """A named Go target on a tree with no go.mod is red, not skipped."""
+    search_case.env["FUZZ_TARGET"] = "FuzzLoad"
+    said = (
+        "audit:go-fuzz: FUZZ_TARGET 'FuzzLoad' is no fuzz target of this tree"
+        " (no go.mod tracked)\n"
+    )
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert said in result.stderr
+    # The task's guard hands a named target on to the search.
+    ran = search_case.run_file("audit:go-fuzz")
+    assert ran.returncode == 1, ran.stdout
+    assert said in ran.stderr
 
 
 def test_a_go_target_is_picked_by_name_and_package(search_case: SearchCase) -> None:
@@ -981,6 +1301,174 @@ def test_an_unknown_go_target_is_red_naming_it(search_case: SearchCase) -> None:
     assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
 
 
+def test_another_go_target_name_is_not_searched(search_case: SearchCase) -> None:
+    """FUZZ_TARGET names a function the package does not hold: red."""
+    search_case.go()
+    search_case.env["FUZZ_TARGET"] = "FuzzOther"
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert "FUZZ_TARGET 'FuzzOther' is no fuzz target" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("failing", "step"),
+    [
+        ("clean -fuzzcache", "cache"),
+        ("test -race", "race"),
+    ],
+)
+def test_a_go_step_that_fails_is_named(
+    search_case: SearchCase, failing: str, step: str
+) -> None:
+    """Each step's failure is named in the closing finding, by its step."""
+    search_case.go()
+    search_case.env["STUB_GO_FAIL"] = failing
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert result.stderr.endswith(
+        "audit:go-fuzz: failing target(s):"
+        f" example.com/x/internal/policy.FuzzLoad({step})\n"
+        "  each failed with no input staged; the output above says why\n"
+    )
+
+
+def test_a_package_go_cannot_place_is_not_searched(search_case: SearchCase) -> None:
+    """`go list -f {{.Dir}}` failing: the target is not run, as the shell had it.
+
+    With no other target run, the run reads as having none.
+    """
+    search_case.go()
+    search_case.env["STUB_GO_FAIL"] = "list -f"
+    result = search_case.run_task("audit:go-fuzz")
+    assert (result.returncode, result.stdout) == (
+        0,
+        "audit:go-fuzz: no Go fuzz targets, skipped\n",
+    )
+    assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
+
+
+def test_a_go_cache_go_cannot_name_ends_the_run(search_case: SearchCase) -> None:
+    """`go env GOCACHE` failing ends the run red, with go's own words."""
+    search_case.go()
+    search_case.env["STUB_GO_FAIL"] = "env GOCACHE"
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert "failing target(s)" not in result.stderr
+    assert ", clean" not in result.stdout
+
+
+def test_git_failing_mid_run_ends_it(search_case: SearchCase) -> None:
+    """Seeds git cannot list after the passes: red, with git's own words."""
+    search_case.go()
+    search_case.env["STUB_BREAK_GIT"] = "1"
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert "failing target(s)" not in result.stderr
+    assert not any(c.startswith("test -count=1") for c in search_case.log("go"))
+
+
+def test_a_go_proposal_git_cannot_read_is_named(search_case: SearchCase) -> None:
+    """A proposal whose tree is gone: the target's corpus step is named."""
+    search_case.go()
+    search_case.git("commit", "-qm", "base")
+    search_case.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
+    tree = search_case.git("rev-parse", "HEAD^{tree}").strip()
+    (search_case.tree / ".git/objects" / tree[:2] / tree[2:]).unlink()
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert (
+        "audit:go-fuzz: failing target(s):"
+        " example.com/x/internal/policy.FuzzLoad(corpus)\n"
+    ) in result.stderr
+    assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
+
+
+def test_go_missing_is_red_naming_the_pin(search_case: SearchCase) -> None:
+    """A go.mod with no go on PATH is red, naming the pin."""
+    search_case.go()
+    search_case.env["PATH"] = str(search_case.tmp / "empty")
+    result = search_case.run_task("audit:go-fuzz")
+    assert (result.returncode, result.stderr) == (
+        1,
+        "audit:go-fuzz: go.mod present but go missing — pin go in mise.toml\n",
+    )
+
+
+def test_cargo_fuzz_missing_is_red_naming_the_pin(search_case: SearchCase) -> None:
+    """A fuzz/ with no cargo-fuzz on PATH is red, naming the pin."""
+    search_case.rust()
+    (search_case.stubs / "cargo-fuzz").unlink()
+    search_case.env["PATH"] = search_case.bare_path()
+    result = search_case.run_task("audit:fuzz")
+    assert (result.returncode, result.stderr) == (
+        1,
+        "audit:fuzz: cargo-fuzz missing (pin cargo:cargo-fuzz in mise.toml)\n",
+    )
+
+
+def test_an_undeclared_nightly_is_red_with_its_remedy(search_case: SearchCase) -> None:
+    """No FUZZ_TOOLCHAIN: red, with the mise.toml it needs."""
+    search_case.rust()
+    del search_case.env["FUZZ_TOOLCHAIN"]
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 1, result.stdout
+    assert result.stderr == (
+        "audit:fuzz: FUZZ_TOOLCHAIN is not declared — sanitized fuzzing needs a"
+        " nightly toolchain\n"
+        "  AddressSanitizer is cargo-fuzz's default and needs -Zsanitizer, so"
+        " stable cannot run it\n"
+        "  declare BOTH toolchains in this repo's mise.toml (mise holds and locks"
+        " both):\n"
+        "    [tools]\n"
+        '    rust = ["1.xx.x", "nightly-YYYY-MM-DD"]\n'
+        "    [env]\n"
+        '    FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"\n'
+        "  a dated nightly, never bare 'nightly' — a moving channel is not a"
+        " pinned input\n"
+    )
+    same([], search_case.log("cargo"))
+
+
+def test_a_nightly_not_installed_is_red(search_case: SearchCase) -> None:
+    """A declared nightly rustup does not list is red, naming it."""
+    search_case.rust()
+    search_case.env["STUB_NO_NIGHTLY"] = "1"
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 1, result.stdout
+    assert result.stderr == (
+        f"audit:fuzz: FUZZ_TOOLCHAIN='{NIGHTLY}' is declared but not installed\n"
+        "  it rides the rust pin in mise.toml so it installs before tasks run,"
+        " never mid-run\n"
+    )
+
+
+def test_a_nightly_without_rust_src_is_red(search_case: SearchCase) -> None:
+    """--careful needs rust-src: red, with the pin that declares it."""
+    search_case.rust()
+    search_case.env["STUB_NO_SRC"] = "1"
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 1, result.stdout
+    assert result.stderr == (
+        "audit:fuzz: the nightly lacks rust-src, which --careful needs (it"
+        " implies -Zbuild-std)\n"
+        "  components ride the pin, so declare them there rather than adding"
+        " them by hand:\n"
+        f'    rust = ["1.xx.x", {{ version = "{NIGHTLY}", components = "rust-src" }}]\n'
+    )
+
+
+def test_a_failing_target_listing_is_red(search_case: SearchCase) -> None:
+    """`cargo fuzz list` failing is red, and nothing is searched."""
+    search_case.rust()
+    search_case.env["STUB_LIST_FAIL"] = "1"
+    result = search_case.run_task("audit:fuzz")
+    assert (result.returncode, result.stderr) == (
+        1,
+        "audit:fuzz: cargo fuzz list failed (above)\n",
+    )
+    same([], search_case.searched())
+
+
 def test_the_go_task_passes_half_the_budget_to_each_pass(
     search_case: SearchCase,
 ) -> None:
@@ -993,7 +1481,18 @@ def test_the_go_task_passes_half_the_budget_to_each_pass(
     for call in passes:
         assert "-fuzztime 150s" in call
     assert passes[1].startswith("test -race"), passes
-    assert "last new coverage at 3s of 150s" in result.stdout
+    assert (
+        "audit:go-fuzz: FuzzLoad in example.com/x/internal/policy for 150s, plain\n"
+        in result.stdout
+    )
+    assert (
+        "audit:go-fuzz: FuzzLoad in example.com/x/internal/policy for 150s, race"
+        " detector on\n"
+    ) in result.stdout
+    assert (
+        "plain: last new coverage at 3s of 150s; race: last new coverage at 3s of 150s"
+        in result.stdout
+    )
 
 
 def test_the_budget_is_thirty_minutes_by_default(search_case: SearchCase) -> None:
@@ -1007,6 +1506,10 @@ def test_the_budget_is_thirty_minutes_by_default(search_case: SearchCase) -> Non
         line for line in search_case.log("cargo") if "-max_total_time" in line
     )
     assert search.endswith("-- -max_total_time=1800"), search
+    assert (
+        f"audit:fuzz: parse_marker for 1800s under AddressSanitizer ({NIGHTLY})"
+        in rust.stdout
+    )
     go = search_case.run_task("audit:go-fuzz")
     assert go.returncode == 0, go.stderr
     passes = [c for c in search_case.log("go") if " -fuzz " in f" {c} "]
@@ -1015,55 +1518,488 @@ def test_the_budget_is_thirty_minutes_by_default(search_case: SearchCase) -> Non
         assert "-fuzztime 900s" in call
 
 
-class RunLength:
-    """The summary says when a run was still finding new code (item 5)."""
+class Measure(SearchCase):
+    """One measurement called alone, each failure a row (#1896)."""
 
-    def __init__(self, tmp_path: Path) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.tmp = tmp_path
-
-    def timing(self, kind: str, log: str, budget: int) -> str:
-        """Read a planted log through the library's reader and timing line.
+    def rust_figure(self) -> tuple[str | None, str]:
+        """Measure parse_marker's tracked corpus.
 
         Returns:
-            The timing line.
+            The figure and stderr.
 
         """
-        with tempfile.NamedTemporaryFile(
-            "w", dir=self.tmp, encoding="utf-8", suffix=".log", delete=False
-        ) as handle:
-            handle.write(log)
-        return lib(
-            'org_fuzz_timing "$(org_fuzz_last_new "$1" "$2")" "$3"',
-            kind,
-            handle.name,
-            str(budget),
-        ).strip()
+        corpus = self.tree / "fuzz/corpus/parse_marker"
+        return self.measured(
+            "audit:fuzz",
+            lambda log: fuzz_measure.rust("fuzz-x", "parse_marker", corpus, log),
+        )
+
+    def go_figure(self, package: str = "internal/policy") -> tuple[str | None, str]:
+        """Measure FuzzLoad's seeds in `package`.
+
+        Returns:
+            The figure and stderr.
+
+        """
+        return self.measured(
+            "audit:go-fuzz",
+            lambda log: fuzz_measure.go("fuzz-x", package, "FuzzLoad", log),
+        )
 
 
 @fixture
-def run_length(tmp_path: Path) -> RunLength:
-    """Give each row its own RunLength.
+def measure(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Measure:
+    """Give each row its own Measure.
 
     Returns:
-        The row's RunLength.
+        The row's Measure.
 
     """
-    return RunLength(tmp_path)
+    return Measure(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
-def test_a_rust_run_still_finding_at_the_end_says_so(run_length: RunLength) -> None:
+def test_a_rust_figure_is_the_share_of_tracked_lines(measure: Measure) -> None:
+    """10 of 100 lines: `10`, over the tracked sources outside the harnesses."""
+    measure.rust()
+    assert measure.rust_figure() == ("10", "")
+    export = next(c for c in measure.log("cargo") if c.startswith("fuzz coverage"))
+    assert export.endswith(f"parse_marker {measure.tree}/fuzz/corpus/parse_marker")
+
+
+def test_a_rust_target_with_no_corpus_is_refused(measure: Measure) -> None:
+    """An empty corpus would decide nothing: refused, nothing run."""
+    measure.rust()
+    (measure.tree / "fuzz/corpus/parse_marker/seed").unlink()
+    figure, err = measure.rust_figure()
+    assert figure is None
+    assert err == (
+        "audit:fuzz: fuzz-x: fuzz target 'parse_marker' has no committed corpus — a\n"
+        f"{READS_NOTHING} (lint:fuzz-build names the remedy)\n"
+    )
+    same([], measure.log("cargo"))
+
+
+def test_a_rust_measurement_with_no_rustc_is_refused(measure: Measure) -> None:
+    """No rustc on PATH: the compiler's directory cannot be named."""
+    measure.rust()
+    (measure.stubs / "rustc").unlink()
+    measure.env["PATH"] = measure.bare_path()
+    figure, err = measure.rust_figure()
+    assert figure is None
+    assert err == (
+        "audit:fuzz: no rustc on PATH: a cargo cache or a measurement directory"
+        " must name the compiler that fills it\n"
+    )
+
+
+def test_a_rust_sysroot_that_cannot_be_read_is_refused(measure: Measure) -> None:
+    """`rustc --print sysroot` failing ends the measurement."""
+    measure.rust()
+    measure.env["STUB_SYSROOT_FAIL"] = "1"
+    assert measure.rust_figure() == (None, "")
+    same([], measure.log("cargo"))
+
+
+def test_a_toolchain_with_no_llvm_cov_is_refused(measure: Measure) -> None:
+    """llvm-tools declared but its binary absent: red, naming the path."""
+    measure.rust()
+    (measure.tools / "llvm-cov").unlink()
+    figure, err = measure.rust_figure()
+    assert figure is None
+    assert err == (
+        f"audit:fuzz: no llvm-cov at {measure.tools / 'llvm-cov'} — the llvm-tools"
+        " component is declared but\n"
+        "  its binaries are not where the toolchain keeps them\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("metadata", "says"),
+    [
+        ("fail", ""),
+        (
+            "none",
+            (
+                "audit:fuzz: cargo metadata named no target_directory for fuzz/ —"
+                " nowhere to build into\n"
+            ),
+        ),
+    ],
+)
+def test_a_fuzz_crate_cargo_cannot_place_is_refused(
+    measure: Measure, metadata: str, says: str
+) -> None:
+    """No build directory, no replay."""
+    measure.rust()
+    measure.env["STUB_METADATA"] = metadata
+    assert measure.rust_figure() == (None, says)
+    assert not any(c.startswith("fuzz coverage") for c in measure.log("cargo"))
+
+
+def test_an_export_that_counts_no_line_is_refused(measure: Measure) -> None:
+    """A figure over no line would decide nothing: refused, naming the count."""
+    measure.rust()
+    measure.env["STUB_LINES"] = "0"
+    figure, err = measure.rust_figure()
+    assert figure is None
+    assert err == (
+        "audit:fuzz: fuzz-x: llvm-cov counted no tracked line (count '0') — a\n"
+        f"{READS_NOTHING}\n"
+    )
+
+
+def test_an_export_that_is_not_json_is_refused(measure: Measure) -> None:
+    """An export llvm-cov did not write as JSON counts as absent."""
+    measure.rust()
+    (measure.tools / "llvm-cov").write_text("#!/bin/sh\necho no\n", encoding="utf-8")
+    figure, err = measure.rust_figure()
+    assert figure is None
+    assert "llvm-cov counted no tracked line (count 'absent')" in err
+
+
+def test_a_go_figure_is_the_profile_total(measure: Measure) -> None:
+    """`go tool cover`'s total, as Go prints it."""
+    measure.go()
+    assert measure.go_figure() == ("10.0", "")
+
+
+def test_a_go_package_no_module_owns_is_refused(measure: Measure) -> None:
+    """No tracked go.mod at or above the package: red, naming it."""
+    measure.write("internal/policy/load_test.go", GO_TEST)
+    figure, err = measure.go_figure()
+    assert figure is None
+    assert err == (
+        "audit:go-fuzz: fuzz-x: no go.mod above internal/policy — no module owns"
+        " FuzzLoad\n"
+    )
+
+
+def test_a_root_package_is_measured_as_itself(measure: Measure) -> None:
+    """The root's own package is `./.` from the root module."""
+    measure.write("go.mod", "module example.com/x\n")
+    measure.env["STUB_GO_PKG"] = "."
+    assert measure.go_figure(".") == ("10.0", "")
+    deps = next(c for c in measure.log("go") if c.startswith("list -deps"))
+    assert deps.endswith(" ./.")
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "says"),
+    [
+        ("STUB_GO_FAIL", "list -deps", ""),
+        (
+            "STUB_DEPS",
+            "none",
+            (
+                "audit:go-fuzz: fuzz-x: go list named no package of the module"
+                " for ./internal/policy\n"
+            ),
+        ),
+        (
+            "STUB_NO_TOTAL",
+            "1",
+            (
+                "audit:go-fuzz: fuzz-x: could not read a total from the Go"
+                f" profile — a\n{READS_NOTHING}\n"
+            ),
+        ),
+    ],
+)
+def test_a_go_measurement_that_reads_nothing_is_refused(
+    measure: Measure, variable: str, value: str, says: str
+) -> None:
+    """Each step that answers nothing ends the measurement, saying so."""
+    measure.go()
+    measure.env[variable] = value
+    assert measure.go_figure() == (None, says)
+
+
+class Select(SearchCase):
+    """The rule alone, over a scratch corpus and a stand-in figure."""
+
+    def select(
+        self, figures: list[str | None], candidates: list[Path]
+    ) -> tuple[tuple[str, str, int] | None, str]:
+        """Select over `candidates`, each measurement the next of `figures`.
+
+        Returns:
+            What it returned, and its stderr.
+
+        """
+        answers = iter(figures)
+        got, _out, err = self.call(
+            "audit:fuzz",
+            lambda: fuzz_search.select(
+                "fuzz-x",
+                self.tmp / "corpus",
+                lambda: next(answers),
+                lambda f: fuzz_search.stage(f, self.stage, f"fuzz/corpus/x/{f.name}"),
+                candidates,
+            ),
+        )
+        assert got is None or isinstance(got, tuple)
+        return got, err
+
+    def candidate(self, name: str) -> Path:
+        """Plant a candidate.
+
+        Returns:
+            Its path.
+
+        """
+        path = self.finds / name
+        path.write_text(name, encoding="utf-8")
+        return path
+
+
+@fixture
+def rule(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Select:
+    """Give each row its own Select.
+
+    Returns:
+        The row's Select.
+
+    """
+    return Select(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+
+
+def test_only_a_higher_figure_keeps_a_candidate(
+    rule: Select,
+) -> None:
+    """Of c, a and b, only b raises the figure: it alone is kept."""
+    files = [rule.candidate(n) for n in ("c", "a", "b")]
+    got, err = rule.select(["10", "10", "12", "12"], files)
+    assert got == ("10", "12", 1)
+    assert err == "fuzz-x: corpus reaches 10% of the lines it links\n"
+    same(["fuzz/corpus/x/b"], rule.staged())
+    # The corpus is left as found: nothing added stays.
+    assert not any((rule.tmp / "corpus").iterdir())
+
+
+def test_a_candidate_the_corpus_holds_is_skipped(rule: Select) -> None:
+    """The same name is the same input: never measured, never staged."""
+    (rule.tmp / "corpus").mkdir()
+    (rule.tmp / "corpus" / "a").write_text("held", encoding="utf-8")
+    got, _err = rule.select(["10"], [rule.candidate("a")])
+    assert got == ("10", "10", 0)
+    assert (rule.tmp / "corpus" / "a").read_text(encoding="utf-8") == "held"
+
+
+def test_a_first_measurement_that_fails_selects_nothing(rule: Select) -> None:
+    """No figure for the corpus as found: None, and nothing printed."""
+    assert rule.select([None], [rule.candidate("a")]) == (None, "")
+
+
+def test_a_later_measurement_that_fails_leaves_the_corpus_as_found(
+    rule: Select,
+) -> None:
+    """A failure mid-run still removes what was added."""
+    files = [rule.candidate(n) for n in ("a", "b")]
+    got, _err = rule.select(["10", "11", None], files)
+    assert got is None
+    assert not any((rule.tmp / "corpus").iterdir())
+
+
+def test_a_candidate_that_cannot_be_added_is_named(rule: Select) -> None:
+    """A candidate that is gone: red, naming it and the corpus."""
+    gone = rule.finds / "a"
+    got, err = rule.select(["10"], [gone])
+    assert got is None
+    assert err.endswith(f"audit:fuzz: could not add {gone} to {rule.tmp / 'corpus'}\n")
+
+
+def test_a_kept_candidate_that_cannot_be_staged_ends_the_selection(
+    rule: Select,
+) -> None:
+    """A stage that cannot be written: None, the corpus left as found."""
+    (rule.stage / "fuzz").mkdir(parents=True)
+    (rule.stage / "fuzz" / "corpus").write_text("a file", encoding="utf-8")
+    a = rule.candidate("a")
+    got, err = rule.select(["10", "11"], [a])
+    assert got is None
+    assert err.endswith(f"audit:fuzz: could not stage {a} at fuzz/corpus/x/a\n")
+    assert not any((rule.tmp / "corpus").iterdir())
+
+
+class Proposal(SearchCase):
+    """What an unmerged proposal feeds the search."""
+
+    def propose(
+        self, files: dict[str, str], links: dict[str, str] | None = None
+    ) -> None:
+        """Commit `files` on origin/fuzz-corpus, the tree back on its branch.
+
+        Each `*.sh` is committed executable, and each of `links` a link
+        to its target.
+        """
+        self.write("README.md", "x\n")
+        self.git("commit", "-qm", "base")
+        self.git("checkout", "-qb", "proposal")
+        for name, text in files.items():
+            self.write(name, text)
+            if name.endswith(".sh"):
+                (self.tree / name).chmod(0o755)
+                self.git("add", "--", name)
+        for name, target in (links or {}).items():
+            (self.tree / name).symlink_to(target)
+            self.git("add", "--", name)
+        self.git("commit", "-qm", "p")
+        self.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
+        self.git("checkout", "-q", "-")
+
+    def proposed(self, dest: Path) -> tuple[list[str] | None, str]:
+        """Read fuzz/corpus/t on the proposal into `dest`.
+
+        Returns:
+            What it returned, and its stderr.
+
+        """
+        got, _out, err = self.call(
+            "audit:fuzz", lambda: fuzz_search.proposed("fuzz/corpus/t", dest)
+        )
+        assert got is None or isinstance(got, list)
+        return got, err
+
+
+@fixture
+def proposal(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Proposal:
+    """Give each row its own Proposal.
+
+    Returns:
+        The row's Proposal.
+
+    """
+    return Proposal(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+
+
+def test_no_proposal_feeds_nothing(proposal: Proposal) -> None:
+    """With no origin/fuzz-corpus nothing is read, and nothing is written."""
+    proposal.write("README.md", "x\n")
+    assert proposal.proposed(proposal.tmp / "dest") == ([], "")
+    assert not (proposal.tmp / "dest").exists()
+
+
+def test_a_proposal_feeds_only_plain_one_segment_files(proposal: Proposal) -> None:
+    """A file, an executable one; never a link, a crash, a subdirectory."""
+    proposal.propose(
+        {
+            "fuzz/corpus/t/a": "a",
+            "fuzz/corpus/t/run.sh": "b",
+            "fuzz/corpus/t/oom-1": "c",
+            "fuzz/corpus/t/timeout-1": "d",
+            "fuzz/corpus/t/crash-1": "e",
+            "fuzz/corpus/t/sub/x": "f",
+            "fuzz/corpus/t/held": "new",
+            "fuzz/corpus/t/two words": "g",
+            "fuzz/corpus/other/z": "h",
+        },
+        links={"fuzz/corpus/t/link": "a"},
+    )
+    dest = proposal.tmp / "dest"
+    dest.mkdir()
+    (dest / "held").write_text("old", encoding="utf-8")
+    got, err = proposal.proposed(dest)
+    assert (got, err) == (["a", "run.sh"], "")
+    assert (dest / "held").read_text(encoding="utf-8") == "old"
+
+
+def test_a_proposal_git_cannot_list_is_named(proposal: Proposal) -> None:
+    """A proposal ref that names a commit ls-tree cannot read: red."""
+    proposal.propose({"fuzz/corpus/t/a": "a"})
+    objects = proposal.tree / ".git/objects"
+    tree = proposal.git("rev-parse", "refs/remotes/origin/fuzz-corpus^{tree}").strip()
+    (objects / tree[:2] / tree[2:]).unlink()
+    got, err = proposal.proposed(proposal.tmp / "dest")
+    assert got is None
+    assert err.endswith(
+        "audit:fuzz: git ls-tree failed listing fuzz/corpus/t/ on origin/fuzz-corpus\n"
+    )
+
+
+def test_a_proposed_file_that_cannot_be_written_is_named(proposal: Proposal) -> None:
+    """A destination that is a file: red, naming the proposed path."""
+    proposal.propose({"fuzz/corpus/t/a": "a proposed seed"})
+    dest = proposal.tmp / "dest"
+    dest.write_text("not a directory", encoding="utf-8")
+    got, err = proposal.proposed(dest)
+    assert got is None
+    assert err == (
+        "audit:fuzz: could not read fuzz/corpus/t/a from origin/fuzz-corpus\n"
+    )
+
+
+def test_a_proposed_file_git_cannot_read_is_named(proposal: Proposal) -> None:
+    """A blob missing from the store: red, naming its path."""
+    proposal.propose({"fuzz/corpus/t/a": "a proposed seed"})
+    blob = proposal.git("rev-parse", "refs/remotes/origin/fuzz-corpus:fuzz/corpus/t/a")
+    blob = blob.strip()
+    (proposal.tree / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    got, err = proposal.proposed(proposal.tmp / "dest")
+    assert got is None
+    assert err.endswith(
+        "audit:fuzz: could not read fuzz/corpus/t/a from origin/fuzz-corpus\n"
+    )
+
+
+def timing(kind: str, log: str, budget: int) -> str:
+    """Read a planted log through the library's reader and timing line.
+
+    The summary says when a run was still finding new code (item 5).
+
+    Returns:
+        The timing line.
+
+    """
+    read = fuzz_search.last_new_rust if kind == "rust" else fuzz_search.last_new_go
+    return fuzz_search.timing(read(log), budget)
+
+
+def test_a_rust_run_still_finding_at_the_end_says_so() -> None:
     """A last NEW at 290s of 300 is in the last quarter; at 100s it is not."""
     late = "0 #2\tINITED cov: 1\n100 #50\tNEW    cov: 2\n290 #90\tNEW    cov: 3\n"
     early = "0 #2\tINITED cov: 1\n100 #50\tNEW    cov: 2\n290 #90\tpulse  cov: 2\n"
     assert (
-        run_length.timing("rust", late, 300)
+        timing("rust", late, 300)
         == "last new coverage at 290s of 300s: still finding new code when it stopped"
     )
-    assert run_length.timing("rust", early, 300) == "last new coverage at 100s of 300s"
+    assert timing("rust", early, 300) == "last new coverage at 100s of 300s"
 
 
-def test_a_go_run_still_finding_at_the_end_says_so(run_length: RunLength) -> None:
+def test_a_run_ending_at_three_quarters_is_still_finding() -> None:
+    """225s of 300 is the quarter's first second; 224s is before it."""
+    assert timing("rust", "225 #9 NEW cov: 3\n", 300).endswith(
+        "still finding new code when it stopped"
+    )
+    assert timing("rust", "224 #9 NEW cov: 3\n", 300) == (
+        "last new coverage at 224s of 300s"
+    )
+
+
+def test_a_run_with_no_new_coverage_says_so() -> None:
+    """No NEW line, no rising count: the whole budget found nothing."""
+    assert timing("rust", "0 #2\tINITED cov: 1\n3 NEW #9\n", 300) == (
+        "no new coverage in 300s"
+    )
+    go = "fuzz: elapsed: 3s, execs: 1 (0/sec), new interesting: 0 (total: 1)\n"
+    assert timing("go", go, 300) == "no new coverage in 300s"
+
+
+def test_a_go_run_still_finding_at_the_end_says_so() -> None:
     """Go's elapsed carries the time: 4m50s of 300 says so; 1m40s does not."""
     head = "fuzz: elapsed: 0s, gathering baseline coverage: 0/3 completed\n"
     late = (
@@ -1077,16 +2013,70 @@ def test_a_go_run_still_finding_at_the_end_says_so(run_length: RunLength) -> Non
         + "fuzz: elapsed: 4m50s, execs: 99 (0/sec), new interesting: 2 (total: 5)\n"
     )
     assert (
-        run_length.timing("go", late, 300)
+        timing("go", late, 300)
         == "last new coverage at 290s of 300s: still finding new code when it stopped"
     )
-    assert run_length.timing("go", early, 300) == "last new coverage at 100s of 300s"
+    assert timing("go", early, 300) == "last new coverage at 100s of 300s"
 
 
-@pytest.mark.usefixtures("run_length")
-def test_the_rust_search_is_read_through_the_stamping_reader() -> None:
+@pytest.mark.parametrize(
+    ("duration", "secs"),
+    [("9s", 9), ("1m3s", 63), ("1h0m2s", 3602), ("2.9s", 2), ("ms", 0)],
+)
+def test_a_go_duration_is_read_in_whole_seconds(duration: str, secs: int) -> None:
+    """Hours, minutes and seconds, a fraction cut off."""
+    assert fuzz_search.seconds(duration) == secs
+
+
+def test_the_rust_search_is_read_through_the_stamping_reader(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     """Each line is prefixed with whole seconds since the run began."""
-    assert lib("printf 'a\\nb' | org_fuzz_stamp") == "0 a\n0 b\n"
+    log = tmp_path / "log"
+    status = fuzz_search.teed(
+        [BASH, "-c", f"printf 'a\\nb'; exit {FAILED}"], log, stamped=True
+    )
+    assert status == FAILED
+    assert log.read_text(encoding="utf-8") == "0 a\n0 b\n"
+    assert capfd.readouterr().out == "0 a\n0 b\n"
+    assert fuzz_search.teed([BASH, "-c", "echo c"], log) == 0
+    assert log.read_text(encoding="utf-8") == "c\n"
+
+
+def test_a_summary_that_cannot_be_written_is_named(
+    tmp_path: Path,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The line is printed, and the file it could not reach is named."""
+    as_task("audit:fuzz")
+    blocked = tmp_path / "file"
+    blocked.write_text("", encoding="utf-8")
+    monkeypatch.setenv("ORG_FUZZ_SUMMARY", str(blocked / "summary.md"))
+    fuzz_search.summary("- line")
+    out, err = capfd.readouterr()
+    assert out == "- line\n"
+    assert err == f"audit:fuzz: could not write the summary to {blocked}/summary.md\n"
+
+
+def test_the_stage_is_made_where_it_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ORG_FUZZ_CANDIDATES is made, parents and all."""
+    named = tmp_path / "a" / "b"
+    monkeypatch.setenv("ORG_FUZZ_CANDIDATES", str(named))
+    assert fuzz_search.stage_dir() == named
+    assert named.is_dir()
+
+
+def test_the_commands_take_no_arguments(capfd: pytest.CaptureFixture[str]) -> None:
+    """An argument is argparse's usage error, never a silent search."""
+    for main in COMMANDS.values():
+        with pytest.raises(SystemExit) as exit_info:
+            main(["--x"])
+        assert exit_info.value.code == USAGE
+    assert "unrecognized arguments: --x" in capfd.readouterr().err
 
 
 def fuzz_steps() -> list[dict[str, object]]:
