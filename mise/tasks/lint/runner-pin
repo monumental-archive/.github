@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# shellcheck source=mise/action-files.sh
-. "${ORG_BELT_DIR:?}/action-files.sh"
-workflows=() && workflow_files workflows
-templates=() && workflow_template_files templates
+workflows=() && org_nul_read workflows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" action-files workflows
+templates=() && org_nul_read templates "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" action-files templates
 [[ -n ${workflows[0]+set} || -n ${templates[0]+set} ]] || {
   echo "lint:runner-pin: no workflows, skipped"
   exit 0

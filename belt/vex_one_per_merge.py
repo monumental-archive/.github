@@ -13,8 +13,8 @@ diffed from the merge base so a main that moved on is not counted. A
 deletion signs nothing, and a non-decision file there (the README) is
 not a decision. Renames are off: a decision moved to a new name is a
 new document there, counted, never folded into an `R` the filter drops.
-The refusal prints `vex-one-per-merge.txt`, the one sentence the
-workflow prints too, then the files.
+The refusal prints SENTENCE, the one sentence `belt vex-decisions`
+prints for the workflow too, then the files.
 
 Skips clean, by name: where no decision is tracked, where there is no
 `origin/main`, where nothing is ahead of it (the default branch
@@ -25,17 +25,13 @@ judged the same head, and the gate's queue-head step (#1422) refuses a
 group not built from that head. Network-free, so deterministic.
 
 One reader for both sides (#1615): `vex-attest.yml`'s push branch
-asks `--list BEFORE..HEAD` for the decisions a merge changed, through
-the same function this count uses, so the gate's count and the
+(`belt vex-decisions`) lists the decisions a merge changed through
+`changed`, the function this count uses, so the gate's count and the
 workflow's signing list cannot differ. With renames on, a decision a
 merge renamed and edited was an `R`, dropped, and never signed.
 
-Usage:
-  belt vex-one-per-merge              (in the repository, from its root)
-  belt vex-one-per-merge --list RANGE (print RANGE's changed decisions)
-
-The count exits 0 at most one changed, 1 more than one. The listing
-prints one decision per line and exits 0.
+Usage: belt vex-one-per-merge (in the repository, from its root).
+Exits 0 at most one changed, 1 more than one.
 """
 
 import argparse
@@ -44,12 +40,16 @@ import shutil
 import subprocess
 
 from belt import findings, tracked
-from belt.tree import MISE
 
 GIT = shutil.which("git") or "git"
 DECISIONS = "security/vex/*.openvex.json"
 BASE = "origin/main"
 NAME = "lint:vex-one-per-merge"
+# The refusal, printed by this lint and by vex-attest.yml's plan.
+SENTENCE = (
+    "more than one VEX document changed — one decision per merge,"
+    " like one release per PR"
+)
 # A merge commit's parents line: the commit, then its two parents.
 MERGE_WORDS = 3
 
@@ -64,17 +64,6 @@ def git(*args: str) -> str:
     return subprocess.run(
         [GIT, *args], capture_output=True, text=True, check=True
     ).stdout
-
-
-def message() -> str:
-    """Read the refusal's one home, shared with vex-attest.yml.
-
-    Returns:
-        The sentence, without its newline.
-
-    """
-    home = MISE / "vex-one-per-merge.txt"
-    return home.read_text(encoding="utf-8").strip()
 
 
 def changed(revisions: str) -> list[str]:
@@ -139,32 +128,20 @@ def count() -> int:
         return 0
     names = changed(f"{BASE}...{head}")
     if len(names) > 1:
-        findings.finding("", f"{message()}:", names)
+        findings.finding("", f"{SENTENCE}:", names)
         return 1
     print(f"{NAME}: {len(names)} VEX decision(s) changed ahead of {BASE}")
     return 0
 
 
-class Args(argparse.Namespace):
-    """The arguments, typed as the parser declares them."""
-
-    revisions: str | None
-
-
 def main(argv: list[str]) -> int:
-    """Count for the gate, or list a range's decisions for the workflow.
+    """Count the changed decisions for the gate.
 
     Returns:
-        The count's status, or 0 after a listing.
+        The count's status.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt vex-one-per-merge", description=__doc__.splitlines()[0]
-    )
-    parser.add_argument("--list", metavar="RANGE", dest="revisions")
-    args = parser.parse_args(argv, namespace=Args())
-    if args.revisions is None:
-        return count()
-    for name in changed(args.revisions):
-        print(name)
-    return 0
+    ).parse_args(argv)
+    return count()

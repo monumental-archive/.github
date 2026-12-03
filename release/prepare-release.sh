@@ -14,11 +14,14 @@
 #   release  true when there is something to release
 #   version  bare version, e.g. 0.2.0
 #   current  the version being released FROM, for the pgrx upgrade derivation
-#   plan     path to the emitted plan document, which open-release-pr.sh executes
-#   branch   the release branch, on BOTH paths: close-release-pr.sh reads it
-#            when there is nothing to release, and a nothing plan names none
+#   plan     path to the emitted plan document, which
+#            `belt release-pr open` executes
+#   branch   the release branch, on BOTH paths: `belt release-pr close`
+#            reads it when there is nothing to release, and a nothing
+#            plan names none
 #
-# Leaves the working tree modified; open-release-pr.sh commits it via the API.
+# Leaves the working tree modified; `belt release-pr open` commits it via
+# the API.
 set -euo pipefail
 
 # The writer of findings in this tree, found with no command run (#1934).
@@ -63,7 +66,7 @@ plan="${RUNNER_TEMP:-/tmp}/release-plan.json"
 # v0.22.0). The step that closes a Release PR left with nothing to release
 # needs it on exactly that path (#1260), so it is spelled here, once,
 # handed to the engine, and emitted on both paths. One branch, never one
-# per version: see open-release-pr.sh.
+# per version: see belt/release/release_pr.py.
 release_branch="release/next"
 
 # One call: derive the plan and, with --prepare, write the tree it
@@ -135,7 +138,7 @@ if [[ -f Cargo.lock ]]; then
 fi
 
 # pgrx upgrade scripts are DERIVED, never authored: the release workflow
-# runs generate-pgrx-upgrade.sh after this script, which builds the
+# runs `belt generate-pgrx-upgrade` after this script, which builds the
 # candidate schema, diffs it against the published release's own tarball,
 # and proves the result with a live ALTER EXTENSION UPDATE before it
 # rides the release commit. The old hand-authored <ext>--<from>--next.sql
@@ -145,15 +148,15 @@ fi
 stubs=$(git ls-files '*--next.sql')
 if [[ -n ${stubs} ]]; then
   org_finding "" "--next.sql stubs are retired; upgrade scripts are derived by" \
-    "release/generate-pgrx-upgrade.sh. Delete: ${stubs}" \
+    "belt generate-pgrx-upgrade. Delete: ${stubs}" \
     "(A data migration for this cycle belongs in sql/next-data.sql.)"
   exit 1
 fi
 
 emit "release=true"
 emit "version=${version}"
-# The pre-bump version: generate-pgrx-upgrade.sh cross-checks it against
-# the published release when deriving upgrade scripts.
+# The pre-bump version: `belt generate-pgrx-upgrade` cross-checks it
+# against the upgrade graph when deriving upgrade scripts.
 emit "current=${base}"
 emit "plan=${plan}"
 carries=$(jq -r '.commit.additions // [] | join(" ")' "${plan}")

@@ -39,7 +39,7 @@ vacuous green.
 
 **One run per workspace, one policy file per dependency graph
 (#2009).** The tree's workspace roots come from
-`org_rust_workspace_roots` (#2004), and each root is checked with
+belt/rust_workspaces.py (#2004), and each root is checked with
 `--manifest-path` and `--config` naming the `deny.toml` beside it; every
 root runs past a red one. A cargo-fuzz crate is its own workspace with
 its own lock, and checking only the root left its graph (the

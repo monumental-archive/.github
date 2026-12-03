@@ -5,7 +5,7 @@ it makes, moved out of the body when the body's file selection (#2007)
 took it past the 15-line ceiling.
 
 actionlint runs on exactly the files named (the tracked workflows, from
-mise/action-files.sh's workflow_files), never on the directory, which it
+belt/action_files.py's `workflows`), never on the directory, which it
 would walk, untracked files and all. Two `-ignore` flags hold the
 documented exceptions: GitHub's `$/` self-repository syntax and the
 ubuntu-26.04 runner labels, both newer than actionlint 1.7.12, each
