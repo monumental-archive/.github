@@ -68,10 +68,11 @@ executable form:
    in a workflow, a composite action or a workflow template to **15**
    non-blank, non-comment lines, heredoc bodies included. A step is the
    least reusable and least testable place logic can live. The blocks
-   already over the ceiling are listed by file and step name in
+   over the ceiling are listed by file and step name in
    `security/workflow-shell-debt.txt`, which only shrinks:
    `fix:workflow-shell` lowers a number or removes an entry, and nothing
-   adds one. There is no per-block ignore.
+   adds one. A repository with no block over the ceiling carries no
+   debt file and passes. There is no per-block ignore.
 
    **Task bodies** are held to the same ceiling by `lint:task-shell`:
    a mise task's `run` body, in any tracked mise config, holds at most
