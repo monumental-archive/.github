@@ -35,7 +35,7 @@ import pytest
 from belt import coverage_floor as cf
 from belt import plpgsql_coverage as pc
 from belt.decoded import as_array, as_object, as_str, load_json, load_toml
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support, test_coverage_tasks
 
 if TYPE_CHECKING:

@@ -46,7 +46,7 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, gate_tools, python_runs, typed_std
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 # Where the planted runs body first calls hadolint, after its setup.

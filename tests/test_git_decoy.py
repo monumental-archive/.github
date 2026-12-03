@@ -25,7 +25,7 @@ import pytest
 
 from belt import decoded
 from belt import git_decoy as gd
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 # A status the child exits with, for the run to pass back.

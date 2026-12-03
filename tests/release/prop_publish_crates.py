@@ -23,7 +23,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt.release import publish_crates as publish
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     import random

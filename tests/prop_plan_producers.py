@@ -17,7 +17,7 @@ the ordinary suite (`mise run test`) never imports this file.
 from hypothesis import strategies as st
 
 from belt import plan_producers as pp
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 CLASS = st.from_regex(r"[a-z]{3,6}-[a-z]{3,6}", fullmatch=True)
 PREFIX = st.from_regex(r"sbom-[a-z]{2,6}-", fullmatch=True)

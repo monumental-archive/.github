@@ -21,7 +21,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt import rust_suppressions as rsup
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 LINT = st.sampled_from(["dead_code", "clippy::unwrap_used", "unused", "x"])
 LEVEL = st.sampled_from(["allow", "warn", "deny", "forbid"])

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import decoded, queue_head, workflow_yaml
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

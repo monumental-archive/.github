@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import audit_scheduled, decoded
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

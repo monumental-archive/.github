@@ -54,7 +54,7 @@ from typing import TypedDict, Unpack
 import pytest
 
 from belt import pg_upgrade_path
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 CANON = support.CANON

@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, TypedDict, Unpack
 import pytest
 
 from belt import decoded, python_roots, python_types_seams
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
@@ -49,13 +49,20 @@ LABEL = "lint:python-types"
 # What the seam guard says of every type-ignore comment, coded or bare.
 IGNORED = "`# type: ignore` hides a finding; type the code instead"
 
+# The line the stub ends each run's arguments with, so a row reads how
+# many times mypy was asked and with what.
+RUN_END = "--end-of-run--"
+
 STUB = """\
 #!/usr/bin/env bash
 if [[ ${1:-} == --version ]]; then
   echo "mypy ${STUB_VERSION} (compiled: yes)"
   exit 0
 fi
-printf '%s\\n' "$@" > "${STUB_LOG}"
+{
+  printf '%s\\n' "$@"
+  echo "${RUN_END}"
+} >> "${STUB_LOG}"
 out=${STUB_OUT:-}
 [[ -z ${out} ]] || printf '%s\\n' "${out//@CFG@/$2}"
 exit "${STUB_RC:-0}"
@@ -130,12 +137,12 @@ HYPOTHESIS = support.optional_tool("pytest")
 
 @dataclass(frozen=True)
 class Run:
-    """What one run of the task left: exit status, output, stub args."""
+    """What one run of the task left: exit status, output, each mypy run's args."""
 
     returncode: int
     stdout: str
     stderr: str
-    args: list[str]
+    runs: list[list[str]]
 
 
 class Running(TypedDict, total=False):
@@ -192,7 +199,12 @@ def run(
                 (bindir / "pytest").write_text("#!/bin/sh\n", encoding="utf-8")
                 (bindir / "pytest").chmod(0o755)
             environ["PATH"] = f"{bindir}{os.pathsep}{environ['PATH']}"
-            environ |= {"STUB_LOG": str(log), "STUB_VERSION": pinned(), **stub}
+            environ |= {
+                "STUB_LOG": str(log),
+                "STUB_VERSION": pinned(),
+                "RUN_END": RUN_END,
+                **stub,
+            }
         as_mise = support.task_run("lint:python-types", body())
         done = subprocess.run(
             as_mise.argv,
@@ -202,12 +214,18 @@ def run(
             text=True,
             check=False,
         )
-        args = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        logged = log.read_text(encoding="utf-8") if log.exists() else ""
+        runs: list[list[str]] = [[]]
+        for line in logged.replace(str(belt_dir), "<belt>").splitlines():
+            if line == RUN_END:
+                runs.append([])
+            else:
+                runs[-1].append(line)
         return Run(
             returncode=done.returncode,
             stdout=done.stdout.replace(str(belt_dir), "<belt>"),
             stderr=done.stderr.replace(str(belt_dir), "<belt>"),
-            args=[a.replace(str(belt_dir), "<belt>") for a in args],
+            runs=runs[:-1],
         )
 
 
@@ -220,7 +238,7 @@ def test_no_python_is_skipped_clean(belt: support.Belt, env: support.Env) -> Non
     done = run({"README.md": "x\n"}, stub={}, belt=belt, env=env)
     assert done.returncode == 0, done.stderr
     assert f"{LABEL}: no Python tracked, skipped\n" == done.stdout
-    assert list[str]() == done.args
+    assert list[list[str]]() == done.runs
 
 
 def test_a_pytest_venv_with_no_interpreter_is_red(
@@ -235,7 +253,7 @@ def test_a_pytest_venv_with_no_interpreter_is_red(
         r" belt's python pin \(reinstall: mise install -f pipx:pytest\)\n\Z",
         done.stderr,
     )
-    assert list[str]() == done.args
+    assert list[list[str]]() == done.runs
 
 
 def test_the_delivered_config_missing_is_red(
@@ -248,7 +266,7 @@ def test_the_delivered_config_missing_is_red(
         f"{LABEL}: <belt>/mypy.ini is missing — the belt did not arrive\n"
         in done.stderr
     )
-    assert list[str]() == done.args
+    assert list[list[str]]() == done.runs
 
 
 def test_a_mypy_that_is_not_the_pin_is_red(
@@ -261,7 +279,7 @@ def test_a_mypy_that_is_not_the_pin_is_red(
         f"{LABEL}: mypy 0.0.1 is running but the belt pins '{pinned()}'\n"
         in done.stderr
     )
-    assert list[str]() == done.args
+    assert list[list[str]]() == done.runs
 
 
 def test_the_belt_config_is_the_one_passed(
@@ -275,10 +293,11 @@ def test_the_belt_config_is_the_one_passed(
         env=env,
     )
     assert done.returncode == 0, done.stderr
+    [args] = done.runs
     config = ["--config-file", "<belt>/mypy.ini"]
     files = ["a.py"]
-    assert config == done.args[:2]
-    assert files == done.args[4:]
+    assert config == args[:2]
+    assert files == args[4:]
     assert f"{LABEL}: 1 file(s) clean under mypy {pinned()}\n" in done.stdout
 
 
@@ -289,6 +308,56 @@ def test_a_finding_is_red(belt: support.Belt, env: support.Env) -> None:
     assert done.returncode == 1
     assert out + "\n" in done.stdout
     assert f"{LABEL}: mypy exited 1;" in done.stderr
+
+
+# The two populations (#2229): each its own mypy, on its own interpreter.
+@fixture
+def _pytest_venv() -> None:
+    """Skip the row where the belt's pytest venv is absent."""
+    if not HYPOTHESIS:
+        pytest.skip("the belt's pytest venv is not installed here")
+
+
+@pytest.mark.usefixtures("_pytest_venv")
+def test_each_population_is_its_own_run(belt: support.Belt, env: support.Env) -> None:
+    """A command on `python3`, then a test on the venv's interpreter."""
+    files = {**CLEAN, "test_a.py": "X: int = 1\n"}
+    done = run(files, stub={}, belt=belt, env=env)
+    assert done.returncode == 0, done.stderr
+    [command, test] = done.runs
+    assert command[2:] == ["--python-executable", support.tool("python3"), "a.py"]
+    assert test[2] == "--python-executable"
+    assert test[3] != support.tool("python3")
+    assert test[4:] == ["test_a.py"]
+    assert f"{LABEL}: 2 file(s) clean under mypy {pinned()}\n" in done.stdout
+
+
+@pytest.mark.usefixtures("_pytest_venv")
+@pytest.mark.parametrize("name", ["a.py", "test_a.py"], ids=["python3", "venv"])
+def test_one_population_is_one_run(
+    name: str, belt: support.Belt, env: support.Env
+) -> None:
+    """A tree whose files are all one population's runs mypy once."""
+    done = run({name: "X: int = 1\n"}, stub={}, belt=belt, env=env)
+    assert done.returncode == 0, done.stderr
+    [args] = done.runs
+    assert args[4:] == [name]
+
+
+@pytest.mark.usefixtures("_pytest_venv")
+def test_either_run_red_is_red(belt: support.Belt, env: support.Env) -> None:
+    """Both runs' findings print, and a red second run reds the task."""
+    out = 'a.py:1: error: Expression has type "Any"  [misc]'
+    files = {**CLEAN, "test_a.py": "X: int = 1\n"}
+    done = run(files, stub={"STUB_OUT": out, "STUB_RC": "1"}, belt=belt, env=env)
+    assert done.returncode == 1
+    [command, test] = done.runs
+    assert (command[4:], test[4:]) == (["a.py"], ["test_a.py"])
+    assert done.stdout == f"{out}\n{out}\n"
+    exited = f"{LABEL}: mypy exited 1; findings above"
+    assert [e for e in done.stderr.splitlines() if e.startswith(exited)] == [
+        f"{exited}, fixed in the code, never by lowering a level"
+    ] * len(done.runs)
 
 
 def test_a_config_mypy_could_not_load_is_red(
@@ -345,7 +414,7 @@ def test_two_files_that_are_one_module_are_red_by_name(
     assert done.returncode == 1
     assert "  helper: a/helper, b/helper\n" in done.stderr
     assert f"{LABEL}: rename one of each pair above" in done.stderr
-    assert list[str]() == done.args
+    assert list[list[str]]() == done.runs
 
 
 def test_a_coded_ignore_is_red(belt: support.Belt, env: support.Env) -> None:
@@ -633,7 +702,7 @@ PROPERTY = """\
 \"\"\"A property.\"\"\"
 
 from hypothesis import strategies as st
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 
 class Holds:
@@ -698,11 +767,57 @@ def _real_mypy() -> None:
         pytest.skip("the belt's pytest venv is not installed here")
 
 
+PYTEST_IMPORT = "import pytest\n"
+NOT_FOUND = (
+    'error: Cannot find implementation or library stub for module named "pytest"'
+    "  [import-not-found]"
+)
+
+
+@pytest.mark.usefixtures("_real_mypy")
+def test_a_command_that_imports_pytest_is_red(
+    belt: support.Belt, env: support.Env
+) -> None:
+    """A module no test path names runs on `python3`, where pytest is not (#2229).
+
+    It fails before the split, where every file was read on the venv.
+    """
+    done = run({"tool.py": PYTEST_IMPORT}, belt=belt, env=env)
+    assert done.returncode == 1
+    assert f"tool.py:1: {NOT_FOUND}" in done.stdout
+    assert f"{LABEL}: mypy exited 1" in done.stderr
+
+
+@pytest.mark.usefixtures("_real_mypy")
+@pytest.mark.parametrize(
+    "name",
+    [
+        "test_a.py",
+        "suite/conftest.py",
+        "suite/deeper/helper.py",
+        "pkg/testing/tool.py",
+    ],
+    ids=["a test", "a conftest", "beside a conftest", "a testing package"],
+)
+def test_a_tests_own_file_imports_pytest_clean(
+    name: str, belt: support.Belt, env: support.Env
+) -> None:
+    """Each venv path form imports pytest clean, on the venv's interpreter."""
+    files = {
+        name: PYTEST_IMPORT,
+        "suite/conftest.py": PYTEST_IMPORT,
+        "pkg/testing/__init__.py": "",
+    }
+    done = run(files, belt=belt, env=env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert NOT_FOUND not in done.stdout
+
+
 MODULE_PROPERTY = """\
 \"\"\"A property on a module function.\"\"\"
 
 from hypothesis import strategies as st
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 
 @given(st.integers(), st.text())
@@ -741,7 +856,7 @@ FIXTURES = """\
 
 from collections.abc import Iterator
 
-from belt.typed_pytest import Requested, fixture
+from belt.testing.typed_pytest import Requested, fixture
 
 
 @fixture
@@ -788,8 +903,8 @@ def test_the_typed_fixture_is_clean(belt: support.Belt, env: support.Env) -> Non
 def test_pytests_own_fixture_is_red(belt: support.Belt, env: support.Env) -> None:
     """`pytest.fixture` carries `Any` under the belt's config: the reason."""
     text = FIXTURES.replace(
-        "from belt.typed_pytest import Requested, fixture",
-        "from pytest import fixture\n\nfrom belt.typed_pytest import Requested",
+        "from belt.testing.typed_pytest import Requested, fixture",
+        "from pytest import fixture\n\nfrom belt.testing.typed_pytest import Requested",
     )
     assert text != FIXTURES
     done = run({"test_a.py": text}, belt=belt, env=env)

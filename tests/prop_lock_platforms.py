@@ -24,7 +24,7 @@ import pytest
 from hypothesis import strategies as st
 
 from belt import lock_platforms as lp
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 KEY = st.from_regex(r"[a-z][a-z-]{0,10}", fullmatch=True)
 VALUE = st.from_regex(r"[a-z0-9][a-z0-9_.,-]{0,20}", fullmatch=True)

@@ -25,7 +25,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt.release import attach_publish as attach
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 DIGEST = st.from_regex(r"[0-9a-f]{64}", fullmatch=True)
 NAME = st.from_regex(r"[A-Za-z0-9._+-]{1,24}", fullmatch=True)

@@ -22,7 +22,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import coverage_js_runner as cj
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 # The arguments the leg appends to a vitest run: the provider, the two
 # reporters and the reports directory, as coverage_js_runner writes them.

@@ -24,7 +24,7 @@ import tarfile
 from pathlib import Path
 
 from belt import decoded
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 HERE = support.RELEASE

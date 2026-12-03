@@ -28,7 +28,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt.release import pgrx_images as images
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 SEGMENT = st.from_regex(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,10}", fullmatch=True)
 VERSION = st.from_regex(

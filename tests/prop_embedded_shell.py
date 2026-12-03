@@ -33,7 +33,7 @@ from hypothesis import strategies as st
 
 from belt import embedded_shell as es
 from belt import workflow_yaml
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     from collections.abc import Callable

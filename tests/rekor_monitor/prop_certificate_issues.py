@@ -32,7 +32,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt.rekor_monitor import certificate_issues
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 INDEX = st.integers(0, 10**12)
 CONDITIONS = st.lists(st.text(max_size=20), max_size=4)

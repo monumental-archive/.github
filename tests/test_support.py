@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Literal
 import pytest
 
 from belt import call_names
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

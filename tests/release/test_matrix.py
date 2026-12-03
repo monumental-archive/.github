@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from belt.release import matrix
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 TESTDATA = Path(__file__).resolve().parent / "testdata" / "matrix"

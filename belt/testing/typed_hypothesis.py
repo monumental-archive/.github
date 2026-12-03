@@ -18,7 +18,7 @@ overload is added here.
 `belt python-properties` puts the canon's tree on pytest's path for
 the run and `mise/python-types.sh` hands mypy the same, so a
 repository's property file needs one line,
-`from belt.typed_hypothesis import given`; `test:python-properties`
+`from belt.testing.typed_hypothesis import given`; `test:python-properties`
 refuses `given` taken from `hypothesis`.
 """
 

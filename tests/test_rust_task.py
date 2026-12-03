@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import gate_surface, pgrx_postgres, rust_task, tree, typed_std
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:

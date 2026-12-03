@@ -28,7 +28,7 @@ from typing import TypedDict, Unpack
 import pytest
 
 from belt import decoded, tracked
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 from tests import test_derive_badges as derive
 
@@ -263,6 +263,73 @@ def test_org_tracked_read_fails_when_git_fails_and_leaves_no_file(
     assert done.returncode == 1
     assert done.stdout == b""
     assert b"fatal: not a git repository" in done.stderr
+    assert list[Path]() == left
+
+
+def nul_read(
+    shell: str, command: str, tmpdir: Path, *, env: support.Env
+) -> subprocess.CompletedProcess[bytes]:
+    """Run `org_nul_read` over `command` and print what it filled, NUL-separated.
+
+    `tmpdir` is the run's TMPDIR, so a row can see the file it leaves;
+    the run's home sits beside it.
+
+    Returns:
+        The finished run.
+
+    """
+    script = (
+        f"got=() && org_nul_read got {command}\n"
+        '[[ -z ${got[0]+set} ]] || printf "%s\\0" "${got[@]}"\n'
+    )
+    return subprocess.run(
+        [shell, "--norc", "-euo", "pipefail", "-c", script],
+        cwd=tmpdir.parent,
+        env=env(tmpdir.parent / "home", TMPDIR=str(tmpdir))
+        | {"BASH_ENV": str(BELT / "findings.sh")},
+        capture_output=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_org_nul_read_fills_the_array_from_any_command(
+    shell: str, env: support.Env
+) -> None:
+    """A newline and a space inside an entry stay one element; no file left."""
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp) / "tmp"
+        scratch.mkdir()
+        done = nul_read(shell, "printf 'a\\nb\\0c d\\0'", scratch, env=env)
+        left: list[Path] = list(scratch.iterdir())
+    assert (done.returncode, done.stderr) == (0, b"")
+    assert done.stdout == b"a\nb\0c d\0"
+    assert list[Path]() == left
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_org_nul_read_of_no_output_is_an_empty_array(
+    shell: str, env: support.Env
+) -> None:
+    """A command that prints nothing: exit 0 and no element at all."""
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp) / "tmp"
+        scratch.mkdir()
+        done = nul_read(shell, "true", scratch, env=env)
+    assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_org_nul_read_fails_when_its_command_fails_and_leaves_no_file(
+    shell: str, env: support.Env
+) -> None:
+    """A failed command: its status ends the run under errexit, no file left."""
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp) / "tmp"
+        scratch.mkdir()
+        done = nul_read(shell, "sh -c 'printf \"x\\\\0\"; exit 3'", scratch, env=env)
+        left: list[Path] = list(scratch.iterdir())
+    assert (done.returncode, done.stdout, done.stderr) == (1, b"", b"")
     assert list[Path]() == left
 
 

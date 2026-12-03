@@ -29,7 +29,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt.release import pack_wasm as pack
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 # A GitHub owner and repository name (GitHub drops a `.git` ending
 # from a repository's name, so none is drawn).

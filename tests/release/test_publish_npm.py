@@ -23,7 +23,7 @@ from typing import Protocol, TypedDict, Unpack
 import pytest
 
 from belt.release import publish_npm
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 
 # The status the stub `npm publish` fails with in the row that reads it.
 NPM_FAILED = 7

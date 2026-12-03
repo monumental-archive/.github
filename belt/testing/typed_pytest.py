@@ -4,9 +4,9 @@ pytest types `fixture`'s `ids` as `Callable[[Any], object | None]`, so
 under the belt's mypy (`disallow_any_expr`, mise/mypy.ini) that `Any`
 reds the decorator on every fixture, whatever the fixture says. `Any`
 is pytest's honest type for a callable over arbitrary parameter values,
-and no flag comes off for it: as `given` is (#1604, belt/typed_hypothesis
-.py), `fixture` is given an exact type here instead, one overload per
-form the org's tests use:
+and no flag comes off for it: as `given` is (#1604,
+belt/testing/typed_hypothesis.py), `fixture` is given an exact type here
+instead, one overload per form the org's tests use:
 
 - bare, `@fixture`, over a function or a method;
 - `@fixture(scope="class")`, a fixture a test class's rows share;
@@ -29,7 +29,7 @@ overload variant", red until an overload is added here.
 
 The tree the belt package sits in is on pytest's path for a run and on
 mypy's (`mise/python-types.sh`), so a repository's test file needs one
-line, `from belt.typed_pytest import fixture`.
+line, `from belt.testing.typed_pytest import fixture`.
 """
 
 from typing import TYPE_CHECKING, Concatenate, Literal, Protocol, cast, overload

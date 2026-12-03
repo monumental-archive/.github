@@ -31,7 +31,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import coverage_floor as cf
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 PERCENT = st.decimals(min_value=0, max_value=100, allow_nan=False, places=None)
 # A provenance is one line of text: no line breaks of any kind.

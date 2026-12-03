@@ -26,7 +26,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import decoded, findings
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 
 def printed(s: str) -> str:

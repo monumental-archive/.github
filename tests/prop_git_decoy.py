@@ -20,7 +20,7 @@ import pytest
 from hypothesis import strategies as st
 
 from belt import git_decoy as gd
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 ENV_NAME = st.one_of(
     st.from_regex(r"GIT_[A-Z_]{1,12}", fullmatch=True),

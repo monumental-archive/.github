@@ -55,7 +55,7 @@ from typing import Protocol
 import pytest
 
 from belt.release.pgrx import upgrade_script
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 CANON = support.CANON

@@ -27,7 +27,7 @@ import pytest
 from belt import decoded, typed_std
 from belt import findings as writer
 from belt import standing_issue as standing
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from tests import support

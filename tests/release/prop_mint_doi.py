@@ -22,7 +22,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt.release import mint_doi as mint
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 SPDX = st.from_regex(r"[A-Za-z0-9.+-]{1,12}", fullmatch=True)
 # An id-shaped word, or one of the words the expression may not hold.

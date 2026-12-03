@@ -11,8 +11,8 @@ files and never listed:
 - a package (a directory with a tracked `__init__.py`) contributes the
   parent of its topmost package directory;
 - the tree the belt package sits in is added last, so `belt` resolves
-  for the modules it delivers (`belt.typed_hypothesis`), unless it is
-  one of those roots already.
+  for the modules it delivers (`belt.testing.typed_hypothesis`), unless
+  it is one of those roots already.
 
 The repository's top directory is mypy's base already and is not
 repeated, nor is the belt's tree when it is that directory. Two

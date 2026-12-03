@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from belt import coverage_merge, decoded
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 # Percentages as coverage_merge.percent writes them: two of three

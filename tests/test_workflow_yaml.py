@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, workflow_yaml
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 
 FIXTURE = """\
 name: every shape

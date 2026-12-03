@@ -53,7 +53,7 @@ import pytest
 
 from belt import decoded
 from belt.release import registry
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 # The docker calls one push makes: the login, then the build.

@@ -1,7 +1,7 @@
 """The typed `fixture` is pytest's at run time (#2177).
 
 Each row plants a test file that takes `fixture` from
-belt/typed_pytest.py and runs it with pytester in this process. The
+belt/testing/typed_pytest.py and runs it with pytester in this process. The
 type each form gets is test_python_types.py's to hold; these rows hold
 that the decorator still makes the fixture pytest would.
 """
@@ -18,7 +18,7 @@ def test_a_bare_fixture_is_set_up_for_each_row(pytester: pytest.Pytester) -> Non
     """`@fixture`: a function fixture, made again for every row."""
     pytester.makepyfile(
         test_bare="""
-        from belt.typed_pytest import fixture
+        from belt.testing.typed_pytest import fixture
 
         MADE = []
 
@@ -46,7 +46,7 @@ def test_a_class_fixture_is_set_up_once_for_its_class(
     """`@fixture(scope="class")`: one value, shared by the class's rows."""
     pytester.makepyfile(
         test_shared="""
-        from belt.typed_pytest import fixture
+        from belt.testing.typed_pytest import fixture
 
         MADE = []
 
@@ -73,7 +73,7 @@ def test_a_module_fixture_is_set_up_once_for_its_module(
     """`@fixture(scope="module")`: one value, shared by the module's rows."""
     pytester.makepyfile(
         test_module="""
-        from belt.typed_pytest import fixture
+        from belt.testing.typed_pytest import fixture
 
         MADE = []
 
@@ -99,7 +99,7 @@ def test_a_fixture_called_directly_fails(pytester: pytest.Pytester) -> None:
     """The definition pytest returns refuses a direct call, as its type does."""
     pytester.makepyfile(
         test_direct="""
-        from belt.typed_pytest import fixture
+        from belt.testing.typed_pytest import fixture
 
 
         @fixture

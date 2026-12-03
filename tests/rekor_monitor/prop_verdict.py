@@ -29,7 +29,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt.rekor_monitor import verdict
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 # Past the JSON parser's depth: a RecursionError, not a ValueError.
 DEEP = b"[" * 100_000

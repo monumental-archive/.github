@@ -35,7 +35,7 @@ from typing import NamedTuple
 import pytest
 
 from belt import decoded, findings
-from belt.typed_pytest import Requested, fixture
+from belt.testing.typed_pytest import Requested, fixture
 from tests import support
 
 MISE = support.MISE

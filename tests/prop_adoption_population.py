@@ -26,7 +26,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import adoption_population as ap
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

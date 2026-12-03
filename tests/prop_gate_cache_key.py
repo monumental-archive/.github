@@ -21,7 +21,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import gate_cache_key as gk
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 TOOL = st.from_regex(r"[a-z][a-z0-9:@.-]{0,10}", fullmatch=True)
 FLAG = st.sampled_from(["-y", "--locked", "-q"])

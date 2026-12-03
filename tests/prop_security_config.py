@@ -17,7 +17,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt import security_config as sc
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 SCALAR: st.SearchStrategy[object] = (
     st.none() | st.booleans() | st.integers() | st.text(max_size=8)

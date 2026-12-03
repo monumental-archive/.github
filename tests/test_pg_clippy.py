@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import pg_clippy, pgrx_postgres, rust_workspaces
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 from tests import test_rust_lint as planted
 

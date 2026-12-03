@@ -37,7 +37,7 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, typed_std
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 BELT = support.MISE

@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from belt import gate_cache_key
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 LOGGED = (

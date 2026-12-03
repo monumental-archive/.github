@@ -32,7 +32,7 @@ from typing import NamedTuple, Protocol
 import pytest
 
 from belt import pgrx_postgres, rust_lint, rust_workspaces
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 BELT = support.MISE

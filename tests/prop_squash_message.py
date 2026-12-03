@@ -26,7 +26,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import squash_message as sm
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 TITLE = st.text(st.characters(blacklist_categories=("Cc", "Cs")), max_size=60)
 BODY = st.text(max_size=200)

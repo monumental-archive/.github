@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from belt import decoded
 from belt.rekor_monitor import certificate_issues
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     import pytest

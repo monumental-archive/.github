@@ -24,7 +24,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import bestpractices_owner as bo
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 # An owner or repository name as GitHub spells them: no dot at the end,
 # so a generated name never ends in `.git` itself.

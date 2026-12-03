@@ -29,7 +29,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import gate_surface as gs
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:gate-surface"

@@ -22,7 +22,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import mutation_pragmas as mp
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 PRAGMA = "# pragma: no mutate"
 # One logical statement each, as (source lines, the offsets of the lines

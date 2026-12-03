@@ -21,7 +21,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import decoded
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 # A JSON scalar the canon could write: no NaN, no infinity.
 SCALAR: st.SearchStrategy[object] = st.one_of(

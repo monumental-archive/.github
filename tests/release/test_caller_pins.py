@@ -15,7 +15,7 @@ from typing import Protocol
 import pytest
 
 from belt.release import caller_pins
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 INPUT_OF = "every class that ships a Rust binary"

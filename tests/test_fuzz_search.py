@@ -36,7 +36,7 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, workflow_yaml
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 from tests import support
 
 # The lines a failure is cut at with no SUMMARY in reach; the -fuzz

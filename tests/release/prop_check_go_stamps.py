@@ -22,7 +22,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt.release import check_go_stamps as stamps
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 BINARY = Path("staged/tool")
 HEAD = "<HEAD>"

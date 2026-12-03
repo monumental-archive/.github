@@ -29,7 +29,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt.release import matrix
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 from belt.workflow_command import escape_data
 
 

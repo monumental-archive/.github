@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, shard, shard_runner
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from pathlib import Path

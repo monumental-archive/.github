@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import crates_index
-from belt.typed_pytest import fixture
+from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable

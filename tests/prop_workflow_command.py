@@ -22,7 +22,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import workflow_command
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 DATA = {"%25": "%", "%0D": "\r", "%0A": "\n"}
 PROPERTY = {**DATA, "%3A": ":", "%2C": ","}

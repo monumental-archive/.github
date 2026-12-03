@@ -93,7 +93,7 @@ def test_given_from_hypothesis_itself_is_named(
 @pytest.mark.parametrize(
     "source",
     [
-        "from belt.typed_hypothesis import given\n",
+        "from belt.testing.typed_hypothesis import given\n",
         "from hypothesis import strategies, settings\n",
         "from . import given\n",
         "import hypothesis\n\nhypothesis.settings\n",

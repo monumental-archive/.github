@@ -24,7 +24,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import pg_schema as ps
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 WORD = st.from_regex(r"[A-Za-z0-9_(),'\"]{1,8}", fullmatch=True)
 STATEMENT = st.lists(WORD, min_size=1, max_size=5)

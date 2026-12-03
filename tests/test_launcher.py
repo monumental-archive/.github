@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from belt import launcher
+from belt.testing import python_properties
 from tests import support
 
 PYTHON = os.environ.get("ORG_PYTHON") or sys.executable
@@ -156,6 +157,14 @@ def test_a_release_command_is_found_in_its_package(
     assert capsys.readouterr().err == (
         "usage: belt matrix [-h] {targets,pgrx-extension,pgrx-images,base-images}"
         " ...\nbelt matrix: error: the following arguments are required: mode\n"
+    )
+
+
+def test_a_venv_command_is_found_in_belt_testing() -> None:
+    """`python-properties` is one command name from its testing package (#2229)."""
+    assert launcher.found("python-properties") is python_properties
+    assert support.command_module("python-properties") == (
+        support.PACKAGE / "testing" / "python_properties.py"
     )
 
 

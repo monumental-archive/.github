@@ -18,7 +18,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt.release import publish_npm as publish
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 PART = st.integers(0, 10**6)
 TRIPLE = st.tuples(PART, PART, PART)

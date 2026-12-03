@@ -18,7 +18,7 @@ from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import exit_trap as et
-from belt.typed_hypothesis import given
+from belt.testing.typed_hypothesis import given
 
 # A cleanup command: anything a single-quoted trap may carry.
 CLEANUP = st.from_regex(r'[a-z][a-z0-9 /"$._{}-]{0,20}', fullmatch=True)
