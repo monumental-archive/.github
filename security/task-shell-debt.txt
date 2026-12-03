@@ -26,7 +26,6 @@ mise/config.toml	lint:biome-domains	77	# #1544 unassigned
 mise/config.toml	lint:shell	27	# #1544 unassigned
 mise/config.toml	lint:belt-tree	63	# #1544 unassigned
 mise/config.toml	lint:commits	24	# #1544 unassigned
-mise/config.toml	lint:gate-surface	22	# #1544 unassigned
 mise/config.toml	lint:go	29	# #1544 unassigned
 mise/config.toml	lint:tsc-flags	24	# #1544 unassigned
 mise/config.toml	lint:types	68	# #1544 unassigned
