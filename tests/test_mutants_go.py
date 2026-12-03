@@ -1018,7 +1018,8 @@ def test_a_go_outside_the_goroot_is_refused(planted: Planted) -> None:
 def test_an_unreadable_gomu_build_is_refused_by_name(planted: Planted) -> None:
     """`go version -m` naming no release reads as an unreadable Go."""
     planted.adopt()
-    planted.env["PLANT_GOMU_GO"] = ""
+    # A blank, not an empty value: the stub defaults an empty one.
+    planted.env["PLANT_GOMU_GO"] = " "
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr.startswith(
