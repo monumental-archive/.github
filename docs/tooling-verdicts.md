@@ -3358,7 +3358,8 @@ checkout; that guard is a job because `hashFiles` is step-only
 start** (owner's ruling): a
 matrix of four, `--shard k/4`, fail-fast off, each shard printing its
 own survivors and summary, and a totals job stating the one
-answer across them (`mise/mutation-totals.sh`). Measured on a nine-mutant
+answer across them (`belt mutation-totals`, once
+`mise/mutation-totals.sh`). Measured on a nine-mutant
 crate: `--list` honours `--shard`, and the default slice sharding cut
 it 3/3/3/0 — an empty shard exits 0 and writes no `outcomes.json`, so
 the leg says "no mutants in this shard" and stays green. Excluded is a
