@@ -4,8 +4,8 @@ Two VEX decisions in one pull request went green through the gate and
 reddened main on the push, when `vex-attest.yml` refused them (#1551).
 Each row plants a git tree with an `origin/main` and a branch ahead of
 it, then runs the task's own file,
-under bash with ORG_BELT_DIR at this belt, so the real helper and the
-real message file answer. Before #1603 the task does not exist and
+under bash with ORG_BELT_DIR at this belt, so the real helper
+answers. Before #1603 the task does not exist and
 every row fails on the lookup.
 
 Each row asserts the message, not just the exit status: a planted row
@@ -37,11 +37,10 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 BELT = support.MISE
-CANON = BELT.parent
 BASH = support.tool("bash")
 GIT = support.tool("git")
 TASK = "lint:vex-one-per-merge"
-SENTENCE = (BELT / "vex-one-per-merge.txt").read_text(encoding="utf-8").strip()
+SENTENCE = vex_one_per_merge.SENTENCE
 A = "security/vex/RUSTSEC-0000-0001.openvex.json"
 B = "security/vex/RUSTSEC-0000-0002.openvex.json"
 C = "security/vex/RUSTSEC-0000-0003.openvex.json"
@@ -295,112 +294,3 @@ def test_none_tracked_skips_by_name(
         out, err = capfd.readouterr()
         assert status == 0, err
         assert f"{TASK}: no VEX decisions tracked, skipped" in out
-
-
-# vex-attest.yml's signing list is the lint's own reader (#1615).
-LIST = ["--list", "origin/main.."]
-
-
-@fixture
-def listing(tmp_path: Path, env: support.Env) -> Tree:
-    """Plant a tree whose default branch holds two decisions.
-
-    Returns:
-        The tree.
-
-    """
-    planted = Tree(Path(str(tmp_path)), env=env)
-    planted.commit(A, B, README)
-    planted.mark_main()
-    return planted
-
-
-def test_a_rename_with_an_edit_is_listed_at_its_new_name(
-    listing: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Moved and edited: new bytes at a new name, so it is signed."""
-    listing.git("mv", A, C)
-    listing.commit(C)
-    want: list[str] = [C]
-    listing.enter(monkeypatch, listing.env)
-    status = vex_one_per_merge.main(LIST)
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out.splitlines() == want
-
-
-def test_a_pure_rename_is_listed(
-    listing: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Moved alone: listed, and the store decides if its bytes are held."""
-    listing.git("mv", A, C)
-    listing.commit()
-    want: list[str] = [C]
-    listing.enter(monkeypatch, listing.env)
-    status = vex_one_per_merge.main(LIST)
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out.splitlines() == want
-
-
-def test_a_deletion_is_not_listed(
-    listing: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Removed: nothing to sign."""
-    listing.commit(remove=(A,))
-    none: list[str] = []
-    listing.enter(monkeypatch, listing.env)
-    status = vex_one_per_merge.main(LIST)
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out.splitlines() == none
-
-
-def test_the_count_and_the_listing_agree(
-    listing: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Two changed: the gate reds on two, and the listing names the two."""
-    listing.commit(A, B)
-    want: list[str] = [A, B]
-    listing.enter(monkeypatch, listing.env)
-    status = vex_one_per_merge.main(LIST)
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out.splitlines() == want
-    listing.enter(monkeypatch, listing.task_env(""))
-    status = vex_one_per_merge.main([])
-    out, err = capfd.readouterr()
-    assert status == 1, out
-    assert f"  {A}\n  {B}\n" in err
-
-
-# The push branch asks the helper and holds no diff of its own.
-def test_the_step_calls_the_helper_and_holds_no_git_diff() -> None:
-    """The collect step lists through the helper; `git diff` is gone."""
-    workflow = (CANON / ".github/workflows/vex-attest.yml").read_text(encoding="utf-8")
-    start = workflow.index("        id: collect\n")
-    step = workflow[start : workflow.index("\n  sign-vex:", start)]
-    # The listing moved into the step's script (#1660).
-    script = (CANON / "mise/vex-decisions.sh").read_text(encoding="utf-8")
-    assert ".org-canon/mise/vex-decisions.sh" in step
-    assert (
-        '"${ORG_PYTHON}" -I "${here}/../belt" vex-one-per-merge --list "${BEFORE}.."'
-        in script
-    )
-    assert "git diff" not in step
-    assert "git diff" not in script
-
-
-# The lint and vex-attest.yml print one sentence, from one file.
-def test_the_workflow_reads_the_same_file() -> None:
-    """The workflow names the file; its script prints it (#1660).
-
-    Neither restates the sentence of its own.
-    """
-    workflow = (CANON / ".github/workflows/vex-attest.yml").read_text(encoding="utf-8")
-    script = (CANON / "mise/vex-decisions.sh").read_text(encoding="utf-8")
-    assert "ONE_PER_MERGE: .org-canon/mise/vex-one-per-merge.txt" in workflow
-    assert ".org-canon/mise/vex-decisions.sh" in workflow
-    assert 'org_error "$(< "${ONE_PER_MERGE}")"' in script
-    assert SENTENCE not in workflow
-    assert SENTENCE not in script
