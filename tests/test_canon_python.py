@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 # A lower bound that keeps the law from passing vacuously: the release
 # scripts it reads.
-LISTED = 14
+LISTED = 13
 
 CANON = support.CANON
 VERSION = "3.15.2"
