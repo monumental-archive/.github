@@ -17,8 +17,6 @@
 # (belt/embedded_shell.py), never typed.
 mise/config.toml	audit	19	# #1544 unassigned
 mise/config.toml	lint:toml	26	# #1544 unassigned
-mise/config.toml	lint:sql	25	# #1544 unassigned
-mise/config.toml	fix:sql	19	# #1544 unassigned
 mise/config.toml	lint:yaml	20	# #1544 unassigned
 mise/config.toml	lint:biome	44	# #1544 unassigned
 mise/config.toml	fix:biome	24	# #1544 unassigned
