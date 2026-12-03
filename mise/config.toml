@@ -4299,8 +4299,9 @@ dir = "{{cwd}}"
 # Coverage counts a line as covered when a test runs it, whether or not
 # any test would notice a change to it; a mutation run changes it and
 # asks. One task, one leg per language, each leg its own delivered file
-# (mise/mutants-<language>.sh), so a language is ONE added `leg` line in
-# mise/mutants.sh, the delivered body (#1544's ceiling).
+# (mise/mutants-<language>.sh) or belt command (`mutants-<language>`),
+# so a language is ONE added name in the LEGS of `belt mutants`, the
+# task's command (#2191).
 #
 # NEVER IN `ci` AND NEVER ON A PULL REQUEST: a mutation run repeats the
 # suite once per mutant. repo-mutants.yml runs it weekly: per language a
