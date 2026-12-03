@@ -81,7 +81,7 @@ CALL = (
     " --reporters json,progress-append-only"
 )
 # The share line every run of the planted one-file tree prints first.
-SHARED = f"{LABEL}: shard 0/1: 1 of 1 files"
+SHARED = f"{LABEL}: shard 1/1: 1 of 1 files"
 
 
 def mutant(
@@ -235,7 +235,7 @@ def test_no_config_skips_clean_by_name(planted_state: Planted) -> None:
     assert done.stdout.splitlines() == want
     assert not done.stderr
     assert log == list[str]()
-    assert planted_state.counts() == "0/1\tskipped\n"
+    assert planted_state.counts() == "1/1\tskipped\n"
 
 
 def test_an_untracked_config_is_not_adoption(planted_state: Planted) -> None:
@@ -306,16 +306,17 @@ def test_stryker_missing_is_red_by_name(planted_state: Planted) -> None:
     assert done.stderr.splitlines() == want
 
 
+@pytest.mark.parametrize(("shard", "file"), [("1/2", "add"), ("2/2", "sub")])
 def test_a_shard_mutates_its_share_and_reports_its_shard(
-    planted_state: Planted,
+    planted_state: Planted, shard: str, file: str
 ) -> None:
-    """Shard 1/2 of two files names the second to StrykerJS, and its row."""
+    """Shards 1/2 and 2/2 of two files name the first and the last (#2199)."""
     planted_state.track("src/sub.ts", SOURCE)
     planted_state.plant(*KILLED)
-    done, log = planted_state.run_leg(MUTANTS_SHARD="1/2")
+    done, log = planted_state.run_leg(MUTANTS_SHARD=shard)
     assert done.returncode == 0, done.stderr
     want = [
-        f"{LABEL}: shard 1/2: 1 of 2 files",
+        f"{LABEL}: shard {shard}: 1 of 2 files",
         (
             f"{LABEL}: 2 mutants, 2 killed, 0 survived, 0 not covered,"
             " 0 not viable, 0 excluded"
@@ -324,12 +325,12 @@ def test_a_shard_mutates_its_share_and_reports_its_shard(
     assert done.stdout.splitlines() == want
     want = [
         (
-            "stryker run stryker.config.json --inPlace --mutate src/sub.ts"
+            f"stryker run stryker.config.json --inPlace --mutate src/{file}.ts"
             " --reporters json,progress-append-only"
         )
     ]
     assert log == want
-    assert planted_state.counts() == "1/2\t2\t2\t0\t0\tshard\n"
+    assert planted_state.counts() == f"{shard}\t2\t2\t0\t0\tshard\n"
 
 
 def test_an_empty_share_runs_nothing_and_counts_zero(planted_state: Planted) -> None:
@@ -349,9 +350,9 @@ def test_an_empty_share_runs_nothing_and_counts_zero(planted_state: Planted) -> 
 def test_a_shard_of_several_may_hold_no_mutant(planted_state: Planted) -> None:
     """Files with nothing to mutate, in one shard of several: zero, green."""
     planted_state.plant()
-    done, _ = planted_state.run_leg(MUTANTS_SHARD="0/2")
+    done, _ = planted_state.run_leg(MUTANTS_SHARD="1/2")
     assert done.returncode == 0, done.stderr
-    assert planted_state.counts() == "0/2\t0\t0\t0\t0\tshard\n"
+    assert planted_state.counts() == "1/2\t0\t0\t0\t0\tshard\n"
 
 
 def test_progress_reaches_the_job_log_as_it_runs(planted_state: Planted) -> None:
@@ -378,11 +379,11 @@ def test_a_ranged_entry_is_red_before_the_run(planted_state: Planted) -> None:
 
 
 def test_a_malformed_shard_is_red(planted_state: Planted) -> None:
-    """K must be below n: 2/2 is red before anything runs."""
+    """Shards count from 1: 0/2 is red before anything runs (#2199)."""
     planted_state.plant(*KILLED)
-    done, log = planted_state.run_leg(MUTANTS_SHARD="2/2")
+    done, log = planted_state.run_leg(MUTANTS_SHARD="0/2")
     assert done.returncode == 1
-    want = [f"{LABEL}: MUTANTS_SHARD='2/2' is not k/n with 0 <= k < n"]
+    want = [f"{LABEL}: MUTANTS_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)"]
     assert done.stderr.splitlines() == want
     assert log == list[str]()
 
@@ -462,7 +463,7 @@ def share_out(
 def test_three_shards_hold_every_file_exactly_once(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A `!` entry subtracts; 0/3, 1/3 and 2/3 partition what is left."""
+    """A `!` entry subtracts; 1/3, 2/3 and 3/3 partition what is left."""
     mutate = ["src/**/*.{ts,tsx}", "lib/*.ts", "!src/**/*.test.ts"]
     every = [
         "lib/l.ts",
@@ -473,7 +474,7 @@ def test_three_shards_hold_every_file_exactly_once(
         "src/deep/d.ts",
     ]
     shards = []
-    for k in range(3):
+    for k in range(1, 4):
         status = mutants_typescript.main(share_out.sharing(mutate, f"{k}/3"))
         assert status == 0, capfd.readouterr().err
         shards.append(share_out.files())
@@ -486,10 +487,10 @@ def test_three_shards_hold_every_file_exactly_once(
 def test_the_whole_share_prints_its_count(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """0/1 takes every file, and says how many of how many."""
-    status = mutants_typescript.main(share_out.sharing(["src/*.ts"], "0/1"))
+    """1/1 takes every file, and says how many of how many."""
+    status = mutants_typescript.main(share_out.sharing(["src/*.ts"], "1/1"))
     out, err = capfd.readouterr()
-    assert (status, out, err) == (0, f"{LABEL}: shard 0/1: 2 of 2 files\n", "")
+    assert (status, out, err) == (0, f"{LABEL}: shard 1/1: 2 of 2 files\n", "")
     assert share_out.out.read_text(encoding="utf-8") == "src/a.ts,src/b.ts"
 
 
@@ -499,7 +500,7 @@ def test_entries_apply_in_order(
     """An entry after a `!` adds back what the `!` took, as StrykerJS reads it."""
     mutate = ["src/*.ts", "!src/*.ts", "src/a.ts"]
     want = ["src/a.ts"]
-    status = mutants_typescript.main(share_out.sharing(mutate, "0/1"))
+    status = mutants_typescript.main(share_out.sharing(mutate, "1/1"))
     assert status == 0, capfd.readouterr().err
     assert share_out.files() == want
 
@@ -508,11 +509,11 @@ def test_a_dotted_name_is_matched_only_by_a_dotted_part(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Minimatch's `dot: false`: `**` never reaches `.hidden`; `.hidden` does."""
-    status = mutants_typescript.main(share_out.sharing(["src/**/*.ts"], "0/1"))
+    status = mutants_typescript.main(share_out.sharing(["src/**/*.ts"], "1/1"))
     assert status == 0, capfd.readouterr().err
     assert "src/.hidden/h.ts" not in share_out.files()
     want = ["src/.hidden/h.ts"]
-    status = mutants_typescript.main(share_out.sharing(["src/.hidden/*.ts"], "0/1"))
+    status = mutants_typescript.main(share_out.sharing(["src/.hidden/*.ts"], "1/1"))
     assert status == 0, capfd.readouterr().err
     assert share_out.files() == want
 
@@ -521,7 +522,7 @@ def test_a_file_name_with_glob_syntax_is_escaped(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`[id]` is named literally, so minimatch matches that file alone."""
-    mutants_typescript.main(share_out.sharing(["src/\\[id\\]/*.ts"], "0/1"))
+    mutants_typescript.main(share_out.sharing(["src/\\[id\\]/*.ts"], "1/1"))
     capfd.readouterr()
     assert share_out.out.read_text(encoding="utf-8") == r"src/\[id\]/page.ts"
 
@@ -531,7 +532,7 @@ def test_a_ranged_entry_is_red_by_name(
 ) -> None:
     """A range, even under `!`, cannot be shared out by file."""
     status = mutants_typescript.main(
-        share_out.sharing(["src/*.ts", "!src/a.ts:1:2-3:4"], "0/1")
+        share_out.sharing(["src/*.ts", "!src/a.ts:1:2-3:4"], "1/1")
     )
     out, err = capfd.readouterr()
     want = (
@@ -545,7 +546,7 @@ def test_an_extglob_is_red_by_name(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`full_match` cannot spell an extglob, so it is refused, not misread."""
-    status = mutants_typescript.main(share_out.sharing(["src/+(a|b).ts"], "0/1"))
+    status = mutants_typescript.main(share_out.sharing(["src/+(a|b).ts"], "1/1"))
     out, err = capfd.readouterr()
     want = (
         f"{LABEL}: `mutate` entry 'src/+(a|b).ts' is an extglob, which the"
@@ -558,7 +559,7 @@ def test_a_list_matching_nothing_is_red(
     share_out: ShareOut, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No tracked file matched: red, never an empty run."""
-    status = mutants_typescript.main(share_out.sharing(["untracked.ts"], "0/1"))
+    status = mutants_typescript.main(share_out.sharing(["untracked.ts"], "1/1"))
     out, err = capfd.readouterr()
     want = f"{LABEL}: `mutate` matches no tracked file\n"
     assert (status, out, err) == (1, "", want)
@@ -570,7 +571,7 @@ def test_a_name_with_a_comma_is_red(
     """--mutate splits on commas, so such a file cannot be named."""
     (share_out.tree / "src/x,y.ts").write_text(SOURCE, encoding="utf-8")
     subprocess.run([GIT, "add", "--", "src/x,y.ts"], env=env(), check=True)
-    status = mutants_typescript.main(share_out.sharing(["src/x*.ts"], "0/1"))
+    status = mutants_typescript.main(share_out.sharing(["src/x*.ts"], "1/1"))
     out, err = capfd.readouterr()
     want = (
         f"{LABEL}: src/x,y.ts: StrykerJS's --mutate cannot name this file"
@@ -584,7 +585,7 @@ def test_a_class_negated_with_a_caret_is_read_as_minimatch_reads_it(
 ) -> None:
     """`[^a]` is every one character but `a`, as `[!a]` is."""
     want = ["src/b.ts"]
-    status = mutants_typescript.main(share_out.sharing(["src/[^a].ts"], "0/1"))
+    status = mutants_typescript.main(share_out.sharing(["src/[^a].ts"], "1/1"))
     assert status == 0, capfd.readouterr().err
     assert share_out.files() == want
 
@@ -600,7 +601,7 @@ def test_entries_resolve_against_the_tree(
         "../elsewhere/*.ts",
     ]
     want = ["lib/l.ts", "src/a.ts", "src/b.ts"]
-    status = mutants_typescript.main(share_out.sharing(mutate, "0/1"))
+    status = mutants_typescript.main(share_out.sharing(mutate, "1/1"))
     assert status == 0, capfd.readouterr().err
     assert share_out.files() == want
 
@@ -629,7 +630,7 @@ def test_a_name_ending_in_a_range_is_red(
     """--mutate would read the name's tail as a range: red, by name."""
     (share_out.tree / "src/x:1-2").write_text(SOURCE, encoding="utf-8")
     subprocess.run([GIT, "add", "--", "src/x:1-2"], env=env(), check=True)
-    status = mutants_typescript.main(share_out.sharing(["src/x*"], "0/1"))
+    status = mutants_typescript.main(share_out.sharing(["src/x*"], "1/1"))
     out, err = capfd.readouterr()
     want = (
         f"{LABEL}: src/x:1-2: StrykerJS's --mutate cannot name this file"
@@ -638,14 +639,14 @@ def test_a_name_ending_in_a_range_is_red(
     assert (status, out, err) == (1, "", want)
 
 
-@pytest.mark.parametrize("shard", ["x", "1/2/3", "2/2", "3/2", "-1/2"])
+@pytest.mark.parametrize("shard", ["x", "1/2/3", "0/2", "3/2", "-1/2"])
 def test_each_malformed_shard_is_red(
     share_out: ShareOut, shard: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Not two whole numbers, or k not below n: red, by name."""
+    """Not two whole numbers, or k not from 1 to n: the reader's message."""
     status = mutants_typescript.main(share_out.sharing(["src/*.ts"], shard))
     out, err = capfd.readouterr()
-    want = f"{LABEL}: MUTANTS_SHARD='{shard}' is not k/n with 0 <= k < n\n"
+    want = f"{LABEL}: MUTANTS_SHARD='{shard}' is not a shard (k/n, 1 <= k <= n)\n"
     assert (status, out, err) == (1, "", want)
 
 
@@ -822,7 +823,7 @@ def test_clean_run_is_green_with_the_summary(planted_state: Planted) -> None:
     assert not done.stderr
     want = [CALL]
     assert log == want
-    assert planted_state.counts() == "0/1\t2\t2\t0\t0\tshard\n"
+    assert planted_state.counts() == "1/1\t2\t2\t0\t0\tshard\n"
     assert not (planted_state.tree / "reports/mutation/mutation.json").exists()
 
 
@@ -842,7 +843,7 @@ def test_one_survivor_is_red_by_file_and_line(planted_state: Planted) -> None:
     assert done.stdout.splitlines() == want
     want = [RED_TAIL]
     assert done.stderr.splitlines() == want
-    assert planted_state.counts() == "0/1\t3\t2\t1\t0\tshard\n"
+    assert planted_state.counts() == "1/1\t3\t2\t1\t0\tshard\n"
 
 
 def test_a_mutant_no_test_reaches_is_not_covered_and_red(
@@ -863,7 +864,7 @@ def test_a_mutant_no_test_reaches_is_not_covered_and_red(
         ),
     ]
     assert done.stdout.splitlines() == want
-    assert planted_state.counts() == "0/1\t3\t2\t1\t0\tshard\n"
+    assert planted_state.counts() == "1/1\t3\t2\t1\t0\tshard\n"
 
 
 def test_an_excluded_survivor_with_a_reason_is_green_and_counted(
@@ -883,7 +884,7 @@ def test_an_excluded_survivor_with_a_reason_is_green_and_counted(
         ),
     ]
     assert done.stdout.splitlines() == want
-    assert planted_state.counts() == "0/1\t3\t2\t0\t1\tshard\n"
+    assert planted_state.counts() == "1/1\t3\t2\t0\t1\tshard\n"
 
 
 def test_an_exclusion_without_its_reason_is_red(planted_state: Planted) -> None:
@@ -1180,13 +1181,13 @@ def test_a_clean_verdict_writes_its_counts(
     )
     assert (summary / "typescript.tsv").read_text(
         encoding="utf-8"
-    ) == "0/1\t2\t2\t0\t0\tshard\n"
+    ) == "1/1\t2\t2\t0\t0\tshard\n"
 
 
 def test_a_verdict_writes_the_shard_it_was_given(
     capfd: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    """The row names `--shard`, never a fixed 0/1 (#2153)."""
+    """The row names `--shard`, never a fixed 1/1 (#2153)."""
     path = write("mutation.json", report(*KILLED), tmp_path=tmp_path)
     summary = path.parent / "summary"
     status = mutants_typescript.main([

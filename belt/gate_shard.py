@@ -52,6 +52,8 @@ task that does not exist, or a count above 1 on a task whose command has
 no ADAPTER is red by name. Every row of a shard gets ORG_SHARD=k/n, the
 one variable every adapter reads (belt/shard.py), and reports what it
 ran; `union` holds the reports to each task's whole population.
+`plan mutants|deep-tests` names each language's shards 1..n too, the
+names the legs read through belt/shard.py (#2199).
 
 The plan can fail a gate, never pass one: the first row of a split leg
 re-reads the closure from mise itself and reds when it differs from the
@@ -868,11 +870,9 @@ def print_plan(leg: str) -> int:
             findings.finding("", line)
         return 1
     if leg:
-        # The mutation legs name a shard from 0 (MUTANTS_SHARD=k/n,
-        # k < n, as they always have); everything else from 1.
-        base = 0 if leg == "mutants" else 1
+        # Every leg names a shard from 1, as belt/shard.py reads it (#2199).
         for name, n in counts.items():
-            shards: list[int] = list(range(base, n + base))
+            shards: list[int] = list(range(1, n + 1))
             print(f"{name}-shards={json.dumps(shards)}")
             print(f"{name}-of={n}")
         return 0

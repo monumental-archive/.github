@@ -11,6 +11,8 @@ import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt.typed_pytest import fixture
 from tests import support
 
@@ -67,10 +69,10 @@ def totals(tmp_path: Path, env: support.Env) -> Totals:
 
 def test_four_clean_shards_one_empty(totals: Totals) -> None:
     """Counts summed, excluded taken once, an empty shard counts as zero."""
-    totals.shard(0, "0/4\t3\t3\t0\t2\twhole")
     totals.shard(1, "1/4\t3\t3\t0\t2\twhole")
     totals.shard(2, "2/4\t3\t3\t0\t2\twhole")
-    totals.shard(3, "3/4\t0\t0\t0\t2\twhole")
+    totals.shard(3, "3/4\t3\t3\t0\t2\twhole")
+    totals.shard(4, "4/4\t0\t0\t0\t2\twhole")
     done = totals.run_totals()
     assert done.returncode == 0, done.stderr
     want = [f"{LABEL}: across 4 shards: 9 mutants, 9 killed, 0 survived, 2 excluded"]
@@ -79,9 +81,9 @@ def test_four_clean_shards_one_empty(totals: Totals) -> None:
 
 def test_a_survivor_in_one_shard_reds_the_total(totals: Totals) -> None:
     """The measure is one answer: any survivor anywhere is red."""
-    for k in range(3):
+    for k in range(1, 4):
         totals.shard(k, f"{k}/4\t3\t3\t0\t0\twhole")
-    totals.shard(3, "3/4\t3\t2\t1\t0\twhole")
+    totals.shard(4, "4/4\t3\t2\t1\t0\twhole")
     done = totals.run_totals()
     assert done.returncode == 1
     want = [f"{LABEL}: across 4 shards: 12 mutants, 11 killed, 1 survived, 0 excluded"]
@@ -90,19 +92,21 @@ def test_a_survivor_in_one_shard_reds_the_total(totals: Totals) -> None:
     assert done.stderr.splitlines() == want
 
 
-def test_missing_shard_is_red_by_name(totals: Totals) -> None:
-    """A shard that died writes nothing; its absence is named."""
-    for k in (0, 1, 3):
-        totals.shard(k, f"{k}/4\t3\t3\t0\t0\twhole")
+@pytest.mark.parametrize("missing", [1, 3, 4])
+def test_missing_shard_is_red_by_name(totals: Totals, missing: int) -> None:
+    """A shard that died writes nothing; its absence is named, n's too (#2199)."""
+    for k in range(1, 5):
+        if k != missing:
+            totals.shard(k, f"{k}/4\t3\t3\t0\t0\twhole")
     done = totals.run_totals()
     assert done.returncode == 1
-    want = [f"{LABEL}: shard 2/4 reported nothing — it died or judged nothing"]
+    want = [f"{LABEL}: shard {missing}/4 reported nothing — it died or judged nothing"]
     assert done.stderr.splitlines() == want
 
 
 def test_unadopted_everywhere_is_skipped(totals: Totals) -> None:
     """Every shard skipped: one skip line, green."""
-    for k in range(4):
+    for k in range(1, 5):
         totals.shard(k, f"{k}/4\tskipped")
     done = totals.run_totals()
     assert done.returncode == 0, done.stderr
@@ -112,8 +116,8 @@ def test_unadopted_everywhere_is_skipped(totals: Totals) -> None:
 
 def test_whole_shards_disagreeing_about_excluded_is_red(totals: Totals) -> None:
     """A `whole` row reports the population's figure; the rows must agree."""
-    totals.shard(0, "0/2\t3\t3\t0\t1\twhole")
-    totals.shard(1, "1/2\t3\t3\t0\t2\twhole")
+    totals.shard(1, "1/2\t3\t3\t0\t1\twhole")
+    totals.shard(2, "2/2\t3\t3\t0\t2\twhole")
     done = totals.run_totals()
     assert done.returncode == 1
     want = [f"{LABEL}: shards disagree about excluded (1, 2)"]
@@ -122,9 +126,9 @@ def test_whole_shards_disagreeing_about_excluded_is_red(totals: Totals) -> None:
 
 def test_shard_rows_sum_their_excluded_counts(totals: Totals) -> None:
     """A `shard` row counts its own files' exclusions: summed (#2153)."""
-    totals.shard(0, "0/3\t4\t3\t0\t1\tshard", lang="typescript")
-    totals.shard(1, "1/3\t2\t2\t0\t2\tshard", lang="typescript")
-    totals.shard(2, "2/3\t0\t0\t0\t0\tshard", lang="typescript")
+    totals.shard(1, "1/3\t4\t3\t0\t1\tshard", lang="typescript")
+    totals.shard(2, "2/3\t2\t2\t0\t2\tshard", lang="typescript")
+    totals.shard(3, "3/3\t0\t0\t0\t0\tshard", lang="typescript")
     done = totals.run_totals("typescript")
     assert done.returncode == 0, done.stderr
     want = [
@@ -138,8 +142,8 @@ def test_shard_rows_sum_their_excluded_counts(totals: Totals) -> None:
 
 def test_whole_and_shard_rows_mixed_is_red(totals: Totals) -> None:
     """Rows that disagree about what excluded covers cannot be totalled."""
-    totals.shard(0, "0/2\t3\t3\t0\t1\twhole")
-    totals.shard(1, "1/2\t3\t3\t0\t1\tshard")
+    totals.shard(1, "1/2\t3\t3\t0\t1\twhole")
+    totals.shard(2, "2/2\t3\t3\t0\t1\tshard")
     done = totals.run_totals()
     assert done.returncode == 1
     want = [f"{LABEL}: shards disagree about what excluded covers (whole, shard)"]
@@ -148,19 +152,19 @@ def test_whole_and_shard_rows_mixed_is_red(totals: Totals) -> None:
 
 def test_a_row_with_no_coverage_column_is_red(totals: Totals) -> None:
     """A five-column row says nothing about its excluded count: red."""
-    totals.shard(0, "0/1\t3\t3\t0\t1")
+    totals.shard(1, "1/1\t3\t3\t0\t1")
     done = totals.run_totals()
     assert done.returncode == 1
     want = [
-        (f'{LABEL}: shard 0/1 says its excluded count covers "", not whole or shard')
+        (f'{LABEL}: shard 1/1 says its excluded count covers "", not whole or shard')
     ]
     assert done.stderr.splitlines() == want
 
 
 def test_no_mutant_in_any_shard_is_red(totals: Totals) -> None:
     """Each shard may hold none; the whole population may not."""
-    totals.shard(0, "0/2\t0\t0\t0\t0\tshard", lang="typescript")
     totals.shard(1, "1/2\t0\t0\t0\t0\tshard", lang="typescript")
+    totals.shard(2, "2/2\t0\t0\t0\t0\tshard", lang="typescript")
     done = totals.run_totals("typescript")
     assert done.returncode == 1
     want = [
@@ -202,7 +206,7 @@ def test_missing_directory_is_named_not_mute(totals: Totals) -> None:
 
 def test_only_the_named_language_is_totalled(totals: Totals) -> None:
     """One language per call: another leg's files are not read."""
-    for k in range(2):
+    for k in range(1, 3):
         totals.shard(k, f"{k}/2\t2\t2\t0\t0\twhole")
         totals.shard(k, f"{k}/2\t5\t1\t4\t0\twhole", lang="go")
     done = totals.run_totals()

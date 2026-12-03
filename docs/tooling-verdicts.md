@@ -3230,10 +3230,11 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   specific file to be mutated", and it replaces the config's list. So
   the leg expands `mutate` against the tracked files, in order (a `!`
   entry subtracts, as StrykerJS reads the list), sorts the result and
-  gives shard `k` of `n` every file whose index `i` has
-  `i % n == k`, the round-robin cut of the other legs. The matching is
-  StrykerJS's minimatch, measured on 10.1.1's `FileMatcher` and spelled
-  for `PurePosixPath.full_match`: braces expanded, a wildcard never
+  gives shard `k` of `n` (1 <= k <= n, #2199) every file whose index
+  `i` has `i % n == k - 1`, the round-robin cut of the other legs. The
+  matching is StrykerJS's minimatch, measured on 10.1.1's
+  `FileMatcher` and spelled for `PurePosixPath.full_match`: braces
+  expanded, a wildcard never
   reaching a name that starts with `.` (`dot: false`), each file passed
   back escaped so minimatch reads it literally. Red by name: a `mutate`
   entry with a mutation range (`file:1-5`), which cannot be shared out

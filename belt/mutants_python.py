@@ -20,7 +20,8 @@ repository's section, so the leg does not police it.
 
 The belt adds what is not the repository's: pytest reads the belt's
 own `mise/pytest.toml` (`-c`), and the copy holds every tracked
-top-level path, so a test reads the tree it reads in the gate. mutmut
+top-level path and `.git`, so a test reads the tree it reads in the
+gate. mutmut
 runs in a process of its own, which imports nothing of the package
 before the mutated copy is on its path.
 
@@ -34,10 +35,17 @@ child process runs is the shape #2177 removed; a timeout is red; so is
 every other outcome that is not a kill (`suspicious`, `segfault`, `not
 checked`). The counts are written for the totals job.
 
-SHARDS: MUTANTS_SHARD=k/n (read as ORG_SHARD is, belt/shard.py) takes
-every n-th of the population's modules, sorted, from the k-th, and runs
-mutmut on those modules' mutants; each shard pays the baseline run
-once. Unset is 1/1, every module.
+SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
+#2199) takes every n-th of the population's modules, sorted, from the
+k-th, and runs mutmut on those modules' mutants; each shard pays the
+baseline run once. Unset is 1/1, every module. It is not ORG_SHARD: the
+repository's tests, which mutmut runs, read that for their own share.
+
+MUTMUT'S COPY IS A CHECKOUT (#2199). mutmut runs the suite from its copy
+in `mutants/`, and a test that asks git what the repository tracks must
+get the tree's answer there, so the copy holds `.git` too: a directory,
+or a linked worktree's file naming its repository, either answers git
+as the tree does.
 
     belt mutants-python adopted      `adopted=true|false`, for GITHUB_OUTPUT
     belt mutants-python              run the leg
@@ -63,6 +71,8 @@ LABEL = "audit:mutants: python"
 SHARD = "MUTANTS_SHARD"
 SETUP = "setup.cfg"
 COPY = "mutants"
+# What git reads the tree from: copied, mutmut's copy answers as the tree.
+GIT = ".git"
 KILLED = "killed"
 EXIT_RED = 1
 EXIT_USAGE = 2
@@ -271,7 +281,8 @@ def mutmut(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
         The finished process; `results` is read from its output.
 
     """
-    copied = sorted({p.split("/", 1)[0] for p in tracked(root=Path.cwd())} - {COPY})
+    tops = {p.split("/", 1)[0] for p in tracked(root=Path.cwd())} - {COPY}
+    copied = sorted(tops | {GIT})
     return subprocess.run(
         [
             venv,
@@ -377,7 +388,6 @@ def run(root: Path, where: str) -> int:
     every = population(root, sources)
     k, n = (int(x) for x in where.split("/"))
     mine = every[k - 1 :: n]
-    shard.report("mutmut", " ".join(sources), every, mine)
     if not mine:
         print(f"{LABEL}: shard {where} holds none of the {len(every)} module(s)")
         summary(where, "0\t0\t0\t0\tshard")
@@ -408,9 +418,9 @@ def main(argv: list[str]) -> int:
     if args.mode == "adopted":
         return adopted(root)
     try:
-        named = shard.parse(os.environ.get(SHARD, ""))
+        named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     except shard.ShardError as bad:
-        findings.finding("python", f"{SHARD}: {bad}")
+        findings.finding("python", str(bad))
         return EXIT_USAGE
     k, n = named or (1, 1)
     return run(root, f"{k}/{n}")
