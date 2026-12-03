@@ -1,0 +1,365 @@
+"""Table tests for belt/actions_allowed.py: the allowlist, its lint and its audit.
+
+The logic was lint:actions-allowed's and audit:actions-allowlist's task
+bodies over mise/actions-allowed.sh's list. Each row calls the
+command's `main` in this process and asserts the status and every line
+it prints. The lint: every pattern shape permits what it names and
+nothing more, local references are not judged, a `uses:` behind a `#`
+is not one, a forbidden reference is named with the allowed list, and
+an unreadable file is a finding. The audit, against a stub `gh`: gh
+absent, the read failing, an answer with no patterns, the setting
+matching in any order, and each drift and their sum. The rows that run
+the task files are tests/test_action_lints.py's.
+
+GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
+"""
+
+import json
+import os
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import actions_allowed
+from belt.testing.typed_pytest import fixture
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+OWNER = "example-org"
+SHA = "0123456789abcdef0123456789abcdef01234567"
+LINT = "lint:actions-allowed"
+AUDIT = "audit:actions-allowlist"
+ALLOWED = (
+    f"  allowed: GitHub-owned plus actions/* github/* {OWNER}/*"
+    " jdx/mise-action@* codecov/codecov-action@* ossf/scorecard-action@*"
+)
+USAGE = 2
+GITHUB_OFF = (
+    "; github_owned_allowed is false but the belt allows actions/* and github/*"
+)
+OWN = [
+    f"{OWNER}/*",
+    "jdx/mise-action@*",
+    "codecov/codecov-action@*",
+    "ossf/scorecard-action@*",
+]
+
+
+def workflow(*uses: str) -> str:
+    """Render a workflow whose one job's steps carry each line.
+
+    Returns:
+        The YAML text.
+
+    """
+    steps = "".join(f"      - {u}\n" for u in uses)
+    return f"on: push\njobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n{steps}"
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        f"actions/checkout@{SHA}",
+        f"github/codeql-action/init@{SHA}",
+        f"{OWNER}/signer/.github/workflows/sign.yml@{SHA}",
+        f"jdx/mise-action@{SHA}",
+        "jdx/mise-action",
+    ],
+)
+def test_each_pattern_permits_what_it_names(ref: str) -> None:
+    """`owner/*` is an owner prefix; `owner/repo@*` one repository at any ref."""
+    assert actions_allowed.permitted(ref, actions_allowed.patterns(OWNER))
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        f"jdx/mise-action-fork@{SHA}",
+        f"jdx/other@{SHA}",
+        f"{OWNER}x/repo@{SHA}",
+        f"actionsx/checkout@{SHA}",
+    ],
+)
+def test_each_pattern_permits_nothing_more(ref: str) -> None:
+    """A longer name, a sibling repository, a longer owner: forbidden."""
+    assert not actions_allowed.permitted(ref, actions_allowed.patterns(OWNER))
+
+
+def test_a_pattern_with_neither_suffix_permits_nothing() -> None:
+    """A literal owner/repo matches nothing rather than everything."""
+    assert not actions_allowed.permitted("jdx/mise-action@v1", ["jdx/mise-action"])
+
+
+@fixture
+def lint_dir(
+    tmp_path: Path, as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Stand in an empty tree as the lint.
+
+    Returns:
+        The tree.
+
+    """
+    as_task(LINT)
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def lint(
+    tree: Path, capfd: pytest.CaptureFixture[str], **files: str
+) -> tuple[int, str, str]:
+    """Plant the files and run the lint on them.
+
+    Returns:
+        The status, stdout and stderr.
+
+    """
+    for name, text in files.items():
+        (tree / name).write_text(text, encoding="utf-8")
+    status = actions_allowed.main(["lint", "--owner", OWNER, *files])
+    out, err = capfd.readouterr()
+    return status, out, err
+
+
+def test_a_clean_tree_passes_with_its_count(
+    lint_dir: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Three references, all permitted."""
+    text = workflow(
+        f"uses: actions/checkout@{SHA} # v6",
+        f"uses:   {OWNER}/x@{SHA}",
+        "uses: ./.github/actions/canon",
+        "uses: $/.github/actions/canon",
+        f"# uses: evil/thing@{SHA}",
+    )
+    one = f"name: x\nruns:\n  steps:\n    - uses: jdx/mise-action@{SHA}\n"
+    got = lint(lint_dir, capfd, **{"a.yml": text, "action.yml": one})
+    assert got == (0, f"{LINT}: 3 action reference(s), all permitted\n", "")
+
+
+def test_a_forbidden_reference_is_named_with_the_list(
+    lint_dir: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each forbidden reference, by file, then the list and the remedy."""
+    got = lint(
+        lint_dir,
+        capfd,
+        **{
+            "a.yml": workflow(f"uses: evil/thing@{SHA} # v1", f"uses: jdx/x@{SHA}"),
+            "b.yml": workflow(f"uses: actions/checkout@{SHA}"),
+        },
+    )
+    want = [
+        (
+            f"{LINT}: uses: an action the org allowlist forbids:"
+            f" a.yml(evil/thing@{SHA}) a.yml(jdx/x@{SHA})"
+        ),
+        ALLOWED,
+        (
+            "  GitHub refuses these at 'Set up job', so nothing goes red"
+            " until a run dies"
+        ),
+        "  widen the org setting deliberately, or use an allowed action",
+    ]
+    assert (got[0], got[1], got[2].splitlines()) == (actions_allowed.EXIT_RED, "", want)
+
+
+def test_an_unreadable_file_is_red_by_name(
+    lint_dir: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A named file that is not there is a finding, not a traceback."""
+    assert lint_dir.is_dir()
+    status = actions_allowed.main(["lint", "--owner", OWNER, "gone.yml"])
+    _out, err = capfd.readouterr()
+    assert (status, err) == (
+        actions_allowed.EXIT_RED,
+        f"{LINT}: gone.yml: cannot be read: No such file or directory\n",
+    )
+
+
+class Org:
+    """A stub `gh` answering the live setting, on a PATH of its own."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Make the stub's directory, first on PATH."""
+        self.bin = tmp_path / "bin"
+        self.bin.mkdir()
+        self.monkeypatch = monkeypatch
+        monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
+
+    def answers(self, body: str, status: int = 0) -> None:
+        """Make `gh api` print `body` and exit `status`."""
+        stub = self.bin / "gh"
+        stub.write_text(
+            '#!/bin/sh\n[ "$1 $2" = "api orgs/example-org/actions/permissions/'
+            'selected-actions" ] || exit 9\n'
+            f"printf '%s' '{body}'\nexit {status}\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+
+    def setting(self, patterns: list[str], **switches: object) -> None:
+        """Answer a setting with these patterns and switches."""
+        answer: dict[str, object] = {
+            "github_owned_allowed": True,
+            "verified_allowed": False,
+            "patterns_allowed": patterns,
+            **switches,
+        }
+        self.answers(json.dumps(answer))
+
+
+@fixture
+def org(
+    tmp_path: Path, as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
+) -> Org:
+    """Give each audit row its own stub org.
+
+    Returns:
+        The row's Org.
+
+    """
+    as_task(AUDIT)
+    return Org(tmp_path, monkeypatch)
+
+
+def audit(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, list[str]]:
+    """Run the audit.
+
+    Returns:
+        The status, stdout, and stderr's lines.
+
+    """
+    status = actions_allowed.main(["audit", "--owner", OWNER])
+    out, err = capfd.readouterr()
+    return status, out, err.splitlines()
+
+
+def test_no_gh_is_red_by_name(
+    org: Org, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A PATH with no gh on it."""
+    monkeypatch.setenv("PATH", str(org.bin))
+    assert audit(capfd) == (actions_allowed.EXIT_RED, "", [f"{AUDIT}: gh missing"])
+
+
+def test_an_unreadable_setting_is_its_own_red(
+    org: Org, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A failed read is 'unreadable', never compared (#349 finding 10)."""
+    org.answers("null", status=1)
+    want = [
+        f"{AUDIT}: could not read orgs/{OWNER}/actions/permissions/selected-actions",
+        "  no comparison was made — this red is 'unreadable', not 'drifted'.",
+        "  The endpoint needs an org-admin-capable token (AUDIT_TOKEN).",
+    ]
+    assert audit(capfd) == (actions_allowed.EXIT_RED, "", want)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "null",
+        "not json",
+        "[]",
+        '{"github_owned_allowed": true}',
+        '{"patterns_allowed": "x/*"}',
+    ],
+)
+def test_an_answer_without_patterns_is_refused(
+    body: str, org: Org, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing to compare is said, never compared against."""
+    org.answers(body)
+    want = [
+        (
+            f"{AUDIT}: the endpoint answered without patterns_allowed"
+            " — refusing to compare against null"
+        )
+    ]
+    assert audit(capfd) == (actions_allowed.EXIT_RED, "", want)
+
+
+def test_the_setting_matching_in_any_order_is_green(
+    org: Org, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The org carrying the belt's list, reversed."""
+    org.setting(list(reversed(OWN)))
+    none: list[str] = []
+    want = (0, f"{AUDIT}: live org allowlist matches the belt\n", none)
+    assert audit(capfd) == want
+
+
+@pytest.mark.parametrize(
+    ("patterns", "switches", "fail"),
+    [
+        pytest.param(
+            [*OWN, "docker/login-action@*"],
+            {},
+            "patterns differ — live: [codecov/codecov-action@* docker/login-action@*"
+            f" {OWNER}/* jdx/mise-action@* ossf/scorecard-action@*] belt:"
+            f" [codecov/codecov-action@* {OWNER}/* jdx/mise-action@*"
+            " ossf/scorecard-action@*]",
+            id="widened",
+        ),
+        pytest.param(
+            OWN,
+            {"github_owned_allowed": False},
+            GITHUB_OFF,
+            id="github-owned off",
+        ),
+        pytest.param(
+            OWN,
+            {"verified_allowed": True},
+            "; verified_allowed is true — the Marketplace badge is not a"
+            " supply-chain control",
+            id="verified on",
+        ),
+        pytest.param(
+            OWN[1:],
+            {"github_owned_allowed": None, "verified_allowed": None},
+            "patterns differ — live: [codecov/codecov-action@* jdx/mise-action@*"
+            " ossf/scorecard-action@*] belt: [codecov/codecov-action@*"
+            f" {OWNER}/* jdx/mise-action@* ossf/scorecard-action@*]"
+            + GITHUB_OFF
+            + "; verified_allowed is true — the Marketplace badge is not a"
+            " supply-chain control",
+            id="all three",
+        ),
+    ],
+)
+def test_each_drift_is_named(
+    patterns: list[str],
+    switches: dict[str, object],
+    fail: str,
+    org: Org,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Every difference, joined, then the remedy."""
+    org.setting(patterns, **switches)
+    want = [
+        f"{AUDIT}: {fail}",
+        "  reconcile belt/actions_allowed.py and security/README.md",
+        "  with the live setting, or put the live setting back",
+    ]
+    assert audit(capfd) == (actions_allowed.EXIT_RED, "", want)
+
+
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        ([], "the following arguments are required: reader"),
+        (["lint", "--owner", OWNER], "the following arguments are required: FILE"),
+        (["audit"], "the following arguments are required: --owner"),
+    ],
+)
+def test_a_usage_error_exits_2(
+    argv: list[str], error: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The parser refuses the call by name."""
+    with pytest.raises(SystemExit) as exited:
+        actions_allowed.main(argv)
+    assert exited.value.code == USAGE
+    assert f"error: {error}" in capfd.readouterr().err

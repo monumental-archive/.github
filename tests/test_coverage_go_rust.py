@@ -244,7 +244,8 @@ def test_a_go_and_rust_tree_measures_both_legs(
 # The rust leg's own guards, each by its message (#1653).
 NO_RUN = (
     "coverage:check: the test task ran no measured Rust — its test command"
-    ' runs\n  through "${ORG_BELT_DIR}/measured" (#1653), or no suite ran'
+    ' runs\n  through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+    ' "${ORG_CANON_DIR:?}/belt" measured (#1653), or no suite ran'
     " under mise\n"
 )
 
@@ -391,11 +392,13 @@ done
 case "$1 ${2:-}" in
   "test "*)
     echo "${GOFLAGS:-}" >> "${STUB_DIR}/goflags.log"
-    program=""
-    for flag in ${GOFLAGS:-}; do
-      case "${flag}" in -exec=*) program=${flag#*=} ;; *) ;; esac
+    # GOFLAGS and -exec each take one level of quoting, as go splits them.
+    eval "flags=(${GOFLAGS:-})"
+    program=()
+    for flag in "${flags[@]}"; do
+      case "${flag}" in -exec=*) eval "program=(${flag#*=})" ;; *) ;; esac
     done
-    ${program} "${STUB_DIR}/pkg.test" -test.paniconexit0 \\
+    "${program[@]}" "${STUB_DIR}/pkg.test" -test.paniconexit0 \\
       "-test.gocoverdir=${STUB_DIR}/go-build" -test.timeout=10m0s
     [[ -z ${STUB_GO_FAIL:-} ]] || exit 1
     ;;
@@ -417,7 +420,10 @@ mkdir -p "${dir}"
 : > "${dir}/covmeta.stub"
 """
 
-MEASURED = '"${ORG_BELT_DIR}/measured" go test -race ./...'
+MEASURED_START = (
+    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured'
+)
+MEASURED = f"{MEASURED_START} go test -race ./..."
 
 
 class GoOneRun:
@@ -512,10 +518,11 @@ def test_the_task_runs_once_measured_with_its_own_goflags(go_one_run: GoOneRun) 
         assert done.returncode == 0, out
         assert (Path(tmp) / "counter").read_text("utf-8") == "ran\n"
         assert "coverage:check: go leg holds its floor 80.0 (91.0%)" in out
-        assert (
-            "-trimpath -cover -coverpkg=./... -covermode=atomic"
-            f" -exec={BELT}/go-test-exec\n"
-        ) == (Path(tmp) / "goflags.log").read_text("utf-8")
+        goflags = (Path(tmp) / "goflags.log").read_text("utf-8")
+        assert goflags.startswith(
+            "-trimpath -cover -coverpkg=./... -covermode=atomic \"-exec='"
+        ), goflags
+        assert goflags.endswith(f"' -I '{support.CANON / 'belt'}' go-test-exec\"\n")
         counters = list((Path(tmp) / "tmp").glob("org-coverage-*/go/covcounters.*"))
         assert len(counters) == 1, out
 
@@ -523,9 +530,7 @@ def test_the_task_runs_once_measured_with_its_own_goflags(go_one_run: GoOneRun) 
 def test_two_go_test_runs_in_one_command_both_land(go_one_run: GoOneRun) -> None:
     """Each `go test` writes counters of its own: nothing is overwritten."""
     with tempfile.TemporaryDirectory() as tmp:
-        command = (
-            "\"${ORG_BELT_DIR}/measured\" bash -c 'go test ./a/... && go test ./b/...'"
-        )
+        command = f"{MEASURED_START} bash -c 'go test ./a/... && go test ./b/...'"
         tree = go_one_run.plant(Path(tmp), command=command)
         done = go_one_run.check(tree)
         out = done.stdout + done.stderr
@@ -603,9 +608,7 @@ def plant_test_task(tree: Path, command: str) -> None:
     path.chmod(0o755)
 
 
-RUST_ONE_RUN_MEASURED = (
-    '"${ORG_BELT_DIR}/measured" cargo test --workspace --all-features'
-)
+RUST_ONE_RUN_MEASURED = f"{MEASURED_START} cargo test --workspace --all-features"
 
 
 class RustOneRun:
@@ -740,7 +743,8 @@ def test_a_test_command_outside_measured_is_red_naming_the_prefix(
         assert done.returncode != 0, out
         assert (
             "coverage:check: the test task ran no measured Rust — its test"
-            ' command runs\n  through "${ORG_BELT_DIR}/measured" (#1653), or'
+            ' command runs\n  through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+            ' "${ORG_CANON_DIR:?}/belt" measured (#1653), or'
             " no suite ran under mise\n"
         ) in done.stderr
         assert "rust leg holds" not in out
