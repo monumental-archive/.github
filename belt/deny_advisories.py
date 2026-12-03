@@ -14,14 +14,11 @@ through belt/findings.py. An entry keyed by `crate` is a yanked
 version: it names no advisory, so no decision could stand for it, and
 it is not refused.
 
-Usage:
-  belt deny-advisories <deny.toml>
-
-Exit 0 when the file keeps no advisory ignore; 1 with each one named,
-or with the reason the file could not be read.
+`refused(config)` is 0 when the file keeps no advisory ignore; 1 with
+each one named, or with the reason the file could not be read.
+belt/deny_lint.py calls it once per workspace.
 """
 
-import argparse
 from pathlib import Path
 
 from belt import findings
@@ -55,26 +52,15 @@ def advisories(config: dict[str, object]) -> list[str]:
     return named
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    config: str
-
-
-def main(argv: list[str]) -> int:
+def refused(config: str) -> int:
     """Name every advisory ignore in the file.
 
     Returns:
-        A process exit status.
+        0 when it keeps none; 1 with each named, or with the reason the
+        file could not be read.
 
     """
-    parser = argparse.ArgumentParser(
-        prog="belt deny-advisories",
-        description="Name every advisory ignore in the file",
-    )
-    parser.add_argument("config", metavar="DENY_TOML")
-    args = parser.parse_args(argv, namespace=Args())
-    source = Path(args.config)
+    source = Path(config)
     try:
         named = advisories(load_toml(source.read_text(encoding="utf-8")))
     except UndecodableError as error:

@@ -139,7 +139,7 @@ created later; (3) the sharp edge is break-glass: a hand-minted tag
 leaves no cryptographic trace at all, so the manual ledger line in
 `continuity.md` is load-bearing evidence, not bookkeeping. The close —
 gitsign at the mint (#349 S4), keyless, the same Sigstore identity as
-everything else — is BUILT (`tag-release.sh`, the `id-token` grant with
+everything else — is BUILT (`belt tag-release`, the `id-token` grant with
 its capability-boundary marker in `release.yml`, `audit:release-tags`
 over the whole population) and awaits its first lab-proven mint, at
 which point the repo's line in ``slsa/assert-policy.json` (`tags.epochs`)` moves
