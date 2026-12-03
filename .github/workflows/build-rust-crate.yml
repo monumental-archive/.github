@@ -99,13 +99,13 @@ jobs:
             --input-of "the rust-crate class" \
             rust >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           # mise itself is a build input and floats without this pin — the
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
           # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
           # path, the installer included).
-          version: 2026.11.14
+          version: 2026.12.2
           # No tool cache anywhere downstream of a signature: a poisoned
           # cache would be signed along with everything else.
           cache: false

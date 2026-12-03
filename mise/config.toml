@@ -4856,8 +4856,8 @@ dir = "{{cwd}}"
 # A Release PR in the merge queue is squashed on top of whatever is ahead
 # of it, with release notes written before those commits landed. Canon
 # v1.69.3 shipped four pull requests its changelog never names (#1472).
-# open-release-pr.sh writes `Planned-At: <sha>` into the Release PR body,
-# the default-branch commit the plan was made from, and the squash
+# `belt release-pr open` writes `Planned-At: <sha>` into the Release PR
+# body, the default-branch commit the plan was made from, and the squash
 # carries it into the release commit. In a merge group HEAD is that
 # commit as it will land, and HEAD^ what it lands on: anything else
 # means unlisted commits would ship, so the gate goes red and the queue
