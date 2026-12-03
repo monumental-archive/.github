@@ -95,7 +95,10 @@ executable form:
    talking to an API) is Python, stdlib only, so it comes under the
    coverage and mutation legs. Shell is for a sequence of commands, and
    for code that must run where Python is not guaranteed (inside a
-   build container, or before any tool is installed). Shell has no
+   build container, or before any tool is installed). Shell stays in
+   three places only: inside a container image the canon does not
+   build, before the belt's Python is installed, and in the shell
+   libraries those callers source. Shell has no
    coverage figure and no mutation tool in the belt, so logic written
    in it can be tested but never measured.
 

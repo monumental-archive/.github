@@ -252,13 +252,13 @@ jobs:
       # emit source-vsa` signs through. One step per job, so bytes mode
       # carries the two small binaries too.
       - name: Install the belt's stele, jq and cosign
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         env:
           MISE_GLOBAL_CONFIG_FILE: ${{ steps.canon.outputs.path }}/mise/config.toml
           MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
           MISE_LOCKED: "1"
         with:
-          version: 2026.11.14
+          version: 2026.12.2
           cache: false
           install_args: github:monumental-archive/stele jq aqua:sigstore/cosign
 
