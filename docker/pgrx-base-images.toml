@@ -40,7 +40,7 @@
 # renovate: pgrx-base-image
 "18" = "postgres:18-trixie@sha256:b9f6b8ff03b62f3cfd9d9ba3fe56226a9991c79d3fb46fd46536263bf02be553"
 # renovate: pgrx-base-image
-"19" = "postgres:19-trixie@sha256:bb6e70add742cd868fb62cb3b2f67d1dd2bdd2b65a521e778420748753687c60"
+"19" = "postgres:19-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
 
 # The glibc floor the [build] images guarantee, asserted per-build with
 # readelf: an extension whose symbols exceed this fails the release
