@@ -12,14 +12,15 @@ set -euo pipefail
 : "${RUST_VERSION:?}"
 : "${PGRX_VERSION:?}"
 export HOME=/var/lib/postgresql
-# shellcheck disable=SC2312  # uname -m cannot meaningfully fail
+arch=$(uname -m)
 curl --proto "=https" --tlsv1.2 -sSf -o /tmp/rustup-init \
-  "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init"
+  "https://static.rust-lang.org/rustup/dist/${arch}-unknown-linux-gnu/rustup-init"
 chmod +x /tmp/rustup-init
 /tmp/rustup-init -y --profile minimal \
   --default-toolchain "${RUST_VERSION}" --no-modify-path
-# shellcheck source=/dev/null  # written by rustup-init just above
-. "${HOME}/.cargo/env"
+# What rustup-init's env file does, without sourcing a file the linter
+# cannot follow: cargo's bin directory first on PATH.
+export PATH="${HOME}/.cargo/bin:${PATH}"
 cargo install cargo-pgrx --version "${PGRX_VERSION}" --locked
 cargo pgrx init "--pg${PG}" /usr/bin/pg_config
 cd "/build/${CRATE_DIR}"
