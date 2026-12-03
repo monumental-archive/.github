@@ -4305,8 +4305,8 @@ dir = "{{cwd}}"
 # NEVER IN `ci` AND NEVER ON A PULL REQUEST: a mutation run repeats the
 # suite once per mutant. repo-mutants.yml runs it weekly: per language a
 # shard matrix (`mutants-<language>`, MUTANTS_SHARD=k/n) and a totals job
-# stating the one answer across shards (mise/mutation-totals.sh). tests/test_task_contract.py holds `ci` to
-# reaching no audit task at all.
+# stating the one answer across shards (`belt mutation-totals`).
+# tests/test_task_contract.py holds `ci` to reaching no audit task at all.
 #
 # The measure is "no unexplained survivor", never a score; adoption is
 # the tool's own config file in the repository, and a leg skips clean by
