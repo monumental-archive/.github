@@ -1,29 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-git rev-parse --verify -q origin/main > /dev/null || {
-  echo "lint:dco: no origin/main, skipped"
-  exit 0
-}
-tip=HEAD
-parents=$(git rev-list --parents -n 1 HEAD | wc -w)
-[[ ${parents} -gt 2 ]] && tip="HEAD^2"
-range="origin/main..${tip}"
-shas=$(git rev-list "${range}")
-count=0
-bad=""
-while read -r sha; do
-  [[ -n ${sha} ]] || continue
-  count=$((count + 1))
-  email=$(git log -1 --format=%ae "${sha}")
-  # Fixed-string match on the address: a real email contains regex
-  # metacharacters (the + in a GitHub noreply address is the common one),
-  # and interpolating it into a pattern silently matches the wrong thing.
-  signoffs=$(git log -1 --format=%B "${sha}" | grep -i "^Signed-off-by:" || true)
-  grep -qF "<${email}>" <<< "${signoffs}" || bad="${bad} ${sha:0:8}"
-done <<< "${shas}"
-if [[ -n ${bad} ]]; then
-  org_finding "" "commits missing a sign-off matching their author:${bad}" \
-    "fix with: git commit -s   (or: git rebase --signoff origin/main)"
-  exit 1
-fi
-echo "lint:dco: ${count} commits signed off"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" dco
