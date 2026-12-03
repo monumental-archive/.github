@@ -614,7 +614,7 @@ python = "3.15.2"
 # (coverage's tracer), so the Mac and the runner run one build.
 "pipx:pytest" = { version = "9.2.0", uvx_args = "--with pytest-xdist==3.8.0 --with coverage==7.17.4 --with hypothesis==6.170.17 --with mutmut==3.8.1" }
 # Mutation testing for TypeScript (#1358): `audit:mutants`' TypeScript
-# leg, mise/mutants-typescript.sh, runs StrykerJS — and pins nothing
+# leg, `belt mutants-typescript`, runs StrykerJS — and pins nothing
 # here. StrykerJS is the repository's, from its own lockfile under its
 # own npm provenance policy (`@stryker-mutator/core` and its runner in
 # devDependencies), the way its test runner is: a second belt copy
