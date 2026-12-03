@@ -16,7 +16,6 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
@@ -27,6 +26,7 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:python-types"
@@ -145,12 +145,12 @@ class Typed(Protocol):
 
 @dataclass(frozen=True)
 class Planted:
-    """A planted tree, its belt, and what a run is given."""
+    """A planted tree, its belt, and what a run's environment adds."""
 
     tree: Path
     belt: Path
     log: Path
-    environ: dict[str, str]
+    overrides: dict[str, str]
 
 
 def plant(
@@ -172,7 +172,8 @@ def plant(
     Python.
 
     Returns:
-        The tree, the belt, the stub's log, and the environment.
+        The tree, the belt, the stub's log, and the overrides a run's
+        environment takes.
 
     """
     tree = root / "repo"
@@ -183,30 +184,31 @@ def plant(
     belt_dir = belt(root / "belt")
     for name in options.get("missing", ()):
         (belt_dir / name).unlink()
-    environ = env(ORG_BELT_DIR=str(belt_dir), ORG_PYTHON=sys.executable)
+    overrides = {"ORG_BELT_DIR": str(belt_dir), "ORG_PYTHON": sys.executable}
+    environ = env(**overrides)
     subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
     subprocess.run([GIT, "add", "-A"], cwd=tree, env=environ, check=True)
     log = root / "stub.log"
-    if options.get("bare", False):
+    if options.get("bare"):
         (root / "bin").mkdir()
-        environ["PATH"] = str(root / "bin")
+        overrides["PATH"] = str(root / "bin")
     stub = options.get("stub")
     if stub is not None:
         bindir = root / "bin"
         bindir.mkdir()
         (bindir / "mypy").write_text(STUB, encoding="utf-8")
         (bindir / "mypy").chmod(0o755)
-        if options.get("stale_venv", False):
+        if options.get("stale_venv"):
             (bindir / "pytest").write_text("#!/bin/sh\n", encoding="utf-8")
             (bindir / "pytest").chmod(0o755)
-        environ["PATH"] = f"{bindir}{os.pathsep}{environ['PATH']}"
-        environ |= {
+        overrides["PATH"] = f"{bindir}{os.pathsep}{environ['PATH']}"
+        overrides |= {
             "STUB_LOG": str(log),
             "STUB_VERSION": pinned(),
             "RUN_END": RUN_END,
             **stub,
         }
-    return Planted(tree, belt_dir, log, environ)
+    return Planted(tree, belt_dir, log, overrides)
 
 
 def ran(planted: Planted, returncode: int, stdout: str, stderr: str) -> Run:
@@ -249,10 +251,7 @@ def typed(
 
     def call(files: dict[str, str], **options: Unpack[Running]) -> Run:
         planted = plant(tmp_path, files, belt=belt, env=env, **options)
-        for name in ("PATH", "ORG_BELT_DIR", "STUB_LOG", "STUB_VERSION", "RUN_END"):
-            if name in planted.environ:
-                monkeypatch.setenv(name, planted.environ[name])
-        for name, value in (options.get("stub") or {}).items():
+        for name, value in planted.overrides.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(planted.tree)
         status = python_types.main([])
@@ -282,7 +281,7 @@ def run_task(
     done = subprocess.run(
         as_mise.argv,
         cwd=planted.tree,
-        env=planted.environ | as_mise.env,
+        env=env(**planted.overrides) | as_mise.env,
         capture_output=True,
         text=True,
         check=False,
@@ -300,7 +299,7 @@ def test_the_task_file_skips_no_python_clean(
     task_run: support.TaskRunner,
     tmp_path: Path,
 ) -> None:
-    """The file starts the command: a tree with no Python skips."""
+    """A tree with no .py or .pyi skips in the file, and mypy is never asked."""
     done = run_task(
         {"README.md": "x\n"},
         stub={},
@@ -331,26 +330,18 @@ def test_the_task_file_passes_the_belt_config(
     )
     assert done.returncode == 0, done.stderr
     [args] = done.runs
-    assert ["--config-file", "<belt>/mypy.ini"] == args[:2]
-    assert ["a.py"] == args[4:]
+    assert args[:2] == ["--config-file", "<belt>/mypy.ini"]
+    assert args[4:] == ["a.py"]
     assert f"{LABEL}: 1 file(s) clean under mypy {pinned()}\n" == done.stdout
 
 
 # The command's own decisions, with a stub mypy.
-def test_no_python_is_skipped_clean(typed: Typed) -> None:
-    """A tree with no .py or .pyi skips, and mypy is never asked."""
-    done = typed({"README.md": "x\n"}, stub={})
-    assert (done.returncode, done.stderr) == (0, "")
-    assert f"{LABEL}: no Python tracked, skipped\n" == done.stdout
-    assert list[list[str]]() == done.runs
-
-
 def test_a_vendored_file_is_not_checked(typed: Typed) -> None:
     """A file under `vendor/` is not the repository's: not asked of mypy."""
     done = typed({**CLEAN, "vendor/lib.py": "X = f(\n"}, stub={})
     assert done.returncode == 0, done.stderr
     [args] = done.runs
-    assert ["a.py"] == args[4:]
+    assert args[4:] == ["a.py"]
 
 
 def test_a_stub_file_is_checked(typed: Typed) -> None:
@@ -358,7 +349,7 @@ def test_a_stub_file_is_checked(typed: Typed) -> None:
     done = typed({"a.pyi": "X: int\n"}, stub={})
     assert done.returncode == 0, done.stderr
     [args] = done.runs
-    assert ["a.pyi"] == args[4:]
+    assert args[4:] == ["a.pyi"]
 
 
 def test_no_mypy_is_red(typed: Typed) -> None:
@@ -411,8 +402,8 @@ def test_the_belt_config_is_the_one_passed(typed: Typed) -> None:
     done = typed({**CLEAN, "mypy.ini": "[mypy]\nignore_errors = True\n"}, stub={})
     assert done.returncode == 0, done.stderr
     [args] = done.runs
-    assert ["--config-file", "<belt>/mypy.ini"] == args[:2]
-    assert ["a.py"] == args[4:]
+    assert args[:2] == ["--config-file", "<belt>/mypy.ini"]
+    assert args[4:] == ["a.py"]
     assert f"{LABEL}: 1 file(s) clean under mypy {pinned()}\n" == done.stdout
 
 
@@ -588,7 +579,7 @@ def test_the_roots_are_derived() -> None:
 def test_two_files_that_are_one_module_are_a_clash() -> None:
     """Two roots each holding helper.py: a clash, by module name."""
     _found, clashes = python_roots.roots(["a/helper.py", "b/helper.py"], str(BELT))
-    assert ["helper: a/helper, b/helper"] == clashes
+    assert clashes == ["helper: a/helper, b/helper"]
 
 
 # What the delivered config makes the pinned mypy refuse.

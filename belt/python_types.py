@@ -36,8 +36,9 @@ are red by name, before mypy is asked.
 
     belt python-types
 
-Prints mypy's output on stdout and each refusal as a finding; exits 1
-when any is red.
+The task file skips clean before it when no Python is tracked. Prints
+mypy's output on stdout and each refusal as a finding; exits 1 when any
+is red.
 """
 
 import argparse
@@ -52,12 +53,13 @@ from belt import (
     python_populations,
     python_roots,
     python_types_seams,
-    rust_task,
     tool_python,
     tracked,
 )
+from belt.tree import MISE
 
-# Every tracked Python source and stub, less a vendored tree.
+# Every tracked Python source and stub, less a vendored tree: the task
+# file's guard lists the same, and skips clean when it is empty.
 PATHSPECS = (":!vendor/**", "*.py", "*.pyi")
 
 
@@ -139,25 +141,13 @@ def check(mypy: str, cfg: Path, exe: str, files: list[str], roots: str) -> bool:
     return red
 
 
-def main(argv: list[str]) -> int:
-    """Type-check every tracked Python file on its own interpreter.
+def pinned_mypy(belt: Path) -> tuple[str, str] | None:
+    """Find mypy on PATH and hold it to the belt's pin.
 
     Returns:
-        0 when every run is clean, or with no Python tracked; 1 when any
-        check is red.
+        mypy's path and version; None with the refusal recorded.
 
     """
-    parser = argparse.ArgumentParser(
-        prog="belt python-types",
-        description="Type-check the tracked Python with mypy at its strictest",
-    )
-    parser.parse_args(argv)
-    task = findings.task_name()
-    files = tracked.tracked(*PATHSPECS)
-    if not files:
-        print(f"{task}: no Python tracked, skipped", flush=True)
-        return 0
-    belt = rust_task.belt()
     mypy = shutil.which("mypy")
     if mypy is None:
         findings.finding(
@@ -165,7 +155,7 @@ def main(argv: list[str]) -> int:
             "Python tracked but mypy is missing — the belt pins pipx:mypy;"
             " run: mise install",
         )
-        return 1
+        return None
     pin, version = pinned(belt), running(mypy)
     if version != pin:
         findings.finding(
@@ -173,17 +163,38 @@ def main(argv: list[str]) -> int:
             f"mypy {version or 'unknown'} is running but the belt pins '{pin}'",
             ["reinstall: mise install -f pipx:mypy"],
         )
-        return 1
-    runs = [(shutil.which("python3") or "python3", files)]
-    if shutil.which("pytest") is not None:
-        venv = tool_python.check(task, "pytest")
-        if venv is None:
-            return 1
-        runs = [
-            (runs[0][0], python_populations.population(files, "python3")),
-            (venv, python_populations.population(files, "venv")),
-        ]
-    red = seams(files)
+        return None
+    return mypy, version
+
+
+def interpreters(task: str, files: list[str]) -> list[tuple[str, list[str]]] | None:
+    """Split the files by the interpreter each runs on (#2229).
+
+    Returns:
+        Each interpreter with its files, `python3`'s first; every file
+        on `python3` with no pytest; None with the venv's refusal
+        recorded.
+
+    """
+    python3 = shutil.which("python3") or "python3"
+    if shutil.which("pytest") is None:
+        return [(python3, files)]
+    venv = tool_python.check(task, "pytest")
+    if venv is None:
+        return None
+    return [
+        (python3, python_populations.population(files, "python3")),
+        (venv, python_populations.population(files, "venv")),
+    ]
+
+
+def import_roots(files: list[str], belt: Path) -> str | None:
+    """Derive MYPYPATH, refusing two files that would be one module.
+
+    Returns:
+        The roots joined by `:`; None with the clashes recorded.
+
+    """
     roots, clashes = python_roots.roots(files, str(belt.parent))
     if clashes:
         findings.finding(
@@ -195,11 +206,37 @@ def main(argv: list[str]) -> int:
         findings.finding(
             "", "rename one of each pair above so every module name is one file's"
         )
+        return None
+    return ":".join(roots)
+
+
+def main(argv: list[str]) -> int:
+    """Type-check every tracked Python file on its own interpreter.
+
+    Returns:
+        0 when every run is clean; 1 when any check is red.
+
+    """
+    parser = argparse.ArgumentParser(
+        prog="belt python-types",
+        description="Type-check the tracked Python with mypy at its strictest",
+    )
+    parser.parse_args(argv)
+    task = findings.task_name()
+    files = tracked.tracked(*PATHSPECS)
+    belt = Path(os.environ.get("ORG_BELT_DIR") or MISE)
+    found = pinned_mypy(belt)
+    runs = None if found is None else interpreters(task, files)
+    if found is None or runs is None:
         return 1
-    cfg = belt / "mypy.ini"
+    mypy, version = found
+    red = seams(files)
+    roots = import_roots(files, belt)
+    if roots is None:
+        return 1
     for exe, population in runs:
         if population:
-            red = check(mypy, cfg, exe, population, ":".join(roots)) or red
+            red = check(mypy, belt / "mypy.ini", exe, population, roots) or red
     if red:
         return 1
     print(f"{task}: {len(files)} file(s) clean under mypy {version}", flush=True)

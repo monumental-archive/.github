@@ -27,7 +27,10 @@ import ast
 import io
 import re
 import tokenize
-from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 INLINE = re.compile(r"#\s*mypy\s*:")
 IGNORE = re.compile(r"#\s*type\s*:\s*ignore\b")

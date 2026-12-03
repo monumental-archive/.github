@@ -81,8 +81,10 @@ def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
         [
             support.tool("bash"),
             "-c",
-            f'"{PYTHON}" -I "{support.PACKAGE}" python-types --no-such-flag;'
-            ' echo "status $?"',
+            (
+                f'"{PYTHON}" -I "{support.PACKAGE}" python-types --no-such-flag;'
+                ' echo "status $?"'
+            ),
         ],
         env=env(),
         capture_output=True,
