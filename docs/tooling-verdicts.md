@@ -2006,9 +2006,9 @@ Two mechanics worth recording, both measured rather than assumed:
   option errors are new in 7 (6.0.3 prints them and exits 1; tsgo
   prints the config without looking at the parse's errors), while a
   JSON syntax error exits 0 in both, so no tsc pin retires the second
-  run below. The resolving is
-  now one script, `mise/tsconfig-resolve.sh`, for this task and
-  `lint:biome`/`fix:biome`: after `--showConfig` it runs tsc once more
+  run below. The resolving is now one resolver, `belt/tsconfig.py` (a
+  script until #2191), for this task and `lint:biome`/`fix:biome`:
+  after `--showConfig` it runs tsc once more
   over a scratch tsconfig that `extends` the real one with a program of
   one empty declaration file, and that run's exit status is the
   verdict. Only the config's own diagnostics can be raised there, so a
@@ -2018,11 +2018,15 @@ Two mechanics worth recording, both measured rather than assumed:
   The same change removed the other two ways a tsconfig was read
   apart. The selection of projects was written three times
   (`lint:types`, this task, the biome generator), kept alike by hand;
-  it is one function, `mise/tsconfig-files.sh`, and its two deeper
+  it is one function, `belt/tsconfig.py`'s `projects`, and its two deeper
   pathspecs are gone (measured: git's `*` crosses `/`, so they
   selected nothing). And `lint:types` found `references` by a grep of
   each config's text, which refused a project whose config says the
-  word in a comment; it reads the resolved document now, so no belt
+  word in a comment; it read the resolved document after that, and
+  #2191 deleted the refusal, which guarded nothing: under the org's
+  `--noEmit` tsc refuses a project that declares `references` beside a
+  program of its own (TS6306, TS6310), and a solution config checks
+  nothing while each project it names is checked on its own. No belt
   task reads a tsconfig's text.
 - `declaration` is a required key, not an emit-only one. Setting
   `isolatedDeclarations` without it is `TS5069`, a hard config error, so
@@ -2063,11 +2067,14 @@ Everything below was proven by running 7.0.2, not read:
 - **`tsc -b` refuses every compiler option it is handed (`TS5094`).** So
   following project references and enforcing the org's flags are
   mutually exclusive, and enforcement wins: **project references are
-  refused org-wide**. TS 7 checks ~360 files a second, so the build
-  orchestration references exist for is not a problem the org has.
+  never followed** (refused by name until #2191; tsc itself now
+  refuses a referencing project with a program of its own). TS 7
+  checks ~360 files a second, so the build orchestration references
+  exist for is not a problem the org has.
 - **`tsc -p` on a solution config (`files: []` + `references`) exits 0
-  having checked nothing.** The fail-open that makes the refusal above
-  cheap rather than costly.
+  having checked nothing.** Harmless here: each project it names is a
+  tracked tsconfig `lint:types` checks on its own, and every tracked
+  file must be in some project's program.
 - **Without `--noEmit` the checker writes `.js` beside the sources — and
   writes it when checking FAILED**, since `noEmitOnError` defaults
   false. `.tsbuildinfo` goes to a temp dir for the same reason (#374).
