@@ -6,7 +6,8 @@ with the row's status, then asserts the exit status and every line
 printed: the skip off the canon, an untracked identity (still a skip),
 each missing-input message, the owner unset or empty, stele's pass and
 its red, and a call with no target. Two rows run audit:attestations'
-own file; the rest call the command's `main` in this process.
+own file and two audit:blast-radius'; the rest call the command's
+`main` in this process.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -171,14 +172,14 @@ class Planted:
         # stele as stele_findings resolved it at import, before PATH had the stub.
         monkeypatch.setattr(stele_findings, "STELE", str(self.bin / "stele"))
 
-    def task(self) -> subprocess.CompletedProcess[str]:
-        """Run audit:attestations' file in the planted tree.
+    def task(self, name: str = TASK) -> subprocess.CompletedProcess[str]:
+        """Run a task's file in the planted tree, audit:attestations' by default.
 
         Returns:
             The finished process.
 
         """
-        as_mise = self.task_run(TASK)
+        as_mise = self.task_run(name)
         return subprocess.run(
             as_mise.argv,
             cwd=self.tree,
@@ -221,6 +222,26 @@ def test_the_task_asserts_the_evidence(planted: Planted) -> None:
     same(done.stdout.splitlines(), [f"{TASK}: stele: PASS"])
     same(done.stderr.splitlines(), ["stub stele: walking"])
     same(planted.logged(), ["\t".join(EVIDENCE)])
+
+
+def test_the_task_asserts_the_blast_radius(planted: Planted) -> None:
+    """audit:blast-radius' file: the policy and the VEX directory, PASS."""
+    planted.plant(canon_assert.IDENTITY, ASSERT, "security/vex/one.json")
+    done = planted.task("audit:blast-radius")
+    same(done.returncode, 0, done.stderr)
+    same(done.stdout.splitlines(), ["audit:blast-radius: stele: PASS"])
+    call = ["assert", "blast-radius", "--json", "--org", OWNER, "--policy", ASSERT]
+    same(planted.logged(), ["\t".join([*call, "--vex", "security/vex"])])
+
+
+def test_the_blast_radius_reds_on_no_vex(planted: Planted) -> None:
+    """audit:blast-radius' file with no VEX tracked: red, stele never runs."""
+    planted.plant(canon_assert.IDENTITY, ASSERT)
+    done = planted.task("audit:blast-radius")
+    same(done.returncode, canon_assert.EXIT_RED)
+    expected = [f"audit:blast-radius: {SEVERAL} security/vex", NEVER_SKIPS]
+    same(done.stderr.splitlines(), expected)
+    same(planted.logged(), [])
 
 
 def test_an_untracked_identity_is_not_the_canon(
