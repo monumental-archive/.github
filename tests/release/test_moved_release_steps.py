@@ -256,8 +256,8 @@ def test_the_build_mounts_the_canon_and_the_writer(
     assert argv[:3] == strings("docker", "run", "--rm")
     mounts(argv)
     assert "VERSION=1.2.3" in argv
-    assert argv[-3:] == strings(
-        "postgres:17@sha256:planted", "bash", "/pgrx/build-root.sh"
+    assert argv[-4:] == strings(
+        "postgres:17@sha256:planted", "bash", "/pgrx/build-root.sh", "/pgrx/build.sh"
     )
 
 

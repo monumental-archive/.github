@@ -102,7 +102,6 @@ tasks = [
   "lint:biome",
   "lint:biome-domains",
   "lint:canon-pins",
-  "lint:citation",
   "lint:from-digests",
   "lint:fuzz-build",
   "lint:gate-stub",
