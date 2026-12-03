@@ -1,6 +1,6 @@
-"""Table tests for audit:semver's helper, mise/semver-audit.sh (#1341).
+"""Table tests for audit:semver's command, belt/semver_audit.py (#1341).
 
-The helper runs for real in a planted git tree whose `Cargo.toml` is
+The command runs in this process in a planted git tree whose `Cargo.toml` is
 tracked, with `cargo`, `cargo-semver-checks` and `curl` as stubs on
 PATH. `cargo` answers `metadata` with the workspace the row plants;
 `curl` answers the sparse index with the status the row plants per
@@ -9,14 +9,13 @@ Every stub logs its arguments, and each row asserts the exact calls and
 the exact verdict lines, so a row cannot pass by stopping somewhere
 else.
 
-gate_surface.py is the real one: the helper's population is its
-derivation and nothing here re-states it. The Postgres provisioning is
-the one thing replaced — the belt directory the helper reads holds the
-real gate_surface.py beside a `pgrx_env.py` whose `provision` only
-logs — because provisioning is pgrx_env.py's to prove and needs a
-Postgres; what is asserted here is that it runs once, before the first
-pgrx judgment, and that a failed one reds the majors without stopping
-the crates after it.
+gate_surface.py is the real one: the command's population
+(belt/rust_api.py) is its derivation and nothing here re-states it.
+The Postgres provisioning is the one thing replaced — belt/pgrx_env.py's
+`provision` only logs — because provisioning is pgrx_env.py's to prove
+and needs a Postgres; what is asserted here is that it runs
+once, before the first pgrx judgment, and that a failed one reds the
+majors without stopping the crates after it.
 
 `publish = false` and `publish = []` are one row's planting twice:
 cargo reports both as `"publish": []`, which is what the helper reads.
@@ -30,13 +29,18 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from belt import pgrx_env, semver_audit
 from belt.testing.typed_pytest import fixture
 from tests import support
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    import pytest
+
 BELT = support.MISE
-SCRIPT = BELT / "semver-audit.sh"
-BASH = support.tool("bash")
 GIT = support.tool("git")
 LABEL = "audit:semver"
 INDEX = "https://index.crates.io"
@@ -63,34 +67,56 @@ printf '%s|%s|%s\\n' "${6:-}" "${BINDGEN_EXTRA_CLANG_ARGS:-}" "${CFLAGS:-}" \\
   >> "${PLANT_LOG}.icu"
 [[ " ${PLANT_RED:-} " != *" $3 "* ]] || exit 1
 """
-# The belt's pgrx-env command, as the real one behaves on a Mac (#1774,
-# #1940): `provision` logs and names PLANT_DEFAULT, answering
-# PLANT_PROVISION; `check` logs what it was asked and answers
-# PLANT_ICU_CHECK; `env` adds its own major's mark to both flags, so a
-# compile that saw another major's would show it.
-PGRX_ENV_STUB = """import os
-import shlex
 
 
-def log(path, line):
-    with open(path, "a", encoding="utf-8") as out:
-        out.write(line + "\\n")
+def log(path: str, line: str) -> None:
+    """Append one line to a stub's log."""
+    with Path(path).open("a", encoding="utf-8") as out:
+        out.write(f"{line}\n")
 
 
-def main(argv):
-    if argv[0] == "provision":
-        log(os.environ["PLANT_LOG"], "provision")
-        print(os.environ.get("PLANT_DEFAULT", ""))
-        return int(os.environ.get("PLANT_PROVISION", "0"))
-    if argv[0] == "check":
-        log(os.environ["PLANT_LOG"] + ".icu", f"icu-check [{argv[1]}]")
-        return int(os.environ.get("PLANT_ICU_CHECK", "0"))
-    if argv[1]:
-        for name in ("BINDGEN_EXTRA_CLANG_ARGS", "CFLAGS"):
-            value = f"-Iicu-pg{argv[1]} {os.environ.get(name, '')}"
-            print(f"export {name}={shlex.quote(value)}")
-    return 0
-"""
+def provisioned(_env: object) -> str:
+    """Stand in for pgrx_env.provision: log, name PLANT_DEFAULT.
+
+    Returns:
+        The planted default major.
+
+    Raises:
+        pgrx_env.RefusedError: PLANT_PROVISION is set.
+
+    """
+    log(os.environ["PLANT_LOG"], "provision")
+    if os.environ.get("PLANT_PROVISION", "0") != "0":
+        raise pgrx_env.RefusedError
+    return os.environ.get("PLANT_DEFAULT", "")
+
+
+def checked(majors: str, _env: object) -> None:
+    """Stand in for pgrx_env.icu_check (#1774): log, answer PLANT_ICU_CHECK.
+
+    Raises:
+        pgrx_env.RefusedError: PLANT_ICU_CHECK is set.
+
+    """
+    log(os.environ["PLANT_LOG"] + ".icu", f"icu-check [{majors}]")
+    if os.environ.get("PLANT_ICU_CHECK", "0") != "0":
+        raise pgrx_env.RefusedError
+
+
+def marked(major: str, env: Mapping[str, str]) -> dict[str, str]:
+    """Stand in for pgrx_env.major_env: each major its own marker.
+
+    A compile that saw another major's would show it.
+
+    Returns:
+        Both flags with the major's marker first.
+
+    """
+    return {
+        name: f"-Iicu-pg{major} {env.get(name, '')}"
+        for name in ("BINDGEN_EXTRA_CLANG_ARGS", "CFLAGS")
+    }
+
 
 MAJORS = [14, 15, 16, 17, 18]
 # The one major the red-at-one-major row plants red.
@@ -169,8 +195,18 @@ def at(crate: str, major: int) -> str:
 class Planted:
     """A planted tree, stub PATH and belt; the rows are in the classes below."""
 
-    def __init__(self, tmp_path: Path, *, belt: support.Belt, env: support.Env) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        belt: support.Belt,
+        env: support.Env,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
         """Plant a tracked tree, a stub PATH and a belt with stub provisioning."""
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
         self.plant_belt = belt
         self.make_env = env
         self.tmp = tmp_path
@@ -186,9 +222,7 @@ class Planted:
             stub = bins / name
             stub.write_text(body, encoding="utf-8")
             stub.chmod(0o755)
-        belt_dir = self.plant_belt(
-            self.tmp / "belt", stubs={"belt/pgrx_env.py": PGRX_ENV_STUB}
-        )
+        belt_dir = self.plant_belt(self.tmp / "belt")
         self.index = self.tmp / "index"
         self.index.mkdir()
         self.log = self.tmp / "log"
@@ -200,6 +234,8 @@ class Planted:
             "PLANT_LOG": str(self.log),
             "PLANT_METADATA": str(self.metadata),
             "PLANT_INDEX": str(self.index),
+            "MISE_TASK_NAME": LABEL,
+            "ORG_FINDINGS": "",
         }
         self.git("init", "-q")
 
@@ -229,32 +265,43 @@ class Planted:
     def run_helper(
         self, **env: str
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-        """Run the helper in the planted tree.
+        """Run the command in the planted tree, as the task does.
 
         Returns:
-            The finished process and the stubs' call log.
+            Its status and output, and the stubs' call log.
 
         """
-        done = subprocess.run(
-            [BASH, str(SCRIPT)],
-            cwd=self.tree,
-            env=self.env | env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        self.monkeypatch.chdir(self.tree)
+        for name in list(os.environ):
+            self.monkeypatch.delenv(name)
+        for name, value in (self.env | env).items():
+            self.monkeypatch.setenv(name, value)
+        self.monkeypatch.setattr(pgrx_env, "provision", provisioned)
+        self.monkeypatch.setattr(pgrx_env, "sdk", lambda _: {})
+        self.monkeypatch.setattr(pgrx_env, "icu_check", checked)
+        self.monkeypatch.setattr(pgrx_env, "major_env", marked)
+        self.capfd.readouterr()
+        status = semver_audit.main([])
+        out, err = self.capfd.readouterr()
+        done = subprocess.CompletedProcess([], status, out, err)
         return done, self.log.read_text(encoding="utf-8").splitlines()
 
 
 @fixture
-def planted(tmp_path: Path, belt: support.Belt, env: support.Env) -> Planted:
+def planted(
+    tmp_path: Path,
+    belt: support.Belt,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, belt=belt, env=env)
+    return Planted(tmp_path, belt=belt, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def semver_calls(log: list[str]) -> list[str]:
@@ -565,9 +612,87 @@ def test_index_path_lowercases(planted: Planted) -> None:
     assert f"curl {INDEX}/mi/xe/mixed_case" in log
 
 
-def test_no_cargo_toml_skips_clean(planted: Planted) -> None:
-    """No tracked manifest: nothing is asked of cargo, exit 0."""
+def test_no_cargo_toml_is_skipped_by_the_task(
+    env: support.Env, task_run: support.TaskRunner, tmp_path: Path
+) -> None:
+    """No tracked Cargo.toml: the task's skip line, green, and no command."""
+    subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
+    as_mise = task_run(LABEL)
+    overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": "/nonexistent"}
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=tmp_path,
+        env=env() | overrides | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{LABEL}: no Cargo.toml tracked, skipped\n",
+    )
+
+
+def test_no_cargo_is_red_by_name(planted: Planted) -> None:
+    """A tracked Cargo.toml and no cargo on PATH: the pin to add."""
+    planted.plant(package("alpha", str(planted.tree)))
+    bins = Path(planted.env["PATH"].split(os.pathsep)[0])
+    (bins / "cargo").unlink()
+    planted.env["PATH"] = f"{bins}{os.pathsep}{Path(GIT).parent}"
     done, log = planted.run_helper()
-    assert done.returncode == 0, done.stderr
+    assert done.returncode == 1
     assert log == list[str]()
-    assert done.stdout == f"{LABEL}: no Cargo.toml tracked, skipped\n"
+    assert done.stderr == (
+        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
+    )
+
+
+def test_unread_metadata_ends_with_cargos_status(planted: Planted) -> None:
+    """Cargo's own refusal is the status: never a workspace with no crate."""
+    planted.plant(package("alpha", str(planted.tree)))
+    planted.metadata.unlink()
+    done, log = planted.run_helper()
+    assert done.returncode == 1
+    assert log == ["cargo metadata --no-deps --format-version 1 --locked"]
+    assert not done.stdout
+
+
+def test_no_member_skips_clean(planted: Planted) -> None:
+    """A workspace with no member: the skip line, exit 0."""
+    planted.plant()
+    done, _ = planted.run_helper()
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == f"{LABEL}: no crate in the workspace, skipped\n"
+
+
+def test_default_major_without_icu_reds_ordinary_crates(planted: Planted) -> None:
+    """The default major's headers missing: an ordinary crate is red by name."""
+    root = str(planted.tree)
+    planted.plant(package("ext", root, pgrx=True), package("zeta", root))
+    done, log = planted.run_helper(PLANT_DEFAULT="18", PLANT_ICU_CHECK="1")
+    assert done.returncode == 1
+    assert semver_calls(log) == list[str]()
+    want = [
+        *[
+            f"{LABEL}: ext at pg{m}: no ICU headers pinned for every major (above), red"
+            for m in MAJORS
+        ],
+        (
+            f"{LABEL}: zeta: no ICU headers pinned for pg18, the workspace's"
+            " default major (above), red"
+        ),
+    ]
+    assert verdicts(done) == want
+    icu = Path(f"{planted.log}.icu").read_text(encoding="utf-8").splitlines()
+    assert icu == ["icu-check [18]", f"icu-check [{','.join(map(str, MAJORS))}]"]
+
+
+def test_an_ordinary_crate_is_judged_at_the_default_major(planted: Planted) -> None:
+    """Beside an extension, the default major's headers reach its judgment."""
+    root = str(planted.tree)
+    planted.plant(package("zeta", root), package("ext", root, pgrx=True))
+    done, log = planted.run_helper(PLANT_DEFAULT="18")
+    assert done.returncode == 0, done.stderr
+    assert semver_calls(log)[0] == judged("zeta")
+    icu = Path(f"{planted.log}.icu").read_text(encoding="utf-8").splitlines()
+    assert icu[1] == "|-Iicu-pg18 |-Iicu-pg18 "

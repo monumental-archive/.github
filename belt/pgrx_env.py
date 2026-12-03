@@ -10,7 +10,8 @@ Postgres recorded on somebody else's machine. Written in each they
 would drift; written here they cannot. It was `mise/pgrx-env.sh`, a
 library the tasks sourced, until #2191 moved it here.
 
-A Python caller (belt/rust_task.py) calls the functions in process. A
+Python callers (belt/rust_task.py, belt/semver_audit.py) call the
+functions in process. A
 shell caller runs one of three commands:
 
     belt pgrx-env check <majors>   the SDK, and every major's ICU headers,

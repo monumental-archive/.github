@@ -1197,17 +1197,16 @@ def test_a_command_is_named(capsys: pytest.CaptureFixture[str]) -> None:
 # Every shell site that compiles the extension (#1774), and how many
 # compiles each runs with a major's headers: test:pgrx runs a suite
 # three ways, one of them in a subshell of its own (measure_one), and
-# each workspace-wide audit runs its workspace command at the default
-# major `provision` names beside its per-extension one (#1940).
-# fix:rust's, lint:msrv's and lint:pg-clippy's compiles are
-# belt/rust_task.py's `at_major`, in process: test_pgrx_task_majors.py
-# proves each of them carries its own major's headers and not the last
-# one's.
+# the workspace-wide mutation audit runs its workspace command at the
+# default major `provision` names beside its per-extension one (#1940).
+# fix:rust's, lint:msrv's, lint:pg-clippy's and audit:semver's compiles
+# are belt/rust_task.py's `at_major`, in process:
+# test_pgrx_task_majors.py and test_semver_audit.py prove each carries
+# its own major's headers and not the last one's.
 SITES = {
     "mise/pgrx-test.sh": 3,
     "mise/pg-schema.sh": 1,
     "mise/mutants-rust.sh": 2,
-    "mise/semver-audit.sh": 2,
 }
 COMPILE = re.compile(r"\bcargo(-semver-checks)? |\bmutate ")
 CALL = re.compile(r"\bpgrx-env env ")
