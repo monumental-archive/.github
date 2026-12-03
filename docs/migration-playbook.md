@@ -34,9 +34,9 @@ a fresh session **started in the target repo's checkout**.
 ## Phase 1 — transfer and settings (owner, ~minutes)
 
 - [ ] Transfer the repo into `monumental-archive`.
-- [ ] Attach the org security configuration (transfers do **not**
-      inherit the new-repo default): Settings → Advanced Security, or
-      the API attach call in `security/README.md`.
+- [ ] Attach the org security configuration of the repo's visibility
+      (transfers do **not** inherit the new-repo default): Settings →
+      Advanced Security, or the API attach call in `security/README.md`.
 - [ ] `./settings/repo-baseline.sh apply` (from the `.github` checkout —
       settings, immutable OIDC sub claim, the `publish` environment
       where the canonical entry `publish.yml` exists, and the

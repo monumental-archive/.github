@@ -5834,17 +5834,17 @@ echo "audit:actions-allowlist: live org allowlist matches the belt"
 '''
 
 [tasks."audit:security-config"]
-description = "The security configuration records equal what is live, attachments and private shape included (network, canon only)"
+description = "The security configuration records equal what is live, both shapes and their attachments included (network, canon only)"
 dir = "{{cwd}}"
 # #1213: security/org-default.json and org-private.json are the record
 # of the org's code security settings, and nothing compared them with
 # the live org — a record edit or a UI click left them disagreeing with
-# nothing red. belt/security_config.py holds the four comparisons and
+# nothing red. belt/security_config.py holds the three comparisons and
 # says why each is shaped as it is; its table tests are built from the
 # live answers fetched for #1213.
 #
-# The configuration the public record describes is DERIVED (the org's
-# default for new public repositories), never named by id. A read the
+# The configuration each record describes is DERIVED (the org's default
+# for new repositories of its visibility), never named by id (#2223). A read the
 # token cannot make is CANNOT_JUDGE naming the grant, never a pass.
 run = '''
 org_tracked_has security/identity.toml || {
@@ -5865,7 +5865,7 @@ command -v gh > /dev/null || {
 [[ -n ${GH_TOKEN:-} ]] || {
   org_finding "" "GH_TOKEN is unset — CANNOT_JUDGE. The reads need" \
     "organisation permission Administration: read and repository" \
-    "permission Administration: read (#1213)."
+    "permission Metadata: read (#1213)."
   exit 1
 }
 . "${ORG_BELT_DIR}/identity.sh"

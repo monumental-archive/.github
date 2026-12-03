@@ -88,8 +88,9 @@ written for two moments: wiring a repository in, and a release going wrong.
    canonical entry `publish.yml` exists). Then `check` and fix any
    remaining drift it reports.
 
-5. Attach the org security configuration (Settings → Code security — the
-   one manual step on every new repository).
+5. A new repository takes its visibility's org security configuration
+   by default; a transferred one does not, so attach it (Settings → Code
+   security, or the attach call in `security/README.md`).
 
 6. Org secrets and App installations: **nothing to do.** Every org secret
    (`TAG_MINT_APP_PRIVATE_KEY`, `ZENODO_TOKEN`, `CODECOV_TOKEN`) is

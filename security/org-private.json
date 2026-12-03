@@ -1,6 +1,6 @@
 {
   "name": "org-private",
-  "description": "The PRIVATE shape: no metered spend. Secret Protection and Code Security are disabled because on a private repo they attach and meter per 90-day active committer ($19 + $30 per committer per month); the free features — dependency graph, Dependabot alerts and security updates, private vulnerability reporting — stay on, enforced.",
+  "description": "The PRIVATE shape: no metered spend. Secret Protection and Code Security are disabled because on a private repo they attach and meter per 90-day active committer ($19 + $30 per committer per month); the free features — dependency graph, Dependabot alerts, private vulnerability reporting — stay on, enforced. Dependabot security updates are off: Renovate owns update pull requests (#1146).",
   "advanced_security": "disabled",
   "dependency_graph": "enabled",
   "dependency_graph_autosubmit_action": "not_set",

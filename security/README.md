@@ -14,24 +14,25 @@ cost:
 
 Nothing applies these files; they are the reviewable source of truth,
 and `audit:security-config` holds them to what is live every Monday
-(#1213). It derives the configuration `org-default.json` describes —
-the org's default for new public repositories, never a recorded id —
+(#1213), judging both shapes one way (#2223). For each, it derives
+the configuration the record describes — the org's default for new
+repositories of its visibility (`public` for `org-default.json`,
+`private_and_internal` for `org-private.json`), never a recorded id —
 and compares both ways: a record field that differs is red, and so is
 a live field the record does not state, except the server's own (`id`,
 `url`, `html_url`, `created_at`, `updated_at`, `target_type`) and
-`name`/`description`. Every public roster member must be attached to
-that configuration and `enforced`. Every private member must show the
-`org-private.json` values in its `security_and_analysis` and its
-Dependabot alerts setting, and must not be attached to it. A read the
-token cannot make is CANNOT_JUDGE: the audit App needs Administration:
-read on the organisation and on the repositories. Apply:
+`name`/`description`. A default of `all` is red. Every roster member
+must be attached to its visibility's configuration and `enforced`;
+attached to the other shape's is red. A read the token cannot make is
+CANNOT_JUDGE: the audit App needs Administration: read on the
+organisation. Apply the public shape:
 
 ```bash
 gh api -X POST orgs/monumental-archive/code-security/configurations --input security/org-default.json
 ```
 
-Then (using the returned `id`) make it the default for new repos and attach
-it to everything that already exists:
+Then (using the returned `id`) make it the default for new public repos
+and attach it to every public repo that already exists:
 
 ```bash
 gh api -X PUT \
@@ -42,8 +43,12 @@ gh api -X PUT \
 ```bash
 gh api -X POST \
   "orgs/monumental-archive/code-security/configurations/<id>/attach" \
-  -f scope=all
+  -f scope=public
 ```
+
+The private shape the same way, from `org-private.json`, with
+`default_for_new_repos=private_and_internal` and
+`scope=private_or_internal`.
 
 ## The visibility rule
 
@@ -58,20 +63,14 @@ the meter read 0 only because it lags the first push. The org's decision
 (Carl, 2026-08-21) is **no spend on private members**; the everything-on
 shape for private repos was considered and rejected the same day.
 
-The org configuration is the default for new **public** repositories
-only (`default_for_new_repos: public`, measured 2026-12-03). A default
-of `all` would hand a newly created private repository the public
-shape, which bills. A newly **transferred** repository takes no
-default at all. So the import runbook step is: **transfer, then move
-the repo to `org-private` BEFORE the first push.** Until an `org-private`
-configuration exists live, the same end state is set by hand at repo
-level, which is weaker: an unattached repo can drift back to enabled by
-one click, where an enforced attachment cannot.
-
-Whether `org-private` is created as a real org configuration is a UI
-click that has not been made; this record does not create or attach
-anything. When it is, `settings/repo-baseline.sh` should check the
-attachment per visibility.
+Both shapes are live configurations, each the default for new
+repositories of its own visibility: `org-default.json` for `public`,
+`org-private.json` for `private_and_internal`. Neither is the default
+for `all`, which would hand a newly created private repository the
+public shape, which bills. A newly **transferred** repository takes
+no default at all. So the import runbook step is: **transfer, then
+attach the private configuration BEFORE the first push.** Enforced, the
+attachment cannot be clicked back to enabled by a repository admin.
 
 ## Attaching over advanced CodeQL setup refuses
 

@@ -1,16 +1,20 @@
 """Hold the org's security configuration records to what is live (#1213).
 
-`security/org-default.json` and `security/org-private.json` are the
-reviewable record of the org's code security settings. Nothing applies
+`security/org-default.json` (the public shape) and
+`security/org-private.json` (the private shape) are the reviewable
+record of the org's two code security configurations. Nothing applies
 them, and before this nothing compared them with the live org either: a
 change to a record, or a click in the UI, left the two disagreeing with
-nothing red. This is the comparison, in four parts.
+nothing red. Each shape is judged the same way (#2223), in three parts.
 
-1. WHICH live configuration the public record describes is derived,
-   never named: the configuration the org applies to new public
-   repositories (`.../code-security/configurations/defaults`). No id
-   is written into the record, because an id there would be a second
-   fact that can disagree.
+1. WHICH live configuration a record describes is derived, never
+   named: the configuration the org applies to new repositories of its
+   visibility (`.../code-security/configurations/defaults`), `public`
+   for org-default.json and `private_and_internal` for
+   org-private.json. No id is written into a record, because an id
+   there would be a second fact that can disagree, and an id changes
+   when a configuration is made again. A default of `all` is red: it
+   hands a new private repository the public shape, which bills.
 
 2. Record against live, BOTH directions. Every field the record states
    must equal the live value, and every live field the record does not
@@ -18,17 +22,11 @@ nothing red. This is the comparison, in four parts.
    the record names for itself (OWN_FIELDS). Ignoring an unstated live
    field is exactly how a setting changes with nothing red.
 
-3. Every PUBLIC repository in the roster is attached to that
-   configuration with status `enforced`. Visibility comes from the org
-   listing, because the roster does not carry it.
-
-4. Every PRIVATE repository in the roster has the private shape in
-   effect — `security_and_analysis` and its Dependabot alerts setting
-   equal what `org-private.json` states — and is NOT attached to the
-   public configuration. On a private repository the public shape is
-   not refused, it attaches and bills, and an unattached repository
-   drifts back by one click. A record field with no repository-level
-   reading is not judged here, and the pass line says how many.
+3. Every roster member is attached to its visibility's configuration
+   with status `enforced`. Visibility comes from the org listing,
+   because the roster does not carry it. A member attached to the other
+   shape is red: on a private repository the public shape is not
+   refused, it attaches and bills.
 
 A read the token cannot make is CANNOT_JUDGE naming the endpoint and
 the grant it needs, never a pass. One red never hides another: every
@@ -68,35 +66,10 @@ OWN_FIELDS = frozenset({"name", "description"})
 # The grants the audit App needs, named exactly as the App settings page
 # names them, so a CANNOT_JUDGE line is the owner's whole instruction.
 ORG_GRANT = "organisation permission Administration: read"
-REPO_GRANT = "repository permission Administration: read"
 LISTING_GRANT = "repository permission Metadata: read"
-
-# Record field -> the key that reports it in a repository's
-# `security_and_analysis`. `advanced_security` is the bundle of Code
-# Security and Secret Protection; a private repository on a plan
-# without the bundle reports the two products, and not the bundle, so
-# the bundle's state is read as `code_security` (measured 2026-11-15
-# on monumental-archive) and Secret Protection by `secret_scanning`,
-# which the record states on its own line.
-REPO_KEYS = {
-    "advanced_security": "code_security",
-    "secret_scanning": "secret_scanning",
-    "secret_scanning_push_protection": "secret_scanning_push_protection",
-    **{
-        key: key
-        for key in (
-            "secret_scanning_non_provider_patterns",
-            "secret_scanning_validity_checks",
-            "dependabot_security_updates",
-        )
-    },
-}
-# Read from its own endpoint: 204 is enabled, 404 is disabled.
-ALERTS_FIELD = "dependabot_alerts"
 
 HTTP_OK = 200
 HTTP_NO_CONTENT = 204
-HTTP_NOT_FOUND = 404
 
 
 class Fetch(Protocol):
@@ -117,6 +90,32 @@ class Records:
     public: dict[str, object]
     private: dict[str, object]
     roster: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Shape:
+    """One of the two shapes: its record and how the org names it."""
+
+    # The record's file name, as findings name it.
+    label: str
+    # `default_for_new_repos` of the configuration it describes.
+    default: str
+    # The repositories it is for, as findings name them.
+    visibility: str
+    record: dict[str, object]
+
+
+def shapes(records: Records) -> tuple[Shape, Shape]:
+    """Pair each record with the visibility it is for.
+
+    Returns:
+        The public shape, then the private one.
+
+    """
+    return (
+        Shape("org-default.json", "public", "public", records.public),
+        Shape("org-private.json", "private_and_internal", "private", records.private),
+    )
 
 
 def read_records(public: object, private: object, roster: object) -> Records:
@@ -207,9 +206,9 @@ def describe(value: object) -> str:
 
 
 def compare_record(
-    record: dict[str, object], live: dict[str, object], cid: object
+    record: dict[str, object], live: dict[str, object], cid: object, label: str
 ) -> list[str]:
-    """Compare the public record with the live configuration both ways.
+    """Compare a record, named `label`, with its live configuration both ways.
 
     Returns:
         One finding per disagreeing field; empty when they agree.
@@ -225,13 +224,12 @@ def compare_record(
         else:
             continue
         found.append(
-            f"org-default.json states {key}={describe(want)}; "
-            f"configuration {cid} {have}"
+            f"{label} states {key}={describe(want)}; configuration {cid} {have}"
         )
     unstated = set(live) - set(stated) - SERVER_FIELDS - OWN_FIELDS
     found.extend(
         f"configuration {cid} sets {key}={describe(live[key])}, "
-        "which org-default.json does not state"
+        f"which {label} does not state"
         for key in sorted(unstated)
     )
     return found
@@ -262,23 +260,17 @@ def roster_names(roster: object) -> tuple[str, ...]:
     return tuple(names)
 
 
-def repo_status(sa: dict[str, object], key: str) -> str | None:
-    """Read one product's status from `security_and_analysis`.
+@dataclass
+class Derived:
+    """A shape's derived configuration and what is attached to it."""
 
-    A status that is not a string raises `UndecodableError`.
-
-    Returns:
-        The status, or None when the repository reports no such key.
-
-    """
-    entry = sa.get(key)
-    if not decoded.is_object(entry) or "status" not in entry:
-        return None
-    return decoded.as_str(entry["status"], f"security_and_analysis.{key}.status")
+    cid: object
+    # Repository name -> attachment status; None when the read was blind.
+    attached: dict[str, str] | None
 
 
 class Audit:
-    """One run of the four comparisons against one org."""
+    """One run of the three comparisons against one org."""
 
     def __init__(self, owner: str, records: Records, fetch: Fetch) -> None:
         """Hold the inputs; nothing is read until `run`."""
@@ -286,9 +278,8 @@ class Audit:
         self.records = records
         self.fetch = fetch
         self.verdict = Verdict()
-        self.cid: object = None
-        # Repository name -> attachment status; None until read.
-        self.attached: dict[str, str] | None = None
+        # Visibility -> the shape's configuration; absent when underived.
+        self.live: dict[str, Derived] = {}
 
     def visibility(self) -> dict[str, bool] | None:
         """Read the org listing.
@@ -316,57 +307,45 @@ class Audit:
             out[decoded.as_str(row.get("name"), f"{where}.name")] = private
         return out
 
-    def public_configuration(self) -> dict[str, object] | None:
-        """Derive the configuration the org gives new public repositories.
+    def defaults(self) -> list[dict[str, object]] | None:
+        """Read the org's defaults for new repositories; red on `all`.
 
         Returns:
-            That configuration, or None after recording why there is none.
+            The rows, or None when the read was blind.
 
         """
         endpoint = f"orgs/{self.owner}/code-security/configurations/defaults"
-        status, defaults = self.fetch(endpoint)
-        if status != HTTP_OK or not decoded.is_array(defaults):
+        status, body = self.fetch(endpoint)
+        if status != HTTP_OK or not decoded.is_array(body):
             self.verdict.cannot(endpoint, status, ORG_GRANT)
             return None
-        rows = [
-            decoded.as_object(d, f"{endpoint}: [{i}]") for i, d in enumerate(defaults)
-        ]
-        hits = [
-            d.get("configuration")
-            for d in rows
-            if d.get("default_for_new_repos") in {"all", "public"}
-        ]
-        hit = hits[0] if len(hits) == 1 else None
-        if not decoded.is_object(hit):
-            self.verdict.red.append(
-                f"{len(hits)} configurations are the default for new public "
-                "repositories; org-default.json describes exactly one"
-            )
-            return None
-        return hit
+        rows = [decoded.as_object(d, f"{endpoint}: [{i}]") for i, d in enumerate(body)]
+        for row in rows:
+            if row.get("default_for_new_repos") == "all":
+                config = row.get("configuration")
+                cid = config.get("id") if decoded.is_object(config) else None
+                self.verdict.red.append(
+                    f"configuration {cid} is the default for new repositories "
+                    "of every visibility (all); it hands a new private "
+                    "repository the public shape, which bills"
+                )
+        return rows
 
-    def judge_configuration(self) -> None:
-        """Compare the record with the derived configuration; read its repos."""
-        config = self.public_configuration()
-        if config is None:
-            return
-        self.cid = config.get("id")
-        found = compare_record(self.records.public, config, self.cid)
-        self.verdict.red.extend(found)
-        if not found:
-            n = len(set(self.records.public) - OWN_FIELDS)
-            self.verdict.passed.append(
-                f"org-default.json: {n} fields equal configuration {self.cid} "
-                "(the default for new public repositories), nothing unstated"
-            )
+    def attachments(self, cid: object) -> dict[str, str] | None:
+        """Read which repositories a configuration is attached to.
+
+        Returns:
+            Repository name -> status, or None when the read was blind.
+
+        """
         endpoint = (
-            f"orgs/{self.owner}/code-security/configurations/{self.cid}"
+            f"orgs/{self.owner}/code-security/configurations/{cid}"
             "/repositories?per_page=100"
         )
         status, rows = self.fetch(endpoint, paginate=True)
         if status != HTTP_OK or not decoded.is_array(rows):
             self.verdict.cannot(endpoint, status, ORG_GRANT)
-            return
+            return None
         attached: dict[str, str] = {}
         for i, raw in enumerate(rows):
             where = f"{endpoint}: [{i}]"
@@ -374,97 +353,64 @@ class Audit:
             repo = decoded.as_object(row.get("repository"), f"{where}.repository")
             name = decoded.as_str(repo.get("name"), f"{where}.repository.name")
             attached[name] = decoded.as_str(row.get("status", "?"), f"{where}.status")
-        self.attached = attached
+        return attached
 
-    def judge_public(self, repo: str) -> None:
-        """Judge a public member: attached to the configuration, enforced."""
-        if self.attached is None:
+    def judge_configuration(self, shape: Shape, rows: list[dict[str, object]]) -> None:
+        """Derive a shape's configuration, compare its record, read its repos."""
+        hits = [
+            d.get("configuration")
+            for d in rows
+            if d.get("default_for_new_repos") == shape.default
+        ]
+        hit = hits[0] if len(hits) == 1 else None
+        if not decoded.is_object(hit):
+            self.verdict.red.append(
+                f"{len(hits)} configurations are the default for new "
+                f"{shape.visibility} repositories; {shape.label} describes "
+                "exactly one"
+            )
             return
-        cid = self.cid
-        state = self.attached.get(repo)
+        cid = hit.get("id")
+        found = compare_record(shape.record, hit, cid, shape.label)
+        self.verdict.red.extend(found)
+        if not found:
+            n = len(set(shape.record) - OWN_FIELDS)
+            self.verdict.passed.append(
+                f"{shape.label}: {n} fields equal configuration {cid} "
+                f"(the default for new {shape.visibility} repositories), "
+                "nothing unstated"
+            )
+        self.live[shape.visibility] = Derived(cid, self.attachments(cid))
+
+    def judge_member(self, repo: str, *, private: bool) -> None:
+        """Judge a member: attached to its shape's configuration, enforced."""
+        own, other = ("private", "public") if private else ("public", "private")
+        theirs = self.live.get(other)
+        if theirs is not None and theirs.attached and repo in theirs.attached:
+            bills = " — on a private repository that bills" if private else ""
+            self.verdict.red.append(
+                f"{repo}: {own} and attached to the {other} configuration "
+                f"{theirs.cid}{bills}"
+            )
+            return
+        mine = self.live.get(own)
+        if mine is None or mine.attached is None:
+            return
+        cid = mine.cid
+        state = mine.attached.get(repo)
         if state is None:
             self.verdict.red.append(
-                f"{repo}: public and not attached to configuration {cid}"
+                f"{repo}: {own} and not attached to configuration {cid}"
             )
         elif state != "enforced":
             self.verdict.red.append(
-                f"{repo}: public and attached to configuration {cid} "
+                f"{repo}: {own} and attached to configuration {cid} "
                 f"with status {state}, not enforced"
             )
         else:
             self.verdict.passed.append(
-                f"{repo}: public, attached to configuration {cid}, enforced"
+                f"{repo}: {own}, attached to configuration {cid}, enforced"
             )
-
-    def private_findings(self, repo: str) -> list[str] | None:
-        """Compare one private repository's effective settings with the record.
-
-        Returns:
-            The repository's findings, or None when a read was blind.
-
-        """
-        record = self.records.private
-        endpoint = f"repos/{self.owner}/{repo}"
-        status, body = self.fetch(endpoint)
-        sa = body.get("security_and_analysis") if decoded.is_object(body) else None
-        if status != HTTP_OK or not decoded.is_object(sa):
-            # GitHub omits the block, rather than refusing the read, when
-            # the token lacks admin on the repository.
-            why = status if status != HTTP_OK else 0
-            self.verdict.cannot(f"{endpoint} security_and_analysis", why, REPO_GRANT)
-            return None
-        found: list[str] = []
-        for field, key in REPO_KEYS.items():
-            if field not in record:
-                continue
-            want, live = record[field], repo_status(sa, key)
-            if live is None:
-                found.append(
-                    f"{field}: org-private.json states {want}; "
-                    f"the repository reports no {key}"
-                )
-            elif live != want:
-                found.append(
-                    f"{field}: org-private.json states {want}; {key} is {live}"
-                )
-        if ALERTS_FIELD not in record:
-            return found
-        alerts = f"{endpoint}/vulnerability-alerts"
-        status, _ = self.fetch(alerts)
-        if status not in {HTTP_NO_CONTENT, HTTP_NOT_FOUND}:
-            self.verdict.cannot(alerts, status, REPO_GRANT)
-            return None
-        live = "enabled" if status == HTTP_NO_CONTENT else "disabled"
-        if live != record[ALERTS_FIELD]:
-            found.append(
-                f"{ALERTS_FIELD}: org-private.json states "
-                f"{record[ALERTS_FIELD]}; {alerts} says {live}"
-            )
-        return found
-
-    def judge_private(self, repo: str) -> None:
-        """Judge a private member: the private shape, not the public one."""
-        cid = self.cid
-        found = self.private_findings(repo)
-        on_public = self.attached is not None and repo in self.attached
-        if on_public:
-            self.verdict.red.append(
-                f"{repo}: private and attached to the public configuration "
-                f"{cid} — on a private repository that bills"
-            )
-        if found is None:
-            return
-        self.verdict.red.extend(f"{repo}: {f}" for f in found)
-        if found or on_public or self.attached is None:
-            return
-        record = self.records.private
-        judged = [k for k in record if k in REPO_KEYS or k == ALERTS_FIELD]
-        unread = len(set(record) - OWN_FIELDS) - len(judged)
-        self.verdict.passed.append(
-            f"{repo}: private, {len(judged)} fields equal org-private.json, "
-            f"not attached to configuration {cid} "
-            f"({unread} fields have no repository-level reading)"
-        )
 
     def run(self) -> Verdict:
         """Run every comparison.
@@ -477,17 +423,19 @@ class Audit:
         private = self.visibility()
         if private is None:
             return self.verdict
-        self.judge_configuration()
+        rows = self.defaults()
+        if rows is None:
+            return self.verdict
+        for shape in shapes(self.records):
+            self.judge_configuration(shape, rows)
         for repo in names:
             if repo not in private:
                 self.verdict.red.append(
                     f"{repo}: in the roster and not in the org listing — gone, "
                     "or the token cannot see it"
                 )
-            elif private[repo]:
-                self.judge_private(repo)
             else:
-                self.judge_public(repo)
+                self.judge_member(repo, private=private[repo])
         return self.verdict
 
 
@@ -505,8 +453,7 @@ def report(verdict: Verdict) -> int:
     if verdict.blind:
         findings.finding(
             "",
-            f"a blind read is not a pass. Grant the audit App "
-            f"{ORG_GRANT} and {REPO_GRANT} (#1213).",
+            f"a blind read is not a pass. Grant the audit App {ORG_GRANT} (#1213).",
         )
     if verdict.red:
         findings.finding(

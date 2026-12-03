@@ -74,7 +74,7 @@ def test_the_record_itself_agrees(
     pairs = [*record.items(), *server.items()]
     items = data.draw(st.permutations(pairs))
     own: dict[str, object] = {"name": "org default", "description": "x"}
-    found = sc.compare_record({**record, **own}, dict(items), 7)
+    found = sc.compare_record({**record, **own}, dict(items), 7, "r.json")
     assert found == list[str]()
 
 
@@ -95,6 +95,6 @@ def test_one_difference_one_finding(
             return
         live[extra] = True
         field = extra
-    found = sc.compare_record(record, live, 7)
+    found = sc.compare_record(record, live, 7, "r.json")
     assert len(found) == 1, found
     assert f"{field}=" in found[0]

@@ -11,21 +11,16 @@ again on 2026-12-03 when the org recorded `dependabot_reachability`
                            ({status, repository: {name, private}})
   listing.json             orgs/<org>/repos, paginated and slurped
                            ({name, private})
-  monumental-archive.json  repos/<org>/monumental-archive
-                           ({name, private, security_and_analysis})
 
-`.../monumental-archive/vulnerability-alerts` answered 204 (enabled),
-which has no body to keep.
+The private configuration (#2223) is not in those answers: it did not
+exist when they were fetched. `private_configuration` builds the
+answers GitHub gives for one made from `org-private.json` and attached
+to the private member, enforced, under an id no live configuration
+has. It is the shape the audit expects, not evidence of the live org.
 
 The records and the roster are the tree's own. Each red case changes
 one thing and asserts the exact message, not merely the exit status: a
 case scored on exit alone can pass for the wrong reason.
-
-The live private repository answered with Dependabot security updates
-ENABLED on the day the fixtures were fetched, against a record that
-says disabled. The agreement case states that record's value for the
-field explicitly, so it proves agreement; the live disagreement is its
-own case, because it is a real finding and not a fixture artefact.
 """
 
 import copy
@@ -64,9 +59,9 @@ OWNER = "monumental-archive"
 CFG = "orgs/monumental-archive/code-security/configurations"
 DEFAULTS = f"{CFG}/defaults"
 ATTACHED = f"{CFG}/265775/repositories?per_page=100"
+PRIVATE_CID = 999001
+PRIVATE_ATTACHED = f"{CFG}/{PRIVATE_CID}/repositories?per_page=100"
 LISTING = "orgs/monumental-archive/repos?per_page=100"
-PRIVATE = "repos/monumental-archive/monumental-archive"
-ALERTS = f"{PRIVATE}/vulnerability-alerts"
 OFF = "disabled"
 
 
@@ -80,17 +75,48 @@ def load(path: Path) -> object:
     return decoded.load_json(path.read_text(encoding="utf-8"))
 
 
+def private_configuration() -> dict[str, object]:
+    """Build the defaults row for a configuration made from the record.
+
+    Returns:
+        The row, with the server's fields GitHub adds.
+
+    """
+    record = load(TREE / "security" / "org-private.json")
+    return {
+        "default_for_new_repos": "private_and_internal",
+        "configuration": {
+            "id": PRIVATE_CID,
+            "target_type": "organization",
+            **decoded.as_object(record, "org-private.json"),
+            "url": f"https://api.github.com/{CFG}/{PRIVATE_CID}",
+            "html_url": "https://github.com/organizations/monumental-archive/"
+            f"settings/security_products/configurations/edit/{PRIVATE_CID}",
+            "created_at": "2026-12-03T00:00:00Z",
+            "updated_at": "2026-12-03T00:00:00Z",
+        },
+    }
+
+
 class Live:
     """A fake `gh api`: the fetched answers, editable per case."""
 
     def __init__(self) -> None:
-        """Load the live answers."""
+        """Load the live answers and add the private configuration's."""
+        defaults = decoded.as_array(load(DATA / "defaults.json"), "defaults")
         self.answers: dict[str, tuple[int, object]] = {
             LISTING: (200, load(DATA / "listing.json")),
-            DEFAULTS: (200, load(DATA / "defaults.json")),
+            DEFAULTS: (200, [*defaults, private_configuration()]),
             ATTACHED: (200, load(DATA / "repositories.json")),
-            PRIVATE: (200, load(DATA / "monumental-archive.json")),
-            ALERTS: (204, None),
+            PRIVATE_ATTACHED: (
+                200,
+                [
+                    {
+                        "status": "enforced",
+                        "repository": {"name": "monumental-archive", "private": True},
+                    }
+                ],
+            ),
         }
 
     def __call__(self, endpoint: str, *, paginate: bool = False) -> tuple[int, object]:
@@ -104,23 +130,16 @@ class Live:
         return copy.deepcopy(self.answers[endpoint])
 
 
-def records(*, agreeing_private: bool = True) -> sc.Records:
+def records() -> sc.Records:
     """Read the tree's records and roster.
 
     Returns:
         The inputs the task passes.
 
     """
-    private = decoded.as_object(
-        load(TREE / "security" / "org-private.json"), "org-private.json"
-    )
-    if agreeing_private:
-        # The live repository has security updates on; see the module
-        # docstring. Every other field is the tree's own record.
-        private["dependabot_security_updates"] = "enabled"
     return sc.read_records(
         public=load(TREE / "security" / "org-default.json"),
-        private=private,
+        private=load(TREE / "security" / "org-private.json"),
         roster=load(TREE / "slsa" / "assert-policy.json"),
     )
 
@@ -134,17 +153,6 @@ def rows_of(live: Live, endpoint: str) -> list[object]:
     """
     _, body = live.answers[endpoint]
     return decoded.as_array(body, endpoint)
-
-
-def body_of(live: Live, endpoint: str) -> dict[str, object]:
-    """Read one answer's body as the object a case edits in place.
-
-    Returns:
-        The body itself, not a copy.
-
-    """
-    _, body = live.answers[endpoint]
-    return decoded.as_object(body, endpoint)
 
 
 def field(value: object, *path: str) -> object:
@@ -187,9 +195,12 @@ def test_agreement_passes_with_a_line_per_repository(
             "configuration 265775, enforced\n"
         ) in out
     assert (
-        "audit:security-config: monumental-archive: private, 7 fields "
-        "equal org-private.json, not attached to configuration 265775 "
-        "(13 fields have no repository-level reading)\n"
+        f"org-private.json: 20 fields equal configuration {PRIVATE_CID} "
+        "(the default for new private repositories), nothing unstated"
+    ) in out
+    assert (
+        "audit:security-config: monumental-archive: private, attached to "
+        f"configuration {PRIVATE_CID}, enforced\n"
     ) in out
 
 
@@ -266,38 +277,6 @@ def test_unenforced_public_repository_reds(capfd: pytest.CaptureFixture[str]) ->
     ) in err
 
 
-def test_private_repository_with_secret_scanning_on_reds(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """The metered product switched on by one click is named."""
-    live = Live()
-    ep = PRIVATE
-    body = body_of(live, ep)
-    scanning = field(body, "security_and_analysis", "secret_scanning")
-    decoded.as_object(scanning, "secret_scanning")["status"] = "enabled"
-    live.answers[ep] = (200, body)
-    rc = sc.report(sc.Audit(OWNER, records(), live).run())
-    err = capfd.readouterr().err
-    assert rc == 1
-    assert (
-        "monumental-archive: secret_scanning: org-private.json states "
-        "disabled; secret_scanning is enabled"
-    ) in err
-
-
-def test_live_private_security_updates_disagree_with_the_record(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """The tree's record against the live answer as fetched."""
-    rc = sc.report(sc.Audit(OWNER, records(agreeing_private=False), Live()).run())
-    err = capfd.readouterr().err
-    assert rc == 1
-    assert (
-        "monumental-archive: dependabot_security_updates: org-private.json "
-        "states disabled; dependabot_security_updates is enabled"
-    ) in err
-
-
 def test_private_repository_attached_to_public_shape_reds(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -310,22 +289,102 @@ def test_private_repository_attached_to_public_shape_reds(
         "repository": {"name": "monumental-archive", "private": True},
     })
     live.answers[ep] = (200, rows)
+    live.answers[PRIVATE_ATTACHED] = (200, [])
     rc = sc.report(sc.Audit(OWNER, records(), live).run())
     err = capfd.readouterr().err
     assert rc == 1
     assert (
-        "monumental-archive: private and attached to the public configuration 265775"
+        "audit:security-config: monumental-archive: private and attached to "
+        "the public configuration 265775 — on a private repository that "
+        "bills\n"
     ) in err
 
 
-def test_private_alerts_off_reds(capfd: pytest.CaptureFixture[str]) -> None:
-    """A 404 from vulnerability-alerts reads as disabled."""
+def test_unattached_private_repository_reds(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A private member attached to nothing is named.
+
+    Red before #2223: the repository-level reads passed it.
+    """
     live = Live()
-    live.answers[ALERTS] = (404, None)
+    live.answers[PRIVATE_ATTACHED] = (200, [])
     rc = sc.report(sc.Audit(OWNER, records(), live).run())
     err = capfd.readouterr().err
     assert rc == 1
-    assert "dependabot_alerts: org-private.json states enabled;" in err
+    assert (
+        "audit:security-config: monumental-archive: private and not "
+        f"attached to configuration {PRIVATE_CID}\n"
+    ) in err
+
+
+def test_public_repository_attached_to_private_shape_reds(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A public member on the private configuration is named."""
+    live = Live()
+    rows = rows_of(live, ATTACHED)
+    live.answers[ATTACHED] = (
+        200,
+        [r for r in rows if field(r, "repository", "name") != "stele"],
+    )
+    rows_of(live, PRIVATE_ATTACHED).append({
+        "status": "enforced",
+        "repository": {"name": "stele", "private": False},
+    })
+    rc = sc.report(sc.Audit(OWNER, records(), live).run())
+    err = capfd.readouterr().err
+    assert rc == 1
+    assert (
+        "audit:security-config: stele: public and attached to the private "
+        f"configuration {PRIVATE_CID}\n"
+    ) in err
+
+
+def test_changed_private_record_field_reds(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A private record value the live configuration does not equal."""
+    live = Live()
+    row = decoded.as_object(rows_of(live, DEFAULTS)[1], "[1]")
+    config = decoded.as_object(row["configuration"], "configuration")
+    config["code_scanning_default_setup"] = "enabled"
+    rc = sc.report(sc.Audit(OWNER, records(), live).run())
+    err = capfd.readouterr().err
+    assert rc == 1
+    assert (
+        'org-private.json states code_scanning_default_setup="disabled"; '
+        f'configuration {PRIVATE_CID} has "enabled"'
+    ) in err
+
+
+def test_default_for_all_reds(capfd: pytest.CaptureFixture[str]) -> None:
+    """A default of `all` hands a new private repository the public shape."""
+    live = Live()
+    decoded.as_object(rows_of(live, DEFAULTS)[0], "[0]")["default_for_new_repos"] = (
+        "all"
+    )
+    rc = sc.report(sc.Audit(OWNER, records(), live).run())
+    err = capfd.readouterr().err
+    assert rc == 1
+    assert (
+        "audit:security-config: configuration 265775 is the default for new "
+        "repositories of every visibility (all); it hands a new private "
+        "repository the public shape, which bills\n"
+    ) in err
+
+
+def test_no_private_default_reds(capfd: pytest.CaptureFixture[str]) -> None:
+    """With no default for new private repositories there is nothing to describe."""
+    live = Live()
+    live.answers[DEFAULTS] = (200, rows_of(live, DEFAULTS)[:1])
+    rc = sc.report(sc.Audit(OWNER, records(), live).run())
+    err = capfd.readouterr().err
+    assert rc == 1
+    assert (
+        "audit:security-config: 0 configurations are the default for new "
+        "private repositories; org-private.json describes exactly one\n"
+    ) in err
 
 
 def test_org_403_is_cannot_judge_naming_the_grant(
@@ -344,32 +403,11 @@ def test_org_403_is_cannot_judge_naming_the_grant(
     ) in err
 
 
-def test_hidden_security_and_analysis_is_cannot_judge(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Without admin GitHub omits the block; that is blind, not clean."""
-    live = Live()
-    ep = PRIVATE
-    body = body_of(live, ep)
-    del body["security_and_analysis"]
-    live.answers[ep] = (200, body)
-    rc = sc.report(sc.Audit(OWNER, records(), live).run())
-    out, err = capfd.readouterr()
-    assert rc == 1
-    assert "monumental-archive: private" not in out
-    assert (
-        f"CANNOT_JUDGE {PRIVATE} security_and_analysis "
-        "(no HTTP status) — needs repository permission Administration: read"
-    ) in err
-
-
 def test_no_public_default_reds(capfd: pytest.CaptureFixture[str]) -> None:
     """With no default for new public repositories there is nothing to describe."""
     live = Live()
     ep = DEFAULTS
-    rows = rows_of(live, ep)
-    decoded.as_object(rows[0], "[0]")["default_for_new_repos"] = "private_and_internal"
-    live.answers[ep] = (200, rows)
+    live.answers[ep] = (200, rows_of(live, ep)[1:])
     rc = sc.report(sc.Audit(OWNER, records(), live).run())
     err = capfd.readouterr().err
     assert rc == 1
@@ -422,10 +460,6 @@ RECORDS_AND_ROSTER_ROWS: list[object] = [
         lambda: NAMES({"population": {"repositories": [{"r": 1}]}}),
         f"{REPOS}[0].repo is not a string",
     ),
-    (
-        lambda: sc.repo_status({"k": {"status": 1}}, "k"),
-        "security_and_analysis.k.status is not a string",
-    ),
     (lambda: sc.pages("e", {}), "e: the pages is not a list"),
     (lambda: sc.pages("e", [[1], 2]), "e: a page is not a list"),
 ]
@@ -465,11 +499,8 @@ def test_records_and_roster(call: Callable[[], object], message: str) -> None:
     assert str(cm.value) == message
 
 
-def test_status_readings() -> None:
-    """A status is read; an absent block or status is no reading."""
-    assert sc.repo_status({"k": {"status": "on"}}, "k") == "on"
-    assert sc.repo_status({"k": {}}, "k") is None
-    assert sc.repo_status({"k": "on"}, "k") is None
+def test_pages_flatten() -> None:
+    """A paginated read's pages are one list, in order."""
     flat: list[object] = [1, 2, 3]
     assert sc.pages("e", [[1], [], [2, 3]]) == flat
 
