@@ -31,10 +31,10 @@ DETAIL = (
 class Tree:
     """A planted repository, stood in by the row."""
 
-    def __init__(self, root: Path, environ: dict[str, str]) -> None:
-        """Hold the tree's directory and environment."""
+    def __init__(self, root: Path, *, env: support.Env) -> None:
+        """Hold the tree's directory, and its environment, homed beside it."""
         self.dir = root
-        self.env = environ
+        self.env = env(root.parent / "home")
 
     def git(self, *args: str) -> None:
         """Run git in the tree."""
@@ -66,12 +66,11 @@ def tree(
     """
     root = Path(str(tmp_path)) / "repo"
     root.mkdir()
-    environ = env(Path(str(tmp_path)) / "home")
-    for name, value in environ.items():
+    planted = Tree(root, env=env)
+    for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(root)
     as_task(TASK)
-    planted = Tree(root, environ)
     planted.git("init", "-q")
     return planted
 

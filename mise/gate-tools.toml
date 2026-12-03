@@ -270,6 +270,7 @@ tasks = [
   "lint:cold-attested",
   "lint:coverage-exclusions",
   "lint:deny",
+  "lint:exec-bits",
   "lint:fuzz-build",
   "lint:licence",
   "lint:gate-stub",
