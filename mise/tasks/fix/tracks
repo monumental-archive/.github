@@ -1,11 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-{ org_tracked_has slsa/levels.toml && org_tracked_has slsa/requirements.toml; } || {
-  echo "fix:tracks: no track data, skipped"
-  exit 0
-}
-# From the belt (#445), and invoked directly by both halves rather than
-# one of them running the other: a nested `mise run` inside a task races
-# the parallel lint fan-out and fails to resolve its own lockfile
-# (#82, #764).
-bash "${ORG_BELT_DIR:?}/tracks.sh"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" tracks fix

@@ -992,10 +992,10 @@ def test_every_job_installs_what_it_calls(
     assert strings() == uninstalled(workflow, job_id, load(workflow)[job_id], env=env)
 
 
-def test_the_tag_job_installs_three_belt_tools() -> None:
-    """The tag job's list (#1322), unchanged by the generalisation."""
+def test_the_tag_job_installs_two_belt_tools() -> None:
+    """The tag job's list (#1322): stele and gitsign, nothing else."""
     assert installs(load("release.yml")["tag"]) == (
-        ["jq", "github:monumental-archive/stele", "aqua:sigstore/gitsign"],
+        ["github:monumental-archive/stele", "aqua:sigstore/gitsign"],
         [],
         [],
     )
@@ -1853,16 +1853,14 @@ def test_a_planted_reader_is_named() -> None:
     ) == readers(path, text)
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        WORKFLOWS / "build-pgrx-extension.yml",
-        CANON / "release" / "generate-pgrx-upgrade.sh",
-    ],
-)
-def test_the_pgrx_build_calls_the_reader(path: Path) -> None:
-    """Both pgrx readers moved onto the helper, not merely deleted."""
-    assert "caller-pins" in support.launched(path.read_text("utf-8"))
+def test_the_pgrx_build_calls_the_reader() -> None:
+    """The pgrx build's reader moved onto the helper, not merely deleted.
+
+    The Release PR's derivation calls it in process (#2191), and
+    test_generate_pgrx_upgrade.py's unpinned row reads its refusal.
+    """
+    text = (WORKFLOWS / "build-pgrx-extension.yml").read_text("utf-8")
+    assert "caller-pins" in support.launched(text)
 
 
 # The canon's helpers run under the belt's Python (#1543). The runner's

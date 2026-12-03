@@ -2,7 +2,7 @@
 
 Canon v1.69.3's Release PR sat in the merge queue behind four pull
 requests. The queue squashed it on top of them, and its changelog,
-written before they landed, names none of them. open-release-pr.sh now
+written before they landed, names none of them. `belt release-pr open`
 writes `Planned-At: <sha>` into the Release PR body, which the squash
 carries into the release commit; the lint reds a release commit whose
 parent is not that sha, so the queue removes it before it lands.
