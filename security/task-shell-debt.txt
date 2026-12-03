@@ -44,7 +44,6 @@ mise/config.toml	lint:source-attest	74	# #1544 unassigned
 mise/config.toml	audit:security-config	25	# #1544 unassigned
 mise/config.toml	lint:from-digests	20	# #1544 unassigned
 mise/config.toml	lint:fuzz-build	40	# #1544 unassigned
-mise/config.toml	audit:caller-permissions	23	# #1544 unassigned
 mise/config.toml	audit:spec-drift	65	# #1544 unassigned
 mise/config.toml	audit:release-tags	22	# #1544 unassigned
 mise/config.toml	audit:drafts	130	# #1544 unassigned
