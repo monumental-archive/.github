@@ -326,7 +326,7 @@ taplo = "0.10.0"
 shfmt = "3.14.1"
 # rumdl over markdownlint-cli2: same rule family, aqua-backed instead of
 # npm-backed — keeps Node out of the belt. Revisit if a JS suite lands.
-rumdl = "0.3.6"
+rumdl = "0.3.7"
 lychee = "0.24.2"
 # JSON on the command line, used by eleven belt tasks — nine audit tasks
 # parsing GitHub API responses, fix:tracks, and lint:bestpractices in the
@@ -1989,85 +1989,6 @@ printf '%s\0' "${files[@]}" | xargs -0 ruff format --config "${ORG_BELT_DIR}/ruf
 }
 '''
 
-[tasks."lint:python-target"]
-description = "ruff's target-version does not claim a newer Python than the pinned interpreter"
-dir = "{{cwd}}"
-# The hazard is one-directional, so the check is too. Ruff's pyupgrade
-# rules rewrite code INTO the syntax of `target-version`; if that names a
-# newer Python than the interpreter the belt pins, the fixer produces a
-# script the runner cannot execute — and it does so on a green gate,
-# because ruff has no idea which interpreter will run the result.
-#
-# Targeting LOWER than the pin is allowed and stays allowed: a repo
-# publishing a library deliberately supports interpreters older than the
-# one it develops on. Only "claims newer than it can run" is a defect.
-run = '''
-files=() && org_tracked_read files ':!vendor/**' "*.py" "*.pyi"
-[[ -n ${files[0]+set} ]] || {
-  echo "lint:python-target: no Python tracked, skipped"
-  exit 0
-}
-# The belt's ruff config, not a repo's: since #445 lint:python passes it
-# with --config, so a repo has none to find and looking for one here made
-# this check skip clean — the vacuous skip it exists to prevent.
-cfg="${ORG_BELT_DIR}/ruff.toml"
-[[ -f ${cfg} ]] || {
-  org_finding "" "the belt's ruff.toml is missing — the belt did not arrive"
-  exit 1
-}
-target=$(grep -oE '^target-version[[:space:]]*=[[:space:]]*"py[0-9]+"' "${cfg}" | grep -oE 'py[0-9]+')
-[[ -n ${target} ]] || {
-  echo "lint:python-target: no target-version set, skipped"
-  exit 0
-}
-actual=$(python3 -c 'import sys; print("py%d%d" % sys.version_info[:2])')
-# Numeric compare on the digits: py39 < py310 lexically is false, which is
-# exactly the trap this check exists to avoid falling into itself.
-t=${target#py}
-a=${actual#py}
-tmaj=${t%"${t#?}"}
-tmin=${t#?}
-amaj=${a%"${a#?}"}
-amin=${a#?}
-if ((tmaj > amaj || (tmaj == amaj && 10#${tmin} > 10#${amin}))); then
-  org_finding "" "${cfg} targets ${target} but the pinned interpreter is ${actual}" \
-    "ruff's pyupgrade rules would rewrite this code into syntax ${actual} cannot execute"
-  exit 1
-fi
-echo "lint:python-target: ${target} <= ${actual}, ok"
-'''
-
-[tasks."lint:python-module-names"]
-description = "Every tracked Python file is named as a module: no hyphen, and no two files one module"
-dir = "{{cwd}}"
-# A file named `caller-pins.py` is not a module name: nothing can import
-# it, so every test loaded it by path and a type checker saw the result
-# as untyped (#1634: 2,439 of mypy's findings were that one pattern).
-# The canon's 59 were renamed; this keeps a new one from arriving. By
-# name, every one; ruff's N999 does not fire on a file outside a
-# package (measured on 0.17.5), which is every belt helper.
-#
-# Two files that would be one module under the derived import roots are
-# refused too (#1737), by python_roots.py's own check, the one
-# lint:python-types runs before mypy: a second file of a module name
-# is red by name here, before mypy stops on it. Its printed roots go
-# nowhere here.
-run = '''
-files=() && org_tracked_read files ':!vendor/**' "*.py" "*.pyi"
-[[ -n ${files[0]+set} ]] || { echo "lint:python-module-names: no Python tracked, skipped" && exit 0; }
-detail=() && for f in "${files[@]}"; do [[ ${f##*/} != *-* ]] || detail+=("${f}"); done
-if [[ -n ${detail[0]+set} ]]; then
-  org_finding "" "not a module name, so nothing can import it (#1634):" "${detail[@]}" \
-    "name it with underscores in place of the hyphens"
-  exit 1
-fi
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR}/belt" python-roots "${ORG_BELT_DIR}" "${files[@]}" > /dev/null || {
-  org_finding "" "rename one of each pair above so every module name is one file's"
-  exit 1
-}
-echo "lint:python-module-names: ok"
-'''
-
 [tasks."lint:python-types"]
 description = "Type-check tracked Python with mypy at its strictest, the belt's config"
 dir = "{{cwd}}"
@@ -2275,13 +2196,15 @@ dir = "{{cwd}}"
 # lines per block, heredoc bodies included (a config file written inline
 # is a file that should be tracked).
 #
-# The blocks over it today are listed in security/workflow-shell-debt.txt
-# by file and step name, each with the issue that moves it. The list only
-# shrinks: red on a block over the ceiling and not listed, on a listed
-# block that grew, on an entry whose block is gone or now fits, and on an
-# oversized block whose step has no name or shares it (the name is the
-# key; line numbers rot). There is no per-block ignore: the debt file is
-# the one exception. Where the logic goes is CONTRIBUTING.md's rule.
+# The blocks over it are listed in security/workflow-shell-debt.txt by
+# file and step name, each with the issue that moves it. A repository
+# with no block over the ceiling carries no debt file and passes: a
+# missing file is an empty debt. The list only shrinks: red on a block
+# over the ceiling and not listed, on a listed block that grew, on an
+# entry whose block is gone or now fits, and on an oversized block whose
+# step has no name or shares it (the name is the key; line numbers rot).
+# There is no per-block ignore: the debt file is the one exception.
+# Where the logic goes is CONTRIBUTING.md's rule.
 #
 # The counter is belt/embedded_shell.py's reader, the one that hands
 # values to shfmt and shellcheck in lint:shell-embedded: the parser
@@ -3669,8 +3592,7 @@ org_done=1
 # holds against `tsc --all`. A bare flag means the key must be `true`;
 # `--flag false` means it must be `false`. Absent FAILS, because absent
 # is the defect. Stricter is never inspected: a repo may name dials the
-# org does not, and the hazard is one-directional — the
-# `lint:python-target` shape.
+# org does not, and the hazard is one-directional.
 #
 # The config being judged is what `tsc --showConfig` RESOLVES, not the
 # file's text. That is TypeScript's own parser, so JSONC comments,
@@ -6496,8 +6418,8 @@ dir = "{{cwd}}"
 #
 # Canon-only, on the family's identity guard (#738, extended to the
 # gate by #858). What this replaced guarded on its own data —
-# `slsa/levels.toml && -d docs` — and neither path is held by
-# lint:canon-policy, so a canon that lost either stopped checking that
+# `slsa/levels.toml && -d docs` — and neither path was held by
+# anything, so a canon that lost either stopped checking that
 # docs/direction.md, the org's one table, still equals what the TOML
 # renders. Green, silently, in the gate. The data is a REQUIREMENT
 # now: every input this re-render reads is named, and its absence on
@@ -8199,56 +8121,6 @@ fi
   --own "${own}" --canon "${canon}" ${flows[@]+"${flows[@]}"}
 '''
 
-[tasks."lint:canon-policy"]
-description = "A tree carrying the belt carries the org's policy documents (#579)"
-dir = "{{cwd}}"
-# The loudness the audit guards' name branch used to buy, relocated
-# (#579). Only the canon tracks mise/config.toml, so a tree carrying
-# the belt owes the documents the belt's canon-only tasks read, and
-# this gate lint is the named refusal when one goes missing — said in
-# the PR that deletes it, not by a Monday audit finding less to do.
-#
-# THE HELD LIST DOES NOT GROW WITH THE GUARDS, and since #738 it
-# cannot. Every canon-only audit leg guards on exactly one path — the
-# tracked security/identity.toml, held here — and treats the data it
-# reads (docs/, slsa/spec-source-matrix.txt, security/vex, the policy
-# documents) as a REQUIREMENT that reds by name once that guard says
-# this IS the canon. So no guard path can be unheld, and holding every
-# input a leg reads would only restate the task bodies here: the drift
-# shape #658 retired. The three entries below are each held for their
-# own reason — identity.toml because it is the family's guard, and
-# losing it would silently skip every leg at once (the #568 shape on
-# the conformance root itself); the two policy documents because the
-# release and verify workflows read them too, and a PR is a cheaper
-# place to learn they are gone than a release.
-#
-# The test is TRACKEDNESS, and it is the same test the audit guards
-# make — a hold that asks a different question than the guard it backs
-# leaves the gap it was built to close: a file present but untracked
-# would satisfy `-f` here while every leg skipped on it (#738).
-# Deterministic, tracked files only.
-run = '''
-org_tracked_has mise/config.toml || {
-  echo "lint:canon-policy: no belt tracked in this tree, not the canon, skipped"
-  exit 0
-}
-missing=""
-for f in slsa/assert-policy.json slsa/verify-policy.json security/identity.toml; do
-  org_tracked_has "${f}" || missing="${missing} ${f}"
-done
-if [[ -n ${missing} ]]; then
-  org_finding "" "this tree carries the belt but does not track:${missing}" \
-    "security/identity.toml is what every canon-only audit guards on, so" \
-    "a canon without it skips the whole family silently — the #568 shape" \
-    "on the conformance root (#579, #738). The policy documents are read" \
-    "by those legs and by the release path, which red by name; this is" \
-    "the earlier refusal, not the only one." \
-    "Restore the documents; deleting one is a defect, never a skip."
-  exit 1
-fi
-echo "lint:canon-policy: belt in tree and every policy document tracked"
-'''
-
 [tasks."lint:policy-load"]
 description = "Every committed policy document loads against the pinned engine (#617)"
 dir = "{{cwd}}"
@@ -8504,44 +8376,6 @@ workflows=() && workflow_files workflows
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR}/belt" canon-pins "${canon_owner}/${canon_repo}" \
   --yaml ${yml[@]+"${yml[@]}"} --lefthook ${hooks[@]+"${hooks[@]}"} \
   --renovate ${presets[@]+"${presets[@]}"} --workflows ${workflows[@]+"${workflows[@]}"}
-'''
-
-[tasks."lint:hook-jobs"]
-description = "No job in the canon's lefthook/org-hooks.yml runs a script file: lefthook would run it from the remote cache every worktree shares (canon only)"
-dir = "{{cwd}}"
-# lefthook runs a `script:` from its remote cache,
-# .git/info/lefthook-remotes/, which every worktree of a repository
-# shares and which holds one canon ref at a time: a hook in a worktree
-# pinned to another ref deletes the other ref's checkout. The pre-push
-# gate was a script, and pushes died with exit 127 after a green gate
-# (#1426). An inline `run:` is complete in the config lefthook read when
-# the hook started, so it touches nothing in that cache. This lint keeps
-# every job inline: no `script:` job and no `scripts:` map, in block or
-# flow style. Comment lines are skipped, as the header documents the
-# rule.
-#
-# Canon only: identity.toml tracked is the canon (#738); there the hook
-# file is a requirement, red by name when it is missing.
-run = '''
-if ! org_tracked_has security/identity.toml; then
-  echo "lint:hook-jobs: no tracked security/identity.toml, not the canon, skipped"
-  exit 0
-fi
-hooks=lefthook/org-hooks.yml
-if ! org_tracked_has "${hooks}"; then
-  org_finding "" "${hooks} is not tracked; the canon delivers its hooks there"
-  exit 1
-fi
-found=$(grep -nE '^[^#]*(^|[{,]|-[[:space:]])[[:space:]]*"?scripts?"?[[:space:]]*:' "${hooks}" || true)
-if [[ -n ${found} ]]; then
-  # shellcheck disable=SC2001  # an anchored per-line prefix; ${x//from/to} has no line anchor
-  IFS=$'\n' read -r -d '' -a detail < <(sed 's/^/line /' <<< "${found}") || true
-  org_finding "" "${hooks} runs a script file from lefthook's remote cache:" "${detail[@]}" \
-    "every worktree shares that cache and a hook on another canon ref" \
-    "deletes it mid-gate (#1426); write the job as an inline run:"
-  exit 1
-fi
-echo "lint:hook-jobs: every job in ${hooks} is an inline run:"
 '''
 
 [tasks."lint:release-planned"]

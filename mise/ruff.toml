@@ -22,12 +22,11 @@ preview = true
 # caller of this script runs inside a mise task, so `python3` resolves to
 # the pinned build on every machine and in CI alike.
 #
-# `lint:python-target` guards the one direction that breaks things: this
-# may not claim a NEWER Python than the pinned interpreter, because the
-# pyupgrade rules rewrite code into whatever it names, and ruff has no
-# idea what will run the result. Targeting lower stays legal — a repo
-# publishing a library deliberately supports older interpreters than it
-# develops on.
+# One direction breaks things: this may not claim a NEWER Python than
+# the pinned interpreter, because the pyupgrade rules rewrite code into
+# whatever it names, and ruff has no idea what will run the result.
+# Targeting lower stays legal — a repo publishing a library deliberately
+# supports older interpreters than it develops on.
 target-version = "py314"
 
 [lint]

@@ -193,7 +193,7 @@ pre-push:
     # hook in a worktree pinned to another ref deleted the script while
     # this gate ran, and the push died with exit 127 after a green gate.
     # This command is in the config lefthook read when the hook started
-    # and touches nothing in that cache. lint:hook-jobs holds it.
+    # and touches nothing in that cache.
     #
     # `files` and `{files}` keep the job from being skipped. lefthook
     # 2.2.2 skips a pre-push `run:` job whose pushed files come out

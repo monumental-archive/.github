@@ -27,8 +27,7 @@ This makes that advisory rather than aspirational. For every dial in
 read, never a second list — a repository's config must state it and must
 not state it WEAKER. Absent fails, because absent is the defect. Stricter
 stays legal and is never inspected: a repo may name dials the org does
-not, and the hazard here is one-directional, which is the
-`lint:python-target` shape.
+not, and the hazard here is one-directional.
 
 The config being judged is the one `tsc --showConfig` resolves, not the
 file's own text. That is deliberate — it is TypeScript's own parser, so

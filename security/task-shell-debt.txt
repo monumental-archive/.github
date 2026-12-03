@@ -23,7 +23,6 @@ mise/config.toml	lint:yaml	21	# #1544 unassigned
 mise/config.toml	lint:biome	45	# #1544 unassigned
 mise/config.toml	fix:biome	25	# #1544 unassigned
 mise/config.toml	lint:biome-domains	78	# #1544 unassigned
-mise/config.toml	lint:python-target	28	# #1544 unassigned
 mise/config.toml	lint:shell	28	# #1544 unassigned
 mise/config.toml	lint:belt-tree	63	# #1544 unassigned
 mise/config.toml	lint:commits	24	# #1544 unassigned
@@ -66,7 +65,5 @@ mise/config.toml	lint:release-stub	33	# #1544 unassigned
 mise/config.toml	lint:toolbelt-lock	35	# #1544 unassigned
 mise/config.toml	audit:lock-arch	63	# #1544 unassigned
 mise/config.toml	audit:lock-idempotent	100	# #1544 unassigned
-mise/config.toml	lint:canon-policy	19	# #1544 unassigned
 mise/config.toml	lint:policy-load	45	# #1544 unassigned
-mise/config.toml	lint:hook-jobs	18	# #1544 unassigned
 mise/config.toml	lint:release-planned	35	# #1544 unassigned
