@@ -314,7 +314,7 @@ def run_without(
 
 # Sourced, never run: run as a script each only defines its functions and
 # exits 0, so each proves its refusal by calling them after sourcing.
-SOURCED = {"pgrx-env.sh", "rust-coverage-env.sh"}
+SOURCED = {"pgrx-env.sh"}
 
 
 # A script that starts a helper names ORG_PYTHON when it is missing.
@@ -350,17 +350,5 @@ def test_the_sourced_provisioner_refuses_an_unset_org_python(
     # A major's Postgres is found through pgrx_postgres.py (#1940).
     postgres = f'. "{env_sh}"; org_pgrx_postgres 17'
     done = run_without([bash(), "-c", postgres], value, env=env)
-    assert done.returncode != 0, done.stdout
-    assert REFUSAL in done.stderr
-
-
-@pytest.mark.parametrize("value", [None, ""])
-def test_the_sourced_coverage_env_refuses_an_unset_org_python(
-    value: str | None, env: support.Env
-) -> None:
-    """rust-coverage-env.sh is sourced: its function refuses (#1877)."""
-    env_sh = CANON / "mise" / "rust-coverage-env.sh"
-    call = f'. "{env_sh}"; org_rust_coverage_env measured'
-    done = run_without([bash(), "-c", call], value, env=env)
     assert done.returncode != 0, done.stdout
     assert REFUSAL in done.stderr

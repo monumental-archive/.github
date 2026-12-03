@@ -14,11 +14,14 @@
 #   release  true when there is something to release
 #   version  bare version, e.g. 0.2.0
 #   current  the version being released FROM, for the pgrx upgrade derivation
-#   plan     path to the emitted plan document, which open-release-pr.sh executes
-#   branch   the release branch, on BOTH paths: close-release-pr.sh reads it
-#            when there is nothing to release, and a nothing plan names none
+#   plan     path to the emitted plan document, which
+#            `belt release-pr open` executes
+#   branch   the release branch, on BOTH paths: `belt release-pr close`
+#            reads it when there is nothing to release, and a nothing
+#            plan names none
 #
-# Leaves the working tree modified; open-release-pr.sh commits it via the API.
+# Leaves the working tree modified; `belt release-pr open` commits it via
+# the API.
 set -euo pipefail
 
 # The writer of findings in this tree, found with no command run (#1934).
@@ -63,7 +66,7 @@ plan="${RUNNER_TEMP:-/tmp}/release-plan.json"
 # v0.22.0). The step that closes a Release PR left with nothing to release
 # needs it on exactly that path (#1260), so it is spelled here, once,
 # handed to the engine, and emitted on both paths. One branch, never one
-# per version: see open-release-pr.sh.
+# per version: see belt/release/release_pr.py.
 release_branch="release/next"
 
 # One call: derive the plan and, with --prepare, write the tree it
