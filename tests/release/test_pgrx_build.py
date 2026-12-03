@@ -867,19 +867,18 @@ def test_the_record_names_what_the_forge_carries(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`record`: the carried versions written, the predecessor printed.
+    """`write_record`: the carried versions written, the predecessor answered.
 
     1.2.3 is in the graph but on no release, so it is not recorded;
     releasing 1.3.1, the predecessor is 1.3.0 on v1.3.0 (#825, #1592).
     """
     record = older_line.root / ".pgrx-installable"
     control = f"{older_line.CRATE}/demo_ext.control"
-    args = ["record", "--repo", "acme/demo", "--version", "1.3.1"]
     older_line.enter(monkeypatch)
-    status = previous_release.main([*args, "--out", str(record), control])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out == "demo_ext\t1.3.0\tv1.3.0\n"
+    status, rows = previous_release.listing("acme/demo")
+    assert status == 0, capfd.readouterr().err
+    answers = previous_release.write_record(rows, [control], "1.3.1", str(record))
+    assert answers == [previous_release.Predecessor("1.3.0", "v1.3.0")]
     written = record.read_text(encoding="utf-8")
     assert written.startswith("# pgrx installable versions"), written
     assert written.endswith("# derived: v1.3.1\ndemo_ext 1.3.0 1.2.4\n"), written

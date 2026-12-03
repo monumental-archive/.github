@@ -135,7 +135,7 @@ if [[ -f Cargo.lock ]]; then
 fi
 
 # pgrx upgrade scripts are DERIVED, never authored: the release workflow
-# runs generate-pgrx-upgrade.sh after this script, which builds the
+# runs `belt generate-pgrx-upgrade` after this script, which builds the
 # candidate schema, diffs it against the published release's own tarball,
 # and proves the result with a live ALTER EXTENSION UPDATE before it
 # rides the release commit. The old hand-authored <ext>--<from>--next.sql
@@ -145,15 +145,15 @@ fi
 stubs=$(git ls-files '*--next.sql')
 if [[ -n ${stubs} ]]; then
   org_finding "" "--next.sql stubs are retired; upgrade scripts are derived by" \
-    "release/generate-pgrx-upgrade.sh. Delete: ${stubs}" \
+    "belt generate-pgrx-upgrade. Delete: ${stubs}" \
     "(A data migration for this cycle belongs in sql/next-data.sql.)"
   exit 1
 fi
 
 emit "release=true"
 emit "version=${version}"
-# The pre-bump version: generate-pgrx-upgrade.sh cross-checks it against
-# the published release when deriving upgrade scripts.
+# The pre-bump version: `belt generate-pgrx-upgrade` cross-checks it
+# against the upgrade graph when deriving upgrade scripts.
 emit "current=${base}"
 emit "plan=${plan}"
 carries=$(jq -r '.commit.additions // [] | join(" ")' "${plan}")

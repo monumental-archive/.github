@@ -24,7 +24,7 @@ apt-get update -qq
 # (#1157): unversioned, apt serves the newest minor, and installing it
 # also upgrades the server, so the suite would pass against a server the
 # image does not contain. Textually identical to the install in
-# release/generate-pgrx-upgrade.sh, asserted by
+# belt/release/pgrx/generate_pgrx_upgrade.py, asserted by
 # tests/release/test_generate_pgrx_upgrade.py.
 server=$(dpkg-query -W -f="\${Version}" "postgresql-${PG}")
 if ! apt-cache show "postgresql-server-dev-${PG}=${server}" > /dev/null 2>&1; then

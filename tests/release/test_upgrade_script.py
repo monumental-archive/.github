@@ -1,14 +1,14 @@
 r"""Table tests for the derived pgrx upgrade script (#772).
 
-`generate-pgrx-upgrade.sh` is mostly capability — download a tarball,
+`belt generate-pgrx-upgrade` is mostly capability — download a tarball,
 run a container, prove the result against a live Postgres. One part of
 it is a pure function, and it is the part that decides what consumers
 run: two generated schemas in, one upgrade script or one refusal out.
 Every branch of it is reachable with two strings and no container.
 
 WHAT DRIVES WHAT. The generator is `belt upgrade-script`
-(belt/release/pgrx/upgrade_script.py), the command the shell script runs;
-each row calls its `main` in this process.
+(belt/release/pgrx/upgrade_script.py), whose `write` the derivation
+calls; each row calls its `main` in this process.
 
 FIXTURES ARE REAL, then mutated where history offers nothing.
 `testdata/lab_pg--0.27.0.sql` and `testdata/lab_pg--0.28.1.sql` are
@@ -37,8 +37,8 @@ extension loader ignores only lines BEGINNING WITH `\\echo`, so a bare
 `\\quit` line is parsed and fails. #801 reverted to one shortened line.
 The arithmetic is table-tested below. The half a linter cannot answer —
 whether a database will actually load the file — is answered by a real
-server, and not here: the generator's own proof stage (`proof.sh` in
-`generate-pgrx-upgrade.sh`) installs the previous release, lands the
+server, and not here: the generator's own proof stage (`proof.sh` of
+`belt generate-pgrx-upgrade`) installs the previous release, lands the
 derived script over it and runs `ALTER EXTENSION UPDATE` on every
 Release PR, before any tag exists. That stage is what refused the
 three-line guard (#792, #801). Without a server, the rows below red on
@@ -136,8 +136,8 @@ def derive(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Derive:
         monkeypatch.setenv("EXT_NAME", ext)
         monkeypatch.setenv("PREV_V", prev_v)
         monkeypatch.setenv("NEW_V", new_v)
-        # The name the release script runs it under (#1934).
-        monkeypatch.setenv("MISE_TASK_NAME", "generate-pgrx-upgrade.sh")
+        # The name the release step runs it under (#1934).
+        monkeypatch.setenv("MISE_TASK_NAME", "generate-pgrx-upgrade")
         monkeypatch.setenv("ORG_FINDINGS", "")
         return args
 
@@ -515,11 +515,11 @@ def floor_block(version: str = "0.27.0") -> str:
 
 
 PREV_REFUSED = (
-    "generate-pgrx-upgrade.sh: previous schema lab_pg--0.27.0.sql uses the reserved"
+    "generate-pgrx-upgrade: previous schema lab_pg--0.27.0.sql uses the reserved"
     " $pgrx_floor$ tag other than as its one leading floor block\n"
 )
 NEW_REFUSED = (
-    "generate-pgrx-upgrade.sh: candidate schema lab_pg--0.28.1.sql carries the reserved"
+    "generate-pgrx-upgrade: candidate schema lab_pg--0.28.1.sql carries the reserved"
     " $pgrx_floor$ tag; the floor block is packaging, never schema\n"
 )
 BLOCK = floor_block()
