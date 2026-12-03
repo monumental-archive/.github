@@ -1,3 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-bash "${ORG_BELT_DIR:?}/semver-audit.sh"
+manifests=() && org_tracked_read manifests ':!vendor/**' "Cargo.toml" "*/Cargo.toml"
+[[ -n ${manifests[0]+set} ]] || {
+  echo "audit:semver: no Cargo.toml tracked, skipped"
+  exit 0
+}
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" semver-audit
