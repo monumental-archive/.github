@@ -1,7 +1,7 @@
 """The pgrx release path's one answer to "which release came before?" (#1592).
 
 Every site that needs the previous release asks it here: the Release
-PR's derivation (release/generate-pgrx-upgrade.sh), the mint guard
+PR's derivation (belt generate-pgrx-upgrade), the mint guard
 (belt/release/tag_release.py) and the build's backstop and upgrade execution
 (build-pgrx-extension.yml). They used to answer it two ways, the
 derivation from the extension's own upgrade graph and the guards from
@@ -25,14 +25,14 @@ over. No installable candidate at all is the one meaning of first publish.
 Stdlib only, so the logic sits under the coverage and mutation legs
 (#1352). The answers are pure functions of the listing, the `sql/`
 directory's file names and the version (`parse_listing`, `graph_of`,
-`predecessor`, `judge`, `wanted`); the modes below read the forge with
+`predecessor`, `judge`, `wanted`, `graph_targets`); the modes below read the forge with
 `gh` and the directory with one listing, unpack with `tar`, and call
 them.
 
     belt previous-release guard --repo R --version V --crate-dir D
         Refuse a control file that strands existing installations. The
         upgrade path from the predecessor is derived and proven on the
-        Release PR by release/generate-pgrx-upgrade.sh, so by the time a
+        Release PR by belt generate-pgrx-upgrade, so by the time a
         tag exists the file exists. This guard is the BACKSTOP for a tag
         minted around that path: a missing script ships green while
         stranding every existing installation at ALTER EXTENSION UPDATE,
@@ -51,16 +51,9 @@ them.
         Print the predecessor of the extension FILE declares as
         `VERSION<TAB>TAG`, or nothing on a first publish.
 
-    belt previous-release graph [--below V] CONTROL...
-        Print the versions any of these extensions' graphs upgrade TO,
-        newest first, one per line: nothing is the empty graph. With
-        --below, only those lower than V: the predecessor's candidates.
-
-    belt previous-release record --repo R --version V --out FILE CONTROL...
-        The derivation's one forge walk: write the installability record
-        (#825) for every version each extension's graph names, and print
-        `NAME<TAB>VERSION<TAB>TAG` per extension, the two last fields
-        empty where it has no predecessor.
+The derivation calls `graph_targets` and `write_record` in process: the
+union of the extensions' graph targets, and its one forge walk, which
+writes the installability record (#825) and answers each predecessor.
 
 The repository is always the workflow's own `GITHUB_REPOSITORY`, passed
 in; nothing here names one.
@@ -98,7 +91,7 @@ RECORD_HEADER = """\
 #
 # Which extension versions a non-draft release still CARRIES tarballs
 # for, and therefore which versions a database can be sitting on.
-# Written by release/generate-pgrx-upgrade.sh on every Release PR, from
+# Written by belt generate-pgrx-upgrade on every Release PR, from
 # the same forge walk that picks the upgrade derivation's predecessor,
 # so the two cannot answer differently.
 #
@@ -344,9 +337,6 @@ class Args(argparse.Namespace):
     tarball: str
     dest: str
     control: str
-    out: str
-    below: str | None
-    controls: list[str]
 
 
 def wanted(
@@ -451,51 +441,55 @@ def answer(args: Args) -> int:
     return 0
 
 
-def record(args: Args) -> int:
-    """Write the installability record and print each predecessor.
+def write_record(
+    rows: list[tuple[str, str]], controls: list[str], version: str, out: str
+) -> list[Predecessor | None]:
+    """Write the installability record and answer each predecessor.
+
+    The derivation's one forge walk (#825, #1592): the record names, for
+    every version each extension's graph names, those a non-draft release
+    carries; an extension whose graph is empty is omitted.
 
     Returns:
-        0, or `gh`'s status where the listing failed.
+        Each control file's predecessor, in order; None where it has none.
 
     """
-    status, rows = listing(args.repo)
-    if status != 0:
-        return status
     lines: dict[str, str] = {}
-    answers = []
-    for control in args.controls:
+    answers: list[Predecessor | None] = []
+    for control in controls:
         sql_dir, name = control_parts(control)
         graph = upgrade_graph(sql_dir, name)
         if graph.versions:
             carried = [v for v in graph.versions if carrier(rows, name, v)]
             lines[name] = " ".join([name, *carried])
-        prev = predecessor(rows, graph, name, args.version)
-        answers.append("\t".join([name, *(prev or ("", ""))]))
+        answers.append(predecessor(rows, graph, name, version))
     header = RECORD_HEADER.format(
         observed=dt.datetime.now(dt.UTC).date().isoformat(),
-        provenance=f"v{args.version}",
+        provenance=f"v{version}",
     )
     body = "\n".join(lines[name] for name in sorted(lines)) + "\n"
-    Path(args.out).write_text(header + body, encoding="utf-8")
-    print("\n".join(answers))
-    return 0
+    Path(out).write_text(header + body, encoding="utf-8")
+    return answers
 
 
-def targets(args: Args) -> int:
-    """Print the union of the extensions' graph targets, newest first.
+def graph_targets(controls: list[str], below: str | None = None) -> list[str]:
+    """Union the extensions' graph targets, newest first.
 
     Returns:
-        0.
+        Every version any graph upgrades TO; empty is the empty graph.
+        With `below`, only those lower than it: the predecessor's
+        candidates.
 
     """
     union: set[str] = set()
-    for control in args.controls:
+    for control in controls:
         union.update(upgrade_graph(*control_parts(control)).targets)
-    ceiling = version_key(args.below) if args.below else None
-    for version in sorted(union, key=version_key, reverse=True):
-        if ceiling is None or version_key(version) < ceiling:
-            print(version)
-    return 0
+    ceiling = version_key(below) if below else None
+    return [
+        version
+        for version in sorted(union, key=version_key, reverse=True)
+        if ceiling is None or version_key(version) < ceiling
+    ]
 
 
 def main(argv: list[str]) -> int:
@@ -507,10 +501,7 @@ def main(argv: list[str]) -> int:
     """
     parser = argparse.ArgumentParser(prog="belt previous-release")
     sub = parser.add_subparsers(dest="mode", required=True)
-    graph = sub.add_parser("graph")
-    graph.add_argument("--below")
-    graph.add_argument("controls", nargs="+")
-    for mode in ("guard", "fetch", "predecessor", "record"):
+    for mode in ("guard", "fetch", "predecessor"):
         p = sub.add_parser(mode)
         p.add_argument("--repo", required=True)
         p.add_argument("--version", required=True)
@@ -521,11 +512,8 @@ def main(argv: list[str]) -> int:
                 p.add_argument(flag, required=True)
         if mode == "predecessor":
             p.add_argument("--control", required=True)
-        if mode == "record":
-            p.add_argument("--out", required=True)
-            p.add_argument("controls", nargs="+")
     args = parser.parse_args(argv, namespace=Args())
-    modes = {"fetch": fetch, "graph": targets, "predecessor": answer, "record": record}
+    modes = {"fetch": fetch, "predecessor": answer}
     if args.mode == "guard":
         return guard(args.repo, args.version, args.crate_dir)
     return modes[args.mode](args)

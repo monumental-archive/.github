@@ -2661,9 +2661,9 @@ dir = "{{cwd}}"
 # never silently dropped — the Rust and Go legs (the belt pins no `rust`
 # or `go`; a repo declares its own) and `ci`'s `test`/`build` collection
 # (the stub `mise-tasks/test` is a deliberately failing TODO test, which is
-# the scaffold working). No FIXER is excluded any more: the two this
-# check found unguarded were the defect, not the assembly, and #860
-# guarded them.
+# the scaffold working). No task is excluded: the two fixers this check
+# found unguarded were the defect, not the assembly, and #860 guarded
+# them. The logic is `belt scaffold-assembly` (belt/scaffold_assembly.py).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/scaffold-assembly"
 
 [tasks."lint:go-tidy"]
@@ -4280,8 +4280,8 @@ dir = "{{cwd}}"
 # NEVER IN `ci` AND NEVER ON A PULL REQUEST: a mutation run repeats the
 # suite once per mutant. repo-mutants.yml runs it weekly: per language a
 # shard matrix (`mutants-<language>`, MUTANTS_SHARD=k/n) and a totals job
-# stating the one answer across shards (mise/mutation-totals.sh). tests/test_task_contract.py holds `ci` to
-# reaching no audit task at all.
+# stating the one answer across shards (`belt mutation-totals`).
+# tests/test_task_contract.py holds `ci` to reaching no audit task at all.
 #
 # The measure is "no unexplained survivor", never a score; adoption is
 # the tool's own config file in the repository, and a leg skips clean by
@@ -4363,8 +4363,9 @@ dir = "{{cwd}}"
 # permanent record can no longer contradict the tree that produced it
 # (the v0.22.1 sandbox record said MIT for a 0BSD repo, credited to a
 # machine account — both fields were fallbacks nothing checked).
-# CITATION_OUT overrides the output path; lint:citation renders through
-# it to prove the committed file agrees without writing the tree.
+# The render is belt/citation.py; lint:citation derives through it in
+# its own process to prove the committed file agrees without writing
+# the tree.
 #
 # authors is the one field that is a claim about people rather than a
 # fact about a tree: derived from SPDX-PackageSupplier, honest at one
@@ -4386,7 +4387,7 @@ dir = "{{cwd}}"
 # clean where neither condition applies — a linter that cannot skip
 # cannot be universal.
 # The logic is belt/citation_check.py (#1911); the render it compares
-# against is mise/citation.sh, fix:citation's.
+# against is belt/citation.py, fix:citation's.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/citation"
 
 [tasks."fix:badges"]

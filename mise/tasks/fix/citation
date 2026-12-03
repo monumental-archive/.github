@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# From the belt, like every other canon-owned derivation (#445), and
-# invoked directly by both halves rather than one of them running the
-# other: a nested `mise run` inside a task races the parallel lint
-# fan-out and fails to resolve its own lockfile (#82, #764).
-bash "${ORG_BELT_DIR:?}/citation.sh"
+# The render is belt/citation.py, which lint:citation calls in process
+# rather than running this task: a nested `mise run` inside a task
+# races the parallel lint fan-out (#82, #764).
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" citation
