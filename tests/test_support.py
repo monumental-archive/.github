@@ -1123,7 +1123,7 @@ def test_a_stub_replaces_its_link_and_keeps_the_mode(
     belt_state: Belt, belt: support.Belt
 ) -> None:
     """A stub is a file of its own, executable where the real one is."""
-    name = "action-files.sh"
+    name = "tasks/lint/zizmor"
     real = CANON / "mise" / name
     mode = real.stat().st_mode & 0o7777
     assert mode & 0o100, f"{name} is not executable in the belt"
