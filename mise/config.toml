@@ -189,7 +189,7 @@ ORG_PYTHON_UNSET = '''unset — the belt Python is not installed here; run: mise
 # renders the same in this [env], in a depends entry and in a task's run
 # script (measured on mise 2026.11.7). `measured` writes what the suite
 # measured here; coverage:check and coverage:adopt read it after `test`.
-# A run's directory can outlive it; coverage-run.sh says who sweeps it.
+# A run's directory can outlive it; belt/coverage_run.py says who sweeps it.
 #
 # A split test leg names the directory instead (#2049, #2160): every
 # row (a task of `test`, or a shard of one) measures into
@@ -679,7 +679,7 @@ description = "The gate's test leg: test, build, the coverage ratchet, test:pgrx
 dir = "{{cwd}}"
 depends = [
   # `test` once per gate, plainly (#1667). Its own test command runs
-  # through `"${ORG_BELT_DIR}/measured"`, which measures where the suite
+  # through `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured`, which measures where the suite
   # runs when the tree has a floor, so coverage:check below runs no
   # suite: it depends on this same `test`, which mise runs once in the
   # run, and reads what it measured after it ends. Both sit in this one
