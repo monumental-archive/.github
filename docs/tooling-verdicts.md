@@ -1146,10 +1146,10 @@ The interpreter is now the best-attested thing in this whole path.
 One consequence worth stating because it looks like a coincidence: with
 the interpreter pinned, `python3` inside a belt task now resolves to it
 on every machine, which turned ruff's `target-version` from a defensive
-floor into a fact. It rose from `py39` to `py314` at zero finding cost,
-and `lint:python-target` now fails the gate if the config ever claims a
-newer Python than the pin — the one direction that produces code the
-runner cannot execute.
+floor into a fact. It rose from `py39` to `py314` at zero finding cost.
+Claiming a newer Python than the pin is the one direction that produces
+code the runner cannot execute; both values are the org's own, and the
+target moves only when somebody edits it (#2234).
 
 Defaults left alone, having been checked rather than assumed:
 `keyring-provider` is already `disabled`, `no-index` false with
@@ -1978,7 +1978,7 @@ comparison is derived from `mise/tsc-flags.txt` — the same file
 drifted low would look exactly like enforcement. A bare flag demands
 `true`, `--flag false` demands `false`, **absent fails** because absent
 is the defect, and stricter is never inspected: the hazard is
-one-directional, which is the `lint:python-target` shape.
+one-directional.
 
 Two mechanics worth recording, both measured rather than assumed:
 
@@ -2256,9 +2256,9 @@ Proven by running 2.4.1:
 - **Hyphenated names and `importlib` loads (#1634).** No checker
   follows a `spec_from_file_location` load, so a helper loaded that
   way was a `ModuleType` and every use of it untyped: 2,439 findings.
-  Every helper now has a module name (`lint:python-module-names` reds
-  a hyphenated `.py` by name; ruff's N999 does not fire outside a
-  package) and is imported by it. A file reaching a sibling root names
+  Every helper now has a module name (since #2177 every helper is in
+  a package, where ruff's N999 reds a hyphenated `.py` by name) and
+  is imported by it. A file reaching a sibling root names
   it from its own `__file__` with a `sys.path` entry, which holds under
   every runner and inside mutmut's copy; a law row in
   `tests/test_helper_imports.py` refuses a load by path. mypy follows

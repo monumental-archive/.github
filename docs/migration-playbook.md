@@ -264,9 +264,7 @@ a task's correctness depend on the literal, or merely on its scope?
   signer workflow ref, the shield endpoints — live in one canon-owned
   declaration, `security/identity.toml`, read through the one reader
   `mise/identity.sh` via `ORG_CANON_DIR`. An adopter states their
-  facts there instead of grepping the tasks; `lint:canon-policy`
-  refuses a belt-carrying tree that lacks the declaration or the
-  policy documents.
+  facts there instead of grepping the tasks.
 
 The claim is measured, not asserted:
 `grep -c monumental-archive mise/config.toml` is **6**, and every
