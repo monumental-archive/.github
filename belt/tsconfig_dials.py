@@ -37,9 +37,14 @@ config and inherits them everywhere passes without stating them twice.
 Measured: `--showConfig` does not materialise a default for a dial the
 config never mentions, which is what makes "absent" detectable at all.
 
-The resolving is `mise/tsconfig-resolve.sh`'s (#2133), which refuses a
-config tsc cannot parse before this is run: `--showConfig` alone prints
-the keys it could read from one and exits 0.
+The projects and the resolving are belt/tsconfig.py's (#2133): every
+tracked tsconfig.json outside vendor/ is judged, and one tsc cannot
+parse is refused before it is judged, because `--showConfig` alone
+prints the keys it could read from one and exits 0. A refused config
+does not stop the others being judged; the run is red at the end, with
+one more finding counting the configs checked.
+
+Usage: belt tsconfig-dials --flags <tsc-flags.txt>
 """
 
 import argparse
@@ -47,10 +52,11 @@ import json
 from pathlib import Path
 
 from belt import findings as writer
+from belt import tsconfig
 from belt.decoded import UndecodableError, is_object, load_json
-from belt.typed_std import stdin_text
 
 NAME = "tsconfig-dials"
+TASK = "lint:tsconfig-dials"
 
 # A bare flag turns its dial on; `--flag false` is how tsc-flags.txt
 # writes the dials whose permissive default is `undefined`. Those are the
@@ -64,7 +70,6 @@ class Args(argparse.Namespace):
     """The parsed command line, typed."""
 
     flags: Path
-    name: str
 
 
 def dials(flags_file: Path) -> tuple[dict[str, bool], list[str]]:
@@ -120,34 +125,25 @@ def judge(stated: dict[str, object], required: dict[str, bool]) -> list[str]:
     return findings
 
 
-def main(argv: list[str]) -> int:
-    """Judge one resolved tsconfig handed over on stdin.
+def check(flags: Path, name: str, text: str) -> int:
+    """Judge one resolved tsconfig against the org's level.
 
     Returns:
-        A process exit status.
+        A process exit status: 0 at the level, 1 with the finding.
 
     """
-    parser = argparse.ArgumentParser(
-        prog="belt tsconfig-dials", description="the org's TypeScript level"
-    )
-    parser.add_argument("--flags", type=Path, required=True)
-    parser.add_argument("--name", required=True)
-    args = parser.parse_args(argv, namespace=Args())
-
-    required, unreadable = dials(args.flags)
+    required, unreadable = dials(flags)
     if unreadable:
-        writer.finding(
-            "", f"{args.flags} has a flag this check cannot read", unreadable
-        )
+        writer.finding("", f"{flags} has a flag this check cannot read", unreadable)
         return 1
     if not required:
-        writer.finding("", f"{args.flags} names no dial at all")
+        writer.finding("", f"{flags} names no dial at all")
         return 1
 
     try:
-        resolved = load_json(stdin_text())
+        resolved = load_json(text)
     except UndecodableError as bad:
-        writer.finding(args.name, "tsc did not resolve to JSON", [str(bad)])
+        writer.finding(name, "tsc did not resolve to JSON", [str(bad)])
         return 1
 
     # tsc --showConfig prints an object; anything else is not a config
@@ -156,14 +152,14 @@ def main(argv: list[str]) -> int:
     stated = resolved.get("compilerOptions", {}) if is_object(resolved) else None
     if not is_object(stated):
         what = "compilerOptions is not" if whole else "tsc did not resolve to"
-        writer.finding(args.name, f"{what} an object")
+        writer.finding(name, f"{what} an object")
         return 1
 
     findings = judge(stated, required)
     if findings:
         writer.finding(
             "",
-            f"{args.name} does not state the org's level",
+            f"{name} does not state the org's level",
             [
                 *findings,
                 (
@@ -174,5 +170,38 @@ def main(argv: list[str]) -> int:
             ],
         )
         return 1
-    print(f"{NAME}: {args.name}: {len(required)} dial(s) at the org's level")
+    print(f"{NAME}: {name}: {len(required)} dial(s) at the org's level")
     return 0
+
+
+def main(argv: list[str]) -> int:
+    """Judge every tracked tsconfig.json against the org's level.
+
+    Returns:
+        0 when every config is at the level, or none is tracked; 1 when
+        tsc is missing, or any config is refused or below the level.
+
+    """
+    parser = argparse.ArgumentParser(
+        prog="belt tsconfig-dials", description="the org's TypeScript level"
+    )
+    parser.add_argument("--flags", type=Path, required=True)
+    args = parser.parse_args(argv, namespace=Args())
+
+    configs = tsconfig.projects()
+    if not configs:
+        print(f"{TASK}: no tsconfig.json tracked, skipped")
+        return 0
+    tsc = tsconfig.compiler()
+    if tsc is None:
+        return 1
+    status = 0
+    for cfg in configs:
+        text = tsconfig.resolve(tsc, cfg)
+        if text is None or check(args.flags, cfg, text):
+            status = 1
+    if status:
+        writer.finding(
+            "", f"{len(configs)} config(s) checked, at least one below the org's level"
+        )
+    return status
