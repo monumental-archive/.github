@@ -1,37 +1,75 @@
-"""Judge one pgrx extension's upgrade graph for lint:pg-upgrade-path (#816, #825).
+"""lint:pg-upgrade-path: every published pgrx version reaches the current one.
 
-mise/pg-upgrade-path.sh finds each extension, its version and its
-upgrade scripts; this is the judgment: every version that owes a path
-must reach the current one by some chain of `<name>--<from>--<to>.sql`,
-and the current version must itself be an endpoint of the graph.
+Every PUBLISHED extension version must reach the current one by
+`ALTER EXTENSION <name> UPDATE` (#816, #825). A gate-time repository
+invariant, not a release step: it runs in `ci` so a Release PR goes red
+while the fix is still cheap. It is the check that caught #816: the
+derivation had silently produced no upgrade path at all after a burned
+release, and this was the only thing that noticed.
+
+pgrx repos set `default_version` to the crate version, so every
+release mints a new extension version whether or not the SQL surface
+moved. With no path joining an installed version to the new one, a
+user's only route is DROP and CREATE, and these functions are
+routinely used inside CHECK constraints and expression indexes, so
+DROP either errors on those dependencies or, with CASCADE, silently
+removes them.
+
+REACHABILITY, not "is the current version some script's target":
+Postgres walks the shortest path across the whole graph, so a single
+new script can leave older published versions stranded while a
+target-only check stays green. Every version that owes a path must
+reach the current one by some chain of `<name>--<from>--<to>.sql`. A
+release that derived no script (#816) is caught here too: every
+version before it owes a path to a version the graph never names.
 
 Which versions owe a path is two questions (#825). A `from` owes one: a
 later release was derived from it. A `to`-only version owes one only if
-it published, which the graph cannot say; the release path's record
-(RECORD, `.pgrx-installable`) can. The record may ACCUSE, never excuse,
-and a record that is present is held to the derived-state law: it carries
-the derivation that wrote it, and anything else is drift, which reds.
+it published, which the graph cannot say: it burned (#816, #821), or it
+published and the next release was not derived from it. The release
+path's record (RECORD, written by `belt generate-pgrx-upgrade` from
+the same forge walk that picks the derivation's predecessor) can. It is
+read as data, with no forge call of its own, because the gate is
+deterministic. The record may ACCUSE, never excuse, and a record that
+is present is held to the derived-state law: it carries the derivation
+that wrote it, and anything else is drift, which reds. Not from git
+tags either: lint checkouts are shallow and tagless, and imported
+repos carry pre-canon tag schemes.
 
-Usage: belt pg-upgrade-path NAME VERSION SQL_DIR SCRIPT..., with RECORD
-the record's path.
+Applicability: a repository with no tracked `*.control` is not a pgrx
+repository and this skips clean. A control with no upgrade scripts is a
+FIRST PUBLISH and also skips clean: there is no published predecessor
+to strand. The crate's version is cargo's own (`cargo pkgid`), so a
+workspace-inherited version reads as cargo reads it.
 
-Exit status: 0 every version reaches VERSION, 1 refused, 2 usage.
+Usage: belt pg-upgrade-path, in the repository's root.
+
+Exit status: 0 every version reaches the current one, 1 refused, 2
+usage.
 """
 
 import argparse
 import collections
-import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import workflow_command
+from belt import tracked, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
 EXIT_REFUSED = 1
-# NAME VERSION SQL_DIR, then the scripts.
+TASK = "lint:pg-upgrade-path"
+# The derived record, at the repository root beside `.coverage-floor`
+# and for the same reason (#652, #825). The name is also written by
+# `belt generate-pgrx-upgrade`; the end-to-end row in
+# tests/release/test_generate_pgrx_upgrade.py derives a tree and lints
+# it, so a rename on one side reds rather than silently reading nothing.
+RECORD = ".pgrx-installable"
+CARGO = shutil.which("cargo") or "cargo"
 
 
 class RefusedError(Exception):
@@ -217,22 +255,20 @@ def stranded(
     return lines
 
 
-def judge(argv: list[str], record_path: str) -> None:
+def judge(name: str, version: str, sql_dir: str, paths: list[str]) -> None:
     """Judge one extension's graph, printing what it found.
 
     Raises:
-        RefusedError: a version is stranded, or the current version is no
-            endpoint of the graph.
+        RefusedError: a version is stranded.
 
     """
-    name, version, sql_dir, *paths = argv
     graph = Graph(name, paths)
-    record, provenance = read_record(record_path)
+    record, provenance = read_record(RECORD)
     # None when the record does not exist, and also when it does not
     # name THIS extension (a crate added since the last release): nobody
     # has asked the forge about these versions.
     installable = None if record is None else record.get(name)
-    for line in notes(name, version, graph, installable, (record_path, provenance)):
+    for line in notes(name, version, graph, installable, (RECORD, provenance)):
         print(line)
     lost = stranded(name, version, graph, installable, provenance)
     if lost:
@@ -242,25 +278,13 @@ def judge(argv: list[str], record_path: str) -> None:
             "an empty file is correct when the SQL surface did not change",
         )
         raise RefusedError(*said)
-    # The current version must itself be an endpoint: a release that
-    # derived no upgrade script (#816, a burned predecessor) strands
-    # every installation.
-    if version not in graph.released | graph.targets:
-        said = (
-            f"{name} {version} is not an endpoint of the upgrade graph",
-            f"this release derived no upgrade script, so nothing can reach {version}",
-            f"expected {sql_dir}/{name}--<previous>--{version}.sql",
-        )
-        raise RefusedError(*said)
     # Claim exactly what was checked: without the record, nothing about
     # publication was seen.
     if installable is None:
         workflow_command.notice(
             f"every {name} version a later release was derived from"
         )
-        workflow_command.notice(
-            f"reaches {version}; no {record_path} here, so whether a"
-        )
+        workflow_command.notice(f"reaches {version}; no {RECORD} here, so whether a")
         workflow_command.notice("target-only version published was not checked")
     else:
         workflow_command.notice(f"every installable {name} version reaches {version}")
@@ -269,17 +293,67 @@ def judge(argv: list[str], record_path: str) -> None:
         print(f"ok  {Path(path).name}")
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
+def crate_version(crate_dir: str) -> str:
+    """Resolve the crate's version as cargo does.
 
-    name: str
-    version: str
-    sql_dir: str
-    scripts: list[str]
+    Returns:
+        The version `cargo pkgid` names, or "" when cargo cannot say.
+
+    """
+    try:
+        done = subprocess.run(
+            [CARGO, "pkgid", "--manifest-path", f"{crate_dir}/Cargo.toml"],
+            stdout=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return ""
+    if done.returncode != 0:
+        return ""
+    # `path+file:///…/crate#1.2.3` or `…#name@1.2.3`: the version is
+    # after the last `#` or `@`.
+    return re.sub(r".*[@#]", "", done.stdout.strip())
+
+
+def check() -> None:
+    """Judge every tracked extension in the working directory's tree.
+
+    Raises:
+        RefusedError: an extension's graph is refused, or its crate
+            version cannot be resolved.
+
+    """
+    controls = tracked.tracked("*.control")
+    if not controls:
+        print(f"{TASK}: no extension control files tracked")
+        return
+    checked = 0
+    for control in controls:
+        crate_dir = str(Path(control).parent)
+        name = Path(control).name.removesuffix(".control")
+        sql_dir = f"{crate_dir}/sql"
+        scripts = tracked.tracked(f"{sql_dir}/{name}--*--*.sql")
+        if not scripts:
+            print(
+                f"{TASK}: {name} has no upgrade scripts;"
+                " first publish has no predecessor to strand"
+            )
+            continue
+        version = crate_version(crate_dir)
+        if not version:
+            said = (
+                f"could not resolve the {name} crate version"
+                f" from {crate_dir}/Cargo.toml"
+            )
+            raise RefusedError(said)
+        judge(name, version, sql_dir, scripts)
+        checked += 1
+    print(f"{TASK}: {checked} extension(s) checked")
 
 
 def main(argv: list[str]) -> int:
-    """Run the judgment.
+    """Run the lint over the working directory's tree.
 
     Returns:
         The exit status: 0 every version reaches the current one, 1
@@ -287,17 +361,12 @@ def main(argv: list[str]) -> int:
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt pg-upgrade-path", description="Judge an extension's upgrade graph"
+        prog="belt pg-upgrade-path",
+        description="Every published pgrx extension version reaches the current one",
     )
-    parser.add_argument("name", metavar="NAME")
-    parser.add_argument("version", metavar="VERSION")
-    parser.add_argument("sql_dir", metavar="SQL_DIR")
-    parser.add_argument("scripts", nargs="*", metavar="SCRIPT")
-    args = parser.parse_args(argv, namespace=Args())
+    parser.parse_args(argv)
     try:
-        judge(
-            [args.name, args.version, args.sql_dir, *args.scripts], os.environ["RECORD"]
-        )
+        check()
     except RefusedError as refused:
         for line in refused.lines:
             workflow_command.error(line)
