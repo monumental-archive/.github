@@ -12,7 +12,7 @@ floor by itself.
 The script under test is the belt's own, run by bash in a planted git
 tree. gate_surface.py and coverage_floor.py are the real ones, so the
 population and the floor are their derivations; `cargo`, `rustup` and
-`mise` are stubs on PATH that log their calls, and pgrx-env.sh and
+`mise` are stubs on PATH that log their calls, and pgrx_env.py and
 pgrx_postgres.py are replaced, because registering a Postgres is theirs
 to prove. The stub `cargo pgrx test` writes a profile where
 LLVM_PROFILE_FILE points, unless the row plants none, and the stub
@@ -24,7 +24,6 @@ scored on exit alone can pass for the wrong reason.
 
 import json
 import os
-import re
 import subprocess
 import sys
 from decimal import Decimal
@@ -97,26 +96,25 @@ MISE_STUB = """#!/usr/bin/env bash
 [[ $1 == ls ]] && echo '{}' && exit 0
 exit 1
 """
-# The real org_pgrx_major, read out of pgrx-env.sh rather than
-# written again here: its subshell is the property the rows rely on.
-WITH_MAJOR = re.search(
-    r"^org_pgrx_major\(\) \{.*?^\}\n",
-    (BELT / "pgrx-env.sh").read_text(encoding="utf-8"),
-    re.MULTILINE | re.DOTALL,
-)
-if WITH_MAJOR is None:
-    msg = "org_pgrx_major is gone from pgrx-env.sh"
-    raise LookupError(msg)
-PGRX_ENV_STUB = """
-# The SDK and the check (#1774): logs the majors it was asked for. Each
-# run adds its own major's mark to both flags, which the stub cargo
-# logs, so a run that saw another major's would show it.
-org_pgrx_darwin_prepare() { printf 'icu-check [%s]\\n' "$1" >> "${PLANT_LOG}.icu"; }
-org_pgrx_major_env() {
-  export BINDGEN_EXTRA_CLANG_ARGS="-Iicu-pg$1 ${BINDGEN_EXTRA_CLANG_ARGS:-}"
-  export CFLAGS="-Iicu-pg$1 ${CFLAGS:-}"
-}
-""" + WITH_MAJOR.group(0)
+# The belt's pgrx-env command (#1774): `check` logs the majors it was
+# asked for, and `env` adds each run's own major's mark to both flags,
+# which the stub cargo logs, so a run that saw another major's would
+# show it.
+PGRX_ENV_STUB = """import os
+import shlex
+
+
+def main(argv):
+    if argv[0] == "check":
+        with open(os.environ["PLANT_LOG"] + ".icu", "a", encoding="utf-8") as out:
+            out.write(f"icu-check [{argv[1]}]\\n")
+        return 0
+    if argv[1]:
+        for name in ("BINDGEN_EXTRA_CLANG_ARGS", "CFLAGS"):
+            value = f"-Iicu-pg{argv[1]} {os.environ.get(name, '')}"
+            print(f"export {name}={shlex.quote(value)}")
+    return 0
+"""
 # The command's stand-in, a belt module the launcher finds: the shell
 # body under test calls it, and its own rows are test_pgrx_postgres.py's.
 PGRX_POSTGRES_STUB = "def main(argv):\n    print('plan')\n    return 0\n"
@@ -197,7 +195,7 @@ class Planted:
         self.belt = self.plant_belt(
             self.tmp / "belt",
             stubs={
-                "pgrx-env.sh": PGRX_ENV_STUB,
+                "belt/pgrx_env.py": PGRX_ENV_STUB,
                 "belt/pgrx_postgres.py": PGRX_POSTGRES_STUB,
             },
         )

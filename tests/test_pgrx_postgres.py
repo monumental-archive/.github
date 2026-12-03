@@ -242,7 +242,7 @@ def fed(monkeypatch: pytest.MonkeyPatch) -> Callable[[object], None]:
 def test_a_served_major_prints_its_record(
     capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
 ) -> None:
-    """What org_pgrx_postgres reads to find the pg_config it clones."""
+    """What pgrx_env.postgres reads to find the pg_config it clones."""
     fed([entry("18.6.0")])
     status = pgrx_postgres.main(["--majors", "18"])
     out, err = capfd.readouterr()

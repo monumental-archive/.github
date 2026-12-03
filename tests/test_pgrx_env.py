@@ -1,86 +1,171 @@
-"""Tests for pgrx-env.sh, against stand-in tools (#1360).
+"""Table tests for belt/pgrx_env.py, in this process (#1360, #2191).
 
-`org_pgrx_major` runs one cargo call at one Postgres major with that
-major's own Postgres: `PGRX_PG_CONFIG_PATH` names a clone of the pinned
-install, one per cargo target directory, and `PGRX_HOME` an empty
-directory, so no pgrx task writes or reads state another task can see
-and the belt never runs `cargo pgrx init` (#1940). A stand-in `cargo`
-that logs what it was given, over a planted install, holds that.
+A compile at one Postgres major runs with that major's own Postgres:
+`PGRX_PG_CONFIG_PATH` names a clone of the pinned install, one per cargo
+target directory, and `PGRX_HOME` an empty directory, so no pgrx task
+writes or reads state another task can see and the belt never runs
+`cargo pgrx init` (#1940). A planted install and a stand-in `cargo`
+that answers `cargo metadata` hold that.
 
-Every such call also names pgrx's clang driver by its real path
+Every such compile also names pgrx's clang driver by its real path
 (#2022): given none, pgrx searches `PATH` for one and watches every
 directory it passed, so a runner's newer mise directory rebuilt
 `pgrx-pg-sys` on every warm cache. A stand-in clang behind a link
 holds that.
 
-And `org_pgrx_darwin_icu`, against stand-in `pg_config`s and a
-stand-in `mise ls` (#1774): on a Mac each Postgres major gets the ICU
-headers its own build names, in a subshell with its one cargo call, so
-pinned Postgres builds that name two ICU majors are a supported state.
+And the ICU headers, against stand-in `pg_config`s and a stand-in
+`mise ls` (#1774): on a Mac each Postgres major gets the ICU headers
+its own build names, for its one compile, so pinned Postgres builds
+that name two ICU majors are a supported state. The kernel is the
+row's: `kernel` is replaced, so the Mac branch runs anywhere.
 
-The function under test is the belt's own, sourced by bash exactly as a
-task sources it.
+The stand-ins are on PATH; the functions are called as the belt's
+callers call them, and the shell callers' command, `main`, as the
+launcher calls it.
 """
+
+from __future__ import annotations
 
 import hashlib
 import json
 import os
 import re
 import shutil
-import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import override
+from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import pgrx_env
 from belt.testing.typed_pytest import fixture
 from tests import support
 
-ENV_SH = support.MISE / "pgrx-env.sh"
-BASH = support.tool("bash")
-# The task a sourced pgrx-env.sh reports for: its findings name the
-# task that sourced it (#1934), here test:pgrx.
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+# The task a finding names: here test:pgrx.
 TASK = "test:pgrx"
 
-# A stand-in cargo that logs, per call, its arguments and the two
-# variables pgrx reads its Postgres from, and in a log of their own the
-# two it reads its clang from (#2022), and answers `cargo metadata`
-# with the target directory a row planted.
+# A stand-in cargo answering `cargo metadata` with the target directory
+# a row planted, or the workspace it planted, and logging each call.
 CARGO_STUB = r"""#!/usr/bin/env bash
-printf '%s|%s|%s\n' "$*" "${PGRX_PG_CONFIG_PATH:-}" "${PGRX_HOME:-}" \
-  >> "${PLANT_ROOT}/cargo.log"
-printf '%s|%s\n' "${CLANG_PATH-unset}" "${LIBCLANG_PATH-unset}" \
-  >> "${PLANT_ROOT}/clang.log"
-if [[ $1 == metadata ]]; then
-  if [[ -n ${PLANT_METADATA:-} ]]; then
-    cat "${PLANT_METADATA}"
-  else
-    printf '{"target_directory": "%s"}\n' "${PLANT_TARGET}"
-  fi
+printf '%s\n' "$*" >> "${PLANT_ROOT}/cargo.log"
+[[ $1 == metadata ]] || exit 1
+if [[ -n ${PLANT_METADATA:-} ]]; then
+  cat "${PLANT_METADATA}"
+else
+  printf '{"target_directory": "%s"}\n' "${PLANT_TARGET}"
 fi
 """
-# `mise ls` of the Postgres package: the planted listing.
-PG_MISE_STUB = r"""#!/usr/bin/env bash
-[[ $1 == ls && $2 == aqua:theseus-rs/postgresql-binaries && $3 == --json ]] || exit 1
-cat "${PLANT_ROOT}/pg.json"
+# `mise ls <package> --json`, answered from the listing a row planted
+# for that package, and logged.
+MISE_STUB = r"""#!/usr/bin/env bash
+[[ $1 == ls && $3 == --json ]] || exit 1
+echo "mise ls $2" >> "${PLANT_ROOT}/mise.log"
+case "$2" in
+  aqua:theseus-rs/postgresql-binaries) cat "${PLANT_ROOT}/pg.json" ;;
+  github:unicode-org/icu) cat "${PLANT_ROOT}/icu.json" ;;
+  *) exit 1 ;;
+esac
 """
-# `xcrun --find clang`, the Mac's lookup: the planted driver's link,
-# as Xcode's is a path that is not the real one. Anything else is the
-# Mac's own xcrun (the SDK correction asks it), never reached on Linux.
+# `xcrun --find clang`, the Mac's lookup: the planted driver's link, as
+# Xcode's is a path that is not the real one. `--show-sdk-path` is the
+# Mac's own, never reached on Linux.
 CLANG_XCRUN_STUB = r"""#!/usr/bin/env bash
 [[ $1 == --find && $2 == clang ]] || exec /usr/bin/xcrun "$@"
 echo "${PLANT_ROOT}/bin/clang"
 """
-# The xcrun of a Mac with no clang: every lookup fails.
+# The xcrun of the ICU rows: every SDK is /sdk.
+XCRUN_STUB = "#!/usr/bin/env bash\necho /sdk\n"
+# The xcrun of a Mac with no clang and no SDK: every lookup fails.
 NO_XCRUN_STUB = "#!/usr/bin/env bash\nexit 1\n"
-NO_CLANG = (
-    "no clang on PATH: pgrx needs clang and its libclang;"
-    " install them, or set CLANG_PATH and LIBCLANG_PATH"
-)
 INSTALL = "postgresql-16.16.0-x86_64-unknown-linux-gnu"
 OLD = 946684800  # 2000-01-01 00:00 UTC
 # The race row: this many tasks clone one new Postgres at once.
 RACERS = 6
+KEYS = (
+    'version_prefix = "release-", asset_pattern = "icu4c-*-sources.tgz", os = ["macos"]'
+)
+PIN_HEAD = (
+    "  pin them beside the Postgres in mise.toml"
+    " (macOS only; the Linux runner has libicu-dev):"
+)
+NO_PIN = (
+    "  the prebuilt Postgres ships none, and pgrx binds every Postgres"
+    " header from 0.19.3"
+)
+WRONG_MAJOR = (
+    "  the headers must be the major the shipped dylibs are, one pin per ICU major"
+)
+LINUX_FLAGS = "-D_GNU_SOURCE -I/usr/include/libxml2"
+PARENT = {"BINDGEN_EXTRA_CLANG_ARGS": "parent-b", "CFLAGS": "parent-c"}
+NOTHING: dict[str, str] = {}
+# argparse's status for a usage error.
+USAGE = 2
+
+
+def stubs(bindir: Path, **bodies: str) -> None:
+    """Write each stand-in command into `bindir`, executable."""
+    bindir.mkdir(exist_ok=True)
+    for name, body in bodies.items():
+        (bindir / name).write_text(body, encoding="utf-8")
+        (bindir / name).chmod(0o755)
+
+
+def environ(monkeypatch: pytest.MonkeyPatch, values: dict[str, str]) -> None:
+    """Make this process's environment `values` and nothing else."""
+    for name in list(os.environ):
+        monkeypatch.delenv(name)
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+
+def entry(version: str, where: Path) -> dict[str, object]:
+    """Spell one active, installed entry of `mise ls --json`.
+
+    Returns:
+        The entry.
+
+    """
+    return {
+        "version": version,
+        "active": True,
+        "installed": True,
+        "install_path": str(where),
+    }
+
+
+def built(**env: str) -> dict[str, str]:
+    """Take what one compile at pg16 runs with, under `env`.
+
+    Returns:
+        The variables it adds.
+
+    """
+    return pgrx_env.major_env("16", {**os.environ, **env})
+
+
+def per_major(major: int) -> dict[str, str]:
+    """Add one major's headers to the parent's flags.
+
+    Returns:
+        What the compile at that major adds.
+
+    """
+    return pgrx_env.icu_env(str(major), dict(os.environ))
+
+
+def icu_check(majors: str) -> None:
+    """Run the before-any-compile check over `majors`."""
+    pgrx_env.icu_check(majors, dict(os.environ))
+
+
+def refused(call: object) -> None:
+    """Assert a step refuses."""
+    assert callable(call)
+    with pytest.raises(pgrx_env.RefusedError):
+        call()
 
 
 class PostgresCase:
@@ -90,19 +175,13 @@ class PostgresCase:
     and `cp` are the machine's own, so the clone is the one a task makes.
     """
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
+    ) -> None:
         """Plant the install, its listing and the stand-ins."""
-        self.make_env = env
         self.root = Path(str(tmp_path)).resolve()
         bindir = self.root / "bin"
-        bindir.mkdir()
-        for name, body in (
-            ("cargo", CARGO_STUB),
-            ("mise", PG_MISE_STUB),
-            ("xcrun", CLANG_XCRUN_STUB),
-        ):
-            (bindir / name).write_text(body, encoding="utf-8")
-            (bindir / name).chmod(0o755)
+        stubs(bindir, cargo=CARGO_STUB, mise=MISE_STUB, xcrun=CLANG_XCRUN_STUB)
         # One LLVM install, its driver reached through a link on PATH
         # (Linux's /usr/bin/clang is one), its libclang beside it.
         self.llvm = self.root / "llvm"
@@ -116,13 +195,19 @@ class PostgresCase:
         self.install(self.root / "pg" / "16.16.0", INSTALL)
         self.cache = self.root / "cache"
         self.target = self.root / "work" / "target"
-        self.env = self.make_env(MISE_TASK_NAME=TASK) | {
-            "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
-            "PLANT_ROOT": str(self.root),
-            "PLANT_TARGET": str(self.target),
-            "XDG_CACHE_HOME": str(self.cache),
-            "ORG_BELT_DIR": str(ENV_SH.parent),
-        }
+        self.work = self.root / "work"
+        self.work.mkdir()
+        monkeypatch.chdir(self.work)
+        environ(
+            monkeypatch,
+            env(MISE_TASK_NAME=TASK, ORG_FINDINGS="")
+            | {
+                "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
+                "PLANT_ROOT": str(self.root),
+                "PLANT_TARGET": str(self.target),
+                "XDG_CACHE_HOME": str(self.cache),
+            },
+        )
 
     def install(self, where: Path, name: str) -> None:
         """Plant one pinned install of pg16, nested as the package extracts."""
@@ -140,77 +225,28 @@ class PostgresCase:
         listing = [entry("16.16.0", where)]
         (self.root / "pg.json").write_text(json.dumps(listing), encoding="utf-8")
 
-    def start(self, script: str, **env: str) -> subprocess.Popen[str]:
-        """Start bash on `script` after sourcing pgrx-env.sh, in the work tree.
-
-        Returns:
-            The running bash.
-
-        """
-        work = self.root / "work"
-        work.mkdir(exist_ok=True)
-        return subprocess.Popen(
-            [BASH, "-euo", "pipefail", "-c", f'. "{ENV_SH}"\n{script}'],
-            env=self.env | env,
-            cwd=work,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-
-    def bash(self, script: str, **env: str) -> tuple[int, str, str]:
-        """Run `script` to the end.
-
-        Returns:
-            (exit status, stdout, stderr).
-
-        """
-        task = self.start(script, **env)
-        out, err = task.communicate(timeout=120)
-        return task.returncode, out, err
-
-    def seen(self) -> list[list[str]]:
+    def cargo(self) -> list[str]:
         """Read the stand-in cargo's log.
 
         Returns:
-            One [arguments, PGRX_PG_CONFIG_PATH, PGRX_HOME] per call.
+            One line of arguments per call.
 
         """
         log = self.root / "cargo.log"
-        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-        return [line.split("|") for line in lines]
-
-    def built(self, **env: str) -> list[str]:
-        """Run one `org_pgrx_major 16 cargo build` and read what the build saw.
-
-        Returns:
-            The build's [arguments, PGRX_PG_CONFIG_PATH, PGRX_HOME].
-
-        """
-        code, _, err = self.bash("org_pgrx_major 16 cargo build", **env)
-        assert code == 0, err
-        return self.seen()[-1]
-
-    def clang(self) -> list[str]:
-        """Read what the last cargo call saw of its clang.
-
-        Returns:
-            [CLANG_PATH, LIBCLANG_PATH], "unset" for one not set.
-
-        """
-        log = self.root / "clang.log"
-        return log.read_text(encoding="utf-8").splitlines()[-1].split("|")
+        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
 
 @fixture
-def postgres_case(tmp_path: Path, env: support.Env) -> PostgresCase:
+def postgres_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+) -> PostgresCase:
     """Give each row its own PostgresCase.
 
     Returns:
         The row's PostgresCase.
 
     """
-    return PostgresCase(tmp_path, env=env)
+    return PostgresCase(tmp_path, monkeypatch, env=env)
 
 
 def test_the_build_sees_its_clone_and_an_empty_home(
@@ -221,15 +257,9 @@ def test_the_build_sees_its_clone_and_an_empty_home(
     Red at 1c4fbe22: the belt ran `cargo pgrx init` and pgrx read
     the one config.toml every task on the machine rewrote.
     """
-    code, out, err = postgres_case.bash(
-        "org_pgrx_major 16 cargo build\n"
-        'echo "after|${PGRX_PG_CONFIG_PATH:-}|${PGRX_HOME:-}"'
-    )
-    assert code == 0, err
-    assert out == "after||\n", "the variables outlived the command"
-    calls = postgres_case.seen()
-    args, config, home = calls[-1]
-    assert args == "build"
+    got = built()
+    assert "PGRX_PG_CONFIG_PATH" not in os.environ, "the variables outlived the call"
+    config, home = got["PGRX_PG_CONFIG_PATH"], got["PGRX_HOME"]
     key = hashlib.sha256(str(postgres_case.target).encode()).hexdigest()[:16]
     clone = postgres_case.cache / "org-belt" / "pgrx-postgres" / key / "pg16" / INSTALL
     assert str(clone / "bin" / "pg_config") == config
@@ -243,10 +273,12 @@ def test_the_build_sees_its_clone_and_an_empty_home(
     marker = postgres_case.root / "pg" / "16.16.0" / INSTALL / "share" / "marker"
     assert marker.stat().st_mtime_ns == (clone / "share" / "marker").stat().st_mtime_ns
     assert int(Path(home).stat().st_mtime) == OLD
-    entries = [entry.name for entry in Path(home).iterdir()]
+    entries = [one.name for one in Path(home).iterdir()]
     empty: list[str] = []
     assert empty == entries
-    assert not any(c[0].startswith("pgrx init") for c in calls), calls
+    # cargo is asked for its target directory, and never to init.
+    asked = ["metadata --no-deps --format-version 1"]
+    assert asked == postgres_case.cargo()
     # The pinned install itself is never written.
     pinned = postgres_case.root / "pg" / "16.16.0" / INSTALL
     untouched = ["marker"]
@@ -256,33 +288,30 @@ def test_the_build_sees_its_clone_and_an_empty_home(
 
 def test_one_target_one_clone_two_targets_two(postgres_case: PostgresCase) -> None:
     """CARGO_TARGET_DIR picks the clone: the same one twice, another apart."""
-    first = postgres_case.built(CARGO_TARGET_DIR=str(postgres_case.root / "a"))[1]
-    again = postgres_case.built(CARGO_TARGET_DIR=str(postgres_case.root / "a"))[1]
-    other = postgres_case.built(CARGO_TARGET_DIR=str(postgres_case.root / "b"))[1]
+    config = "PGRX_PG_CONFIG_PATH"
+    first = built(CARGO_TARGET_DIR=str(postgres_case.root / "a"))[config]
+    again = built(CARGO_TARGET_DIR=str(postgres_case.root / "a"))[config]
+    other = built(CARGO_TARGET_DIR=str(postgres_case.root / "b"))[config]
     assert first == again
     assert first != other
     # Relative, it is the directory cargo would use: under the cwd.
-    relative = postgres_case.built(CARGO_TARGET_DIR="a")[1]
-    key = hashlib.sha256(str(postgres_case.root / "work" / "a").encode()).hexdigest()[
-        :16
-    ]
+    relative = built(CARGO_TARGET_DIR="a")[config]
+    key = hashlib.sha256(str(postgres_case.work / "a").encode()).hexdigest()[:16]
     assert f"/pgrx-postgres/{key}/" in relative
-    # Unset, cargo's own answer, and no other call to cargo.
-    unset = postgres_case.built()[1]
+    none: list[str] = []
+    assert none == postgres_case.cargo()
+    # Unset, cargo's own answer.
+    unset = built()[config]
     key = hashlib.sha256(str(postgres_case.target).encode()).hexdigest()[:16]
     assert f"/pgrx-postgres/{key}/" in unset
 
 
-def test_racing_tasks_leave_one_published_clone(postgres_case: PostgresCase) -> None:
+@pytest.mark.usefixtures("postgres_case")
+def test_racing_tasks_leave_one_published_clone() -> None:
     """Tasks cloning one new Postgres at once publish one; losers clean up."""
-    tasks = [
-        postgres_case.start("org_pgrx_major 16 cargo build") for _ in range(RACERS)
-    ]
-    errors = [t.communicate(timeout=120)[1] for t in tasks]
-    codes = [t.wait() for t in tasks]
-    clean = [0] * RACERS
-    assert clean == codes, errors
-    paths = {call[1] for call in postgres_case.seen() if call[0] == "build"}
+    with ThreadPoolExecutor(RACERS) as pool:
+        made = list(pool.map(lambda _: built(), range(RACERS)))
+    paths = {got["PGRX_PG_CONFIG_PATH"] for got in made}
     assert len(paths) == 1, paths
     held = Path(paths.pop()).parent.parent
     # The published clone, a directory under its own name, and
@@ -298,38 +327,148 @@ def test_a_moved_pin_removes_the_old_clone_and_keeps_other_majors(
     postgres_case: PostgresCase,
 ) -> None:
     """Another version of this major is removed; another major's is not."""
-    old = postgres_case.built()[1]
+    old = built()["PGRX_PG_CONFIG_PATH"]
     held = Path(old).parent.parent.parent
     # Another major's clone under the same target, made by its task.
     other = held.parent / "pg17" / "postgresql-17.6.0-x"
     other.mkdir(parents=True)
+    # A stray file and a hidden one beside the clones: the file goes,
+    # the hidden one is not the publish's to judge.
+    (held / "stray").touch()
+    (held / ".hidden").touch()
     # The pin moves: a new install name for the same major.
     moved = "postgresql-16.17.0-x86_64-unknown-linux-gnu"
     postgres_case.install(postgres_case.root / "pg" / "16.17.0", moved)
-    new = postgres_case.built()[1]
+    new = built()["PGRX_PG_CONFIG_PATH"]
     assert str(held / moved / "bin" / "pg_config") == new
-    names = [p.name for p in held.iterdir()]
-    assert INSTALL not in names
-    assert not any(n.startswith(f"{INSTALL}.") for n in names), names
+    names = sorted(p.name for p in held.iterdir())
+    want = [".hidden", moved]
+    assert want == names
     assert other.is_dir()
 
 
-def test_no_major_runs_the_command_as_it_is(postgres_case: PostgresCase) -> None:
-    """Empty: no Postgres looked up, nothing exported, nothing cloned."""
-    code, _, err = postgres_case.bash("org_pgrx_major '' cargo check")
-    assert code == 0, err
-    want = [["check", "", ""]]
-    assert want == postgres_case.seen()
+def test_a_clone_in_progress_is_left(postgres_case: PostgresCase) -> None:
+    """Another task's `<name>.<random>` beside a new clone stays."""
+    built(CARGO_TARGET_DIR="t")
+    key = hashlib.sha256(str(postgres_case.work / "t").encode()).hexdigest()[:16]
+    held = postgres_case.cache / "org-belt" / "pgrx-postgres" / key / "pg16"
+    moved = "postgresql-16.17.0-x86_64-unknown-linux-gnu"
+    (held / f"{moved}.racing").mkdir()
+    postgres_case.install(postgres_case.root / "pg" / "16.17.0", moved)
+    built(CARGO_TARGET_DIR="t")
+    names = sorted(p.name for p in held.iterdir())
+    want = [moved, f"{moved}.racing"]
+    assert want == names
+
+
+def test_a_clone_with_no_pg_config_is_red_by_name(
+    postgres_case: PostgresCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A clone a rename could not publish, and nothing usable: the remedy."""
+    built(CARGO_TARGET_DIR="t")
+    key = hashlib.sha256(str(postgres_case.work / "t").encode()).hexdigest()[:16]
+    dest = postgres_case.cache / "org-belt" / "pgrx-postgres" / key / "pg16" / INSTALL
+    (dest / "bin" / "pg_config").unlink()
+    capsys.readouterr()
+    refused(lambda: built(CARGO_TARGET_DIR="t"))
+    want = [
+        (
+            f"{TASK}: {dest} holds no bin/pg_config"
+            " — remove it, and the next task clones it again"
+        )
+    ]
+    assert want == capsys.readouterr().err.splitlines()
+    # The copy it made could not take the name, and is gone.
+    names = [p.name for p in dest.parent.iterdir()]
+    assert names == [INSTALL]
+
+
+def test_a_copy_that_fails_is_red_and_leaves_nothing(
+    postgres_case: PostgresCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A copy cp refused: named, and its half-made copy removed."""
+    stubs(postgres_case.root / "bin", cp="#!/usr/bin/env bash\nexit 1\n")
+    refused(built)
+    source = postgres_case.root / "pg" / "16.16.0" / INSTALL
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert err[0].startswith(
+        f"{TASK}: could not clone the pinned Postgres {source} to "
+    )
+    key = hashlib.sha256(str(postgres_case.target).encode()).hexdigest()[:16]
+    holder = postgres_case.cache / "org-belt" / "pgrx-postgres" / key / "pg16"
+    nothing: list[Path] = []
+    assert nothing == list(holder.iterdir())
+
+
+def test_a_file_system_error_is_red_by_name(
+    postgres_case: PostgresCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A cache that cannot be made: the error, named for the major."""
+    postgres_case.cache.write_text("", encoding="utf-8")
+    refused(built)
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert err[0].startswith(f"{TASK}: pg16: ")
+    assert str(postgres_case.cache) in err[0]
+
+
+def test_a_home_another_task_holds_is_used(postgres_case: PostgresCase) -> None:
+    """Made already: kept as it is, its date untouched."""
+    home = postgres_case.cache / "org-belt" / "pgrx-home"
+    home.mkdir(parents=True)
+    assert built()["PGRX_HOME"] == str(home)
+    assert int(home.stat().st_mtime) != OLD
+
+
+def test_a_home_that_cannot_be_published_is_red(
+    postgres_case: PostgresCase,
+) -> None:
+    """A file holds the name: the rename fails, nothing is left beside it."""
+    home = postgres_case.cache / "org-belt" / "pgrx-home"
+    home.parent.mkdir(parents=True)
+    home.touch()
+    refused(built)
+    names = [p.name for p in home.parent.iterdir()]
+    assert names == ["pgrx-home"]
+
+
+def test_no_target_directory_is_red(
+    postgres_case: PostgresCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A cargo failing, giving no JSON, or naming no directory: each red."""
+    metadata = postgres_case.root / "metadata.json"
+    rows = {
+        "{}": [f"{TASK}: cargo metadata reported no target_directory"],
+        "[]": [f"{TASK}: cargo metadata reported no target_directory"],
+        '{"target_directory": ""}': [
+            f"{TASK}: cargo metadata reported no target_directory"
+        ],
+        "not json": [f"{TASK}: cargo metadata did not give JSON"],
+    }
+    for text, want in rows.items():
+        metadata.write_text(text, encoding="utf-8")
+        refused(lambda: built(PLANT_METADATA=str(metadata)))
+        assert want == capsys.readouterr().err.splitlines()[:1]
+    stubs(postgres_case.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
+    refused(built)
+    assert not capsys.readouterr().err
+
+
+def test_an_unpinned_major_is_red(
+    postgres_case: PostgresCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No pin for the major: red in pgrx_postgres.py's words, no clone."""
+    refused(lambda: pgrx_env.major_env("17", dict(os.environ)))
+    assert "no Postgres 17.x is pinned" in capsys.readouterr().err
     assert not postgres_case.cache.exists()
 
 
-def test_an_unpinned_major_runs_nothing(postgres_case: PostgresCase) -> None:
-    """No pin for the major: red in pgrx_postgres.py's words, no command."""
-    code, _, err = postgres_case.bash("org_pgrx_major 17 cargo build")
-    assert code == 1
-    assert "no Postgres 17.x is pinned" in err
-    none: list[list[str]] = []
-    assert none == postgres_case.seen()
+def test_a_failed_listing_is_red(postgres_case: PostgresCase) -> None:
+    """A mise failing: its own words, and no clone."""
+    stubs(postgres_case.root / "bin", mise="#!/usr/bin/env bash\nexit 3\n")
+    refused(built)
+    assert not postgres_case.cache.exists()
 
 
 def test_the_build_sees_the_real_driver_and_its_libclang(
@@ -340,44 +479,61 @@ def test_the_build_sees_the_real_driver_and_its_libclang(
     Red at d917a760: neither was set, so pgrx searched PATH for
     clang and watched every directory it passed.
     """
-    postgres_case.built()
+    got = built()
     driver = postgres_case.llvm / "bin" / "clang-19"
     want = [str(driver), str(postgres_case.llvm / "lib")]
-    assert want == postgres_case.clang()
-    assert Path(postgres_case.clang()[0]).is_absolute()
+    assert want == [got["CLANG_PATH"], got["LIBCLANG_PATH"]]
+    assert Path(got["CLANG_PATH"]).is_absolute()
+
+
+def test_each_libclang_name_is_found(postgres_case: PostgresCase) -> None:
+    """A versioned .so, a `libclang-N` .so and a .dylib each name the lib."""
+    lib = postgres_case.llvm / "lib"
+    (lib / "libclang.so.19.1").unlink()
+    for name in ("libclang-19.so.1", "libclang.dylib"):
+        (lib / name).touch()
+        assert pgrx_env.clang(dict(os.environ))["LIBCLANG_PATH"] == str(lib)
+        (lib / name).unlink()
+    want = {"CLANG_PATH": str(postgres_case.llvm / "bin" / "clang-19")}
+    assert want == pgrx_env.clang(dict(os.environ))
 
 
 def test_a_callers_clang_path_is_passed_through_alone(
     postgres_case: PostgresCase,
 ) -> None:
-    """A caller's CLANG_PATH reaches cargo as it is, no libclang added.
+    """A caller's CLANG_PATH is kept as it is, no libclang added.
 
     A caller's LIBCLANG_PATH alone is kept too, and the driver is
     still named: the half the caller did not set is the belt's.
     Red at d917a760 on that second half, which named no driver.
     """
-    postgres_case.built(CLANG_PATH="/opt/llvm/bin/clang")
-    want = ["/opt/llvm/bin/clang", "unset"]
-    assert want == postgres_case.clang()
-    postgres_case.built(LIBCLANG_PATH="/opt/llvm/lib")
+    got = built(CLANG_PATH="/opt/llvm/bin/clang")
+    assert "CLANG_PATH" not in got
+    assert "LIBCLANG_PATH" not in got
+    got = built(LIBCLANG_PATH="/opt/llvm/lib")
     driver = postgres_case.llvm / "bin" / "clang-19"
-    want = [str(driver), "/opt/llvm/lib"]
-    assert want == postgres_case.clang()
+    assert got["CLANG_PATH"] == str(driver)
+    assert "LIBCLANG_PATH" not in got
 
 
-def test_no_clang_on_path_is_red_and_runs_nothing(postgres_case: PostgresCase) -> None:
-    """No driver to name: red with the remedy, before any command."""
+def test_no_clang_on_path_is_red_and_provisions_nothing(
+    postgres_case: PostgresCase,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No driver to name: red with the remedy, before any Postgres."""
     bare = postgres_case.root / "bare"
-    bare.mkdir()
-    for name, body in (("cargo", CARGO_STUB), ("xcrun", NO_XCRUN_STUB)):
-        (bare / name).write_text(body, encoding="utf-8")
-        (bare / name).chmod(0o755)
-    (bare / "uname").symlink_to(support.tool("uname"))
-    code, _, err = postgres_case.bash("org_pgrx_major 16 cargo build", PATH=str(bare))
-    assert code == 1, err
-    assert f"{TASK}: {NO_CLANG}" == err.splitlines()[0]
-    none: list[list[str]] = []
-    assert none == postgres_case.seen()
+    stubs(bare, cargo=CARGO_STUB, xcrun=NO_XCRUN_STUB)
+    monkeypatch.setenv("PATH", str(bare))
+    refused(built)
+    want = [
+        (
+            f"{TASK}: no clang on PATH: pgrx needs clang and its libclang;"
+            " install them, or set CLANG_PATH and LIBCLANG_PATH"
+        )
+    ]
+    assert want == capsys.readouterr().err.splitlines()
+    assert not postgres_case.cache.exists()
 
 
 def member(name: str, root: Path, default: list[str] | None) -> dict[str, object]:
@@ -408,28 +564,21 @@ def member(name: str, root: Path, default: list[str] | None) -> dict[str, object
 
 
 class Provision(PostgresCase):
-    """org_pgrx_provision names the workspace's default major (#1940).
+    """`provision` names the workspace's default major (#1940).
 
-    The real function, gate_surface.py and mutants_rust.py over planted
-    metadata: what a workspace-wide caller runs its command at.
+    gate_surface.py and mutants_rust.py over planted metadata: what a
+    workspace-wide caller runs its command at.
     """
 
-    def plant(self, **members: list[str] | None) -> dict[str, str]:
-        """Plant a workspace of `members` and pins of pg17 and pg18.
-
-        Returns:
-            The environment that points the stand-in cargo at it.
-
-        """
-        root = self.root / "work"
-        packages = [member(name, root, d) for name, d in members.items()]
+    def plant(self, **members: list[str] | None) -> None:
+        """Plant a workspace of `members` and pins of pg17 and pg18."""
+        packages = [member(name, self.work, d) for name, d in members.items()]
         metadata = {
             "packages": packages,
             "workspace_members": [p["id"] for p in packages],
-            "workspace_root": str(root),
+            "workspace_root": str(self.work),
         }
-        path = self.root / "metadata.json"
-        path.write_text(json.dumps(metadata), encoding="utf-8")
+        self.metadata(json.dumps(metadata))
         listing = []
         for version in ("17.6.0", "18.1.0"):
             where = self.root / "pg" / version
@@ -438,54 +587,87 @@ class Provision(PostgresCase):
             (where / "bin" / "pg_config").chmod(0o755)
             listing.append(entry(version, where))
         (self.root / "pg.json").write_text(json.dumps(listing), encoding="utf-8")
-        return {"PLANT_METADATA": str(path)}
 
-    def provision(self, env: dict[str, str]) -> tuple[int, str, str]:
-        """Run it into a caller variable named `default`, as the callers do.
-
-        Returns:
-            (exit status, stdout, stderr).
-
-        """
-        return self.bash(
-            "default=unset\nrc=0\norg_pgrx_provision default || rc=$?\n"
-            'echo "rc=${rc} default=[${default}]"',
-            **env,
-        )
+    def metadata(self, text: str) -> None:
+        """Make `text` what the stand-in cargo answers `cargo metadata` with."""
+        path = self.root / "metadata.json"
+        path.write_text(text, encoding="utf-8")
+        os.environ["PLANT_METADATA"] = str(path)
 
 
 @fixture
-def provision_state(tmp_path: Path, env: support.Env) -> Provision:
+def provision_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+) -> Provision:
     """Give each row its own Provision.
 
     Returns:
         The row's Provision.
 
     """
-    return Provision(tmp_path, env=env)
+    return Provision(tmp_path, monkeypatch, env=env)
 
 
-def test_one_extension_names_its_default(provision_state: Provision) -> None:
+def test_one_extension_names_its_default(
+    provision_state: Provision, capsys: pytest.CaptureFixture[str]
+) -> None:
     """An extension defaulting to pg18 beside a plain crate: 18."""
-    env = provision_state.plant(plain=None, ext=["pg18"])
-    code, out, err = provision_state.provision(env)
-    assert (code, out) == (0, "rc=0 default=[18]\n"), err
+    provision_state.plant(plain=None, ext=["pg18"])
+    assert pgrx_env.main(["provision"]) == 0
+    assert capsys.readouterr().out == "18\n"
+    asked = ["metadata --no-deps --format-version 1 --locked"]
+    assert asked == provision_state.cargo()
+
+
+def test_no_default_major_names_none(provision_state: Provision) -> None:
+    """An extension whose default names no major: checked, and empty."""
+    provision_state.plant(ext=[])
+    assert not pgrx_env.provision(dict(os.environ))
 
 
 def test_no_extension_leaves_it_empty(provision_state: Provision) -> None:
     """No extension: nothing provisioned, the command runs as it is."""
-    env = provision_state.plant(plain=None)
-    code, out, err = provision_state.provision(env)
-    assert (code, out) == (0, "rc=0 default=[]\n"), err
+    provision_state.plant(plain=None)
+    assert not pgrx_env.provision(dict(os.environ))
+    assert not (provision_state.root / "mise.log").exists()
 
 
-def test_two_defaults_are_red_by_name(provision_state: Provision) -> None:
+def test_two_defaults_are_red_by_name(
+    provision_state: Provision, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Two extensions at different defaults: one build cannot hold both."""
-    env = provision_state.plant(first=["pg17"], second=["pg18"])
-    code, out, err = provision_state.provision(env)
-    assert (code, out) == (0, "rc=1 default=[]\n"), err
-    want = f"{TASK}: the workspace's extensions default to different majors: 17, 18"
-    assert want == err.splitlines()[0]
+    provision_state.plant(first=["pg17"], second=["pg18"], third=["pg17"])
+    assert pgrx_env.main(["provision"]) == 1
+    want = [
+        f"{TASK}: the workspace's extensions default to different majors: 17, 18",
+        "  a workspace-wide build unifies their features, and pgrx compiles one major",
+    ]
+    done = capsys.readouterr()
+    assert (done.out, want) == ("", done.err.splitlines())
+
+
+def test_an_unpinned_declared_major_is_red(
+    provision_state: Provision, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A declared major with no pin: pgrx_postgres.py's red, no major."""
+    provision_state.plant(ext=["pg18"])
+    (provision_state.root / "pg.json").write_text("[]", encoding="utf-8")
+    refused(lambda: pgrx_env.provision(dict(os.environ)))
+    assert "no Postgres 17.x is pinned" in capsys.readouterr().err
+
+
+def test_unreadable_metadata_is_red(
+    provision_state: Provision, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A cargo failing is its own words; metadata of no shape is named."""
+    provision_state.metadata("[]")
+    refused(lambda: pgrx_env.provision(dict(os.environ)))
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert err[0].startswith(f"{TASK}: cargo metadata: ")
+    stubs(provision_state.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
+    refused(lambda: pgrx_env.provision(dict(os.environ)))
+    assert not capsys.readouterr().err
 
 
 # gate_surface.py's records: two extensions, one plain crate between
@@ -498,113 +680,52 @@ TWO_EXTENSIONS = (
 )
 
 
-# Each extension's major and their union, derived once (#1795).
-def derive(surface: str, *, env: support.Env) -> subprocess.CompletedProcess[str]:
-    """Run both functions as a task does, over `surface` on stdin.
+def test_two_extensions_each_at_its_own_highest() -> None:
+    """Two extensions: each at its highest, and the union of both.
 
-    Returns:
-        The finished bash: the pairs, then `union=` and the union.
-
+    The excluded extension and the plain crate give nothing.
     """
-    script = (
-        f'. "{ENV_SH}"\n'
-        "pairs=$(org_pgrx_highest)\n"
-        'majors=$(org_pgrx_union <<< "${pairs}")\n'
-        'printf \'%s\\n\' "${pairs}" "union=${majors}"\n'
-    )
-    return subprocess.run(
-        [BASH, "-euo", "pipefail", "-c", script],
-        input=surface,
-        env=env(MISE_TASK_NAME=TASK),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    pairs = pgrx_env.highest(TWO_EXTENSIONS)
+    want = [("first@0.1.0", "17"), ("second@0.1.0", "16")]
+    assert want == pairs
+    assert pgrx_env.union(pairs) == "16,17"
 
 
-def test_two_extensions_each_at_its_own_highest(env: support.Env) -> None:
-    """Two extensions: a line each at its highest, and the union of both.
-
-    The excluded extension and the plain crate print nothing.
-    """
-    done = derive(TWO_EXTENSIONS, env=env)
-    assert done.returncode == 0, done.stderr
-    want = ["first@0.1.0\t17", "second@0.1.0\t16", "union=16,17"]
-    assert want == done.stdout.splitlines()
-    assert not done.stderr
-
-
-def test_a_shared_highest_is_registered_once(env: support.Env) -> None:
+def test_a_shared_highest_is_registered_once() -> None:
     """Two extensions at the same highest major name it once."""
     surface = "crate\ta@1.0.0\tpgrx\t15,16,17\ta\ncrate\tb@1.0.0\tpgrx\t17\tb\n"
-    done = derive(surface, env=env)
-    assert done.returncode == 0, done.stderr
-    want = ["a@1.0.0\t17", "b@1.0.0\t17", "union=17"]
-    assert want == done.stdout.splitlines()
+    pairs = pgrx_env.highest(surface)
+    want = [("a@1.0.0", "17"), ("b@1.0.0", "17")]
+    assert want == pairs
+    assert pgrx_env.union(pairs) == "17"
 
 
-def test_no_extension_yields_nothing(env: support.Env) -> None:
-    """Plain crates and an excluded extension: no pairs, no majors."""
+def test_majors_are_ordered_as_numbers() -> None:
+    """9 before 10, as the majors themselves are ordered."""
+    assert pgrx_env.union([("a@1", "10"), ("b@1", "9")]) == "9,10"
+
+
+def test_no_extension_yields_nothing() -> None:
+    """Plain crates, an excluded extension and a short line: nothing."""
     surface = (
-        "crate\tplain@0.1.0\tplain\t-\tplain\nexcluded\theld@0.1.0\tpgrx\t18\theld\n"
+        "crate\tplain@0.1.0\tplain\t-\tplain\n"
+        "excluded\theld@0.1.0\tpgrx\t18\theld\n"
+        "crate\n"
     )
-    done = derive(surface, env=env)
-    assert done.returncode == 0, done.stderr
-    want = ["", "union="]
-    assert want == done.stdout.splitlines()
-    assert not done.stderr
+    none: list[tuple[str, str]] = []
+    assert none == pgrx_env.highest(surface)
+    assert not pgrx_env.union([])
 
 
-def test_a_major_that_is_no_number_is_red_by_name(env: support.Env) -> None:
-    """A line whose major is not a number stops the union, named."""
-    script = f'. "{ENV_SH}"\norg_pgrx_union'
-    done = subprocess.run(
-        [BASH, "-euo", "pipefail", "-c", script],
-        input="first@0.1.0\t17\nsecond@0.1.0\tpg16\n",
-        env=env(MISE_TASK_NAME=TASK),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 1
-    assert not done.stdout
-    want = [f"{TASK}: second@0.1.0 names no Postgres major: 'pg16'"]
-    assert want == done.stderr.splitlines()
-
-
-# `mise ls <package> --json`, answered from the listing a row planted
-# for that package, and `uname -s` answering the kernel a row names
-# (Darwin unless planted otherwise), so the Mac branch runs anywhere.
-MISE_STUB = r"""#!/usr/bin/env bash
-[[ $1 == ls && $3 == --json ]] || exit 1
-echo "mise ls $2" >> "${PLANT_ROOT}/mise.log"
-case "$2" in
-  aqua:theseus-rs/postgresql-binaries) cat "${PLANT_ROOT}/pg.json" ;;
-  github:unicode-org/icu) cat "${PLANT_ROOT}/icu.json" ;;
-  *) exit 1 ;;
-esac
-"""
-UNAME_STUB = """#!/usr/bin/env bash
-[[ $1 == -s ]] && echo "${PLANT_KERNEL:-Darwin}"
-"""
-XCRUN_STUB = """#!/usr/bin/env bash
-echo /sdk
-"""
-KEYS = (
-    'version_prefix = "release-", asset_pattern = "icu4c-*-sources.tgz", os = ["macos"]'
-)
-PIN_HEAD = (
-    "  pin them beside the Postgres in mise.toml"
-    " (macOS only; the Linux runner has libicu-dev):"
-)
-NO_PIN = (
-    "  the prebuilt Postgres ships none, and pgrx binds every Postgres"
-    " header from 0.19.3"
-)
-WRONG_MAJOR = (
-    "  the headers must be the major the shipped dylibs are, one pin per ICU major"
-)
-LINUX_FLAGS = "-D_GNU_SOURCE -I/usr/include/libxml2"
+def test_a_major_that_is_no_number_is_red_by_name(
+    as_task: Callable[[str], None], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A major that is not a number stops the union, named."""
+    as_task(TASK)
+    for bad in ("pg16", "016", ""):
+        refused(lambda bad=bad: pgrx_env.union([("first@0.1.0", "17"), ("s@1", bad)]))
+        want = [f"{TASK}: s@1 names no Postgres major: '{bad}'"]
+        assert want == capsys.readouterr().err.splitlines()
 
 
 def homebrew(icu: int) -> str:
@@ -644,43 +765,33 @@ def other_pinned(pg: int, icu: int, pinned: str) -> str:
     )
 
 
-def entry(version: str, where: Path) -> dict[str, object]:
-    """Spell one active, installed entry of `mise ls --json`.
-
-    Returns:
-        The entry.
-
-    """
-    return {
-        "version": version,
-        "active": True,
-        "installed": True,
-        "install_path": str(where),
-    }
-
-
 class IcuCase:
     """A Mac with planted Postgres and ICU pins, and nothing else."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
+    ) -> None:
         """Lay out the stand-ins; each row plants its own pins."""
-        self.make_env = env
+        self.monkeypatch = monkeypatch
         self.root = Path(str(tmp_path)).resolve()
         bindir = self.root / "bin"
-        bindir.mkdir()
-        for name, body in (
-            ("mise", MISE_STUB),
-            ("uname", UNAME_STUB),
-            ("xcrun", XCRUN_STUB),
-        ):
-            (bindir / name).write_text(body, encoding="utf-8")
-            (bindir / name).chmod(0o755)
-        self.env = self.make_env(MISE_TASK_NAME=TASK) | {
-            "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
-            "PLANT_ROOT": str(self.root),
-        }
+        stubs(bindir, mise=MISE_STUB, xcrun=XCRUN_STUB)
+        environ(
+            monkeypatch,
+            env(MISE_TASK_NAME=TASK, ORG_FINDINGS="")
+            | PARENT
+            | {
+                "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
+                "PLANT_ROOT": str(self.root),
+            },
+        )
+        self.kernel("Darwin")
         self.postgres({})
         self.icu({})
+
+    def kernel(self, name: str) -> None:
+        """Make `name` the kernel the module reads."""
+        self.monkeypatch.setattr(pgrx_env, "kernel", lambda: name)
 
     def postgres(self, flags: dict[str, str]) -> None:
         """Pin one Postgres per version, its pg_config printing `flags`.
@@ -730,122 +841,68 @@ class IcuCase:
         """Spell the include path one pinned ICU release adds.
 
         Returns:
-            The two -I flags, in the order the function writes them.
+            The two -I flags, in the order the module writes them.
 
         """
         where = self.root / "icu" / version
         return f"-I{where}/source/common -I{where}/source/i18n"
 
-    def bash(self, script: str, **env: str) -> subprocess.CompletedProcess[str]:
-        """Source pgrx-env.sh under the parent's own flags, then run `script`.
+    def exported(self, version: str) -> dict[str, str]:
+        """Spell what one compile adds with one ICU release's headers.
 
         Returns:
-            The finished bash.
-
-        """
-        parent = {"BINDGEN_EXTRA_CLANG_ARGS": "parent-b", "CFLAGS": "parent-c"}
-        return subprocess.run(
-            [BASH, "-euo", "pipefail", "-c", f'. "{ENV_SH}"\n{script}'],
-            env=self.env | parent | env,
-            cwd=self.root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-    def per_major(self, *majors: int) -> subprocess.CompletedProcess[str]:
-        """Add each major's headers in its own subshell, as a call site does.
-
-        Each subshell prints what it exported; the parent prints its own
-        flags last.
-
-        Returns:
-            The finished bash.
-
-        """
-        lines = [
-            f"( org_pgrx_darwin_icu {m} || exit 1; "
-            f'echo "pg{m}|$BINDGEN_EXTRA_CLANG_ARGS|$CFLAGS" )'
-            for m in majors
-        ]
-        lines.append('echo "parent|$BINDGEN_EXTRA_CLANG_ARGS|$CFLAGS"')
-        return self.bash("\n".join(lines))
-
-    def check(self, majors: str, **env: str) -> subprocess.CompletedProcess[str]:
-        """Run the before-any-compile check over `majors`.
-
-        Returns:
-            The finished bash.
-
-        """
-        return self.bash(f'org_pgrx_darwin_icu_check "{majors}"', **env)
-
-    def exported(self, major: int, version: str) -> str:
-        """Spell what one subshell prints with one ICU release's headers.
-
-        Returns:
-            The line.
+            The two variables.
 
         """
         flags = self.include(version)
-        return f"pg{major}|{flags} parent-b|{flags} parent-c"
+        return {
+            "BINDGEN_EXTRA_CLANG_ARGS": f"{flags} parent-b",
+            "CFLAGS": f"{flags} parent-c",
+        }
 
 
 @fixture
-def icu_case(tmp_path: Path, env: support.Env) -> IcuCase:
+def icu_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+) -> IcuCase:
     """Give each row its own IcuCase.
 
     Returns:
         The row's IcuCase.
 
     """
-    return IcuCase(tmp_path, env=env)
-
-
-class MixedIcuSet(IcuCase):
-    """Two Postgres majors built against two ICU majors (#1774)."""
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Pin pg17 built against ICU 78 and pg18 built against ICU 79."""
-        super().__init__(tmp_path, env=env)
-        self.postgres({"17.6.0": homebrew(78), "18.1.0": homebrew(79)})
+    return IcuCase(tmp_path, monkeypatch, env=env)
 
 
 @fixture
-def mixed_icu_set(tmp_path: Path, env: support.Env) -> MixedIcuSet:
-    """Give each row its own MixedIcuSet.
+def mixed_icu_set(icu_case: IcuCase) -> IcuCase:
+    """Two Postgres majors built against two ICU majors (#1774).
 
     Returns:
-        The row's MixedIcuSet.
+        The row's IcuCase, pg17 built against ICU 78 and pg18 against 79.
 
     """
-    return MixedIcuSet(tmp_path, env=env)
+    icu_case.postgres({"17.6.0": homebrew(78), "18.1.0": homebrew(79)})
+    return icu_case
 
 
-def test_both_pinned_each_major_exports_its_own_include_path(
-    mixed_icu_set: MixedIcuSet,
+def test_both_pinned_each_major_adds_its_own_include_path(
+    mixed_icu_set: IcuCase,
 ) -> None:
-    """Each subshell carries its own major's headers and nothing else.
+    """Each compile carries its own major's headers and nothing else.
 
     Before #1774 this was a refusal: one include path for the whole
     task, so two ICU majors could not both be served.
     """
     mixed_icu_set.icu({"78.3": True, "79.1": True})
-    done = mixed_icu_set.per_major(17, 18)
-    assert done.returncode == 0, done.stderr
-    want = [
-        mixed_icu_set.exported(17, "78.3"),
-        mixed_icu_set.exported(18, "79.1"),
-        "parent|parent-b|parent-c",
-    ]
-    assert want == done.stdout.splitlines()
-    assert not done.stderr
-    checked = mixed_icu_set.check("17,18")
-    assert (checked.returncode, checked.stderr) == (0, "")
+    assert mixed_icu_set.exported("78.3") == per_major(17)
+    assert mixed_icu_set.exported("79.1") == per_major(18)
+    assert os.environ["CFLAGS"] == "parent-c"
+    icu_check("17,18")
 
 
 def test_only_78_pinned_reds_naming_79_and_the_pin_line(
-    mixed_icu_set: MixedIcuSet,
+    mixed_icu_set: IcuCase, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A held-back major's ICU is pinned; the new one is named, with the array."""
     mixed_icu_set.icu({"78.3": True})
@@ -858,23 +915,21 @@ def test_only_78_pinned_reds_naming_79_and_the_pin_line(
         f'    {{ version = "79.<minor>", {KEYS} }},',
         "  ]",
     ]
-    checked = mixed_icu_set.check("17,18")
-    assert checked.returncode == 1, checked.stderr
-    assert expected == checked.stderr.splitlines()
-    # The per-call refusal says the same, so it is never the weaker guard.
-    done = mixed_icu_set.per_major(18)
-    assert done.returncode == 1, done.stderr
-    assert expected == done.stderr.splitlines()
+    refused(lambda: icu_check("17,18"))
+    assert expected == capsys.readouterr().err.splitlines()
+    # The per-compile refusal says the same, so it is never the weaker guard.
+    refused(lambda: per_major(18))
+    assert expected == capsys.readouterr().err.splitlines()
     # And the held-back major still builds.
-    done = mixed_icu_set.per_major(17)
-    assert done.returncode == 0, done.stderr
-    assert mixed_icu_set.exported(17, "78.3") in done.stdout.splitlines()
+    assert mixed_icu_set.exported("78.3") == per_major(17)
 
 
-def test_neither_pinned_names_both_at_once(mixed_icu_set: MixedIcuSet) -> None:
+@pytest.mark.usefixtures("mixed_icu_set")
+def test_neither_pinned_names_both_at_once(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """One red before any compile, naming every ICU major to add."""
-    checked = mixed_icu_set.check("17,18")
-    assert checked.returncode == 1, checked.stderr
+    refused(lambda: icu_check("17,18"))
     want = [
         none_pinned(17, 78),
         NO_PIN,
@@ -886,58 +941,70 @@ def test_neither_pinned_names_both_at_once(mixed_icu_set: MixedIcuSet) -> None:
         f'    {{ version = "79.<minor>", {KEYS} }},',
         "  ]",
     ]
-    assert want == checked.stderr.splitlines()
+    assert want == capsys.readouterr().err.splitlines()
 
 
-class OneIcuMajor(IcuCase):
-    """One Postgres major, one ICU pin: the case before #1774, unchanged."""
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Pin pg18 built against ICU 78."""
-        super().__init__(tmp_path, env=env)
-        self.postgres({"18.1.0": homebrew(78)})
+def test_a_shared_icu_major_is_named_once(
+    icu_case: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two Postgres majors built against one ICU: one finding, one pin."""
+    icu_case.postgres({"17.6.0": homebrew(78), "18.1.0": homebrew(78)})
+    refused(lambda: icu_check("17, 18"))
+    want = [
+        none_pinned(17, 78),
+        NO_PIN,
+        PIN_HEAD,
+        f'  "github:unicode-org/icu" = {{ version = "78.<minor>", {KEYS} }}',
+    ]
+    assert want == capsys.readouterr().err.splitlines()
 
 
 @fixture
-def one_icu_major(tmp_path: Path, env: support.Env) -> OneIcuMajor:
-    """Give each row its own OneIcuMajor.
+def one_icu_major(icu_case: IcuCase) -> IcuCase:
+    """One Postgres major, one ICU pin: the case before #1774, unchanged.
 
     Returns:
-        The row's OneIcuMajor.
+        The row's IcuCase, pg18 built against ICU 78.
 
     """
-    return OneIcuMajor(tmp_path, env=env)
+    icu_case.postgres({"18.1.0": homebrew(78)})
+    return icu_case
 
 
-def test_one_major_one_pin(one_icu_major: OneIcuMajor) -> None:
+def test_one_major_one_pin(one_icu_major: IcuCase) -> None:
     """The headers are added, and the check passes."""
     one_icu_major.icu({"78.3": True})
-    done = one_icu_major.per_major(18)
-    assert done.returncode == 0, done.stderr
-    want = [one_icu_major.exported(18, "78.3"), "parent|parent-b|parent-c"]
-    assert want == done.stdout.splitlines()
-    checked = one_icu_major.check("18")
-    assert (checked.returncode, checked.stderr) == (0, "")
+    assert one_icu_major.exported("78.3") == per_major(18)
+    icu_check("18")
 
 
-def test_no_pin_names_the_single_table(one_icu_major: OneIcuMajor) -> None:
+def test_the_last_pin_of_a_major_is_used(one_icu_major: IcuCase) -> None:
+    """Two releases of ICU 78 pinned: the later entry's headers."""
+    one_icu_major.icu({"78.2": True, "78.3": True})
+    assert one_icu_major.exported("78.3") == per_major(18)
+
+
+@pytest.mark.usefixtures("one_icu_major")
+def test_no_pin_names_the_single_table(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """Remedy one: nothing pinned, so the one-table form to add."""
-    checked = one_icu_major.check("18")
-    assert checked.returncode == 1, checked.stderr
+    refused(lambda: icu_check("18"))
     want = [
         none_pinned(18, 78),
         NO_PIN,
         PIN_HEAD,
         f'  "github:unicode-org/icu" = {{ version = "78.<minor>", {KEYS} }}',
     ]
-    assert want == checked.stderr.splitlines()
+    assert want == capsys.readouterr().err.splitlines()
 
 
-def test_another_major_only_names_the_array(one_icu_major: OneIcuMajor) -> None:
+def test_another_major_only_names_the_array(
+    one_icu_major: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Remedy two: a pin of another ICU major only, kept beside the new one."""
     one_icu_major.icu({"79.1": True})
-    checked = one_icu_major.check("18")
-    assert checked.returncode == 1, checked.stderr
+    refused(lambda: icu_check("18"))
     want = [
         other_pinned(18, 78, "79.1"),
         WRONG_MAJOR,
@@ -947,12 +1014,13 @@ def test_another_major_only_names_the_array(one_icu_major: OneIcuMajor) -> None:
         f'    {{ version = "78.<minor>", {KEYS} }},',
         "  ]",
     ]
-    assert want == checked.stderr.splitlines()
+    assert want == capsys.readouterr().err.splitlines()
 
 
-def test_not_the_source_archive(one_icu_major: OneIcuMajor) -> None:
+def test_not_the_source_archive(
+    one_icu_major: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Remedy three: the right major, and no headers in it."""
-    one_icu_major.icu({"78.3": False})
     where = one_icu_major.root / "icu" / "78.3"
     reason = [
         (
@@ -964,173 +1032,187 @@ def test_not_the_source_archive(one_icu_major: OneIcuMajor) -> None:
             ' (asset_pattern = "icu4c-*-sources.tgz")'
         ),
     ]
-    checked = one_icu_major.check("18")
-    assert checked.returncode == 1, checked.stderr
-    assert reason == checked.stderr.splitlines()
-    done = one_icu_major.per_major(18)
-    assert done.returncode == 1, done.stderr
-    assert reason == done.stderr.splitlines()
+    for half in ("common", "i18n"):
+        one_icu_major.icu({"78.3": True})
+        shutil.rmtree(where / "source" / half)
+        refused(lambda: icu_check("18"))
+        assert reason == capsys.readouterr().err.splitlines()
+        refused(lambda: per_major(18))
+        assert reason == capsys.readouterr().err.splitlines()
 
 
-def test_not_macos_adds_nothing_and_reads_nothing(one_icu_major: OneIcuMajor) -> None:
-    """Any kernel but Darwin: no headers, no listing read, no red."""
-    done = one_icu_major.bash(
-        "( org_pgrx_darwin_icu 18; "
-        'echo "pg18|$BINDGEN_EXTRA_CLANG_ARGS|$CFLAGS" )\n'
-        'org_pgrx_darwin_icu_check 18\necho "check $?"',
-        PLANT_KERNEL="Linux",
-    )
-    assert done.returncode == 0, done.stderr
-    want = ["pg18|parent-b|parent-c", "check 0"]
-    assert want == done.stdout.splitlines()
-    assert not done.stderr
+def test_not_macos_adds_nothing_and_reads_nothing(one_icu_major: IcuCase) -> None:
+    """Any kernel but Darwin: no SDK, no headers, no listing read, no red."""
+    one_icu_major.kernel("Linux")
+    assert per_major(18) == NOTHING
+    icu_check("18")
+    assert pgrx_env.check("18", dict(os.environ)) == NOTHING
     assert not (one_icu_major.root / "mise.log").exists()
 
 
-def test_sdk_correction_adds_no_icu(one_icu_major: OneIcuMajor) -> None:
-    """org_pgrx_darwin_flags is the SDK and nothing else now."""
+def test_sdk_correction_adds_no_icu(one_icu_major: IcuCase) -> None:
+    """The SDK correction is the SDK and nothing else."""
     one_icu_major.icu({"78.3": True})
-    done = one_icu_major.bash(
-        'org_pgrx_darwin_flags\necho "$BINDGEN_EXTRA_CLANG_ARGS|$CFLAGS"'
-    )
-    assert done.returncode == 0, done.stderr
-    want = ["-isysroot /sdk parent-b|-isysroot /sdk parent-c"]
-    assert want == done.stdout.splitlines()
+    want = {
+        "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot /sdk parent-b",
+        "CFLAGS": "-isysroot /sdk parent-c",
+    }
+    assert want == pgrx_env.sdk(dict(os.environ))
+
+
+def test_no_sdk_is_red_with_the_remedy(
+    one_icu_major: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An xcrun naming no SDK: the Command Line Tools to install."""
+    stubs(one_icu_major.root / "bin", xcrun=NO_XCRUN_STUB)
+    refused(lambda: pgrx_env.sdk(dict(os.environ)))
+    want = [f"{TASK}: xcrun could not name an SDK — install the Command Line Tools"]
+    assert want == capsys.readouterr().err.splitlines()
 
 
 def test_exports_nothing_and_checks_clean(icu_case: IcuCase) -> None:
     """Nothing was built against an ICU, so there is nothing to add."""
     icu_case.postgres({"18.1.0": LINUX_FLAGS})
-    done = icu_case.per_major(18)
-    assert done.returncode == 0, done.stderr
-    want = ["pg18|parent-b|parent-c", "parent|parent-b|parent-c"]
-    assert want == done.stdout.splitlines()
-    checked = icu_case.check("18")
-    assert (checked.returncode, checked.stderr) == (0, "")
+    assert per_major(18) == NOTHING
+    icu_check("18")
 
 
-class WithIcu(IcuCase):
-    """org_pgrx_major: one command, its major's headers, then gone."""
+@pytest.mark.usefixtures("icu_case")
+def test_no_pinned_postgres_names_no_icu() -> None:
+    """No Postgres of the major: nothing here; pgrx_postgres.py reds it."""
+    assert per_major(18) == NOTHING
+    icu_check("18")
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Pin pg17 and pg18 against ICU 78 and 79, both pinned."""
-        super().__init__(tmp_path, env=env)
-        self.postgres({"17.6.0": homebrew(78), "18.1.0": homebrew(79)})
-        self.icu({"78.3": True, "79.1": True})
 
-    @override
-    def bash(self, script: str, **env: str) -> subprocess.CompletedProcess[str]:
-        """Run `script` with the Postgres half a no-op: OwnPostgres holds it.
+def test_a_broken_listing_or_pg_config_is_red(
+    one_icu_major: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Unreadable JSON from mise is named; a failing pg_config is its own."""
+    listing = one_icu_major.root / "pg.json"
+    pinned = listing.read_text(encoding="utf-8")
+    listing.write_text("{", encoding="utf-8")
+    refused(lambda: icu_check("18"))
+    err = capsys.readouterr().err.splitlines()
+    want = f"{TASK}: `mise ls aqua:theseus-rs/postgresql-binaries` did not give JSON"
+    assert want == err[0]
+    listing.write_text(pinned, encoding="utf-8")
+    config = one_icu_major.root / "pg" / "18.1.0" / "bin" / "pg_config"
+    config.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+    refused(lambda: per_major(18))
+    stubs(one_icu_major.root / "bin", mise="#!/usr/bin/env bash\nexit 1\n")
+    refused(lambda: icu_check("18"))
 
-        Returns:
-            The finished bash.
 
-        """
-        return super().bash(f"org_pgrx_postgres() {{ :; }}\n{script}", **env)
+def test_a_failed_icu_listing_is_red(
+    one_icu_major: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The ICU listing failing: red, and no finding of this module's."""
+    (one_icu_major.root / "icu.json").unlink()
+    refused(lambda: icu_check("18"))
+    refused(lambda: per_major(18))
+    assert "pin them" not in capsys.readouterr().err
 
 
 @fixture
-def with_icu(tmp_path: Path, env: support.Env) -> WithIcu:
-    """Give each row its own WithIcu.
+def with_icu(icu_case: IcuCase, monkeypatch: pytest.MonkeyPatch) -> IcuCase:
+    """Pin pg17 and pg18 against ICU 78 and 79, both pinned.
+
+    The Postgres half is a no-op (PostgresCase holds it) and the caller
+    names its clang, so a compile's variables are the headers alone.
 
     Returns:
-        The row's WithIcu.
+        The row's IcuCase.
 
     """
-    return WithIcu(tmp_path, env=env)
+    icu_case.postgres({"17.6.0": homebrew(78), "18.1.0": homebrew(79)})
+    icu_case.icu({"78.3": True, "79.1": True})
+    monkeypatch.setattr(pgrx_env, "postgres", lambda *_: {})
+    monkeypatch.setenv("CLANG_PATH", "/opt/clang")
+    return icu_case
 
 
-def test_each_command_sees_its_own_and_the_parent_keeps_its_flags(
-    with_icu: WithIcu,
+def test_each_compile_sees_its_own_and_the_parent_keeps_its_flags(
+    with_icu: IcuCase,
 ) -> None:
-    """Sequential commands: no major's include path reaches the next."""
-    show = "bash -c 'echo \"$0|$BINDGEN_EXTRA_CLANG_ARGS|$CFLAGS\"'"
-    done = with_icu.bash(
-        f"org_pgrx_major 17 {show} pg17\n"
-        f"org_pgrx_major 18 {show} pg18\n"
-        f"org_pgrx_major '' {show} plain\n"
-        'echo "parent|$BINDGEN_EXTRA_CLANG_ARGS|$CFLAGS"'
-    )
-    assert done.returncode == 0, done.stderr
-    want = [
-        with_icu.exported(17, "78.3"),
-        with_icu.exported(18, "79.1"),
-        "plain|parent-b|parent-c",
-        "parent|parent-b|parent-c",
-    ]
-    assert want == done.stdout.splitlines()
+    """Sequential compiles: no major's include path reaches the next."""
+    assert with_icu.exported("78.3") == pgrx_env.major_env("17", dict(os.environ))
+    assert with_icu.exported("79.1") == pgrx_env.major_env("18", dict(os.environ))
+    assert {name: os.environ[name] for name in PARENT} == PARENT
 
 
-def test_missing_headers_run_nothing(with_icu: WithIcu) -> None:
-    """A major whose headers are not pinned reds before its command."""
+def test_missing_headers_refuse_the_compile(
+    with_icu: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A major whose headers are not pinned reds before its compile."""
     with_icu.icu({"78.3": True})
-    done = with_icu.bash("org_pgrx_major 18 echo ran")
-    assert done.returncode == 1
-    assert not done.stdout
-    assert other_pinned(18, 79, "78.3") == done.stderr.splitlines()[0]
+    refused(lambda: pgrx_env.major_env("18", dict(os.environ)))
+    assert other_pinned(18, 79, "78.3") == capsys.readouterr().err.splitlines()[0]
 
 
-def test_the_command_status_is_its_own(with_icu: WithIcu) -> None:
-    """A failed compile is the helper's failure, in a condition too."""
-    done = with_icu.bash(
-        "if org_pgrx_major 17 false; then echo ok; else echo red $?; fi"
-    )
-    assert (done.returncode, done.stdout) == (0, "red 1\n")
-
-
-def test_prepare_is_the_sdk_and_the_check(with_icu: WithIcu) -> None:
+def test_check_is_the_sdk_and_the_icu_check(
+    with_icu: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
     """The SDK for every major, and one red naming each missing ICU."""
-    done = with_icu.bash(
-        'org_pgrx_darwin_prepare "17,18"\necho "$BINDGEN_EXTRA_CLANG_ARGS|$CFLAGS"'
-    )
-    assert done.returncode == 0, done.stderr
-    want = ["-isysroot /sdk parent-b|-isysroot /sdk parent-c"]
-    assert want == done.stdout.splitlines()
+    want = {
+        "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot /sdk parent-b",
+        "CFLAGS": "-isysroot /sdk parent-c",
+    }
+    assert want == pgrx_env.check("17,18", dict(os.environ))
+    assert pgrx_env.main(["check", "17,18"]) == 0
     with_icu.icu({"79.1": True})
-    done = with_icu.bash('org_pgrx_darwin_prepare "17,18"')
-    assert done.returncode == 1
-    assert other_pinned(17, 78, "79.1") == done.stderr.splitlines()[0]
+    assert pgrx_env.main(["check", "17,18"]) == 1
+    assert other_pinned(17, 78, "79.1") == capsys.readouterr().err.splitlines()[0]
 
 
-# Every site that compiles the extension (#1774), and how many compiles
-# each runs with a major's headers: test:pgrx runs a suite three ways,
-# one of them in a subshell of its own (measure_one), and each
-# workspace-wide audit runs its workspace command at the default major
-# org_pgrx_provision names beside its per-extension one (#1940).
-# fix:rust's, lint:msrv's and lint:pg-clippy's compiles left their
-# bodies for belt/rust_lint.py, belt/msrv_lint.py and belt/pg_clippy.py
-# (#1911), whose one call is belt/rust_task.py's `at_major`:
-# test_pgrx_task_majors.py proves each of them carries its own major's
-# headers and not the last one's.
+def test_env_prints_what_one_compile_runs_with(
+    with_icu: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The SDK, then the major's headers, as `export` lines a shell evaluates.
+
+    An empty major is a compile of no Postgres: nothing at all.
+    """
+    assert pgrx_env.main(["env", "17"]) == 0
+    include = with_icu.include("78.3")
+    want = [
+        f"export BINDGEN_EXTRA_CLANG_ARGS='{include} -isysroot /sdk parent-b'",
+        f"export CFLAGS='{include} -isysroot /sdk parent-c'",
+    ]
+    assert want == capsys.readouterr().out.splitlines()
+    assert pgrx_env.main(["env", ""]) == 0
+    assert not capsys.readouterr().out
+    with_icu.icu({})
+    assert pgrx_env.main(["env", "17"]) == 1
+    assert not capsys.readouterr().out
+
+
+def test_a_command_is_named(capsys: pytest.CaptureFixture[str]) -> None:
+    """No step named, or one that is not, is a usage error."""
+    for argv in ([], ["nothing"], ["env"]):
+        with pytest.raises(SystemExit) as stopped:
+            pgrx_env.main(argv)
+        assert stopped.value.code == USAGE
+    assert "usage: belt pgrx-env" in capsys.readouterr().err
+
+
+# Every shell site that compiles the extension (#1774), and how many
+# compiles each runs with a major's headers: test:pgrx runs a suite
+# three ways, one of them in a subshell of its own (measure_one), and
+# each workspace-wide audit runs its workspace command at the default
+# major `provision` names beside its per-extension one (#1940).
+# fix:rust's, lint:msrv's and lint:pg-clippy's compiles are
+# belt/rust_task.py's `at_major`, in process: test_pgrx_task_majors.py
+# proves each of them carries its own major's headers and not the last
+# one's.
 SITES = {
     "mise/pgrx-test.sh": 3,
     "mise/pg-schema.sh": 1,
     "mise/mutants-rust.sh": 2,
     "mise/semver-audit.sh": 2,
 }
-CANON = ENV_SH.parent.parent
 COMPILE = re.compile(r"\bcargo(-semver-checks)? |\bmutate ")
-CALL = re.compile(r'\borg_pgrx_major(_env)? "')
-CHECK = re.compile(r"\borg_pgrx_darwin_(prepare|icu_check) ")
-
-
-def site_text(site: str) -> str:
-    """Read one call site: a script, or a task's file (#2189).
-
-    Returns:
-        The text bash runs.
-
-    Raises:
-        LookupError: no such task file under mise/tasks/.
-
-    """
-    if site.startswith("mise/"):
-        return (CANON / site).read_text(encoding="utf-8")
-    path = support.task_file(site)
-    if not path.is_file():
-        msg = f"no task file for {site} under mise/tasks/"
-        raise LookupError(msg)
-    return path.read_text(encoding="utf-8")
+CALL = re.compile(r"\bpgrx-env env ")
+CHECK = re.compile(r"\bpgrx-env (check|provision)\b")
+EVAL = 'eval "${envs}"'
 
 
 def indent(line: str) -> int:
@@ -1141,20 +1223,6 @@ def indent(line: str) -> int:
 
     """
     return len(line) - len(line.lstrip())
-
-
-def command(lines: list[str], at: int) -> str:
-    """Join line `at` with the lines its trailing backslashes continue.
-
-    Returns:
-        The one command, as bash reads it.
-
-    """
-    out = [lines[at]]
-    while out[-1].rstrip().endswith("\\") and at + 1 < len(lines):
-        at += 1
-        out.append(lines[at])
-    return " ".join(out)
 
 
 def subshell(lines: list[str], at: int) -> list[str]:
@@ -1178,18 +1246,16 @@ def subshell(lines: list[str], at: int) -> list[str]:
     return []
 
 
-# No call site lets one major's include path reach the next (#1774).
+# No call site lets one major's variables reach the next (#1774).
 #
 # A subshell cannot change its parent's BINDGEN_EXTRA_CLANG_ARGS or
-# CFLAGS, which WithIcu and MixedIcuSet show in bash. Here every site
-# is read for that shape: each compile goes through org_pgrx_major,
-# whose subshell ends with the command, or adds the headers (and the
-# Postgres, #1940) itself with org_pgrx_major_env inside a subshell
-# that compiles after it. And the check runs first.
+# CFLAGS. Here every site is read for that shape: each `pgrx-env env`
+# is evaluated inside a subshell that compiles after it. And the check
+# runs first.
 @pytest.mark.parametrize(("site", "calls"), SITES.items())
 def test_every_compile_carries_its_major_in_a_subshell(site: str, calls: int) -> None:
-    """Each site's compiles are the shapes above, and checked first."""
-    lines = site_text(site).splitlines()
+    """Each site's compiles are the shape above, and checked first."""
+    lines = (support.CANON / site).read_text(encoding="utf-8").splitlines()
     hits = [
         i
         for i, line in enumerate(lines)
@@ -1203,12 +1269,10 @@ def test_every_compile_carries_its_major_in_a_subshell(site: str, calls: int) ->
     assert first_call is not None
     assert first_check.start() < first_call.start()
     for at in hits:
-        if "org_pgrx_major " in lines[at]:
-            assert re.search(COMPILE, command(lines, at))
-            continue
         block = subshell(lines, at)
         assert block, f"line {at + 1} is in no subshell"
         after = block[block.index(lines[at]) + 1 :]
+        assert after[0].strip() == EVAL, f"line {at + 1} is not evaluated"
         assert any(COMPILE.search(line) for line in after), (
             f"line {at + 1}'s subshell compiles nothing after it"
         )
@@ -1217,11 +1281,8 @@ def test_every_compile_carries_its_major_in_a_subshell(site: str, calls: int) ->
 def test_no_site_beyond_the_table() -> None:
     """A new compile site cannot add headers without joining the table."""
     found = set()
-    for path in sorted((CANON / "mise").glob("*.sh")):
-        text = path.read_text(encoding="utf-8")
-        if path.name != "pgrx-env.sh" and CALL.search(text):
-            found.add(f"mise/{path.name}")
-    config = (CANON / "mise" / "config.toml").read_text(encoding="utf-8")
-    assert len(list(CALL.finditer(config))) == 0
+    for path in sorted((support.CANON / "mise").rglob("*")):
+        if path.is_file() and CALL.search(path.read_text(encoding="utf-8")):
+            found.add(str(path.relative_to(support.CANON)))
     sites = set(SITES)
     assert sites == found

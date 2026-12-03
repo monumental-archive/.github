@@ -130,9 +130,9 @@ once per fleet. So the first line is `ImageOS` (`self-hosted` when unset)
 and the toolchain the build takes from the image (`cc`, `c++`, `clang`,
 the C library), each `<name>\0<identity>\n`: a compiler's real path and
 the whole of its `--version` (`$CC`, `$CXX` and `$CLANG_PATH` when set;
-`clang` by `mise/pgrx-env.sh`'s rule, `xcrun --find clang` on Darwin, so
-the key names the driver pgrx runs, whose own LLVM install holds the
-`libclang` it loads), and the first line of `ldd --version`, which
+`clang` by the rule belt/pgrx_env.py names it by, `xcrun --find clang`
+on Darwin, so the key names the driver pgrx runs, whose own LLVM
+install holds the `libclang` it loads), and the first line of `ldd --version`, which
 carries the distribution's package revision. A compiler or `ldd` not
 found, or an `ldd` that fails (Darwin, musl), is `absent`: a runner
 without it builds nothing that needs it. A compiler found that cannot
@@ -397,7 +397,7 @@ def compiler_identity(command: str) -> str:
 
 
 def clang_driver(env: dict[str, str]) -> str | None:
-    """Find the clang driver pgrx runs, by `mise/pgrx-env.sh`'s rule.
+    """Find the clang driver pgrx runs: the rule belt/pgrx_env.py uses.
 
     Returns:
         `$CLANG_PATH` when set; else `xcrun --find clang` on Darwin and

@@ -767,7 +767,7 @@ jobs:
       # config decides the versions, the canon decides which tools
       # (#1333): the first Rust, cargo-pgrx, and the one Postgres entry
       # at this leg's major. tests/release/test_job_installs.py holds the list
-      # to the calls of pgrx-test.sh and pgrx-env.sh.
+      # to the calls of pgrx-test.sh and belt/pgrx_env.py.
       - name: Read the caller's pinned build inputs
         id: pins
         env:

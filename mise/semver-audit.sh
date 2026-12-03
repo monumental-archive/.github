@@ -79,23 +79,21 @@ population=$(org_rust_api_population "${metadata}")
 verdicts=()
 red=0
 # The Postgres every judgment builds with, once, and only when the
-# workspace has an extension: org_pgrx_provision checks every major's
-# pin and names the default major, which an ordinary crate's judgment
+# workspace has an extension: `belt pgrx-env provision` checks every
+# major's pin and names the default major, which an ordinary crate's judgment
 # compiles an extension at if it reaches one, its ICU headers checked
 # first (#1940). A failed provisioning reds the extensions' majors
 # below, and the crates after it are still judged.
-# shellcheck source=mise/pgrx-env.sh
-. "${belt}/pgrx-env.sh"
 provisioned=""
 default=""
 if [[ ${population} == *$'\t'pgrx$'\t'* ]]; then
   provisioned=ok
-  org_pgrx_provision default || provisioned=failed
+  default=$("${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env provision) || provisioned=failed
 fi
 default_icu=ok
 # A missing pin reds the ordinary crates below and the extensions are
 # still judged.
-if [[ -n ${default} ]] && ! org_pgrx_darwin_icu_check "${default}"; then
+if [[ -n ${default} ]] && ! "${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env check "${default}"; then
   default_icu=failed
 fi
 while IFS=$'\t' read -r crate target library kind crate_majors; do
@@ -144,7 +142,11 @@ while IFS=$'\t' read -r crate target library kind crate_majors; do
     echo "${label}: judging ${crate}"
     # The judgment's status is the verdict, and a red crate does not stop
     # the next.
-    if org_pgrx_major "${default}" cargo-semver-checks check-release -p "${crate}"; then
+    if (
+      envs=$("${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env env "${default}") || exit 1
+      eval "${envs}"
+      cargo-semver-checks check-release -p "${crate}"
+    ); then
       verdicts+=("${label}: ${crate}: judged clean")
     else
       verdicts+=("${label}: ${crate}: judged red")
@@ -157,7 +159,7 @@ while IFS=$'\t' read -r crate target library kind crate_majors; do
   if [[ ${provisioned} == ok ]]; then
     # A missing pin reds this crate's majors below and the crates after
     # it are still judged.
-    org_pgrx_darwin_icu_check "${crate_majors}" || icu=failed
+    "${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env check "${crate_majors}" || icu=failed
   fi
   for major in $(tr ',' ' ' <<< "${crate_majors}"); do
     if [[ ${provisioned} != ok ]]; then
@@ -175,8 +177,12 @@ while IFS=$'\t' read -r crate target library kind crate_majors; do
     # #1940), so one major's never reaches the next.
     # The judgment's status is the verdict, and a red major does not stop
     # the next.
-    if org_pgrx_major "${major}" cargo-semver-checks check-release -p "${crate}" \
-      --only-explicit-features --features "pg${major}"; then
+    if (
+      envs=$("${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env env "${major}") || exit 1
+      eval "${envs}"
+      cargo-semver-checks check-release -p "${crate}" \
+        --only-explicit-features --features "pg${major}"
+    ); then
       verdicts+=("${label}: ${crate} at pg${major}: judged clean")
     else
       verdicts+=("${label}: ${crate} at pg${major}: judged red")

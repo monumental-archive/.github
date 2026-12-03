@@ -12,8 +12,8 @@ else.
 gate_surface.py is the real one: the helper's population is its
 derivation and nothing here re-states it. The Postgres provisioning is
 the one thing replaced — the belt directory the helper reads holds the
-real gate_surface.py beside a `pgrx-env.sh` whose `org_pgrx_provision`
-only logs — because provisioning is pgrx-env.sh's to prove and needs a
+real gate_surface.py beside a `pgrx_env.py` whose `provision` only
+logs — because provisioning is pgrx_env.py's to prove and needs a
 Postgres; what is asserted here is that it runs once, before the first
 pgrx judgment, and that a failed one reds the majors without stopping
 the crates after it.
@@ -28,7 +28,6 @@ caller's index when this suite runs from the pre-push hook.
 
 import json
 import os
-import re
 import subprocess
 from pathlib import Path
 
@@ -64,41 +63,34 @@ printf '%s|%s|%s\\n' "${6:-}" "${BINDGEN_EXTRA_CLANG_ARGS:-}" "${CFLAGS:-}" \\
   >> "${PLANT_LOG}.icu"
 [[ " ${PLANT_RED:-} " != *" $3 "* ]] || exit 1
 """
-# The real org_pgrx_major, read out of pgrx-env.sh rather than
-# written again here: its subshell is the property the rows rely on.
-WITH_MAJOR = re.search(
-    r"^org_pgrx_major\(\) \{.*?^\}\n",
-    (BELT / "pgrx-env.sh").read_text(encoding="utf-8"),
-    re.MULTILINE | re.DOTALL,
-)
-if WITH_MAJOR is None:
-    msg = "org_pgrx_major is gone from pgrx-env.sh"
-    raise LookupError(msg)
-PGRX_ENV_STUB = """
-org_pgrx_provision() {
-  local into=$1
-  shift
-  {
-    printf 'provision'
-    (($# == 0)) || printf ' [%s]' "$@"
-    printf '\\n'
-  } >> "${PLANT_LOG}"
-  printf -v "$into" '%s' "${PLANT_DEFAULT:-}"
-  return "${PLANT_PROVISION:-0}"
-}
-# The per-major ICU headers (#1774), as the real ones behave on a Mac:
-# the check logs what it was asked and answers PLANT_ICU_CHECK; each
-# major adds its own marker to both flags, so a compile that saw another
-# major's would show it.
-org_pgrx_darwin_icu_check() {
-  printf 'icu-check [%s]\\n' "$1" >> "${PLANT_LOG}.icu"
-  return "${PLANT_ICU_CHECK:-0}"
-}
-org_pgrx_major_env() {
-  export BINDGEN_EXTRA_CLANG_ARGS="-Iicu-pg$1 ${BINDGEN_EXTRA_CLANG_ARGS:-}"
-  export CFLAGS="-Iicu-pg$1 ${CFLAGS:-}"
-}
-""" + WITH_MAJOR.group(0)
+# The belt's pgrx-env command, as the real one behaves on a Mac (#1774,
+# #1940): `provision` logs and names PLANT_DEFAULT, answering
+# PLANT_PROVISION; `check` logs what it was asked and answers
+# PLANT_ICU_CHECK; `env` adds its own major's mark to both flags, so a
+# compile that saw another major's would show it.
+PGRX_ENV_STUB = """import os
+import shlex
+
+
+def log(path, line):
+    with open(path, "a", encoding="utf-8") as out:
+        out.write(line + "\\n")
+
+
+def main(argv):
+    if argv[0] == "provision":
+        log(os.environ["PLANT_LOG"], "provision")
+        print(os.environ.get("PLANT_DEFAULT", ""))
+        return int(os.environ.get("PLANT_PROVISION", "0"))
+    if argv[0] == "check":
+        log(os.environ["PLANT_LOG"] + ".icu", f"icu-check [{argv[1]}]")
+        return int(os.environ.get("PLANT_ICU_CHECK", "0"))
+    if argv[1]:
+        for name in ("BINDGEN_EXTRA_CLANG_ARGS", "CFLAGS"):
+            value = f"-Iicu-pg{argv[1]} {os.environ.get(name, '')}"
+            print(f"export {name}={shlex.quote(value)}")
+    return 0
+"""
 
 MAJORS = [14, 15, 16, 17, 18]
 # The one major the red-at-one-major row plants red.
@@ -195,7 +187,7 @@ class Planted:
             stub.write_text(body, encoding="utf-8")
             stub.chmod(0o755)
         belt_dir = self.plant_belt(
-            self.tmp / "belt", stubs={"pgrx-env.sh": PGRX_ENV_STUB}
+            self.tmp / "belt", stubs={"belt/pgrx_env.py": PGRX_ENV_STUB}
         )
         self.index = self.tmp / "index"
         self.index.mkdir()

@@ -1,9 +1,11 @@
 """Table tests for belt/rust_task.py, the Rust task helpers' shared steps.
 
 One row per branch, in this process. The belt is a directory of this
-file's own scripts, named by ORG_BELT_DIR: a `pgrx-env.sh` whose
-functions answer from the row's variables, so a row says what each
-call was given and what it returned without a Mac or a Postgres.
+file's own scripts, named by ORG_BELT_DIR: a `clippy-ladder.sh` whose
+functions answer from the row's variables. belt/pgrx_env.py's check and
+per-major provisioning are stand-ins that log and answer from them too,
+so a row says what each call was given and what it returned without a
+Mac or a Postgres; its derivation of the majors is the real one.
 `mise` is a stub on PATH and ORG_PYTHON a stub interpreter; both log
 what they were asked.
 
@@ -18,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import gate_surface, pgrx_postgres, rust_task, tree, typed_std
+from belt import gate_surface, pgrx_env, pgrx_postgres, rust_task, tree, typed_std
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -35,35 +37,17 @@ ALL: list[str] = ["--all-features"]
 PREPARED: list[str] = ["prepare 17"]
 NOTHING: list[str] = []
 
-PGRX_ENV = r"""
-org_pgrx_highest() {
-  cat > "${PLANT_DIR}/highest-in"
-  printf '%b' "${PLANT_HIGHEST:-}"
-  return "${PLANT_HIGHEST_STATUS:-0}"
-}
-org_pgrx_union() {
-  cat > "${PLANT_DIR}/union-in"
-  printf '%s\n' "${PLANT_UNION:-}"
-  return "${PLANT_UNION_STATUS:-0}"
-}
-org_pgrx_darwin_prepare() {
-  printf 'prepare %s\n' "$*" >> "${PLANT_DIR}/log"
-  [[ ${PLANT_PREPARE_STATUS:-0} == 0 ]] || return "${PLANT_PREPARE_STATUS}"
-  export PLANT_SDK=sdk
-  export PLANT_KEPT="${PLANT_KEPT}"
-}
-org_pgrx_major() {
-  local major=$1
-  shift
-  ( export PLANT_MAJOR="${major}"; "$@" )
-}
-"""
 MISE_STUB = r"""#!/usr/bin/env bash
 printf 'mise %s\n' "$*" >> "${PLANT_DIR}/log"
 echo '[installed]'
 exit "${PLANT_MISE_STATUS:-0}"
 """
 LADDER = r"""
+org_plant_stdin() {
+  cat > "${PLANT_DIR}/stdin"
+  printf '%s\n' "${PLANT_STDOUT:-}"
+  return "${PLANT_STDIN_STATUS:-0}"
+}
 org_clippy_ladder() { echo "-D warnings  -W x"; return "${PLANT_LADDER_STATUS:-0}"; }
 org_clippy_contradiction_count() {
   echo " 2 "
@@ -102,6 +86,44 @@ def stand_in(command: str) -> Callable[[list[str]], int]:
     return main
 
 
+def log(line: str) -> None:
+    """Append one line to the stubs' log."""
+    with Path(os.environ["PLANT_DIR"], "log").open("a", encoding="utf-8") as out:
+        out.write(f"{line}\n")
+
+
+def checked(majors: str, _env: object) -> dict[str, str]:
+    """Stand in for pgrx_env.check: log, then answer PLANT_PREPARE_STATUS.
+
+    Returns:
+        The SDK correction.
+
+    Raises:
+        pgrx_env.RefusedError: the row planted a refusal.
+
+    """
+    log(f"prepare {majors}")
+    if os.environ.get("PLANT_PREPARE_STATUS", "0") != "0":
+        raise pgrx_env.RefusedError
+    return {"PLANT_SDK": "sdk"}
+
+
+def at(major: str, _env: object) -> dict[str, str]:
+    """Stand in for pgrx_env.major_env: the major, unless refused.
+
+    Returns:
+        The major's one variable.
+
+    Raises:
+        pgrx_env.RefusedError: the row planted a refusal.
+
+    """
+    log(f"major {major}")
+    if os.environ.get("PLANT_MAJOR_REFUSED"):
+        raise pgrx_env.RefusedError
+    return {"PLANT_MAJOR": major}
+
+
 # Prints what a compile under at_major would see.
 SHOW = 'echo "major=${PLANT_MAJOR-unset} sdk=${PLANT_SDK-unset}"; exit "${1:-0}"'
 
@@ -116,10 +138,11 @@ class Planted:
         self.make_env = env
         monkeypatch.setattr(gate_surface, "main", stand_in("gate-surface"))
         monkeypatch.setattr(pgrx_postgres, "main", stand_in("pgrx-postgres"))
+        monkeypatch.setattr(pgrx_env, "check", checked)
+        monkeypatch.setattr(pgrx_env, "major_env", at)
         self.tmp = tmp_path
         self.belt = self.tmp / "belt"
         self.belt.mkdir()
-        (self.belt / "pgrx-env.sh").write_text(PGRX_ENV, encoding="utf-8")
         (self.belt / "clippy-ladder.sh").write_text(LADDER, encoding="utf-8")
         bins = self.tmp / "bin"
         bins.mkdir()
@@ -142,7 +165,6 @@ class Planted:
                 "PATH": f"{bins}:{environ['PATH']}",
                 "ORG_BELT_DIR": str(self.belt),
                 "PLANT_DIR": str(self.tmp),
-                "PLANT_KEPT": "same",
             }
         ).items():
             monkeypatch.setenv(name, value)
@@ -242,25 +264,11 @@ def test_a_belt_call_sources_the_script_and_calls_the_function(
     planted: Planted,
 ) -> None:
     """The function's status and output; stdin reaches it."""
-    os.environ |= {"PLANT_UNION": "16,17", "PLANT_UNION_STATUS": "2"}
-    got = rust_task.belt_call(rust_task.pgrx_env(), "org_pgrx_union", stdin="lines")
+    os.environ |= {"PLANT_STDOUT": "16,17", "PLANT_STDIN_STATUS": "2"}
+    ladder = rust_task.script(planted.belt, "clippy-ladder.sh")
+    got = rust_task.belt_call(ladder, "org_plant_stdin", stdin="lines")
     assert got == (2, "16,17\n")
-    assert (planted.tmp / "union-in").read_text(encoding="utf-8") == "lines"
-
-
-def test_exports_are_what_the_function_set_or_changed(planted: Planted) -> None:
-    """New and changed variables; not bash's own, not those unchanged."""
-    got = rust_task.belt_exports(rust_task.pgrx_env(), "org_pgrx_darwin_prepare", "17")
-    assert got == (0, {"PLANT_SDK": "sdk"})
-    assert planted.logged() == PREPARED
-
-
-@pytest.mark.usefixtures("planted")
-def test_a_failed_export_returns_its_status_and_nothing() -> None:
-    """The function's status, and no variable taken from it."""
-    os.environ["PLANT_PREPARE_STATUS"] = "6"
-    got = rust_task.belt_exports(rust_task.pgrx_env(), "org_pgrx_darwin_prepare", "17")
-    assert got == (6, {})
+    assert (planted.tmp / "stdin").read_text(encoding="utf-8") == "lines"
 
 
 @pytest.mark.usefixtures("planted")
@@ -306,38 +314,29 @@ def test_the_surfaces_status_is_the_helpers_else_cargos(planted: Planted) -> Non
         assert want == status
 
 
-def test_pairs_are_each_extension_and_its_major(planted: Planted) -> None:
-    """Each `spec<TAB>major` line, a blank or one-field line dropped."""
-    os.environ |= {
-        "PLANT_HIGHEST": "a@1\\t17\\n\\nb@2\\t16\\nlone\\n\\tx\\n",
-        "PLANT_UNION": "16,17",
-    }
-    got = rust_task.pgrx_pairs("surface")
+@pytest.mark.usefixtures("planted")
+def test_pairs_are_each_extension_and_its_major() -> None:
+    """Each extension at its highest major, and their union."""
+    surface = (
+        "crate\ta@1\tpgrx\t16,17\ta\n"
+        "crate\tplain@1\tplain\t-\tplain\n"
+        "crate\tb@2\tpgrx\t16\tb\n"
+    )
+    got = rust_task.pgrx_pairs(surface)
     assert got == (0, [["a@1", "17"], ["b@2", "16"]], "16,17")
-    assert (planted.tmp / "highest-in").read_text(encoding="utf-8") == "surface"
-    union_in = (planted.tmp / "union-in").read_text(encoding="utf-8")
-    assert union_in == "a@1\t17\n\nb@2\t16\nlone\n\tx\n"
-
-
-def test_a_failed_highest_stops_before_the_union(planted: Planted) -> None:
-    """The derivation's status, no pairs, and the union never asked."""
-    os.environ |= {"PLANT_HIGHEST": "a@1\\t17\\n", "PLANT_HIGHEST_STATUS": "1"}
-    assert rust_task.pgrx_pairs("surface") == (1, [], "")
-    assert not (planted.tmp / "union-in").exists()
 
 
 @pytest.mark.usefixtures("planted")
 def test_a_failed_union_is_its_status() -> None:
-    """The union's status rides back, so its caller stops."""
-    os.environ |= {"PLANT_HIGHEST": "a@1\\tnext\\n", "PLANT_UNION_STATUS": "1"}
-    status, _, _ = rust_task.pgrx_pairs("surface")
-    assert status == 1
+    """The union's red rides back as 1, so its caller stops."""
+    got = rust_task.pgrx_pairs("crate\ta@1\tpgrx\tnext\ta\n")
+    assert got == (1, [["a@1", "next"]], "")
 
 
 def test_registering_prepares_then_checks_every_majors_postgres(
     planted: Planted,
 ) -> None:
-    """The prepare's exports, the listing on pgrx-postgres's stdin."""
+    """The SDK correction, the listing on pgrx-postgres's stdin."""
     assert rust_task.register("16,17") == (0, {"PLANT_SDK": "sdk"})
     want = [
         "prepare 16,17",
@@ -348,9 +347,9 @@ def test_registering_prepares_then_checks_every_majors_postgres(
 
 
 def test_a_failed_prepare_registers_nothing(planted: Planted) -> None:
-    """The prepare's status, no exports, and no Postgres looked at."""
+    """A refused check is 1, no correction, and no Postgres looked at."""
     os.environ["PLANT_PREPARE_STATUS"] = "4"
-    assert rust_task.register("17") == (4, {})
+    assert rust_task.register("17") == (1, {})
     assert planted.logged() == PREPARED
 
 
@@ -368,11 +367,23 @@ def test_registrations_status_is_the_check_else_the_listing() -> None:
 
 
 def test_a_compile_runs_at_its_major_with_what_was_prepared(planted: Planted) -> None:
-    """org_pgrx_major given the major; the prepared variables reach it."""
+    """The major's variables and the prepared ones reach the compile."""
     bash = support.tool("bash")
     out = planted.tmp / "out"
     argv = [bash, "-c", f'{{ {SHOW}; }} > "{out}"', "show", str(FAILED_AT_MAJOR)]
     assert rust_task.at_major("17", argv, {"PLANT_SDK": "sdk"}) == FAILED_AT_MAJOR
     assert out.read_text(encoding="utf-8") == "major=17 sdk=sdk\n"
     assert rust_task.at_major("", argv[:-1], {}) == 0
-    assert out.read_text(encoding="utf-8") == "major= sdk=unset\n"
+    assert out.read_text(encoding="utf-8") == "major=unset sdk=unset\n"
+    want = ["major 17"]
+    assert want == planted.logged()
+    assert "PLANT_MAJOR" not in os.environ
+
+
+def test_a_major_that_cannot_be_provisioned_runs_nothing(planted: Planted) -> None:
+    """A refused major is 1, and the compile never starts."""
+    os.environ["PLANT_MAJOR_REFUSED"] = "1"
+    out = planted.tmp / "out"
+    argv = [support.tool("bash"), "-c", f'echo ran > "{out}"']
+    assert rust_task.at_major("17", argv, {}) == 1
+    assert not out.exists()

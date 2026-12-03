@@ -86,9 +86,7 @@ command -v cargo-pgrx > /dev/null || {
   org_finding "" "cargo-pgrx missing — a pgrx crate pins it as a build input"
   exit 1
 }
-# shellcheck source=mise/pgrx-env.sh
-. "${belt}/pgrx-env.sh"
-org_pgrx_darwin_prepare "${majors}"
+"${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env check "${majors}"
 # Every major's pin checked before anything compiles (#1940).
 installed=$(mise ls "aqua:theseus-rs/postgresql-binaries" --json)
 "${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-postgres --majors "${majors}" <<< "${installed}" > /dev/null
@@ -109,9 +107,13 @@ for target in "${targets[@]}"; do
   raw="${out}/${name}.raw.sql"
   # With its own major's ICU headers and Postgres, in a subshell
   # (#1774, #1940).
-  org_pgrx_major "${major}" cargo pgrx schema "pg${major}" --package "${name}" \
-    --manifest-path "${dir}/Cargo.toml" \
-    --no-default-features --features "pg${major}" --out "${raw}"
+  (
+    envs=$("${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env env "${major}") || exit 1
+    eval "${envs}"
+    cargo pgrx schema "pg${major}" --package "${name}" \
+      --manifest-path "${dir}/Cargo.toml" \
+      --no-default-features --features "pg${major}" --out "${raw}"
+  )
   if "${ORG_PYTHON}" -I "${belt%/*}/belt" pg-schema "${mode}" "${raw}" "${snapshot}"; then
     done_list="${done_list} ${name}(pg${major})"
   else

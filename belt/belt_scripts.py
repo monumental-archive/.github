@@ -4,7 +4,7 @@ A helper that runs a script beside it (a `.sh` it sources or runs, a
 `.py` it starts under an interpreter) reaches the script's path here,
 with the file name as a string literal:
 
-    belt_call(script(belt(), "pgrx-env.sh"), "org_pgrx_union")
+    belt_call(script(belt(), "clippy-ladder.sh"), "org_clippy_ladder")
     subprocess.run([str(script(HERE, "record-draft.sh"))], check=False)
 
 belt/python_runs.py reads that literal as the run, and nothing else:

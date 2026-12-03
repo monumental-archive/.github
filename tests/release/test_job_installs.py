@@ -1056,7 +1056,7 @@ def test_a_tool_named_only_in_a_comment_is_not_a_call(env: support.Env) -> None:
 def test_every_gate_list_installs_what_it_calls(
     workflow: str, job_id: str, env: support.Env
 ) -> None:
-    """The real jobs against pgrx-test.sh and pgrx-env.sh."""
+    """The real jobs against pgrx-test.sh and belt/pgrx_env.py."""
     assert strings() == uninstalled(workflow, job_id, load(workflow)[job_id], env=env)
 
 
@@ -1081,18 +1081,18 @@ def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
 ) -> None:
     """The reader follows a script's code, never its comments (#1408).
 
-    pgrx-env.sh's comments name `coverage:check` and its siblings.
-    `scripts()` once reassigned the text it searched for task names to
-    each followed file's whole source, comments included, so a step
-    sourcing it seemed to reach coverage-measure.sh and call Go. It
-    runs no `cargo pgrx` since #1940: the tasks that source it do.
+    coverage-run.sh's comments name `coverage:check`. `scripts()` once
+    reassigned the text it searched for task names to each followed
+    file's whole source, comments included, so a step sourcing such a
+    script (pgrx-env.sh, until #2191) seemed to reach
+    coverage-measure.sh and call Go.
     """
     job: Job = {
-        "steps": [{"name": "Planted", "run": '. "${ORG_BELT_DIR}/pgrx-env.sh"'}]
+        "steps": [{"name": "Planted", "run": '. "${ORG_BELT_DIR}/coverage-run.sh"'}]
     }
-    assert ({"jq"}, {"rust", "postgresql-binaries"}) == calls(
-        job, carries=True, env=env
-    )
+    assert "coverage:check" in (CANON / "mise" / "coverage-run.sh").read_text("utf-8")
+    nothing: tuple[set[str], set[str]] = (set(), set())
+    assert nothing == calls(job, carries=True, env=env)
 
 
 def test_a_leg_installs_rust_cargo_pgrx_and_its_postgres() -> None:
@@ -1577,7 +1577,7 @@ def planted_shell(
 def test_a_local_assignment_message_is_not_a_call(
     canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`local x="${V:?…}"`, the pgrx-env.sh shape."""
+    """`local x="${V:?…}"`, the shape of a sourced library's guard."""
     helper = 'f() {\n  local x="${V:?run: lefthook run post-checkout}"\n}\n'
     assert strings() == planted_shell(
         helper, canon=canon, env=env, monkeypatch=monkeypatch
