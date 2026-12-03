@@ -195,7 +195,7 @@ def test_agreement_passes_with_a_line_per_repository(
             "configuration 265775, enforced\n"
         ) in out
     assert (
-        f"org-private.json: 20 fields equal configuration {PRIVATE_CID} "
+        f"org-private.json: 23 fields equal configuration {PRIVATE_CID} "
         "(the default for new private repositories), nothing unstated"
     ) in out
     assert (
