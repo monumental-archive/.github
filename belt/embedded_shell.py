@@ -943,6 +943,26 @@ def resolved(
     return out if out.is_absolute() else config_root(path) / out
 
 
+def own_belt(data: dict[str, object], path: Path) -> dict[str, str]:
+    """Name the belt a config is, where its own `[env]` says it is one.
+
+    ORG_BELT_DIR is the directory of the belt config that defines it, so
+    a tracked config defining it resolves `{{ env.ORG_BELT_DIR }}` to
+    its own directory: the tree under review, never the belt the
+    environment carries (in CI the delivered `.org-canon`, locally the
+    pin's cache tree), whose files are another commit's.
+
+    Returns:
+        ORG_BELT_DIR as this config's own directory, or nothing.
+
+    """
+    env = data.get("env")
+    tables = env if decoded.is_array(env) else [env]
+    if any(decoded.is_object(t) and "ORG_BELT_DIR" in t for t in tables):
+        return {"ORG_BELT_DIR": str(path.parent)}
+    return {}
+
+
 def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
     """Read the task shell one mise config declares.
 
@@ -967,6 +987,7 @@ def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
         raise decoded.UndecodableError(msg)
     bodies: list[TaskBody] = []
     findings: list[str] = []
+    given = own_belt(data, path)
     for name, task in tasks.items():
         if not decoded.is_object(task):
             continue
@@ -979,7 +1000,7 @@ def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
         raw = task.get("file")
         if not isinstance(raw, str):
             continue
-        target = resolved(raw, path)
+        target = resolved(raw, path, given)
         if isinstance(target, str) or not target.is_file():
             why = target if isinstance(target, str) else f"{target} is not a file"
             findings.append(f"{path}: task '{name}': {why}")
