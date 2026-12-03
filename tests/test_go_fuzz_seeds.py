@@ -293,10 +293,25 @@ def test_go_missing_with_go_mod_tracked_is_refused(go_fuzz_seeds: GoFuzzSeeds) -
     assert (code, out, err, calls) == (1, "", NO_GO, [])
 
 
-def test_no_go_mod_skips(go_fuzz_seeds: GoFuzzSeeds) -> None:
-    """No module tracked: skipped before go is consulted."""
-    code, out, err, calls = go_fuzz_seeds.run_lint(with_go=False)
-    assert (code, out, err, calls) == (0, NO_MOD, "", [])
+def test_no_go_mod_skips(
+    go_fuzz_seeds: GoFuzzSeeds, env: support.Env, task_run: support.TaskRunner
+) -> None:
+    """No module tracked: the task file skips before the belt or go is run.
+
+    The skip stays in the task file, where mise/gate-tools.toml's table
+    test reads it (#1410), so this row runs the file.
+    """
+    as_mise = task_run("lint:go-fuzz-seeds")
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=go_fuzz_seeds.root,
+        env=env(**GIT_ISOLATED) | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (0, NO_MOD, "")
+    assert not go_fuzz_seeds.log.exists()
 
 
 def test_targets_no_package_line_owns_are_red(go_fuzz_seeds: GoFuzzSeeds) -> None:

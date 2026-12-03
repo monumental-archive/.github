@@ -1,8 +1,9 @@
 """lint:go-fuzz-seeds: every Go fuzz target's seed corpus passes, race on.
 
 The task's comment in mise/config.toml has the reasons (#445, #1413);
-this is its body's logic (#2191). The modules and their two guards are
-belt/go_modules.py's. In each module, in order:
+this is its body's logic (#2191). The task file skips when no go.mod
+is tracked; the modules and the missing-go red are belt/go_modules.py's.
+In each module, in order:
 
   `go test -list '^Fuzz' ./...` names the targets; a listing that
   fails is red, printed above the finding, never a shorter list;
@@ -113,8 +114,8 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt go-fuzz-seeds", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    status, directories = go_modules.found(NAME)
-    if not directories:
+    status, directories = go_modules.found()
+    if status:
         return status
     total = 0
     for directory in directories:
