@@ -557,12 +557,10 @@ jobs:
       # regenerates them from a template: on #574 a manual retitle was
       # reverted by Renovate two minutes later, so this step blocked a
       # merge nobody present could unblock. Validating an output is
-      # right exactly when the author is here to act on the error.
-      # Machine-minted subjects are bounded at their INPUTS instead —
-      # lint:subject-budget proves, on the pull request that introduces
-      # a dependency, that every title the owned template could mint
-      # for it fits. By the time the bot runs, there is nothing to
-      # catch. Once per run: the lint leg's (#1740), its first shard's
+      # right exactly when the author is here to act on the error. A
+      # bot's title merges at any length; default.json's owned template
+      # and its short commitMessageTopic names are what keep it readable
+      # (#2235). Once per run: the lint leg's (#1740), its first shard's
       # (#2049).
       - name: The squash message is the PR title and body — hold it to the commit canon
         if: >-

@@ -13,11 +13,10 @@ combine into the dependency.
 Renovate compiles matchStrings with RE2; Python's `re` is not RE2. Two
 consequences, both handled here rather than assumed. A named group is
 `(?<name>…)` in the preset and `(?P<name>…)` to Python, so the
-patterns are translated by subject_budget's own JS_GROUP (the one place
-the belt already does that) and by nothing else. And a construct RE2
-lacks — lookaround, atomic groups, backreferences — would pass here and
-match nothing for Renovate, so every pattern is refused by name if it
-carries one.
+patterns are translated by JS_GROUP below and by nothing else. And a
+construct RE2 lacks — lookaround, atomic groups, backreferences — would
+pass here and match nothing for Renovate, so every pattern is refused
+by name if it carries one.
 
 The fixtures are the shapes as tracked: edtf's Postgres array and ICU
 table on its main (2026-11-20), and #1774's two-table ICU array.
@@ -43,7 +42,6 @@ import re
 import pytest
 
 from belt import decoded, typed_std
-from belt.subject_budget import JS_GROUP
 from tests import support
 
 PRESET = support.CANON / "default.json"
@@ -57,6 +55,9 @@ PGRX = "https://github.com/pgcentralfoundation/pgrx"
 # What RE2 refuses that Python accepts: lookahead and lookbehind, atomic
 # groups, numbered and named backreferences.
 NOT_RE2 = re.compile(r"\(\?<?[=!]|\(\?>|\\[1-9]|\\k<|\(\?P=")
+# A named group's opening as the preset writes it, `(?<name>`: rewritten
+# to Python's `(?P<name>`, the whole of the difference for these patterns.
+JS_GROUP = re.compile(r"\(\?<(?=[A-Za-z_])")
 
 POSTGRES_FIVE = """\
 [tools]

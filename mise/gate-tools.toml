@@ -255,7 +255,7 @@ tasks = []
 when = []
 
 [tools.python]
-# Every belt helper; lint:subject-budget runs one with no guard.
+# Every belt helper; lint:test-adoption runs one with no guard.
 tasks = [
   "break:check",
   "coverage:check",
@@ -293,7 +293,6 @@ tasks = [
   "lint:shell-embedded",
   "lint:signer-pin",
   "lint:sql",
-  "lint:subject-budget",
   "lint:task-shell",
   "lint:template-pins",
   "lint:test-adoption",

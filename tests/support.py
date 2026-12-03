@@ -123,7 +123,7 @@ GIT_FATAL = 128  # git's, for a fatal error
 
 # A belt command as a call site names it (#2177): the launcher's
 # directory, then the command, `"${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt"
-# subject-budget`. The directory may be spelled any way that ends `/belt`.
+# testing-adoption`. The directory may be spelled any way that ends `/belt`.
 LAUNCHED = re.compile(r'/belt"?\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\b')
 
 

@@ -53,16 +53,16 @@ def test_a_planted_belt_on_pythonpath_never_answers(
     planted = tmp_path / "belt"
     planted.mkdir()
     (planted / "__init__.py").write_text("", encoding="utf-8")
-    (planted / "subject_budget.py").write_text(
+    (planted / "testing_adoption.py").write_text(
         "def main(argv):\n    print('planted')\n    return 0\n", encoding="utf-8"
     )
     done = run(
-        "subject-budget", "--no-such-flag", PYTHONPATH=str(tmp_path), make_env=env
+        "testing-adoption", "--no-such-flag", PYTHONPATH=str(tmp_path), make_env=env
     )
     assert "planted" not in done.stdout
     assert done.stderr == (
-        "usage: belt subject-budget [-h]\n"
-        "belt subject-budget: error: unrecognized arguments: --no-such-flag\n"
+        "usage: belt testing-adoption [-h]\n"
+        "belt testing-adoption: error: unrecognized arguments: --no-such-flag\n"
     )
     assert done.returncode == support.USAGE
 
@@ -106,8 +106,8 @@ def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
             id="a flag",
         ),
         pytest.param(
-            ["subject_budget"],
-            f"{USAGE}belt: error: unknown command 'subject_budget'\n",
+            ["testing_adoption"],
+            f"{USAGE}belt: error: unknown command 'testing_adoption'\n",
             id="underscores",
         ),
         pytest.param(

@@ -21,7 +21,7 @@
       "extractVersion": "^v(?<version>.+)$"
     },
     {
-      "description": "In the canon the belt IS the released artifact, so a mise pin is a change to shipped bytes and mints `fix` (#668). The org preset answers `chore` here because #558's per-manager proxy was evaluated once, org-wide, for repos whose released artifacts contain no belt tools — correct there, wrong in the one repo that ships the belt. Measured 2026-08-21: trivy 0.74.0, ruff 0.16.3 and mise 2026.8.10 sat merged on main behind a v1.51.0 tag every consumer's gate still pinned, all `chore`, nothing derived — a vulnerability scanner going stale in every gate in the org. Repo config resolves after the preset, so this overrides the top-level `chore` for the mise manager alone; the scope stays the preset's, giving `fix(deps):`, two columns NARROWER than `chore(deps):`, so nothing lint:subject-budget already passes can widen. `github:monumental-archive/stele` is a mise pin and takes `fix` with the rest — the release engine is belt bytes, and no canon release moves it, so there is no loop to guard.",
+      "description": "In the canon the belt IS the released artifact, so a mise pin is a change to shipped bytes and mints `fix` (#668). The org preset answers `chore` here because #558's per-manager proxy was evaluated once, org-wide, for repos whose released artifacts contain no belt tools — correct there, wrong in the one repo that ships the belt. Measured 2026-08-21: trivy 0.74.0, ruff 0.16.3 and mise 2026.8.10 sat merged on main behind a v1.51.0 tag every consumer's gate still pinned, all `chore`, nothing derived — a vulnerability scanner going stale in every gate in the org. Repo config resolves after the preset, so this overrides the top-level `chore` for the mise manager alone; the scope stays the preset's, giving `fix(deps):`, two columns NARROWER than `chore(deps):`. `github:monumental-archive/stele` is a mise pin and takes `fix` with the rest — the release engine is belt bytes, and no canon release moves it, so there is no loop to guard.",
       "matchManagers": ["mise"],
       "semanticCommitType": "fix"
     },
@@ -41,7 +41,7 @@
       "semanticCommitType": "fix"
     },
     {
-      "description": "The PL/pgSQL coverage leg's test database (#2163), docker/plpgsql-coverage-image.toml: its topic is the image's short name, because the owned template would render the full `ghcr.io/monumental-archive/monumental-archive-db` past 72 columns (lint:subject-budget measured 92). Selected by file, the base-image rule's precedent. It is a test input, never shipped, so it keeps the preset's `chore`.",
+      "description": "The PL/pgSQL coverage leg's test database (#2163), docker/plpgsql-coverage-image.toml: its topic is the image's short name, because the owned template would render the full `ghcr.io/monumental-archive/monumental-archive-db` past 72 columns (92). Selected by file, the base-image rule's precedent. It is a test input, never shipped, so it keeps the preset's `chore`.",
       "matchFileNames": ["docker/plpgsql-coverage-image.toml"],
       "commitMessageTopic": "monumental-archive-db"
     },

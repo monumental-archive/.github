@@ -7,11 +7,10 @@
 # It exists because the canon acquired a unit-testable corpus. #392's
 # close-out recorded the opposite — "two Python belt helpers, no
 # unit-testable corpus of its own" — and that was true of a 100-line
-# skip-emitter and a shell extractor. `belt/subject_budget.py` is 700
-# lines of manager walks, template resolution and budget arithmetic
-# whose skip-clean guards are exactly the class #364 named: the least
-# exercised code in the org, where a guard that skips when it should run
-# looks precisely like success.
+# skip-emitter and a shell extractor. The belt's Python helpers are now
+# a package of their own (`belt/`), whose skip-clean guards are exactly
+# the class #364 named: the least exercised code in the org, where a
+# guard that skips when it should run looks precisely like success.
 #
 # No `[tools]` here on purpose: every tool this repo uses is the org's,
 # pinned in mise/config.toml beside mise.lock, and a second tool table
