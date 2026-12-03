@@ -1064,8 +1064,8 @@ The canary's message was friendlier than the failures that replace it —
 it named both carriers and said which to fix. `unknown command: ci` is
 loud and terser. The messages that used to defer to it by name
 (`identity.sh`, `committed.sh`, a Python helper twice since deleted
-by #2235, `audit:go-vulns`) now state both carriers in place, so the guidance
-survives at the points a reader actually meets it.
+by #2235, `audit:go-vulns`) now state both carriers in place, so the
+guidance survives at the points a reader actually meets it.
 
 **This is not a verdict against canaries as a class**, and the contrast
 is the whole reason to record it. `audit:blast-radius` pins a
@@ -3073,10 +3073,10 @@ Measured 2026-11-20 on Python 3.15.2:
   time, 34 mutants, all judged, the child-only function's mutants
   killed. Two canon helpers against their own test files:
   `belt/squash_message.py` 52 mutants, 47 killed, 5 survived, 24 s;
-  a helper since deleted (#2235) 577, 429 killed, 148 survived, 139 s. The
-  tree was clean after both. The leg itself reproduced the first on
-  the Mac, judging each mutant against the test files coverage shows
-  reaching its line: 52, 47, 5, in 80 s.
+  a helper since deleted (#2235) 577, 429 killed, 148 survived,
+  139 s. The tree was clean after both. The leg itself reproduced the
+  first on the Mac, judging each mutant against the test files
+  coverage shows reaching its line: 52, 47, 5, in 80 s.
 - **The bytecode trap.** The first scratch run reported 13 survivors,
   9 of them wrong: a mutant the same size as the last, written in the
   same second, is served from the cached `.pyc` (Python checks the
