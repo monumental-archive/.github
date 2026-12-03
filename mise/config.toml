@@ -94,94 +94,64 @@ aqua.registries = [
 # subprocesses mise itself spawns to INSTALL tools — verified by setting an
 # absurd cutoff here and watching the pipx install fail (#82).
 [env]
-# WHERE THE BELT IS, resolved once here so no task ever resolves it again.
+# WHERE THE BELT IS, stated by whatever put the belt in place (#2190).
 #
 # Every config that only a belt tool reads is delivered FROM the canon at
 # run time rather than copied into each repo — so there is no second copy
-# to drift, and nothing to write a drift check about. That was impossible
-# until this line: mise has no template for a global config's own
-# directory ({{config_root}} is the home directory for one), so tasks
-# had begun carrying their own resolution blocks. Six of them, at the
-# point this replaced them.
-#
-# Three carriers, one expression, first found wins (#1686, #1739):
-#   1. MISE_GLOBAL_CONFIG_FILE: CI, the canon tree that
-#      `$/.github/actions/canon` linked.
-#   2. The working tree's own mise/config.toml with clippy.toml beside
-#      it: the canon and its worktrees, where the tree is the belt.
-#   3. The working tree's `.config/mise/conf.d/belt.toml` link, which the
-#      org hooks point at the cache tree of the gate stub's pinned sha:
-#      mise loads that link as a project config, and this follows it,
-#      so the tasks and ORG_BELT_DIR name one tree.
-# Nothing else. A clone with none of the three has no belt, and its
-# unset messages say how to make the link: `lefthook run post-checkout`.
-# There is no fourth source on the machine (#1739): one that answered
-# an unlinked clone would answer it with an unpinned belt, which is what
-# #1686 ended.
-# mise runs this exec in the directory of the config file that defines
-# it, whatever the shell's or the task's working directory (measured on
-# #1686, mise 2026.11.7): `<clone>/.config/mise/conf.d` for the link,
-# `<canon>/mise` for the canon's own file. So `git rev-parse` in 2 and 3
-# names the clone the config belongs to.
-# git's own repository variables are unset for that one question
-# (#1744). A hook in a linked worktree is handed GIT_DIR with no
-# GIT_WORK_TREE, and git then calls the directory it stands in the top
-# level: conf.d itself, where no link is found, so no belt answered a
-# pre-push from a worktree. Unset, git discovers the clone from the
-# directory, which is what 2 and 3 mean. The list is git's own
-# (`rev-parse --local-env-vars`), not one written here, and the unset
-# lives inside the command substitution, so nothing leaks.
-# The belt is identified by a file only the belt has (clippy.toml), so a
-# link to a tree that is no belt answers nothing. Empty when the belt
-# did not arrive — which is not a quiet state: `ci` is itself
-# belt-defined, so a tree with no belt dies at `mise run ci` as an
-# unknown command, before any lint task exists to skip (measured
-# 2026-08-21 in a consumer tree with `MISE_GLOBAL_CONFIG_FILE=/dev/null`:
-# `mise ERROR unknown command: ci`, exit 1). The canon's own checkout
-# cannot reach that state — mise loads `mise/config.toml` from the
-# project root as a local config, the same filename fact stated above.
-#
-# "Empty" must mean exit 0 with no output, not exit 1: mise runs this under
-# `sh -o errexit`, and a template that exits nonzero aborts EVERY mise
-# invocation of this config — including Renovate's `mise lock`, which runs
-# in a container with neither carrier present (#569, measured on #567). The
-# not-found branches are therefore `if`-guarded, never bare AND-lists whose
-# failure errexit promotes to a crash, and `git` and `readlink`, which may
-# be absent or find nothing, end in `|| true`.
-ORG_BELT_DIR = '''{{ exec(command=`d="${MISE_GLOBAL_CONFIG_FILE:-}"; if [ -z "$d" ]; then t=$(unset $(git rev-parse --local-env-vars 2>/dev/null || true); git rev-parse --show-toplevel 2>/dev/null || true); if [ -n "$t" ] && [ -f "$t/mise/config.toml" ] && [ -f "$t/mise/clippy.toml" ]; then d="$t/mise/config.toml"; elif [ -n "$t" ] && [ -L "$t/.config/mise/conf.d/belt.toml" ]; then l=$(readlink "$t/.config/mise/conf.d/belt.toml" || true); case "$l" in /*) ;; *) l="$t/.config/mise/conf.d/$l" ;; esac; if [ -f "$(dirname "$l")/clippy.toml" ]; then d="$l"; fi; fi; fi; if [ -n "$d" ] && [ -d "$(dirname "$d")" ]; then cd "$(dirname "$d")" && pwd; fi`) }}'''
-# A BELT REFUSES TO ANSWER FOR ANOTHER PIN (#1988). The link above is
-# derived from the gate stub, and the hooks re-derive it at every hook
-# (lefthook/org-hooks.yml); between hooks a tree's pin can move with no
-# hook at all (`git reset`, a commit to the stub, a worktree a tool
-# made), and a tree with no link of its own is answered by a parent
-# checkout's link when mise walks up to it. This holds one line when the
-# belt arrived by the link (carrier 3) and is not the tree the invoking
-# tree's own gate stub pins; mise/findings.sh, which BASH_ENV sources
-# before every task body, prints it and exits 1, so every belt task, ci
-# included, refuses by name. Otherwise it is empty: carrier 1 (named on
-# purpose), carrier 2 (the canon is its own belt), no belt, no pin.
+# to drift, and nothing to write a drift check about. mise has no
+# template for a global config's own directory ({{config_root}} is the
+# home directory for one), so the path is stated by the carrier, and the
+# belt works out nothing. Three carriers, each of which already knows it:
+#   1. CI: MISE_GLOBAL_CONFIG_FILE names the belt's config.toml in the
+#      canon tree `$/.github/actions/canon` delivered. The directory of
+#      that file is the statement; nothing else is exported.
+#   2. The canon's checkout: its tracked root mise.toml states its own
+#      `mise/`.
+#   3. A linked clone: the org hooks' `belt` job writes
+#      `.config/mise/conf.d/belt-dir.toml` beside the two links it makes,
+#      stating the cache tree's `mise/` and the pin's sha (ORG_BELT_PIN).
+# 2 and 3 each state `get_env(MISE_GLOBAL_CONFIG_FILE)` first, so a
+# carrier that names a config file wins over the other two. With no
+# carrier this is empty, and exit 0: every mise command, Renovate's
+# `mise lock` included, still runs (#569). A belt linked from the
+# machine's own conf.d states nothing, so it answers nothing (#1739). A
+# task in a clone with no statement dies on its own unset message, which
+# names the remedy: `lefthook run post-checkout`.
+ORG_BELT_DIR = "{{ env.ORG_BELT_DIR | default(value=get_env(name='MISE_GLOBAL_CONFIG_FILE', default='') | dirname) }}"
+# A BELT REFUSES TO ANSWER FOR ANOTHER PIN (#1988). The link and its
+# statement are derived from the gate stub, and the hooks re-derive them
+# at every hook (lefthook/org-hooks.yml); between hooks a tree's pin can
+# move with no hook at all (`git reset`, a commit to the stub, a
+# worktree a tool made), and a tree with no link of its own is answered
+# by a parent checkout's link when mise walks up to it. mise loads
+# configs from fixed files only, so this check runs at every task. It
+# holds one line when the belt was stated with a pin (ORG_BELT_PIN,
+# carrier 3) that is not the pin the invoking tree's own gate stub
+# names; mise/findings.sh, which BASH_ENV sources before every task
+# body, prints it and exits 1, so every belt task, ci included, refuses
+# by name. Otherwise it is empty: carrier 1 (named on purpose), carrier
+# 2 (the canon is its own belt), no statement, no pin.
 # The invoking tree is `{{ cwd }}`, mise's directory of invocation:
 # the exec itself runs in the config's directory (measured 2026-11-22 on
 # mise 2026.11.8: `{{ cwd }}` gave the shell's directory, `pwd` in the
 # exec gave the config's), which for a parent's link is the parent. It
 # is spliced in single-quoted, each `'` closed and reopened. The pin is
-# read by the expression the hooks' `belt` job uses, spelt without a
-# backslash, which Tera refuses, from the TRACKED workflows only
-# (`git grep`, never a glob over the directory, which reads an
-# untracked stray as readily; #2018); the belt's sha is the name of the cache
-# tree ORG_BELT_DIR sits in (`org-belt/<sha>/mise`), and any other tree
-# is named by its path. Exit 0 with no output on every failure, like
-# every exec here (#569): `mise env`, `mise install` and Renovate's
-# `mise lock` never run a task, so they never refuse.
-ORG_BELT_REFUSED = '''{{ exec(command=`c='` ~ cwd | replace(from=`'`, to=`'"'"'`) ~ `'; b="${ORG_BELT_DIR:-}"; if [ -z "${MISE_GLOBAL_CONFIG_FILE:-}" ] && [ -n "$b" ] && cd "$c" 2>/dev/null; then t=$(unset $(git rev-parse --local-env-vars 2>/dev/null || true); git rev-parse --show-toplevel 2>/dev/null || true); if [ -n "$t" ] && { [ ! -f "$t/mise/config.toml" ] || [ ! -f "$t/mise/clippy.toml" ]; }; then p=$(unset $(git rev-parse --local-env-vars 2>/dev/null || true); git -C "$t" grep -h -I -e '' -- '.github/workflows/*.y*ml' 2>/dev/null | grep -oE 'uses:[[:space:]]*[^[:space:]/]+/[^[:space:]/]+/[.]github/workflows/ci[.]ya?ml@[0-9a-f]+' | sed -n 1p || true); p="${p##*@}"; a=$(dirname "$b"); n=$(basename "$a"); case "$n" in ""|*[!0-9a-f]*) n="$a" ;; esac; if [ -n "$p" ] && [ "$n" != "$p" ]; then echo "the belt answering is $n; this tree pins $p. Run: lefthook run post-checkout"; fi; fi; fi`) }}'''
+# read by the pattern the hooks' `belt` job uses, the same text in both
+# (`[.]` for a dot: Tera refuses a backslash), from the TRACKED
+# workflows only (`git grep`, never a glob over the directory, which
+# reads an untracked stray as readily; #2018). Exit 0 with no output on
+# every failure, like every exec here (#569): `mise env`, `mise install`
+# and Renovate's `mise lock` never run a task, so they never refuse.
+ORG_BELT_REFUSED = '''{{ exec(command=`c='` ~ cwd | replace(from=`'`, to=`'"'"'`) ~ `'; n="${ORG_BELT_PIN:-}"; if [ -z "${MISE_GLOBAL_CONFIG_FILE:-}" ] && [ -n "$n" ] && cd "$c" 2>/dev/null; then t=$(unset $(git rev-parse --local-env-vars 2>/dev/null || true); git rev-parse --show-toplevel 2>/dev/null || true); if [ -n "$t" ] && { [ ! -f "$t/mise/config.toml" ] || [ ! -f "$t/mise/clippy.toml" ]; }; then p=$(unset $(git rev-parse --local-env-vars 2>/dev/null || true); git -C "$t" grep -h -I -e '' -- '.github/workflows/*.y*ml' 2>/dev/null | grep -oE 'uses:[[:space:]]*[^[:space:]/]+/[^[:space:]/]+/[.]github/workflows/ci[.]ya?ml@[0-9a-f]+' | sed -n 1p || true); p="${p##*@}"; if [ -n "$p" ] && [ "$n" != "$p" ]; then echo "the belt answering is $n; this tree pins $p. Run: lefthook run post-checkout"; fi; fi; fi`) }}'''
 # WHERE THE CANON TREE IS, derived from the belt and never resolved a
 # second time. The belt is one directory inside the canon; the tasks
 # that need the canon proper need what sits BESIDE it — slsa/ policies,
-# release/, security/. Both carriers put the belt inside a full canon
+# release/, security/. Every carrier states a belt inside a full canon
 # tree by construction: CI's `$/.github/actions/canon` refuses any tree
-# with no mise/config.toml before linking it, and locally the clone's
-# link points into the cache tree of a canon commit. So this is a dirname, not a second
-# search, and it cannot disagree with ORG_BELT_DIR about which tree is
+# with no mise/config.toml before linking it, the canon's checkout is
+# one, and a clone's belt-dir.toml names the cache tree of a canon
+# commit. So this is a dirname, not a second search, and it cannot
+# disagree with ORG_BELT_DIR about which tree is
 # in play. Empty when the belt did not arrive, for the same #569 reason
 # stated above — `dirname` of empty is empty, not an error.
 ORG_CANON_DIR = "{{ env.ORG_BELT_DIR | dirname }}"
@@ -231,8 +201,9 @@ ORG_COVERAGE_RUN = "{% set gate = get_env(name='ORG_GATE_COVERAGE_RUN', default=
 # with no source line of its own. A source line
 # per body would grow every body lint:task-shell holds to its debt.
 # The file is the belt's own (mise/findings.sh), located through
-# ORG_BELT_DIR like every delivered config, so it holds through the
-# conf.d link locally and MISE_GLOBAL_CONFIG_FILE in CI. Empty when the
+# ORG_BELT_DIR like every delivered config, so it holds wherever that
+# is stated: the clone's belt-dir.toml, the canon's root mise.toml,
+# MISE_GLOBAL_CONFIG_FILE in CI. Empty when the
 # belt did not arrive, and an empty BASH_ENV sources nothing. The cost,
 # accepted: a fault in findings.sh, workflow-command.sh or tracked.sh
 # reaches every bash under the belt's environment. A `sh` script is

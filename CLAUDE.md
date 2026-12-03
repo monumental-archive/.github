@@ -49,8 +49,9 @@ shared lives here and nowhere else. Five layers:
    `belt/` at the tree root, run one way,
    `"${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" <command>`, and tested in
    process by pytest under `tests/` (#2177). Those configs are DELIVERED, never
-   copied: `ORG_BELT_DIR` is computed once in the belt's `[env]` and
-   every task passes the file to its tool, so no repo carries a second
+   copied: `ORG_BELT_DIR` is stated by whatever put the belt in place
+   and read once in the belt's `[env]` (#2190), and every task passes
+   the file to its tool, so no repo carries a second
    copy that can drift (#445). The
    test for whether a config lives here is who reads it and whose it is:
    a file GitHub, a git hook or the release script reads stays in the
@@ -60,7 +61,8 @@ shared lives here and nowhere else. Five layers:
    layer every repo and every machine consumes — exact pins, per-platform
    checksums, GitHub attestations. Consumed locally through each clone's
    own link — `.config/mise/conf.d/belt.toml` and `.config/mise/mise.lock`
-   into the machine's cache tree of the sha the gate stub pins, derived
+   into the machine's cache tree of the sha the gate stub pins, stated
+   beside them in `.config/mise/conf.d/belt-dir.toml`, derived
    by the org hooks at every hook and checked by every belt task, which
    refuses a belt that is not its tree's pin (#1686, #1988) — and in CI
    via `MISE_GLOBAL_CONFIG_FILE`. There is no machine-wide belt: a

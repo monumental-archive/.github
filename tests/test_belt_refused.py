@@ -1,20 +1,23 @@
 """Table tests for a belt that refuses to answer for another pin (#1988).
 
-The belt's `[env]` sets ORG_BELT_REFUSED to one line when the belt
-arrived by the clone's link (carrier 3) and is not the cache tree the
-invoking tree's own gate stub pins; mise/findings.sh, which BASH_ENV
-sources before every task body, prints it and exits 1. So a belt task
-refuses in a tree whose link names another pin's belt, and in a nested
-worktree with no link of its own whose parent's belt answers.
+The belt's `[env]` sets ORG_BELT_REFUSED to one line when the belt was
+stated with a pin (ORG_BELT_PIN, the clone's `belt-dir.toml`, #2190)
+that is not the pin the invoking tree's own gate stub names;
+mise/findings.sh, which BASH_ENV sources before every task body, prints
+it and exits 1. So a belt task refuses in a tree whose statement names
+another pin, and in a nested worktree with no link of its own whose
+parent's belt answers.
 
 Each row plants a consumer and the cache trees of two shas, A and B,
 each a whole belt (support.belt) whose config.toml is a stub holding
 the belt's REAL `ORG_BELT_DIR`, `ORG_BELT_REFUSED` and `BASH_ENV`
 lines and its `[task_config]` shell, read out of mise/config.toml, plus
-one task. A real mise renders the templates, as it does for every task
-(`{{ cwd }}` is mise's own, so nothing else renders it truly); the
-value it renders is then handed to the task body as mise hands it,
-under support.task_run, and one row runs the task through mise itself.
+one task. A link is planted as the hooks' `belt` job makes it: the link
+and the statement beside it (support.belt_statement). A real mise
+renders the templates, as it does for every task (`{{ cwd }}` is mise's
+own, so nothing else renders it truly); the value it renders is then
+handed to the task body as mise hands it, under support.task_run, and
+one row runs the task through mise itself.
 """
 
 from __future__ import annotations
@@ -44,28 +47,11 @@ def belt_lines() -> str:
     Returns:
         A TOML document: the three `[env]` lines and the task shell.
 
-    Raises:
-        AssertionError: a line is not one line in mise/config.toml.
-
     """
-    text = (CANON / "mise" / "config.toml").read_text("utf-8")
-    lines = text.splitlines()
-    found: dict[str, str] = {}
-    for key in ("ORG_BELT_DIR", "ORG_BELT_REFUSED", "BASH_ENV", "shell"):
-        hits = [ln for ln in lines if ln.startswith(f"{key} = ")]
-        if len(hits) != 1:
-            msg = f"mise/config.toml holds {len(hits)} `{key} = ` lines, not one"
-            raise AssertionError(msg)
-        found[key] = hits[0]
-    # The lines must say what the parsed belt says, so a line split over
-    # several would be caught here rather than planted half.
-    belt = decoded.load_toml(text)
-    env = decoded.as_object(belt["env"], "the belt's [env]")
-    for key in ("ORG_BELT_DIR", "ORG_BELT_REFUSED", "BASH_ENV"):
-        stub = decoded.load_toml(found[key])
-        if stub[key] != env[key]:
-            msg = f"the `{key} = ` line is not the whole value"
-            raise AssertionError(msg)
+    config = CANON / "mise" / "config.toml"
+    found = support.config_lines(
+        config, "env", "ORG_BELT_DIR", "ORG_BELT_REFUSED", "BASH_ENV"
+    ) | support.config_lines(config, "task_config", "shell")
     return (
         "[env]\n"
         f"{found['ORG_BELT_DIR']}\n"
@@ -174,11 +160,18 @@ class Planted:
         stub(tree, sha)
         self.git(tree, "add", ".github/workflows/gate.yml")
 
-    def link(self, tree: Path, sha: str) -> None:
-        """Point `tree`'s belt link into the cache tree of `sha`."""
+    def link(self, tree: Path, sha: str, belt: Path | None = None) -> None:
+        """Link `tree` to a belt, stating it with `sha` as the hook does.
+
+        The belt is the cache tree of `sha` unless `belt` names another.
+        """
+        where = belt or self.trees[sha]
         conf = tree / ".config" / "mise" / "conf.d"
         conf.mkdir(parents=True, exist_ok=True)
-        (conf / "belt.toml").symlink_to(self.trees[sha] / "mise" / "config.toml")
+        (conf / "belt.toml").symlink_to(where / "mise" / "config.toml")
+        (conf / "belt-dir.toml").write_text(
+            support.belt_statement(where, sha), encoding="utf-8"
+        )
 
     def mise(
         self, where: Path, *args: str, **extra: str
@@ -250,6 +243,21 @@ def test_a_link_to_another_pin_refuses(planted: Planted) -> None:
     planted.assert_refused(planted.repo, A, B)
 
 
+def test_a_belt_not_named_by_a_sha_is_refused_by_its_pin(
+    planted: Planted, belt: support.Belt
+) -> None:
+    """A belt tree not named by a sha, stated with pin A; the tree pins B.
+
+    Refused naming both shas. Fails before #2190: the belt's sha was the
+    name of its directory, and this one was named by its path.
+    """
+    elsewhere = planted.tmp / "a belt"
+    belt(elsewhere, stubs={"config.toml": belt_lines()})
+    planted.pin(planted.repo, B)
+    planted.link(planted.repo, A, elsewhere)
+    planted.assert_refused(planted.repo, A, B)
+
+
 def test_a_link_to_the_pin_runs(planted: Planted) -> None:
     """Pin B, link B: the task runs."""
     planted.pin(planted.repo, B)
@@ -310,6 +318,10 @@ def test_a_belt_named_by_the_global_carrier_runs(planted: Planted) -> None:
 def test_the_canons_own_tree_runs(planted: Planted, belt: support.Belt) -> None:
     """Carrier 2: the tree is its own belt, whatever stub or link it holds."""
     belt(planted.repo, stubs={"config.toml": belt_lines()})
+    root = support.config_lines(CANON / "mise.toml", "env", "ORG_BELT_DIR")
+    (planted.repo / "mise.toml").write_text(
+        f"[env]\n{root['ORG_BELT_DIR']}\n", encoding="utf-8"
+    )
     planted.pin(planted.repo, B)
     planted.link(planted.repo, A)
     planted.assert_runs(planted.repo)

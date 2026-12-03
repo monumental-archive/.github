@@ -27,6 +27,13 @@
 [task_config]
 shell = "bash -euo pipefail -c"
 
+# WHERE THE BELT IS, stated (#2190): the canon's checkout is its own
+# belt, so it states its own `mise/`, and the belt's `[env]` reads the
+# statement rather than working it out. A config file CI names wins,
+# as it does over every carrier.
+[env]
+ORG_BELT_DIR = "{{ get_env(name='MISE_GLOBAL_CONFIG_FILE', default=config_root ~ '/mise/config.toml') | dirname }}"
+
 [tasks.test]
 description = "The belt's Python package and release scripts, under pytest"
 dir = "{{cwd}}"

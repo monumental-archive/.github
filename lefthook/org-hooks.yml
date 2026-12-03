@@ -55,6 +55,20 @@
 # is printed only when a link changes. No pin (the canon, whose tree is
 # its belt) does nothing.
 #
+# THE STATEMENT (#2190). Beside the links, by the same write-beside and
+# `mv -f` step, the job writes `.config/mise/conf.d/belt-dir.toml`:
+# `ORG_BELT_DIR`, the cache tree's `mise/` (unless MISE_GLOBAL_CONFIG_FILE
+# names a belt, which wins as it does everywhere), and `ORG_BELT_PIN`,
+# the pin's sha. The belt works out no path; it reads this. The file is
+# written LAST, after both links: a job stopped between them leaves the
+# new link beside the old statement, whose ORG_BELT_PIN is not the
+# tree's pin, so ORG_BELT_REFUSED refuses by name until the next hook
+# finishes. The other order would leave the old belt loaded under a
+# statement already naming the new pin, which nothing would refuse. The
+# pin pattern writes a dot as `[.]`, the text ORG_BELT_REFUSED uses
+# (Tera refuses a backslash); the two cannot share code, because this
+# job runs before the belt exists.
+#
 # git exports its own variables to a hook (GIT_DIR among them); they are
 # unset before the fetch, so the cache repository is never the clone's.
 #
@@ -68,7 +82,7 @@
 # before mise runs (lefthook skips the rest of a piped hook). It is
 # idempotent and offline when the cache holds the pin's tree. Between
 # hooks, the belt's own ORG_BELT_REFUSED (mise/config.toml) refuses
-# every belt task in a tree whose link names another pin's belt, or
+# every belt task in a tree whose statement names another pin, or
 # whose missing link lets a parent checkout's belt answer, with one
 # line naming both shas and the remedy. Both read the pin from the
 # TRACKED workflows (`git grep`), never a glob over the directory, so
@@ -88,7 +102,7 @@ pre-commit:
         top="$(git rev-parse --show-toplevel)" || exit 1;
         common="$(git rev-parse --git-common-dir)" || exit 1; common="$(cd "${common}" && pwd)" || exit 1;
         pin="$(git -C "${top}" grep -h -I -e '' -- '.github/workflows/*.y*ml' 2>/dev/null
-        | sed -nE 's|.*uses:[[:space:]]*([^[:space:]/]+/[^[:space:]/]+)/\.github/workflows/ci\.ya?ml@([0-9a-f]+).*|\1 \2|p'
+        | sed -nE 's|.*uses:[[:space:]]*([^[:space:]/]+/[^[:space:]/]+)/[.]github/workflows/ci[.]ya?ml@([0-9a-f]+).*|\1 \2|p'
         | sed -n '1p')";
         [ -n "${pin}" ] || exit 0;
         repo="${pin% *}"; sha="${pin#* }";
@@ -116,6 +130,16 @@ pre-commit:
         if [ "${cur}" != "${want}" ]; then new="${link}.$$";
         { ln -sn "${want}" "${new}" && mv -f "${new}" "${link}"; } || { rm -f "${new}"; exit 1; };
         changed=1; fi; done;
+        stated="${dir}/conf.d/belt-dir.toml";
+        for old in "${stated}".*; do p="${old#"${stated}".}";
+        case "${p}" in ""|*[!0-9]*) continue ;; esac;
+        kill -0 "${p}" 2>/dev/null || rm -f "${old}"; done;
+        line="ORG_BELT_DIR = \"{{ get_env(name='MISE_GLOBAL_CONFIG_FILE', default='${tree}/mise/config.toml')";
+        want="$(printf '[env]\n%s | dirname }}"\nORG_BELT_PIN = "%s"\n' "${line}" "${sha}")";
+        cur="$(cat "${stated}" 2>/dev/null)" || cur="";
+        if [ "${cur}" != "${want}" ]; then new="${stated}.$$";
+        { printf '%s\n' "${want}" > "${new}" && mv -f "${new}" "${stated}"; } || { rm -f "${new}"; exit 1; };
+        changed=1; fi;
         exclude="${common}/info/exclude"; mkdir -p "${common}/info" || exit 1;
         grep -qxF '.config/mise/' "${exclude}" 2>/dev/null || printf '%s\n' '.config/mise/' >> "${exclude}" || exit 1;
         [ "${changed}" -eq 0 ] || echo "org-belt: .config/mise links the belt of ${repo}@${sha}"

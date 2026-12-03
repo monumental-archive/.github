@@ -64,8 +64,9 @@ org__findings_dir=${BASH_SOURCE[0]%/*}
 unset org__findings_dir
 
 # A belt that is not the one this tree pins answers for nothing (#1988).
-# The belt's [env] sets ORG_BELT_REFUSED to one line when the belt came
-# by the clone's link and names another pin's tree; empty otherwise.
+# The belt's [env] sets ORG_BELT_REFUSED to one line when the belt was
+# stated with a pin (ORG_BELT_PIN, the clone's belt-dir.toml) that is
+# not the tree's own; empty otherwise.
 # Checked first, once the writer is loaded (its org_say is builtins
 # only, and every line of outside text reaches the log through it), and
 # with builtins only: BASH_ENV sources this file before every task body,

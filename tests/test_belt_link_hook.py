@@ -2,8 +2,10 @@
 
 `lefthook/org-hooks.yml`'s `belt` job is one inline command, the first
 job of every hook (#1988): read the tracked gate stub's pin, make the
-canon tree of exactly that sha in the machine's cache once, and link
-`.config/mise/conf.d/belt.toml` and `.config/mise/mise.lock` into it.
+canon tree of exactly that sha in the machine's cache once, link
+`.config/mise/conf.d/belt.toml` and `.config/mise/mise.lock` into it,
+and then, last, state it in `.config/mise/conf.d/belt-dir.toml` (#2190):
+the tree's `mise/` and the pin's sha, which the belt reads.
 
 The command under test is the job's own `run:`, read out of the canon's
 REAL hook file and run by `sh` in a planted consumer, not a copy of it.
@@ -27,6 +29,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import decoded
 from belt.typed_pytest import fixture
 from tests import support
 
@@ -38,7 +41,12 @@ HOOKS = CANON / "lefthook" / "org-hooks.yml"
 LEFTHOOK = support.optional_tool("lefthook")
 # What the hook adds to .git/info/exclude, and the names it leaves there.
 EXCLUDED = [".config/mise/"]
-LINK_NAMES = ["belt.toml", "conf.d", "mise.lock"]
+LINK_NAMES = ["belt-dir.toml", "belt.toml", "conf.d", "mise.lock"]
+STATEMENT = ".config/mise/conf.d/belt-dir.toml"
+# Where the job's last step, the statement, begins: a job cut here is
+# one stopped after both links and before the file.
+LAST_STEP = 'stated="${dir}/conf.d/belt-dir.toml";'
+
 OWNER_REPO = "example-org/.github"
 
 # A git that fetches the canon's main whatever sha it is asked for: a
@@ -223,6 +231,25 @@ class HookFixture:
             ".config/mise/mise.lock": str(tree / "mise.lock"),
         }
 
+    def statement(self, tree: Path | None = None) -> str | None:
+        """Read a tree's statement, the consumer's by default.
+
+        Returns:
+            Its text; None when absent.
+
+        """
+        path = (tree or self.consumer) / STATEMENT
+        return path.read_text("utf-8") if path.exists() else None
+
+    def stated(self, sha: str) -> str:
+        """Name the statement a consumer pinned at `sha` should carry.
+
+        Returns:
+            The expected `statement()`.
+
+        """
+        return support.belt_statement(self.cache / "org-belt" / sha, sha)
+
     def cached(self) -> list[str]:
         """List the published trees: the cache's names, `.trees` aside.
 
@@ -295,6 +322,7 @@ def test_the_first_run_makes_the_tree_and_both_links(hook_fixture: HookFixture) 
     assert (hook_fixture.consumer / ".config/mise/conf.d/belt.toml").read_text(
         "utf-8"
     ) == "# belt 1\n"
+    assert hook_fixture.statement() == hook_fixture.stated(hook_fixture.shas[0])
     assert hook_fixture.excluded() == EXCLUDED
 
 
@@ -302,13 +330,20 @@ def test_a_second_run_offline_changes_nothing(hook_fixture: HookFixture) -> None
     """The remote gone: no fetch, no output, links untouched."""
     assert hook_fixture.hook().returncode == 0
     link = hook_fixture.consumer / ".config/mise/conf.d/belt.toml"
-    before = (link.lstat().st_mtime_ns, hook_fixture.cached(), hook_fixture.links())
+    stated = hook_fixture.consumer / STATEMENT
+    before = (
+        link.lstat().st_mtime_ns,
+        stated.stat().st_mtime_ns,
+        hook_fixture.cached(),
+        hook_fixture.links(),
+    )
     shutil.rmtree(hook_fixture.bare)
     done = hook_fixture.hook()
     assert done.returncode == 0, done.stderr
     assert (done.stdout, done.stderr) == ("", "")
     assert (
         link.lstat().st_mtime_ns,
+        stated.stat().st_mtime_ns,
         hook_fixture.cached(),
         hook_fixture.links(),
     ) == before
@@ -316,8 +351,14 @@ def test_a_second_run_offline_changes_nothing(hook_fixture: HookFixture) -> None
 
 
 def test_a_changed_pin_relinks(hook_fixture: HookFixture) -> None:
-    """The stub moves to the second commit: a second tree, new links."""
+    """The stub moves to the second commit: a second tree, new links.
+
+    The statement is replaced in one step, renamed over the old file
+    (a new inode), never rewritten in place, and nothing is left beside it.
+    """
     assert hook_fixture.hook().returncode == 0
+    stated = hook_fixture.consumer / STATEMENT
+    old = stated.stat().st_ino
     hook_fixture.pin(hook_fixture.shas[1])
     done = hook_fixture.hook()
     assert done.returncode == 0, done.stderr
@@ -328,6 +369,11 @@ def test_a_changed_pin_relinks(hook_fixture: HookFixture) -> None:
     both = sorted(hook_fixture.shas)
     assert hook_fixture.cached() == both
     assert hook_fixture.links() == hook_fixture.linked(hook_fixture.shas[1])
+    assert hook_fixture.statement() == hook_fixture.stated(hook_fixture.shas[1])
+    assert stated.stat().st_ino != old
+    conf = hook_fixture.consumer / ".config" / "mise"
+    left = sorted(p.name for p in [*conf.iterdir(), *(conf / "conf.d").iterdir()])
+    assert left == LINK_NAMES
 
 
 def test_two_runs_at_once_leave_one_whole_tree(hook_fixture: HookFixture) -> None:
@@ -353,13 +399,15 @@ def test_fifty_pairs_racing_on_the_links_all_succeed(hook_fixture: HookFixture) 
     """Each pair finds both links missing or stale and replaces them (#1731).
 
     Fifty pairs, so the race between two hooks replacing one link is
-    exercised, not sampled. Even pairs start with no links, odd ones
-    with links to the other pin's tree; every hook exits 0 and leaves
-    both links whole, with no temporary name beside them.
+    exercised, not sampled. Even pairs start with no links and no
+    statement, odd ones with links to the other pin's tree and its
+    statement; every hook exits 0 and leaves both links and the
+    statement whole, with no temporary name beside them.
     """
     assert hook_fixture.hook().returncode == 0
     stale = hook_fixture.linked(hook_fixture.shas[1])
     conf = hook_fixture.consumer / ".config" / "mise"
+    stated = hook_fixture.consumer / STATEMENT
     for pair in range(50):
         for rel in hook_fixture.linked(hook_fixture.shas[0]):
             (hook_fixture.consumer / rel).unlink(missing_ok=True)
@@ -368,11 +416,15 @@ def test_fifty_pairs_racing_on_the_links_all_succeed(hook_fixture: HookFixture) 
                 if target is None:
                     pytest.fail(f"no stale link for {rel}")
                 (hook_fixture.consumer / rel).symlink_to(target)
+        stated.unlink(missing_ok=True)
+        if pair % 2:
+            stated.write_text(hook_fixture.stated(hook_fixture.shas[1]), "utf-8")
         with ThreadPoolExecutor(max_workers=2) as pool:
             runs = list(pool.map(lambda _: hook_fixture.hook(), range(2)))
         for done in runs:
             assert (pair, done.returncode, done.stderr) == (pair, 0, "")
         assert hook_fixture.links() == hook_fixture.linked(hook_fixture.shas[0]), pair
+        assert hook_fixture.statement() == hook_fixture.stated(hook_fixture.shas[0])
         left = sorted(p.name for p in [*conf.iterdir(), *(conf / "conf.d").iterdir()])
         assert left == LINK_NAMES, pair
 
@@ -385,7 +437,7 @@ def test_a_killed_hooks_temporary_name_is_removed(hook_fixture: HookFixture) -> 
     gone = run(
         [sh, "-c", "echo $$"], hook_fixture.tmp, hook_fixture.env()
     ).stdout.strip()
-    for rel in ("conf.d/belt.toml", "mise.lock"):
+    for rel in ("conf.d/belt.toml", "mise.lock", "conf.d/belt-dir.toml"):
         (conf / f"{rel}.{gone}").symlink_to(conf / rel)
     done = hook_fixture.hook()
     assert (done.returncode, done.stderr) == (0, "")
@@ -398,7 +450,13 @@ def test_a_sibling_whose_suffix_is_not_a_pid_is_left(hook_fixture: HookFixture) 
     """Only `<link>.<digits>` is the hook's: `mise.lock.bak` stays."""
     assert hook_fixture.hook().returncode == 0
     conf = hook_fixture.consumer / ".config" / "mise"
-    planted = ["belt.toml.bak", "belt.toml.12x", "mise.lock.bak", "mise.lock."]
+    planted = [
+        "belt.toml.bak",
+        "belt.toml.12x",
+        "belt-dir.toml.bak",
+        "mise.lock.bak",
+        "mise.lock.",
+    ]
     for name in planted:
         where = conf / "conf.d" if name.startswith("belt") else conf
         (where / name).write_text("not the hook's\n", encoding="utf-8")
@@ -406,7 +464,7 @@ def test_a_sibling_whose_suffix_is_not_a_pid_is_left(hook_fixture: HookFixture) 
     assert (done.returncode, done.stderr) == (0, "")
     assert hook_fixture.links() == hook_fixture.linked(hook_fixture.shas[0])
     left = sorted(p.name for p in [*conf.iterdir(), *(conf / "conf.d").iterdir()])
-    want = sorted(["belt.toml", "conf.d", "mise.lock", *planted])
+    want = sorted([*LINK_NAMES, *planted])
     assert left == want
 
 
@@ -443,6 +501,7 @@ def test_a_fetch_that_is_not_the_pin_is_refused(hook_fixture: HookFixture) -> No
         hook_fixture.linked(hook_fixture.shas[0])
     )
     assert hook_fixture.links() == unlinked
+    assert hook_fixture.statement() is None
 
 
 def test_a_fresh_clone_stays_clean(hook_fixture: HookFixture) -> None:
@@ -465,6 +524,7 @@ def test_a_new_worktree_stays_clean(hook_fixture: HookFixture) -> None:
     done = run([support.tool("sh"), "-c", hook_command()], worktree, hook_fixture.env())
     assert done.returncode == 0, done.stderr
     assert (worktree / ".config/mise/conf.d/belt.toml").is_symlink()
+    assert hook_fixture.statement(worktree) == hook_fixture.stated(hook_fixture.shas[0])
     assert not hook_fixture.git(worktree, "status", "--porcelain").stdout
     assert hook_fixture.excluded() == EXCLUDED
 
@@ -514,6 +574,7 @@ def test_lefthook_runs_the_job_as_written(hook_fixture: HookFixture) -> None:
         in done.stdout
     )
     assert hook_fixture.links() == hook_fixture.linked(hook_fixture.shas[0])
+    assert hook_fixture.statement() == hook_fixture.stated(hook_fixture.shas[0])
 
 
 # Each belt commit's tasks: the ones the org hooks run, each recording
@@ -676,3 +737,90 @@ def test_a_failed_link_stops_the_hook(
         in done.stdout + done.stderr
     )
     assert every_hook_links_first.marks() == list[str]()
+
+
+def belt_env() -> str:
+    """Name each belt commit's `[env]`: the belt's own two lines.
+
+    Returns:
+        A TOML table: the belt's REAL ORG_BELT_DIR and ORG_BELT_REFUSED.
+
+    """
+    found = support.config_lines(
+        CANON / "mise" / "config.toml", "env", "ORG_BELT_DIR", "ORG_BELT_REFUSED"
+    )
+    return f"[env]\n{found['ORG_BELT_DIR']}\n{found['ORG_BELT_REFUSED']}\n"
+
+
+class StoppedBeforeTheStatement(HookFixture):
+    """The statement is written last: a job stopped before it fails closed.
+
+    Each belt commit carries the belt's own `[env]` lines. The consumer
+    is linked and stated on the first commit, A; its stub then moves to
+    the second, B, and the job runs only up to its last step, the
+    statement, as a job stopped there would.
+    """
+
+    belt_tasks = belt_env()
+
+    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+        """Link and state A, move the pin to B, and run the job up to the file."""
+        super().__init__(tmp_path, env=env)
+        assert self.hook().returncode == 0
+        self.pin(self.shas[1])
+        command = hook_command()
+        if command.count(LAST_STEP) != 1:
+            pytest.fail(f"the belt job has not one `{LAST_STEP}`")
+        cut = command[: command.index(LAST_STEP)]
+        done = run([support.tool("sh"), "-c", cut], self.consumer, self.env())
+        assert done.returncode == 0, done.stderr
+
+    def refused(self) -> str:
+        """Ask the real mise for ORG_BELT_REFUSED in the consumer.
+
+        Returns:
+            Its value.
+
+        """
+        argv = [support.tool("mise"), "env", "--json"]
+        done = run(argv, self.consumer, self.env())
+        assert done.returncode == 0, done.stderr
+        loaded = decoded.as_object(decoded.load_json(done.stdout), "mise env")
+        return decoded.as_str(loaded["ORG_BELT_REFUSED"], "ORG_BELT_REFUSED")
+
+
+@fixture
+def stopped(tmp_path: Path, env: support.Env) -> StoppedBeforeTheStatement:
+    """Give each row its own StoppedBeforeTheStatement.
+
+    Returns:
+        The row's StoppedBeforeTheStatement.
+
+    """
+    return StoppedBeforeTheStatement(tmp_path, env=env)
+
+
+def test_a_job_stopped_before_the_statement_is_refused(
+    stopped: StoppedBeforeTheStatement,
+) -> None:
+    """New links beside the old statement: a belt task refuses, naming A and B."""
+    a, b = stopped.shas
+    assert stopped.links() == stopped.linked(b)
+    assert stopped.statement() == stopped.stated(a)
+    line = (
+        f"the belt answering is {a}; this tree pins {b}."
+        " Run: lefthook run post-checkout"
+    )
+    assert stopped.refused() == line
+    as_mise = support.task_run("lint:probe", "echo ran")
+    given = as_mise.env | {"ORG_BELT_REFUSED": line}
+    done = run(as_mise.argv, stopped.consumer, stopped.env(**given))
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", f"{line}\n")
+
+
+def test_the_next_hook_finishes_the_job(stopped: StoppedBeforeTheStatement) -> None:
+    """The next whole run states B, and nothing is refused."""
+    done = stopped.hook()
+    assert done.returncode == 0, done.stderr
+    assert stopped.statement() == stopped.stated(stopped.shas[1])
+    assert not stopped.refused()
