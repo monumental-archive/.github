@@ -2,9 +2,7 @@
 set -euo pipefail
 # The files the other action lints read, from the one selection (#1448):
 # every action definition wherever it lives, not only .github/actions/.
-# shellcheck source=mise/action-files.sh
-. "${ORG_BELT_DIR:?}/action-files.sh"
-files=() && action_files files
+files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" action-files actions
 [[ -n ${files[0]+set} ]] || {
   echo "lint:zizmor: no workflows or actions, skipped"
   exit 0

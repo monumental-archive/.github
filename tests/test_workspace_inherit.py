@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, rust_workspaces
 from belt import workspace_inherit as wi
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -444,7 +444,6 @@ INERT_IN_FUZZ = (
     "        could take it: a-fuzz\n"
     "        add `edition.workspace = true`\n"
 )
-ROOTS = ["Cargo.toml", "fuzz/Cargo.toml"]
 TOP_GREEN = (
     f"{TASK}: Cargo.toml: 1 [workspace.package] key, every one inherited"
     " by a member of 1\n"
@@ -517,11 +516,21 @@ class TwoRoots:
         self.env["PATH"] = f"{bindir}:{self.env.get('PATH', '')}"
 
     def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Stand in the tree as the task does, the stub cargo answering."""
+        """Stand in the tracked tree as the task does, the stub cargo answering."""
+        self.track()
         monkeypatch.setattr(wi, "CARGO", str(self.cargo))
+        monkeypatch.setattr(rust_workspaces, "CARGO", str(self.cargo))
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)
+
+    def track(self) -> None:
+        """Track both roots, as the derivation reads them."""
+        git = support.tool("git")
+        subprocess.run([git, "init", "-q"], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(
+            [git, "add", "--", *TWO_ROOTS], cwd=self.tree, env=self.env, check=True
+        )
 
     def task(self) -> subprocess.CompletedProcess[str]:
         """Run the task's own file in the tree, as mise does.
@@ -530,11 +539,7 @@ class TwoRoots:
             The finished run, both streams captured.
 
         """
-        git = support.tool("git")
-        subprocess.run([git, "init", "-q"], cwd=self.tree, env=self.env, check=True)
-        subprocess.run(
-            [git, "add", "--", *TWO_ROOTS], cwd=self.tree, env=self.env, check=True
-        )
+        self.track()
         as_mise = self.task_run(TASK)
         return subprocess.run(
             as_mise.argv,
@@ -559,7 +564,7 @@ def test_a_key_no_member_of_the_second_root_takes_is_red(
     """fuzz/Cargo.toml's `edition`: nonzero, naming the key and the root."""
     planted = TwoRoots(tmp_path, env=env, task_run=task_run)
     planted.enter(monkeypatch)
-    status = wi.main(ROOTS)
+    status = wi.main([])
     out, err = capfd.readouterr()
     assert (status, out) == (1, TOP_GREEN)
     assert err.startswith(INERT_IN_FUZZ), err
@@ -578,7 +583,7 @@ def test_a_failing_cargo_is_red_with_its_text_and_the_rest_judged(
     TwoRoots(tmp_path, fetch_fails="Cargo.toml", env=env, task_run=task_run).enter(
         monkeypatch
     )
-    status = wi.main(ROOTS)
+    status = wi.main([])
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert (
@@ -588,32 +593,22 @@ def test_a_failing_cargo_is_red_with_its_text_and_the_rest_judged(
     assert INERT_IN_FUZZ in err
 
 
-@pytest.mark.parametrize(
-    ("argv", "error"),
-    [
-        pytest.param(
-            [],
-            (
-                "belt workspace-inherit: error: the following arguments are required: "
-                "CARGO_TOML"
-            ),
-            id="nothing",
-        ),
-    ],
-)
-def test_no_root_is_a_usage_error(
-    argv: list[str], error: str, capfd: pytest.CaptureFixture[str]
+def test_roots_that_cannot_be_derived_are_red_and_nothing_judged(
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    task_run: support.TaskRunner,
 ) -> None:
-    """A usage error: argparse's exit 2 and its error.
-
-    The task always passes one; none at all is refused, exit 2.
-    """
-    with pytest.raises(SystemExit) as ended:
-        wi.main(argv)
+    """locate-project refused: the derivation's finding, exit 1."""
+    TwoRoots(
+        tmp_path, locate_fails="fuzz/Cargo.toml", env=env, task_run=task_run
+    ).enter(monkeypatch)
+    status = wi.main([])
     out, err = capfd.readouterr()
-    assert (ended.value.code, out) == (2, "")
-    assert err.startswith("usage: belt workspace-inherit "), err
-    assert err.splitlines()[-1] == error
+    assert (status, out) == (1, "")
+    assert "cargo locate-project failed for fuzz/Cargo.toml" in err
+    assert "[workspace.package]" not in err
 
 
 def test_the_task_reads_the_roots_and_judges_both(

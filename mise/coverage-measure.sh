@@ -51,8 +51,8 @@
 #
 # The python, plpgsql and typescript legs run no suite (#1667, #2105). The repository's own
 # `test` task runs once, through mise, and its test command runs through
-# `"${ORG_BELT_DIR}/measured"`, which measures where the suite runs and
-# writes into the run's directory, ORG_COVERAGE_RUN (coverage-run.sh).
+# `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured`, which measures where the suite runs and
+# writes into the run's directory, ORG_COVERAGE_RUN (coverage_run.py).
 # These legs read that directory after `test` has ended, which the
 # `coverage:*` tasks order by depending on `test`.
 #
@@ -155,10 +155,8 @@ if [[ ${legs} == reports ]]; then
   # The directory is the belt's by definition, so a report an earlier
   # run left in a named one is cleared: the list is this run's.
   for f in "${reports[@]}" "${figures}"; do rm -f -- "${out:?}/${f}"; done
-  # A reader sweeps the run directories earlier runs left (coverage-run.sh).
-  # shellcheck source=mise/coverage-run.sh
-  . "${belt_dir}/coverage-run.sh"
-  org_coverage_sweep "${ORG_COVERAGE_RUN:-}"
+  # A reader sweeps the run directories earlier runs left (coverage_run.py).
+  "${ORG_PYTHON}" -I "${belt_dir}/../belt" coverage-run sweep "${ORG_COVERAGE_RUN:-}"
   measured=$(ORG_COVERAGE_REPORTS="${out}" "${BASH}" "${BASH_SOURCE[0]}" "${label}" all) || exit 1
   if [[ -z ${measured} ]]; then
     # A floor that records its legs names each one this run lost (#1666),
@@ -299,7 +297,7 @@ if org_tracked_has go.mod && [[ ${legs} =~ ^(all|go)$ ]]; then
     if [[ -z ${ORG_COVERAGE_RUN:-} || ! -e ${counters[0]} ]]; then
       # shellcheck disable=SC2016  # the remedy names the variable, unexpanded
       org_finding "" "the test task ran no measured Go — its test command runs" \
-        'through "${ORG_BELT_DIR}/measured" (#1651), or no suite ran under mise'
+        'through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured (#1651), or no suite ran under mise'
       exit 1
     fi
     go tool covdata textfmt -i="${ORG_COVERAGE_RUN}/go" -o="${out}/coverage.txt" >&2
@@ -443,7 +441,7 @@ if org_tracked_has Cargo.toml && [[ ${legs} =~ ^(all|rust|rust-export)$ ]]; then
   rust_surface ""
   # The repository's own `test` run, measured where it ran (#1653): its
   # test command ran through `measured`, which instrumented every cargo it
-  # started into the directory rust-coverage-env.sh derives, so the figure
+  # started into the directory coverage_run.py derives, so the figure
   # is the build the gate tests, its features and doctests counted, and
   # the suite runs once. This leg builds and runs nothing: under the same
   # environment, `cargo llvm-cov report` renders what that run wrote.
@@ -451,9 +449,8 @@ if org_tracked_has Cargo.toml && [[ ${legs} =~ ^(all|rust|rust-export)$ ]]; then
   # reaches here: `report` itself exits 0 after a failed run (probed), and
   # a lower figure from a failed suite could become a floor.
   #
-  # shellcheck source=mise/rust-coverage-env.sh
-  . "${belt_dir}/rust-coverage-env.sh"
-  org_rust_coverage_env "${label}"
+  rust_env=$("${ORG_PYTHON}" -I "${belt_dir}/../belt" coverage-run rust-env "${label}") || exit 1
+  eval "${rust_env}"
   # Profiles count only when this run's `measured` made its marker: the
   # profiles of an earlier run whose command no longer runs through it
   # would otherwise read as this one's.
@@ -467,7 +464,7 @@ if org_tracked_has Cargo.toml && [[ ${legs} =~ ^(all|rust|rust-export)$ ]]; then
     || ! compgen -G "$(dirname "${LLVM_PROFILE_FILE:-/nonexistent/x}")/*.profraw" > /dev/null; }; then
     # shellcheck disable=SC2016  # the remedy names the variable, unexpanded
     org_finding "" "the test task ran no measured Rust — its test command runs" \
-      'through "${ORG_BELT_DIR}/measured" (#1653), or no suite ran under mise'
+      'through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured (#1653), or no suite ran under mise'
     exit 1
   fi
   # The extension's files leave the report by path (#1656): `report`
@@ -555,7 +552,7 @@ if org_tracked_has Cargo.toml && [[ ${legs} == rust-branches ]]; then
   # The nightly's own directory (#1877): unset, cargo-llvm-cov falls back
   # to `target/llvm-cov-target`, where the stable leg's executables are,
   # and reports both. Named for the nightly's `rustc -vV` as the stable
-  # leg's is for its own (rust-coverage-env.sh), so the two never meet.
+  # leg's is for its own (coverage_run.py), so the two never meet.
   compiler=$(RUSTUP_TOOLCHAIN="${FUZZ_TOOLCHAIN}" "${ORG_PYTHON}" -I "${belt_dir}/../belt" gate-cache-key digest) || exit 1
   if [[ -z ${target_directory} ]]; then
     org_finding "" "cargo metadata named no target_directory — nowhere to measure Rust into"
@@ -622,7 +619,7 @@ if [[ -n ${python_test} && ${legs} =~ ^(all|python)$ ]]; then
     # (#1666): its remedy names `measured`.
     echo "${label}: python: the test run measured no Python — its test command runs" >&2
     cat >&2 << 'REMEDY'
-  pytest through "${ORG_BELT_DIR}/measured" (#1667, #2177): `measured pytest …` or
+  pytest through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured (#1667, #2177): `measured pytest …` or
   `measured python3 -m pytest …`; any other Python command is not measured,
   or no suite ran under mise
 REMEDY

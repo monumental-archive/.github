@@ -256,10 +256,12 @@ def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
 
 
 def leg_name(name: str) -> str:
-    """Derive a fuzz target's leg name, as fuzz-measure-lib.sh does.
+    """Derive a fuzz target's leg name (#1896).
 
-    `org_fuzz_leg_name`: `fuzz-<name>`, ASCII-lower-cased, every
-    character but [a-z0-9] turned into `-`.
+    `fuzz-<name>`, ASCII-lower-cased, every character but [a-z0-9]
+    turned into `-`: one name per target, whatever the target is
+    called. The matrix and the scheduled search (belt/fuzz_search_rust.py,
+    belt/fuzz_search_go.py) both name a target by it.
 
     Returns:
         The leg.
