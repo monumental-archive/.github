@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# shellcheck source=mise/action-files.sh
-. "${ORG_BELT_DIR:?}/action-files.sh"
-files=() && action_files files
+files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" action-files actions
 [[ -n ${files[0]+set} ]] || {
   echo "lint:action-pins: no workflows or actions, skipped"
   exit 0
 }
-printf '%s\0' "${files[@]}" | xargs -0 pinact run --config "${ORG_BELT_DIR}/pinact.yaml" --fix=false --no-api
+printf '%s\0' "${files[@]}" | xargs -0 pinact run --config "${ORG_BELT_DIR:?}/pinact.yaml" --fix=false --no-api
 echo "lint:action-pins: ok"

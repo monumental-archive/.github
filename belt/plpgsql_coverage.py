@@ -61,7 +61,7 @@ one on every run and reds one with no comment line directly above it
 saying why.
 
 The run is not this helper's: the repository's `test` command runs
-through `mise/measured`, which sets ORG_PLPGSQL_COVERAGE; the leg then
+through `measured`, which sets ORG_PLPGSQL_COVERAGE; the leg then
 calls `totals` on the reports the teardowns wrote.
 
 The functions read are every PL/pgSQL function outside the system

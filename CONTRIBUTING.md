@@ -95,7 +95,10 @@ executable form:
    talking to an API) is Python, stdlib only, so it comes under the
    coverage and mutation legs. Shell is for a sequence of commands, and
    for code that must run where Python is not guaranteed (inside a
-   build container, or before any tool is installed). Shell has no
+   build container, or before any tool is installed). Shell stays in
+   three places only: inside a container image the canon does not
+   build, before the belt's Python is installed, and in the shell
+   libraries those callers source. Shell has no
    coverage figure and no mutation tool in the belt, so logic written
    in it can be tested but never measured.
 
@@ -215,7 +218,7 @@ belt's `measured`:
 
 ```toml
 [tasks.test]
-run = '"${ORG_BELT_DIR}/measured" pytest'
+run = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured pytest'
 ```
 
 With a `.coverage-floor` in the tree, `measured` adds the measurement
@@ -229,8 +232,13 @@ floor it runs the command unchanged. A suite that does not run through
 is red by name.
 
 A Go suite runs the same way, with the repository's own flags:
-`"${ORG_BELT_DIR}/measured" go test -race ./...`. Every `go test` the
-command starts is measured (#1651), so the command names no
+
+```bash
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured go test -race ./...
+```
+
+Every `go test` the command starts is measured (#1651), so the
+command names no
 `-cover`, `-coverprofile`, `-coverpkg`, `-covermode` or `-exec` of its
 own; `measured` refuses one by name.
 

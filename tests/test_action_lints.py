@@ -6,7 +6,7 @@ allow-list was one unquoted string, so `actions/*` expanded against the
 working directory, and in a repository tracking `actions/<name>/` every
 GitHub-owned action was reported forbidden (reproduced by the stele#386
 lane). And an action published from `actions/<name>/action.yml` was read
-by none of the three. The three now share mise/action-files.sh.
+by none of the three. The three now share belt/action_files.py.
 
 Each task's own file, runs in a planted git
 tree with the belt directory as ORG_BELT_DIR, so the selection, the
@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_tools
+from belt import action_files, decoded, gate_tools
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -175,27 +175,13 @@ class Planted:
         )
 
     def selected(self) -> list[str]:
-        """Run the one selection in the planted tree, as a task body does.
+        """Read the one selection in the planted tree.
 
         Returns:
-            The paths it prints, NUL-separated (#1986).
+            The paths `belt action-files actions` prints.
 
         """
-        as_mise = self.task_run(
-            "lint:zizmor",
-            "#!/usr/bin/env bash\nset -euo pipefail\n"
-            '. "${ORG_BELT_DIR}/action-files.sh"; files=() && action_files files;'
-            ' printf "%s\\0" "${files[@]}"\n',
-        )
-        done = subprocess.run(
-            as_mise.argv,
-            cwd=self.tree,
-            env=self.env | as_mise.env,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return [path for path in done.stdout.split("\0") if path]
+        return action_files.selected("actions", root=self.tree)
 
 
 @fixture
@@ -598,7 +584,7 @@ def belt_patterns() -> list[str]:
 class AllowlistAudit(Planted):
     """audit:actions-allowlist against a stub `gh` answering the live setting.
 
-    The audit and the lint read one list, mise/actions-allowed.sh. The
+    The audit and the lint read one list, belt/actions_allowed.py. The
     audit used to scrape the lint's `allowed=` line; when that line
     became an array the scrape matched nothing and the audit died with
     no message (the canon's audit run 44209677660). On that body the
@@ -663,7 +649,7 @@ def test_a_widened_live_setting_is_drift_by_name(
     assert not done.stdout
     assert "audit:actions-allowlist: patterns differ" in done.stderr
     assert "docker/login-action@*" in done.stderr
-    assert "reconcile mise/actions-allowed.sh and security/README.md" in done.stderr
+    assert "reconcile belt/actions_allowed.py and security/README.md" in done.stderr
 
 
 @pytest.mark.usefixtures("allowlist_audit")
@@ -671,8 +657,7 @@ def test_a_widened_live_setting_is_drift_by_name(
 def test_the_lint_and_the_audit_read_one_list(task: str) -> None:
     """Neither task file spells a pattern of its own."""
     text = support.task_file(task).read_text(encoding="utf-8")
-    source = r'^\. "\$\{ORG_BELT_DIR(:\?)?\}/actions-allowed\.sh"$'
-    assert re.search(source, text, re.MULTILINE)
+    assert re.search(r'/belt" actions-allowed (lint|audit) --owner ', text)
     assert "mise-action@" not in text
 
 

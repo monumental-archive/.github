@@ -189,7 +189,7 @@ ORG_PYTHON_UNSET = '''unset — the belt Python is not installed here; run: mise
 # renders the same in this [env], in a depends entry and in a task's run
 # script (measured on mise 2026.11.7). `measured` writes what the suite
 # measured here; coverage:check and coverage:adopt read it after `test`.
-# A run's directory can outlive it; coverage-run.sh says who sweeps it.
+# A run's directory can outlive it; belt/coverage_run.py says who sweeps it.
 #
 # A split test leg names the directory instead (#2049, #2160): every
 # row (a task of `test`, or a shard of one) measures into
@@ -679,7 +679,7 @@ description = "The gate's test leg: test, build, the coverage ratchet, test:pgrx
 dir = "{{cwd}}"
 depends = [
   # `test` once per gate, plainly (#1667). Its own test command runs
-  # through `"${ORG_BELT_DIR}/measured"`, which measures where the suite
+  # through `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured`, which measures where the suite
   # runs when the tree has a floor, so coverage:check below runs no
   # suite: it depends on this same `test`, which mise runs once in the
   # run, and reads what it measured after it ends. Both sit in this one
@@ -1989,7 +1989,7 @@ dir = "{{cwd}}"
 # (security/vex/README.md). vex-attest.yml refuses two only on the push
 # to main, after the merge (#1551); this refuses them on the pull
 # request, from the range lint:commits reads, with the workflow's own
-# sentence (mise/vex-one-per-merge.txt) and the files named. Skips
+# sentence (belt/vex_one_per_merge.py) and the files named. Skips
 # clean, by name, where no decision is tracked and on the default
 # branch itself.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/vex-one-per-merge"
@@ -2043,7 +2043,7 @@ dir = "{{cwd}}"
 # The gate half of the dependency track (docs/dependency-track.md):
 # bans, licenses and sources over the lock, each `[[bans.skip]]` tested
 # for necessity, and no advisory `ignore` (#1926). The body is
-# mise/deny-lint.sh, which says why each step is there.
+# belt/deny_lint.py, which says why each step is there.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/deny"
 
 [tasks."audit:deny"]
@@ -2053,7 +2053,7 @@ dir = "{{cwd}}"
 # property of the feed, not the diff. The exit is the canon's decision
 # in security/vex/, written once: cargo-deny's scan is judged by `stele
 # assert advisories`, as audit:go-vulns is, and a repository keeps no
-# advisory `ignore` (#1926). The body is mise/deny-audit.sh.
+# advisory `ignore` (#1926). The body is belt/deny_audit.py.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/deny"
 
 [tasks."lint:rust"]
@@ -3449,23 +3449,9 @@ dir = "{{cwd}}"
 # SHA and never reach the class builds directly. Indentation-keyed
 # parsing is defensible because actionlint guarantees well-formed YAML
 # and the canon's two-space style ahead of this in the same gate.
-# Deterministic, tracked files only — belongs in `ci`. The error line
-# format is fix:input-forwarding's parsing API; change them together.
+# Deterministic, tracked files only — belongs in `ci`. The walk is
+# belt/input_forwarding.py.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/input-forwarding"
-
-[tasks."fix:input-forwarding"]
-description = "Insert the missing universal forwarding lines lint:input-forwarding demands"
-dir = "{{cwd}}"
-# The write-mode sibling (#305): universal forwarding lines are
-# machine-written, never hand-authored — drift can only exist as an
-# uncommittable dirty tree. Consumes the lint's error lines as its API
-# (change the formats together) and inserts `key: ${{ inputs.key }}` /
-# `key: ${{ secrets.key }}` at the top of the offending job's block.
-# The inserted expression is the mechanical guess: review it (the right
-# value may be a `needs.*` output or a literal), and declare the input
-# on the caller's own surface if actionlint then reddens — that
-# interlock is the other half of the chain.
-file = "{{ env.ORG_BELT_DIR }}/tasks/fix/input-forwarding"
 
 [tasks."lint:source-attest"]
 description = "Dry-run the claims derivation against recorded enforcement (#236, stele#40)"
@@ -3499,11 +3485,11 @@ dir = "{{cwd}}"
 # source-track activation (#207): sigstore/cosign-installer passed every
 # local lint, every gate and code review, and died in the lab.
 #
-# The list below is the enforcement copy, delivered to every repo by the
-# belt; security/README.md is the record and audit:actions-allowlist
-# compares both against the live org setting on Mondays. Same shape as
-# the rulesets decision (docs/rulesets.md): the org setting is the
-# enforcement, this is the early warning.
+# belt/actions_allowed.py holds the enforcement copy, delivered to
+# every repo by the belt; security/README.md is the record and
+# audit:actions-allowlist compares both against the live org setting
+# on Mondays. Same shape as the rulesets decision (docs/rulesets.md):
+# the org setting is the enforcement, this is the early warning.
 #
 # Composite actions are linted too, deliberately: every other workflow
 # lint globs .github/workflows/ only, which is exactly the blind spot
@@ -3919,36 +3905,24 @@ dir = "{{cwd}}"
 # repos conform to — direction.md's track table and the three per-track
 # mappings — render from slsa/levels.toml and slsa/requirements.toml
 # between tracks:* markers, the fix:badges pattern. Edit the TOML, run
-# this; lint:tracks reddens a hand-edited render. taplo emits the TOML
-# as JSON and jq builds the rows: no hand parsing on either side.
+# this; lint:tracks reddens a hand-edited render. `belt tracks`
+# (belt/tracks.py) reads the TOML and renders both halves in process,
+# so neither half runs the other (#82, #764): no hand parsing.
 #
-# Guarded on the DATA IT RENDERS, in the TASK BODY, and on neither of
-# the two other things that look right (#860).
-#
-# Not on the identity anchor lint:tracks took in #858, because no fixer
-# guards on identity — all fifteen guard on their own subject, the way
-# fix:rust asks for a Cargo.toml and fix:citation for a REUSE.toml. That
-# rule and #738's are not in tension: #738 is about a CHECK going quietly
-# green, and lint:tracks still reds BY NAME on any input missing on the
-# canon. A fixer that declines to write asserts nothing.
-#
-# And not in tracks.sh, which is the tempting place now that both halves
-# invoke it. lint:tracks renders into a `mktemp -d` copy carrying docs/
-# and slsa/ and nothing else — no security/identity.toml, and not a git
-# repository at all — so an identity-shaped guard down there would skip
-# in the one place the check depends on the render running, and the diff
-# would compare the untouched copy against itself. Measured 2026-08-24
-# with a forged row planted in docs/direction.md: guard in tracks.sh,
-# `lint:tracks: ok`, exit 0, the org's one table checked by nothing;
-# guard here, exit 1 naming the drift. The helper renders; deciding
-# whether to render at all belongs to the caller that knows the tree.
+# Guarded on the DATA IT RENDERS, not on the identity anchor lint:tracks
+# took in #858, because no fixer guards on identity — all fifteen guard
+# on their own subject, the way fix:rust asks for a Cargo.toml and
+# fix:citation for a REUSE.toml. That rule and #738's are not in
+# tension: #738 is about a CHECK going quietly green, and lint:tracks
+# still reds BY NAME on any input missing on the canon. A fixer that
+# declines to write asserts nothing (#860).
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/tracks"
 
 [tasks."lint:tracks"]
 description = "The rendered track tables equal what slsa/*.toml renders (drift is red)"
 dir = "{{cwd}}"
-# The lint half of fix:tracks, lint:badges-shaped: re-render into a
-# copy and diff. A hand edit to a rendered table reddens here with the
+# The lint half of fix:tracks: re-render in memory and diff (belt
+# tracks lint). A hand edit to a rendered table reddens here with the
 # instruction to edit the data instead — which is what makes the TOML
 # the single source the audits can trust. Deterministic; gate-eligible.
 #
@@ -3982,7 +3956,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/audit/release-tags"
 [tasks."audit:drafts"]
 description = "Every draft release org-wide explains itself — a burn, a rehearsal, or unexplained residue (network, canon only)"
 dir = "{{cwd}}"
-# #597. `release/tag-release.sh` cuts a draft at tag time and phase 2
+# #597. `belt tag-release` cuts a draft at tag time and phase 2
 # publishes it; anything that stops in between leaves the draft behind.
 # The tag is immutable and the version spent — correctly burned — but
 # the draft is outside that taxonomy and nothing counted it. Nothing
@@ -4150,7 +4124,7 @@ dir = "{{cwd}}"
 # repository's, and with what #1897 keeps the search time accumulates. What it finds is never merged
 # unreviewed (#445), and since #1897 it is not thrown away either: the
 # inputs that raise the target's corpus figure, and every crash, are
-# staged (fuzz-search-lib.sh) and repo-deep-tests.yml's `propose` job
+# staged (belt/fuzz_search.py) and repo-deep-tests.yml's `propose` job
 # opens them as a pull request. The task itself never pushes and never
 # writes the tracked corpus. The gate holds the corpus (#1889):
 # lint:fuzz-build reds a target with no tracked seed and replays every
@@ -4389,8 +4363,9 @@ dir = "{{cwd}}"
 # permanent record can no longer contradict the tree that produced it
 # (the v0.22.1 sandbox record said MIT for a 0BSD repo, credited to a
 # machine account — both fields were fallbacks nothing checked).
-# CITATION_OUT overrides the output path; lint:citation renders through
-# it to prove the committed file agrees without writing the tree.
+# The render is belt/citation.py; lint:citation derives through it in
+# its own process to prove the committed file agrees without writing
+# the tree.
 #
 # authors is the one field that is a claim about people rather than a
 # fact about a tree: derived from SPDX-PackageSupplier, honest at one
@@ -4412,7 +4387,7 @@ dir = "{{cwd}}"
 # clean where neither condition applies — a linter that cannot skip
 # cannot be universal.
 # The logic is belt/citation_check.py (#1911); the render it compares
-# against is mise/citation.sh, fix:citation's.
+# against is belt/citation.py, fix:citation's.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/citation"
 
 [tasks."fix:badges"]
@@ -4857,8 +4832,8 @@ dir = "{{cwd}}"
 # A Release PR in the merge queue is squashed on top of whatever is ahead
 # of it, with release notes written before those commits landed. Canon
 # v1.69.3 shipped four pull requests its changelog never names (#1472).
-# open-release-pr.sh writes `Planned-At: <sha>` into the Release PR body,
-# the default-branch commit the plan was made from, and the squash
+# `belt release-pr open` writes `Planned-At: <sha>` into the Release PR
+# body, the default-branch commit the plan was made from, and the squash
 # carries it into the release commit. In a merge group HEAD is that
 # commit as it will land, and HEAD^ what it lands on: anything else
 # means unlisted commits would ship, so the gate goes red and the queue

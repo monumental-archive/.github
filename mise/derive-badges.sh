@@ -20,9 +20,6 @@ org__here=${BASH_SOURCE[0]%/*}
 [[ ${org__here} != "${BASH_SOURCE[0]}" ]] || org__here=.
 # shellcheck source=mise/findings.sh
 . "${org__here}/findings.sh"
-# The one selection of the workflows (#2007).
-# shellcheck source=mise/action-files.sh
-. "${org__here}/action-files.sh"
 unset org__here
 # The task this script reports for, where mise named none (#1934).
 org_task "fix:badges"
@@ -151,7 +148,7 @@ repo_name="${org_path#*/}"
 # (#2007): a stub git does not track publishes nothing. `|| true` per the
 # note at the top: a matchless search makes grep exit 1, which used to be
 # fatal and silent (#905); an empty list is no search at all.
-workflows=() && workflow_files workflows
+workflows=() && org_nul_read workflows "${ORG_PYTHON}" -I "$(dirname "${BASH_SOURCE[0]}")/../belt" action-files workflows
 stub=""
 [[ -z ${workflows[0]+set} ]] \
   || stub=$(grep -lsE "^[[:space:]]*uses:.*workflows/level\.yml" "${workflows[@]}" 2> /dev/null | sed -n 1p || true)
@@ -206,8 +203,8 @@ fi
 # another), nothing here can know which one is the PROJECT's, and
 # guessing is how a badge comes to lie: the repository says so, once,
 # as `licence <SPDX expression>`. project_licence.py decides, and
-# citation.sh asks it the same question, so the shield and the
-# citation cannot state two licences (#1589).
+# `belt citation` (belt/citation.py) asks it the same question, so the
+# shield and the citation cannot state two licences (#1589).
 lic=$("${ORG_PYTHON}" -I "$(dirname "${BASH_SOURCE[0]}")/../belt" project-licence fix:badges)
 if [[ -z ${lic} ]]; then
   org_finding "" "REUSE.toml carries no SPDX-License-Identifier — the licence shield has nothing to state"

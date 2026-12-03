@@ -427,6 +427,8 @@ FLOOR = (
     "# python-branches measured: 52.0\npython-branches 50.0\n"
 )
 SUITE_COMMAND = "pytest -q -p no:cacheprovider -n 2 tests"
+# The one way a test task starts `measured` (#2191).
+MEASURED = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured'
 
 
 # How every task file opens (#2189).
@@ -461,9 +463,7 @@ def plant(
     (tree / "src" / "pkg" / "lib.py").write_text(LIB, encoding="utf-8")
     (tree / "tests" / "__init__.py").write_text("", encoding="utf-8")
     (tree / "tests" / "test_lib.py").write_text(SUITE, encoding="utf-8")
-    command = (
-        f'"${{ORG_BELT_DIR}}/measured" {SUITE_COMMAND}' if measured else SUITE_COMMAND
-    )
+    command = f"{MEASURED} {SUITE_COMMAND}" if measured else SUITE_COMMAND
     stubs = "".join(
         f'[tasks."{n}"]\nfile = "mise-tasks/noop"\n'
         for n in sorted(tasks())
@@ -595,7 +595,8 @@ def test_a_suite_outside_measured_is_red_by_the_record(env: support.Env) -> None
                 f"coverage:check: the floor was derived with {leg} and this"
                 " run measured none\n"
                 "  the python leg needs tracked *.py and a `test` task whose"
-                ' test command runs through "${ORG_BELT_DIR}/measured"; or'
+                ' test command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+                ' "${ORG_CANON_DIR:?}/belt" measured; or'
                 " record the leg's removal on purpose:"
                 f" `# dropped: {leg} <reason>` in .coverage-floor\n"
             ) in done.stderr
@@ -608,7 +609,8 @@ def test_measured_reaches_a_file_task(env: support.Env) -> None:
         tasks_dir = tree / "mise-tasks"
         probe = tasks_dir / "probe"
         probe.write_text(
-            '#!/bin/sh\nPYTHONPATH=src "$ORG_BELT_DIR/measured" python3 -m pytest -q'
+            '#!/bin/sh\nPYTHONPATH=src "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+            ' "${ORG_CANON_DIR:?}/belt" measured python3 -m pytest -q'
             ' -p no:cacheprovider tests && ls "$ORG_COVERAGE_RUN"\n',
             encoding="utf-8",
         )
