@@ -1,12 +1,9 @@
-"""Rows for the steps #1660 moved out of vex-attest and source-attest.
+"""Rows for the steps #1660 moved out of source-attest.
 
 Routing each step's workflow commands through the canon's writer grew
 its `run:` block past the ceiling (#1352), and the one permitted
 response moved the block into a canon script the step runs:
 
-- mise/vex-decisions.sh: the decisions vex-attest signs, as stele's
-  arguments; a notice and nothing when there is nothing to sign; a
-  refusal by name of a push that changed more than one decision.
 - .github/actions/source-attest/resolve.sh: the stage guard, the canon
   tree and its ref, and the environment the later steps read.
 
@@ -23,8 +20,6 @@ from tests import support
 HERE = support.MISE
 CANON = HERE.parent
 BASH = support.tool("bash")
-GIT = support.tool("git")
-ONE_PER_MERGE = (HERE / "vex-one-per-merge.txt").read_text("utf-8").strip()
 
 
 def run(
@@ -46,160 +41,6 @@ def run(
         check=False,
         timeout=60,
     )
-
-
-SCRIPT = HERE / "vex-decisions.sh"
-
-
-class VexDecisions:
-    """mise/vex-decisions.sh, in a planted git tree."""
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Set up the rows' state."""
-        self.make_env = env
-        self.set_up_tmp(tmp_path)
-        self.set_up_test_vex_decisions(tmp_path)
-
-    def set_up_tmp(self, tmp_path: Path) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.tmp = tmp_path
-
-    def set_up_test_vex_decisions(self, tmp_path: Path) -> None:
-        """Make a repository with no decisions yet."""
-        self.tree = Path(str(tmp_path))
-        self.git("init", "-q")
-        (self.tree / "security" / "vex").mkdir(parents=True)
-
-    def git(self, *args: str) -> str:
-        """Run git in the tree.
-
-        Returns:
-            Its standard output.
-
-        """
-        return subprocess.run(
-            [GIT, *args],
-            cwd=self.tree,
-            env=self.make_env(),
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-
-    def decide(self, *names: str) -> None:
-        """Track one decision document per name, and commit them."""
-        for name in names:
-            (self.tree / "security" / "vex" / f"{name}.openvex.json").write_text(
-                "{}", "utf-8"
-            )
-        self.git("add", "-A")
-        self.git("commit", "-q", "--allow-empty", "-m", "decide")
-
-    def decisions(self, **env: str) -> subprocess.CompletedProcess[str]:
-        """Ask the script for this run's decisions, written to self.out.
-
-        Returns:
-            The finished process.
-
-        """
-        self.out = self.tree.parent / f"{self.tree.name}-args"
-        return run(
-            SCRIPT,
-            self.tree,
-            str(self.out),
-            REPO="o/r",
-            DECISIONS="security/vex/*.openvex.json",
-            ONE_PER_MERGE=str(HERE / "vex-one-per-merge.txt"),
-            **env,
-            make_env=self.make_env,
-        )
-
-    def fake_list(self, *paths: str) -> str:
-        """Write a stand-in for ORG_PYTHON that lists the changed decisions.
-
-        Returns:
-            Its path.
-
-        """
-        path = self.tree.parent / f"{self.tree.name}-python"
-        lines = "".join(f"echo {p}\n" for p in paths)
-        path.write_text(f"#!/usr/bin/env bash\n{lines}", "utf-8")
-        path.chmod(0o755)
-        return str(path)
-
-
-@fixture
-def vex_decisions(tmp_path: Path, env: support.Env) -> VexDecisions:
-    """Give each row its own VexDecisions.
-
-    Returns:
-        The row's VexDecisions.
-
-    """
-    return VexDecisions(tmp_path, env=env)
-
-
-def test_a_dispatch_signs_every_tracked_decision_unsigned_only(
-    vex_decisions: VexDecisions,
-) -> None:
-    """The state mode, then one --decision= per tracked file."""
-    vex_decisions.decide("a", "b")
-    done = vex_decisions.decisions()
-    assert (done.returncode, done.stdout) == (0, ""), done.stderr
-    argv: list[str] = [
-        "--unsigned-only",
-        "--store",
-        "o/r",
-        "--decision=security/vex/a.openvex.json",
-        "--decision=security/vex/b.openvex.json",
-        "",
-    ]
-    assert vex_decisions.out.read_text("utf-8").split("\0") == argv
-
-
-def test_nothing_to_sign_is_a_notice_and_no_arguments(
-    vex_decisions: VexDecisions,
-) -> None:
-    """No decisions: the notice, no arguments written, exit 0."""
-    vex_decisions.git("commit", "-q", "--allow-empty", "-m", "empty")
-    done = vex_decisions.decisions()
-    assert (done.returncode, done.stdout) == (
-        0,
-        "::notice::security/vex/ holds no decisions\n",
-    )
-    assert not vex_decisions.out.read_text("utf-8")
-
-
-def test_a_push_of_one_decision_signs_it(vex_decisions: VexDecisions) -> None:
-    """The range mode: no mode flags, the one changed decision."""
-    vex_decisions.decide("a")
-    before = vex_decisions.git("rev-parse", "HEAD").strip()
-    done = vex_decisions.decisions(
-        BEFORE=before, ORG_PYTHON=vex_decisions.fake_list("security/vex/a.openvex.json")
-    )
-    assert (done.returncode, done.stdout) == (0, ""), done.stderr
-    assert (
-        vex_decisions.out.read_text("utf-8")
-        == "--decision=security/vex/a.openvex.json\0"
-    )
-
-
-def test_a_push_of_two_decisions_is_refused_by_name(
-    vex_decisions: VexDecisions,
-) -> None:
-    """The one sentence lint:vex-one-per-merge prints, as an error."""
-    vex_decisions.decide("a")
-    before = vex_decisions.git("rev-parse", "HEAD").strip()
-    done = vex_decisions.decisions(
-        BEFORE=before,
-        ORG_PYTHON=vex_decisions.fake_list(
-            "security/vex/a.openvex.json", "security/vex/b.openvex.json"
-        ),
-    )
-    assert done.returncode == 1, done.stderr
-    assert done.stdout.startswith("::error::"), done.stdout
-    assert ONE_PER_MERGE.split("\n", 1)[0][:40] in done.stdout
-    assert not vex_decisions.out.read_text("utf-8")
 
 
 def plant(root: Path, *, policy: bool = True, canon: support.Canon) -> Path:
