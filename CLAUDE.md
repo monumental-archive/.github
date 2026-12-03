@@ -17,6 +17,17 @@ and conform to it; it does not adapt to them. The centralisation is the
 design, decided in the standup PRs (#5–#26) — question changes against
 the targets, never the architecture against priors.
 
+The canon is the org's own plumbing, not a product. Before it, each
+repository ran its own tools at its own strictness, and conforming
+them found defects; so the canon decides the tools and the strictness,
+and no repository invents its own. Its users are the org's
+repositories as they are. Do not design it for an adopter outside the
+org, and do not add machinery for a repository shape no org repository
+has: a new repository the canon does not fit is designed for when it
+exists, from its own red gate. What the org publishes is another
+matter: a stranger must be able to verify a release
+(`docs/direction.md`).
+
 ## What this is
 
 `monumental-archive/.github` — the org's governance repository. Everything
@@ -45,7 +56,7 @@ shared lives here and nowhere else. Five layers:
    a file GitHub, a git hook or the release script reads stays in the
    repo, and so does one whose CONTENT is per-repo — `deny.toml`'s skips,
    `.golangci.yml`'s module path. The belt delivers a config; it cannot
-   invent a repo's identity. The universal tool
+   invent a repo's identity. The org-wide tool
    layer every repo and every machine consumes — exact pins, per-platform
    checksums, GitHub attestations. Consumed locally through each clone's
    own link — `.config/mise/conf.d/belt.toml` and `.config/mise/mise.lock`
@@ -136,7 +147,7 @@ shared lives here and nowhere else. Five layers:
   and a git that cannot answer ends the task rather than reading as
   absent (#2013).
 - Belt linters guard for applicability and skip clean: a linter that
-  cannot skip cannot be universal.
+  cannot skip cannot run in every org repository.
 - Idiomatic code is the default: every tool is used the way it is
   designed to be used, never wrapped or re-implemented — pytest's
   fixtures, hooks, `capfd` and `monkeypatch`, not a helper that
