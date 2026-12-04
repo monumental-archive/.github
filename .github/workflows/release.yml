@@ -252,7 +252,7 @@ jobs:
           # Read-only: this repository's artifact listing, one run, and
           # one artifact download (`actions: read` above).
           GH_TOKEN: ${{ github.token }}
-        run: .org-canon/release/derive-coverage-floor.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt derive-coverage-floor'
 
       - name: Mint the Release-PR token
         # Minted on both paths. A range of nothing but chore/ci/docs

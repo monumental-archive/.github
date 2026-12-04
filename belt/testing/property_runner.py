@@ -1,9 +1,9 @@
 """Run a repository's Hypothesis properties under the belt's profile.
 
-The body of `test:python-properties` (the gate) and
-`audit:python-properties` (the Monday audit), run by
-`python-properties.sh` on the pytest tool venv's interpreter (#1332,
-#2177). The two profiles live here and nowhere else, so no repository
+The runner of `test:python-properties` (the gate) and
+`audit:python-properties` (the Monday audit), started by
+`belt python-properties` on the pytest tool venv's interpreter (#1332,
+#2177, #2191). The two profiles live here and nowhere else, so no repository
 sets its own bounds:
 
 - `gate`: `derandomize=True`, so each test's examples are derived from
@@ -18,13 +18,14 @@ measure wall time, and wall time on a shared runner is not a property of
 the code. A determinism that depends on the machine's load is not one.
 
 The files run under pytest, which collects Hypothesis tests natively,
-with this module as a plugin (`-p belt.testing.python_properties`), so
-every xdist worker registers the same two profiles before any file is
-imported; Hypothesis's own pytest options load the profile and, in the
-audit, the seed. The tree the belt package sits in is put on each
-process's path (pytest's `pythonpath`), so `from
-belt.testing.typed_hypothesis import given` (the typed `given` the belt
-delivers, #1604) resolves in any repository.
+with the profiles' module as a plugin
+(`-p belt.testing.property_profiles`), so every xdist worker registers
+the same two profiles before any file is imported; Hypothesis's own
+pytest options load the profile and, in the audit, the seed. The tree
+the belt package sits in is put on each process's path (pytest's
+`pythonpath`), so `from belt.testing.typed_hypothesis import given`
+(the typed `given` the belt delivers, #1604) resolves in any
+repository.
 
 Before anything runs, the files are collected once, in this process
 and with no workers, and the plugin refuses, by name, a file that holds
@@ -54,7 +55,7 @@ every file in this one process. A named shard runs in this one
 process: the shards already spread the files over runners.
 
 Usage:
-  belt python-properties gate|audit FILE...
+  belt property-runner gate|audit FILE...
 
 Exits 0 when every property held, 1 when one failed or a file could not
 be run, 2 on a usage error.
@@ -218,7 +219,7 @@ def main(argv: list[str]) -> int:
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt python-properties", description="Run the property files"
+        prog="belt property-runner", description="Run the property files"
     )
     modes = parser.add_subparsers(dest="mode", required=True)
     for mode, label in LABELS.items():

@@ -539,7 +539,7 @@ python = "3.15.2"
 "go:github.com/sivchari/gomu/cmd/gomu" = { version = "0.3.0", lazy = true, lazy_bins = [
   "gomu",
 ] }
-# Go condition coverage (#1546): mise/coverage-go-branches.sh, the
+# Go condition coverage (#1546): belt/coverage_go_branches.py, the
 # `go-branches` leg, held by audit:coverage-go-branches on the Monday cron, never the
 # gate (6.15 times `go test` on stele, measured per package). Chosen
 # over gocoverageplus on a measured comparison (docs/tooling-verdicts.md):
@@ -2377,7 +2377,7 @@ dir = "{{cwd}}"
 # each test's examples from the test itself, `max_examples` is bounded,
 # and there is no example database and no deadline — two runs execute
 # the same examples and print the same bytes. The profile is the belt's
-# (python_properties.py); a test restating a bound is refused.
+# (property_profiles.py); a test restating a bound is refused.
 #
 # `prop_*.py`, never `test_*.py`: a repository's own `test` task does
 # not collect them, so its ordinary suites run without Hypothesis
@@ -3699,7 +3699,7 @@ depends = [{ task = "test", optional = true }]
 # separate non-blocking job, which uploads the reports THIS run wrote.
 #
 # The measurement is mise/coverage-measure.sh, shared with
-# release/derive-coverage-floor.sh, so the number enforced here, the
+# `belt derive-coverage-floor`, so the number enforced here, the
 # number the floor is derived from and the reports the badge uploads
 # cannot come from different flags (#707) —
 # the #316 shape, where a second hardcoded --workspace drifted from the
@@ -4172,7 +4172,7 @@ description = "Hold the Go condition-coverage floor (.coverage-floor's go-branch
 dir = "{{cwd}}"
 # The Go half of #1336's property 2 (#1546), beside the Rust half above.
 # Go's own coverage counts statements, so the figure is gobco's condition
-# coverage: mise/coverage-go-branches.sh, one package per
+# coverage: `belt coverage-go-branches`, one package per
 # call. Held here, on the Monday cron, because it costs 6.15 times
 # `go test` (measured on stele) where the gate's budget is a fifth. The
 # floor is the `go-branches` line coverage:adopt derived, read through

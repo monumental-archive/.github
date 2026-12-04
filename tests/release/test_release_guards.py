@@ -13,10 +13,9 @@ exactly like success. Each row below therefore states which branch it
 is, and the negative rows matter as much as the positive ones — a skip
 that cannot be told from a pass is the defect.
 
-WHAT IS NOT HERE, deliberately. `derive-coverage-floor.sh`'s measuring
-branch shells into the belt's `coverage-measure.sh`; `rust-build.sh`
-past its input validation runs a real `cargo auditable build`.
-Neither is a pure input-to-decision mapping, and #772 kept the
+WHAT IS NOT HERE, deliberately. `rust-build.sh` past its input
+validation runs a real `cargo auditable build`, which is not a pure
+input-to-decision mapping, and #772 kept the
 container integration legs with release-lab on exactly that line.
 The Release-PR writers' rows are `belt release-pr`'s, in process, in
 test_release_pr.py; `belt tag-release`'s are in test_tag_release.py.
@@ -105,22 +104,6 @@ def run_script(
     )
 
 
-def emitted(path: Path) -> dict[str, str]:
-    """Parse a GITHUB_OUTPUT file into its key/value pairs.
-
-    Returns:
-        The emitted step outputs; an absent file reads as none emitted.
-
-    """
-    if not path.exists():
-        return {}
-    pairs = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        key, _, value = line.partition("=")
-        pairs[key] = value
-    return pairs
-
-
 # A fixture's environment is what the row gives it (#1508).
 def test_the_release_job_inputs_do_not_reach_a_fixture(
     env: support.Env, monkeypatch: pytest.MonkeyPatch
@@ -145,32 +128,6 @@ def test_a_row_still_states_its_own_input(
             monkeypatch.setenv(name, value)
         environ = hermetic_env(Path(d), VERSION="2.0.0", env=env)
     assert environ["VERSION"] == "2.0.0"
-
-
-# `derive-coverage-floor.sh` decides whether it applies at all (#652).
-def test_the_version_is_required(env: support.Env) -> None:
-    """The floor records the release it was measured for."""
-    with TemporaryDirectory() as d:
-        result = run_script("derive-coverage-floor.sh", Path(d), make_env=env)
-    assert result.returncode == 1
-    assert "VERSION must be set" in result.stderr
-
-
-def test_no_floor_file_is_an_adoption_decision_not_a_failure(env: support.Env) -> None:
-    """The belt offers the mechanism; the committed file is the adoption."""
-    with TemporaryDirectory() as d:
-        out = Path(d) / "outputs"
-        result = run_script(
-            "derive-coverage-floor.sh",
-            Path(d),
-            VERSION="1.0.0",
-            GITHUB_OUTPUT=str(out),
-            make_env=env,
-        )
-        files = emitted(out)
-    assert result.returncode == 0, result.stderr
-    assert "no .coverage-floor, skipped" in result.stdout
-    assert not files["files"]
 
 
 # `rust-build.sh` validates its scope before it compiles anything.

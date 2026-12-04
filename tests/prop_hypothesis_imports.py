@@ -9,17 +9,15 @@ over generated modules:
   `try`); the same text in a string, a lookalike module name
   (`hypothesis_x`, `hypothesisx`) or a relative import never makes it
   one.
-- Refusal (R): `main` names every file it is given, as an importer or
-  as unreadable, or says nothing of it, and never raises, whatever
-  bytes the file holds.
+- Refusal (R): `importers` names every file it is given, as an
+  importer or as unreadable, or says nothing of it, and never raises,
+  whatever bytes the file holds.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
 import ast
-import contextlib
-import io
 import tempfile
 from itertools import starmap
 from pathlib import Path
@@ -93,14 +91,12 @@ def test_importer_exactly_when_a_statement_imports(
 @example(b"\xff\xfe")
 @example(b"x = 1\x00")
 @example(b"(" * 300)
-def test_main_answers_any_bytes(data: bytes) -> None:
-    """Exit 0; the file is named or not, never an exception."""
+def test_importers_answers_any_bytes(data: bytes) -> None:
+    """The file is named or not, never an exception."""
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "m.py"
         path.write_bytes(data)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            status = hi.main([str(path)])
-    assert status == 0
-    for line in out.getvalue().splitlines():
+        named = hi.importers([str(path)])
+    assert len(named) <= 1
+    for line in named:
         assert line.startswith(str(path))
