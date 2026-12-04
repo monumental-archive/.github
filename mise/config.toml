@@ -1637,20 +1637,16 @@ dir = "{{cwd}}"
 # same belt and same tree. `mise/shellcheckrc` states the level and the
 # reasoning; `--rcfile` hands it over.
 #
-# Two measured facts shape the guards below.
+# A repo-local `.shellcheckrc` is REFUSED, the way lint:rust refuses a
+# repo-local clippy.toml and lint:biome a tracked biome.json. Not
+# because it would win — `--rcfile` beats discovery in both directions,
+# measured on a repo file and on $HOME/.shellcheckrc, each carrying
+# `disable=SC2250` and neither able to silence it — but because it
+# would be a config a maintainer believes in that does nothing, and
+# that an editor's shellcheck honours where the gate does not.
 #
-#   A repo-local `.shellcheckrc` is REFUSED, the way lint:rust refuses a
-#   repo-local clippy.toml and lint:biome a tracked biome.json. Not
-#   because it would win — `--rcfile` beats discovery in both directions,
-#   measured on a repo file and on $HOME/.shellcheckrc, each carrying
-#   `disable=SC2250` and neither able to silence it — but because it
-#   would be a config a maintainer believes in that does nothing.
-#
-#   An unreadable `--rcfile` is a WARNING ON STDERR AND EXIT 0.
-#   shellcheck falls back to its defaults and lints on, so a belt that
-#   did not arrive would look exactly like a clean run. Every other
-#   delivered config in this file is passed to a tool that dies on a
-#   missing path; this one has to be checked here.
+# The rcfile comes from the tree `belt shell` runs from, as
+# lint:shell-embedded's does (#2191).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/shell"
 
 [tasks."lint:shell-embedded"]
@@ -1858,15 +1854,10 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/belt-tree"
 [tasks."fix:shell"]
 description = "Rewrite shell to canonical format (shfmt)"
 dir = "{{cwd}}"
-# The same list lint:shell computes, guarded the same way (#860). The
-# second xargs was the defect and a Mac could not see it: on an empty
-# list BSD xargs runs nothing and exits 0, GNU xargs runs `shfmt -w`
-# with no arguments, which reads standard input and refuses — `-w cannot
-# be used on standard input`, exit 1. So `mise run fix` was red on every
-# Linux runner in any repository tracking no shell, and green for
-# whoever wrote it. Measured on the #777 probe's first CI run (canon run
-# 32680564529) and reproduced locally by invoking shfmt the way GNU
-# xargs would.
+# The same list lint:shell computes, from `belt shell` (#2191). With
+# no shell tracked it skips and never starts shfmt: given no file,
+# `shfmt -w` reads standard input and refuses, which made `mise run fix`
+# red on every Linux runner in a repository tracking no shell (#860).
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/shell"
 
 [tasks."lint:commits"]
