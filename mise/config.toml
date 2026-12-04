@@ -2319,8 +2319,8 @@ dir = "{{cwd}}"
 # An extension that tracks no `schema.snapshot.sql` beside its
 # Cargo.toml is RED, naming the file and `fix:pg-schema` (ruled on
 # #896); only a repository with no extension skips. The derivation,
-# the normalisation and the reasons live in pg-schema.sh and
-# pg_schema.py, shared with the fixer so the two cannot drift.
+# the normalisation and the reasons live in belt/pg_schema.py, shared
+# with the fixer so the two cannot drift.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/pg-schema"
 
 [tasks."fix:pg-schema"]

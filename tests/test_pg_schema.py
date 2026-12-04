@@ -362,7 +362,7 @@ def test_tracked_matching_snapshot_passes(
     """The green path: nothing printed, status 0."""
     in_repo.track(EDTF_SNAPSHOT)
     as_task(LINT)
-    status = pg_schema.main(["check", write(RAW), SNAPSHOT])
+    status = pg_schema.check(write(RAW), SNAPSHOT)
     assert (status, *capfd.readouterr()) == (0, "", "")
 
 
@@ -372,7 +372,7 @@ def test_absent_snapshot_is_red_naming_file_and_fixer(
 ) -> None:
     """An extension with no snapshot is red, never a skip (#896)."""
     as_task(LINT)
-    status = pg_schema.main(["check", write(RAW), SNAPSHOT])
+    status = pg_schema.check(write(RAW), SNAPSHOT)
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
@@ -385,9 +385,9 @@ def test_absent_snapshot_is_red_naming_file_and_fixer(
 def test_absent_snapshot_is_red_before_reading_the_generation(
     capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
 ) -> None:
-    """The task's pre-build shortcut passes /dev/null; same message."""
+    """The tracked guard comes before the generation is read."""
     as_task(LINT)
-    status = pg_schema.main(["check", os.devnull, SNAPSHOT])
+    status = pg_schema.check(os.devnull, SNAPSHOT)
     err = capfd.readouterr().err
     assert status == 1
     assert f"no snapshot tracked at {SNAPSHOT}" in err
@@ -399,7 +399,7 @@ def test_untracked_file_on_disk_is_the_same_red(
     """A snapshot written and never committed guards nothing in CI."""
     (in_repo.root / SNAPSHOT).write_text(EDTF_SNAPSHOT, encoding="utf-8")
     as_task(LINT)
-    status = pg_schema.main(["check", write(RAW), SNAPSHOT])
+    status = pg_schema.check(write(RAW), SNAPSHOT)
     err = capfd.readouterr().err
     assert status == 1
     assert f"no snapshot tracked at {SNAPSHOT}" in err
@@ -411,7 +411,7 @@ def test_surface_change_is_red_with_the_diff_and_read_it_first(
     """The diff is the review; the fixer is named after it."""
     in_repo.track(EDTF_SNAPSHOT)
     as_task(LINT)
-    status = pg_schema.main(["check", write(add_argument(RAW)), SNAPSHOT])
+    status = pg_schema.check(write(add_argument(RAW)), SNAPSHOT)
     out, err = capfd.readouterr()
     assert status == 1
     assert '-CREATE FUNCTION "edtf_level"( "input" TEXT )' in out
@@ -432,7 +432,7 @@ def test_line_shift_passes_end_to_end(
     """The normalisation property, through the judging entry point."""
     in_repo.track(EDTF_SNAPSHOT)
     as_task(LINT)
-    status = pg_schema.main(["check", write(shift_lines(RAW, 1)), SNAPSHOT])
+    status = pg_schema.check(write(shift_lines(RAW, 1)), SNAPSHOT)
     assert status == 0
 
 
@@ -443,7 +443,7 @@ def test_comment_only_output_is_red_not_an_empty_match(
     in_repo.track("")
     header = RAW.split(BLOCK, 2)[1]
     as_task(LINT)
-    status = pg_schema.main(["check", write(BLOCK + header), SNAPSHOT])
+    status = pg_schema.check(write(BLOCK + header), SNAPSHOT)
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert "normalised to nothing" in err
@@ -456,7 +456,7 @@ def test_missing_generation_is_red(
     in_repo.track(EDTF_SNAPSHOT)
     missing = str(Path(tempfile.mkdtemp()) / "absent.sql")
     as_task(LINT)
-    status = pg_schema.main(["check", missing, SNAPSHOT])
+    status = pg_schema.check(missing, SNAPSHOT)
     err = capfd.readouterr().err
     assert status == 1
     assert "cannot read the generated schema" in err
@@ -471,16 +471,16 @@ def test_written_snapshot_is_what_check_passes(
     """Absent, written, tracked, green: the fixer's whole contract."""
     raw = write(RAW)
     as_task(LINT)
-    assert pg_schema.main(["check", raw, SNAPSHOT]) == 1
+    assert pg_schema.check(raw, SNAPSHOT) == 1
     capfd.readouterr()
     as_task(FIX)
-    status = pg_schema.main(["write", raw, SNAPSHOT])
+    status = pg_schema.write(raw, SNAPSHOT)
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"fix:pg-schema: wrote {SNAPSHOT}\n", "")
     assert (in_repo.root / SNAPSHOT).read_text(encoding="utf-8") == EDTF_SNAPSHOT
     git(in_repo.root, "add", SNAPSHOT, env=env)
     as_task(LINT)
-    status = pg_schema.main(["check", raw, SNAPSHOT])
+    status = pg_schema.check(raw, SNAPSHOT)
     assert (status, *capfd.readouterr()) == (0, "", "")
 
 
@@ -491,13 +491,13 @@ def test_rewrite_after_a_surface_change_turns_the_lint_green(
     in_repo.track(EDTF_SNAPSHOT)
     raw = write(add_argument(RAW))
     as_task(LINT)
-    assert pg_schema.main(["check", raw, SNAPSHOT]) == 1
+    assert pg_schema.check(raw, SNAPSHOT) == 1
     capfd.readouterr()
     as_task(FIX)
-    assert pg_schema.main(["write", raw, SNAPSHOT]) == 0
+    assert pg_schema.write(raw, SNAPSHOT) == 0
     capfd.readouterr()
     as_task(LINT)
-    status = pg_schema.main(["check", raw, SNAPSHOT])
+    status = pg_schema.check(raw, SNAPSHOT)
     assert (status, *capfd.readouterr()) == (0, "", "")
 
 
@@ -507,7 +507,7 @@ def test_empty_generation_writes_nothing(
     """An unusable generation must not overwrite a good snapshot."""
     in_repo.track(EDTF_SNAPSHOT)
     as_task(FIX)
-    status = pg_schema.main(["write", write(""), SNAPSHOT])
+    status = pg_schema.write(write(""), SNAPSHOT)
     err = capfd.readouterr().err
     assert status == 1
     assert "fix:pg-schema: the generated schema normalised" in err
@@ -518,17 +518,16 @@ def test_empty_generation_writes_nothing(
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
-        ([], "belt pg-schema: error: the following arguments are required: mode"),
+        (
+            [],
+            "belt pg-schema: error: the following arguments are required: mode",
+        ),
         (
             ["check", "a"],
-            (
-                "belt pg-schema check: error: the following arguments are required:"
-                " SNAPSHOT"
-            ),
+            "belt pg-schema: error: unrecognized arguments: a",
         ),
-        (["check", "a", "b", "c"], "belt pg-schema: error: unrecognized arguments: c"),
         (
-            ["diff", "a", "b"],
+            ["diff"],
             (
                 "belt pg-schema: error: argument mode: invalid choice: 'diff'"
                 " (choose from 'check', 'write')"
@@ -539,7 +538,7 @@ def test_empty_generation_writes_nothing(
 def test_wrong_arguments_are_red(
     argv: list[str], error: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The task passes a mode and exactly two paths: argparse's exit 2."""
+    """The task passes a mode and nothing else: argparse's exit 2."""
     with pytest.raises(SystemExit) as ended:
         pg_schema.main(argv)
     out, err = capfd.readouterr()
