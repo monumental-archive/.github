@@ -222,7 +222,7 @@ A repository that adopts the stub
 [`workflow-templates/security-release.yml`](../workflow-templates/security-release.yml)
 closes that gap for one case only. Once a day `security-release.yml`
 asks five questions, in order, and merges the Release PR only on five
-yeses (`release/security-release.sh`, which decides and holds no write
+yeses (`belt security-release`, which decides and holds no write
 token; a second job holds the App token and does nothing but merge):
 
 1. **Is a release pending that a machine may cut?** A range asking for
