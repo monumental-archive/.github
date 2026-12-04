@@ -1,9 +1,9 @@
 """Stage and name the pgrx artifact image's inputs (#1381).
 
-Two verbs for build-pgrx-images.yml, which kept both inline until #1381:
+Verbs for build-pgrx-images.yml, which kept them inline until #1381:
 `stage` builds the per-architecture trees the image copies, and
-`base-image` names the stock postgres image the consumer proof
-(release/pgrx-image-proof.sh) installs the extension into.
+`prove` proves the pushed image the way a consumer uses it, through
+`consumer-dockerfile`, `extension-name` and `base-image`.
 
 STAGE.
 
@@ -58,16 +58,44 @@ with no row is refused by name.
                                        --base REF --pg MAJOR
     belt pgrx-images extension-name --tree DIR
     belt pgrx-images base-image --pg MAJOR --table FILE
+    belt pgrx-images prove --image REF --record FILE --pg MAJOR
+                         --canon DIR --staged DIR
+
+PROVE. Proves a pushed artifact image the way a consumer uses it
+(#1381). It reads the digest from the record the push step wrote
+({pg, image, tag, digest}) and pulls the image back BY DIGEST, never by
+tag, through exactly the documented recipes (docs/release.md), built
+on the stock postgres the extension was built on (the `[build]` row of
+the canon's docker/pgrx-base-images.toml):
+
+    every major   `copy`: the image's one layout COPYed into the system
+                  directories, and docker/pgrx-copy-proof.sh runs
+                  CREATE EXTENSION (as root, through su postgres);
+    18 and above  `path`: the image whole under /extensions/ext, and
+                  docker/pgrx-path-proof.sh (as postgres) loads it
+                  through extension_control_path and
+                  dynamic_library_path.
+
+The COPY recipe creates the extension EXTENSION-NAME reads from the
+staged tree the image was built from (#1439). Below 18 there is no
+extension_control_path, so there is nothing to prove on the second
+recipe and it says so. Every Dockerfile is rendered, and so every
+refusal met, before the first docker call; a docker call that fails
+ends the proof with its status. Each proof container is given the
+canon's finding writer (#1934), the workflow-command writer (#1660)
+and the tracked-file producer (#1986) it sources, mounted read-only.
 """
 
 import argparse
 import shutil
+import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings
+from belt import decoded, findings, typed_std
 
 ARCHES = ("amd64", "arm64")
 
@@ -221,6 +249,124 @@ def base_image(table: Path, pg: str) -> str:
     return ref
 
 
+# The first major with extension_control_path, so the `path` recipe.
+PATH_RECIPE_FLOOR = 18
+# What each proof container is given to write with: the finding writer
+# (#1934), the workflow-command writer (#1660) and the tracked-file
+# producer (#1986) it sources from its own directory.
+WRITERS = ("findings.sh", "workflow-command.sh", "tracked.sh")
+
+
+class Proof(NamedTuple):
+    """What one consumer proof is run against."""
+
+    image: str
+    record: Path
+    pg: str
+    canon: Path
+    staged: Path
+
+
+def record_digest(record: Path) -> str:
+    """Read the digest the push step recorded.
+
+    Returns:
+        The record's `digest`, empty when it carries none, so the
+        reference built from it is refused as unpinned.
+
+    Raises:
+        RefusalError: the record is not a JSON object.
+
+    """
+    try:
+        fields = decoded.as_object(
+            decoded.load_json(record.read_bytes()), f"the digest record {record}"
+        )
+    except decoded.UndecodableError as undecodable:
+        raise RefusalError(str(undecodable)) from undecodable
+    digest = fields.get("digest", "")
+    return digest if isinstance(digest, str) else ""
+
+
+def writer_mounts(canon: Path) -> list[str]:
+    """Mount the canon's writers into a proof container.
+
+    Returns:
+        docker run's `-v` and `-e` arguments.
+
+    """
+    mounts: list[str] = []
+    for name in WRITERS:
+        mounts += ["-v", f"{canon}/mise/{name}:/opt/org/{name}:ro"]
+    return [*mounts, "-e", "ORG_FINDINGS_WRITER=/opt/org/findings.sh"]
+
+
+def docker(*args: str) -> int:
+    """Run docker, its output the step's.
+
+    Returns:
+        Its exit status.
+
+    """
+    return subprocess.run([typed_std.on_path("docker"), *args], check=False).returncode
+
+
+def prove(proof: Proof) -> int:
+    """Build and run each recipe the major has, copy first.
+
+    Every refusal (an unreadable record, a staged tree without one
+    extension, a major with no build image, a reference not pinned by
+    digest) is met before the first docker call.
+
+    Returns:
+        0 when every recipe proved, else the failing docker call's status.
+
+    """
+    digest = record_digest(proof.record)
+    ext = extension_name(proof.staged)
+    base = base_image(proof.canon / "docker" / "pgrx-base-images.toml", proof.pg)
+    ref = f"{proof.image}@{digest}"
+    below = int(proof.pg) < PATH_RECIPE_FLOOR
+    recipes = ["copy"] if below else ["copy", "path"]
+    rendered = {r: consumer_dockerfile(r, ref, base, proof.pg) for r in recipes}
+    mount = ["-v", f"{(proof.canon / 'docker').resolve()}:/proof:ro"]
+    mount += writer_mounts(proof.canon)
+    tags = {
+        "copy": f"consumer-proof:pg{proof.pg}",
+        "path": f"consumer-path-proof:pg{proof.pg}",
+    }
+    runs = {
+        "copy": [*mount, tags["copy"], "bash", "/proof/pgrx-copy-proof.sh", ext],
+        "path": [
+            "--user",
+            "postgres",
+            *mount,
+            tags["path"],
+            "bash",
+            "/proof/pgrx-path-proof.sh",
+        ],
+    }
+    with tempfile.TemporaryDirectory() as context:
+        for recipe, text in rendered.items():
+            dockerfile = Path(context) / f"{recipe}.Dockerfile"
+            dockerfile.write_text(text, "utf-8")
+            build = ["buildx", "build", "--file", str(dockerfile), "--load"]
+            calls = (
+                [*build, "--tag", tags[recipe], context],
+                ["run", "--rm", *runs[recipe]],
+            )
+            for call in calls:
+                status = docker(*call)
+                if status:
+                    return status
+    if below:
+        sys.stdout.write(
+            f"pg{proof.pg}: below 18, no extension_control_path;"
+            " path proof not applicable\n"
+        )
+    return 0
+
+
 class Args(argparse.Namespace):
     """The arguments every verb's parser may set, typed as parsed."""
 
@@ -235,6 +381,9 @@ class Args(argparse.Namespace):
     base: str
     tree: Path
     table: Path
+    record: Path
+    canon: Path
+    staged: Path
 
 
 def main(argv: list[str]) -> int:
@@ -263,8 +412,18 @@ def main(argv: list[str]) -> int:
     base = verbs.add_parser("base-image")
     base.add_argument("--pg", required=True)
     base.add_argument("--table", type=Path, required=True)
+    proving = verbs.add_parser("prove")
+    proving.add_argument("--image", required=True)
+    proving.add_argument("--record", type=Path, required=True)
+    proving.add_argument("--pg", required=True)
+    proving.add_argument("--canon", type=Path, required=True)
+    proving.add_argument("--staged", type=Path, required=True)
     args = parser.parse_args(argv, namespace=Args())
     try:
+        if args.verb == "prove":
+            return prove(
+                Proof(args.image, args.record, args.pg, args.canon, args.staged)
+            )
         sys.stdout.write(run(args))
     except RefusalError as refusal:
         findings.finding("", str(refusal), annotate=True)

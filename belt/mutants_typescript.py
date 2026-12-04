@@ -1,10 +1,47 @@
-r"""The judging half of audit:mutants' TypeScript leg (#1358).
+r"""The TypeScript leg of `audit:mutants`: would the suite fail? (#1358).
 
-Called by mutants-typescript.sh three times:
+StrykerJS changes the code one site at a time and runs the tests that
+reach it; a mutant the tests still pass is a SURVIVOR, and a survivor
+is a named line to fix. THE MEASURE IS "NO UNEXPLAINED SURVIVOR", NEVER
+A SCORE (#1336). Red while any survivor stands. Its three outcomes, in
+order (#1981): delete code it proves redundant, kill it with an
+assertion, or (the code must stay and no input can tell) exclude it,
+with a reason, at its site:
 
-`config <stryker.config.json>`, before StrykerJS runs: the repository's
-config is the tool's own, and the leg reads it only to refuse what buys
-the denominator with no reason at any site:
+    // Stryker disable next-line <Mutator>: <reason>
+
+StrykerJS's own mechanism; the belt delivers the reader, never a
+record.
+
+ADOPTION IS THE TOOL'S OWN CONFIG: a tracked root `stryker.config.json`,
+which names the paths to mutate (`mutate`) and the test runner. Without
+it the leg skips clean, by name. JSON only, so the leg can read it: a
+tracked StrykerJS config in any other form is red, never a skip.
+
+STRYKERJS IS THE REPOSITORY'S, from its own lockfile, under its own npm
+provenance policy: `@stryker-mutator/core` and the runner plugin in
+devDependencies, run from `node_modules/.bin`. The belt pins no second
+copy. Under pnpm the config must name the runner in `plugins`: core,
+isolated in `.pnpm/`, cannot see its sibling (measured, 10.1.1, #1358).
+
+IN PLACE, NEVER IN THE SANDBOX (`--inPlace`). StrykerJS's sandbox copies
+the working folder, ignoring .gitignore, so a `.env` in the checkout is
+copied; and it links `node_modules` back to the ORIGINAL by absolute
+path, so a workspace package imported by name never sees its mutant:
+144 of 144 "survived" on a measured file, against 106 killed in place
+(#1358). In place, nothing is copied and every import sees the mutant.
+StrykerJS restores each file after; the leg refuses a tree with
+uncommitted tracked changes before the run, and is red if one remains
+after it. The leg passes `--inPlace` itself; the repository cannot turn
+it off through the leg (ruling on #1358).
+
+A RUNNER ONLY: refused, by name, where `CI` is unset. In place, every
+mutant runs with whatever environment the tree holds, so mutated code
+never runs beside a workstation's live `.env` (ruling on #1358).
+
+THE CONFIG, before StrykerJS runs: the repository's config is the
+tool's own, and the leg reads it only to refuse what buys the
+denominator with no reason at any site:
 
 - `mutate` must be a non-empty list of strings: the paths to mutate are
   the repository's, so a repository adopts its service-free code first
@@ -16,31 +53,43 @@ the denominator with no reason at any site:
   makes StrykerJS exit non-zero over a run that judged everything.
 
 Each is red by name. So is `incremental: true`, for another reason:
-incremental mode is deferred (ruling on #1358). A runner starts with
-no earlier results, so it would read as on and do nothing; the leg
-runs every mutant every week. Nothing is printed when the config is
-acceptable.
+EVERY MUTANT, EVERY WEEK, incremental mode is deferred (ruling on
+#1358). A runner starts with no earlier results, so it would read as on
+and do nothing, and a tracked incremental file would be rewritten by
+the run and red the clean-tree guard. Reopen when a full weekly run no
+longer fits the job: a restored and saved incremental file outside the
+tree, in its own issue. The weekly run is sharded instead (#2153), which
+answers the fit; incremental would answer re-running. Nothing is
+printed when the config is acceptable.
 
-`share <stryker.config.json> --shard k/n --out <file>`, before the run
-(#2153): StrykerJS has no sharding of its own, but `--mutate` takes the
-files to mutate, so the leg shares them out itself. The config's
-`mutate` list is expanded, in order, against the tracked files: an
-entry adds what it matches and an entry starting with `!` subtracts,
-as StrykerJS reads the list. Matching is StrykerJS's minimatch, spelled
-for `PurePosixPath.full_match`: braces expanded, a wildcard never
-matching a name that starts with `.`, `\x` a literal `x`. The result
-is sorted and shard `k` of `n` (1 <= k <= n, read by belt/shard.py,
-#2199) takes every file whose index `i` has `i % n == k - 1`, the
-round-robin cut the other legs make. `--out` gets the
-share as one `--mutate` argument: comma-separated, each file escaped
-so minimatch reads it literally. Red by name: an entry with a mutation
-range (`file:1-5`), which cannot be shared out by file; an extglob,
-which `full_match` cannot spell; a file whose name StrykerJS's
-`--mutate` cannot carry (a comma, or a trailing range); and a list that
-matches no tracked file. A shard whose share is empty writes its zero
-row when a summary directory is given, and `--out` is left empty.
+SHARDED BY FILE (#2153). StrykerJS has no sharding of its own, but its
+`--mutate` takes the files to mutate, so the leg shares them out
+itself. The config's `mutate` list is expanded, in order, against the
+tracked files: an entry adds what it matches and an entry starting
+with `!` subtracts, as StrykerJS reads the list. Matching is
+StrykerJS's minimatch, spelled for `PurePosixPath.full_match`: braces
+expanded, a wildcard never matching a name that starts with `.`, `\x` a
+literal `x`. The result is sorted and shard `k` of MUTANTS_SHARD=k/n
+(1 <= k <= n, read by belt/shard.py, #2199) takes every file whose
+index `i` has `i % n == k - 1`, the round-robin cut the other legs
+make. The share goes to `--mutate` as one argument: comma-separated,
+each file escaped so minimatch reads it literally. Red by name: an
+entry with a mutation range (`file:1-5`), which cannot be shared out by
+file; an extglob, which `full_match` cannot spell; a file whose name
+StrykerJS's `--mutate` cannot carry (a comma, or a trailing range); and
+a list that matches no tracked file. A shard whose share is empty runs
+nothing and counts zero.
 
-`verdict <mutation.json>`, after it: StrykerJS 10's JSON report
+PROGRESS IN THE JOB LOG. StrykerJS's output, with its
+`progress-append-only` reporter, is copied to the log as it runs, so a
+shard stopped by its timeout shows how far it got; its last 40 lines
+are shown again on a non-zero exit. A lost runner keeps no log at all
+(#2153), so short shards are the protection there, not this.
+
+THE VERDICT. STRYKERJS EXITS 0 WHATEVER SURVIVES (no `thresholds.break`,
+which the config may not set), so the verdict is read from its JSON
+report, never its exit status; a non-zero exit is a run that judged
+nothing, and red. StrykerJS 10's JSON report
 (`reports/mutation/mutation.json`, mutation-testing-report-schema 1.0)
 gives one `status` per mutant:
 
@@ -49,27 +98,33 @@ gives one `status` per mutant:
 - Survived is a survivor; NoCoverage is a survivor no test reaches,
   named `not covered`: untested, never equivalent;
 - Ignored is excluded when it carries its reason. StrykerJS's own
-  per-site mechanism, `// Stryker disable next-line <Mutator>: <reason>`,
-  puts the reason in `statusReason`; with no reason StrykerJS writes
-  the literal `Ignored using a comment` (measured, 10.1.1), which is red
-  as an exclusion without its reason;
+  per-site mechanism puts the reason in `statusReason`; with no reason
+  StrykerJS writes the literal `Ignored using a comment` (measured,
+  10.1.1), which is red as an exclusion without its reason;
 - CompileError is counted on its own as not viable, never as killed: a
   checker rejected the mutant, so no test was asked anything;
 - RuntimeError, Pending and anything else were not judged, and are red.
 
-A whole run (`--shard k/1`) that holds no mutant mutated nothing and is
+A whole run (shard `k/1`) that holds no mutant mutated nothing and is
 not judged; one shard of several may hold none, when its files give no
-mutant.
+mutant. The report is read, then removed from the tree.
 
-Prints each survivor and one summary line; writes `typescript.tsv` for
-the totals job when a summary directory is given and everything was
-judged: `k/n`, the counts, and `shard`, since the excluded count is
-this shard's own files'. Exit 1 on any red.
+Prints each survivor (file:line:column, the mutator, the change) and
+one summary line; given MUTANTS_SUMMARY_DIR, writes `typescript.tsv`
+there for the job that states the totals, when everything was judged:
+`k/n`, the counts, and `shard`, since the excluded count is this
+shard's own files'. Exit 1 on any red.
+
+    belt mutants-typescript          run the leg
 """
 
 import argparse
+import os
 import posixpath
 import re
+import subprocess
+import sys
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -79,10 +134,19 @@ from belt import shard as shard_
 
 KILLED = frozenset({"Killed", "Timeout"})
 NO_REASON = "Ignored using a comment"
-# The leg's language: the subject of its findings, as --label names it.
+# The leg's language: the subject of its findings.
 LANGUAGE = "typescript"
-# The variable mutants-typescript.sh reads the shard from.
+LABEL = "audit:mutants: typescript"
+# The variable the leg reads its shard from, and where it writes counts.
 SHARD = "MUTANTS_SHARD"
+SUMMARY = "MUTANTS_SUMMARY_DIR"
+# The repository's adoption, its StrykerJS, and what StrykerJS writes.
+ADOPTION = "stryker.config.json"
+OTHER_CONFIGS = ("stryker.conf.*", "stryker.config.*", ".stryker.conf.*")
+STRYKER = "node_modules/.bin/stryker"
+REPORT = "reports/mutation/mutation.json"
+# How much of StrykerJS's output a run that judged nothing shows again.
+TAIL = 40
 MARK = "// Stryker disable next-line <Mutator>: <reason>"
 
 
@@ -451,11 +515,20 @@ def shares(path: str, shard: str) -> tuple[list[str], int]:
     return every[k - 1 :: n], len(every)
 
 
-def share(path: str, label: str, shard: str, out: str, summary_dir: str) -> int:
-    """Write this shard's share of the files to mutate.
+def summary(summary_dir: str, row: str) -> None:
+    """Write the shard's counts for the totals job, where it reads them."""
+    if not summary_dir:
+        return
+    Path(summary_dir).mkdir(parents=True, exist_ok=True)
+    Path(summary_dir, "typescript.tsv").write_text(f"{row}\n", encoding="utf-8")
+
+
+def share(path: str, shard: str, summary_dir: str) -> str | None:
+    """Cut this shard's share of the files to mutate.
 
     Returns:
-        0 when shared, 1 on any red.
+        The share as one `--mutate` argument, "" when it is empty; None
+        on any red.
 
     """
     try:
@@ -463,15 +536,11 @@ def share(path: str, label: str, shard: str, out: str, summary_dir: str) -> int:
         text = argument(mine)
     except (OSError, decoded.UndecodableError, ShareError, shard_.ShardError) as err:
         writer.finding(LANGUAGE, str(err))
-        return 1
-    print(f"{label}: shard {shard}: {len(mine)} of {every} files")
-    Path(out).write_text(text, encoding="utf-8")
-    if not mine and summary_dir:
-        Path(summary_dir).mkdir(parents=True, exist_ok=True)
-        Path(summary_dir, "typescript.tsv").write_text(
-            f"{shard}\t0\t0\t0\t0\tshard\n", encoding="utf-8"
-        )
-    return 0
+        return None
+    print(f"{LABEL}: shard {shard}: {len(mine)} of {every} files")
+    if not mine:
+        summary(summary_dir, f"{shard}\t0\t0\t0\t0\tshard")
+    return text
 
 
 @dataclass(frozen=True)
@@ -618,7 +687,7 @@ def classify(
     return verdict
 
 
-def judge(path: str, label: str, summary_dir: str, shard: str = "1/1") -> int:
+def judge(path: str, summary_dir: str, shard: str = "1/1") -> int:
     """Read the report, print the verdict, write the counts.
 
     Returns:
@@ -632,25 +701,24 @@ def judge(path: str, label: str, summary_dir: str, shard: str = "1/1") -> int:
         return 1
     verdict = classify(files, whole=shard.endswith("/1"))
     for where in verdict.survived:
-        print(f"{label}: survived: {where}")
+        print(f"{LABEL}: survived: {where}")
     for where in verdict.not_covered:
-        print(f"{label}: not covered: {where}")
+        print(f"{LABEL}: not covered: {where}")
     for line in verdict.unjudged:
         writer.finding(LANGUAGE, f"not judged: {line}")
     for line in verdict.red:
         writer.finding(LANGUAGE, line)
     print(
-        f"{label}: {verdict.total} mutants, {verdict.killed} killed,"
+        f"{LABEL}: {verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {verdict.excluded} excluded"
     )
-    if summary_dir and not verdict.unjudged:
+    if not verdict.unjudged:
         red = len(verdict.survived) + len(verdict.not_covered)
-        Path(summary_dir).mkdir(parents=True, exist_ok=True)
-        Path(summary_dir, "typescript.tsv").write_text(
+        summary(
+            summary_dir,
             f"{shard}\t{verdict.total}\t{verdict.killed}\t{red}"
-            f"\t{verdict.excluded}\tshard\n",
-            encoding="utf-8",
+            f"\t{verdict.excluded}\tshard",
         )
     if not verdict.green:
         writer.finding(
@@ -663,43 +731,181 @@ def judge(path: str, label: str, summary_dir: str, shard: str = "1/1") -> int:
     return 0 if verdict.green else 1
 
 
-class Args(argparse.Namespace):
-    """The subcommand and its arguments, each a string."""
+def changed(root: Path) -> list[str]:
+    """List the tracked files the tree holds changed, as git shows them.
 
-    label: str
-    command: str
-    path: str
-    summary_dir: str
-    shard: str
-    out: str
+    Returns:
+        One `git status --porcelain` line per changed tracked file.
+
+    """
+    return subprocess.run(
+        [tracked.GIT, "status", "--porcelain", "--untracked-files=no"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+
+
+def stryker(root: Path, mutate: str) -> tuple[int, list[str]]:
+    """Run StrykerJS in place on the share, its output copied as it runs.
+
+    Returns:
+        Its exit status and the last lines of its output.
+
+    """
+    tail: deque[str] = deque(maxlen=TAIL)
+    command = [
+        str(root / STRYKER),
+        *("run", ADOPTION, "--inPlace", "--mutate", mutate),
+        *("--reporters", "json,progress-append-only"),
+    ]
+    with subprocess.Popen(
+        command,
+        cwd=root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    ) as running:
+        for line in running.stdout or ():
+            print(line, end="", flush=True)
+            tail.append(line.rstrip("\n"))
+    return running.returncode, list(tail)
+
+
+def refused(root: Path) -> bool:
+    """Hold the tree to what the leg needs before StrykerJS runs.
+
+    Returns:
+        True when a finding refuses the run.
+
+    """
+    if not os.environ.get("CI"):
+        writer.finding(
+            LANGUAGE,
+            "CI is unset — mutants run in place with the tree's own environment,",
+            [
+                (
+                    "so this leg runs on a runner only (repo-mutants.yml),"
+                    " never a workstation"
+                )
+            ],
+        )
+        return True
+    if check_config(ADOPTION) != 0:
+        return True
+    if not os.access(root / STRYKER, os.X_OK):
+        writer.finding(
+            LANGUAGE,
+            f"{ADOPTION} is tracked but {STRYKER} is missing — add",
+            [
+                (
+                    "@stryker-mutator/core and its runner plugin to devDependencies,"
+                    " and install"
+                )
+            ],
+        )
+        return True
+    if tracked.has(REPORT, root=root):
+        writer.finding(
+            LANGUAGE,
+            f"{REPORT} is tracked; it is StrykerJS's output, and the leg replaces it",
+        )
+        return True
+    dirty = changed(root)
+    for item in dirty:
+        writer.finding(
+            LANGUAGE,
+            f"uncommitted: {item}",
+            ["the leg mutates tracked files in place; it runs on a clean tree only"],
+        )
+    return bool(dirty)
+
+
+def mutated(root: Path, mutate: str, shard: str, summary_dir: str) -> int:
+    """Run StrykerJS on the share and judge its report.
+
+    Returns:
+        0 when nothing is unexplained, 1 otherwise.
+
+    """
+    report = root / REPORT
+    report.unlink(missing_ok=True)
+    status, tail = stryker(root, mutate)
+    left = changed(root)
+    for item in left:
+        writer.finding(
+            LANGUAGE,
+            f"left changed after the run: {item}",
+            [
+                (
+                    "StrykerJS did not restore the tree it mutated in place;"
+                    " restore it with git"
+                )
+            ],
+        )
+    if left:
+        return 1
+    if status != 0:
+        writer.finding(
+            LANGUAGE, f"StrykerJS exited {status} — nothing judged; its output:"
+        )
+        for line in tail:
+            print(f"    {line}", file=sys.stderr)
+        return 1
+    if not report.is_file() or report.stat().st_size == 0:
+        writer.finding(LANGUAGE, f"StrykerJS wrote no {REPORT}")
+        return 1
+    try:
+        return judge(REPORT, summary_dir, shard)
+    finally:
+        report.unlink()
+
+
+def run(root: Path) -> int:
+    """Run the leg on this shard.
+
+    Returns:
+        0 when every mutant of the shard is explained or the leg skips, 1
+        otherwise.
+
+    """
+    shard = os.environ.get(SHARD) or "1/1"
+    summary_dir = os.environ.get(SUMMARY, "")
+    others = [f for f in tracked.tracked(*OTHER_CONFIGS, root=root) if f != ADOPTION]
+    for item in others:
+        writer.finding(
+            LANGUAGE,
+            f"a StrykerJS config the leg cannot read: {item}",
+            [f"the leg reads {ADOPTION} only; move the config there"],
+        )
+    if others:
+        return 1
+    if not tracked.has(ADOPTION, root=root):
+        print(f"{LABEL}: no {ADOPTION} tracked, skipped")
+        summary(summary_dir, f"{shard}\tskipped")
+        return 0
+    if refused(root):
+        return 1
+    mutate = share(ADOPTION, shard, summary_dir)
+    if mutate is None:
+        return 1
+    if not mutate:
+        print(f"{LABEL}: shard {shard}: no file to mutate, nothing run")
+        return 0
+    return mutated(root, mutate, shard, summary_dir)
 
 
 def main(argv: list[str]) -> int:
-    """Answer `config`, `share` or `verdict`.
+    """Run the leg.
 
     Returns:
-        The subcommand's exit status.
+        The leg's status; 2 for a usage error.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt mutants-typescript", description=__doc__.splitlines()[0]
     )
-    parser.add_argument("--label", default="audit:mutants: typescript")
-    sub = parser.add_subparsers(dest="command", required=True)
-    config = sub.add_parser("config")
-    config.add_argument("path")
-    verdict = sub.add_parser("verdict")
-    verdict.add_argument("path")
-    verdict.add_argument("--summary-dir", default="")
-    verdict.add_argument("--shard", default="1/1")
-    shares = sub.add_parser("share")
-    shares.add_argument("path")
-    shares.add_argument("--shard", default="1/1")
-    shares.add_argument("--out", required=True)
-    shares.add_argument("--summary-dir", default="")
-    args = parser.parse_args(argv, namespace=Args())
-    if args.command == "config":
-        return check_config(args.path)
-    if args.command == "share":
-        return share(args.path, args.label, args.shard, args.out, args.summary_dir)
-    return judge(args.path, args.label, args.summary_dir, args.shard)
+    parser.parse_args(argv)
+    return run(Path.cwd())

@@ -253,8 +253,8 @@ def ran(name: str, seen: set[str]) -> list[tuple[str, str]]:
     script it, or a belt module it imports, hands `script()`
     (belt/python_runs.py, the reader the release job installs share,
     #2037): a `*.sh` is expanded as shell, the way a body's own script
-    is, and a `*.py` as a helper. rust_task.py's pgrx-env.sh reaches
-    findings.sh's jq for every task that provisions pgrx.
+    is, and a `*.py` as a helper. rust_task.py's clippy-ladder.sh is
+    expanded so for every task that lints Rust.
 
     Returns:
         (kind, line) pairs, as `expand` returns them.
@@ -775,9 +775,8 @@ def test_a_helper_calls_what_a_belt_script_it_runs_calls(
 ) -> None:
     """Planted: a helper sources a script it hands `script()`; its tool is called.
 
-    rust_task.py runs `bash -c '. <belt>/pgrx-env.sh; …'` for
-    rust_lint.py, pg_clippy.py and msrv_lint.py, and pgrx-env.sh's
-    findings call jq (#2037). A script only named in a string or a
+    rust_task.py runs `bash -c '. <belt>/clippy-ladder.sh; …'` for
+    rust_lint.py and pg_clippy.py (#2037). A script only named in a string or a
     docstring is not run, whether or not the helper spawns.
     """
     with tempfile.TemporaryDirectory() as tmp:
@@ -874,8 +873,8 @@ def test_a_list_a_wrapper_runs_is_a_call(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_the_belt_helpers_that_run_belt_scripts() -> None:
     """The belt's real helpers: run, and only named.
 
-    rust_lint.py and pg_clippy.py reach the clippy ladder and the
-    pgrx provisioning through rust_task.py; testing_adoption.py
+    rust_lint.py and pg_clippy.py reach the clippy ladder through
+    rust_task.py; testing_adoption.py
     names the mutation scripts and runs none.
     """
     for helper in ("rust_lint.py", "pg_clippy.py"):
@@ -884,12 +883,13 @@ def test_the_belt_helpers_that_run_belt_scripts() -> None:
             for module in belt_imports(helper)
             for name in python_code(module).scripts
         }
-        assert {"clippy-ladder.sh", "pgrx-env.sh"} <= reached
+        assert "clippy-ladder.sh" in reached
         command = helper.removesuffix(".py").replace("_", "-")
         lines = expand(
             f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}/belt" {command}', set()
         )
-        assert first_call(lines, ["jq"]) is not None
+        # The ladder is expanded as shell, so its calls are charged.
+        assert any("ORG_CLIPPY_CONTRADICTIONS=(" in line for _, line in lines)
     none: list[str] = []
     assert none == python_code("testing_adoption.py").scripts
     adoption = expand(

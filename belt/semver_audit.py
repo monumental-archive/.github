@@ -41,14 +41,14 @@ enabled, because they cannot be combined safely by rule. Extend this
 when a pgrx crate ships a feature that changes its API.
 
 THE POSTGRES every judgment builds with is provisioned once, and only
-when the workspace has an extension: mise/pgrx-env.sh's
-`org_pgrx_provision` checks every major's pin and names the default
-major, which an ordinary crate's judgment compiles an extension at if
-it reaches one, its ICU headers checked first (#1940). A failed
-provisioning reds the extensions' majors, and the crates after it are
-still judged. Each judgment runs through `org_pgrx_major`, in a shell
-holding its own major's ICU headers and Postgres (#1774, #1940), so one
-major's never reaches the next; belt/rust_task.py calls them.
+when the workspace has an extension: belt/pgrx_env.py's `provision`
+checks every major's pin and names the default major, which an
+ordinary crate's judgment compiles an extension at if it reaches one,
+its ICU headers checked first (#1940). A failed provisioning reds the
+extensions' majors, and the crates after it are still judged. Each
+judgment runs through rust_task.py's `at_major`, with its own major's
+ICU headers and Postgres (#1774, #1940), so one major's never reaches
+the next.
 
 Every crate is judged before this exits: a red crate does not stop the
 next one. It ends with one line per verdict and exits 1 if any is red.
@@ -65,15 +65,12 @@ import os
 import shutil
 import subprocess
 
-from belt import crates_index, decoded, findings, rust_api, rust_task
+from belt import crates_index, decoded, findings, pgrx_env, rust_api, rust_task
 from belt.rust_task import NO_CARGO
 
 LABEL = "audit:semver"
 JUDGE = ("cargo-semver-checks", "check-release", "-p")
 METADATA = ("metadata", "--no-deps", "--format-version", "1", "--locked")
-# org_pgrx_provision sets the variable it is named; exported, it reaches
-# belt_exports with the SDK correction it exports for the judgments.
-PROVISION = "org_pgrx_provision default && export default"
 FOUND = "200"
 ABSENT = "404"
 
@@ -123,11 +120,11 @@ class Postgres:
         self.default = ""
         self.provisioned = True
         if any(m.majors for m in members):
-            status, self.prepared = rust_task.belt_exports(
-                rust_task.pgrx_env(), "eval", PROVISION
-            )
-            self.default = self.prepared.pop("default", "")
-            self.provisioned = status == 0
+            try:
+                self.default = pgrx_env.provision(os.environ)
+                self.prepared = pgrx_env.sdk(os.environ)
+            except pgrx_env.RefusedError:
+                self.provisioned = False
         # A missing pin reds the ordinary crates and the extensions are
         # still judged.
         self.default_icu = not self.default or self.icu(self.default)
@@ -136,15 +133,14 @@ class Postgres:
         """Check every major has its ICU headers pinned, before a compile.
 
         Returns:
-            True when org_pgrx_darwin_icu_check passes.
+            True when pgrx_env.py's ICU check passes.
 
         """
-        call = [*rust_task.SHELL, rust_task.CALL, "belt", str(rust_task.pgrx_env())]
-        status = rust_task.run(
-            [*call, "org_pgrx_darwin_icu_check", majors],
-            {**os.environ, **self.prepared},
-        )
-        return status == 0
+        try:
+            pgrx_env.icu_check(majors, {**os.environ, **self.prepared})
+        except pgrx_env.RefusedError:
+            return False
+        return True
 
     def judge(self, major: str, crate: str, *flags: str) -> bool:
         """Judge one crate at one major, in a shell holding that major's.

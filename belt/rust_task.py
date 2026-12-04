@@ -9,10 +9,10 @@ clippy ladder, and the pgrx derivation and provisioning. Written once
 here, so the helpers cannot drift apart on any of them. The tree's
 workspaces are belt/rust_workspaces.py's `resolved()` (#2004, #2011).
 
-The ladder stays in mise/clippy-ladder.sh and the pgrx steps in
-mise/pgrx-env.sh, each written once for every task that needs it, shell
-and Python alike; this module calls their functions through bash rather
-than restating them.
+The ladder stays in mise/clippy-ladder.sh, written once for every task
+that needs it, shell and Python alike; this module calls its functions
+through bash rather than restating them. The pgrx steps are
+belt/pgrx_env.py's, called in process (#2191).
 
 Imported, never run; stdlib only.
 """
@@ -25,11 +25,10 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import gate_surface, pgrx_postgres, tracked
+from belt import gate_surface, pgrx_env, pgrx_postgres
 from belt.belt_scripts import script
 from belt.tree import MISE
 
@@ -42,16 +41,6 @@ BASH = shutil.which("bash") or "bash"
 SHELL = [BASH, "--norc", "-euo", "pipefail", "-c"]
 # Source a belt script, then call one of its functions with the rest.
 CALL = '. "$1" && shift && "$@"'
-# The same, then write every exported variable NUL-separated to a file:
-# what a function exported for the calls after it (org_pgrx_darwin_prepare).
-EXPORTS = (
-    '. "$1" && out=$2 && shift 2 && "$@" && '
-    '{ for name in $(compgen -e); do printf "%s=%s\\0" "${name}" "${!name}"; done; }'
-    ' > "${out}"'
-)
-# What bash itself exports or rewrites in every shell, which no function
-# exported for its callers.
-BASH_OWN = frozenset({"SHLVL", "_", "PWD", "OLDPWD"})
 POSTGRES = "aqua:theseus-rs/postgresql-binaries"
 PIN = 'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }'
 NO_CARGO = "Cargo.toml present but cargo missing — pin rust in mise.toml"
@@ -70,16 +59,6 @@ def belt() -> Path:
 
     """
     return Path(os.environ.get("ORG_BELT_DIR") or MISE)
-
-
-def pgrx_env() -> Path:
-    """Name the belt's one pgrx derivation, mise/pgrx-env.sh.
-
-    Returns:
-        Its path in the belt the task runs from.
-
-    """
-    return script(belt(), "pgrx-env.sh")
 
 
 def name_of(spec: str) -> str:
@@ -154,30 +133,6 @@ def belt_call(path: Path, *call: str, stdin: str = "") -> tuple[int, str]:
     return output([*SHELL, CALL, "belt", str(path), *call], stdin)
 
 
-def belt_exports(path: Path, *call: str) -> tuple[int, dict[str, str]]:
-    """Call a belt function that exports, and take what it exported.
-
-    The script is named by `script()` (#2037).
-
-    Returns:
-        Its exit status, and every variable it set or changed in the
-        environment, for the commands that run after it.
-
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        dump = Path(tmp) / "exports"
-        status = run([*SHELL, EXPORTS, "belt", str(path), str(dump), *call])
-        if status != 0:
-            return status, {}
-        listing = dump.read_bytes()
-    exported: dict[str, str] = {}
-    for entry in tracked.split(listing):
-        key, _, value = entry.partition("=")
-        if key not in BASH_OWN and os.environ.get(key) != value:
-            exported[key] = value
-    return 0, exported
-
-
 def features() -> list[str]:
     """Take the features every crate is compiled with.
 
@@ -196,20 +151,20 @@ def features() -> list[str]:
 def pgrx_pairs(found: str) -> tuple[int, list[list[str]], str]:
     """Take each extension's major, and the majors to register (#1795).
 
-    From the belt's one derivation, mise/pgrx-env.sh: every task builds
-    each extension at its highest major. One step per assignment, so a
-    failed derivation is never an empty list.
+    From the belt's one derivation, belt/pgrx_env.py: every task builds
+    each extension at its highest major.
 
     Returns:
         The status, `[spec, major]` per extension, and the majors.
 
     """
-    status, highest = belt_call(pgrx_env(), "org_pgrx_highest", stdin=found)
-    if status != 0:
-        return status, [], ""
-    status, majors = belt_call(pgrx_env(), "org_pgrx_union", stdin=highest)
-    pairs = [line.split("\t") for line in highest.splitlines()]
-    return status, [pair for pair in pairs if len(pair) > 1 and pair[0]], majors.strip()
+    highest = pgrx_env.highest(found)
+    pairs = [[spec, major] for spec, major in highest if spec]
+    try:
+        majors = pgrx_env.union(highest)
+    except pgrx_env.RefusedError:
+        return 1, pairs, ""
+    return 0, pairs, majors
 
 
 def register(majors: str) -> tuple[int, dict[str, str]]:
@@ -219,13 +174,13 @@ def register(majors: str) -> tuple[int, dict[str, str]]:
     pass builds, checked first (#1774, #1940).
 
     Returns:
-        The status, and what org_pgrx_darwin_prepare exported for the
-        compiles after it.
+        The status, and the SDK correction for the compiles after it.
 
     """
-    status, prepared = belt_exports(pgrx_env(), "org_pgrx_darwin_prepare", majors)
-    if status != 0:
-        return status, {}
+    try:
+        prepared = pgrx_env.check(majors, os.environ)
+    except pgrx_env.RefusedError:
+        return 1, {}
     listed, installed = output([
         shutil.which("mise") or "mise",
         "ls",
@@ -237,18 +192,23 @@ def register(majors: str) -> tuple[int, dict[str, str]]:
 
 
 def at_major(major: str, argv: Sequence[str], prepared: Mapping[str, str]) -> int:
-    """Run one compile in a shell holding its own major's headers and Postgres.
+    """Run one compile with its own major's headers and Postgres.
 
-    org_pgrx_major's subshell ends with the command, so the next major
-    starts from the caller's environment (#1774, #1940). An empty major
-    runs the command as it is.
+    The variables are this command's alone, so the next major starts
+    from the caller's environment (#1774, #1940). An empty major runs
+    the command as it is.
 
     Returns:
-        The command's status.
+        The command's status; 1 when the major could not be provisioned.
 
     """
-    shell = [*SHELL, CALL, "belt", str(pgrx_env()), "org_pgrx_major", major]
-    return run([*shell, *argv], {**os.environ, **prepared})
+    env = {**os.environ, **prepared}
+    if major:
+        try:
+            env |= pgrx_env.major_env(major, env)
+        except pgrx_env.RefusedError:
+            return 1
+    return run(argv, env)
 
 
 def installed_components() -> list[str]:
