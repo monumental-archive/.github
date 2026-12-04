@@ -440,7 +440,7 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
         (pins,) = [
             s for s in workflow_yaml.steps(job) if field(s, "id") == ref.group(1)
         ]
-        call = field(pins, "run").replace("\\\n", " ").split("belt caller-pins", 1)[1]
+        call = field(pins, "run").replace("\\\n", " ").split('belt" caller-pins', 1)[1]
         words = shlex.split(call.split(">", 1)[0])
         it = iter(words[1:])
         for word in it:
