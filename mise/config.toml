@@ -3794,7 +3794,7 @@ dir = "{{cwd}}"
 # `.coverage-floor` exists. `start` creates it empty where there is none
 # (and refuses a tree with no `test` task), `test` runs by reference
 # once `start` has ended, in this run's measurement directory, and
-# `write` reads that run and writes the floor (coverage-adopt.sh).
+# `write` reads that run and writes the floor (`belt coverage-adopt`).
 #
 # Each shell step is a hidden file task of its own (#2189): a `run`
 # holds no shell, and the sequence stays mise's, so all three steps see
@@ -4093,6 +4093,9 @@ dir = "{{cwd}}"
 # obligations under their canonical alternate names, and the canon's
 # own name — read from security/identity.toml — is what spares it the
 # two subjects it has none of (public-api, own-audits; #1858).
+#
+# The walk is belt/audit_adoption.py (#2191); the task keeps the
+# canon-only guard and calls it.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/adoption"
 
 [tasks."audit:signer-surface"]

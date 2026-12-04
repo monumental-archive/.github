@@ -7,25 +7,22 @@ over generated population documents:
   owes `scorecard` and `dependency-review`, a private one never does;
   `source-attest` is owed exactly when the member is on the source
   track, `release` and `publish` exactly when it has released; and the
-  order of the members never changes what is printed.
-- Refusal (R): whatever JSON arrives on stdin, `load_members` returns
-  members or raises its own RefusalError, never anything else.
+  order of the members never changes the gaps the walk names.
+- Refusal (R): whatever text stele prints, `load` returns a population
+  or raises its own RefusalError, never anything else.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
-import io
 import json
-import sys
 from typing import TYPE_CHECKING, TypedDict
 
-import pytest
 from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import adoption_population as ap
+from belt import audit_adoption
 from belt.testing.typed_hypothesis import given
 
 if TYPE_CHECKING:
@@ -107,7 +104,11 @@ def document(members: Sequence[object]) -> str:
         The document, serialised.
 
     """
-    doc: dict[str, object] = {"schema": ap.SCHEMA, "members": members}
+    doc: dict[str, object] = {
+        "schema": ap.SCHEMA,
+        "members": members,
+        "reconciliation": {"undeclared": [], "unlisted": []},
+    }
     return json.dumps(doc)
 
 
@@ -136,16 +137,15 @@ def test_what_a_member_owes(case: tuple[MemberDoc, bool]) -> None:
 def test_member_order_does_not_matter(
     data: st.DataObject, members: list[MemberDoc]
 ) -> None:
-    """The same members in any order print the same lines."""
+    """The same members in any order name the same gaps, in one order."""
     shuffled = data.draw(st.permutations(members))
-    printed = []
+    named = []
     for each in (members, shuffled):
-        out = io.StringIO()
-        with pytest.MonkeyPatch.context() as patched, contextlib.redirect_stdout(out):
-            patched.setattr(sys, "stdin", io.StringIO(document(each)))
-            assert ap.main(["canon"]) == 0, "main refused a valid document"
-        printed.append(out.getvalue())
-    assert printed[0] == printed[1]
+        pop = ap.load(document(each))
+        walk = audit_adoption.Walk()
+        walk.judge(pop, {m.repo: set() for m in pop.members}, "canon", [])
+        named.append(walk.gaps)
+    assert named[0] == named[1]
 
 
 # Any document is read or refused by name.
@@ -156,11 +156,14 @@ def test_member_order_does_not_matter(
         st.text(max_size=40),
     )
 )
-@example('{"schema": 9, "members": [{"repo": "a", "tracks": []}]}')
-def test_members_or_refusal(stdin: str) -> None:
-    """A list of members, or RefusalError."""
+@example(
+    '{"schema": 9, "members": [{"repo": "a", "tracks": []}],'
+    ' "reconciliation": {"undeclared": [], "unlisted": []}}'
+)
+def test_population_or_refusal(text: str) -> None:
+    """A population that names someone, or RefusalError."""
     try:
-        members = ap.load_members(io.StringIO(stdin))
+        pop = ap.load(text)
     except ap.RefusalError:
         return
-    assert members
+    assert pop.members or pop.undeclared or pop.unlisted
