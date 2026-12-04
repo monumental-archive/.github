@@ -1548,30 +1548,30 @@ def test_listed_body_that_grew_is_red(
     ) in err
 
 
-def test_stale_entries_are_red(
+def test_stale_entries_are_notices(
     tasks_state: Tasks,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """An entry whose body fits, or is gone, is red by its line."""
+    """An entry whose body fits, or is gone, is a notice until #2191."""
     tasks_state.debt.write_text(
         tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30),
         encoding="utf-8",
     )
     tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=15), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
-    err = capfd.readouterr().err
-    assert rc == 1
+    out, err = capfd.readouterr()
+    assert (rc, err) == (0, "")
+    tail = f"; a stale entry is not red until #2191 deletes {tasks_state.debt}"
     assert (
-        f"{tasks_state.debt}:1: task 'lint:a' in {tasks_state.cfg} now fits the "
-        "ceiling "
-        "(15 lines) — remove the entry (mise run fix:task-shell)"
-    ) in err
+        f"notice: {tasks_state.debt}:1: task 'lint:a' in {tasks_state.cfg} now "
+        "fits the ceiling (15 lines) — remove the entry "
+        "(mise run fix:task-shell)" + tail
+    ) in out
     assert (
-        f"{tasks_state.debt}:2: task 'lint:gone' in {tasks_state.cfg} names no "
-        "task body "
-        "— remove the entry (mise run fix:task-shell)"
-    ) in err
+        f"notice: {tasks_state.debt}:2: task 'lint:gone' in {tasks_state.cfg} "
+        "names no task body — remove the entry (mise run fix:task-shell)" + tail
+    ) in out
 
 
 def test_shrunk_entry_is_noted_and_lowered(
