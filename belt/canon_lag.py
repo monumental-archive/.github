@@ -19,6 +19,10 @@ and repo. The walk:
    24h" (#349 finding 11): a finding's evidence is the read that
    produced it.
 
+The tag listing, the extraction, the age read and the grace's
+measurement are audit:org-pins' too (belt/org_pins.py): one judgment,
+from two vantages.
+
 Exit 0 with one line, or the post-release window's four; 1 with the
 finding.
 """
@@ -30,7 +34,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -46,7 +50,7 @@ from belt import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 TASK = "audit:canon-pins"
 GRACE = 86400
@@ -73,8 +77,10 @@ class Done:
     out: str
 
 
-def run(argv: Sequence[str]) -> Done:
-    """Run one `git` or `gh` call, its stderr the task's own.
+def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> Done:
+    """Run one `git` or `gh` call with `env` (the process's when None).
+
+    Its stderr is the task's own.
 
     Returns:
         Its status and its standard output.
@@ -83,22 +89,25 @@ def run(argv: Sequence[str]) -> Done:
     sys.stdout.flush()
     sys.stderr.flush()
     done = subprocess.run(
-        [typed_std.on_path(argv[0]), *argv[1:]],
+        [typed_std.on_path(argv[0], env), *argv[1:]],
         stdout=subprocess.PIPE,
         text=True,
         check=False,
+        env=None if env is None else dict(env),
     )
     return Done(done.returncode, done.stdout)
 
 
-def canon_tags(canon: str) -> list[str] | None:
+def canon_tags(canon: str, env: Mapping[str, str] | None = None) -> list[str] | None:
     """List the canon's release tags, oldest first.
 
     Returns:
         Each `v*` tag in `sort -V` order, or None when git cannot list them.
 
     """
-    done = run(["git", "ls-remote", "--tags", f"https://github.com/{canon}", "v[0-9]*"])
+    done = run(
+        ["git", "ls-remote", "--tags", f"https://github.com/{canon}", "v[0-9]*"], env
+    )
     if done.status:
         return None
     found = [m.group(1) for line in done.out.splitlines() if (m := TAG.search(line))]
@@ -139,14 +148,14 @@ def references(canon: str, root: Path | None = None) -> list[tuple[str, str]]:
     return found
 
 
-def age(canon: str, tag: str) -> int | None:
+def age(canon: str, tag: str, env: Mapping[str, str] | None = None) -> int | None:
     """Ask how long ago the commit `tag` names was committed.
 
     Returns:
         Whole seconds, or None when the read, its date or its sign fails.
 
     """
-    done = run(["gh", "api", f"repos/{canon}/commits/{tag}"])
+    done = run(["gh", "api", f"repos/{canon}/commits/{tag}"], env)
     if done.status:
         return None
     try:
@@ -162,72 +171,95 @@ def age(canon: str, tag: str) -> int | None:
 
 
 @dataclass
-class Lag:
-    """The stale references, judged by the age of the tag that left them behind."""
+class Measured:
+    """How long the stale versions have been catchable, and what was not measured."""
 
-    canon: str
-    tags: list[str]
-    stale: str
+    oldest: int = 0
+    past: bool = False
+    unmeasured: list[str] = field(default_factory=list)
 
-    def judge(self) -> int:
-        """Measure each distinct stale version, then say what was measured.
 
-        Returns:
-            0 inside the post-release window; 1 past it, or unmeasured.
+def measure(
+    canon: str,
+    tags: list[str],
+    versions: set[str],
+    env: Mapping[str, str] | None = None,
+) -> Measured:
+    """Age each distinct stale version by the EARLIEST tag newer than it.
 
-        """
-        red = False
-        unmeasured = ""
-        oldest = 0
-        versions = {v.rsplit(":", 1)[1] for v in self.stale.split()}
-        for v in sorted(versions, key=belt_current.key):
-            newer = self.tags[self.tags.index(v) + 1 :] if v in self.tags else []
-            if not newer:
-                unmeasured += f" {v}(no successor tag resolved)"
-                continue
-            succ = newer[0]
-            seconds = age(self.canon, succ)
-            if seconds is None:
-                unmeasured += (
-                    f" {v}(age lookup failed: repos/{self.canon}/commits/{succ})"
-                )
-                continue
-            red = red or seconds >= GRACE
-            oldest = max(oldest, seconds)
-        latest = self.tags[-1]
-        if not red and not unmeasured:
-            print(
-                f"{TASK}: post-release window — canon at {latest}, references"
-                f" stale for {oldest // HOUR}h:{self.stale}"
+    The grace is staleness duration, not releases behind (#310 finding
+    1): past it once that tag is 24 hours old. A version with no newer
+    tag, or an age that cannot be read, is unmeasured, said with why.
+
+    Returns:
+        The oldest age measured, whether any is past the grace, and
+        each unmeasured version.
+
+    """
+    measured = Measured()
+    for v in sorted(versions, key=belt_current.key):
+        newer = tags[tags.index(v) + 1 :] if v in tags else []
+        if not newer:
+            measured.unmeasured.append(f"{v}(no successor tag resolved)")
+            continue
+        seconds = age(canon, newer[0], env)
+        if seconds is None:
+            measured.unmeasured.append(
+                f"{v}(age lookup failed: repos/{canon}/commits/{newer[0]})"
             )
-            print("  the lag is structural (#227): a commit cannot contain its own")
-            print("  release SHA, and Renovate's chore(canon) bump closes it in one")
-            print("  bot cycle. Red only past the 24h grace (#290, #310).")
-            return 0
-        if red:
-            findings.finding(
-                "",
-                f"references behind canon {latest}, MEASURED over the 24h grace"
-                f" (oldest {oldest // HOUR}h):{self.stale}",
-                [
-                    "Outside the post-release grace — Renovate should have bumped",
-                    "these within one bot cycle. Check the Renovate dashboard and",
-                    "default.json's first-party rules before bumping by hand",
-                    "(#133, #290, #310).",
-                ],
-            )
-        if unmeasured:
-            findings.finding(
-                "",
-                "staleness age UNKNOWN — the lookup failed, no duration was"
-                f" measured:{unmeasured}",
-                [
-                    "Unknown staleness is not fresh (fail closed), but it is not",
-                    "'over 24h' either — fix the read (GH_TOKEN present? API up?)",
-                    "and re-run before concluding anything about Renovate (#349 f11).",
-                ],
-            )
-        return 1
+            continue
+        measured.past = measured.past or seconds >= GRACE
+        measured.oldest = max(measured.oldest, seconds)
+    return measured
+
+
+def judge(canon: str, tags: list[str], stale: list[tuple[str, str]]) -> int:
+    """Say what the measurement of the stale references found.
+
+    Measured and unknown are both red, but different reds: a message
+    never asserts a measurement that did not happen (#349 finding 11).
+
+    Returns:
+        0 inside the post-release window; 1 past it, or unmeasured.
+
+    """
+    said = "".join(f" {name}:{v}" for name, v in stale)
+    measured = measure(canon, tags, {v for _, v in stale})
+    latest = tags[-1]
+    hours = measured.oldest // HOUR
+    if not measured.past and not measured.unmeasured:
+        print(
+            f"{TASK}: post-release window — canon at {latest}, references"
+            f" stale for {hours}h:{said}"
+        )
+        print("  the lag is structural (#227): a commit cannot contain its own")
+        print("  release SHA, and Renovate's chore(canon) bump closes it in one")
+        print("  bot cycle. Red only past the 24h grace (#290, #310).")
+        return 0
+    if measured.past:
+        findings.finding(
+            "",
+            f"references behind canon {latest}, MEASURED over the 24h grace"
+            f" (oldest {hours}h):{said}",
+            [
+                "Outside the post-release grace — Renovate should have bumped",
+                "these within one bot cycle. Check the Renovate dashboard and",
+                "default.json's first-party rules before bumping by hand",
+                "(#133, #290, #310).",
+            ],
+        )
+    if measured.unmeasured:
+        findings.finding(
+            "",
+            "staleness age UNKNOWN — the lookup failed, no duration was measured:"
+            + "".join(f" {u}" for u in measured.unmeasured),
+            [
+                "Unknown staleness is not fresh (fail closed), but it is not",
+                "'over 24h' either — fix the read (GH_TOKEN present? API up?)",
+                "and re-run before concluding anything about Renovate (#349 f11).",
+            ],
+        )
+    return 1
 
 
 def main(argv: list[str]) -> int:
@@ -259,8 +291,8 @@ def main(argv: list[str]) -> int:
         print(f"{TASK}: no canon references, skipped")
         return 0
     latest = tags[-1]
-    stale = "".join(f" {name}:{v}" for name, v in claims if v != latest)
+    stale = [(name, v) for name, v in claims if v != latest]
     if stale:
-        return Lag(canon, tags, stale).judge()
+        return judge(canon, tags, stale)
     print(f"{TASK}: {len(claims)} canon references, all at {latest}")
     return 0

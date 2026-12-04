@@ -21,12 +21,11 @@ import pytest
 
 from belt import canon_lag, identity
 from belt.testing.typed_pytest import fixture
+from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
-
-    from tests import support
 
 TASK = "audit:canon-pins"
 CANON = "acme/.github"
@@ -81,13 +80,16 @@ class Forge:
         self.commits: dict[str, str] = {}
         self.calls: list[list[str]] = []
 
-    def __call__(self, argv: Sequence[str]) -> canon_lag.Done:
+    def __call__(
+        self, argv: Sequence[str], env: Mapping[str, str] | None = None
+    ) -> canon_lag.Done:
         """Answer one call.
 
         Returns:
             What GitHub would give.
 
         """
+        assert env is None, env
         self.calls.append(list(argv))
         if argv[:2] == ["git", "ls-remote"]:
             return canon_lag.Done(self.tags_status, self.tags)
@@ -455,9 +457,24 @@ def test_inside_the_grace_but_unknown_is_red(tree: Tree) -> None:
     )
 
 
-def test_run_reports_the_status_and_output(tmp_path: Path) -> None:
-    """The one start: a tool's status and standard output, as given."""
-    script = tmp_path / "say"
-    script.write_text("#!/bin/sh\necho out\nexit 3\n", encoding="utf-8")
-    script.chmod(0o755)
-    assert canon_lag.run([str(script)]) == canon_lag.Done(3, "out\n")
+def test_run_gives_the_status_and_output(tmp_path: Path) -> None:
+    """A call's stdout is captured, its stderr left to the task, PATH from `env`."""
+    tool = tmp_path / "tool"
+    tool.write_text(
+        '#!/bin/sh\necho "$1 $X"\necho said >&2\nexit 3\n', encoding="utf-8"
+    )
+    tool.chmod(0o755)
+    env = support.environment(PATH=str(tmp_path), X="from-env")
+    assert canon_lag.run(["tool", "arg"], env) == canon_lag.Done(3, "arg from-env\n")
+
+
+def test_run_without_env_is_the_process_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No `env`: the tool is found on, and run with, the process's own."""
+    tool = tmp_path / "tool"
+    tool.write_text('#!/bin/sh\necho "$X"\n', encoding="utf-8")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{support.environment()['PATH']}")
+    monkeypatch.setenv("X", "from-process")
+    assert canon_lag.run(["tool"]) == canon_lag.Done(0, "from-process\n")

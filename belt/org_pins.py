@@ -12,15 +12,12 @@ and repo. The walk:
    (belt/roster.py, #680), so a token that sees fewer repositories than
    exist is red, never a quieter run;
 3. each repository cloned shallow, and its canon references extracted
-   with audit:canon-pins' patterns: in each tracked YAML file (vendor/
-   aside), the `# vX.Y.Z` on a `uses: <canon>/` line not commented
-   before the `uses:`, and, in a file naming `github.com/<canon>`,
-   each version on a `ref: v…` line; in each tracked Renovate config,
-   the `#vX.Y.Z` of a `github><canon>#` preset;
+   by audit:canon-pins' own extraction (belt/canon_lag.py);
 4. a clone that fails is CANNOT_JUDGE about the token (#692), a clone
    with no reference a finding about the repository, a reference
    behind the latest tag red only once the earliest newer tag is over
-   24 hours old (#310 finding 1).
+   24 hours old, measured by audit:canon-pins' own grace (#310 finding
+   1); an age that cannot be measured is red too.
 
 Every git read carries GH_TOKEN as an `http.extraheader` in the
 ENVIRONMENT (git's GIT_CONFIG_COUNT channel): the token never reaches
@@ -35,73 +32,22 @@ from __future__ import annotations
 import argparse
 import base64
 import os
-import re
 import shutil
-import subprocess
-import sys
 import tempfile
-import time
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import (
-    belt_current,
-    canon_pins,
-    decoded,
-    findings,
-    identity,
-    roster,
-    tracked,
-    typed_std,
-)
+from belt import canon_lag, decoded, findings, identity, roster
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Mapping
 
 TASK = "audit:org-pins"
-GRACE = 86400
-HOUR = 3600
-VERSION = r"v[0-9][0-9.]*"
-TAG = re.compile(rf"refs/tags/({VERSION})$")
-TAGGED = re.compile(VERSION)
-COMMENTED = re.compile(rf"# {VERSION}")
-REF = re.compile(rf"^{canon_pins.SPACE}*ref:{canon_pins.SPACE}*v[0-9]")
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
-YAML = (":!vendor/**", "*.yml", "*.yaml")
-RENOVATE = (":!vendor/**", "renovate.json", "*/renovate.json", ".github/renovate.json")
 
 
 class Args(argparse.Namespace):
     """The command takes no argument."""
-
-
-@dataclass(frozen=True)
-class Done:
-    """What one `git` or `gh` call gave: its status and standard output."""
-
-    status: int
-    out: str
-
-
-def run(argv: Sequence[str], env: Mapping[str, str]) -> Done:
-    """Run one `git` or `gh` call with `env`, its stderr the task's own.
-
-    Returns:
-        Its status and its standard output.
-
-    """
-    sys.stdout.flush()
-    sys.stderr.flush()
-    done = subprocess.run(
-        [typed_std.on_path(argv[0], env), *argv[1:]],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-        env=dict(env),
-    )
-    return Done(done.returncode, done.stdout)
 
 
 def authenticated(token: str) -> dict[str, str]:
@@ -118,16 +64,6 @@ def authenticated(token: str) -> dict[str, str]:
         "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
         "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
     }
-
-
-def matches(pattern: re.Pattern[str], text: str) -> list[str]:
-    """List each text `pattern` matches in `text`, as `grep -o` prints them.
-
-    Returns:
-        The matched texts, in order.
-
-    """
-    return [text[m.start() : m.end()] for m in pattern.finditer(text)]
 
 
 @dataclass
@@ -154,38 +90,16 @@ class Walk:
             Every reference, file by file in git's order.
 
         """
-        literal = re.escape(self.canon)
-        pin = re.compile(rf"^[^#]*uses:{canon_pins.SPACE}*{literal}/")
-        preset = re.compile(rf"github>{literal}#{VERSION}")
-        found: list[str] = []
-        for name in tracked.tracked(*YAML, root=tree):
-            text = canon_pins.read(tree / name)
-            lines = text.split("\n")
-            found += [
-                f"{repo}/{name}:{v.removeprefix('# ')}"
-                for line in lines
-                if pin.match(line)
-                for v in matches(COMMENTED, line)
-            ]
-            if f"github.com/{self.canon}" in text:
-                found += [
-                    f"{repo}/{name}:{v}"
-                    for line in lines
-                    if REF.match(line)
-                    for v in matches(TAGGED, line)
-                ]
-        for name in tracked.tracked(*RENOVATE, root=tree):
-            text = canon_pins.read(tree / name)
-            found += [
-                f"{repo}/{name}:{v.rsplit('#', 1)[1]}" for v in matches(preset, text)
-            ]
-        return found
+        return [
+            f"{repo}/{name}:{v}" for name, v in canon_lag.references(self.canon, tree)
+        ]
 
     def visit(self, owner: str, repo: str) -> None:
         """Clone one repository and judge its references."""
         with tempfile.TemporaryDirectory() as tmp:
             url = f"https://github.com/{owner}/{repo}.git"
-            if run(["git", "clone", "-q", "--depth", "1", url, tmp], self.env).status:
+            clone = ["git", "clone", "-q", "--depth", "1", url, tmp]
+            if canon_lag.run(clone, self.env).status:
                 self.unreadable.append(repo)
                 return
             claims = self.claims(repo, Path(tmp))
@@ -195,56 +109,24 @@ class Walk:
         self.total += len(claims)
         self.stale += [c for c in claims if c.rsplit(":", 1)[1] != self.latest]
 
-    def age(self, tag: str) -> int | None:
-        """Ask how long ago the commit `tag` names was committed.
-
-        Returns:
-            Whole seconds, or None when the read or its date fails.
-
-        """
-        done = run(["gh", "api", f"repos/{self.canon}/commits/{tag}"], self.env)
-        if done.status:
-            return None
-        try:
-            commit = decoded.as_object(decoded.load_json(done.out), "the commit")
-            inner = decoded.as_object(commit.get("commit"), "commit")
-            committer = decoded.as_object(inner.get("committer"), "committer")
-            date = decoded.as_str(committer.get("date"), "date")
-            stamp = datetime.strptime(date, STAMP).replace(tzinfo=UTC)
-        except decoded.UndecodableError, ValueError:
-            return None
-        age = int(time.time() - stamp.timestamp())
-        return age if age >= 0 else None
-
     def graced(self, repos: int) -> int:
         """Judge the stale references by the age of the tag that left them behind.
 
-        The clock starts at the earliest tag newer than the stale
-        reference (audit:canon-pins' grace, #310 finding 1); red only
-        past 24h. Unknown age fails closed.
+        audit:canon-pins' measurement (#310 finding 1): red only past
+        24h. Unknown age fails closed.
 
         Returns:
             0 inside the post-release window, 1 past it.
 
         """
         stale = "".join(f" {c}" for c in self.stale)
-        red = False
-        oldest = 0
         versions = {c.rsplit(":", 1)[1] for c in self.stale}
-        for v in sorted(versions, key=belt_current.key):
-            # A stale version is older than the latest, so a tag follows it.
-            age = (
-                self.age(self.tags[self.tags.index(v) + 1]) if v in self.tags else None
-            )
-            if age is None:
-                red = True
-                continue
-            red = red or age >= GRACE
-            oldest = max(oldest, age)
-        if not red:
+        measured = canon_lag.measure(self.canon, self.tags, versions, self.env)
+        if not measured.past and not measured.unmeasured:
             print(
                 f"{TASK}: post-release window — canon at {self.latest}, {self.total}"
-                f" references across {repos} repos, stale for {oldest // HOUR}h:{stale}"
+                f" references across {repos} repos, stale for"
+                f" {measured.oldest // canon_lag.HOUR}h:{stale}"
             )
             print("  hosted Renovate polls roughly hourly; the bump lands in one bot")
             print("  cycle (#227, #310). Red only past the 24h grace.")
@@ -302,22 +184,6 @@ class Walk:
         return 0
 
 
-def canon_tags(canon: str, env: Mapping[str, str]) -> list[str] | None:
-    """List the canon's release tags, oldest first.
-
-    Returns:
-        Each `v*` tag in `sort -V` order, or None when git cannot list them.
-
-    """
-    done = run(
-        ["git", "ls-remote", "--tags", f"https://github.com/{canon}", "v[0-9]*"], env
-    )
-    if done.status:
-        return None
-    found = [m.group(1) for line in done.out.splitlines() if (m := TAG.search(line))]
-    return sorted(found, key=belt_current.key)
-
-
 def listing(owner: str, env: Mapping[str, str]) -> list[str] | None:
     """Read the org's repository names.
 
@@ -326,7 +192,7 @@ def listing(owner: str, env: Mapping[str, str]) -> list[str] | None:
 
     """
     endpoint = f"orgs/{owner}/repos"
-    done = run(["gh", "api", endpoint, "--paginate", "--slurp"], env)
+    done = canon_lag.run(["gh", "api", endpoint, "--paginate", "--slurp"], env)
     if done.status == 0:
         try:
             return [
@@ -405,7 +271,7 @@ def main(argv: list[str]) -> int:
     if given is None:
         return 1
     env = authenticated(given.token)
-    tags = canon_tags(given.canon, env)
+    tags = canon_lag.canon_tags(given.canon, env)
     if tags is None:
         findings.finding(
             "", f"could not list the tags of https://github.com/{given.canon}"

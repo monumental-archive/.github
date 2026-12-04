@@ -1,6 +1,6 @@
 """Table tests for audit:org-pins, `belt org-pins` (#2191).
 
-Each row calls `main` in this process with `org_pins.run` replaced by
+Each row calls `main` in this process with `canon_lag.run` replaced by
 `Forge`, a stand-in for GitHub: it answers the canon's tag listing, the
 org's repository listing and each commit read from what the row lays
 out, and makes each clone a real git tree of the files the row plants,
@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import org_pins
+from belt import canon_lag, org_pins
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -98,7 +98,7 @@ class Forge:
         self.commits: dict[str, str] = {}
         self.calls: list[tuple[list[str], dict[str, str]]] = []
 
-    def __call__(self, argv: Sequence[str], env: Mapping[str, str]) -> org_pins.Done:
+    def __call__(self, argv: Sequence[str], env: Mapping[str, str]) -> canon_lag.Done:
         """Answer one call.
 
         Returns:
@@ -107,20 +107,22 @@ class Forge:
         """
         self.calls.append((list(argv), dict(env)))
         if argv[:2] == ["git", "ls-remote"]:
-            return org_pins.Done(self.tags_status, self.tags)
+            return canon_lag.Done(self.tags_status, self.tags)
         if argv[:2] == ["git", "clone"]:
             return self.clone(argv[-2], Path(argv[-1]))
         endpoint = argv[2]
         if endpoint == f"orgs/{OWNER}/repos":
             page: list[object] = [{"name": name} for name in self.repos]
             pages: list[object] = [page]
-            return org_pins.Done(self.listing_status, self.listing or json.dumps(pages))
+            return canon_lag.Done(
+                self.listing_status, self.listing or json.dumps(pages)
+            )
         tag = endpoint.removeprefix(f"repos/{CANON}/commits/")
         if tag in self.commits:
-            return org_pins.Done(0, self.commits[tag])
-        return org_pins.Done(1, "")
+            return canon_lag.Done(0, self.commits[tag])
+        return canon_lag.Done(1, "")
 
-    def clone(self, url: str, dest: Path) -> org_pins.Done:
+    def clone(self, url: str, dest: Path) -> canon_lag.Done:
         """Make `dest` a git tree of the repository's files.
 
         Returns:
@@ -130,7 +132,7 @@ class Forge:
         name = url.removeprefix(f"https://github.com/{OWNER}/").removesuffix(".git")
         files = self.repos[name]
         if files is None:
-            return org_pins.Done(128, "")
+            return canon_lag.Done(128, "")
         for rel, text in files.items():
             (dest / rel).parent.mkdir(parents=True, exist_ok=True)
             (dest / rel).write_text(text, encoding="utf-8")
@@ -142,7 +144,7 @@ class Forge:
                 capture_output=True,
                 check=True,
             )
-        return org_pins.Done(0, "")
+        return canon_lag.Done(0, "")
 
     def dated(self, tag: str, seconds_ago: int) -> None:
         """Commit `tag` `seconds_ago` before now."""
@@ -221,7 +223,7 @@ def org(
     monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
     monkeypatch.chdir(tree)
     forge = Forge()
-    monkeypatch.setattr(org_pins, "run", forge)
+    monkeypatch.setattr(canon_lag, "run", forge)
     return Org(forge, tree, track, capfd)
 
 
@@ -631,17 +633,6 @@ def test_an_argument_is_a_usage_error(org: Org) -> None:
 
 
 # The two calls the forge stands in for.
-
-
-def test_run_gives_the_status_and_output(tmp_path: Path) -> None:
-    """A call's stdout is captured, its stderr left to the task, PATH from `env`."""
-    tool = tmp_path / "tool"
-    tool.write_text(
-        '#!/bin/sh\necho "$1 $X"\necho said >&2\nexit 3\n', encoding="utf-8"
-    )
-    tool.chmod(0o755)
-    env = support.environment(PATH=str(tmp_path), X="from-env")
-    assert org_pins.run(["tool", "arg"], env) == org_pins.Done(3, "arg from-env\n")
 
 
 def test_authenticated_keeps_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
