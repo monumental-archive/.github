@@ -75,7 +75,7 @@
 # and holds it to the floor in the gate. `all` therefore leaves the
 # extension crates out of the rust leg (their lines would read as zero)
 # and names the `pgrx-pgNN` legs `test:pgrx` owns; the `pgrx` selector
-# runs pgrx-test.sh's `measure` mode for every declared major and
+# runs `belt pgrx-test measure` for every declared major and
 # prints its `pgrx-pgNN <percent>` lines, for `coverage:adopt` and the
 # release path, which derive the floor.
 #
@@ -519,9 +519,9 @@ if org_tracked_has Cargo.toml && [[ ${legs} =~ ^(all|rust|rust-export)$ ]]; then
 fi
 
 if org_tracked_has Cargo.toml && [[ ${legs} == pgrx ]]; then
-  # pgrx-test.sh's own run, every declared major, its leg lines kept on
-  # stdout and everything else sent to stderr.
-  ORG_PGRX_MAJOR="" "${belt_dir}/pgrx-test.sh" measure \
+  # test:pgrx's own run (belt/pgrx_test.py), every declared major, its
+  # leg lines kept on stdout and everything else sent to stderr.
+  ORG_PGRX_MAJOR="" "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" pgrx-test measure \
     | awk '/^pgrx-pg[0-9]+ [0-9.]+$/ { print; next } { print > "/dev/stderr" }'
 fi
 

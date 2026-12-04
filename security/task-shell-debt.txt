@@ -24,13 +24,11 @@ mise/config.toml	lint:tsc-flags	24	# #1544 unassigned
 mise/config.toml	audit:go-vulns	43	# #1544 unassigned
 mise/config.toml	audit:source-vsa	22	# #1544 unassigned
 mise/config.toml	audit:canon-pins	83	# #1544 unassigned
-mise/config.toml	audit:org-pins	127	# #1544 unassigned
 mise/config.toml	lint:source-attest	74	# #1544 unassigned
 mise/config.toml	audit:security-config	25	# #1544 unassigned
 mise/config.toml	audit:spec-drift	65	# #1544 unassigned
 mise/config.toml	audit:release-tags	22	# #1544 unassigned
 mise/config.toml	audit:drafts	130	# #1544 unassigned
-mise/config.toml	audit:adoption	110	# #1544 unassigned
 mise/config.toml	audit:signer-surface	65	# #1544 unassigned
 mise/config.toml	audit:coverage-branches	20	# #1544 unassigned
 mise/config.toml	lint:bestpractices	54	# #1544 unassigned
