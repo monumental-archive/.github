@@ -2326,8 +2326,9 @@ return annotations (five, typed here) and a type from a helper loaded
 through `importlib` (one, which #1634's rename answers). Reach: the
 properties runner puts the belt's directory on the path for the run,
 the types task adds it to `MYPYPATH` after the derived roots, and
-`test:python-properties` reds a property file that takes `given` from
-`hypothesis`, so a repository needs only
+the belt's mypy reds a property file that takes `given` from
+`hypothesis` (its decorated-`Any` finding, so #2191 dropped
+`test:python-properties`' second check of it), so a repository needs only
 `from belt.testing.typed_hypothesis import given`.
 
 **Staged, then gated.** The canon held 10 874 findings over its 226
@@ -3631,7 +3632,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   and `UV_INDEX_STRATEGY = "first-index"`, and PyPI's own hashes, which
   uv checks at download; a pinned hash per wheel is not available
   through this backend. The profiles are the belt's
-  (`belt/testing/python_properties.py`): the gate derandomizes with a
+  (`belt/testing/property_profiles.py`): the gate derandomizes with a
   bounded `max_examples`, no example database and no deadline, so two
   runs print the same bytes; the cron takes a random seed it prints
   first. A test restating a bound is refused. *Reopen:* an aqua package, or a `pipx:`
