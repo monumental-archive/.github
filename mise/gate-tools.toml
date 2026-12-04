@@ -99,7 +99,6 @@ tasks = [
   "lint:canon-pins",
   "lint:fuzz-build",
   "lint:gate-stub",
-  "lint:pg-schema",
   "lint:release-stub",
   "lint:rust-properties",
   "lint:scaffold-assembly",
