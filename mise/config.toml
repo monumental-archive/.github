@@ -2377,7 +2377,7 @@ dir = "{{cwd}}"
 # each test's examples from the test itself, `max_examples` is bounded,
 # and there is no example database and no deadline — two runs execute
 # the same examples and print the same bytes. The profile is the belt's
-# (python_properties.py); a test restating a bound is refused.
+# (property_profiles.py); a test restating a bound is refused.
 #
 # `prop_*.py`, never `test_*.py`: a repository's own `test` task does
 # not collect them, so its ordinary suites run without Hypothesis
