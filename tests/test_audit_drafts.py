@@ -229,7 +229,11 @@ def test_a_clean_org_states_what_it_examined(walk: Walk) -> None:
 
 
 def test_an_old_draft_with_no_record_is_reported_never_deleted(walk: Walk) -> None:
-    """The finding names each draft and how to record it (#597)."""
+    """The finding names each draft on its own line and how to record it.
+
+    A list in the message would reach the log as one line of escaped
+    newlines (#2326); each draft is a detail line (#597).
+    """
     walk.releases(
         "canon",
         [
@@ -241,9 +245,9 @@ def test_an_old_draft_with_no_record_is_reported_never_deleted(walk: Walk) -> No
     assert status == 1
     assert not out
     assert err == (
-        f"{TASK}: 1 repo(s) walked, drafts that explain nothing:"
-        "\\n  canon@v1.24.0 — draft for 3d, no draft-record"
-        "\\n  canon@v1.25.0 — draft for 1d, no draft-record\n"
+        f"{TASK}: 1 repo(s) walked, 2 draft(s) that explain nothing:\n"
+        "  canon@v1.24.0 — draft for 3d, no draft-record\n"
+        "  canon@v1.25.0 — draft for 1d, no draft-record\n"
         "  a draft nobody can classify by looking is why this check exists (#597).\n"
         "  Record it — do not delete it: the draft is the only artifact of a\n"
         "  failed attempt other than run logs, which expire at 90 days.\n"
@@ -251,6 +255,7 @@ def test_an_old_draft_with_no_record_is_reported_never_deleted(walk: Walk) -> No
         "      RUN_URL=<the run that burned it> \\\n"
         '      "${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" record-draft\n'
     )
+    assert "\\n" not in err
 
 
 def test_a_blind_token_refuses_to_report_a_count(walk: Walk) -> None:

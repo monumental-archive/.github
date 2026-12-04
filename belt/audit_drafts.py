@@ -330,15 +330,16 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
             else:
                 age = (epoch - release.created) // DAY
                 unexplained.append(
-                    f"  {name}@{release.tag} — draft for {age}d, no draft-record"
+                    f"{name}@{release.tag} — draft for {age}d, no draft-record"
                 )
     walked = len(names)
     if unexplained:
         findings.finding(
             "",
-            f"{walked} repo(s) walked, drafts that explain nothing:\n"
-            + "\n".join(unexplained),
+            f"{walked} repo(s) walked,"
+            f" {len(unexplained)} draft(s) that explain nothing:",
             [
+                *unexplained,
                 (
                     "a draft nobody can classify by looking is why this check exists"
                     " (#597)."
