@@ -200,6 +200,40 @@ def plan(
     return [], findings
 
 
+def resolved(majors: str, text: str) -> list[str] | None:
+    """Resolve comma-separated majors against `mise ls`'s JSON, `text`.
+
+    pgrx_env.py calls it in process for the one major it provisions.
+
+    Returns:
+        The plan's records; None when it found something, written.
+
+    """
+    try:
+        document = load_json(text)
+    except UndecodableError as bad:
+        writer.finding("", f"`mise ls {PACKAGE}` did not give JSON", [str(bad)])
+        return None
+    try:
+        listing = entries(document)
+    except UndecodableError as bad:
+        writer.finding(f"`mise ls {PACKAGE}`", str(bad))
+        return None
+
+    wanted = [int(m) for m in majors.split(",") if digits(m.strip())]
+    if not wanted:
+        writer.finding("", "--majors named no Postgres major")
+        return None
+
+    records, findings = plan(wanted, listing)
+    if findings:
+        writer.finding(
+            "", "the crate declares a major this repository does not pin", findings
+        )
+        return None
+    return records
+
+
 def main(argv: list[str]) -> int:
     """Emit the Postgres plan for one crate's declared majors.
 
@@ -212,29 +246,8 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--majors", required=True)
     args = parser.parse_args(argv, namespace=Args())
-
-    try:
-        document = load_json(stdin_text())
-    except UndecodableError as bad:
-        writer.finding("", f"`mise ls {PACKAGE}` did not give JSON", [str(bad)])
+    records = resolved(args.majors, stdin_text())
+    if records is None:
         return 1
-    try:
-        listing = entries(document)
-    except UndecodableError as bad:
-        writer.finding(f"`mise ls {PACKAGE}`", str(bad))
-        return 1
-
-    majors = [int(m) for m in args.majors.split(",") if digits(m.strip())]
-    if not majors:
-        writer.finding("", "--majors named no Postgres major")
-        return 1
-
-    records, findings = plan(majors, listing)
-    if findings:
-        writer.finding(
-            "", "the crate declares a major this repository does not pin", findings
-        )
-        return 1
-
     print("\n".join(records))
     return 0

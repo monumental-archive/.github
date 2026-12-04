@@ -125,13 +125,13 @@ env:
 jobs:
   # WHICH POSTGRES MAJORS GET A LEG (#1148). A matrix has to exist before
   # its jobs do, so the list is made first, alone, and cheaply — the
-  # runner's own cargo and python3, no toolchain install — by the same
-  # derivation every belt task uses (gate_surface.py over the crate's
-  # `pgNN` features). It is a PLAN and is trusted as one: the `gate` job
-  # below re-derives the list from the pinned toolchain and reds on any
-  # difference, so an unpinned tool here can fail a gate and can never
-  # pass one. A tree with no pgrx extension plans `[]` and pays about
-  # twenty seconds for it.
+  # runner's own cargo and the belt's Python, no toolchain install —
+  # by `belt pgrx-plan`, with the derivation every belt task uses
+  # (gate_surface.py over the crate's `pgNN` features). It is a PLAN
+  # and is trusted as one: the `gate` job below re-derives the list from
+  # the pinned toolchain and reds on any difference, so an unpinned tool
+  # here can fail a gate and can never pass one. A tree with no pgrx
+  # extension plans `[]` and pays about twenty seconds for it.
   plan:
     name: plan
     runs-on: ubuntu-26.04
@@ -156,7 +156,7 @@ jobs:
           set -euo pipefail
           # The canon's one writer of workflow commands (#1660).
           . .org-canon/mise/workflow-command.sh
-          majors=$(.org-canon/mise/pgrx-plan.sh .org-canon)
+          majors=$("${ORG_PYTHON}" -I .org-canon/belt pgrx-plan)
           echo "majors=${majors}" >> "${GITHUB_OUTPUT}"
           org_notice "pgrx legs planned: ${majors}"
           # Every leg the floor records has its owning job planned
@@ -767,7 +767,7 @@ jobs:
       # config decides the versions, the canon decides which tools
       # (#1333): the first Rust, cargo-pgrx, and the one Postgres entry
       # at this leg's major. tests/release/test_job_installs.py holds the list
-      # to the calls of pgrx-test.sh and pgrx-env.sh.
+      # to the calls of pgrx-test.sh and belt/pgrx_env.py.
       - name: Read the caller's pinned build inputs
         id: pins
         env:

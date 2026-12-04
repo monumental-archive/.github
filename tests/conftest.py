@@ -156,7 +156,7 @@ def belt(plant: support.Plant) -> support.Belt:
     for the package, to its text) are what the row means to replace; a
     row whose point is a file MISSING removes it after planting.
 
-        belt_dir = belt(tmp / "tree", stubs={"pgrx-env.sh": STUB})
+        belt_dir = belt(tmp / "tree", stubs={"mutants-go.sh": STUB})
 
     Returns:
         A planter returning `dest/mise`, the planted belt directory

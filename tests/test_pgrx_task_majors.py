@@ -6,16 +6,16 @@ extensions, `first` (majors 15,16,17) and `second` (14,15,16), and one
 plain crate. Both tasks once derived the majors by hand and kept the
 last extension's, so `fix:rust` registered `14,15,16` and fixed both
 extensions at pg16, and `lint:msrv` registered pg16 alone. Now both take
-the derivation from pgrx-env.sh: each extension is built at its own
+the derivation from belt/pgrx_env.py: each extension is built at its own
 highest major, and the union, `16,17`, is what is registered.
 
 `cargo`, `git`, `mise` and `rustup` are stubs on PATH that log what
 they were asked, and the belt commands the helpers call in process
 stand in by monkeypatch, logging what they were given: `gate-surface`
 answers the planted surface, `pgrx-postgres` a plan, `msrv-plan` the
-planted plan. pgrx-env.sh is the real one, sourced, with only what needs a Mac or a
-Postgres replaced: the prepare and the init log, and a major's ICU
-headers are a mark the stub cargo prints. Every row asserts the whole
+planted plan. belt/pgrx_env.py's derivation is the real one, with only
+what needs a Mac or a Postgres replaced: the check logs, and a major's
+ICU headers and Postgres are a mark the stub cargo prints. Every row asserts the whole
 log and the whole output, so a row cannot pass by stopping early.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
@@ -33,6 +33,7 @@ from belt import (
     msrv_lint,
     msrv_plan,
     pg_clippy,
+    pgrx_env,
     pgrx_postgres,
     rust_lint,
     rust_workspaces,
@@ -111,13 +112,28 @@ def stand_in(command: str) -> Callable[[list[str]], int]:
     return main
 
 
-PGRX_ENV_STUB = f"""
-. "{BELT / "pgrx-env.sh"}"
-org_pgrx_darwin_prepare() {{ printf 'prepare %s\\n' "$*" >> "${{PLANT_LOG}}"; }}
-# A major's ICU headers and Postgres (#1774, #1940): a mark the stub
-# cargo could show, and no clone made.
-org_pgrx_major_env() {{ export BINDGEN_EXTRA_CLANG_ARGS="-Iicu-pg$1"; }}
-"""
+def checked(majors: str, _env: object) -> dict[str, str]:
+    """Stand in for pgrx_env.check: log the majors, correct nothing.
+
+    Returns:
+        No correction.
+
+    """
+    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
+        log.write(f"prepare {majors}\n")
+    return {}
+
+
+def at(major: str, _env: object) -> dict[str, str]:
+    """Stand in for pgrx_env.major_env (#1774, #1940): a mark, no clone.
+
+    Returns:
+        The mark the stub cargo could show.
+
+    """
+    return {"BINDGEN_EXTRA_CLANG_ARGS": f"-Iicu-pg{major}"}
+
+
 SURFACE = (
     "crate\tfirst@0.1.0\tpgrx\t15,16,17\tfirst\n"
     "crate\tplain@0.1.0\tplain\t-\tplain\n"
@@ -159,10 +175,7 @@ class TwoExtensions:
             stub = bins / name
             stub.write_text(text, encoding="utf-8")
             stub.chmod(0o755)
-        self.belt = self.plant_belt(
-            self.tmp / "belt",
-            stubs={"pgrx-env.sh": PGRX_ENV_STUB},
-        )
+        self.belt = self.plant_belt(self.tmp / "belt")
         self.log = self.tmp / "log"
         self.log.touch()
         surface = self.tmp / "surface"
@@ -206,6 +219,8 @@ class TwoExtensions:
         # The org's ladder, one flag and no contradiction for the log.
         monkeypatch.setattr(clippy_ladder, "GROUPS", ("-D", "warnings"))
         monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
+        monkeypatch.setattr(pgrx_env, "check", checked)
+        monkeypatch.setattr(pgrx_env, "major_env", at)
         # The tools the helpers resolved at import, before PATH had the stubs.
         monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bins / "cargo"))
         monkeypatch.setattr(rust_workspaces, "GIT", str(self.bins / "git"))

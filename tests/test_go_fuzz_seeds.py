@@ -1,6 +1,6 @@
-"""Table tests for lint:go-fuzz-seeds' package selection (#1413).
+"""Table tests for lint:go-fuzz-seeds: belt/go_fuzz_seeds.py (#1413, #2191).
 
-The task under test is its own file (#2189), run by bash in a planted
+Each row calls the command's `main` in process, standing in a planted
 git checkout. `go` is a stub (the canon pins no Go): it answers `test
 -list` with the listing planted in the module directory, logs every call
 with the directory it ran in, and answers the run with the planted
@@ -29,13 +29,13 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from belt import go_fuzz_seeds as command
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     import pytest
 
-BELT = support.MISE
 BASH = support.tool("bash")
 GIT = support.tool("git")
 # A scratch repository must not inherit the caller's git: under a hook,
@@ -46,11 +46,9 @@ GIT_ISOLATED = {
     "GIT_CONFIG_NOSYSTEM": "1",
 }
 
-# What the body reaches for besides go, and `cat` for the stub, linked
-# into a PATH of their own so the go-missing row can leave go off it on
-# any machine. `mktemp` and `rm` are org_tracked_read's: it files the
-# tracked list before reading it (#1986).
-TOOLS = ("git", "dirname", "grep", "awk", "cat", "mktemp", "rm")
+# `cat` for the stub, linked into a PATH of its own so the go-missing
+# row can leave go off it on any machine.
+TOOLS = ("cat",)
 
 # Stands in for go. `test -list` prints the planted listing and exits
 # with the planted status; the run prints a seed failure naming each
@@ -98,6 +96,9 @@ BROKEN = (
     "FAIL\n"
 )
 
+# Names with no `ok` line after them, which no toolchain prints: planted.
+UNOWNED = "FuzzA\nFuzzB\n?   \texample.com/probe/d\t[no test files]\n"
+
 LIST = "test -list ^Fuzz ./..."
 RUN = "test -race -run ^Fuzz"
 
@@ -115,10 +116,12 @@ class GoFuzzSeeds:
         request: pytest.FixtureRequest,
         *,
         env: support.Env,
-        task_run: support.TaskRunner,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
     ) -> None:
         """Plant an empty git checkout, the go stub, and the tool links."""
-        self.task_run = task_run
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
         self.make_env = env
         self.root = tmp_path
         self.git("init", "-q")
@@ -160,7 +163,7 @@ class GoFuzzSeeds:
         return d
 
     def run_lint(self, *, with_go: bool = True) -> tuple[int, str, str, list[str]]:
-        """Run the task body in the planted checkout.
+        """Call the command in the planted checkout, as its task does.
 
         Returns:
             Exit status, stdout, stderr, and the go calls as `dir|args`
@@ -173,16 +176,14 @@ class GoFuzzSeeds:
         env = self.make_env(**GIT_ISOLATED) | {
             "PATH": os.pathsep.join(path),
             "PLANT_LOG": str(self.log),
+            "MISE_TASK_NAME": "lint:go-fuzz-seeds",
+            "ORG_FINDINGS": "",
         }
-        as_mise = self.task_run("lint:go-fuzz-seeds")
-        done = subprocess.run(
-            as_mise.argv,
-            cwd=self.root,
-            env=env | as_mise.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        for name, value in env.items():
+            self.monkeypatch.setenv(name, value)
+        self.monkeypatch.chdir(self.root)
+        code = command.main([])
+        out, err = self.capfd.readouterr()
         calls = [
             line.replace(f"{self.root}/", "").replace(str(self.root), ".")
             for line in (
@@ -191,7 +192,7 @@ class GoFuzzSeeds:
                 else []
             )
         ]
-        return done.returncode, done.stdout, done.stderr, calls
+        return code, out, err, calls
 
 
 @fixture
@@ -199,7 +200,8 @@ def go_fuzz_seeds(
     tmp_path: Path,
     request: pytest.FixtureRequest,
     env: support.Env,
-    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> GoFuzzSeeds:
     """Give each row its own GoFuzzSeeds.
 
@@ -207,7 +209,7 @@ def go_fuzz_seeds(
         The row's GoFuzzSeeds.
 
     """
-    return GoFuzzSeeds(tmp_path, request, env=env, task_run=task_run)
+    return GoFuzzSeeds(tmp_path, request, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def test_runs_only_the_packages_that_declare_a_target(
@@ -291,7 +293,35 @@ def test_go_missing_with_go_mod_tracked_is_refused(go_fuzz_seeds: GoFuzzSeeds) -
     assert (code, out, err, calls) == (1, "", NO_GO, [])
 
 
-def test_no_go_mod_skips(go_fuzz_seeds: GoFuzzSeeds) -> None:
-    """No module tracked: skipped before go is consulted."""
-    code, out, err, calls = go_fuzz_seeds.run_lint(with_go=False)
-    assert (code, out, err, calls) == (0, NO_MOD, "", [])
+def test_no_go_mod_skips(
+    go_fuzz_seeds: GoFuzzSeeds, env: support.Env, task_run: support.TaskRunner
+) -> None:
+    """No module tracked: the task file skips before the belt or go is run.
+
+    The skip stays in the task file, where mise/gate-tools.toml's table
+    test reads it (#1410), so this row runs the file.
+    """
+    as_mise = task_run("lint:go-fuzz-seeds")
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=go_fuzz_seeds.root,
+        env=env(**GIT_ISOLATED) | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (0, NO_MOD, "")
+    assert not go_fuzz_seeds.log.exists()
+
+
+def test_targets_no_package_line_owns_are_red(go_fuzz_seeds: GoFuzzSeeds) -> None:
+    """Names with no `ok` line after them: printed, red, and nothing run."""
+    go_fuzz_seeds.module(".", UNOWNED)
+    code, out, err, calls = go_fuzz_seeds.run_lint()
+    assert (code, out) == (1, "")
+    assert err == (
+        UNOWNED + "lint:go-fuzz-seeds: 2 target(s) listed in . but no package line owns"
+        " them\n"
+    )
+    want: list[str] = [f".|{LIST}"]
+    assert calls == want

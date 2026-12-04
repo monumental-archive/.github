@@ -2,13 +2,13 @@
 
 The task's body after its guard is belt/pg_clippy.py. Each row calls
 its `main` in this process, in a planted git tree, against a planted
-belt whose pgrx provisioning is the stub test_rust_lint.py plants for
-rust_lint.py, under its ladder of one flag; this helper shares that
-plumbing through belt/rust_task.py and belt/clippy_ladder.py. cargo,
-rustup and mise are stubs on PATH that log what they were asked; the
-workspace's cargo metadata is read by the belt's real
+belt whose pgrx provisioning is the stand-in test_rust_lint.py plants
+for rust_lint.py, under its ladder of one flag; this helper shares
+that plumbing through belt/rust_task.py and belt/clippy_ladder.py.
+cargo, rustup and mise are stubs on PATH that log what they were
+asked; the workspace's cargo metadata is read by the belt's real
 gate_surface.py, and its extension's major derived by the real
-pgrx-env.sh. Every row asserts the whole log, so a
+belt/pgrx_env.py. Every row asserts the whole log, so a
 row cannot pass by stopping early.
 """
 
@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pg_clippy, pgrx_postgres, rust_workspaces
+from belt import pg_clippy, pgrx_env, pgrx_postgres, rust_workspaces
 from belt.testing.typed_pytest import fixture
 from tests import support
 from tests import test_rust_lint as planted
@@ -52,16 +52,6 @@ case "$1" in
   clippy) [[ $3 != "${STUB_RED:-none}@"* ]] || exit 101 ;;
   *) exit 99 ;;
 esac
-"""
-)
-# test_rust_lint.py's provisioning stub, and a derivation that names a
-# major no build could take, which gate_surface.py never writes.
-PGRX_ENV = (
-    planted.STUB_PGRX_ENV
-    + """
-if [[ -n ${STUB_BAD_MAJOR:-} ]]; then
-  org_pgrx_highest() { cat > /dev/null; printf 'ext@0.1.0\\tpg17\\n'; }
-fi
 """
 )
 TWO = planted.workspace(
@@ -113,6 +103,8 @@ class Planted:
         # `belt pgrx-postgres`, which the registration calls in process.
         monkeypatch.setattr(pgrx_postgres, "main", planted.stub_pin)
         planted.plant_ladder(monkeypatch)
+        monkeypatch.setattr(pgrx_env, "check", planted.stub_check)
+        monkeypatch.setattr(pgrx_env, "major_env", planted.stub_major)
         tmp = tmp_path
         self.tree = tmp / "repo"
         self.bins = tmp / "bin"
@@ -125,10 +117,7 @@ class Planted:
             (self.bins / name).write_text(text, encoding="utf-8")
             (self.bins / name).chmod(0o755)
         (self.bins / "bash").symlink_to(planted.BASH)
-        self.belt = self.plant_belt(
-            tmp / "belt",
-            stubs={"pgrx-env.sh": PGRX_ENV},
-        )
+        self.belt = self.plant_belt(tmp / "belt")
         self.log = tmp / "log"
         self.metadata = tmp / "metadata.json"
         self.metadata.write_text(TWO, encoding="utf-8")
@@ -296,13 +285,28 @@ def test_a_red_surface_is_never_a_workspace_with_no_extension(
     assert not out
 
 
+def no_number(_records: str) -> list[tuple[str, str]]:
+    """Stand in for pgrx_env.highest: a major no build could take.
+
+    Returns:
+        One extension, its major not a number.
+
+    """
+    return [("ext@0.1.0", "pg17")]
+
+
 def test_a_major_that_is_not_a_number_is_red(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """pgrx-env.sh's union refuses it by name (#1795)."""
-    planted_state.enter(monkeypatch, STUB_BAD_MAJOR="1")
+    """pgrx_env.py's union refuses it by name (#1795).
+
+    The derivation names a major no build could take, which
+    gate_surface.py never writes.
+    """
+    monkeypatch.setattr(pgrx_env, "highest", no_number)
+    planted_state.enter(monkeypatch)
     status = pg_clippy.main([])
     out, err = capfd.readouterr()
     assert status == 1
@@ -354,7 +358,7 @@ def test_a_red_prepare_keeps_its_status(
     """The SDK or an ICU check fails: nothing is linted (#1774)."""
     planted_state.enter(monkeypatch, STUB_PREPARE_FAILS="1")
     status = pg_clippy.main([])
-    assert status == planted.PREPARE_FAILED
+    assert status == planted.REFUSED
     planted_state.assert_logged(FETCH, METADATA, "prepare 17")
 
 
