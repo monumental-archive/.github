@@ -641,6 +641,28 @@ def test_a_local_run_says_where_it_staged(search_case: SearchCase) -> None:
     assert not (search_case.tmp / "summary.md").exists()
 
 
+@pytest.mark.parametrize("task", ["audit:fuzz", "audit:go-fuzz"])
+def test_a_summary_that_cannot_be_written_is_red(
+    task: str, search_case: SearchCase
+) -> None:
+    """A clean search whose summary is lost exits 1 through the launcher (#2280).
+
+    The summary is the corpus proposal's body (#1899): a line that
+    cannot be written is a finding, and the launcher makes it red.
+    """
+    if task == "audit:fuzz":
+        search_case.rust()
+    else:
+        search_case.go()
+    blocker = search_case.tmp / "not-a-directory"
+    blocker.write_text("", encoding="utf-8")
+    named = blocker / "summary.md"
+    search_case.env["ORG_FUZZ_SUMMARY"] = str(named)
+    ran = search_case.run_file(task)
+    assert ran.returncode == 1, ran.stderr
+    assert f"{task}: could not write the summary to {named}\n" in ran.stderr
+
+
 def test_a_fuzz_crate_whose_corpus_was_pre_existing_keeps_its_coverage(
     search_case: SearchCase,
 ) -> None:

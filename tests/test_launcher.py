@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import launcher
+from belt import findings, launcher
 from belt.testing import property_runner
 from tests import support
 
@@ -183,3 +183,59 @@ def test_every_command_name_is_one_modules() -> None:
                     owners.setdefault(name[:-3], []).append(package)
     shared = {name: found for name, found in owners.items() if len(found) > 1}
     assert shared == {}
+
+
+class Planted:
+    """A command module whose `main` may write a finding, then returns."""
+
+    def __init__(self, status: int, finding: str) -> None:
+        """Hold the status `main` returns and the finding it writes, if any."""
+        self.status = status
+        self.finding = finding
+
+    def main(self, argv: list[str]) -> int:
+        """Write the finding when there is one, and return the status.
+
+        Returns:
+            The planted status.
+
+        """
+        assert not argv
+        if self.finding:
+            findings.finding("", self.finding)
+        return self.status
+
+
+@pytest.mark.parametrize(
+    ("status", "finding", "want"),
+    [
+        pytest.param(0, "a planted finding", 1, id="a finding and 0 is red"),
+        pytest.param(0, "", 0, id="no finding and 0 is green"),
+        pytest.param(2, "", 2, id="no finding and 2 is 2"),
+        pytest.param(2, "a planted finding", 2, id="a finding and 2 is 2"),
+        pytest.param(1, "a planted finding", 1, id="a finding and 1 is 1"),
+    ],
+)
+def test_a_command_that_wrote_a_finding_never_exits_0(
+    status: int,
+    finding: str,
+    want: int,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A finding is red through the launcher, whatever `main` returned (#2280).
+
+    The count is this process's, so the row starts it at none.
+    """
+    monkeypatch.setattr(findings, "_count", [0])
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    planted = Planted(status, finding)
+
+    def found(command: str) -> Planted:
+        assert command == "planted"
+        return planted
+
+    monkeypatch.setattr(launcher, "found", found)
+    assert launcher.launch(["planted"]) == want
+    said = f"planted: {finding}\n" if finding else ""
+    assert capsys.readouterr().err == said
