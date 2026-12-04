@@ -260,6 +260,7 @@ tasks = [
   "lint:task-shell",
   "lint:template-pins",
   "lint:test-adoption",
+  "lint:toolbelt-lock",
   "lint:tracks",
   "lint:tsconfig-dials",
   "lint:types",
