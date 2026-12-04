@@ -3362,29 +3362,6 @@ dir = "{{cwd}}"
 # belt/input_forwarding.py.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/input-forwarding"
 
-[tasks."lint:source-attest"]
-description = "Dry-run the claims derivation against recorded enforcement (#236, stele#40)"
-dir = "{{cwd}}"
-# The claims stage is `stele derive claims` over the control table the
-# policy declares; this exercises exactly that — the real engine, the
-# real committed policy, recorded rule snapshots, no network — so it
-# belongs in the gate. Three scenarios, the #240 outcomes by name:
-# the full fixture derives the complete claim set; a BLIND tag read
-# (rulesets visible to nobody) refuses loudly; a LAPSED ruleset
-# (readable, content no longer matching) drops exactly its own
-# property and nothing else. The degraded fixture sets are DERIVED
-# from the one canonical snapshot — jq transforms, never second
-# copies that drift. Only the canon carries the emitter; everywhere
-# else this skips clean.
-#
-# Canon-only, on the family's identity guard (#738, extended to the
-# gate by #858). The fixtures used to be the guard, which read the
-# wrong subject: the EMITTER is what makes this check applicable and
-# the fixtures are what it reads, so deleting them left the emitter in
-# place with nothing exercising it — quietly, in the gate, on the
-# identity half of the Source track.
-file = "{{ env.ORG_BELT_DIR }}/tasks/lint/source-attest"
-
 [tasks."lint:actions-allowed"]
 description = "Every uses: names an action the org allowlist permits (workflows AND composite actions)"
 dir = "{{cwd}}"

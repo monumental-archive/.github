@@ -3855,9 +3855,10 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   cargo-fuzz shipping sanitizer support on stable, which would delete the
   nightly entirely.
 - **kcov (bash coverage for the canon)** — skipped. The instinct was
-  right (#316 addendum: `lint:source-attest` already executes the
-  source-attest scripts end-to-end, so instrumenting what runs beats
-  adopting a test framework) but the tool fails the belt's priors on
+  right (#316 addendum: `lint:source-attest` then executed the
+  source-attest scripts end-to-end, so instrumenting what runs beat
+  adopting a test framework; the task re-tested stele once the scripts
+  moved there, and was deleted by #2340) but the tool fails the belt's priors on
   every axis: source-only distribution (v43 ships no binary assets),
   not in aqua, ptrace-based and Linux-only — a coverage number the
   gate could never reproduce locally on macOS. The field is exhausted,
@@ -3877,7 +3878,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   which is Rust and measures coverage today. The canon's codecov
   shield was **removed** in #347 rather than left reading "unknown"
   forever — it implied the canon is untested, when what is missing is
-  measurement and not tests (`lint:source-attest` drives the real
+  measurement and not tests (`lint:source-attest` then drove the real
   emitter scripts end-to-end against recorded fixtures every commit).
   Removing the shield does not soften the verdict; this entry is where
   it survives. **Resolved by relocation, 2026-08-19 (#392 shipped;
