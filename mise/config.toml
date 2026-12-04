@@ -1947,6 +1947,11 @@ dir = "{{cwd}}"
 # steps. Remove them, and convert the calls, when actionlint ships `$/`
 # support (rhysd/actionlint#711) — the same trigger as lint:actions'
 # two -ignore flags.
+#
+# zizmor honours an ignore that ignores nothing, so after it the body
+# runs belt/zizmor_ignores.py over the same files (#2370): every audit
+# a `# zizmor: ignore[...]` names must have a finding of that audit
+# spanning the comment's line, and a zizmor configuration file is red.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/zizmor"
 
 [tasks."lint:vex-one-per-merge"]

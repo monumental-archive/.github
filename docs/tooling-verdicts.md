@@ -896,6 +896,17 @@ findings to report (57 ignored)", the same count as `pedantic`, so no
 ignore was added. The gate and `audit:actions` now share the persona
 and differ only by the audits that need the API.
 
+**A zizmor ignore that suppresses nothing is red** (#2370). zizmor
+honours `# zizmor: ignore[<audit>]` without checking that it ignores
+anything: measured on 1.33.1, a step writing no environment file
+passed with `# zizmor: ignore[github-env]` and no word about it. So
+`lint:zizmor` runs `belt zizmor-ignores` after zizmor, over the same
+files: zizmor again with `--no-ignores --format=json`, and each audit a
+comment names with no finding of that audit spanning the comment's line
+is a finding (`belt/zizmor_ignores.py`). A zizmor configuration file is
+refused by name, since an ignore there has no line to be checked
+against; the canon delivers none.
+
 **A defect class this standup found in the belt itself, now closed.**
 mise ran task bodies without `set -e`, so a task whose failure signal is
 a tool's exit status silently passed if anything followed that tool.
