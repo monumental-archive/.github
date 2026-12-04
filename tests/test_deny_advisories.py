@@ -479,10 +479,14 @@ def test_stele_is_handed_the_scan_the_vex_and_the_lock(audit_deny: AuditDeny) ->
 def test_no_lock_prints_the_skip_line(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> None:
-    """No tracked Cargo.lock: the task's own guard skips, and nothing runs."""
+    """No tracked Cargo.lock: the task's own guard skips, and nothing runs.
+
+    The locks are the belt's selection (`belt selections cargo-locks`,
+    #2295), so the belt starts; the audit it guards never does.
+    """
     subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
     as_mise = task_run(TASK)
-    overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": "/nonexistent"}
+    overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": str(support.tool("python3"))}
     done = subprocess.run(
         as_mise.argv,
         cwd=tmp_path,
