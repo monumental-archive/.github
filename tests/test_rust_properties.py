@@ -1,14 +1,14 @@
 """Table tests for the Rust property tasks and the belt's seed (#1930).
 
-The tasks under test are their own files (#2189), run by bash in a
-planted git tree, and they call the real `mise/rust-properties.sh` and
-`belt/rust_properties.py`. `mise` is a STUB on PATH: the audit runs the
-repository's own `test` task through it, and the stub records each
+`belt rust-properties` is called in process, from a planted git tree.
+`mise` is a STUB on PATH, a child as the real one is: the audit runs
+the repository's own `test` task through it, and the stub records each
 call, the ORG_PROPERTY_SEED it was handed and whether a PROPTEST_CASES
-reached it. What proptest does with the seed the belt's `[env]` hands
-it was measured on real crates and is recorded in
-docs/tooling-verdicts.md; the rows here hold the two `[env]` lines to
-exactly what was measured.
+reached it. The task files (#2189) keep one shell step, the skip where
+no Cargo.lock is tracked, and run by bash for that. What proptest does
+with the seed the belt's `[env]` hands it was measured on real crates
+and is recorded in docs/tooling-verdicts.md; the rows here hold the two
+`[env]` lines to exactly what was measured.
 
 Each red row asserts its message, not just the exit status: a planted
 row scored on exit alone can pass for the wrong reason.
@@ -17,32 +17,37 @@ row scored on exit alone can pass for the wrong reason.
 import os
 import re
 import subprocess
-import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, typed_std, workflow_yaml
 from belt import rust_properties as rp
+from belt.testing.typed_pytest import fixture
 from tests import support
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # Two unset runs, each drawing its own seed.
 DRAWS = 2
 
 CANON = support.CANON
-BELT = CANON / "mise"
-BASH = support.tool("bash")
-GIT = support.tool("git")
-PYTHON = support.tool("python3")
-
-CONFIG = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
+CONFIG = decoded.load_toml((CANON / "mise" / "config.toml").read_text("utf-8"))
 LINT = "lint:rust-properties"
 AUDIT = "audit:rust-properties"
 SKIP_LINT = "lint:rust-properties: no tracked Cargo.lock locks proptest, skipped\n"
+SKIP_AUDIT = "audit:rust-properties: no tracked Cargo.lock locks proptest, skipped\n"
+PROFILES = [("lint", SKIP_LINT), ("audit", SKIP_AUDIT)]
 # The stub's calls where it must never have been called.
 NONE: list[str] = []
-SKIP_AUDIT = "audit:rust-properties: no tracked Cargo.lock locks proptest, skipped\n"
+SLOW = (
+    "lint:rust-properties: proptest below 1.7.0 ignores PROPTEST_RNG_SEED,"
+    " so the gate's seed never reaches it:\n"
+)
+UPDATE = "  update proptest to 1.7.0 or later (cargo update -p proptest)\n"
 
 
 def lock(*packages: tuple[str, str]) -> str:
@@ -63,8 +68,8 @@ def lock(*packages: tuple[str, str]) -> str:
 LOCKED = {"Cargo.lock": lock(("proptest", "1.12.0"))}
 
 # The repository's mise: records each call and what `run test` was
-# handed, answers `tasks info test` with STUB_HAS_TEST, and exits
-# STUB_EXIT from `run test`.
+# handed, answers `tasks info test` with STUB_HAS_TEST, and
+# exits STUB_EXIT from `run test`.
 STUB = """\
 #!/usr/bin/env bash
 out="${STUB_OUT:?}"
@@ -78,16 +83,10 @@ echo "${PROPTEST_CASES-unset}" > "${out}/cases"
 exit "${STUB_EXIT:-0}"
 """
 
-# Every inherited GIT_* goes (#857), as in test_typescript_properties.py.
-GIT_ISOLATED = {
-    "GIT_CONFIG_GLOBAL": os.devnull,
-    "GIT_CONFIG_NOSYSTEM": "1",
-}
-
 
 @dataclass(frozen=True)
 class Ran:
-    """A finished body: exit status, output, and what the stub saw."""
+    """A finished command: exit status, output, and what the stub saw."""
 
     returncode: int
     stdout: str
@@ -97,177 +96,194 @@ class Ran:
     cases: str | None
 
 
-def run(
-    task: str,
-    files: dict[str, str],
-    env: dict[str, str] | None = None,
-    *,
-    make_env: support.Env,
-    task_run: support.TaskRunner,
-) -> Ran:
-    """Run a task body in a planted tree, with the stub mise on PATH.
+@dataclass(frozen=True)
+class Tree:
+    """A planted repository with the stub mise first on PATH."""
 
-    Returns:
-        The exit status, stdout and stderr, and the stub's records.
+    root: Path
+    out: Path
+    monkeypatch: pytest.MonkeyPatch
+    capfd: pytest.CaptureFixture[str]
 
-    """
-    with tempfile.TemporaryDirectory() as scratch:
-        root = Path(scratch) / "repo"
-        out = Path(scratch) / "out"
-        stubs = Path(scratch) / "bin"
-        out.mkdir()
-        stubs.mkdir()
-        stub = stubs / "mise"
-        stub.write_text(STUB, encoding="utf-8")
-        stub.chmod(0o755)
-        subprocess.run(
-            [GIT, "init", "-q", str(root)], check=True, env=make_env(**GIT_ISOLATED)
-        )
-        for name, text in files.items():
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        if files:
-            subprocess.run(
-                [GIT, "-C", str(root), "add", "-A"],
-                check=True,
-                env=make_env(**GIT_ISOLATED),
-            )
-        search = [str(stubs), str(Path(GIT).parent), "/usr/bin", "/bin"]
-        environ = make_env(
-            PATH=os.pathsep.join(search),
-            HOME=scratch,
-            ORG_BELT_DIR=str(BELT),
-            ORG_PYTHON=PYTHON,
-            STUB_OUT=str(out),
-            **env or {},
-        )
-        if "ORG_PROPERTY_SEED" not in (env or {}):
-            environ.pop("ORG_PROPERTY_SEED", None)
-        environ.pop("PROPTEST_CASES", None)
-        as_mise = task_run(task)
-        done = subprocess.run(
-            as_mise.argv,
-            cwd=root,
-            env=environ | as_mise.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        calls = out / "calls"
-        seed = out / "seed"
-        cases = out / "cases"
+    def run(self, profile: str, **env: str) -> Ran:
+        """Run `belt rust-properties <profile>` in process in the tree.
+
+        Returns:
+            The exit status, stdout and stderr, and the stub's records.
+
+        """
+        for name, value in env.items():
+            self.monkeypatch.setenv(name, value)
+        self.monkeypatch.chdir(self.root)
+        code = rp.main([profile])
+        said = self.capfd.readouterr()
+        calls, seed, cases = (self.out / n for n in ("calls", "seed", "cases"))
         return Ran(
-            returncode=done.returncode,
-            stdout=done.stdout,
-            stderr=done.stderr,
+            returncode=code,
+            stdout=said.out,
+            stderr=said.err,
             calls=calls.read_text("utf-8").splitlines() if calls.exists() else [],
             seed=seed.read_text("utf-8").strip() if seed.exists() else None,
             cases=cases.read_text("utf-8").strip() if cases.exists() else None,
         )
 
 
+def planted(
+    files: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    track: support.Track,
+) -> Tree:
+    """Plant the files as a tracked tree and the stub mise on PATH.
+
+    Returns:
+        The tree, ready to run the command in.
+
+    """
+    root, out, stubs = tmp_path / "repo", tmp_path / "out", tmp_path / "bin"
+    for d in (root, out, stubs):
+        d.mkdir()
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    track(root)
+    stub = stubs / "mise"
+    stub.write_text(STUB, encoding="utf-8")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("STUB_OUT", str(out))
+    monkeypatch.setenv("ORG_FINDINGS", "")
+    monkeypatch.delenv("ORG_PROPERTY_SEED", raising=False)
+    monkeypatch.delenv("PROPTEST_CASES", raising=False)
+    return Tree(root, out, monkeypatch, capfd)
+
+
+# Plants a tracked tree of the files given, the stub mise on PATH.
+Planter = Callable[[dict[str, str]], Tree]
+
+
+@fixture
+def tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    track: support.Track,
+) -> Planter:
+    """Give a row the planter of a tracked tree.
+
+    Returns:
+        The planter.
+
+    """
+
+    def plant(files: dict[str, str]) -> Tree:
+        return planted(files, tmp_path, monkeypatch, capfd, track)
+
+    return plant
+
+
 # lint:rust-properties: a proptest that ignores the seed is red.
-def test_proptest_below_1_7_is_red_by_file_and_version(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_proptest_below_1_7_is_red_by_file_and_version(tree: Planter) -> None:
     """1.6.0 predates PROPTEST_RNG_SEED."""
-    got = run(
-        LINT,
-        {"crates/a/Cargo.lock": lock(("proptest", "1.6.0"), ("rand", "0.9.0"))},
-        make_env=env,
-        task_run=task_run,
+    got = tree({
+        "crates/a/Cargo.lock": lock(("proptest", "1.6.0"), ("rand", "0.9.0"))
+    }).run("lint")
+    assert (got.returncode, got.stdout) == (1, "")
+    assert got.stderr == (
+        f"{SLOW}  crates/a/Cargo.lock: proptest 1.6.0 is below 1.7.0\n{UPDATE}"
     )
-    assert got.returncode == 1, got.stderr
-    assert "crates/a/Cargo.lock: proptest 1.6.0 is below 1.7.0" in got.stderr
-    assert "ignores PROPTEST_RNG_SEED" in got.stderr
 
 
-def test_a_pre_release_of_1_7_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_pre_release_of_1_7_is_red(tree: Planter) -> None:
     """A pre-release sorts below its release."""
-    got = run(
-        LINT,
-        {"Cargo.lock": lock(("proptest", "1.7.0-alpha.1"))},
-        make_env=env,
-        task_run=task_run,
-    )
+    got = tree({"Cargo.lock": lock(("proptest", "1.7.0-alpha.1"))}).run("lint")
     assert got.returncode == 1, got.stderr
-    assert "Cargo.lock: proptest 1.7.0-alpha.1 is below 1.7.0" in got.stderr
+    assert got.stderr == (
+        f"{SLOW}  Cargo.lock: proptest 1.7.0-alpha.1 is below 1.7.0\n{UPDATE}"
+    )
 
 
 @pytest.mark.parametrize("version", ["1.7.0", "1.12.0"])
-def test_1_7_and_1_12_are_green(
-    version: str, env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_1_7_and_1_12_are_green(version: str, tree: Planter) -> None:
     """The first release that reads the seed, and what edtf locks."""
-    got = run(
-        LINT,
-        {"Cargo.lock": lock(("proptest", version))},
-        make_env=env,
-        task_run=task_run,
-    )
-    assert got.returncode == 0, got.stderr
-    assert (
+    got = tree({"Cargo.lock": lock(("proptest", version))}).run("lint")
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == (
         f"lint:rust-properties: Cargo.lock: proptest {version}, reads the belt's seed\n"
-    ) == got.stdout
-
-
-def test_one_old_lock_among_good_ones_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """Every lock is read, not the first."""
-    got = run(
-        LINT,
-        {
-            "Cargo.lock": lock(("proptest", "1.12.0")),
-            "fuzz/Cargo.lock": lock(("proptest", "1.4.0")),
-        },
-        make_env=env,
-        task_run=task_run,
     )
-    assert got.returncode == 1, got.stderr
-    assert "fuzz/Cargo.lock: proptest 1.4.0 is below 1.7.0" in got.stderr
-    assert "Cargo.lock: proptest 1.12.0" not in got.stderr
+    assert got.calls == NONE
+
+
+def test_one_old_lock_among_good_ones_is_red(tree: Planter) -> None:
+    """Every lock is read, not the first."""
+    got = tree({
+        "Cargo.lock": lock(("proptest", "1.12.0")),
+        "fuzz/Cargo.lock": lock(("proptest", "1.4.0")),
+    }).run("lint")
+    assert (got.returncode, got.stdout) == (1, "")
+    assert got.stderr == (
+        f"{SLOW}  fuzz/Cargo.lock: proptest 1.4.0 is below 1.7.0\n{UPDATE}"
+    )
 
 
 @pytest.mark.parametrize("name", ["vendor/x/Cargo.lock", "crates/vendor/y/Cargo.lock"])
+@pytest.mark.parametrize(("profile", "skip"), PROFILES)
 def test_a_vendored_lock_is_not_read(
-    name: str, env: support.Env, task_run: support.TaskRunner
+    name: str, profile: str, skip: str, tree: Planter
 ) -> None:
     """vendor/ is not the repository's, at the root or nested."""
-    got = run(
-        LINT, {name: lock(("proptest", "1.6.0"))}, make_env=env, task_run=task_run
-    )
-    assert got.returncode == 0, got.stderr
-    assert got.stdout == SKIP_LINT
+    got = tree({name: lock(("proptest", "1.6.0"))}).run(profile)
+    assert (got.returncode, got.stdout, got.stderr) == (0, skip, "")
+    assert got.calls == NONE
 
 
+@pytest.mark.parametrize(("profile", "skip"), PROFILES)
+@pytest.mark.parametrize(
+    "files", [{"Cargo.lock": lock(("rand", "0.9.0"))}, {"README.md": "x\n"}, {}]
+)
 def test_no_proptest_locked_skips_clean_by_name(
-    env: support.Env, task_run: support.TaskRunner
+    profile: str, skip: str, files: dict[str, str], tree: Planter
 ) -> None:
-    """A lock without proptest, and no lock at all."""
-    rows: list[dict[str, str]] = [
-        {"Cargo.lock": lock(("rand", "0.9.0"))},
-        {"README.md": "x\n"},
-        {},
-    ]
-    for files in rows:
-        got = run(LINT, files, make_env=env, task_run=task_run)
-        assert got.returncode == 0, got.stderr
-        assert got.stdout == SKIP_LINT
-        assert got.calls == NONE
+    """A lock without proptest, no lock, nothing tracked: the skip, no mise."""
+    got = tree(files).run(profile)
+    assert (got.returncode, got.stdout, got.stderr) == (0, skip, "")
+    assert got.calls == NONE
 
 
+@pytest.mark.parametrize(
+    ("files", "why"),
+    [
+        ({"Cargo.lock": "[[package\n"}, "  Cargo.lock: "),
+        ({"Cargo.lock": '[[package]]\nname = "proptest"\n'}, "proptest version"),
+    ],
+    ids=["not TOML", "no version"],
+)
+@pytest.mark.parametrize("profile", ["lint", "audit"])
 def test_an_unreadable_lock_is_red_by_name(
-    env: support.Env, task_run: support.TaskRunner
+    files: dict[str, str], why: str, profile: str, tree: Planter
 ) -> None:
-    """A lock that is not TOML is named, never read as empty."""
-    got = run(LINT, {"Cargo.lock": "[[package\n"}, make_env=env, task_run=task_run)
+    """A lock that will not decode is named, never read as empty."""
+    got = tree(files).run(profile)
+    assert (got.returncode, got.stdout) == (1, "")
+    first, detail = got.stderr.splitlines()
+    assert first == f"{rp.LABELS[profile]}: a tracked Cargo.lock could not be read:"
+    assert detail.startswith("  Cargo.lock: ")
+    assert why in detail
+    assert got.calls == NONE
+
+
+def test_a_tracked_lock_gone_from_disk_is_red(tree: Planter) -> None:
+    """Tracked, then deleted: the read fails by name, never a skip."""
+    planted_tree = tree(LOCKED)
+    (planted_tree.root / "Cargo.lock").unlink()
+    got = planted_tree.run("lint")
     assert got.returncode == 1, got.stderr
-    assert "Cargo.lock: " in got.stderr
-    assert "lint:rust-properties: a tracked Cargo.lock could not be read" in got.stderr
+    assert got.stderr.startswith(
+        "lint:rust-properties: a tracked Cargo.lock could not be read:\n"
+        "  [Errno 2] No such file or directory: "
+    )
 
 
 SEED_LINE = re.compile(
@@ -277,101 +293,137 @@ SEED_LINE = re.compile(
 
 
 # audit:rust-properties: the repository's test task at a drawn seed.
-def test_an_unset_seed_is_drawn_printed_and_handed_on(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_an_unset_seed_is_drawn_printed_and_handed_on(tree: Planter) -> None:
     """The printed seed is the one `mise run test` receives."""
-    got = run(AUDIT, LOCKED, make_env=env, task_run=task_run)
-    assert got.returncode == 0, got.stderr
-    found = SEED_LINE.search(got.stdout)
+    got = tree(LOCKED).run("audit")
+    assert (got.returncode, got.stderr) == (0, "")
+    found = SEED_LINE.fullmatch(got.stdout.rstrip("\n"))
     if found is None:
         pytest.fail(f"no seed line: {got.stdout}")
     assert typed_std.group(found, 1) == typed_std.group(found, 2)
-    assert got.stdout.startswith(typed_std.group(found) or ""), got.stdout
     assert typed_std.group(found, 1) == got.seed
-    assert int(typed_std.group(found, 1) or "") < 1 << 64
-    assert got.calls[-1] == "run test"
+    assert int(typed_std.group(found, 1) or "") < 1 << rp.SEED_BITS
+    assert got.calls == ["tasks info test", "run test"]
     assert got.cases == "unset"
 
 
-def test_two_unset_runs_draw_two_seeds(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_two_unset_runs_draw_two_seeds(tree: Planter) -> None:
     """64 random bits: two draws that agree would be a fixed seed."""
-    seeds = {
-        run(AUDIT, LOCKED, make_env=env, task_run=task_run).seed for _ in range(DRAWS)
-    }
+    planted_tree = tree(LOCKED)
+    seeds = {planted_tree.run("audit").seed for _ in range(DRAWS)}
     assert len(seeds) == DRAWS, seeds
 
 
-def test_a_given_seed_is_the_one_handed_on(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """ORG_PROPERTY_SEED=7 reruns seed 7."""
-    got = run(
-        AUDIT, LOCKED, {"ORG_PROPERTY_SEED": "7"}, make_env=env, task_run=task_run
+@pytest.mark.parametrize("given", ["0", "7", "18446744073709551615"])
+def test_a_given_seed_is_the_one_handed_on(given: str, tree: Planter) -> None:
+    """ORG_PROPERTY_SEED=7 reruns seed 7; any u64 is a seed."""
+    got = tree(LOCKED).run("audit", ORG_PROPERTY_SEED=given)
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == (
+        f"audit:rust-properties: seed {given} (reproduce: ORG_PROPERTY_SEED={given})\n"
     )
-    assert got.returncode == 0, got.stderr
-    assert (
-        "audit:rust-properties: seed 7 (reproduce: ORG_PROPERTY_SEED=7)\n" in got.stdout
-    )
-    assert got.seed == "7"
+    assert got.seed == given
     assert got.cases == "unset"
 
 
 @pytest.mark.parametrize("given", ["notanumber", "-1", str(1 << 64)])
 def test_a_seed_proptest_would_not_read_is_a_usage_error(
-    given: str, env: support.Env, task_run: support.TaskRunner
+    given: str, tree: Planter
 ) -> None:
     """Proptest ignores a non-number without a word (measured)."""
-    got = run(
-        AUDIT, LOCKED, {"ORG_PROPERTY_SEED": given}, make_env=env, task_run=task_run
+    got = tree(LOCKED).run("audit", ORG_PROPERTY_SEED=given)
+    assert (got.returncode, got.stdout) == (rp.EXIT_USAGE, "")
+    assert got.stderr == (
+        "audit:rust-properties: ORG_PROPERTY_SEED must be an integer from 0 to"
+        f" 2^64-1, got '{given}'\n"
     )
-    assert got.returncode == rp.EXIT_USAGE, got.stderr
-    assert (
-        f"ORG_PROPERTY_SEED must be an integer from 0 to 2^64-1, got '{given}'"
-    ) in got.stderr
     assert "run test" not in got.calls
 
 
-@pytest.mark.parametrize("status", ["0", "1", "101"])
-def test_the_test_task_status_is_the_task_status(
-    status: str, env: support.Env, task_run: support.TaskRunner
-) -> None:
+@pytest.mark.parametrize("status", [0, 1, 101])
+def test_the_test_task_status_is_the_task_status(status: int, tree: Planter) -> None:
     """A failing test task fails the audit and says where it lands."""
-    got = run(AUDIT, LOCKED, {"STUB_EXIT": status}, make_env=env, task_run=task_run)
-    assert int(status) == got.returncode, got.stderr
-    if status != "0":
-        assert "*.proptest-regressions" in got.stderr
-        rerun = f"ORG_PROPERTY_SEED={got.seed} mise run test"
-        assert rerun in got.stderr
+    got = tree(LOCKED).run("audit", STUB_EXIT=str(status), ORG_PROPERTY_SEED="9")
+    assert got.returncode == status
+    landed = (
+        "audit:rust-properties: seed 9 — ORG_PROPERTY_SEED=9 mise run test"
+        " reproduces it and\n"
+        "  writes proptest's line into the *.proptest-regressions file beside"
+        " the test;\n"
+        "  commit that line with the fix, and every run, the gate's included,"
+        " replays it first\n"
+    )
+    assert got.stderr == (landed if status else "")
 
 
-def test_no_proptest_locked_skips_and_calls_no_mise(
-    env: support.Env, task_run: support.TaskRunner
+NO_TEST = (
+    " locks proptest, but the repository defines no test task —\n"
+    "  nothing runs its properties; the gate's and this run's seed reach"
+    " proptest through mise run test\n"
+)
+
+
+def test_no_test_task_is_red_by_lock_file(tree: Planter) -> None:
+    """Proptest locked and nothing to run it: red, naming each lock once."""
+    got = tree({
+        "crates/b/Cargo.lock": lock(("proptest", "1.12.0")),
+        "crates/a/Cargo.lock": lock(("proptest", "1.12.0"), ("proptest", "1.8.0")),
+    }).run("audit", STUB_HAS_TEST="0")
+    assert (got.returncode, got.stdout) == (1, "")
+    assert got.stderr == (
+        f"audit:rust-properties: crates/a/Cargo.lock crates/b/Cargo.lock{NO_TEST}"
+    )
+    assert got.calls == ["tasks info test"]
+
+
+def test_no_mise_is_no_test_task(
+    tree: Planter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nothing to run: the skip line, and the stub never called."""
-    rows: list[dict[str, str]] = [{"Cargo.lock": lock(("rand", "0.9.0"))}, {}]
-    for files in rows:
-        got = run(AUDIT, files, make_env=env, task_run=task_run)
-        assert got.returncode == 0, got.stderr
-        assert got.stdout == SKIP_AUDIT
-        assert got.calls == NONE
+    """No mise on PATH: nothing can run the test task, so the same red."""
+    planted_tree = tree(LOCKED)
+    monkeypatch.setenv("PATH", "")
+    got = planted_tree.run("audit")
+    assert got.returncode == 1
+    assert got.stderr == f"audit:rust-properties: Cargo.lock{NO_TEST}"
+    assert got.calls == NONE
 
 
-def test_no_test_task_is_red_by_lock_file(
-    env: support.Env, task_run: support.TaskRunner
+def test_a_named_task_is_kept(tree: Planter) -> None:
+    """MISE_TASK_NAME set by mise is the finding's task, not the label."""
+    got = tree({"Cargo.lock": lock(("proptest", "1.0.0"))}).run(
+        "lint", MISE_TASK_NAME="ci:lint"
+    )
+    assert got.stderr.startswith("ci:lint: proptest below 1.7.0")
+
+
+# The task files: the one shell step, the skip with no Cargo.lock.
+@pytest.mark.parametrize("task", [LINT, AUDIT])
+@pytest.mark.parametrize(
+    "files",
+    [{"README.md": "x\n"}, {"Cargo.lock": lock(("rand", "0.9.0"))}],
+    ids=["no lock", "a lock"],
+)
+def test_the_task_file_skips_or_starts_the_belt(
+    task: str,
+    files: dict[str, str],
+    tree: Planter,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> None:
-    """Proptest locked and nothing to run it: red, naming the lock."""
-    files = {"crates/a/Cargo.lock": lock(("proptest", "1.12.0"))}
-    got = run(AUDIT, files, {"STUB_HAS_TEST": "0"}, make_env=env, task_run=task_run)
-    assert got.returncode == 1, got.stderr
-    assert (
-        "audit:rust-properties: crates/a/Cargo.lock locks proptest, but the"
-        " repository defines no test task"
-    ) in got.stderr
-    assert "run test" not in got.calls
-    assert "seed" not in got.stdout
+    """No lock tracked: the file's own skip, no Python; else the belt's."""
+    root = tree(files).root
+    python = support.tool("python3") if "Cargo.lock" in files else "/nonexistent"
+    as_mise = task_run(task)
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=root,
+        env=env(ORG_PYTHON=python) | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    skip = f"{task}: no tracked Cargo.lock locks proptest, skipped\n"
+    assert (done.returncode, done.stdout, done.stderr) == (0, skip, "")
 
 
 # The gate's seed is the belt's, and nothing in the gate moves it.
@@ -412,125 +464,15 @@ def test_versions_against_the_minimum() -> None:
         assert below == rp.below_minimum(version)
 
 
-def test_locks_proptest_reads_tracked_locks_only() -> None:
+def test_locks_proptest_reads_tracked_locks_only(tmp_path: Path) -> None:
     """audit_legs.py's answer: the lock files the tasks read."""
-    with tempfile.TemporaryDirectory() as d:
-        root = Path(d)
-        (root / "vendor").mkdir()
-        (root / "Cargo.lock").write_text(lock(("rand", "0.9.0")), "utf-8")
-        (root / "vendor" / "Cargo.lock").write_text(
-            lock(("proptest", "1.12.0")), "utf-8"
-        )
-        (root / "bad").mkdir()
-        (root / "bad" / "Cargo.lock").write_text("[[package\n", "utf-8")
-        assert not rp.locks_proptest(root, ["Cargo.lock"])
-        assert not rp.locks_proptest(root, ["Cargo.lock", "vendor/Cargo.lock"])
-        assert rp.locks_proptest(root, ["bad/Cargo.lock"])
-
-
-# The command itself, in process: the rows above run the task body,
-# whose command is a child they do not measure.
-def planted_locks(root: Path, locks: dict[str, str]) -> list[str]:
-    """Write each lock file under `root`.
-
-    Returns:
-        Their names, as the task hands them over.
-
-    """
-    for name, text in locks.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-    return list(locks)
-
-
-PINS = "Cargo.lock: proptest 1.6.0\ncrates/a/Cargo.lock: proptest 1.12.0\n"
-LOW_PINS = "Cargo.lock: proptest 1.6.0 is below 1.7.0\n"
-
-
-@pytest.mark.parametrize(
-    ("mode", "answer"), [("locked", (0, PINS)), ("lint", (1, LOW_PINS))]
-)
-def test_the_pins_are_printed_and_judged(
-    mode: str,
-    answer: tuple[int, str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """`locked` prints each pin; `lint` names each below 1.7.0; vendor is not read."""
-    monkeypatch.chdir(tmp_path)
-    names = planted_locks(
-        tmp_path,
-        {
-            "Cargo.lock": lock(("proptest", "1.6.0")),
-            "crates/a/Cargo.lock": lock(("proptest", "1.12.0"), ("rand", "0.9.0")),
-            "vendor/x/Cargo.lock": lock(("proptest", "1.0.0")),
-        },
-    )
-    assert (rp.main([mode, *names]), capfd.readouterr().out) == answer
-
-
-def test_pins_at_the_minimum_pass_the_lint(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Every pin 1.7.0 or later: exit 0, nothing said."""
-    monkeypatch.chdir(tmp_path)
-    names = planted_locks(tmp_path, {"Cargo.lock": lock(("proptest", "1.7.0"))})
-    assert (rp.main(["lint", *names]), capfd.readouterr().out) == (0, "")
-
-
-@pytest.mark.parametrize(
-    ("text", "why"),
-    [(None, "No such file or directory"), ("[[package\n", "Cargo.lock: ")],
-    ids=["missing", "not TOML"],
-)
-def test_a_lock_that_cannot_be_read_is_a_finding(
-    text: str | None,
-    why: str,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A lock the command cannot read is red, its reason named."""
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("MISE_TASK_NAME", "lint:rust-properties")
-    if text is not None:
-        (tmp_path / "Cargo.lock").write_text(text, encoding="utf-8")
-    assert rp.main(["lint", "Cargo.lock"]) == 1
-    err = capfd.readouterr().err
-    assert err.startswith("lint:rust-properties: ")
-    assert why in err
-
-
-@pytest.mark.parametrize("given", ["0", "18446744073709551615"])
-def test_a_given_seed_is_printed(
-    given: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Any u64 is the seed, as given."""
-    monkeypatch.setenv("ORG_PROPERTY_SEED", given)
-    assert rp.main(["seed"]) == 0
-    assert capfd.readouterr().out == f"{given}\n"
-
-
-def test_an_unset_seed_is_drawn(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No ORG_PROPERTY_SEED: 64 random bits, printed."""
-    monkeypatch.delenv("ORG_PROPERTY_SEED", raising=False)
-    assert rp.main(["seed"]) == 0
-    assert 0 <= int(capfd.readouterr().out) < 1 << rp.SEED_BITS
-
-
-@pytest.mark.parametrize("given", ["x", "-1", str(1 << 64)])
-def test_a_seed_proptest_would_not_read_is_refused(
-    given: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Not a u64: the usage exit, the value named."""
-    monkeypatch.setenv("ORG_PROPERTY_SEED", given)
-    monkeypatch.setenv("MISE_TASK_NAME", "audit:rust-properties")
-    assert rp.main(["seed"]) == rp.EXIT_USAGE
-    assert capfd.readouterr().err == (
-        "audit:rust-properties: ORG_PROPERTY_SEED must be an integer from 0 to"
-        f" 2^64-1, got '{given}'\n"
-    )
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "bad").mkdir()
+    (tmp_path / "Cargo.lock").write_text(lock(("rand", "0.9.0")), "utf-8")
+    vendored = lock(("proptest", "1.12.0"))
+    (tmp_path / "vendor" / "Cargo.lock").write_text(vendored, "utf-8")
+    (tmp_path / "bad" / "Cargo.lock").write_text("[[package\n", "utf-8")
+    assert not rp.locks_proptest(tmp_path, ["Cargo.lock"])
+    assert not rp.locks_proptest(tmp_path, ["Cargo.lock", "vendor/Cargo.lock"])
+    assert rp.locks_proptest(tmp_path, ["bad/Cargo.lock"])
+    assert rp.locks_proptest(tmp_path, ["gone/Cargo.lock"])

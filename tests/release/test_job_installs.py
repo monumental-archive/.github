@@ -1674,11 +1674,14 @@ def test_a_remedy_line_names_nothing(
 def test_the_jq_calls_on_assignment_lines_are_read(env: support.Env) -> None:
     """The two `jq` calls the line regex dropped are seen.
 
-    One stands in release/inventory-digests.sh; the other stood in
-    mise/roster-reconcile.sh, a quoted assignment, gone to the belt
-    (#2191), and is planted as it was.
+    One stood in release/inventory-digests.sh, a substitution inside a
+    word; the other in mise/roster-reconcile.sh, a quoted assignment.
+    Both are gone to the belt (#2191), and each is planted as it was.
     """
-    text = (CANON / "release/inventory-digests.sh").read_text("utf-8")
+    text = (
+        'subjects="${subjects}${subjects:+,}$(jq -r \'.name\' "dist/${arch}.spdx.json")'
+        '=dist/${arch}.spdx.json"\n'
+    )
     assert word("jq", code(text, env=env))
     quoted = """named="$(jq -r '.population.repositories[].repo' "${roster}")" || {
   exit 2

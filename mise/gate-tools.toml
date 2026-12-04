@@ -88,14 +88,7 @@ when = []
 [tools.jq]
 # The finding writer (findings.sh) encodes each record with it, so
 # every task whose belt script reports a finding calls it (#1934).
-tasks = [
-  "lint:biome-domains",
-  "lint:rust-properties",
-  "lint:scaffold-assembly",
-  "lint:source-attest",
-  "lint:typescript-properties",
-  "test:typescript-properties",
-]
+tasks = ["lint:scaffold-assembly", "lint:source-attest"]
 
 [tools.yq]
 # belt/embedded_shell.py reads every run: value through
@@ -221,6 +214,7 @@ tasks = [
   "lint:belt-tree",
   "lint:bestpractices",
   "lint:biome",
+  "lint:biome-domains",
   "lint:canon-pins",
   "lint:caller-permissions",
   "lint:capability-boundary",

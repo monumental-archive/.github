@@ -1,3 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-"${ORG_BELT_DIR:?}/rust-properties.sh" lint
+locks=() && org_tracked_read locks ':!vendor/**' Cargo.lock '*/Cargo.lock'
+[[ -n ${locks[0]+set} ]] || {
+  echo "lint:rust-properties: no tracked Cargo.lock locks proptest, skipped"
+  exit 0
+}
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" rust-properties lint
