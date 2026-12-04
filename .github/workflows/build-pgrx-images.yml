@@ -216,15 +216,16 @@ jobs:
       # scripts the images run are docker/pgrx-*-proof.sh, files a person
       # can read and run; each Dockerfile is rendered by the tested helper,
       # which refuses a reference not pinned by digest
-      # (release/pgrx-image-proof.sh; #1381).
+      # (belt/release/pgrx_images.py `prove`; #1381).
       - name: Prove the pushed image the way a consumer uses it
         if: ${{ !inputs.dry-run && !inputs.repro }}
         env:
           IMAGE: ${{ steps.name.outputs.image }}
-        run: |
-          .org-canon/release/pgrx-image-proof.sh "${IMAGE}" \
-            "/tmp/digests/pg${PG}.json" "${PG}" .org-canon \
-            staged/amd64/image/share/extension
+        run: >-
+          "${ORG_PYTHON}" -I .org-canon/belt pgrx-images prove
+          --image "${IMAGE}" --record "/tmp/digests/pg${PG}.json"
+          --pg "${PG}" --canon .org-canon
+          --staged staged/amd64/image/share/extension
       - name: Assert the published metadata equals the facts
         if: ${{ !inputs.dry-run && !inputs.repro }}
         env:
