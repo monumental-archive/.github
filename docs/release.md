@@ -388,18 +388,23 @@ correctly *burned* — but the draft is outside that taxonomy, and until
 cleaned it up or counted it.
 
 **The invisibility invariant.** A draft release is invisible to every
-judgment this org makes, and that is a coincidence of how the enumerations
-happen to be written rather than a property anyone designed:
+judgment this org makes. Two readers decide it in code; three still rely
+on what their enumeration happens to return:
 
 - the evidence walk, the tag walk and `stele derive vex-subjects` all
-  enumerate **non-draft** releases;
-- `gh release view` with no tag argument returns the latest **published**
-  release, which is how `repro-check.yml`, `belt tag-release` and the pgrx
-  upgrade derivation each find "the previous release".
+  enumerate **non-draft** releases, because that is what their listing
+  returns;
+- the mint guard (`belt tag-release`) and the pgrx upgrade derivation
+  find "the previous release" through
+  [`belt/release/pgrx/previous_release.py`](../belt/release/pgrx/previous_release.py),
+  whose listing drops drafts by an explicit filter,
+  `.[] | select(.draft | not)`
+  ([#1592](https://github.com/monumental-archive/.github/issues/1592)).
 
 Nothing states this anywhere else, so it is stated here: **any future walk
-that enumerates releases must decide about drafts explicitly.** Inheriting
-the silence is how a draft becomes load-bearing by accident.
+that enumerates releases must decide about drafts explicitly**, the way
+`previous_release.py`'s filter does. Inheriting the silence is how a draft
+becomes load-bearing by accident.
 
 What a draft *does* reach is a human reading the releases page — and there
 the silence costs something real. At thirty-two accumulated drafts,
