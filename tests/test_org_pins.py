@@ -242,6 +242,10 @@ STALE_PAST = (
     "that repo's Renovate dashboard and default.json's first-party",
     "rules before bumping by hand (#133, #290, #310).",
 )
+UNMEASURED = (
+    "no duration was measured — re-run before concluding anything",
+    "about Renovate.",
+)
 
 
 # The clean walk and what it counts.
@@ -524,12 +528,17 @@ def test_a_stale_reference_past_the_grace_is_red(org: Org) -> None:
 
 
 def test_one_version_past_the_grace_reds_the_rest(org: Org) -> None:
-    """One version past the grace is red however fresh the others are."""
+    """One version past the grace is red; only its references are named."""
     org.repo("alpha", references("v1.0.0"))
     org.repo("beta", references("v1.1.0"))
     org.forge.dated("v1.1.0", 2 * DAY)
     org.forge.dated(LATEST, HOUR)
-    assert org.run()[0] == 1
+    stale = " ".join(f"alpha/{f}:v1.0.0" for f in references())
+    assert org.run() == (
+        1,
+        "",
+        red(f"references behind canon {LATEST} for over 24h: {stale}", *STALE_PAST),
+    )
 
 
 @pytest.mark.parametrize(
@@ -545,25 +554,49 @@ def test_one_version_past_the_grace_reds_the_rest(org: Org) -> None:
     ],
 )
 def test_an_unknown_age_fails_closed(commit: str | None, org: Org) -> None:
-    """Unknown staleness is not fresh."""
+    """Unknown staleness is not fresh, and is never said as over 24h (#2321)."""
     org.repo("alpha", references("v1.1.0"))
     if commit is not None:
         org.forge.commits[LATEST] = commit
-    stale = " ".join(f"alpha/{f}:v1.1.0" for f in references())
-    assert org.run() == (
-        1,
-        "",
-        red(f"references behind canon {LATEST} for over 24h: {stale}", *STALE_PAST),
+    status, out, err = org.run()
+    assert (status, out) == (1, "")
+    assert err == red(
+        "staleness not measured for: v1.1.0(age lookup failed:"
+        f" repos/{CANON}/commits/{LATEST})",
+        *UNMEASURED,
     )
+    assert "over 24h" not in err
 
 
 def test_a_version_the_canon_never_tagged_fails_closed(org: Org) -> None:
     """No successor can be found for a version not in the tags."""
     org.repo("alpha", references("v0.9.0"))
-    status, _, err = org.run()
-    assert status == 1
-    assert f"{TASK}: references behind canon {LATEST} for over 24h:" in err
+    assert org.run() == (
+        1,
+        "",
+        red(
+            "staleness not measured for: v0.9.0(no successor tag resolved)",
+            *UNMEASURED,
+        ),
+    )
     assert not [argv for argv, _ in org.forge.calls if argv[1] == "api"][1:]
+
+
+def test_past_and_unmeasured_are_both_said(org: Org) -> None:
+    """A version past the grace and one not measured: each its own finding."""
+    org.repo("alpha", references("v1.1.0"))
+    org.repo("beta", references("v0.9.0"))
+    org.forge.dated(LATEST, 2 * DAY)
+    stale = " ".join(f"alpha/{f}:v1.1.0" for f in references())
+    assert org.run() == (
+        1,
+        "",
+        red(f"references behind canon {LATEST} for over 24h: {stale}", *STALE_PAST)
+        + red(
+            "staleness not measured for: v0.9.0(no successor tag resolved)",
+            *UNMEASURED,
+        ),
+    )
 
 
 # What the walk needs before it starts.

@@ -17,7 +17,8 @@ and repo. The walk:
    with no reference a finding about the repository, a reference
    behind the latest tag red only once the earliest newer tag is over
    24 hours old, measured by belt/canon_lag.py (#310 finding 1); an
-   age that cannot be measured is red too.
+   age that cannot be measured is red too, a finding of its own that
+   names the lookup that failed, never an age (#2321).
 
 Every git read carries GH_TOKEN as an `http.extraheader` in the
 ENVIRONMENT (git's GIT_CONFIG_COUNT channel): the token never reaches
@@ -38,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import canon_lag, decoded, findings, identity, roster
+from belt import belt_current, canon_lag, decoded, findings, identity, roster
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -112,34 +113,55 @@ class Walk:
     def graced(self, repos: int) -> int:
         """Judge the stale references by the age of the tag that left them behind.
 
-        belt/canon_lag.py's measurement (#310 finding 1): red only past
-        24h. Unknown age fails closed.
+        belt/canon_lag.py's measurement (#310 finding 1), version by
+        version: red past 24h, listing only the references measured past
+        it. An age not measured is a finding of its own, with why (#2321):
+        unknown fails closed, and is never said as over 24h.
 
         Returns:
-            0 inside the post-release window, 1 past it.
+            0 inside the post-release window, 1 past it or unmeasured.
 
         """
-        stale = "".join(f" {c}" for c in self.stale)
+        oldest = 0
+        past: set[str] = set()
+        unmeasured: list[str] = []
         versions = {c.rsplit(":", 1)[1] for c in self.stale}
-        measured = canon_lag.measure(self.canon, self.tags, versions, self.env)
-        if not measured.past and not measured.unmeasured:
+        for v in sorted(versions, key=belt_current.key):
+            measured = canon_lag.measure(self.canon, self.tags, {v}, self.env)
+            oldest = max(oldest, measured.oldest)
+            if measured.past:
+                past.add(v)
+            unmeasured += measured.unmeasured
+        if not past and not unmeasured:
+            stale = "".join(f" {c}" for c in self.stale)
             print(
                 f"{TASK}: post-release window — canon at {self.latest}, {self.total}"
                 f" references across {repos} repos, stale for"
-                f" {measured.oldest // canon_lag.HOUR}h:{stale}"
+                f" {oldest // canon_lag.HOUR}h:{stale}"
             )
             print("  hosted Renovate polls roughly hourly; the bump lands in one bot")
             print("  cycle (#227, #310). Red only past the 24h grace.")
             return 0
-        findings.finding(
-            "",
-            f"references behind canon {self.latest} for over 24h:{stale}",
-            [
-                "Renovate should have bumped these within one bot cycle — check",
-                "that repo's Renovate dashboard and default.json's first-party",
-                "rules before bumping by hand (#133, #290, #310).",
-            ],
-        )
+        if past:
+            behind = "".join(f" {c}" for c in self.stale if c.rsplit(":", 1)[1] in past)
+            findings.finding(
+                "",
+                f"references behind canon {self.latest} for over 24h:{behind}",
+                [
+                    "Renovate should have bumped these within one bot cycle — check",
+                    "that repo's Renovate dashboard and default.json's first-party",
+                    "rules before bumping by hand (#133, #290, #310).",
+                ],
+            )
+        if unmeasured:
+            findings.finding(
+                "",
+                "staleness not measured for:" + "".join(f" {u}" for u in unmeasured),
+                [
+                    "no duration was measured — re-run before concluding anything",
+                    "about Renovate.",
+                ],
+            )
         return 1
 
     def report(self, repos: int) -> int:
