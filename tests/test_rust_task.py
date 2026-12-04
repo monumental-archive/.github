@@ -25,10 +25,9 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# Statuses the planted commands exit with, each its own: a command's,
-# the contradiction count's, and a compile under at_major's.
+# Statuses the planted commands exit with, each its own: a command's
+# and a compile under at_major's.
 FAILED = 3
-COUNT_FAILED = 4
 FAILED_AT_MAJOR = 7
 
 ALL: list[str] = ["--all-features"]
@@ -62,13 +61,6 @@ MISE_STUB = r"""#!/usr/bin/env bash
 printf 'mise %s\n' "$*" >> "${PLANT_DIR}/log"
 echo '[installed]'
 exit "${PLANT_MISE_STATUS:-0}"
-"""
-LADDER = r"""
-org_clippy_ladder() { echo "-D warnings  -W x"; return "${PLANT_LADDER_STATUS:-0}"; }
-org_clippy_contradiction_count() {
-  echo " 2 "
-  return "${PLANT_COUNT_STATUS:-0}"
-}
 """
 RUSTUP_STUB = r"""#!/usr/bin/env bash
 [[ $* == "component list --installed" ]] || exit 99
@@ -120,7 +112,6 @@ class Planted:
         self.belt = self.tmp / "belt"
         self.belt.mkdir()
         (self.belt / "pgrx-env.sh").write_text(PGRX_ENV, encoding="utf-8")
-        (self.belt / "clippy-ladder.sh").write_text(LADDER, encoding="utf-8")
         bins = self.tmp / "bin"
         bins.mkdir()
         stubs = {
@@ -261,23 +252,6 @@ def test_a_failed_export_returns_its_status_and_nothing() -> None:
     os.environ["PLANT_PREPARE_STATUS"] = "6"
     got = rust_task.belt_exports(rust_task.pgrx_env(), "org_pgrx_darwin_prepare", "17")
     assert got == (6, {})
-
-
-@pytest.mark.usefixtures("planted")
-def test_the_ladder_is_its_flags_and_its_count() -> None:
-    """The flags split into words, the count stripped."""
-    flags: list[str] = ["-D", "warnings", "-W", "x"]
-    assert (0, flags, "2") == rust_task.ladder()
-
-
-@pytest.mark.usefixtures("planted")
-def test_a_failed_ladder_stops_before_the_count() -> None:
-    """The ladder's status, no flags; a failed count is its status."""
-    os.environ["PLANT_LADDER_STATUS"] = "3"
-    assert rust_task.ladder() == (3, NOTHING, "")
-    os.environ |= {"PLANT_LADDER_STATUS": "0", "PLANT_COUNT_STATUS": str(COUNT_FAILED)}
-    status, _, _ = rust_task.ladder()
-    assert status == COUNT_FAILED
 
 
 def test_the_surface_is_gate_surfaces_reading_of_cargos_metadata(

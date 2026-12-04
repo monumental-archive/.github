@@ -10,10 +10,11 @@ Behaviour, messages and exit statuses are the body's own, unchanged.
 
 The crate this lints is the one the gate never compiled (#813): the
 task's comment carries that history. The plumbing it shares with
-lint:rust and fix:rust — the compile surface, the clippy ladder, the
-pgrx provisioning and the per-major subshell — is belt/rust_task.py's,
-which calls mise/clippy-ladder.sh and mise/pgrx-env.sh rather than
-restating them, so all three tasks build an extension the same way.
+lint:rust and fix:rust — the compile surface, the pgrx provisioning
+and the per-major subshell — is belt/rust_task.py's, which calls
+mise/pgrx-env.sh rather than restating it, and the clippy ladder is
+belt/clippy_ladder.py's, so all three tasks build an extension the
+same way and lint it at one level.
 
 It runs once per workspace the tree tracks (#2004), the roots named by
 belt/rust_workspaces.py, so an extension outside the root workspace is
@@ -30,7 +31,7 @@ import os
 import shutil
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, rust_task, rust_workspaces
+from belt import clippy_ladder, findings, rust_task, rust_workspaces
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -62,8 +63,6 @@ class Linted(NamedTuple):
 
     status: int
     extensions: int
-    # The count of named contradictions the ladder left out, once read.
-    contradictions: str
 
 
 def workspace(cargo: str, root: str) -> Linted:
@@ -79,9 +78,9 @@ def workspace(cargo: str, root: str) -> Linted:
     where = ("--manifest-path", root)
     status, pairs, majors = derive(cargo, where)
     if status != 0:
-        return Linted(status, 0, "")
+        return Linted(status, 0)
     if not pairs:
-        return Linted(0, 0, "")
+        return Linted(0, 0)
     # clippy is a rustup COMPONENT of the repo's own pin, asserted with a
     # remedy and never installed mid-run — the lint:rust reasoning
     # verbatim.
@@ -91,38 +90,31 @@ def workspace(cargo: str, root: str) -> Linted:
             "clippy component missing — declare it with the rust pin in mise.toml:",
             [rust_task.PIN],
         )
-        return Linted(1, 0, "")
+        return Linted(1, 0)
     os.environ["CLIPPY_CONF_DIR"] = str(rust_task.belt())
-    # The org's one ladder: a pgrx crate is linted at exactly what every
-    # crate is (#1995).
-    status, flags, count = rust_task.ladder()
-    if status != 0:
-        return Linted(status, 0, "")
     # The SDK, and every major's ICU headers and Postgres pin checked
     # (#1774, #1940).
     status, prepared = rust_task.register(majors)
     if status != 0:
-        return Linted(status, 0, "")
-    return lint_each(cargo, root, pairs, (flags, count), prepared)
+        return Linted(status, 0)
+    return lint_each(cargo, root, pairs, prepared)
 
 
 def lint_each(
     cargo: str,
     root: str,
     pairs: list[list[str]],
-    ladder: tuple[list[str], str],
     prepared: Mapping[str, str],
 ) -> Linted:
     """Run clippy on each extension at its own major, then say so.
 
-    `ladder` is the flags that ride clippy's `--` and the count of
-    named contradictions they leave out.
+    The org's one ladder rides clippy's `--`: a pgrx crate is linted
+    at exactly what every crate is (#1995).
 
     Returns:
         The first red clippy's status, else 0, and how many it linted.
 
     """
-    flags, count = ladder
     where = ("--manifest-path", root)
     linted = ""
     for spec, major in pairs:
@@ -147,14 +139,14 @@ def lint_each(
                 "--features",
                 f"pg{major}",
                 "--",
-                *flags,
+                *clippy_ladder.flags(),
             ],
             prepared,
         )
         if status != 0:
-            return Linted(status, 0, "")
+            return Linted(status, 0)
     print(f"lint:pg-clippy: {root}: {len(pairs)} extension(s) linted:{linted}")
-    return Linted(0, len(pairs), count)
+    return Linted(0, len(pairs))
 
 
 def main(argv: list[str]) -> int:
@@ -178,12 +170,10 @@ def main(argv: list[str]) -> int:
     # one is red; the task exits with the last red status.
     status = 0
     linted = 0
-    count = ""
     for root in trees:
         done = workspace(cargo, root)
         status = done.status or status
         linted += done.extensions
-        count = done.contradictions or count
     if status != 0:
         return status
     if not linted:
@@ -191,6 +181,7 @@ def main(argv: list[str]) -> int:
         return 0
     print(
         "lint:pg-clippy: clean at every group"
-        f" (restriction minus {count} named contradictions)"
+        f" (restriction minus {len(clippy_ladder.CONTRADICTIONS)} named"
+        " contradictions)"
     )
     return 0

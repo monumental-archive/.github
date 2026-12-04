@@ -4,15 +4,15 @@ lint:msrv's body (belt/msrv_lint.py) and lint:rust's and fix:rust's
 (belt/rust_lint.py) run the same steps around their own: the belt and
 its Python for its other helpers, a command with this process's streams
 or read, a function of a belt shell script called through bash, the
-gate's features and compile surface, the installed components, the
-clippy ladder, and the pgrx derivation and provisioning. Written once
-here, so the helpers cannot drift apart on any of them. The tree's
-workspaces are belt/rust_workspaces.py's `resolved()` (#2004, #2011).
+gate's features and compile surface, the installed components, and the
+pgrx derivation and provisioning. Written once here, so the helpers
+cannot drift apart on any of them. The tree's workspaces are
+belt/rust_workspaces.py's `resolved()` (#2004, #2011), and the clippy
+ladder is belt/clippy_ladder.py's.
 
-The ladder stays in mise/clippy-ladder.sh and the pgrx steps in
-mise/pgrx-env.sh, each written once for every task that needs it, shell
-and Python alike; this module calls their functions through bash rather
-than restating them.
+The pgrx steps stay in mise/pgrx-env.sh, written once for every task
+that needs them, shell and Python alike; this module calls its
+functions through bash rather than restating them.
 
 Imported, never run; stdlib only.
 """
@@ -279,29 +279,6 @@ def has(components: list[str], name: str) -> bool:
 
     """
     return any(line.startswith(name) for line in components)
-
-
-def ladder() -> tuple[int, list[str], str]:
-    """Read the org's one clippy ladder, from mise/clippy-ladder.sh.
-
-    THE LADDER LIVES IN THE BELT'S clippy-ladder.sh (#813). It moved the
-    day a SECOND task acquired the same obligation: `lint:pg-clippy`
-    sets this exact level on the pgrx crate the gate never compiled, and
-    a second copy of a ten-name list is the drift #752 recorded — the
-    list said ten and the prose above it said nine.
-
-    Returns:
-        The status, the flags that ride clippy's `--`, and the count of
-        named contradictions.
-
-    """
-    status, flags = belt_call(script(belt(), "clippy-ladder.sh"), "org_clippy_ladder")
-    if status != 0:
-        return status, [], ""
-    status, count = belt_call(
-        script(belt(), "clippy-ladder.sh"), "org_clippy_contradiction_count"
-    )
-    return status, flags.split(), count.strip()
 
 
 def surface(cargo: str, where: Sequence[str] = ()) -> tuple[int, str]:

@@ -2,12 +2,13 @@
 
 The task's body after its guard is belt/pg_clippy.py. Each row calls
 its `main` in this process, in a planted git tree, against a planted
-belt whose clippy ladder and pgrx provisioning are the stubs
-test_rust_lint.py plants for rust_lint.py, whose plumbing this helper
-shares through belt/rust_task.py. cargo, rustup and mise are stubs on
-PATH that log what they were asked; the workspace's cargo metadata is
-read by the belt's real gate_surface.py, and its extension's major
-derived by the real pgrx-env.sh. Every row asserts the whole log, so a
+belt whose pgrx provisioning is the stub test_rust_lint.py plants for
+rust_lint.py, under its ladder of one flag; this helper shares that
+plumbing through belt/rust_task.py and belt/clippy_ladder.py. cargo,
+rustup and mise are stubs on PATH that log what they were asked; the
+workspace's cargo metadata is read by the belt's real
+gate_surface.py, and its extension's major derived by the real
+pgrx-env.sh. Every row asserts the whole log, so a
 row cannot pass by stopping early.
 """
 
@@ -69,8 +70,8 @@ TWO = planted.workspace(
     planted.member("other", pgrx=True),
 )
 AT = "--manifest-path Cargo.toml"
-# The statuses this file's rows plant, each its own; the ladder's and the
-# prepare's are test_rust_lint.py's stubs'.
+# The statuses this file's rows plant, each its own; the prepare's is
+# test_rust_lint.py's stub's.
 FETCH_FAILED = 7
 METADATA_FAILED = 4
 PIN_MISSING = 6
@@ -111,6 +112,7 @@ class Planted:
         self.make_env = env
         # `belt pgrx-postgres`, which the registration calls in process.
         monkeypatch.setattr(pgrx_postgres, "main", planted.stub_pin)
+        planted.plant_ladder(monkeypatch)
         tmp = tmp_path
         self.tree = tmp / "repo"
         self.bins = tmp / "bin"
@@ -125,10 +127,7 @@ class Planted:
         (self.bins / "bash").symlink_to(planted.BASH)
         self.belt = self.plant_belt(
             tmp / "belt",
-            stubs={
-                "clippy-ladder.sh": planted.STUB_LADDER,
-                "pgrx-env.sh": PGRX_ENV,
-            },
+            stubs={"pgrx-env.sh": PGRX_ENV},
         )
         self.log = tmp / "log"
         self.metadata = tmp / "metadata.json"
@@ -346,16 +345,6 @@ def test_clippy_missing_is_red(
         )
         in err
     )
-    planted_state.assert_logged(FETCH, METADATA)
-
-
-def test_a_red_ladder_keeps_its_status(
-    planted_state: Planted, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """clippy-ladder.sh fails: nothing is registered or linted."""
-    planted_state.enter(monkeypatch, STUB_LADDER_FAILS="1")
-    status = pg_clippy.main([])
-    assert status == planted.LADDER_FAILED
     planted_state.assert_logged(FETCH, METADATA)
 
 

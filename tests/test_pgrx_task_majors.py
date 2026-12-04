@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
+    clippy_ladder,
     gate_surface,
     msrv_lint,
     msrv_plan,
@@ -110,10 +111,6 @@ def stand_in(command: str) -> Callable[[list[str]], int]:
     return main
 
 
-LADDER_STUB = """
-org_clippy_ladder() { echo "-D warnings"; }
-org_clippy_contradiction_count() { echo 0; }
-"""
 PGRX_ENV_STUB = f"""
 . "{BELT / "pgrx-env.sh"}"
 org_pgrx_darwin_prepare() {{ printf 'prepare %s\\n' "$*" >> "${{PLANT_LOG}}"; }}
@@ -164,7 +161,7 @@ class TwoExtensions:
             stub.chmod(0o755)
         self.belt = self.plant_belt(
             self.tmp / "belt",
-            stubs={"pgrx-env.sh": PGRX_ENV_STUB, "clippy-ladder.sh": LADDER_STUB},
+            stubs={"pgrx-env.sh": PGRX_ENV_STUB},
         )
         self.log = self.tmp / "log"
         self.log.touch()
@@ -206,6 +203,9 @@ class TwoExtensions:
             (msrv_plan, "msrv-plan"),
         ):
             monkeypatch.setattr(module, "main", stand_in(command))
+        # The org's ladder, one flag and no contradiction for the log.
+        monkeypatch.setattr(clippy_ladder, "GROUPS", ("-D", "warnings"))
+        monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
         # The tools the helpers resolved at import, before PATH had the stubs.
         monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bins / "cargo"))
         monkeypatch.setattr(rust_workspaces, "GIT", str(self.bins / "git"))

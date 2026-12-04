@@ -874,8 +874,8 @@ def test_a_list_a_wrapper_runs_is_a_call(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_the_belt_helpers_that_run_belt_scripts() -> None:
     """The belt's real helpers: run, and only named.
 
-    rust_lint.py and pg_clippy.py reach the clippy ladder and the
-    pgrx provisioning through rust_task.py; testing_adoption.py
+    rust_lint.py and pg_clippy.py reach the pgrx provisioning through
+    rust_task.py; testing_adoption.py
     names the mutation scripts and runs none.
     """
     for helper in ("rust_lint.py", "pg_clippy.py"):
@@ -884,7 +884,7 @@ def test_the_belt_helpers_that_run_belt_scripts() -> None:
             for module in belt_imports(helper)
             for name in python_code(module).scripts
         }
-        assert {"clippy-ladder.sh", "pgrx-env.sh"} <= reached
+        assert "pgrx-env.sh" in reached
         command = helper.removesuffix(".py").replace("_", "-")
         lines = expand(
             f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}/belt" {command}', set()
