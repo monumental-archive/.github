@@ -21,8 +21,10 @@ created.
 tree measures, the pgrx majors, the rust-branches line where the
 repository declares its nightly (#1359) and the go-branches line where
 go.mod is (#1546), then coverage_floor's writer, in this process,
-writes it. The measuring scripts run as children, and a child's failure
-is the step's status.
+writes it. coverage-measure.sh runs as a child, and a child's failure
+is the step's status; the go-branches line is
+belt/coverage_go_branches.py's, in this process, and its finding is a
+red step.
 """
 
 import argparse
@@ -30,7 +32,13 @@ import os
 import shutil
 import subprocess
 
-from belt import coverage_floor, gate_shard, rust_task, tracked
+from belt import (
+    coverage_floor,
+    coverage_go_branches,
+    gate_shard,
+    rust_task,
+    tracked,
+)
 from belt import findings as writer
 
 LABEL = "coverage:adopt"
@@ -57,7 +65,7 @@ class Args(argparse.Namespace):
 
 
 class ChildError(Exception):
-    """A measuring script failed; its status is the step's."""
+    """A measurement failed; its status is the step's."""
 
     def __init__(self, status: int) -> None:
         """Keep the child's status."""
@@ -112,6 +120,10 @@ def legs() -> list[str] | None:
         The `<leg> <percent>` blocks, in the order the floor takes them;
         None when the tree has no measurable language, after saying so.
 
+    Raises:
+        ChildError: the go-branches measurement was refused, after its
+            finding.
+
     """
     if not measured("coverage-measure.sh", "probe", discover=True):
         print(NOTHING)
@@ -126,7 +138,10 @@ def legs() -> list[str] | None:
         else:
             print(NO_NIGHTLY)
     if tracked.has("go.mod"):
-        out.append(measured("coverage-go-branches.sh"))
+        go_branches = coverage_go_branches.measured()
+        if go_branches is None:
+            raise ChildError(1)
+        out.append(go_branches)
     return out
 
 

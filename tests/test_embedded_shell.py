@@ -1548,30 +1548,30 @@ def test_listed_body_that_grew_is_red(
     ) in err
 
 
-def test_stale_entries_are_red(
+def test_stale_entries_are_notices(
     tasks_state: Tasks,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """An entry whose body fits, or is gone, is red by its line."""
+    """An entry whose body fits, or is gone, is a notice until #2191."""
     tasks_state.debt.write_text(
         tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30),
         encoding="utf-8",
     )
     tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=15), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
-    err = capfd.readouterr().err
-    assert rc == 1
+    out, err = capfd.readouterr()
+    assert (rc, err) == (0, "")
+    tail = f"; a stale entry is not red until #2191 deletes {tasks_state.debt}"
     assert (
-        f"{tasks_state.debt}:1: task 'lint:a' in {tasks_state.cfg} now fits the "
-        "ceiling "
-        "(15 lines) — remove the entry (mise run fix:task-shell)"
-    ) in err
+        f"notice: {tasks_state.debt}:1: task 'lint:a' in {tasks_state.cfg} now "
+        "fits the ceiling (15 lines) — remove the entry "
+        "(mise run fix:task-shell)" + tail
+    ) in out
     assert (
-        f"{tasks_state.debt}:2: task 'lint:gone' in {tasks_state.cfg} names no "
-        "task body "
-        "— remove the entry (mise run fix:task-shell)"
-    ) in err
+        f"notice: {tasks_state.debt}:2: task 'lint:gone' in {tasks_state.cfg} "
+        "names no task body — remove the entry (mise run fix:task-shell)" + tail
+    ) in out
 
 
 def test_shrunk_entry_is_noted_and_lowered(
@@ -1996,12 +1996,14 @@ def test_a_run_after_a_continuation_is_named_on_its_own_line() -> None:
 
 
 # lint:badges never runs fix:badges through a nested mise (#394): the
-# derivation is mise/derive-badges.sh, which both tasks run directly.
+# derivation is `belt badges` (belt/badges.py), which both tasks start.
 # These rows run the check over the REAL task file, as it is and with
 # #394's old line put back.
 BADGES = support.task_file("lint:badges")
-BADGES_NOW = 'BADGES_OUT="${tmp}" "${ORG_BELT_DIR:?}/derive-badges.sh" > /dev/null\n'
-BADGES_OLD = 'BADGES_OUT="${tmp}" mise run fix:badges > /dev/null\n'
+BADGES_NOW = (
+    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" badges lint\n'
+)
+BADGES_OLD = "mise run fix:badges > /dev/null\n"
 
 
 def badges_findings(source: str) -> list[str]:
@@ -2016,7 +2018,7 @@ def badges_findings(source: str) -> list[str]:
 
 
 def test_the_belt_as_it_is_runs_the_derivation_directly() -> None:
-    """The real file calls derive-badges.sh, and the check is silent."""
+    """The real file starts the belt's derivation, and the check is silent."""
     source = BADGES.read_text(encoding="utf-8")
     assert badges_findings(source) == list[str]()
     assert source.count(BADGES_NOW) == 1

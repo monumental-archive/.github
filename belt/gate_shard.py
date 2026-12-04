@@ -110,10 +110,11 @@ STARTS = {"test": ("test", True), "properties": ("ci:properties", False)}
 # What each belt task the plan may leave out runs over (#2160, the
 # owner's ruling): a tracked file whose NAME matches one of the patterns,
 # outside vendor/, exactly the population the task's own guard lists
-# (python-properties.sh: `prop_*.py` at any depth; the TypeScript leg's
-# own PROPERTY_FILES, `*.prop.test.{ts,tsx,mts,cts}`). The plan gives
-# the task no row where the tree tracks none: it would skip clean there.
-# tests/test_gate_shard.py holds the Python row to its task's guard.
+# (test:python-properties: `prop_*.py` at any depth; the TypeScript
+# leg's own PROPERTY_FILES, `*.prop.test.{ts,tsx,mts,cts}`). The plan
+# gives the task no row where the tree tracks none: it would skip clean
+# there. tests/test_gate_shard.py holds the Python row to its task's
+# guard.
 APPLIES = {
     "test:python-properties": ("prop_*.py",),
     "test:typescript-properties": typescript_properties.PROPERTY_FILES,
@@ -474,7 +475,10 @@ ADAPTERS: tuple[tuple[str, Callable[[str], bool]], ...] = (
         "pytest",
         lambda line: "measured" in line and re.search(r"\bpytest\b", line) is not None,
     ),
-    ("python-properties", lambda line: "python-properties.sh" in line),
+    (
+        "python-properties",
+        lambda line: re.search(r'\bbelt"? python-properties\b', line) is not None,
+    ),
     (
         "typescript-properties",
         lambda line: re.search(r'/belt"\s+typescript-properties\b', line) is not None,

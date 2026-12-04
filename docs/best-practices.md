@@ -238,9 +238,9 @@ Two supported mechanisms, both better than the form:
   JSON file too. Lowercase, `-` and `.` both become `_`.
 
   `lint:bestpractices` guards exactly this in the gate — it is offline
-  and deterministic, so it greps for the display-ID key form and checks
-  the size cap, and deliberately does not parse the JSON (jq is not a
-  belt tool). The remaining limits below are documented, not enforced.
+  and deterministic: it reads the file as JSON, reds the display-ID key
+  form and checks the size cap. The remaining limits below are
+  documented, not enforced.
 
   Three more limits read out of the same source, not guessed:
 

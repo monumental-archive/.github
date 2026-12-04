@@ -90,13 +90,10 @@ when = []
 # every task whose belt script reports a finding calls it (#1934).
 tasks = [
   "coverage:check",
-  "lint:badges",
   "lint:biome-domains",
-  "lint:pg-schema",
   "lint:rust-properties",
   "lint:scaffold-assembly",
   "lint:source-attest",
-  "test:python-properties",
 ]
 
 [tools.yq]
@@ -105,8 +102,10 @@ tasks = [
 # action lints' selection (belt/action_files.py) and, for the ceiling,
 # the workflow templates. lint:task-shell runs the same helper over mise
 # configs and task files (#2189), so the derivation, which reads a
-# helper whole, counts it too.
+# helper whole, counts it too. lint:release-phases reads the release
+# orchestrators' jobs and markers through it (#2191).
 tasks = [
+  "lint:release-phases",
   "lint:scaffold-assembly",
   "lint:shell-embedded",
   "lint:task-shell",
@@ -122,6 +121,8 @@ when = [
   "*mise/config.toml",
   "*mise/tasks/*",
   ".github/workflows/*.y*ml",
+  ".github/workflows/continuous.yml",
+  ".github/workflows/publish.yml",
   "action.yaml",
   "action.yml",
   "scaffold/",
@@ -247,6 +248,7 @@ tasks = [
   "lint:pg-upgrade-path",
   "lint:plan-producers",
   "lint:python-types",
+  "lint:release-phases",
   "lint:release-stub",
   "lint:runner-pin",
   "lint:rust",

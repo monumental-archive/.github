@@ -9,7 +9,7 @@ floor=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" covera
   echo "audit:coverage-go-branches: no go-branches line in .coverage-floor, skipped"
   exit 0
 }
-pct=$("${ORG_BELT_DIR:?}/coverage-go-branches.sh" audit:coverage-go-branches) || exit 1
+pct=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-go-branches) || exit 1
 if [[ ${pct} != "go-branches "* ]] || awk -v p="${pct#go-branches }" -v f="${floor}" 'BEGIN { exit !(p < f) }'; then
   org_finding "go-branches" "${pct#go-branches }% is below its derived floor ${floor}%"
   exit 1

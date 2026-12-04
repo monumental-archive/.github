@@ -362,7 +362,7 @@ def test_the_applies_table_is_each_tasks_guard() -> None:
     The TypeScript leg's population is its module's own PROPERTY_FILES,
     which APPLIES names rather than restates.
     """
-    scripts = {"test:python-properties": "python-properties.sh"}
+    scripts = {"test:python-properties": "tasks/test/python-properties"}
     names: list[str] = sorted([*scripts, "test:typescript-properties"])
     applied: list[str] = sorted(gate_shard.APPLIES)
     assert names == applied
@@ -519,7 +519,14 @@ def test_the_matrix_stays_under_githubs_limit(planted_state: Planted) -> None:
             "pytest",
         ),
         ("pytest tests", None),
-        ('"${ORG_BELT_DIR}/python-properties.sh" gate', "python-properties"),
+        (
+            (
+                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+                ' "${ORG_CANON_DIR:?}/belt" python-properties gate'
+            ),
+            "python-properties",
+        ),
+        ('echo "test:python-properties: no prop_*.py tracked, skipped"', None),
         (
             (
                 '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'

@@ -1,9 +1,26 @@
 """Compare or write a pgrx extension's SQL surface snapshot (#896).
 
-The judging half of `lint:pg-schema` and the writing half of
-`fix:pg-schema`; `pg-schema.sh` derives the extension, provisions
-Postgres and runs `cargo pgrx schema`, then hands the raw output here.
-Extracted so every branch has table tests (`test_pg_schema.py`).
+The body of `lint:pg-schema` (`check`) and `fix:pg-schema` (`write`),
+one command so the lint and its fixer generate the surface the same way
+and cannot drift into judging one surface and writing another. It was
+`mise/pg-schema.sh` until #2191 moved it here. The judging and writing
+have table tests in `test_pg_schema.py`; the body's branches, in
+`test_pg_schema_task.py`.
+
+THE EXTENSION IS DERIVED, never declared, and so is its snapshot's
+path, `schema.snapshot.sql` beside the extension's Cargo.toml, so a
+repository configures nothing. Both come from belt/pg_snapshots.py, the
+one answer lint:sql also takes to leave these files to this task
+(#1240): the two cannot disagree about which files the belt owns. Only
+a tree with no extension skips.
+
+ONE MAJOR, THE HIGHEST DECLARED, `lint:pg-clippy`'s choice and reason:
+the surface is one set of `#[pg_extern]`s, not one per major, and
+`test:pgrx` compiles every major anyway. Each extension's `cargo pgrx
+schema` runs with its own major's ICU headers and Postgres
+(belt/rust_task.py's `at_major`, #1774, #1940), its raw output under
+`<target>/pg-schema/`, which cargo already ignores, so a reader can
+open it after a red.
 
 NORMALISED, never raw. pgrx annotates every item with its source
 location (`-- src/lib.rs:33`), so an edit that only shifts a line number
@@ -28,19 +45,23 @@ counts, asked of git: a file written by `fix:pg-schema` and never
 committed guards nothing in CI.
 
 Usage:
-    belt pg-schema check <raw.sql> <snapshot>   (lint:pg-schema)
-    belt pg-schema write <raw.sql> <snapshot>   (fix:pg-schema)
+    belt pg-schema check   (lint:pg-schema)
+    belt pg-schema write   (fix:pg-schema)
 """
 
 import argparse
 import difflib
+import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
-from belt import findings, tracked
+from belt import findings, pg_snapshots, rust_task, tracked
 
+LINT = "lint:pg-schema"
 FIX = "fix:pg-schema"
+NO_CARGO_PGRX = "cargo-pgrx missing — a pgrx crate pins it as a build input"
 
 
 def normalise(text: str) -> str:
@@ -151,28 +172,110 @@ def write(raw: str, snapshot: str) -> int:
     return 0
 
 
+def generate(each: pg_snapshots.Snapshot, out: Path, prepared: dict[str, str]) -> int:
+    """Run `cargo pgrx schema` for one extension at its own major.
+
+    Returns:
+        The compile's status; 1 when the major could not be provisioned.
+
+    """
+    major = each.major
+    return rust_task.at_major(
+        major,
+        [
+            "cargo",
+            "pgrx",
+            "schema",
+            f"pg{major}",
+            "--package",
+            each.name,
+            "--manifest-path",
+            f"{each.dir}/Cargo.toml",
+            "--no-default-features",
+            "--features",
+            f"pg{major}",
+            "--out",
+            str(out / f"{each.name}.raw.sql"),
+        ],
+        prepared,
+    )
+
+
+def body(mode: str) -> int:
+    """Derive the extensions and ready this machine, then generate each.
+
+    Returns:
+        `generated`'s status; 0 when there is no extension; the
+        derivation's or the registration's red status; 1 on a finding.
+
+    """
+    label = LINT if mode == "check" else FIX
+    status, owned = pg_snapshots.derive()
+    if status != 0:
+        return status
+    if not owned:
+        print(f"{label}: no pgrx extension tracked, skipped")
+        return 0
+    if shutil.which("cargo-pgrx") is None:
+        findings.finding("", NO_CARGO_PGRX)
+        return 1
+    status, prepared = rust_task.register(",".join(each.major for each in owned))
+    if status != 0:
+        return status
+    return generated(mode, owned, prepared)
+
+
+def generated(
+    mode: str, owned: list[pg_snapshots.Snapshot], prepared: dict[str, str]
+) -> int:
+    """Generate each extension's surface, then hold or write its snapshot.
+
+    Every extension is judged, so one red names every snapshot that
+    differs; a compile that fails ends the run with its status.
+
+    Returns:
+        0 when every snapshot matched or was written; a compile's red
+        status; 1 when a snapshot was red.
+
+    """
+    out = Path(os.environ.get("CARGO_TARGET_DIR") or "target") / "pg-schema"
+    out.mkdir(parents=True, exist_ok=True)
+    judged = check if mode == "check" else write
+    failed = False
+    done = ""
+    for each in owned:
+        status = generate(each, out, prepared)
+        if status != 0:
+            return status
+        if judged(str(out / f"{each.name}.raw.sql"), each.path) == 0:
+            done += f" {each.name}(pg{each.major})"
+        else:
+            failed = True
+    if failed:
+        return 1
+    if mode == "check":
+        print(f"{LINT}: SQL surface matches the snapshot:{done}")
+    else:
+        print(f"{FIX}: snapshot written — read the diff before committing it:{done}")
+    return 0
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
     mode: str
-    raw: str
-    snapshot: str
 
 
 def main(argv: list[str]) -> int:
-    """Dispatch `check` or `write`.
+    """Run `check` (lint:pg-schema) or `write` (fix:pg-schema).
 
     Returns:
-        The mode's status; 1 on a usage error.
+        The body's status; argparse's 2 on a usage error.
 
     """
     parser = argparse.ArgumentParser(
         prog="belt pg-schema", description="Check or write the schema snapshot"
     )
-    modes = parser.add_subparsers(dest="mode", required=True)
-    for mode, said in (("check", "hold the snapshot"), ("write", "rewrite it")):
-        moded = modes.add_parser(mode, help=said)
-        moded.add_argument("raw", metavar="RAW_SQL")
-        moded.add_argument("snapshot", metavar="SNAPSHOT")
+    parser.add_argument("mode", choices=("check", "write"))
     args = parser.parse_args(argv, namespace=Args())
-    return (check if args.mode == "check" else write)(args.raw, args.snapshot)
+    return body(args.mode)

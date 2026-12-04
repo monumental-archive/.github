@@ -1,6 +1,6 @@
 """The belt's two Hypothesis profiles and its collection refusals (#1332, #2177).
 
-The pytest plugin `belt python-properties` runs every property file
+The pytest plugin `belt property-runner` runs every property file
 under (`-p belt.testing.property_profiles`): each process pytest starts, every
 pytest-xdist worker included, imports it before any file, so the two
 profiles are registered wherever a property runs. They live here and
@@ -9,7 +9,7 @@ nowhere else, so no repository sets its own bounds:
 - `gate`: `derandomize=True`, so each test's examples are derived from
   the test itself and two runs execute the same examples; a bounded
   `max_examples`, no example database, no deadline.
-- `audit`: a random seed (python_properties.py chooses and prints it);
+- `audit`: a random seed (property_runner.py chooses and prints it);
   a larger `max_examples`; no example database, no deadline.
 
 Neither profile has a deadline or the `too_slow` health check: both
