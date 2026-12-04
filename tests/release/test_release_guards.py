@@ -13,10 +13,9 @@ exactly like success. Each row below therefore states which branch it
 is, and the negative rows matter as much as the positive ones — a skip
 that cannot be told from a pass is the defect.
 
-WHAT IS NOT HERE, deliberately. `rust-build.sh` past its input
-validation runs a real `cargo auditable build`, which is not a pure
-input-to-decision mapping, and #772 kept the
-container integration legs with release-lab on exactly that line.
+WHAT IS NOT HERE, deliberately. #772 kept the container integration
+legs with release-lab. `belt rust-build`'s rows are in process, in
+test_rust_build.py.
 The Release-PR writers' rows are `belt release-pr`'s, in process, in
 test_release_pr.py; `belt tag-release`'s are in test_tag_release.py.
 
@@ -34,18 +33,17 @@ import subprocess
 import tempfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
-
-import pytest
+from typing import TYPE_CHECKING
 
 from belt.testing.typed_pytest import fixture
 from tests import support
 
+if TYPE_CHECKING:
+    import pytest
+
 CANON = support.CANON
 RELEASE = CANON / "release"
 BASH = support.tool("bash")
-
-
-JQ = support.optional_tool("jq")
 
 
 # `gh` for the record-draft rows. It answers the two reads the script
@@ -505,89 +503,6 @@ def test_a_row_still_states_its_own_input(
             monkeypatch.setenv(name, value)
         environ = hermetic_env(Path(d), VERSION="2.0.0", env=env)
     assert environ["VERSION"] == "2.0.0"
-
-
-# `rust-build.sh` validates its scope before it compiles anything.
-def test_the_target_is_required(env: support.Env) -> None:
-    """There is no default triple: the artifact's platform is the caller's."""
-    with TemporaryDirectory() as d:
-        result = run_script("rust-build.sh", Path(d), STAGE_DIR="stage", make_env=env)
-    assert result.returncode == 1
-    assert "rust-build: TARGET is unset" in result.stderr
-
-
-def test_the_stage_directory_is_required(env: support.Env) -> None:
-    """Two callers stage differently; neither inherits a default."""
-    with TemporaryDirectory() as d:
-        result = run_script(
-            "rust-build.sh", Path(d), TARGET="x86_64-unknown-linux-musl", make_env=env
-        )
-    assert result.returncode == 1
-    assert "rust-build: STAGE_DIR is unset" in result.stderr
-
-
-def test_a_plan_class_without_a_document_prefix_is_refused(env: support.Env) -> None:
-    """A plan names a document; the prefix says what the artifact IS.
-
-    The prefix and the params disagreeing silently is #544, so the
-    pair is required together rather than defaulted apart.
-    """
-    with TemporaryDirectory() as d:
-        result = run_script(
-            "rust-build.sh",
-            Path(d),
-            TARGET="x86_64-unknown-linux-musl",
-            STAGE_DIR="stage",
-            PLAN_CLASS="oci-image",
-            make_env=env,
-        )
-    assert result.returncode == 1
-    assert "PLAN_CLASS is set but PLAN_DOC_PREFIX is not" in result.stderr
-
-
-def test_the_build_is_handed_fat_lto(env: support.Env) -> None:
-    """Release builds link with fat LTO, the fourth determinism input (#778).
-
-    Cargo's `lto = false` default still runs thin LOCAL LTO, whose
-    `.llvm.<hash>` symbols differed between two clean builds of the
-    same tree, so the repro gate failed on iiif-server. A stand-in
-    cargo records what the build step was handed and stops there.
-    """
-    if not JQ:
-        pytest.skip("jq reads cargo's metadata")
-    with TemporaryDirectory() as d:
-        root = Path(d)
-        stubs = root / "stubs"
-        stubs.mkdir()
-        seen = root / "build-env"
-        stub = (
-            "#!/usr/bin/env bash\n"
-            "if [[ $1 == metadata ]]; then\n"
-            '  echo \'{"packages": [{"name": "demo", "targets": []}]}\'\n'
-            "  exit 0\n"
-            "fi\n"
-            f'printf "%s" "${{CARGO_PROFILE_RELEASE_LTO-unset}}" > "{seen}"\n'
-            "exit 1\n"
-        )
-        for name, body in (
-            ("cargo", stub),
-            ("rustup", "#!/usr/bin/env bash\nexit 0\n"),
-            ("cargo-auditable", "#!/usr/bin/env bash\nexit 0\n"),
-        ):
-            (stubs / name).write_text(body)
-            (stubs / name).chmod(0o755)
-        result = run_script(
-            "rust-build.sh",
-            root,
-            TARGET="x86_64-unknown-linux-gnu",
-            STAGE_DIR="stage",
-            SOURCE_DATE_EPOCH="1700000000",
-            PACKAGE="demo",
-            PATH=f"{stubs}:{os.environ['PATH']}",
-            make_env=env,
-        )
-        assert seen.exists(), result.stdout + result.stderr
-        assert seen.read_text() == "fat"
 
 
 STEP = "Derive the per-artifact inventories and the release view"

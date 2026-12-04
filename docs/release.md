@@ -889,7 +889,7 @@ A Dockerfile that compiles is the failure mode, not a style choice.
 
 **The caller declares the crate, it does not write the recipe**
 (#775). `binary-crate: crates/<name>` names the crate whose binary the
-image ships, and the class builds it through `release/rust-build.sh` —
+image ships, and the class builds it through `belt rust-build` —
 the same definition `build-rust-binary.yml` runs, so the pinned
 toolchain, `SOURCE_DATE_EPOCH`, `CARGO_INCREMENTAL=0`, the path remap,
 the preserved `cargo-auditable` section, `CARGO_PROFILE_RELEASE_LTO=fat`
@@ -1206,7 +1206,7 @@ members, zeroed ownership, clamped mtimes, `gzip -n`.
 `lto = false`, which is not "no LTO": it performs thin *local* LTO
 across the profile's sixteen codegen units, and that path does not
 reproduce. Measured on x86_64, four independently allocated runners per
-candidate, cold, through `release/rust-build.sh` itself: the default
+candidate, cold, through the release compile itself: the default
 produced four distinct binaries out of four legs, and so did
 `codegen-units = 1` and `lto = "off"` — while `lto = "fat"` produced
 one digest across all four. The obvious remedy was the falsified one:

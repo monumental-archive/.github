@@ -1186,7 +1186,7 @@ def test_a_canon_holds_mise_release_and_what_the_row_names(
     )
     for name in (
         "belt/findings.py",
-        "release/rust-build.sh",
+        "release/pgrx/build-root.sh",
         "security/identity.toml",
     ):
         assert CANON / name == (tree / name).readlink()
