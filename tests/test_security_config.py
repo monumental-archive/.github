@@ -25,13 +25,12 @@ case scored on exit alone can pass for the wrong reason.
 
 import copy
 import itertools
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, identity
 from belt import security_config as sc
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -558,29 +557,90 @@ def test_gh_reads_strictly_and_names_the_endpoint(
     assert sc.gh_fetch("x/y", paginate=True) == (200, [1, 2])
 
 
-def test_main_reports_a_refusal_as_an_unreadable_input(
+@fixture
+def canon(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Plant the task's inputs in a tree it runs in, owner from the canon.
+
+    Returns:
+        The tree, the working directory, holding the three inputs.
+
+    """
+    for name in (sc.RECORD, sc.PRIVATE_RECORD, sc.ROSTER):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes((TREE / name).read_bytes())
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ORG_CANON_DIR", str(TREE))
+    return tmp_path
+
+
+@pytest.mark.usefixtures("canon")
+def test_main_judges_the_tree_as_the_canon_owner(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
+    """The inputs come from the tree, the owner from identity.toml."""
+    assert sc.main([], Live()) == 0
+    out = capfd.readouterr().out
+    assert (
+        f"{TASK}: monumental-archive: private, attached to configuration"
+        f" {PRIVATE_CID}, enforced\n"
+    ) in out
+
+
+def test_main_reports_a_refusal_as_an_unreadable_input(
+    canon: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     """The refusal exits as the audit's other input errors exit."""
-    with tempfile.TemporaryDirectory() as tmp:
-        bad = Path(tmp) / "roster.json"
-        bad.write_text('{"population": {"repositories": [{}]}}', encoding="utf-8")
-        rc = sc.main(
-            [
-                "--owner",
-                OWNER,
-                "--record",
-                str(TREE / "security" / "org-default.json"),
-                "--private-record",
-                str(TREE / "security" / "org-private.json"),
-                "--roster",
-                str(bad),
-            ],
-            Live(),
-        )
-        err = capfd.readouterr().err
-    assert rc == 1
-    assert err == (
-        "audit:security-config: cannot read an input: "
+    (canon / sc.ROSTER).write_text(
+        '{"population": {"repositories": [{}]}}', encoding="utf-8"
+    )
+    assert sc.main([], Live()) == 1
+    assert capfd.readouterr().err == (
+        f"{TASK}: cannot read an input: "
         "population.repositories[0].repo is not a string\n"
     )
+
+
+def test_main_names_a_missing_input(
+    canon: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A missing record is red by its path, never a skip (#738)."""
+    (canon / sc.PRIVATE_RECORD).unlink()
+    assert sc.main([], Live()) == 1
+    assert capfd.readouterr().err == (
+        f"{TASK}: cannot read an input: [Errno 2] No such file or directory: "
+        "'security/org-private.json'\n"
+    )
+
+
+@pytest.mark.usefixtures("canon")
+def test_main_without_gh_is_red(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """With no fetch handed in, gh is required on PATH."""
+    monkeypatch.setattr(sc, "GH", "gh-not-on-path")
+    assert sc.main([]) == 1
+    assert capfd.readouterr().err == f"{TASK}: gh missing\n"
+
+
+@pytest.mark.usefixtures("canon")
+def test_main_reads_live_through_gh(
+    gh_answers: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """With gh on PATH, its answers (empty here) are what is judged."""
+    gh_answers("[]")
+    assert sc.main([]) == 1
+    first = capfd.readouterr().err.splitlines()[0]
+    assert first == (
+        f"{TASK}: 0 configurations are the default for new public"
+        " repositories; org-default.json describes exactly one"
+    )
+
+
+@pytest.mark.usefixtures("canon")
+def test_main_without_an_owner_is_red(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The owner is the canon's declaration, refused by name if unread."""
+    monkeypatch.delenv("ORG_CANON_DIR")
+    assert sc.main([], Live()) == 1
+    assert capfd.readouterr().err == f"{TASK}: {identity.NO_BELT}\n"

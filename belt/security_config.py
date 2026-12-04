@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, identity, typed_std
 
 GH = shutil.which("gh") or "gh"
 
@@ -464,17 +464,17 @@ def report(verdict: Verdict) -> int:
     return 1 if verdict.red or verdict.blind else 0
 
 
-class Args(argparse.Namespace):
-    """The command line, typed where argparse writes it."""
-
-    owner: str
-    record: Path
-    private_record: Path
-    roster: Path
+# The inputs, read from the canon's tree, where the task runs.
+RECORD = Path("security/org-default.json")
+PRIVATE_RECORD = Path("security/org-private.json")
+ROSTER = Path("slsa/assert-policy.json")
 
 
-def main(argv: list[str], fetch: Fetch = gh_fetch) -> int:
+def main(argv: list[str], fetch: Fetch | None = None) -> int:
     """Load the records and the roster, then judge them against live.
+
+    The owner is the canon's (`identity.field`); `fetch` stands in for
+    `gh api`, which is otherwise required on PATH.
 
     Returns:
         The process exit status.
@@ -483,18 +483,24 @@ def main(argv: list[str], fetch: Fetch = gh_fetch) -> int:
     parser = argparse.ArgumentParser(
         prog="belt security-config", description=__doc__.splitlines()[0]
     )
-    parser.add_argument("--owner", required=True)
-    parser.add_argument("--record", type=Path, required=True)
-    parser.add_argument("--private-record", type=Path, required=True)
-    parser.add_argument("--roster", type=Path, required=True)
-    args = parser.parse_args(argv, namespace=Args())
+    parser.parse_args(argv)
+    if fetch is None:
+        if shutil.which(GH) is None:
+            findings.finding("", "gh missing")
+            return 1
+        fetch = gh_fetch
+    try:
+        owner = identity.field("owner")
+    except identity.IdentityError as err:
+        findings.finding("", str(err))
+        return 1
     try:
         records = read_records(
-            public=decoded.load_json(args.record.read_bytes()),
-            private=decoded.load_json(args.private_record.read_bytes()),
-            roster=decoded.load_json(args.roster.read_bytes()),
+            public=decoded.load_json(RECORD.read_bytes()),
+            private=decoded.load_json(PRIVATE_RECORD.read_bytes()),
+            roster=decoded.load_json(ROSTER.read_bytes()),
         )
-        verdict = Audit(args.owner, records, fetch).run()
+        verdict = Audit(owner, records, fetch).run()
     except (OSError, ValueError) as err:
         findings.finding("", f"cannot read an input: {err}")
         return 1
