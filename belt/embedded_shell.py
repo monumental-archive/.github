@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from belt import decoded, typed_std, workflow_yaml
 from belt import findings as writer
-from belt.shell import ORG_RCFILE, SHFMT
+from belt.shell import DISABLE, ORG_RCFILE, SHFMT, disables
 from belt.tree import ROOT
 from belt.typed_std import group
 
@@ -440,6 +440,10 @@ def check(
         src = script(run.text)
         if lint:
             out += unfollowed(path, run, src)
+            out += [
+                f"{path}:{place(run, line - 1)}: {DISABLE}"
+                for line in disables(src, "run.bash")
+            ]
         if fmt:
             finding = unformatted(path, run)
             if finding:

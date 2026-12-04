@@ -265,8 +265,8 @@ jobs:
           # Against the release target, not the host default: the musl legs
           # prove the statically linked test binaries actually run, which is
           # the property the shipped binary claims.
-          # shellcheck disable=SC2086  # the flags are flag-shaped on purpose
-          cargo test --workspace --locked --target "${TARGET}" ${EXCLUDE_FLAGS}
+          read -ra flags <<< "${EXCLUDE_FLAGS}"
+          cargo test --workspace --locked --target "${TARGET}" "${flags[@]}"
       - name: Smoke the binaries
         if: ${{ inputs.smoke-test != '' && !inputs.repro }}
         env:
