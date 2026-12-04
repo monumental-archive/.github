@@ -1,3 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-"${ORG_BELT_DIR:?}/python-types.sh" lint:python-types
+files=() && org_tracked_read files ':!vendor/**' '*.py' '*.pyi'
+[[ -n ${files[0]+set} ]] || {
+  echo "lint:python-types: no Python tracked, skipped"
+  exit 0
+}
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" python-types

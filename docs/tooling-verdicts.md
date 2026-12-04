@@ -766,13 +766,14 @@ repo-local `committed.toml` rather than merging with it, so the typos
 stay beside the delivered file; and a partial `committed.toml` left in
 a repo would silently become the WHOLE config for any bare `committed`,
 which is a de-enforcement, not a compromise. So the belt COMPOSES:
-`mise/committed.sh` concatenates the delivered rules with the scopes a
-repo declares as `ORG_COMMIT_SCOPES` in its `mise.toml` `[env]` — the
-`FUZZ_TOOLCHAIN` pattern, a repo-declared belt input — and passes the
-result to committed. A token that is not a scope fails the task rather
-than corrupting the TOML. The old objection, that the commit-msg hook
-runs outside mise's env, was answered by routing the hook through mise
-like every other lefthook job (`commits:check`).
+`belt commits` (once `mise/committed.sh`, #2191) concatenates the
+delivered rules with the scopes a repo declares as `ORG_COMMIT_SCOPES`
+in its `mise.toml` `[env]` — the `FUZZ_TOOLCHAIN` pattern, a
+repo-declared belt input — and passes the result to committed. A
+token that is not a scope fails the task rather than corrupting the
+TOML. The old objection, that the commit-msg hook runs outside mise's
+env, was answered by routing the hook through mise like every other
+lefthook job (`commits:check`).
 
 One more thing the delivery bought: `lint:commits` and the
 squash-subject step both guarded on `[[ -f committed.toml ]]` and
@@ -2275,12 +2276,13 @@ Proven by running 2.4.1:
   it from its own `__file__` with a `sys.path` entry, which holds under
   every runner and inside mutmut's copy; a law row in
   `tests/test_helper_imports.py` refuses a load by path. mypy follows
-  neither a script's own directory nor that entry, so `python-types.sh`
-  passes the roots as `MYPYPATH`, derived from the tracked files by
-  `belt/python_roots.py` and never listed in the delivered config.
+  neither a script's own directory nor that entry, so
+  `belt/python_types.py` passes the roots as `MYPYPATH`, derived from
+  the tracked files by `belt/python_roots.py` and never listed in the
+  delivered config.
 - Two files that would be one module stop mypy ("Duplicate module");
-  `python_roots.py` refuses them by name first, and
-  `explicit_package_bases` keeps every other file's module name its
+  `belt/python_roots.py` names them and the task refuses them first,
+  and `explicit_package_bases` keeps every other file's module name its
   path. `cache_dir = /dev/null`: the task writes nothing.
 - mypy is run once per environment the code runs in (#2229), since a
   run has one interpreter to resolve imports through. A test, a

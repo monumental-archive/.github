@@ -1,0 +1,178 @@
+"""The commit canon: committed, run on the org's rules (#576, #2191).
+
+The ONE place committed is invoked. Two tasks run it: `lint:commits`
+over the branch's range, and `commits:check` over one message file
+(`--commit-file`).
+
+WHY COMPOSE AT ALL. mise/committed.toml is delivered, and `--config`
+REPLACES a repo-local committed.toml rather than merging with it
+(measured on 1.1.11). A repo's `allowed_scopes` is repo identity, the
+.golangci.yml module-path class, so it cannot ride in the delivered
+file, and it cannot sit in a repo-local committed.toml either: a
+partial config there would silently become the WHOLE config for any
+bare `committed`. It is declared instead as ORG_COMMIT_SCOPES in the
+repo's mise.toml [env], the FUZZ_TOOLCHAIN pattern, and composed here
+onto the rules of the tree this package is in. A repo that restricts no
+scopes sets nothing and loses nothing. A token that is not a bare
+lowercase scope fails the task: spliced in, a stray quote or bracket
+would corrupt the TOML, and committed would report a parse error rather
+than the scope the repo meant to enforce.
+
+THE RANGE. With no origin/main there is nothing to diverge from, and
+the lint skips. On a pull_request event CI sits on GitHub's synthetic
+merge commit, so the range ends at its second parent, the pull
+request's own head. In the merge queue (#1117) the range holds the
+squash commit GitHub mints, whose subject is the PR title and whose
+body is the PR description verbatim: each SUBJECT is held to the canon
+alone, since that is the commit that lands, and the body was never this
+lint's to judge (ci.yml's squash-message step holds a human's).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from belt import findings, typed_std
+
+RULES = Path(__file__).absolute().parent.parent / "mise" / "committed.toml"
+SCOPE = re.compile(r"[a-z0-9][a-z0-9-]*")
+# A merge commit's `rev-list --parents` line: itself and two parents.
+MERGE = 3
+
+
+class NotAScopeError(ValueError):
+    """ORG_COMMIT_SCOPES holds a token that is not a scope."""
+
+
+class Args(argparse.Namespace):
+    """The command's arguments, typed as parsed."""
+
+    commit_file: str | None
+
+
+def composed(rules: str, scopes: str) -> str:
+    """Compose the delivered rules with the repository's scope list.
+
+    Returns:
+        The config committed is given: the rules, then, when `scopes` is
+        not empty, an `allowed_scopes` list of each comma-separated
+        token, trimmed, blanks dropped.
+
+    Raises:
+        NotAScopeError: A token is not a bare lowercase scope.
+
+    """
+    if not scopes:
+        return rules
+    lines = [
+        "",
+        "# Composed from ORG_COMMIT_SCOPES; declared in this repo's mise.toml.",
+        "allowed_scopes = [",
+    ]
+    for token in scopes.split(","):
+        scope = token.strip()
+        if not scope:
+            continue
+        if not SCOPE.fullmatch(scope):
+            raise NotAScopeError(scope)
+        lines.append(f'  "{scope}",')
+    lines.append("]")
+    return rules + "\n".join(lines) + "\n"
+
+
+def git(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run one git command in the working directory and capture it.
+
+    Returns:
+        The completed process.
+
+    """
+    return subprocess.run(
+        [typed_std.on_path("git"), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def run(config: Path, *args: str, message: str | None = None) -> int:
+    """Run committed on the composed config.
+
+    Returns:
+        committed's status.
+
+    """
+    return subprocess.run(
+        [typed_std.on_path("committed"), "--config", str(config), *args],
+        input=message,
+        text=True,
+        check=False,
+    ).returncode
+
+
+def branch(config: Path) -> int:
+    """Hold the branch's commits, or the queue's squash subjects, to the canon.
+
+    Returns:
+        0 when every commit holds or there is no origin/main; else 1, or
+        committed's own status over a branch range.
+
+    """
+    if git("rev-parse", "--verify", "-q", "origin/main").returncode != 0:
+        print("lint:commits: no origin/main, skipped")
+        return 0
+    if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
+        shas = git("rev-list", "origin/main..HEAD").stdout.split()
+        status = 0
+        for sha in shas:
+            subject = git("log", "-1", "--format=%s", sha).stdout
+            if run(config, "--commit-file", "-", message=subject) != 0:
+                status = 1
+        if status:
+            return status
+        print(f"lint:commits: {len(shas)} queued squash subject(s) hold the canon")
+        return 0
+    parents = git("rev-list", "--parents", "-n", "1", "HEAD").stdout.split()
+    tip = "HEAD^2" if len(parents) >= MERGE else "HEAD"
+    return run(config, f"origin/main..{tip}")
+
+
+def main(argv: list[str]) -> int:
+    """Run committed on the org's rules and this repository's scopes.
+
+    Returns:
+        The task's exit status.
+
+    """
+    parser = argparse.ArgumentParser(
+        prog="belt commits",
+        description="Hold commits to the org's commit canon (committed)",
+    )
+    parser.add_argument(
+        "--commit-file",
+        help="check this one message; without it, the branch's range",
+    )
+    args = parser.parse_args(argv, namespace=Args())
+    try:
+        config = composed(
+            RULES.read_text(encoding="utf-8"),
+            os.environ.get("ORG_COMMIT_SCOPES", ""),
+        )
+    except NotAScopeError as err:
+        findings.finding(
+            "",
+            f'ORG_COMMIT_SCOPES holds "{err}", which is not a scope',
+            ['expected a comma-separated list of lowercase names, e.g. "derive,emit"'],
+        )
+        return 1
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "committed.toml"
+        path.write_text(config, encoding="utf-8")
+        if args.commit_file is not None:
+            return run(path, "--commit-file", args.commit_file)
+        return branch(path)
