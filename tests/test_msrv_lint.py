@@ -3,9 +3,9 @@
 One row per branch of the body, each asserting the message it prints and
 the commands it ran, in order. The helper runs in this process; `cargo`
 and `mise` are stubs on PATH that log what they were asked, `ORG_PYTHON`
-is a stub that answers each belt helper by name, and the belt is planted
-with pgrx-env.sh's prepare and a major's environment replaced by marks
-(the tests/test_pgrx_task_majors.py shape). Every stream is captured at
+is a stub that answers each belt helper by name, and belt/pgrx_env.py's
+check and a major's environment are replaced by marks (the
+tests/test_pgrx_task_majors.py shape). Every stream is captured at
 the descriptor, so a stub's or a belt function's line lands beside the
 helper's own. One row runs the task's own file, for the guard and the
 script contract.
@@ -32,6 +32,7 @@ from belt import (
     gate_surface,
     msrv_lint,
     msrv_plan,
+    pgrx_env,
     pgrx_postgres,
     rust_task,
     rust_workspaces,
@@ -41,7 +42,7 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 # The calls and lines rows count: a run that registers nothing, and one
 # that ends in the remedy; what a plan with a blank line says, what a red
@@ -112,17 +113,33 @@ def stand_in(command: str) -> Callable[[list[str]], int]:
     return main
 
 
-PGRX_ENV_STUB = f"""
-. "{BELT / "pgrx-env.sh"}"
-org_pgrx_darwin_prepare() {{
-  printf 'prepare %s\\n' "$*" >> "${{PLANT_LOG}}"
-  [[ ${{PLANT_FAIL:-}} != prepare ]] || return 4
-  export PLANT_PREPARED=sdk
-}}
-org_pgrx_major_env() {{
-  export BINDGEN_EXTRA_CLANG_ARGS="-Iicu-pg$1-${{PLANT_PREPARED}}"
-}}
-"""
+def checked(majors: str, _env: object) -> dict[str, str]:
+    """Stand in for pgrx_env.check: log, refuse when the row says so.
+
+    Returns:
+        A mark for the correction.
+
+    Raises:
+        pgrx_env.RefusedError: PLANT_FAIL names the check.
+
+    """
+    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
+        log.write(f"prepare {majors}\n")
+    if os.environ.get("PLANT_FAIL") == "prepare":
+        raise pgrx_env.RefusedError
+    return {"PLANT_PREPARED": "sdk"}
+
+
+def at(major: str, env: Mapping[str, str]) -> dict[str, str]:
+    """Stand in for pgrx_env.major_env: a mark of the major and the check.
+
+    Returns:
+        The mark the stub cargo prints.
+
+    """
+    return {"BINDGEN_EXTRA_CLANG_ARGS": f"-Iicu-pg{major}-{env['PLANT_PREPARED']}"}
+
+
 PLAIN = "crate\tplain@0.1.0\tplain\t-\tplain\n"
 EXTENSION = "crate\text@0.2.0\tpgrx\t15,16,17\text\n"
 CHECK = "check\t1.85.0\tdefault\tplain@0.1.0 other@0.1.0\n"
@@ -176,9 +193,7 @@ class Planted:
             stub = self.bins / name
             stub.write_text(text, encoding="utf-8")
             stub.chmod(0o755)
-        self.belt = self.plant_belt(
-            self.tmp / "belt", stubs={"pgrx-env.sh": PGRX_ENV_STUB}
-        )
+        self.belt = self.plant_belt(self.tmp / "belt")
         self.log = self.tmp / "log"
         self.log.touch()
         # The tree each root's manifest is read from: the root's, and an
@@ -230,6 +245,8 @@ class Planted:
         monkeypatch.setattr(gate_surface, "main", stand_in("gate-surface"))
         monkeypatch.setattr(msrv_plan, "main", stand_in("msrv-plan"))
         monkeypatch.setattr(pgrx_postgres, "main", stand_in("pgrx-postgres"))
+        monkeypatch.setattr(pgrx_env, "check", checked)
+        monkeypatch.setattr(pgrx_env, "major_env", at)
 
         def resolved() -> list[str] | None:
             return None if roots is None else list(roots)
@@ -487,7 +504,7 @@ def test_each_step_that_fails_stops_the_run_with_its_status(
 @pytest.mark.parametrize(
     "row",
     [
-        pytest.param(("prepare", 4, "prepare 17"), id="prepare"),
+        pytest.param(("prepare", 1, "prepare 17"), id="prepare"),
         pytest.param(
             ("pgrx-postgres", 5, "belt pgrx-postgres --majors 17 <[]>"),
             id="pgrx-postgres",
@@ -508,7 +525,7 @@ def test_a_failed_registration_stops_before_any_compile(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The prepare's status, or the Postgres check's, and nothing compiled."""
+    """A refused check is 1, the Postgres check's its own; nothing compiled."""
     step, code, last = row
     planted.plant(PLAIN + EXTENSION, PG_CHECK)
     planted.log.write_text("", encoding="utf-8")
@@ -523,7 +540,7 @@ def test_a_failed_registration_stops_before_any_compile(
 def test_an_extension_naming_no_major_is_red_before_the_plan(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """pgrx-env.sh's union refuses it by name; msrv_plan.py never runs."""
+    """pgrx_env.py's union refuses it by name; msrv_plan.py never runs."""
     planted.plant("crate\text@0.2.0\tpgrx\tnext\text\n", PG_CHECK)
     planted.enter(monkeypatch)
     status = msrv_lint.main([])

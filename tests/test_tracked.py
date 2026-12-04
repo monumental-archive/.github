@@ -710,23 +710,6 @@ def test_deny_finds_no_deny_toml_where_it_is_untracked(
     assert "lint:deny: Cargo.lock present but no deny.toml" in done.stderr
 
 
-def test_pgrx_plan_plans_nothing_for_an_untracked_manifest(env: support.Env) -> None:
-    """An untracked Cargo.toml is no crate: `[]`."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp) / "repo"
-        tree.mkdir()
-        plant(tree, {PLAIN: "x\n"}, {"Cargo.toml": "[workspace]\n"}, env=env)
-        done = subprocess.run(
-            [BASH, str(BELT / "pgrx-plan.sh"), str(BELT.parent)],
-            cwd=tree,
-            env=env(Path(tmp) / "home"),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    assert (done.returncode, done.stdout, done.stderr) == (0, "[]\n", "")
-
-
 def test_badges_render_no_coverage_shield_for_an_untracked_floor(
     env: support.Env,
 ) -> None:

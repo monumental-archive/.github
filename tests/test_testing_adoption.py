@@ -42,8 +42,8 @@ MUTATION = "tracking it adopts the leg; docs/tooling-verdicts.md says what it ho
 ADOPT = "mise run coverage:adopt writes it"
 SKIPPED = f"{TASK}: ships none of Rust, Go, Python, TypeScript, skipped\n"
 GUARD = re.compile(r'^if ! org_tracked_has "\$\{(\w+)\}"', re.MULTILINE)
-# The Python leg is a belt command: its adoption file is a constant.
-SETUP = re.compile(r'^SETUP = "([^"]+)"$', re.MULTILINE)
+# A leg that is a belt command names its adoption file in a constant.
+SETUP = re.compile(r'^(?:SETUP|ADOPTION) = "([^"]+)"$', re.MULTILINE)
 
 
 def run(

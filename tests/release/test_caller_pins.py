@@ -548,7 +548,7 @@ def test_a_list_of_majors_yields_each_in_the_order_named(
 def test_the_plans_own_list_is_strings(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
-    """The list as `mise/pgrx-plan.sh` prints it: strings, not numbers.
+    """The list as `belt pgrx-plan` prints it: strings, not numbers.
 
     Recorded from the coverage upload of release-lab's gate run
     44207730352, which refused `["14","15","16","17","18"]` as a

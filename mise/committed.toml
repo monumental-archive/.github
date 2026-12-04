@@ -1,7 +1,7 @@
 # Conventional-commit enforcement (committed) — the org's one definition.
 #
 # DELIVERED, never copied (#445, #576). Every caller passes this file to
-# committed with `--config` via mise/committed.sh; no repo carries a
+# committed with `--config` via belt/commits.py; no repo carries a
 # second copy that can drift. It had drifted: five copies, four distinct
 # blobs, three of them still citing a cliff.toml the org retired in #507.
 #
@@ -10,7 +10,7 @@
 # over), so a repo's own `allowed_scopes` cannot live beside this file.
 # Scopes are repo identity, not org policy, so a repo declares them as
 # ORG_COMMIT_SCOPES in its mise.toml [env] — the FUZZ_TOOLCHAIN pattern —
-# and mise/committed.sh composes the two into the config committed sees.
+# and belt/commits.py composes the two into the config committed sees.
 style = "conventional"
 # Conventional descriptions are lowercase by convention ("feat: the belt…").
 subject_capitalized = false
