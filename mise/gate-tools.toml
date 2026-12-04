@@ -92,7 +92,6 @@ when = []
 tasks = [
   "coverage:check",
   "lint:audit-scheduled",
-  "lint:badges",
   "lint:biome-domains",
   "lint:fuzz-build",
   "lint:pg-schema",

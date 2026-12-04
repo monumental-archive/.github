@@ -4417,8 +4417,9 @@ dir = "{{cwd}}"
 # repo's render needs an `if repo == .github` branch, the design is
 # wrong — there is none. fair-software is computed from the other
 # shields' truth, dot by dot, never the static 5/5 image (#316).
-# Renders between `badges:begin`/`badges:end` markers in README.md;
-# BADGES_OUT renders the block alone to a path, for lint:badges.
+# Renders between `badges:begin`/`badges:end` markers in README.md.
+# The derivation is `belt badges` (belt/badges.py, #2191), whose lint
+# half derives the same block in process.
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/badges"
 
 [tasks."lint:bestpractices"]
