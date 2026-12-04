@@ -247,14 +247,12 @@ PLANT_DEFAULTS: Plant = {
 }
 
 
-def planted(
-    tmp: Path, environ: dict[str, str], **options: Unpack[Plant]
-) -> dict[str, str]:
+def planted(tmp: Path, path: str, **options: Unpack[Plant]) -> dict[str, str]:
     """Plant a Go tree and stub tools under `tmp`, the tree's index included.
 
     Returns:
-        The environment to run in: `environ` with the stubs first on a
-        PATH that holds no other go or gobco, and the stubs' facts.
+        What the run's environment gains: the stubs first on a PATH
+        (`path`, with no other go or gobco) and the stubs' facts.
 
     """
     facts: Plant = {**PLANT_DEFAULTS, **options}
@@ -263,9 +261,9 @@ def planted(
     tracked = plant_tree(
         tree, facts["pkgs"], go_mod=facts["go_mod"], floor=facts["floor"]
     )
-    inherited = path_without_go(environ.get("PATH", ""), tmp)
+    inherited = path_without_go(path, tmp)
     real = tmp / "real" / "gobco"
-    environ |= {
+    added = {
         "ORG_BELT_DIR": str(BELT),
         "PATH": os.pathsep.join([str(tmp / "stubs"), *inherited]),
         "STUB_LOG": str(tmp / "gobco.log"),
@@ -282,10 +280,11 @@ def planted(
         "STUB_REAL_GOBCO": str(real) if facts["real_gobco"] else "",
         "ORG_COVERAGE_REPORTS": str(tmp / "reports"),
     }
-    subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
+    git = support.environment()
+    subprocess.run([GIT, "init", "-q"], cwd=tree, env=git, check=True)
     if tracked:
-        subprocess.run([GIT, "add", *tracked], cwd=tree, env=environ, check=True)
-    return environ
+        subprocess.run([GIT, "add", *tracked], cwd=tree, env=git, check=True)
+    return added
 
 
 def run_task(
@@ -304,7 +303,8 @@ def run_task(
 
     """
     tmp = Path(tempfile.mkdtemp())
-    environ = planted(tmp, env(), **options)
+    environ = env()
+    environ |= planted(tmp, environ.get("PATH", ""), **options)
     as_mise = task_run(measuring_step(task))
     done = subprocess.run(
         as_mise.argv,
@@ -545,8 +545,8 @@ def measure(
         line per gobco call: the package, its arguments, and its `go`.
 
     """
-    environ = planted(tmp_path, dict(os.environ), **plant)
-    for name, value in environ.items():
+    added = planted(tmp_path, os.environ.get("PATH", ""), **plant)
+    for name, value in added.items():
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(tmp_path / "tree")
     as_task(TASK)
