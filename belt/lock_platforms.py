@@ -398,8 +398,10 @@ def read_documents(
         return None
 
 
-def located() -> tuple[pathlib.Path, pathlib.Path] | None:
+def located(name: str) -> tuple[pathlib.Path, pathlib.Path] | None:
     """Find the tree's mise config and the lock beside it.
+
+    `name` heads the skip line: lint:toolbelt-lock finds the same pair.
 
     Returns:
         The config and its lock, or None having said on stdout which is
@@ -411,11 +413,11 @@ def located() -> tuple[pathlib.Path, pathlib.Path] | None:
     here = pathlib.Path.cwd()
     config = next((c for c in CONFIGS if has(c, root=here)), None)
     if config is None:
-        print(f"{NAME}: no mise config, skipped")
+        print(f"{name}: no mise config, skipped")
         return None
     lock = pathlib.Path(config).parent / "mise.lock"
     if not has(str(lock), root=here):
-        print(f"{NAME}: no {lock}, skipped")
+        print(f"{name}: no {lock}, skipped")
         return None
     return pathlib.Path(config), lock
 
@@ -469,7 +471,7 @@ def main(argv: list[str]) -> int:
     # The listing is read whole first, so the writer is never cut off by
     # a skip below.
     workflows = [pathlib.Path(path) for path in stdin_paths()]
-    found = located() if args.config is None or args.lock is None else None
+    found = located(NAME) if args.config is None or args.lock is None else None
     if found is not None:
         args.config, args.lock = found
     if args.config is None or args.lock is None:
