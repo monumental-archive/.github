@@ -197,19 +197,17 @@ mutate() {
 }
 
 # The Postgres a workspace-wide run builds the extensions with, once,
-# and only when there is an extension: org_pgrx_provision checks every
-# major's pin and names the default major, which the workspace run
+# and only when there is an extension: `belt pgrx-env provision` checks
+# every major's pin and names the default major, which the workspace run
 # compiles them at if it reaches them, its ICU headers checked first
 # (#1940).
-# shellcheck source=mise/pgrx-env.sh
-. "${belt}/pgrx-env.sh"
 provisioned=""
 default=""
 if [[ ${#pgrx[@]} -gt 0 ]]; then
   provisioned=ok
   # A failed provisioning reds each extension and the run still reports
   # the rest.
-  org_pgrx_provision default || provisioned=failed
+  default=$("${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env provision) || provisioned=failed
 fi
 
 if [[ ${#plain[@]} -gt 0 ]]; then
@@ -217,10 +215,14 @@ if [[ ${#plain[@]} -gt 0 ]]; then
   for c in "${plain[@]}"; do flags+=(--package "${c}"); done
   # A missing pin reds the workspace run and the run still reports the
   # rest.
-  if [[ -n ${default} ]] && ! org_pgrx_darwin_icu_check "${default}"; then
+  if [[ -n ${default} ]] && ! "${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env check "${default}"; then
     printf 'red\t%s\n' "workspace at pg${default}: no ICU headers for it are pinned (above)" >> "${runs}"
   else
-    org_pgrx_major "${default}" mutate "workspace" "${flags[@]}"
+    (
+      envs=$("${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env env "${default}") || exit 1
+      eval "${envs}"
+      mutate "workspace" "${flags[@]}"
+    )
   fi
 fi
 
@@ -236,14 +238,18 @@ for c in ${pgrx[@]+"${pgrx[@]}"}; do
     continue
   fi
   # A missing pin reds this crate and the run still reports the rest.
-  if ! org_pgrx_darwin_icu_check "${major#pg}"; then
+  if ! "${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env check "${major#pg}"; then
     printf 'red\t%s\n' "${c} at ${major}: no ICU headers for it are pinned (above)" >> "${runs}"
     continue
   fi
   echo "${label}: ${c} is a pgrx extension, mutated under its default major, ${major}"
   # In a subshell holding that major's ICU headers and Postgres (#1774,
   # #1940).
-  org_pgrx_major "${major#pg}" mutate "${c}-${major}" --package "${c}" --features pg_test
+  (
+    envs=$("${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env env "${major#pg}") || exit 1
+    eval "${envs}"
+    mutate "${c}-${major}" --package "${c}" --features pg_test
+  )
 done
 
 if [[ ${#plain[@]} -eq 0 && ${#pgrx[@]} -eq 0 ]]; then

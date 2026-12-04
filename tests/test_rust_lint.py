@@ -31,7 +31,7 @@ from typing import NamedTuple, Protocol
 
 import pytest
 
-from belt import pgrx_postgres, rust_lint, rust_workspaces
+from belt import pgrx_env, pgrx_postgres, rust_lint, rust_workspaces
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -487,14 +487,13 @@ echo '[]'
 # Each stub that fails fails with a status of its own, so a row reads
 # whose status the run kept.
 LADDER_FAILED = 3
-PREPARE_FAILED = 5
+# A refused check or union, the belt's status for a red (#2191).
+REFUSED = 1
 FETCH_FAILED = 7
 FORMAT_FAILED = 4
 FIX_PASS_FAILED = 6
 PIN_MISSING = 8
 EXTENSION_FAILED = 9
-UNION_FAILED = 4
-HIGHEST_FAILED = 2
 STUB_LADDER = f"""
 org_clippy_ladder() {{
   [[ -z ${{STUB_LADDER_FAILS:-}} ]] || return {LADDER_FAILED}
@@ -502,15 +501,33 @@ org_clippy_ladder() {{
 }}
 org_clippy_contradiction_count() {{ echo 0; }}
 """
-STUB_PGRX_ENV = f"""
-. "${{STUB_REAL_BELT}}/pgrx-env.sh"
-org_pgrx_darwin_prepare() {{
-  printf 'prepare %s\\n' "$*" >> "${{STUB_LOG}}"
-  [[ -z ${{STUB_PREPARE_FAILS:-}} ]] || return {PREPARE_FAILED}
-  export STUB_PREPARED=yes
-}}
-org_pgrx_major_env() {{ export STUB_MAJOR="pg$1"; }}
-"""
+
+
+def stub_check(majors: str, _env: object) -> dict[str, str]:
+    """Stand in for pgrx_env.check: log, refuse when the row says so.
+
+    Returns:
+        A mark the stub cargo logs.
+
+    Raises:
+        pgrx_env.RefusedError: STUB_PREPARE_FAILS is set.
+
+    """
+    with Path(os.environ["STUB_LOG"]).open("a", encoding="utf-8") as log:
+        log.write(f"prepare {majors}\n")
+    if os.environ.get("STUB_PREPARE_FAILS"):
+        raise pgrx_env.RefusedError
+    return {"STUB_PREPARED": "yes"}
+
+
+def stub_major(major: str, _env: object) -> dict[str, str]:
+    """Stand in for pgrx_env.major_env: the major as a second mark.
+
+    Returns:
+        The mark.
+
+    """
+    return {"STUB_MAJOR": f"pg{major}"}
 
 
 def stub_pin(argv: list[str]) -> int:
@@ -636,6 +653,8 @@ class Planted:
         self.make_env = env
         # `belt pgrx-postgres`, which the registration calls in process.
         monkeypatch.setattr(pgrx_postgres, "main", stub_pin)
+        monkeypatch.setattr(pgrx_env, "check", stub_check)
+        monkeypatch.setattr(pgrx_env, "major_env", stub_major)
         tmp = tmp_path
         self.tree = tmp / "repo"
         self.bins = tmp / "bin"
@@ -654,7 +673,6 @@ class Planted:
             tmp / "belt",
             stubs={
                 "clippy-ladder.sh": STUB_LADDER,
-                "pgrx-env.sh": STUB_PGRX_ENV,
             },
         )
         self.log = tmp / "log"
@@ -672,7 +690,6 @@ class Planted:
             STUB_LOG=str(self.log),
             STUB_METADATA=str(self.metadata),
             STUB_FUZZ_METADATA=str(self.fuzz_metadata),
-            STUB_REAL_BELT=str(BELT),
         )
         self.plant({"Cargo.toml": "[workspace]\n", "src/lib.rs": "\n"})
 
@@ -1458,10 +1475,10 @@ def test_the_extension_is_fixed_at_its_highest_major(
 def test_a_failing_prepare_keeps_its_status(
     fix_branches: FixBranches, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The prepare fails: its status, and the extension never compiled."""
+    """The check refuses: 1, and the extension never compiled."""
     fix_branches.enter(monkeypatch, STUB_PREPARE_FAILS="1")
     status = rust_lint.main(["fix"])
-    assert status == PREPARE_FAILED
+    assert status == REFUSED
     assert fix_branches.logged()[-1] == "prepare 17"
 
 
@@ -1495,27 +1512,14 @@ def test_a_failing_union_keeps_its_status(
     fix_branches: FixBranches, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The majors cannot be derived: no pass runs."""
-    fix_branches.belt.joinpath("pgrx-env.sh").write_text(
-        STUB_PGRX_ENV + f"org_pgrx_union() {{ return {UNION_FAILED}; }}\n",
-        encoding="utf-8",
-    )
+
+    def refused(_pairs: object) -> str:
+        raise pgrx_env.RefusedError
+
+    monkeypatch.setattr(pgrx_env, "union", refused)
     fix_branches.enter(monkeypatch)
     status = rust_lint.main(["fix"])
-    assert status == UNION_FAILED
-    assert "--fix" not in "\n".join(fix_branches.logged())
-
-
-def test_a_failing_highest_keeps_its_status(
-    fix_branches: FixBranches, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Each extension's major cannot be derived: no pass runs."""
-    fix_branches.belt.joinpath("pgrx-env.sh").write_text(
-        STUB_PGRX_ENV + f"org_pgrx_highest() {{ return {HIGHEST_FAILED}; }}\n",
-        encoding="utf-8",
-    )
-    fix_branches.enter(monkeypatch)
-    status = rust_lint.main(["fix"])
-    assert status == HIGHEST_FAILED
+    assert status == REFUSED
     assert "--fix" not in "\n".join(fix_branches.logged())
 
 

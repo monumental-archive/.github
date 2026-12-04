@@ -2,13 +2,13 @@
 
 build-pgrx-images.yml staged the per-architecture trees and proved the
 pushed image in 82 lines of inline shell with no test. The staging is
-belt/release/pgrx_images.py; the proof is release/pgrx-image-proof.sh running
-the tracked docker/pgrx-consumer*.Dockerfile and docker/pgrx-*-proof.sh.
+belt/release/pgrx_images.py, and so is the proof, `prove`, which renders
+each recipe's Dockerfile and runs the tracked docker/pgrx-*-proof.sh.
 
 The staging rows plant real gzip tarballs and run the helper as the
 workflow does, asserting each refusal's exact `::error::` line (the
 wording the inline shell had). The proof rows put a recording `docker`
-first on PATH and run the real script: what it builds, with which
+first on PATH and call `prove` in process: what it builds, with which
 arguments, and the Postgres-major branch (below 18, no path proof).
 """
 
@@ -46,7 +46,6 @@ WRITER_MOUNT = (
     f" -v {CANON}/mise/tracked.sh:/opt/org/tracked.sh:ro"
     " -e ORG_FINDINGS_WRITER=/opt/org/findings.sh"
 )
-PROOF = RELEASE / "pgrx-image-proof.sh"
 TABLE = CANON / "docker" / "pgrx-base-images.toml"
 BASH = support.tool("bash")
 
@@ -486,7 +485,8 @@ def test_an_unpinned_base_image(capfd: pytest.CaptureFixture[str]) -> None:
 
 
 # A recording docker: each call's arguments, then the Dockerfile it was
-# handed, so a row sees what the proof actually builds.
+# handed, so a row sees what the proof actually builds. A call whose
+# arguments hold DOCKER_FAIL_ON exits 3, as a failed build or proof.
 DOCKER = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${DOCKER_LOG}"
 args=("$@")
@@ -495,16 +495,26 @@ for i in "${!args[@]}"; do
     sed 's/^/  | /' "${args[i + 1]}" >> "${DOCKER_LOG}"
   fi
 done
+if [[ -n ${DOCKER_FAIL_ON:-} && $* == *"${DOCKER_FAIL_ON}"* ]]; then
+  exit 3
+fi
 """
+FAILED = 3
 
 
 class Proof:
-    """`pgrx-image-proof.sh`: the recipes it runs, per Postgres major."""
+    """`pgrx-images prove`: the recipes it runs, per Postgres major."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
         """Put a recording docker first on PATH, beside a digest record."""
-        self.make_env = env
         self.root = tmp_path
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
         docker = bin_dir / "docker"
@@ -516,59 +526,78 @@ class Proof:
         self.staged.mkdir(parents=True)
         (self.staged / "edtf_postgres.control").write_text("control\n")
         (self.staged / "edtf_postgres--1.2.3.sql").write_text("sql\n")
-        self.env = self.make_env(
-            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            DOCKER_LOG=str(self.log),
-        )
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("DOCKER_LOG", str(self.log))
+        monkeypatch.delenv("DOCKER_FAIL_ON", raising=False)
+
+    def fail_on(self, needle: str) -> None:
+        """Make the docker call whose arguments hold `needle` exit 3."""
+        self.monkeypatch.setenv("DOCKER_FAIL_ON", needle)
 
     def prove(
-        self, pg: str, digest: str = "sha256:" + "a" * 64
-    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-        """Run the proof for one major against the canon tree.
+        self, pg: str, digest: str = "sha256:" + "a" * 64, record: str | None = None
+    ) -> tuple[int, str, str, list[str]]:
+        """Run the proof for one major against the canon tree, in process.
 
         Returns:
-            The finished process and the recorder's lines: each docker
-            call, and under a build the Dockerfile it built, `  | `-led.
+            Its status, stdout and stderr, and the recorder's lines: each
+            docker call, and under a build the Dockerfile it built,
+            `  | `-led.
 
         """
-        self.record.write_text(f'{{"pg": "{pg}", "digest": "{digest}"}}\n')
-        result = run(
-            [
-                BASH,
-                str(PROOF),
-                IMAGE,
-                str(self.record),
-                pg,
-                str(CANON),
-                str(self.staged),
-            ],
-            self.root,
-            self.env,
-        )
+        if record is None:
+            record = f'{{"pg": "{pg}", "digest": "{digest}"}}\n'
+        self.record.write_text(record)
+        status = pgrx_images.main([
+            "prove",
+            "--image",
+            IMAGE,
+            "--record",
+            str(self.record),
+            "--pg",
+            pg,
+            "--canon",
+            str(CANON),
+            "--staged",
+            str(self.staged),
+        ])
+        out, err = self.capfd.readouterr()
         lines = self.log.read_text().splitlines() if self.log.exists() else []
-        return result, lines
+        self.log.unlink(missing_ok=True)
+        return status, out, err, lines
 
 
 @fixture
-def proof(tmp_path: Path, env: support.Env) -> Proof:
+def proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> Proof:
     """Give each row its own Proof.
 
     Returns:
         The row's Proof.
 
     """
-    return Proof(tmp_path, env=env)
+    return Proof(tmp_path, monkeypatch, capfd)
+
+
+def calls_of(lines: list[str]) -> list[str]:
+    """Keep the recorder's docker calls, dropping the Dockerfiles.
+
+    Returns:
+        One line per docker call.
+
+    """
+    return [ln for ln in lines if not ln.startswith("  | ")]
 
 
 def test_below_18_runs_the_copy_recipe_only(proof: Proof) -> None:
     """pg17: one build, one run, and the branch says why it stops."""
-    result, lines = proof.prove("17")
-    assert result.returncode == 0, result.stderr
-    assert (
-        result.stdout
-        == "pg17: below 18, no extension_control_path; path proof not applicable\n"
+    status, out, err, lines = proof.prove("17")
+    assert status == 0, err
+    assert out == (
+        "pg17: below 18, no extension_control_path; path proof not applicable\n"
     )
-    calls = [ln for ln in lines if not ln.startswith("  | ")]
+    calls = calls_of(lines)
     built = [ln[4:] for ln in lines if ln.startswith("  | ")]
     assert len(calls) == COPY_CALLS, lines
     assert re.search(
@@ -592,10 +621,10 @@ def test_below_18_runs_the_copy_recipe_only(proof: Proof) -> None:
 
 def test_18_adds_the_path_recipe(proof: Proof) -> None:
     """pg18: the copy recipe, then the image mounted whole, as postgres."""
-    result, lines = proof.prove("18")
-    assert result.returncode == 0, result.stderr
-    assert not result.stdout
-    calls = [ln for ln in lines if not ln.startswith("  | ")]
+    status, out, err, lines = proof.prove("18")
+    assert status == 0, err
+    assert not out
+    calls = calls_of(lines)
     built = [ln[4:] for ln in lines if ln.startswith("  | ")]
     assert len(calls) == BOTH_CALLS, lines
     assert re.search(
@@ -616,22 +645,76 @@ def test_18_adds_the_path_recipe(proof: Proof) -> None:
     ) == calls[3]
 
 
+@pytest.mark.parametrize(
+    ("pg", "needle", "made"),
+    [
+        ("17", "copy.Dockerfile", 1),
+        ("17", "pgrx-copy-proof.sh", COPY_CALLS),
+        ("18", "pgrx-copy-proof.sh", COPY_CALLS),
+        ("18", "path.Dockerfile", COPY_CALLS + 1),
+        ("18", "pgrx-path-proof.sh", BOTH_CALLS),
+    ],
+)
+def test_a_failed_docker_call_ends_the_proof_with_its_status(
+    proof: Proof, pg: str, needle: str, made: int
+) -> None:
+    """No later call is made, and no below-18 line claims the proof."""
+    proof.fail_on(needle)
+    status, out, _err, lines = proof.prove(pg)
+    assert (status, out) == (FAILED, "")
+    calls = calls_of(lines)
+    assert len(calls) == made, lines
+    assert needle in calls[-1]
+
+
 def test_a_major_with_no_build_image_builds_nothing(proof: Proof) -> None:
     """No [build] row: refused before any docker call."""
-    result, lines = proof.prove("13")
-    assert result.returncode == 1
-    assert "::error::pgrx-images: pg13 has no build image in" in result.stderr
+    status, _out, err, lines = proof.prove("13")
+    assert status == 1
+    assert err == (
+        "::error::pgrx-images: pg13 has no build image in"
+        f" {CANON / 'docker' / 'pgrx-base-images.toml'}\n"
+    )
     assert list[str]() == lines
 
 
-def test_a_record_without_a_digest_builds_nothing(proof: Proof) -> None:
-    """An empty digest renders no Dockerfile, so docker never runs."""
-    result, lines = proof.prove("18", digest="")
-    assert result.returncode == 1
-    assert (
-        f"::error::pgrx-images: the extension image {IMAGE}@ is not pinned by digest"
-    ) in result.stderr
+@pytest.mark.parametrize(
+    "record",
+    [
+        '{"pg": "18", "digest": ""}\n',
+        '{"pg": "18"}\n',
+        '{"pg": "18", "digest": null}\n',
+    ],
+)
+def test_a_record_without_a_digest_builds_nothing(proof: Proof, record: str) -> None:
+    """An empty, absent or non-string digest renders no Dockerfile."""
+    status, _out, err, lines = proof.prove("18", record=record)
+    assert status == 1
+    assert err == (
+        f"::error::pgrx-images: the extension image {IMAGE}@ is not pinned by"
+        " digest (@sha256:); the consumer proof builds only from pinned"
+        " references\n"
+    )
     assert list[str]() == lines
+
+
+@pytest.mark.parametrize("record", ["[]\n", "not json\n"])
+def test_a_record_that_is_not_an_object_builds_nothing(
+    proof: Proof, record: str
+) -> None:
+    """The push step's record must be a JSON object: refused by name."""
+    status, _out, err, lines = proof.prove("18", record=record)
+    assert status == 1
+    assert err.startswith("::error::pgrx-images: ")
+    assert list[str]() == lines
+
+
+def test_an_array_record_names_the_record(proof: Proof) -> None:
+    """The refusal says which file was not an object."""
+    _status, _out, err, _lines = proof.prove("18", record="[]\n")
+    assert err == (
+        f"::error::pgrx-images: the digest record {proof.record} is not an object\n"
+    )
 
 
 @pytest.mark.usefixtures("proof")
@@ -644,15 +727,15 @@ def test_the_in_image_scripts_are_tracked(name: str) -> None:
 def test_a_staged_tree_without_one_extension_builds_nothing(proof: Proof) -> None:
     """None or two control files in the artifact's tree: no docker call."""
     (proof.staged / "edtf_postgres.control").unlink()
-    result, lines = proof.prove("17")
-    assert result.returncode == 1
-    assert "holds no extension control file" in result.stderr
+    status, _out, err, lines = proof.prove("17")
+    assert status == 1
+    assert "holds no extension control file" in err
     assert list[str]() == lines
     (proof.staged / "a.control").write_text("")
     (proof.staged / "b.control").write_text("")
-    result, lines = proof.prove("17")
-    assert result.returncode == 1
-    assert "holds 2 extension control files (a, b)" in result.stderr
+    status, _out, err, lines = proof.prove("17")
+    assert status == 1
+    assert "holds 2 extension control files (a, b)" in err
     assert list[str]() == lines
 
 
