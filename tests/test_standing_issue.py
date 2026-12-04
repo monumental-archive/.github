@@ -1,8 +1,8 @@
 """standing_issue.py's report against a stub `gh` on PATH (#1887).
 
-The stub records every argv it is called with and answers three reads
+The stub records every argv it is called with and answers two reads
 from the row: the run's job list (one JSON job per line, as `--jq
-'.jobs[]'` prints it), the open issues and the labels. Job logs come
+'.jobs[]'` prints it) and the open issues. Job logs come
 from a local HTTP server standing in for the API (#1925): the job-log
 path answers 302 to a blob path, which serves the file named for the
 job's id, or 410 when there is none; it records each request's
@@ -35,7 +35,6 @@ if TYPE_CHECKING:
 REPO = "example-owner/example-repo"
 WORKFLOW = "slsa"
 TITLE = "red: caller permissions (slsa)"
-OLD = "slsa is red"
 RUN_ID = "200"
 RUN = f"https://github.com/{REPO}/actions/runs/{RUN_ID}"
 FIRST = f"https://github.com/{REPO}/actions/runs/100"
@@ -52,8 +51,6 @@ if args[:2] == ["issue", "list"]:
         print("HTTP 502: Bad Gateway", file=sys.stderr)
         sys.exit(1)
     print(os.environ["STUB_LIST"])
-elif args[:2] == ["label", "list"]:
-    print(os.environ["STUB_LABELS"])
 elif args[:2] == ["api", "--paginate"]:
     print(os.environ["STUB_JOBS"])
 """
@@ -72,16 +69,6 @@ LIST: list[str] = [
     "number,title,body,labels",
 ]
 JOBS: list[str] = ["api", "--paginate", "--jq", ".jobs[]", JOBS_API]
-LABELS: list[str] = [
-    "label",
-    "list",
-    "--repo",
-    REPO,
-    "--limit",
-    "1000",
-    "--json",
-    "name",
-]
 
 
 def issues(*found: tuple[int, str, str], label: bool = True) -> str:
@@ -96,17 +83,6 @@ def issues(*found: tuple[int, str, str], label: bool = True) -> str:
         {"number": n, "title": title, "body": body, "labels": names}
         for n, title, body in found
     ]
-    return json.dumps(listing)
-
-
-def labels(*names: str) -> str:
-    """Write a `label list` answer.
-
-    Returns:
-        The JSON gh would print.
-
-    """
-    listing: list[dict[str, str]] = [{"name": name} for name in names]
     return json.dumps(listing)
 
 
@@ -230,7 +206,6 @@ class Stubbed:
             GH_TOKEN=BEARER,
             STUB_CALLS=str(self.calls),
             STUB_LIST="[]",
-            STUB_LABELS=labels("hold", "red-check"),
         )
         self.jobs([job(1, "plan", "success"), job(2, "caller permissions", "failure")])
         self.log(
@@ -335,9 +310,9 @@ def test_red_creates_with_title_and_label(
     out, err = capfd.readouterr()
     same(status, 0, err)
     calls = stubbed.gh_calls()
-    same(calls[:3], [JOBS, LIST, LABELS])
-    same(len(calls), 4)
-    create = calls[3]
+    same(calls[:2], [JOBS, LIST])
+    same(len(calls), 3)
+    create = calls[2]
     same(create[:6], ["issue", "create", "--repo", REPO, "--title", TITLE])
     same(create[-2:], ["--label", "red-check"])
     text = body_of(create)
@@ -470,33 +445,6 @@ def test_resembling_title_is_not_the_issue(
     same(stubbed.gh_calls()[-1][:2], ["issue", "create"])
 
 
-def test_missing_label_is_created_from_the_baseline(
-    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No red-check label: created from settings/repo-baseline.json first."""
-    stubbed.env["STUB_LABELS"] = labels("hold")
-    argv = stubbed.enter(monkeypatch)
-    status = standing.main(argv)
-    out, err = capfd.readouterr()
-    same(status, 0, err)
-    label = standing.label_definition()
-    made = [
-        "label",
-        "create",
-        "red-check",
-        "--repo",
-        REPO,
-        "--color",
-        str(label["color"]),
-        "--description",
-        str(label["description"]),
-    ]
-    calls = stubbed.gh_calls()
-    same(calls[3], made)
-    same(calls[4][:2], ["issue", "create"])
-    assert "created the red-check label; opened" in out
-
-
 def test_unfinished_sibling_changes_nothing(
     stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -529,7 +477,7 @@ def test_unfinished_sibling_keeps_red_and_closes_nothing(
     err = capfd.readouterr().err
     same(status, 0, err)
     calls = stubbed.gh_calls()
-    same([c[:2] for c in calls[2:]], [["label", "list"], ["issue", "create"]])
+    same([c[:2] for c in calls[2:]], [["issue", "create"]])
 
 
 def test_timed_out_is_red(
@@ -604,9 +552,9 @@ def test_two_red_jobs_open_two_issues(
     err = capfd.readouterr().err
     same(status, 0, err)
     calls = per_job.gh_calls()
-    same(calls[:3], [JOBS, LIST, LABELS])
+    same(calls[:2], [JOBS, LIST])
     same(
-        [c[5] for c in calls[3:]],
+        [c[5] for c in calls[2:]],
         [
             "red: rust branch coverage holds its floor (slsa)",
             "red: every source chain link verifies (slsa)",
@@ -757,36 +705,6 @@ def test_a_job_not_in_the_run_is_closed_saying_so(
     )
     closed = ["issue", "close", "50", "--repo", REPO, "--comment", comment]
     same(per_job.gh_calls(), [JOBS, LIST, closed])
-
-
-@pytest.mark.parametrize("red", [True, False])
-def test_the_old_issue_is_closed_red_or_green(
-    *,
-    per_job: PerJob,
-    red: bool,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An open `<workflow> is red` is closed on a red run and a green one."""
-    comment = (
-        f"{RUN} reported this workflow with one issue per red job"
-        " (monumental-archive/.github#1966), titled `red: <job> (slsa)`:"
-        " each red job now has its own issue."
-    )
-    closed = ["issue", "close", "30", "--repo", REPO, "--comment", comment]
-    per_job.calls.unlink(missing_ok=True)
-    if not red:
-        per_job.jobs([job(1, "plan", "success")])
-    old = (30, OLD, previous(FIRST, 5))
-    per_job.env["STUB_LIST"] = issues(old, label=False)
-    argv = per_job.enter(monkeypatch)
-    status = standing.main(argv)
-    err = capfd.readouterr().err
-    same(status, 0, err)
-    calls = per_job.gh_calls()
-    same(calls[-1], closed)
-    creates = [c for c in calls if c[:2] == ["issue", "create"]]
-    same(len(creates), 1 if red else 0)
 
 
 def test_red_since_and_runs_carry_per_issue(
@@ -1332,7 +1250,7 @@ def test_records_reach_the_issue(
     status = standing.main(argv)
     err = capfd.readouterr().err
     same(status, 0, err)
-    text = body_of(stubbed.gh_calls()[3])
+    text = body_of(stubbed.gh_calls()[2])
     assert "### lint:caller (1)\n" in text
     assert "- edtf: caller-grant\n" in text
     assert "Its findings are above, under <code>lint:caller</code>." in text
@@ -1391,4 +1309,4 @@ def test_without_the_flag_no_findings_are_read(
     status = standing.main(argv)
     err = capfd.readouterr().err
     same(status, 0, err)
-    assert "## Findings" not in body_of(stubbed.gh_calls()[3])
+    assert "## Findings" not in body_of(stubbed.gh_calls()[2])

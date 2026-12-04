@@ -2,9 +2,10 @@
 
 Two halves. The first is the one implementation of "keep exactly one
 issue", proved by the signer-identity watch (#1353) and moved here so
-there is no second copy: list every open issue, match the title
-exactly (never a search's ranking), create it or replace its body in
-place, close it with one comment. A listing that fails raises by name,
+there is no second copy: one listing of every open issue, with its
+title and labels, matched by exact title (never a search's ranking);
+create the issue or replace its body in place, close it with one
+comment. A listing that fails raises by name,
 and the caller files nothing.
 
 The second is the `report` job every scheduled workflow ends with. It
@@ -30,9 +31,6 @@ the run's list is the only source.
   an open issue labelled          its job is not in the run (renamed
   red-check, `red: <x> (<wf>)`,   or removed): closed, saying so.
   and no job <x> in the list
-  an open `<workflow> is red`     the one issue a workflow kept before
-                                  #1966: closed by the first report,
-                                  naming the run.
 
 The job list is the run's latest attempt. The report job is itself
 unfinished while it reads it, so one unfinished job is expected; more
@@ -62,8 +60,7 @@ log that cannot be read is named in its entry. Legs with the same
 output are listed together over one excerpt. The excerpt is fenced so
 no line in it can close the fence. The body stays under 60,000
 characters: excerpts are dropped from the last one upwards, and the
-body says so. The label is created from settings/repo-baseline.json's
-definition when the repository does not have it.
+body says so.
 
 With `--findings DIR` the body is also written from the run's findings
 (#1890, docs/findings.md): every `*.jsonl` in DIR, one record per line
@@ -123,11 +120,9 @@ if TYPE_CHECKING:
 
 from belt import decoded, typed_std
 from belt import findings as writer
-from belt.tree import ROOT
 
 EXIT_ERROR = 2
 LABEL = "red-check"
-BASELINE = ROOT / "settings" / "repo-baseline.json"
 
 RED = frozenset({"failure", "timed_out"})
 GREEN = frozenset({"success", "skipped"})
@@ -163,7 +158,6 @@ LAUNCHED = re.compile(
 )
 # One final ` (…)` of a listed job name: a matrix leg's values (#1966).
 LEG = re.compile(r" \([^()]*\)$")
-OLD_TITLE = "{workflow} is red"
 # The last line of a body written from findings: each one's hash.
 HASHES = re.compile(r"^<!-- findings: ([0-9a-f ]*) -->$", re.MULTILINE)
 HASH_LENGTH = 16
@@ -287,60 +281,6 @@ def gh(*args: str) -> str:
     return proc.stdout
 
 
-def open_issues(repo: str, title: str) -> list[Issue]:
-    """List the open issues titled exactly `title`.
-
-    Returns:
-        Each open issue whose title is exactly `title`.
-
-    Raises:
-        StandingIssueError: the listing could not be read, or an issue in
-            it has no number or a body that is not text.
-
-    """
-    out = gh(
-        "issue",
-        "list",
-        "--repo",
-        repo,
-        "--state",
-        "open",
-        "--limit",
-        "1000",
-        "--json",
-        "number,title,body",
-    )
-    try:
-        answer = decoded.load_json(out)
-    except decoded.UndecodableError as err:
-        msg = f"gh issue list answered something that is not JSON: {err}"
-        raise StandingIssueError(msg) from err
-    try:
-        return titled(answer, title)
-    except decoded.UndecodableError as err:
-        msg = f"gh issue list answered something that is not a list of issues: {err}"
-        raise StandingIssueError(msg) from err
-
-
-def titled(answer: object, title: str) -> list[Issue]:
-    """Decode the listing's issues titled exactly `title`.
-
-    Returns:
-        Each one's number and body; a body the forge left empty is "".
-
-    """
-    found: list[Issue] = []
-    for at, item in enumerate(decoded.as_array(answer, "the answer")):
-        issue = decoded.as_object(item, f"issue {at}")
-        if issue.get("title") != title:
-            continue
-        number = decoded.as_int(issue.get("number"), f"issue {at}: number")
-        text = issue.get("body")
-        text = "" if text is None else decoded.as_str(text, f"issue {at}: body")
-        found.append(Issue(number, text))
-    return found
-
-
 def every_open(repo: str) -> list[Issue]:
     """List every open issue, with its title and labels.
 
@@ -431,69 +371,6 @@ def one(found: list[Issue], title: str) -> Issue | None:
         msg += ": close all but one"
         raise StandingIssueError(msg)
     return found[0] if found else None
-
-
-def label_definition() -> dict[str, object]:
-    """Read the red-check label from the settings baseline.
-
-    Returns:
-        The label's name, colour and description.
-
-    Raises:
-        StandingIssueError: the baseline does not define it.
-
-    """
-    try:
-        doc = decoded.as_object(
-            decoded.load_json(BASELINE.read_bytes()), "the baseline"
-        )
-        for at, item in enumerate(decoded.as_array(doc.get("labels"), "labels")):
-            label = decoded.as_object(item, f"labels[{at}]")
-            if label.get("name") == LABEL:
-                return label
-    except (OSError, ValueError) as err:
-        msg = f"{BASELINE} could not be read: {err}"
-        raise StandingIssueError(msg) from err
-    msg = f"{BASELINE} defines no {LABEL!r} label"
-    raise StandingIssueError(msg)
-
-
-def ensure_label(repo: str) -> str:
-    """Create the red-check label from the baseline when it is missing.
-
-    Returns:
-        What was done, for the run's log.
-
-    Raises:
-        StandingIssueError: the label list is not a list of labels.
-
-    """
-    out = gh("label", "list", "--repo", repo, "--limit", "1000", "--json", "name")
-    try:
-        names = [
-            decoded.as_object(item, "label").get("name")
-            for item in decoded.as_array(decoded.load_json(out), "the labels")
-        ]
-    except decoded.UndecodableError as err:
-        msg = f"gh label list answered something that is not a list of labels: {err}"
-        raise StandingIssueError(msg) from err
-    if LABEL in names:
-        return ""
-    label = label_definition()
-    colour = decoded.as_str(label.get("color"), "the label's color")
-    description = decoded.as_str(label.get("description"), "the label's description")
-    gh(
-        "label",
-        "create",
-        LABEL,
-        "--repo",
-        repo,
-        "--color",
-        colour,
-        "--description",
-        description,
-    )
-    return f"created the {LABEL} label; "
 
 
 def jobs(repo: str, run_id: str) -> list[Job]:
@@ -1284,14 +1161,8 @@ def keep_red(
         text = body(red, legs, findings, seen_hashes(found), ran)
         writes.append(Write(title, found, text, runs))
     done: list[str] = []
-    label_kept = False
     for write in writes:
         if write.found is None:
-            if not label_kept:
-                made = ensure_label(run.repo)
-                label_kept = True
-                if made:
-                    done.append(made.removesuffix("; "))
             create(run.repo, write.title, write.text, (LABEL,))
             done.append(f"opened {write.title!r}")
         else:
@@ -1330,27 +1201,6 @@ def keep_green(run: Run, named: dict[str, list[Job]], listed: list[Issue]) -> li
     return done
 
 
-def close_old(run: Run, listed: list[Issue]) -> list[str]:
-    """Close the one issue a workflow kept before each red job had its own.
-
-    Returns:
-        What was done, for the run's log.
-
-    """
-    title = OLD_TITLE.format(workflow=run.workflow)
-    said = (
-        f"{run.url} reported this workflow with one issue per red job"
-        f" (monumental-archive/.github#1966), titled `red: <job> ({run.workflow})`:"
-        " each red job now has its own issue."
-    )
-    done: list[str] = []
-    for issue in listed:
-        if issue.title == title:
-            close(run.repo, issue.number, said)
-            done.append(f"closed #{issue.number}, the workflow's one issue")
-    return done
-
-
 def report(repo: str, args: Args, run_url: str) -> str:
     """Read the run's jobs and keep each red job's issue.
 
@@ -1374,7 +1224,6 @@ def report(repo: str, args: Args, run_url: str) -> str:
         done += keep_red(run, named, listed, findings)
     if settled:
         done += keep_green(run, named, listed)
-    done += close_old(run, listed)
     neither = [
         name
         for name, legs in named.items()
