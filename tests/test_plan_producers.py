@@ -320,7 +320,7 @@ def test_a_malformed_marker_is_refused() -> None:
 
 # The two emission idioms and the marker, read off real shapes.
 def test_the_env_idiom_is_read() -> None:
-    """`release/rust-build.sh`'s caller states the prefix as env."""
+    """`belt rust-build`'s caller states the prefix as env."""
     env = "          PLAN_DOC_PREFIX: sbom-image-\n"
     want = {"sbom-image-"}
     assert pp.emitted(env) == want

@@ -22,7 +22,7 @@ ways:
 
 WHY A MARKER RATHER THAN A DERIVATION. Two of the five producers state
 their class inline (`class: "wasm-npm"` in the jq that writes the plan);
-two hand it to `release/rust-build.sh` as `PLAN_CLASS`; and the fifth —
+two hand it to `belt rust-build` as `PLAN_CLASS`; and the fifth —
 `oci-image-crate` — deliberately does NOT state its class in the leg at
 all. #843 put that name in exactly one place, `publish.yml`'s guard, so the
 leg is GIVEN the class it plans under and a leg that picked its own name
@@ -62,7 +62,7 @@ MARKER = re.compile(r"^\s*#\s*plan-producer:(?P<rest>.*)$")
 
 # The two ways a leg states the document prefix it will emit under. Both
 # are the real emission, never a comment about one: the env var
-# `release/rust-build.sh` reads, and the jq that writes `plan.json`.
+# `belt rust-build` reads, and the jq that writes `plan.json`.
 ENV_PREFIX = re.compile(r"^\s*PLAN_DOC_PREFIX:\s*(?P<prefix>\S+)\s*$")
 JQ_DOC = re.compile(r"""doc:\s*\(\s*(?P<quote>["'])(?P<prefix>[^"']*)(?P=quote)""")
 
