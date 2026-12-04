@@ -15,14 +15,17 @@ whole of stdout and stderr (#650). Three rows run the task's own file
 
 import subprocess
 import sys
-from collections.abc import Callable
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import release_planned
 from belt.testing.typed_pytest import fixture
 from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
 
 NAME = "lint:release-planned"
 REMEDY = "  the Release PR is regenerated on the next push (#1472)\n"
@@ -110,21 +113,28 @@ class History:
 
 
 @fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding."""
+    as_task(NAME)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+@fixture
 def repo(
     tmp_path: Path,
     env: support.Env,
     task_run: support.TaskRunner,
     capfd: pytest.CaptureFixture[str],
-    as_task: Callable[[str], None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> History:
-    """Give each row an empty repository, the helper run in it as the task.
+    """Give each row an empty repository, the helper run in it.
 
     Returns:
         The row's History.
 
     """
-    as_task(NAME)
     root = tmp_path.resolve()
     monkeypatch.chdir(root)
     return History(root, env=env, task_run=task_run, capfd=capfd)
@@ -198,8 +208,10 @@ def test_a_trailer_that_is_not_a_full_sha_is_red(repo: History, planned: str) ->
     assert repo.judged() == (
         1,
         "",
-        f"{NAME}: HEAD's Planned-At trailer is not one full commit sha:\n"
-        f"  Planned-At: {planned[:12]}\n",
+        (
+            f"{NAME}: HEAD's Planned-At trailer is not one full commit sha:\n"
+            f"  Planned-At: {planned[:12]}\n"
+        ),
     )
 
 
@@ -209,9 +221,11 @@ def test_two_trailers_are_red_with_both_named(repo: History, planned: str) -> No
     assert repo.judged() == (
         1,
         "",
-        f"{NAME}: HEAD's Planned-At trailer is not one full commit sha:\n"
-        f"  Planned-At: {planned}\n"
-        f"  Planned-At: {'e' * 40}\n",
+        (
+            f"{NAME}: HEAD's Planned-At trailer is not one full commit sha:\n"
+            f"  Planned-At: {planned}\n"
+            f"  Planned-At: {'e' * 40}\n"
+        ),
     )
 
 
@@ -224,9 +238,11 @@ def test_a_plan_missing_from_the_checkout_is_red_by_name(
     assert repo.judged() == (
         1,
         "",
-        f"{NAME}: the release was planned at {absent} but lands on {planned}:\n"
-        f"  commits ({absent} is not in this checkout) would ship"
-        " without release notes;\n" + REMEDY,
+        (
+            f"{NAME}: the release was planned at {absent} but lands on {planned}:\n"
+            f"  commits ({absent} is not in this checkout) would ship"
+            " without release notes;\n" + REMEDY
+        ),
     )
 
 
@@ -237,8 +253,7 @@ def test_a_release_with_no_parent_is_red(repo: History) -> None:
     assert repo.judged() == (
         1,
         "",
-        f"{NAME}: HEAD has no parent in this checkout;"
-        f" it was planned at {absent}\n",
+        (f"{NAME}: HEAD has no parent in this checkout; it was planned at {absent}\n"),
     )
 
 
@@ -261,8 +276,10 @@ def test_the_task_skips_a_commit_without_the_trailer(repo: History) -> None:
     done = repo.task()
     assert (done.returncode, done.stdout, done.stderr) == (
         0,
-        f"{NAME}: HEAD carries no Planned-At trailer, not a release commit,"
-        " skipped\n",
+        (
+            f"{NAME}: HEAD carries no Planned-At trailer, not a release commit,"
+            " skipped\n"
+        ),
         "",
     )
 
