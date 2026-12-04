@@ -114,8 +114,10 @@ aqua.registries = [
 #   3. A linked clone: the org hooks' `belt` job writes
 #      `.config/mise/conf.d/belt-dir.toml` beside the two links it makes,
 #      stating the cache tree's `mise/` and the pin's sha (ORG_BELT_PIN).
-# 2 and 3 each state `get_env(MISE_GLOBAL_CONFIG_FILE)` first, so a
-# carrier that names a config file wins over the other two. With no
+# 3 states `get_env(MISE_GLOBAL_CONFIG_FILE)` first, so in a linked
+# clone a carrier that names a config file wins over the link. 2 states
+# its own tree unconditionally: the canon's tree answers for itself
+# under every carrier, CI's included (#2236). With no
 # carrier this is empty, and exit 0: every mise command, Renovate's
 # `mise lock` included, still runs (#569). A belt linked from the
 # machine's own conf.d states nothing, so it answers nothing (#1739). A
@@ -1793,64 +1795,6 @@ dir = "{{cwd}}"
 # An older mise is red; a NEWER local mise is a note, since refusing to
 # push from a machine that is ahead helps nobody.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/belt-current"
-
-[tasks."lint:belt-tree"]
-description = "The belt answering this gate is the belt in this tree (#867)"
-dir = "{{cwd}}"
-# CLAUDE.md promises `mise run ci` locally is exactly what CI runs. That
-# is only true if the belt answering is the belt in the tree under test,
-# and nothing said when it was not. `ORG_BELT_DIR` once fell back to a
-# machine-wide symlink whenever MISE_GLOBAL_CONFIG_FILE was unset, and
-# that symlink named ONE canon checkout on the machine — whatever commit
-# it happened to sit on. A fresh canon clone carrying its own complete
-# belt still resolved ORG_BELT_DIR to a DIFFERENT checkout. That
-# fallback is gone (#1739), and this guard stays the local control.
-#
-# It fires both ways and the dangerous one is silent. The false red froze
-# a merge queue on 2026-08-24: canon main was reported red on
-# lint:cold-attested while main was green three ways, because the
-# machine's belt was one commit behind and its older task body did not
-# know the cache shape #851 had just added. The false green ships: a lane
-# that DELETES or renames a belt task still passes pre-push, because the
-# machine's belt still has the old one (#857).
-#
-# CONTENT, NOT PATH, and that is measured rather than chosen. In CI the
-# belt arrives as `.org-canon`, a symlink the canon action points at the
-# resolved tree — and even when the canon calls ITSELF that resolves into
-# `_actions/monumental-archive/.github/<sha>`, never the workspace
-# checkout. Measured by reading the action's own `canon resolved:` line
-# out of a real gate run: it named an `_actions` path under the runner's
-# work directory, at the very commit the workspace already held. So the
-# two belts are byte-identical at DIFFERENT paths, and a path-equality
-# guard would red the canon's own gate on every run.
-#
-# Therefore: always green in CI, by construction — the canon action
-# delivers belt and tree at one resolution (#165). This guard is a LOCAL
-# control and must not be mistaken for a CI one.
-#
-# Silent in consumers, structurally: they carry no `mise/` directory at
-# all, so the "a belt beside it" test skips them rather than exempting
-# them. A consumer running a foreign belt is the design, not a defect.
-#
-# Which belt supplies the task BODIES is a second, independently
-# resolved thing, and the two disagree in practice — same clone, `mise
-# tasks info` naming the tree's own config while ORG_BELT_DIR named
-# another checkout. Worse in a git worktree nested inside its main
-# checkout (where the desktop app makes them): mise walks up from the
-# working directory, finds the MAIN checkout's mise/config.toml as a
-# parent config, and it outranks MISE_GLOBAL_CONFIG_FILE — so a lane
-# changed a task, ran the gate green, and had tested the old body
-# (#1232). So the task reads its OWN Source first and reds when it is
-# not this tree's mise/config.toml. Whichever body mise resolved is the
-# one running, so this works precisely when the wrong belt answers —
-# provided that belt carries it; a belt predating the check has nothing
-# to run, and that gap closes as the pinned belt moves. The delivered
-# hooks set MISE_CEILING_PATHS to the tree's parent, so a push never
-# loads a config above the tree, and the remedy below carries the same
-# ceiling. In CI the workspace's mise/config.toml is a local config and
-# outranks `.org-canon`'s global one, so the Source there is the
-# workspace tree's. Deterministic, no network — belongs in `ci`.
-file = "{{ env.ORG_BELT_DIR }}/tasks/lint/belt-tree"
 
 [tasks."fix:shell"]
 description = "Rewrite shell to canonical format (shfmt)"

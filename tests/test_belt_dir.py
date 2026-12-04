@@ -1,11 +1,12 @@
-"""Table tests for where ORG_BELT_DIR names the belt (#1686, #1739, #2190).
+"""Table tests for where ORG_BELT_DIR names the belt (#1686, #1739, #2190, #2236).
 
 The belt works out nothing: each carrier that puts a belt in place
 states its path, and the belt's `[env]` reads the statement. CI's
 MISE_GLOBAL_CONFIG_FILE names the belt's config.toml; the canon's
-tracked `.config/mise/conf.d/belt-dir.toml` states its own `mise/`; a
-linked clone's file of that name, which the org hooks write beside the
-link, states the cache tree's `mise/`. Each row plants the carriers
+tracked `.config/mise/conf.d/belt-dir.toml` states its own `mise/`
+under every carrier, CI's included; a linked clone's file of that
+name, which the org hooks write beside the link, states the cache
+tree's `mise/` unless CI names a file. Each row plants the carriers
 it names and asserts the value a real mise renders.
 
 Every belt planted here is a stub holding the belt's REAL ORG_BELT_DIR
@@ -262,18 +263,36 @@ def planted(tmp_path: Path, env: support.Env) -> Planted:
     return Planted(tmp_path, env=env)
 
 
-def test_ci_carrier_wins_over_all_three(planted: Planted) -> None:
-    """MISE_GLOBAL_CONFIG_FILE, with the canon's tree, a link and a machine belt."""
-    planted.own_tree()
+def test_the_canons_tree_wins_over_all_three(planted: Planted) -> None:
+    """MISE_GLOBAL_CONFIG_FILE, a link and a machine belt: the tree answers.
+
+    The canon's tree states itself unconditionally (#2236).
+    """
+    own = planted.own_tree()
     planted.link(str(planted.cache / "config.toml"), stated=False)
     planted.machine_link()
     planted.global_file = str(planted.ci / "config.toml")
-    planted.assert_answers(planted.ci)
+    planted.assert_answers(own)
 
 
-def test_ci_carrier_wins_over_the_canons_own_file(planted: Planted) -> None:
-    """The canon's checkout under CI: the file CI names answers."""
-    planted.own_tree()
+def test_the_canons_own_file_wins_over_the_ci_carrier(planted: Planted) -> None:
+    """The canon's checkout under CI's file: its own tree answers (#2236).
+
+    From the top and from below it, so another tree's belt named by
+    MISE_GLOBAL_CONFIG_FILE answers no task here.
+    """
+    own = planted.own_tree()
+    planted.global_file = str(planted.ci / "config.toml")
+    planted.assert_answers(own)
+    below = planted.repo / "src"
+    below.mkdir()
+    planted.assert_answers(own, below)
+
+
+def test_the_ci_carrier_wins_over_a_link(planted: Planted) -> None:
+    """A linked clone under CI: the file CI names answers, not the link."""
+    planted.link(str(planted.cache / "config.toml"))
+    planted.machine_link()
     planted.global_file = str(planted.ci / "config.toml")
     planted.assert_answers(planted.ci)
 

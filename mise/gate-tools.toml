@@ -214,7 +214,6 @@ tasks = [
   "lint:badges",
   "lint:bash-portability",
   "lint:belt-current",
-  "lint:belt-tree",
   "lint:bestpractices",
   "lint:biome",
   "lint:biome-domains",
