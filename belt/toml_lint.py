@@ -57,10 +57,14 @@ def main(argv: list[str]) -> int:
             "the belt delivers the org TOML format; a repo must not track its own",
             [
                 *(f"tracked: {path}" for path in local),
-                "git rm --cached it: --config replaces it, so it changes nothing"
-                " and reads as if it did",
-                "its exclude globs steer taplo's walker, which the belt never"
-                " uses — the file list is git's",
+                (
+                    "git rm --cached it: --config replaces it, so it changes"
+                    " nothing and reads as if it did"
+                ),
+                (
+                    "its exclude globs steer taplo's walker, which the belt never"
+                    " uses — the file list is git's"
+                ),
             ],
         )
         return EXIT_RED

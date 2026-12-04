@@ -110,7 +110,7 @@ def test_a_format_difference_names_fix_toml(
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
 ) -> None:
-    """taplo's diff, then the one finding, exit 1; lint never runs."""
+    """The diff from taplo, then the one finding, exit 1; lint never runs."""
     status = run(tmp_path, {"a.toml": "a=1\n"}, monkeypatch, track)
     out, err = capfd.readouterr()
     assert status == toml_lint.EXIT_RED
