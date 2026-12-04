@@ -17,8 +17,9 @@
 # was missing was measurement, not tests. The derivation that bash
 # carried is stele's now, tested and measured there (#392, #2340).
 # The coverage shield now renders iff `.coverage-floor` exists, so a
-# repo that cannot measure has no shield; the reason lives in tooling-verdicts.md with its reopen
-# trigger, which is where it survives the shield's removal.
+# repo that cannot measure has no shield; the reason lives in
+# tooling-verdicts.md with its reopen trigger, which is where it
+# survives the shield's removal.
 bestpractices 14058
 reuse registered
 licence 0BSD

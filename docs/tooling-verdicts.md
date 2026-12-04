@@ -3858,11 +3858,11 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   right (#316 addendum: `lint:source-attest` then executed the
   source-attest scripts end-to-end, so instrumenting what runs beat
   adopting a test framework; the task re-tested stele once the scripts
-  moved there, and was deleted by #2340) but the tool fails the belt's priors on
-  every axis: source-only distribution (v43 ships no binary assets),
-  not in aqua, ptrace-based and Linux-only — a coverage number the
-  gate could never reproduce locally on macOS. The field is exhausted,
-  not merely unsurveyed: shellspec's `--coverage` **is** kcov
+  moved there, and was deleted by #2340) but the tool fails the belt's
+  priors on every axis: source-only distribution (v43 ships no binary
+  assets), not in aqua, ptrace-based and Linux-only — a coverage number
+  the gate could never reproduce locally on macOS. The field is
+  exhausted, not merely unsurveyed: shellspec's `--coverage` **is** kcov
   underneath, bats has no coverage mechanism at all (the standard
   pairing is bats + kcov), and bashcov needs a pinned Ruby runtime and
   gem distribution — a worse supply chain than kcov, not a better one.

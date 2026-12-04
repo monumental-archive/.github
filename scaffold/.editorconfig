@@ -41,6 +41,12 @@ indent_style = unset
 [{Makefile,*.mk,makefile}]
 indent_style = tab
 
+# git itself writes config files tab-indented; the source-attest test
+# fixture mirrors real `git config` output byte-for-byte, and a fixture
+# reformatted away from what the tool emits stops being evidence.
+[{gitconfig,.gitconfig,.gitmodules}]
+indent_style = tab
+
 # The per-language column caps yamllint's single global knob could not
 # express (its 130 is the mandatory-pin-format ceiling, derived in
 # .yamllint.yaml). Here the caps are per-type, so each format gets the
