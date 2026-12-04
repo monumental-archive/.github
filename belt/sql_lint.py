@@ -33,7 +33,7 @@ from belt.rust_task import belt
 EXIT_RED = 1
 SQL = (":!vendor/**", "*.sql")
 # The tool's arguments, per mode, before the config and the files.
-MODES = {"lint": ["lint"], "fix": ["fix", "--force"]}
+MODES = {"lint": ["lint"], "fix": ["fix"]}
 
 
 class Args(argparse.Namespace):

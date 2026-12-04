@@ -79,9 +79,11 @@ CARGO_SHIM = """#!/usr/bin/env bash
 [[ -f ${PLANT_METADATA} ]] || exit 101
 cat "${PLANT_METADATA}"
 """
-# Records the paths sqlfluff was handed, then runs the REAL sqlfluff on
-# them under the delivered config, so its exit status is sqlfluff's own.
+# Records the paths sqlfluff was handed, and its whole argv one argument
+# a line, then runs the REAL sqlfluff on them under the delivered
+# config, so its exit status is sqlfluff's own.
 SQLFLUFF_SHIM = """#!/usr/bin/env bash
+printf '%s\\n' "$@" > "${PLANT_SQLFLUFF_ARGV}"
 for arg in "$@"; do
   [[ ${arg} == *.sql ]] && printf '%s\\n' "${arg}" >> "${PLANT_SQLFLUFF_LOG}"
 done
@@ -137,6 +139,7 @@ class Planted:
             shim.write_text(text, encoding="utf-8")
             shim.chmod(0o755)
         self.log = self.shims / "sqlfluff.log"
+        self.argv = self.shims / "sqlfluff.argv"
         self.metadata = self.shims / "metadata.json"
         self.packages: list[dict[str, object]] = []
         base = env(
@@ -144,6 +147,7 @@ class Planted:
             PLANT_METADATA=str(self.metadata),
             PLANT_SQLFLUFF=real_sqlfluff(),
             PLANT_SQLFLUFF_LOG=str(self.log),
+            PLANT_SQLFLUFF_ARGV=str(self.argv),
         )
         self.env = base | {"PATH": f"{self.shims}:{base.get('PATH', '')}"}
         self.git("init", "-q")
@@ -449,6 +453,24 @@ def test_a_fix_is_sqlfluffs_status(planted: Planted, run: Run) -> None:
     same(status, 1)
     same(planted.handed(), ["db/up.sql"])
     assert "findings above" not in err, err
+
+
+@pytest.mark.parametrize("mode", ["lint", "fix"])
+def test_sqlfluff_is_handed_the_mode_the_config_and_the_files(
+    mode: str, planted: Planted, run: Run
+) -> None:
+    """The argv sqlfluff is handed, whole: no deprecated --force (#2284).
+
+    sqlfluff 4.5.0 warns that -f/--force is deprecated on every fix, as
+    fixing without asking has been its default since 3.0.
+    """
+    planted.sql("db/up.sql", CLEAN_SQL)
+    status, _, err = run(mode)
+    same((status, err), (0, ""))
+    same(
+        planted.argv.read_text(encoding="utf-8").splitlines(),
+        [mode, "--config", str(BELT / "sqlfluff.cfg"), "db/up.sql"],
+    )
 
 
 def test_no_sqlfluff_is_red_by_name(planted: Planted, run: Run) -> None:
