@@ -22,6 +22,7 @@ import pytest
 
 from belt import (
     coverage_js_runner,
+    coverage_owner,
     gate_cache_key,
     measured,
     passthrough,
@@ -807,7 +808,7 @@ def test_a_refused_clean_ends_the_call(
 ) -> None:
     """A clean cargo refused is red by name, and nothing is exec'd.
 
-    The clean is a child's, so its words are read from the descriptor.
+    Cargo is a child, so its words are read from the descriptor.
     """
     monkeypatch.setenv("STUB_REFUSE_UNTAGGED", "1")
     stub = rust.stubs / "cargo"
@@ -819,6 +820,23 @@ def test_a_refused_clean_ends_the_call(
     err = capfd.readouterr().err
     assert f"the workspace clean of {rust.target} did not happen" in err
     assert not (rust.row.tmp / "run" / "rust").exists()
+
+
+def test_the_clean_runs_in_this_process(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clean is coverage_owner's, called here with the target (#2191)."""
+    seen: list[tuple[Path, str]] = []
+
+    def clean(target: Path, env: Mapping[str, str]) -> int:
+        seen.append((target, env["CARGO_TARGET_DIR"]))
+        return 0
+
+    monkeypatch.setattr(coverage_owner, "clean", clean)
+    rust.call(["cargo", "test"])
+    assert seen == [(rust.target, str(rust.target))]
+    assert not [c for c in rust.calls() if c.startswith("llvm-cov clean")]
+    assert (rust.row.tmp / "run" / "rust").is_dir()
 
 
 def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:
