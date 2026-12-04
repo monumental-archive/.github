@@ -6,18 +6,26 @@ For a `*.test` binary the program inserts
 `-test.gocoverdir=$ORG_COVERAGE_RUN/go` after go's leading `-test.*`
 arguments and runs it; any other binary (`go run` also goes through
 `-exec`) runs unchanged. Each row calls `main` in this process with
-`passthrough.run` replaced by a recorder, so a row reads exactly what the
-program handed on.
+`os.execve` replaced by a recorder and every name found as itself, so a
+row reads exactly what the program handed on. That the launched process
+becomes the binary is read from the launcher run in a child.
 """
 
 from __future__ import annotations
 
-from typing import NoReturn
+import os
+import shutil
+import subprocess
+import sys
+from typing import TYPE_CHECKING, NoReturn
 
 import pytest
 
-from belt import go_test_exec, passthrough
+from belt import go_test_exec
 from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 # The leading arguments go 1.27.4 hands a test binary (measured).
 LEAD = [
@@ -25,6 +33,11 @@ LEAD = [
     "-test.gocoverdir=/go-build/b001/gocoverdir",
     "-test.timeout=10m0s",
 ]
+# A shell's status for a command it cannot find.
+NOT_FOUND = 127
+SH = support.tool("sh")
+# The belt's Python running the belt, as go's `-exec` starts it.
+LAUNCHER = [sys.executable, "-I", str(support.CANON / "belt"), "go-test-exec"]
 
 
 class ExecdError(Exception):
@@ -36,14 +49,24 @@ class ExecdError(Exception):
         self.argv = args
 
 
-def recorded(args: list[str]) -> NoReturn:
-    """Stand in for `passthrough.run`: raise what it was handed.
+def recorded(_path: str, args: list[str], _env: Mapping[str, str]) -> NoReturn:
+    """Stand in for `os.execve`: raise what it was handed.
 
     Raises:
         ExecdError: always.
 
     """
     raise ExecdError(list(args))
+
+
+def found(name: str) -> str:
+    """Stand in for `shutil.which`: every name is found as itself.
+
+    Returns:
+        The name.
+
+    """
+    return name
 
 
 def execd(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -53,7 +76,8 @@ def execd(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> list[str]:
         The command it handed on.
 
     """
-    monkeypatch.setattr(passthrough, "run", recorded)
+    monkeypatch.setattr(shutil, "which", found)
+    monkeypatch.setattr(os, "execve", recorded)
     with pytest.raises(ExecdError) as caught:
         go_test_exec.main(argv)
     return caught.value.argv
@@ -96,7 +120,7 @@ def test_no_run_directory_is_refused(
     """Without the belt's run directory there is nowhere to measure into."""
     if value is not None:
         monkeypatch.setenv("ORG_COVERAGE_RUN", value)
-    monkeypatch.setattr(passthrough, "run", recorded)
+    monkeypatch.setattr(os, "execve", recorded)
     assert go_test_exec.main(["a.test", *LEAD]) == 1
     assert capsys.readouterr() == (
         "",
@@ -125,6 +149,16 @@ def test_no_binary_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
     )
 
 
+def test_a_binary_not_found_is_a_shells_127(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No such binary: 127, as a shell's `exec`, with the reason."""
+    assert go_test_exec.main(["/gone/prog"]) == NOT_FOUND
+    assert capsys.readouterr().err == (
+        "go-test-exec: /gone/prog: No such file or directory\n"
+    )
+
+
 @pytest.mark.parametrize(
     ("error", "status"),
     [
@@ -133,7 +167,7 @@ def test_no_binary_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
     ],
     ids=["missing", "not executable"],
 )
-def test_a_binary_that_cannot_start_is_a_shells_status(
+def test_a_binary_exec_refuses_is_a_shells_status(
     error: OSError,
     status: int,
     monkeypatch: pytest.MonkeyPatch,
@@ -144,6 +178,20 @@ def test_a_binary_that_cannot_start_is_a_shells_status(
     def refused(*_args: object) -> NoReturn:
         raise error
 
-    monkeypatch.setattr(passthrough, "run", refused)
+    monkeypatch.setattr(shutil, "which", found)
+    monkeypatch.setattr(os, "execve", refused)
     assert go_test_exec.main(["/gone/prog"]) == status
     assert capsys.readouterr().err == f"go-test-exec: /gone/prog: {error.strerror}\n"
+
+
+def test_the_launched_process_is_the_binary() -> None:
+    """Exec, not a child: the pid the binary prints is the launcher's."""
+    call = subprocess.Popen(
+        [*LAUNCHER, SH, "-c", "echo $$"],
+        env=support.environment(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    out, err = call.communicate(timeout=60)
+    assert (call.returncode, out) == (0, f"{call.pid}\n"), err

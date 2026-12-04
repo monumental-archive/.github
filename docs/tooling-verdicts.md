@@ -1241,9 +1241,15 @@ Three settings are not preferences:
   a comment left behind is itself red (`unused-noqa`), so there is
   no state between "rules on" and "comments gone". The rules code
   CAN pass stay on — `shell=True` (`S602`, `S604`, `S605`) and the
-  partial-path pair (`S606`, `S607`) — and `tests/test_ruff_config.py`
-  plants a red row for `S602` and `S607` by rule name, and a clean
-  one for a helper passing a constant and a given path.
+  partial path (`S607`) — and `tests/test_ruff_config.py` plants a
+  red row for `S602` and `S607` by rule name, and a clean one for a
+  helper passing a constant and a given path. `S606`, the third audit
+  prompt (bandit's B606), went off with #2313: it fires on every
+  `os.exec*`, an absolute path included, so a belt command that wraps
+  another could not become it, and the child-and-handlers stand-in
+  dropped signals (three merge-queue drops; 21 of 400 local runs left
+  the command running). `measured` and `go-test-exec` end in
+  `os.execve`, and the planted file's clean row covers it.
 - **`target-version = "py39"` is a fact, not an aspiration.** The belt
   does not pin Python, so the script runs on whatever `python3` a machine
   has, and this repo's own maintainer machine resolves macOS's 3.9.6.

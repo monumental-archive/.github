@@ -8,9 +8,9 @@
 The repository's `test` task names its command through this command,
 and nothing else interposes: the measurement is applied by the command
 line that runs the suite, in whatever task, shell, file task or script
-that line sits in. It runs its arguments as its own (passthrough.py):
-the exit status and the signals are the command's, and a signal sent
-to this process reaches the command.
+that line sits in. It ends in `os.execve`, as the shell it replaced
+ended in `exec` (#2313): this process becomes the command, so the exit
+status and the signals are the command's.
 
 A SHARD FIRST (#2160): with ORG_SHARD naming one other than 1/1, the
 command's runner is handed this shard's share in its own terms (vitest
@@ -82,7 +82,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -94,7 +96,6 @@ from belt import (
     decoded,
     findings,
     once,
-    passthrough,
     shard,
     shard_runner,
     tool_python,
@@ -506,8 +507,8 @@ def main(argv: list[str]) -> int:
     Returns:
         2 with no command, 1 when the command was refused or its
         measurement failed, 127 or 126 as a shell's `exec` when it
-        cannot be run; otherwise the command's own status, or its
-        signal (passthrough.py).
+        cannot be run; otherwise it does not return: this process
+        becomes the command.
 
     """
     parser = argparse.ArgumentParser(
@@ -534,8 +535,14 @@ def main(argv: list[str]) -> int:
         except RefusedError as err:
             sys.stderr.write(str(err))
             return 1
+    path = shutil.which(command[0], path=env.get("PATH"))
+    if path is None:
+        sys.stderr.write(f"measured: {command[0]}: {os.strerror(errno.ENOENT)}\n")
+        return 127
+    sys.stdout.flush()
+    sys.stderr.flush()
     try:
-        return passthrough.run(command, env)
+        os.execve(path, command, env)
     except OSError as err:
         sys.stderr.write(f"measured: {command[0]}: {err.strerror}\n")
         return 127 if isinstance(err, FileNotFoundError) else 126
