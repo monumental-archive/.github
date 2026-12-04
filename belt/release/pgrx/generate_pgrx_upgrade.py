@@ -52,17 +52,18 @@ import argparse
 import os
 import shutil
 import subprocess
+import sys
+import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, tracked
+from belt import archives, decoded, findings, tracked
 from belt.release import caller_pins
 from belt.release.pgrx import previous_release, upgrade_script
 
 # The runner's own, resolved on PATH once.
 DOCKER = shutil.which("docker") or "docker"
-TAR = shutil.which("tar") or "tar"
 
 # The canon tree this module sits in: belt/release/pgrx/<this>.
 CANON = Path(__file__).resolve().parents[3]
@@ -325,8 +326,7 @@ def fetch(cell: Cell, repo: str) -> tuple[Path, Path]:
         [*download, "--repo", repo, "--pattern", asset, "--output", str(tarball)],
         check=True,
     )
-    unpack = [TAR, "-xzf", str(tarball), "-C", str(cell.work / "prevroot")]
-    subprocess.run(unpack, check=True)
+    archives.extract(tarball, cell.work / "prevroot")
     return previous_schema(cell.work, cell.prev, cell.name, cell.pg)
 
 
@@ -588,3 +588,6 @@ def main(argv: list[str]) -> int:
         return 1
     except subprocess.CalledProcessError as failed:
         return failed.returncode
+    except tarfile.TarError as error:
+        print(f"prev.tar.gz: {error}", file=sys.stderr)
+        return 1
