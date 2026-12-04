@@ -30,7 +30,6 @@ mise/config.toml	audit:spec-drift	65	# #1544 unassigned
 mise/config.toml	audit:release-tags	22	# #1544 unassigned
 mise/config.toml	audit:drafts	130	# #1544 unassigned
 mise/config.toml	audit:coverage-branches	20	# #1544 unassigned
-mise/config.toml	lint:bestpractices	54	# #1544 unassigned
 mise/config.toml	lint:release-stub	33	# #1544 unassigned
 mise/config.toml	lint:toolbelt-lock	35	# #1544 unassigned
 mise/config.toml	audit:lock-arch	63	# #1544 unassigned
