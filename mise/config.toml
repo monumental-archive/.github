@@ -4093,6 +4093,9 @@ dir = "{{cwd}}"
 # obligations under their canonical alternate names, and the canon's
 # own name — read from security/identity.toml — is what spares it the
 # two subjects it has none of (public-api, own-audits; #1858).
+#
+# The walk is belt/audit_adoption.py (#2191); the task keeps the
+# canon-only guard and calls it.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/adoption"
 
 [tasks."audit:signer-surface"]
