@@ -160,7 +160,7 @@ def lines_of(text: str) -> list[str]:
 
     """
     lines = text.split("\n")
-    if lines and not lines[-1]:
+    if not lines[-1]:
         lines.pop()
     return lines
 

@@ -567,7 +567,7 @@ def member(name: str, root: Path, default: list[str] | None) -> dict[str, object
 class Provision(PostgresCase):
     """`provision` names the workspace's default major (#1940).
 
-    gate_surface.py and mutants_rust.py over planted metadata: what a
+    gate_surface.py and pgrx_env.py over planted metadata: what a
     workspace-wide caller runs its command at.
     """
 

@@ -922,10 +922,8 @@ def test_metadata_whose_defaults_cannot_be_read_stops_the_leg(
 ) -> None:
     """A `default` that is not a list: named where it is, nothing run after."""
     ext = package("ext", str(planted.tree), default=["pg18"])
+    ext["features"] = {"default": "pg18", "pg18": ["pgrx/pg18"]}
     planted.plant(ext)
-    metadata = json.loads(planted.files["metadata.json"].read_text(encoding="utf-8"))
-    metadata["packages"][0]["features"]["default"] = "pg18"
-    planted.files["metadata.json"].write_text(json.dumps(metadata), encoding="utf-8")
     ran = planted.run_leg()
     assert ran.returncode == 1
     want = [f"{LABEL}: cargo metadata: packages[0].features.default is not a list"]
