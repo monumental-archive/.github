@@ -1,0 +1,406 @@
+"""Table tests for `audit:lock-idempotent`: belt/lock_idempotent.py (#2191).
+
+Each row plants a git tree with tracked locks and configs, a belt
+directory holding a `config.toml`, and on a PATH of its own a stub
+`mise`. The stub logs the directory it ran in and the environment the
+check handed it, then does what STUB_MODE says: `same` leaves the
+copied lock as it is, `fresh` writes STUB_FRESH over it, `fail` prints
+a line and exits 1, `dirty` writes a file into the planted tree. The
+skip row runs the task's own file, whose guard it is; the rest call
+the command's `main` in this process. Each branch's message is
+asserted whole.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from belt import lock_idempotent
+from belt.testing.typed_pytest import fixture
+from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import pytest
+
+GIT = support.tool("git")
+TASK = "audit:lock-idempotent"
+MISE = """\
+import json, os, pathlib, sys
+here = pathlib.Path.cwd()
+seen = {
+    "argv": sys.argv[1:],
+    "cwd": str(here),
+    "locked": os.environ.get("MISE_LOCKED"),
+    "conf": os.environ["MISE_CONFIG_DIR"],
+    "global": os.environ["MISE_GLOBAL_CONFIG_FILE"],
+    "global_text": pathlib.Path(os.environ["MISE_GLOBAL_CONFIG_FILE"]).read_text(),
+    "conf_entries": os.listdir(os.environ["MISE_CONFIG_DIR"]),
+    "trusted": os.environ["MISE_TRUSTED_CONFIG_PATHS"],
+    "files": sorted(os.listdir(here)),
+}
+with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(seen) + "\\n")
+mode = os.environ["STUB_MODE"]
+if mode == "fresh":
+    (here / "mise.lock").write_text(os.environ["STUB_FRESH"])
+elif mode == "fail":
+    print("mise ERROR no registry answered")
+    sys.exit(1)
+elif mode == "dirty":
+    (pathlib.Path(os.environ["TOP"]) / "stray.txt").write_text("x")
+"""
+LOCK = """\
+lockfile_version = 4
+
+[[tools.rg]]
+version = "14.1.1"
+
+[[tools.rg]]
+version = "13.0.0"
+
+[[tools.jq]]
+version = "1.7"
+"""
+BELT = '[tools]\nshellcheck = "0.10.0"\n'
+
+
+class Tree:
+    """A planted repository with a stub mise first on its PATH."""
+
+    def __init__(self, root: Path, log: Path, env: dict[str, str]) -> None:
+        """Hold the tree, the stub's log and the tree's environment."""
+        self.dir = root
+        self.log = log
+        self.env = env
+
+    def add(self, where: str, text: str = "", *, track: bool = True) -> None:
+        """Plant a file, and track it unless told not to."""
+        path = self.dir / where
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        if track:
+            add = [GIT, "add", "--", where]
+            subprocess.run(add, cwd=self.dir, env=self.env, check=True)
+
+    def calls(self) -> list[dict[str, object]]:
+        """Read the stub's log.
+
+        Returns:
+            One record per `mise` run, in order.
+
+        """
+        if not self.log.exists():
+            return []
+        lines = self.log.read_text(encoding="utf-8").splitlines()
+        return [json.loads(line) for line in lines]
+
+
+@fixture
+def tree(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+) -> Tree:
+    """Plant a repository, a belt, and the stub; stand in the repository.
+
+    Returns:
+        The tree, its belt at `belt/` beside it, untracked.
+
+    """
+    base = Path(str(tmp_path)).resolve()
+    root = base / "repo"
+    bin_dir = base / "bin"
+    belt = base / "belt"
+    for made in (root, bin_dir, belt):
+        made.mkdir()
+    (belt / "config.toml").write_text(BELT, encoding="utf-8")
+    stub = bin_dir / "mise"
+    stub.write_text(f"#!{sys.executable}\n{MISE}", encoding="utf-8")
+    stub.chmod(0o755)
+    planted = Tree(root, bin_dir / "log", env(base / "home"))
+    for name, value in planted.env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{Path(GIT).parent}")
+    monkeypatch.setenv("TOP", str(root))
+    monkeypatch.setenv("STUB_LOG", str(planted.log))
+    monkeypatch.setenv("STUB_MODE", "same")
+    monkeypatch.setenv("ORG_BELT_DIR", str(belt))
+    monkeypatch.setenv("MISE_LOCKED", "1")
+    monkeypatch.chdir(root)
+    as_task(TASK)
+    subprocess.run([GIT, "init", "-q"], cwd=root, env=planted.env, check=True)
+    return planted
+
+
+def judged(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    """Run the command in the tree.
+
+    Returns:
+        Its status, standard output and standard error.
+
+    """
+    status = lock_idempotent.main([])
+    out, err = capfd.readouterr()
+    return status, out, err
+
+
+def test_an_unchanged_lock_passes_in_scratch(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A lock `mise lock` leaves alone: ok, run in scratch under the belt's copy."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    tree.add("mise.local.toml", "[tools]\n", track=False)
+    status, out, err = judged(capfd)
+    assert (status, err) == (0, "")
+    assert out == (
+        f"{TASK}: mise.lock is what `mise lock` writes today\n"
+        f"{TASK}: ok — 1 lock(s), working tree unchanged\n"
+    )
+    [call] = tree.calls()
+    scratch = Path(str(call["trusted"]))
+    assert call["argv"] == ["lock"]
+    assert call["cwd"] == str(scratch / "tree1")
+    assert call["files"] == ["mise.lock", "mise.toml"]
+    assert call["locked"] is None
+    assert (call["conf"], call["conf_entries"]) == (str(scratch / "conf"), [])
+    assert call["global"] == str(scratch / "belt" / "config.toml")
+    assert call["global_text"] == BELT
+    assert not scratch.exists()
+
+
+def test_every_config_beside_a_lock_is_copied(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Locks in two directories: each its own scratch tree, its tracked configs."""
+    tree.add("a/mise.lock", LOCK)
+    tree.add("a/.mise.toml", "[tools]\n")
+    tree.add("a/config.toml", "[tools]\n")
+    tree.add("b/mise.lock", LOCK)
+    tree.add("b/mise.toml", "[tools]\n")
+    tree.add("vendor/mise.lock", LOCK)
+    status, out, err = judged(capfd)
+    assert (status, err) == (0, "")
+    assert out == (
+        f"{TASK}: a/mise.lock is what `mise lock` writes today\n"
+        f"{TASK}: b/mise.lock is what `mise lock` writes today\n"
+        f"{TASK}: ok — 2 lock(s), working tree unchanged\n"
+    )
+    first, second = tree.calls()
+    scratch = Path(str(first["trusted"]))
+    assert first["cwd"] == str(scratch / "tree1" / "a")
+    assert first["files"] == [".mise.toml", "config.toml", "mise.lock"]
+    assert second["cwd"] == str(scratch / "tree2" / "b")
+    assert second["files"] == ["mise.lock", "mise.toml"]
+
+
+def test_the_belts_own_lock_has_an_empty_global(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lock's directory IS the belt: the global config is empty, not itself."""
+    tree.add("mise/mise.lock", LOCK)
+    tree.add("mise/config.toml", BELT)
+    monkeypatch.setenv("ORG_BELT_DIR", str(tree.dir / "mise"))
+    status, _, err = judged(capfd)
+    assert (status, err) == (0, "")
+    [call] = tree.calls()
+    scratch = Path(str(call["trusted"]))
+    assert (call["global"], call["global_text"]) == (str(scratch / "empty.toml"), "")
+
+
+def test_no_belt_cannot_judge(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ORG_BELT_DIR empty: CANNOT_JUDGE, nothing run."""
+    tree.add("mise.lock", LOCK)
+    monkeypatch.setenv("ORG_BELT_DIR", "")
+    assert judged(capfd) == (
+        1,
+        "",
+        f"{TASK}: CANNOT_JUDGE — the belt did not arrive\n"
+        "  (ORG_BELT_DIR is empty). Every lock was resolved under the belt's\n"
+        "  settings, so a run without it would judge a different resolver.\n",
+    )
+    assert tree.calls() == []
+
+
+def test_a_belt_with_no_config_cannot_judge(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ORG_BELT_DIR names a directory with no config.toml: the same refusal."""
+    tree.add("mise.lock", LOCK)
+    monkeypatch.setenv("ORG_BELT_DIR", str(tree.dir))
+    status, out, err = judged(capfd)
+    assert (status, out) == (1, "")
+    assert err.startswith(f"{TASK}: CANNOT_JUDGE — the belt did not arrive\n")
+    assert tree.calls() == []
+
+
+def test_a_lock_without_its_config_is_a_stray(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An untracked config does not count: the lock is a stray, and drifted."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n", track=False)
+    assert judged(capfd) == (
+        1,
+        "",
+        f"{TASK}: mise.lock has no tracked config beside it —\n"
+        "  nothing to regenerate it from. A lock without its config is a\n"
+        "  stray; delete it or commit the config that produced it.\n"
+        f"{TASK}: drifted from today's resolution: mise.lock\n"
+        "  Regenerating is not the whole fix, and that is the accepted cost\n"
+        "  (#904): prove the newly resolved assets actually run (#899 ran every\n"
+        "  binary in ubuntu:24.04 on both architectures), then commit the lock\n"
+        "  in a change of its own.\n",
+    )
+    assert tree.calls() == []
+
+
+def test_a_failed_lock_cannot_judge(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`mise lock` exits 1: its output, then CANNOT_JUDGE, and the run ends."""
+    tree.add("a/mise.lock", LOCK)
+    tree.add("a/mise.toml", "[tools]\n")
+    tree.add("b/mise.lock", LOCK)
+    tree.add("b/mise.toml", "[tools]\n")
+    monkeypatch.setenv("STUB_MODE", "fail")
+    assert judged(capfd) == (
+        1,
+        "",
+        "mise ERROR no registry answered\n"
+        f"{TASK}: CANNOT_JUDGE a/mise.lock — `mise lock` failed in\n"
+        "  scratch (above). Not judged, not passed.\n",
+    )
+    assert len(tree.calls()) == 1
+
+
+def test_a_drifted_lock_names_the_entries_that_moved(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One entry changed, one dropped, one added: each named, then the diff."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    fresh = (
+        'lockfile_version = 4\n\n[[tools.rg]]\nversion = "14.1.1"\n\n'
+        '[[tools.rg]]\nversion = "13.0.1"\n\n[[tools.yq]]\nversion = "4"\n'
+    )
+    monkeypatch.setenv("STUB_MODE", "fresh")
+    monkeypatch.setenv("STUB_FRESH", fresh)
+    status, out, err = judged(capfd)
+    [call] = tree.calls()
+    written = f"{call['cwd']}/mise.lock"
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{TASK}: mise.lock is NOT what `mise lock` writes today.\n"
+        "  entries that moved (tool#occurrence):\n"
+        "  jq#1 (dropped)\n"
+        "  rg#2\n"
+        "  yq#1 (added)\n"
+        "    --- mise.lock\n"
+        f"    +++ {written}\n"
+        "    @@ -4,7 +4,7 @@\n"
+        '     version = "14.1.1"\n'
+        "     \n"
+        "     [[tools.rg]]\n"
+        '    -version = "13.0.0"\n'
+        '    +version = "13.0.1"\n'
+        "     \n"
+        "    -[[tools.jq]]\n"
+        '    -version = "1.7"\n'
+        "    +[[tools.yq]]\n"
+        '    +version = "4"\n'
+        f"{TASK}: drifted from today's resolution: mise.lock\n"
+        "  Regenerating is not the whole fix, and that is the accepted cost\n"
+        "  (#904): prove the newly resolved assets actually run (#899 ran every\n"
+        "  binary in ubuntu:24.04 on both architectures), then commit the lock\n"
+        "  in a change of its own.\n"
+    )
+
+
+def test_a_difference_outside_the_entries_is_said(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a comment differs: no entry moved, and the finding says so."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    monkeypatch.setenv("STUB_MODE", "fresh")
+    monkeypatch.setenv("STUB_FRESH", f"# @generated\n{LOCK}")
+    status, out, err = judged(capfd)
+    [call] = tree.calls()
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"{TASK}: mise.lock is NOT what `mise lock` writes today.\n"
+        "  the difference is outside every [[tools.*]] entry:\n"
+        "    --- mise.lock\n"
+        f"    +++ {call['cwd']}/mise.lock\n"
+        "    @@ -1,3 +1,4 @@\n"
+        "    +# @generated\n"
+    )
+
+
+def test_a_changed_tree_is_red(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run writes into the tree: red, naming before and after."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    monkeypatch.setenv("STUB_MODE", "dirty")
+    assert judged(capfd) == (
+        1,
+        f"{TASK}: mise.lock is what `mise lock` writes today\n",
+        f"{TASK}: the working tree CHANGED during the check —\n"
+        "  it must run entirely in scratch. Before:\n"
+        "    A  mise.lock\n"
+        "    A  mise.toml\n"
+        "  After:\n"
+        "    A  mise.lock\n"
+        "    A  mise.toml\n"
+        "    ?? stray.txt\n",
+    )
+
+
+def test_a_clean_tree_that_changes_says_clean(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A committed tree before the run is spelled `(clean)`."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    commit = [GIT, "commit", "-q", "--no-gpg-sign", "-m", "planted"]
+    subprocess.run(commit, cwd=tree.dir, env=tree.env, check=True)
+    monkeypatch.setenv("STUB_MODE", "dirty")
+    status, _, err = judged(capfd)
+    assert status == 1
+    assert err.endswith(
+        "  it must run entirely in scratch. Before:\n"
+        "    (clean)\n"
+        "  After:\n"
+        "    ?? stray.txt\n"
+    )
+
+
+def test_no_lock_prints_the_skip_line(
+    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+) -> None:
+    """No tracked mise.lock: the task's own guard skips, and the belt never starts."""
+    subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
+    as_mise = task_run(TASK)
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=tmp_path,
+        env=env() | {"ORG_PYTHON": "/nonexistent"} | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{TASK}: no mise.lock tracked, skipped\n",
+    ), done.stderr
