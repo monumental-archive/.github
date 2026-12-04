@@ -520,8 +520,9 @@ jobs:
         if: contains(inputs.classes, 'go-binary')
         # One directory per archive: two legs both ship the same command
         # basename, and a flat extraction would silently overwrite one
-        # leg with another.
-        run: .org-canon/release/unpack-go-legs.sh
+        # leg with another. One reader, belt/release/unpack_go_legs.py.
+        run: |
+          "${ORG_PYTHON}" -I .org-canon/belt unpack-go-legs >> "${GITHUB_ENV}"
       - name: Fetch the inventory plans the build legs emitted
         if: >-
           ${{ contains(inputs.classes, 'rust-crate') ||
