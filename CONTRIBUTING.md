@@ -78,14 +78,13 @@ executable form:
    task shell lives in files (#2189), and a mise task's file holds at
    most **15** lines counted the same way, its opening
    `set -euo pipefail` aside; no mise config carries shell in a `run`.
-   The files already over it are listed by declaring config and task
-   name in `security/task-shell-debt.txt`, which only shrinks the same
-   way. `fix:task-shell` generates that file where none exists,
-   in the pull request that takes the pin, and from then on only
-   lowers a number or removes an entry. Until #2191 deletes that
-   file, an entry whose body is gone or now fits is a notice, not a
-   red, so a change that extracts a body may leave its entry for the
-   file's deletion. Where the logic goes, for a
+   A repository's files already over it when it takes the pin are
+   listed by declaring config and task name in its
+   `security/task-shell-debt.txt`, which only shrinks the same way.
+   `fix:task-shell` generates that file where none exists, in the pull
+   request that takes the pin, and from then on only lowers a number
+   or removes an entry. The canon carries none: every body of its own
+   fits (#2191). Where the logic goes, for a
    block or a body:
    - a block that **judges or emits SLSA evidence** moves to stele,
      one stele issue per capability;

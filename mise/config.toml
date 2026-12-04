@@ -1745,15 +1745,16 @@ dir = "{{cwd}}"
 # dispatching by name is the job, a `# nested-mise: <why>` comment on or
 # above the line answers for it, and stays lintable.
 #
-# The bodies over the ceiling are listed in security/task-shell-debt.txt
-# by declaring config and task name, each with the issue that extracts
-# it. Red on a body over the ceiling and not listed, on a listed body
-# that grew, and on an entry whose body is gone or now fits. No per-task
-# ignore: the debt file is the one exception. Where the logic goes is
-# CONTRIBUTING.md's rule. The selection is every mise config by name and
-# every file in a task directory, tracked only. Universal: a repository
-# with a body over the ceiling carries its own debt file, and one with
-# no mise config skips clean.
+# A repository's bodies over the ceiling are listed in its
+# security/task-shell-debt.txt by declaring config and task name, each
+# with the issue that extracts it; the canon carries none, every body of
+# its own fits (#2191). Red on a body over the ceiling and not listed,
+# on a listed body that grew, and on an entry whose body is gone or now
+# fits. No per-task ignore: the debt file is the one exception. Where
+# the logic goes is CONTRIBUTING.md's rule. The selection is every mise
+# config by name and every file in a task directory, tracked only.
+# Universal: a repository with a body over the ceiling carries its own
+# debt file, and one with no mise config skips clean.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/task-shell"
 
 [tasks."fix:task-shell"]
