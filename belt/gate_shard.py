@@ -83,6 +83,7 @@ from typing import TYPE_CHECKING
 
 from belt import (
     arguments,
+    coverage_measure,
     decoded,
     embedded_shell,
     findings,
@@ -846,8 +847,12 @@ def rust_export(mise: str, task: str) -> int:
     """Keep this row's Rust measurement as a report the coverage job can read.
 
     A row's profiles need its own instrumented binaries, so the row
-    renders them here (coverage-measure.sh rust-export) into the run
-    directory it keeps; elsewhere it does nothing.
+    renders them here (`belt coverage-measure <task> rust-export`) into
+    the run directory it keeps; elsewhere it does nothing. The row runs
+    outside mise, so the measurement is called in this process under
+    the environment mise gives the tree's tasks (`mise env --json`: the
+    tools on PATH, and ORG_COVERAGE_RUN naming the row's run), put back
+    after it.
 
     Returns:
         0, or the export's status.
@@ -860,17 +865,19 @@ def rust_export(mise: str, task: str) -> int:
         or not Path(".coverage-floor").is_file()
     ):
         return 0
-    argv = [
-        mise,
-        "exec",
-        "--",
-        "bash",
-        str(MISE / "coverage-measure.sh"),
-        task,
-        "rust-export",
-    ]
-    sys.stdout.flush()
-    return subprocess.run(argv, check=False).returncode
+    done = subprocess.run(
+        [mise, "env", "--json"], stdout=subprocess.PIPE, text=True, check=False
+    )
+    if done.returncode != 0:
+        return done.returncode
+    try:
+        answer = decoded.as_object(decoded.load_json(done.stdout), "mise env --json")
+    except decoded.UndecodableError as err:
+        findings.finding("", str(err))
+        return 1
+    given = {k: v for k, v in answer.items() if isinstance(v, str)}
+    with coverage_measure.overriding(given):
+        return coverage_measure.main([task, "rust-export"])
 
 
 def first_task(leg: str) -> str:

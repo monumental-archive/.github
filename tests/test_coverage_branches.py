@@ -2,14 +2,15 @@
 
 `audit:coverage-branches` holds the `rust-branches` line of
 `.coverage-floor` on the Monday cron, measured by
-`mise/coverage-measure.sh`'s `rust-branches` leg on the repository's
+`belt coverage-measure`'s `rust-branches` leg on the repository's
 dated nightly; `coverage:adopt` writes that line. The bodies under test
 are the tasks' own files (#2189), run by bash in a planted git tree,
-and they call the real measurement script and the real
-`coverage_floor.py`. Only `cargo` and `rustup` are stubs: cargo answers
-`metadata` with a workspace holding no extension and `llvm-cov` with
-the numbers the row planted, and logs every `llvm-cov` call with the
-toolchain it ran under, so a row can assert which flags reached it.
+and they call the real `belt coverage-branches`, `belt
+coverage-measure` and `coverage_floor.py`. Only `cargo` and `rustup`
+are stubs: cargo answers `metadata` with a workspace holding no
+extension and `llvm-cov` with the numbers the row planted, and logs
+every `llvm-cov` call with the toolchain it ran under, so a row can
+assert which flags reached it.
 
 Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.

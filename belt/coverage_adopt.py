@@ -21,8 +21,8 @@ created.
 tree measures, the pgrx majors, the rust-branches line where the
 repository declares its nightly (#1359) and the go-branches line where
 go.mod is (#1546), then coverage_floor's writer, in this process,
-writes it. coverage-measure.sh runs as a child, and a child's failure
-is the step's status; the go-branches line is
+writes it. `belt coverage-measure` is called in this process, and its
+failure is the step's status; the go-branches line is
 belt/coverage_go_branches.py's, in this process, and its finding is a
 red step.
 """
@@ -30,11 +30,11 @@ red step.
 import argparse
 import os
 import shutil
-import subprocess
 
 from belt import (
     coverage_floor,
     coverage_go_branches,
+    coverage_measure,
     gate_shard,
     rust_task,
     tracked,
@@ -90,27 +90,24 @@ def start() -> int:
     return 0
 
 
-def measured(script: str, *args: str, discover: bool = False) -> str:
-    """Run one of the belt's measuring scripts and read what it printed.
+def measuring(*args: str, discover: bool = False) -> str:
+    """Call `belt coverage-measure` in this process and read what it printed.
+
+    Discovery (ORG_COVERAGE_DISCOVER) is set for the call alone.
 
     Returns:
         Its stdout, trailing newlines dropped, as `$(…)` reads it.
 
     Raises:
-        ChildError: the script failed.
+        ChildError: the measurement failed, with its status.
 
     """
-    env = (os.environ | {"ORG_COVERAGE_DISCOVER": "1"}) if discover else None
-    done = subprocess.run(
-        [str(rust_task.belt() / script), LABEL, *args],
-        stdout=subprocess.PIPE,
-        text=True,
-        env=env,
-        check=False,
-    )
-    if done.returncode:
-        raise ChildError(done.returncode)
-    return done.stdout.rstrip("\n")
+    found = {"ORG_COVERAGE_DISCOVER": "1"} if discover else {}
+    with coverage_measure.overriding(found):
+        status, out = rust_task.call(coverage_measure.main, [LABEL, *args])
+    if status:
+        raise ChildError(status)
+    return out.rstrip("\n")
 
 
 def legs() -> list[str] | None:
@@ -125,16 +122,16 @@ def legs() -> list[str] | None:
             finding.
 
     """
-    if not measured("coverage-measure.sh", "probe", discover=True):
+    if not measuring("probe", discover=True):
         print(NOTHING)
         return None
-    out = [measured("coverage-measure.sh", discover=True)]
-    pgrx = measured("coverage-measure.sh", "pgrx")
+    out = [measuring(discover=True)]
+    pgrx = measuring("pgrx")
     if pgrx:
         out.append(pgrx)
     if tracked.has("Cargo.toml"):
         if os.environ.get("FUZZ_TOOLCHAIN"):
-            out.append(measured("coverage-measure.sh", "rust-branches"))
+            out.append(measuring("rust-branches"))
         else:
             print(NO_NIGHTLY)
     if tracked.has("go.mod"):

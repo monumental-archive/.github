@@ -63,7 +63,8 @@ from belt.tree import MISE
 TABLE = MISE / "audit-legs.toml"
 FLOOR = ".coverage-floor"
 FUZZ_MANIFEST = "fuzz/Cargo.toml"
-# coverage-measure.sh's own sed, line by line.
+# The Go fuzz-target sed coverage-measure.sh carried before #2090, line
+# by line.
 GO_FUZZ = re.compile(
     r"^func (Fuzz[A-Z0-9_][A-Za-z0-9_]*|Fuzz)\([A-Za-z_][A-Za-z0-9_]* \*testing\.F\)",
     re.MULTILINE,
@@ -73,8 +74,8 @@ ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 # One runner's entry: `kind`, `target`, its floor `leg` and, for Go,
 # `package` and `module` (directories from the repository root). The
-# leg is unique per target (coverage-measure.sh refuses two that derive
-# one), so it names the runner's artifacts.
+# leg is unique per target (the measurement refused two that derived
+# one, before #2090), so it names the runner's artifacts.
 Target = dict[str, str]
 
 

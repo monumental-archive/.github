@@ -119,7 +119,7 @@ PYTHONS = ("python", "python3")
 # file it never ran as 0%. relative_files, so the report's paths are the
 # repository's own and Codecov maps them without a fix-up. `patch =
 # subprocess` measures the suite's own Python workers (pytest-xdist's),
-# which run the venv's interpreter; coverage-measure.sh reads the run
+# which run the venv's interpreter; coverage_measure.py reads the run
 # with the same file.
 RC = """\
 [run]

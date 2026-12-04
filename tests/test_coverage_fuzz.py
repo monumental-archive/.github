@@ -1,12 +1,12 @@
 """Table tests for fuzz targets leaving the coverage floor (#2090).
 
-No fuzz target is a leg of the floor: coverage-measure.sh measures no
-fuzz target, coverage:check holds no `fuzz-*` line, coverage:adopt
+No fuzz target is a leg of the floor: `belt coverage-measure` measures
+no fuzz target, coverage:check holds no `fuzz-*` line, coverage:adopt
 writes none, and a floor file that still states one is refused by name.
-The bodies under test are the real `mise/coverage-measure.sh` and the
-`coverage:check` task's own file (#2189), run by bash in a planted git
-tree holding a cargo-fuzz crate and a Go fuzz target. Only the measuring
-tools are stubs (`cargo`, `cargo-fuzz`, `rustup`, `rustc`, the
+Under test are the real `belt coverage-measure`, called in this
+process, and the `coverage:check` task's own file (#2189), run by bash,
+in a planted git tree holding a cargo-fuzz crate and a Go fuzz target.
+Only the measuring tools are stubs (`cargo`, `cargo-fuzz`, `rustup`, `rustc`, the
 toolchain's `llvm-cov`, `go`, `mise`), each logging what it was handed,
 so a row proves no fuzz target was built, replayed or measured.
 
@@ -20,19 +20,19 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import coverage_floor as cf
+from belt import coverage_measure
 from belt.testing.typed_pytest import fixture
 from tests import support
+from tests.test_coverage_tasks import Measured, measure_in
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
-
 BELT = support.MISE
-BASH = support.tool("bash")
 GIT = support.tool("git")
-MEASURE = str(BELT / "coverage-measure.sh")
 
 # The host the stand-in rustc reports (support.rustc_verbose).
 HOST = "x86_64-unknown-linux-gnu"
@@ -175,10 +175,18 @@ class FuzzCase:
     """A planted repository and the stand-in tools, one per row."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
+        self,
+        tmp_path: Path,
+        *,
+        env: support.Env,
+        task_run: support.TaskRunner,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
     ) -> None:
         """Plant an empty repository and the stubs beside it."""
         self.task_run = task_run
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
         self.make_env = env
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
@@ -248,20 +256,19 @@ class FuzzCase:
         self.write("go.mod", "module example.com/x\n")
         self.write("internal/policy/load_test.go", GO_TEST)
 
-    def measure(self, selector: str = "all") -> subprocess.CompletedProcess[str]:
-        """Run coverage-measure.sh with `selector` in the planted tree.
+    def measure(self) -> Measured:
+        """Measure every leg in the planted tree, in this process.
 
         Returns:
-            The finished process.
+            The measurement.
 
         """
-        return subprocess.run(
-            [BASH, MEASURE, "coverage:check", selector],
-            cwd=self.tree,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=False,
+        return measure_in(
+            self.tree,
+            self.env,
+            ["coverage:check", "all"],
+            monkeypatch=self.monkeypatch,
+            capfd=self.capfd,
         )
 
     def check(self) -> subprocess.CompletedProcess[str]:
@@ -313,7 +320,11 @@ class FuzzCase:
 
 @fixture
 def fuzz_case(
-    tmp_path: Path, env: support.Env, task_run: support.TaskRunner
+    tmp_path: Path,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> FuzzCase:
     """Give each row its own FuzzCase.
 
@@ -321,7 +332,9 @@ def fuzz_case(
         The row's FuzzCase.
 
     """
-    return FuzzCase(tmp_path, env=env, task_run=task_run)
+    return FuzzCase(
+        tmp_path, env=env, task_run=task_run, monkeypatch=monkeypatch, capfd=capfd
+    )
 
 
 def test_a_floor_with_no_fuzz_line_passes_and_no_target_is_measured(
@@ -382,10 +395,15 @@ def test_adopt_writes_no_fuzz_line(
     assert fuzz_case.fuzz_calls() == NO_LINES
 
 
-def test_the_fuzz_selector_is_gone(fuzz_case: FuzzCase) -> None:
-    """`fuzz` is no leg the script accepts, so no caller can ask for one."""
+def test_the_fuzz_selector_is_gone(
+    fuzz_case: FuzzCase, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`fuzz` is no leg the command accepts, so no caller can ask for one."""
     fuzz_case.both()
-    done = fuzz_case.measure("fuzz")
-    assert done.returncode == 1, done.stdout
-    assert "unknown leg selector 'fuzz'" in done.stderr
+    usage = 2
+    capfd.readouterr()
+    with pytest.raises(SystemExit) as stopped:
+        coverage_measure.main(["coverage:check", "fuzz"])
+    assert stopped.value.code == usage
+    assert "argument selector: invalid choice: 'fuzz'" in capfd.readouterr().err
     assert fuzz_case.fuzz_calls() == NO_LINES

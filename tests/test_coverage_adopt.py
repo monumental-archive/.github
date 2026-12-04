@@ -1,16 +1,14 @@
 """Table tests for `belt coverage-adopt`, coverage:adopt's two steps (#1667, #2191).
 
-Each row plants a git tree and a belt whose measuring script,
-`coverage-measure.sh`, is a stub that logs how it was called and prints
-the row's planted lines, and puts a stand-in for
-`coverage_go_branches.measured` that logs its call the same way; then
-calls the
-command's `main` in this process from the tree and asserts its status,
-stdout and stderr. The floor itself is written by coverage_floor's
-writer, for real: `start`'s refusal and its empty floor, `write`'s
-nothing-to-measure, each leg it adds by what the tree tracks, a
-measuring script's failure, a git that cannot answer, and the step a
-caller must name.
+Each row plants a git tree, a stand-in for `belt coverage-measure`'s
+`main` (called in this process) and one for
+`coverage_go_branches.measured`; both log how they were called and
+print the row's planted lines. The row calls the command's `main` in
+this process from the tree and asserts its status, stdout and stderr.
+The floor itself is written by coverage_floor's writer, for real:
+`start`'s refusal and its empty floor, `write`'s nothing-to-measure,
+each leg it adds by what the tree tracks, a measurement's failure, a
+git that cannot answer, and the step a caller must name.
 
 The whole measurement, through the real scripts, is held by the
 coverage:adopt rows of tests/test_coverage_tasks.py,
@@ -24,27 +22,42 @@ from pathlib import Path
 
 import pytest
 
-from belt import coverage_adopt, coverage_go_branches
+from belt import coverage_adopt, coverage_go_branches, coverage_measure
 from belt.testing.typed_pytest import fixture
 from tests import support
 
-# A measuring script: logs its arguments, ORG_COVERAGE_DISCOVER and the
-# task it reports for, prints the lines planted for its selector, and
-# exits with STUB_FAIL's status where the row names its selector there.
-MEASURE = """\
-#!/usr/bin/env bash
-selector=${2:-all}
-echo "${0##*/} $* discover=${ORG_COVERAGE_DISCOVER:-} task=${MISE_TASK_NAME:-}" \\
-  >> "${STUB_LOG}"
-[[ ${STUB_FAIL:-} != "${selector}" ]] || exit 3
-case "${selector}" in
-  probe) printf '%s' "${STUB_PROBE:-}" ;;
-  all) printf '%s\\n\\n' "${STUB_LEGS:-}" ;;
-  pgrx) printf '%s' "${STUB_PGRX:-}" ;;
-  rust-branches) echo "rust-branches 77.0" ;;
-  *) exit 99 ;;
-esac
-"""
+# The OUTPUT for each selector `belt coverage-measure` is asked for, as
+# the planted variable names it; `all` ends in a blank line.
+PLANTED_OUTPUT = {"probe": "STUB_PROBE", "all": "STUB_LEGS", "pgrx": "STUB_PGRX"}
+MEASURE_FAILED = 3
+
+
+def measure(argv: list[str]) -> int:
+    """Stand in for `belt coverage-measure`'s `main`.
+
+    Logs its arguments, ORG_COVERAGE_DISCOVER and the task it reports
+    for, prints the lines planted for its selector, and fails where the
+    row names its selector in STUB_FAIL.
+
+    Returns:
+        0, or MEASURE_FAILED.
+
+    """
+    selector = argv[1] if len(argv) > 1 else "all"
+    with Path(os.environ["STUB_LOG"]).open("a", encoding="utf-8") as log:
+        log.write(
+            f"coverage-measure {' '.join(argv)}"
+            f" discover={os.environ.get('ORG_COVERAGE_DISCOVER', '')}"
+            f" task={os.environ.get('MISE_TASK_NAME', '')}\n"
+        )
+    if os.environ.get("STUB_FAIL") == selector:
+        return MEASURE_FAILED
+    if selector == "rust-branches":
+        sys.stdout.write("rust-branches 77.0\n")
+        return 0
+    planted = os.environ.get(PLANTED_OUTPUT[selector], "")
+    sys.stdout.write(f"{planted}\n\n" if selector == "all" else planted)
+    return 0
 
 
 def go_branches() -> str | None:
@@ -92,7 +105,6 @@ class Planted:
         self.track = track
         belt_dir = belt(
             tmp_path / "canon",
-            stubs={"coverage-measure.sh": MEASURE},
         )
         monkeypatch.setattr(coverage_go_branches, "measured", go_branches)
         bin_dir = tmp_path / "bin"
@@ -107,6 +119,7 @@ class Planted:
         monkeypatch.setenv("MISE_TASK_NAME", "")
         monkeypatch.delenv("MISE_TASK_NAME")
         monkeypatch.chdir(self.tree)
+        monkeypatch.setattr(coverage_measure, "main", measure)
 
     def files(self, *names: str) -> None:
         """Plant and track `names` in the tree."""
@@ -177,9 +190,9 @@ def call(script: str, *args: str, discover: bool = False) -> str:
 
 USAGE = 2  # argparse's status for a command line it refuses
 WRONG: list[list[str]] = [[], ["adopt"]]
-PROBED = call("coverage-measure.sh", "probe", discover=True)
-ALL = call("coverage-measure.sh", discover=True)
-PGRX = call("coverage-measure.sh", "pgrx")
+PROBED = call("coverage-measure", "probe", discover=True)
+ALL = call("coverage-measure", discover=True)
+PGRX = call("coverage-measure", "pgrx")
 GO_BRANCHES = "measured task=coverage:adopt"
 
 
@@ -321,7 +334,7 @@ def test_write_with_the_nightly_adds_the_rust_branches_line(
             "coverage-floor: adopted .coverage-floor: rust 88.0 (measured 90.0),"
             " rust-branches 75.0 (measured 77.0)\n"
         ),
-        [PROBED, ALL, PGRX, call("coverage-measure.sh", "rust-branches")],
+        [PROBED, ALL, PGRX, call("coverage-measure", "rust-branches")],
     )
 
 

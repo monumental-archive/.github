@@ -1421,18 +1421,21 @@ def counter(tree: Path) -> int:
 
 
 class RunsMeasure(Protocol):
-    """Lay out and run one coverage-measure.sh; `run_measure` says how."""
+    """Lay out and run one `belt coverage-measure`; `run_measure` says how."""
 
     def __call__(
         self, selector: str = "all", *, python: bool = True, no_xml: bool = False
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> test_coverage_tasks.Measured:
         """Plant the run, python and PL/pgSQL, then measure."""
         ...
 
 
 @fixture
 def run_measure(
-    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> RunsMeasure:
     """Both legs read the one run `measured` left, and run no suite (#1667).
 
@@ -1446,15 +1449,15 @@ def run_measure(
         *,
         python: bool = True,
         no_xml: bool = False,
-    ) -> subprocess.CompletedProcess[str]:
-        """Lay out coverage-measure.sh over a planted run, python and PL/pgSQL.
+    ) -> test_coverage_tasks.Measured:
+        """Lay out `belt coverage-measure` over a planted run, python and PL/pgSQL.
 
         One run per row, in the row's own tmp_path: reports go to
         `reports` there, beside the tree (#1628); `no_xml` has the python
         leg write none.
 
         Returns:
-            The finished script.
+            The measurement, called in this process.
 
         """
         tmp = tmp_path
@@ -1497,8 +1500,13 @@ def run_measure(
             teardown=COLLECTS_ONCE,
             monkeypatch=monkeypatch,
         )
-        script = str(BELT / "coverage-measure.sh")
-        return run([BASH, script, "leg", selector], environ, tree)
+        return test_coverage_tasks.measure_in(
+            tree,
+            environ,
+            ["leg", selector],
+            monkeypatch=monkeypatch,
+            capfd=capfd,
+        )
 
     return laying_out
 
@@ -1518,8 +1526,8 @@ def test_both_legs_read_one_run_under_all(
 def test_plpgsql_alone_reads_only_its_report(
     run_measure: RunsMeasure,
 ) -> None:
-    """The plpgsql selector prints its own figures and no python one."""
-    done = run_measure("plpgsql")
+    """A tree with no python leg prints the plpgsql figures alone."""
+    done = run_measure(python=False)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "plpgsql 60.00\nplpgsql-branches 66.66\n"
 

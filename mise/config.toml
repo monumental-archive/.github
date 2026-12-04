@@ -3685,7 +3685,7 @@ depends = [{ task = "test", optional = true }]
 # the run is local; the Codecov upload (the badge) lives in ci.yml as a
 # separate non-blocking job, which uploads the reports THIS run wrote.
 #
-# The measurement is mise/coverage-measure.sh, shared with
+# The measurement is belt/coverage_measure.py, shared with
 # `belt derive-coverage-floor`, so the number enforced here, the
 # number the floor is derived from and the reports the badge uploads
 # cannot come from different flags (#707) —
@@ -4145,13 +4145,14 @@ dir = "{{cwd}}"
 # repository's test time on every pull request: the gate keeps its line
 # leg, and the branch floor is held here, on the Monday cron, on the
 # nightly the repository already declares for audit:fuzz. The
-# measurement is coverage-measure.sh's `rust-branches` leg, over the
+# measurement is `belt coverage-measure`'s `rust-branches` leg, over the
 # workspace and exclusions the gate's `rust` leg uses (one function), and
 # the floor is the `rust-branches` line coverage:adopt derived — read
 # through coverage_floor.py, so a hand-typed line is refused as drift
 # here exactly as the gate's legs are in the gate. Reopen: `--branch` on
 # stable, when this becomes one flag on the gate's leg
-# (docs/tooling-verdicts.md).
+# (docs/tooling-verdicts.md). The body is `belt coverage-branches`
+# behind the task's Cargo.toml guard (#2191).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/coverage-branches"
 
 [tasks."audit:coverage-go-branches"]

@@ -45,21 +45,20 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import coverage_floor, findings, rust_task, typed_std
+from belt import coverage_floor, coverage_measure, findings, rust_task, typed_std
 from belt.release import coverage_figures as figures
 
 LABEL = figures.LABEL
-MEASURE = "coverage-measure.sh"
 NO_FORGE = "no GH_TOKEN or GITHUB_REPOSITORY"
 # coverage:check's own output is the log's, as `>&2` made it.
 STDERR = 2
 
 
 class ChildError(Exception):
-    """A measuring child failed; its status is the step's."""
+    """A measurement failed; its status is the step's."""
 
     def __init__(self, status: int) -> None:
-        """Keep the child's status."""
+        """Keep the measurement's status."""
         super().__init__(status)
         self.status = status
 
@@ -113,8 +112,8 @@ def read(sha: str, leg: str = "") -> str:
     return legs
 
 
-def child(*args: str) -> str:
-    """Run the belt's coverage measurement and read what it printed.
+def measuring(*args: str) -> str:
+    """Call `belt coverage-measure` in this process and read what it printed.
 
     Returns:
         Its stdout, trailing newlines dropped, as `$(…)` reads it.
@@ -123,16 +122,10 @@ def child(*args: str) -> str:
         ChildError: it failed.
 
     """
-    sys.stderr.flush()
-    done = subprocess.run(
-        [str(rust_task.belt() / MEASURE), LABEL, *args],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if done.returncode:
-        raise ChildError(done.returncode)
-    return done.stdout.rstrip("\n")
+    status, out = rust_task.call(coverage_measure.main, [LABEL, *args])
+    if status:
+        raise ChildError(status)
+    return out.rstrip("\n")
 
 
 def measured(sha: str) -> str | None:
@@ -169,7 +162,7 @@ def extension(sha: str) -> str:
         The `pgrx-pgNN` leg lines; empty where there is no extension.
 
     """
-    majors = child("pgrx-majors").split()
+    majors = measuring("pgrx-majors").split()
     if not majors:
         return ""
     read_legs = [read(sha, f"pgrx-pg{major}") for major in majors]
@@ -183,7 +176,7 @@ def extension(sha: str) -> str:
         " measuring every major",
         file=sys.stderr,
     )
-    return child("pgrx")
+    return measuring("pgrx")
 
 
 def emit(files: str) -> None:

@@ -1,6 +1,6 @@
 """Measure a repository's PL/pgSQL statement and branch coverage.
 
-Org canon (#1547). The `plpgsql` leg of `coverage-measure.sh`: the belt
+Org canon (#1547). The `plpgsql` leg of `belt coverage-measure`: the belt
 delivers this reader, the repository supplies the database. The figures
 are plpgsql_check's own (`plpgsql_coverage_statements` and
 `plpgsql_coverage_branches`), read from a test database that preloads

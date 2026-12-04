@@ -149,9 +149,12 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import findings, tracked, typed_std
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 NAME = "gate-cache-key"
 
@@ -310,8 +313,11 @@ def directory_digest(verbose: str) -> str:
     return rustc_digest(verbose)[:DIGEST_HEX]
 
 
-def rustc_verbose() -> str:
+def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
     """Ask the `rustc` on PATH for its full version.
+
+    `env` is the one rustc runs under (a RUSTUP_TOOLCHAIN naming the
+    toolchain asked of a rustup proxy); None, this process's.
 
     Returns:
         What `rustc -vV` printed.
@@ -327,7 +333,9 @@ def rustc_verbose() -> str:
             " must name the compiler that fills it"
         )
         raise ValueError(msg)
-    done = subprocess.run([RUSTC, "-vV"], capture_output=True, text=True, check=False)
+    done = subprocess.run(
+        [RUSTC, "-vV"], capture_output=True, text=True, env=env, check=False
+    )
     if done.returncode != 0:
         msg = f"{RUSTC} -vV exited {done.returncode}: {done.stderr.strip()}"
         raise ValueError(msg)

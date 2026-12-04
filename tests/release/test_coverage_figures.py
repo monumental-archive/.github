@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import coverage_floor
+from belt import coverage_floor, coverage_measure
 from belt.release import coverage_figures as figures
 from belt.release import derive_coverage_floor
 from belt.testing.typed_pytest import fixture
@@ -198,7 +198,7 @@ def test_judge_refusals_say_why(
     assert said in str(raised.value)
 
 
-# The file holds coverage-measure.sh's leg lines and nothing else.
+# The file holds `belt coverage-measure`'s leg lines and nothing else.
 def test_the_lines_come_back_as_written() -> None:
     """Read out of the zip, newline-terminated."""
     assert figures.figures(figures.unpack(zipped(LEGS))) == LEGS
@@ -286,7 +286,7 @@ def test_exactly_the_leg(text: str, said: str) -> None:
 
 # `belt derive-coverage-floor`, in process: the forge (`gh`), the gate's
 # measurement (`mise run coverage:check`) and the extension's
-# (`coverage-measure.sh`) are stubs; the floor is written by
+# (`belt coverage-measure`'s `main`) are stubs; the floor is written by
 # coverage_floor's writer, for real.
 
 # The forge: answers from files the row planted beside it, keyed by the
@@ -315,38 +315,49 @@ echo "gh: Not Found (HTTP 404)" >&2
 exit 1
 """
 
-# The measurement script, as the command calls it: `pgrx-majors` names
-# the planted majors (or fails with 5 where STUB_MAJORS_FAIL is set),
-# and `pgrx` prints the extension's planted legs, or fails loudly where
-# the row says nothing may be measured. The gate's own legs are never
-# asked of it outside mise (#1667): the command measures them through
-# `mise run coverage:check`, and a direct call for them here is red by
-# name.
-MEASURE = """\
-#!/usr/bin/env bash
-case "$2" in
-  pgrx-majors)
-    [[ -z ${STUB_MAJORS_FAIL:-} ]] || exit 5
-    [[ -z ${STUB_MAJORS:-} ]] || printf '%s\\n' ${STUB_MAJORS}
-    exit 0
-    ;;
-  pgrx) ;;
-  *)
-    echo "coverage-measure.sh measured outside mise: no run to read" >&2
-    exit 98
-    ;;
-esac
-echo pgrx >> "${STUB_DIR}/measured.log"
-if [[ -n ${STUB_NO_MEASURE:-} ]]; then
-  echo "the stub measurement (pgrx) was called" >&2
-  exit 97
-fi
-printf '%s' "${STUB_PGRX_LEGS}"
-"""
+# `belt coverage-measure`, as the command calls it in process:
+# `pgrx-majors` names the planted majors (or fails with 5 where
+# STUB_MAJORS_FAIL is set), and `pgrx` prints the extension's planted
+# legs, or fails loudly where the row says nothing may be measured. The
+# gate's own legs are never asked of it outside mise (#1667): the
+# command measures them through `mise run coverage:check`, and a direct
+# call for them here is red by name.
+# The statuses the stand-in fails with: `pgrx-majors` refused, a leg
+# asked for outside mise, a measurement the row forbids.
+MAJORS_FAILED = 5
+OUTSIDE_MISE = 98
+MEASURED_WHEN_FORBIDDEN = 97
+
+
+def measure(argv: list[str]) -> int:
+    """Stand in for `belt coverage-measure`'s `main`.
+
+    Returns:
+        Its status.
+
+    """
+    selector = argv[1]
+    if selector == "pgrx-majors":
+        if os.environ.get("STUB_MAJORS_FAIL"):
+            return MAJORS_FAILED
+        for major in os.environ.get("STUB_MAJORS", "").split():
+            print(major)
+        return 0
+    if selector != "pgrx":
+        print("coverage-measure measured outside mise: no run to read", file=sys.stderr)
+        return OUTSIDE_MISE
+    with (Path(os.environ["STUB_DIR"]) / "measured.log").open("a") as log:
+        log.write("pgrx\n")
+    if os.environ.get("STUB_NO_MEASURE"):
+        print("the stub measurement (pgrx) was called", file=sys.stderr)
+        return MEASURED_WHEN_FORBIDDEN
+    sys.stdout.write(os.environ["STUB_PGRX_LEGS"])
+    return 0
+
 
 # `mise run coverage:check`, the command's own measurement of the gate's
 # legs (#1667): logged as `all`, they land in coverage-figures.txt
-# under ORG_COVERAGE_REPORTS, where coverage-measure.sh's `reports`
+# under ORG_COVERAGE_REPORTS, where `belt coverage-measure`'s `reports`
 # path writes them; or it fails loudly where the row says nothing may
 # be measured, or as coverage:check does where STUB_CHECK_FAIL is set.
 MISE = """\
@@ -362,8 +373,6 @@ printf '%s' "${STUB_LEGS}" > "${ORG_COVERAGE_REPORTS}/coverage-figures.txt"
 """
 
 PGRX_LEGS = "pgrx-pg17 96.5\npgrx-pg18 96.25\n"
-# The status the stub's `pgrx-majors` fails with.
-MAJORS_FAILED = 5
 # What the stub measurement was asked for: the gate's legs, or the
 # extension's.
 MEASURED_ALL: list[str] = ["all"]
@@ -386,8 +395,8 @@ class Derive:
         self.capfd = capfd
         self.monkeypatch = monkeypatch
         self.base = Path(str(tmp_path))
-        belt_dir = belt(self.base / "canon", stubs={"coverage-measure.sh": MEASURE})
-        (belt_dir / "coverage-measure.sh").chmod(0o755)
+        belt_dir = belt(self.base / "canon")
+        monkeypatch.setattr(coverage_measure, "main", measure)
         self.stubs = self.base / "stubs"
         self.stubs.mkdir()
         for path, text in ((self.stubs / "gh", GH), (self.stubs / "mise", MISE)):
@@ -670,7 +679,7 @@ def test_a_failed_measurement_fails_the_step(
 def test_a_failed_majors_listing_is_the_steps_status(
     derive_state: Derive, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """coverage-measure.sh's own status, as `set -e` gave it."""
+    """The measurement's own status is the step's."""
     derive_state.offer("", LEGS)
     monkeypatch.setenv("STUB_MAJORS_FAIL", "1")
     status, _, err = derive_state.derive(measure=False)

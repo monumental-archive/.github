@@ -22,7 +22,10 @@ say so, and only those shapes are read.
   element (one word) of a list or tuple, wherever it stands: an argv,
   a module constant splatted later (`[*SHFMT, "-"]`), a list a
   wrapper runs (`rust_task.run([cargo, ...])`). A module name bound
-  to a string constant reads as that string.
+  to a string constant reads as that string. A list headed `cargo`
+  whose second element is a literal word also calls `cargo-<word>`:
+  `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov plugin, as
+  gate_tools.py reads `cargo llvm-cov` in shell.
 - A TASK runs when it is a string inside a subprocess call's
   arguments (`mise run audit:deny`, #1903).
 - An IMPORT is every `import` and `from ... import`, at any depth.
@@ -37,6 +40,7 @@ Stdlib plus belt/call_names.py.
 """
 
 import ast
+import re
 from typing import NamedTuple
 
 from belt import call_names
@@ -58,6 +62,11 @@ LOOKUPS = frozenset({
 # PATH (belt/tool_python.py).
 VENV_CHECK = "belt.tool_python.check"
 VENV_CHECK_COMMAND = 1
+
+# The command whose literal second word names a plugin it runs, and
+# the shape of that word.
+CARGO = "cargo"
+SUBCOMMAND = re.compile(r"[a-z][a-z0-9-]*")
 
 # The one way a helper names a script it runs (belt/belt_scripts.py).
 LOCATOR = "belt.belt_scripts.script"
@@ -170,6 +179,9 @@ def calls(tree: ast.Module) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
             head = literal(node.elts[0], names)
+            sub = literal(node.elts[1], names) if len(node.elts) > 1 else None
+            if head == CARGO and sub and SUBCOMMAND.fullmatch(sub):
+                out.add(f"{CARGO}-{sub}")
         elif isinstance(node, ast.Call) and node.args:
             called = qualify(node.func)
             head = literal(node.args[0], names) if called in found else None

@@ -8,7 +8,7 @@ under coverage.py and prints `python <percent>` and `python-branches
 
 The tasks under test are their own files (#2189), run by bash in a
 planted git tree, not copies of them, and they call the real
-`mise/coverage-measure.sh`. Only the measuring tools are stubs
+`belt coverage-measure`. Only the measuring tools are stubs
 (`coverage`, `go`, and `mise`'s read of the test task), each
 answering with a planted number, so a row states the measurement and
 asserts what the gate does with it.
@@ -24,11 +24,11 @@ import sys
 import tempfile
 from decimal import Decimal
 from pathlib import Path
-from typing import TypedDict, Unpack
+from typing import NamedTuple, TypedDict, Unpack
 
 import pytest
 
-from belt import coverage_floor, decoded, workflow_yaml
+from belt import coverage_floor, coverage_measure, decoded, workflow_yaml
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -38,6 +38,45 @@ BASH = support.tool("bash")
 GIT = support.tool("git")
 
 CONFIG = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
+
+
+class Measured(NamedTuple):
+    """One in-process measurement: its status and what it printed."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+def measure_in(
+    tree: Path,
+    environ: dict[str, str],
+    argv: list[str],
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Measured:
+    """Call `belt coverage-measure` in this process, in a planted tree.
+
+    The process's environment is exactly `environ`, as a child's would
+    be, and the tree is the working directory; both are put back after
+    the row. Its tools' output reaches the descriptors, so capfd reads
+    it with the command's own.
+
+    Returns:
+        The status and the two streams.
+
+    """
+    for name in list(os.environ):
+        if name not in environ:
+            monkeypatch.delenv(name)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(tree)
+    capfd.readouterr()
+    status = coverage_measure.main(argv)
+    out, err = capfd.readouterr()
+    return Measured(status, out, err)
 
 
 def floor_of(*legs: str) -> str:
@@ -894,11 +933,17 @@ def test_report_task_is_gone() -> None:
     )
 
 
-def reports(tree: Path, *, env: support.Env) -> subprocess.CompletedProcess[str]:
+def reports(
+    tree: Path,
+    *,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Measured:
     """Run the `reports` selector in a planted tree.
 
     Returns:
-        The finished process.
+        The measurement.
 
     """
     environ = env()
@@ -906,13 +951,12 @@ def reports(tree: Path, *, env: support.Env) -> subprocess.CompletedProcess[str]
         "ORG_BELT_DIR": str(BELT),
         "ORG_COVERAGE_REPORTS": str(tree.parent / "reports"),
     }
-    return subprocess.run(
-        [BASH, str(BELT / "coverage-measure.sh"), "coverage:test", "reports"],
-        cwd=tree,
-        env=environ,
-        capture_output=True,
-        text=True,
-        check=False,
+    return measure_in(
+        tree,
+        environ,
+        ["coverage:test", "reports"],
+        monkeypatch=monkeypatch,
+        capfd=capfd,
     )
 
 
@@ -945,7 +989,11 @@ def test_a_stale_report_in_a_named_directory_is_not_listed(
         assert not stale.exists()
 
 
-def test_a_run_that_measured_nothing_is_refused(env: support.Env) -> None:
+def test_a_run_that_measured_nothing_is_refused(
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     """No leg lines: refused before any report is read."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "tree"
@@ -953,7 +1001,7 @@ def test_a_run_that_measured_nothing_is_refused(env: support.Env) -> None:
         (Path(tmp) / "reports").mkdir()
         (Path(tmp) / "reports" / "coverage.xml").write_text("x\n", "utf-8")
         subprocess.run([GIT, "init", "-q"], cwd=tree, env=env(), check=True)
-        done = reports(tree, env=env)
+        done = reports(tree, env=env, monkeypatch=monkeypatch, capfd=capfd)
     assert done.returncode == 1
     assert not done.stdout
     assert (
@@ -987,8 +1035,12 @@ def test_child():
 
 
 def run_python_leg(
-    cwd: str, *, env: support.Env
-) -> tuple[subprocess.CompletedProcess[str], bool]:
+    cwd: str,
+    *,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> tuple[Measured, bool]:
     """Measure a planted tree's python leg with the real coverage.py.
 
     The tree tracks `sub/helper.py` and an empty floor. The suite, one
@@ -1041,13 +1093,12 @@ def run_python_leg(
             capture_output=True,
             check=True,
         )
-        done = subprocess.run(
-            [BASH, str(BELT / "coverage-measure.sh"), "coverage:test", "python"],
-            cwd=tree,
-            env=environ,
-            capture_output=True,
-            text=True,
-            check=False,
+        done = measure_in(
+            tree,
+            environ,
+            ["coverage:test", "all"],
+            monkeypatch=monkeypatch,
+            capfd=capfd,
         )
         return done, (Path(tmp) / "reports" / "coverage.xml").is_file()
 
@@ -1073,9 +1124,13 @@ def _pytest_tool() -> None:
 
 
 @pytest.mark.usefixtures("_pytest_tool")
-def test_a_child_run_from_a_subdirectory_is_red_by_name(env: support.Env) -> None:
+def test_a_child_run_from_a_subdirectory_is_red_by_name(
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     """The belt's words, the recorded file, and the remedy."""
-    done, wrote = run_python_leg("sub", env=env)
+    done, wrote = run_python_leg("sub", env=env, monkeypatch=monkeypatch, capfd=capfd)
     assert done.returncode == 1, done.stderr
     assert NO_SOURCE_MSG in done.stderr
     assert not done.stdout
@@ -1083,9 +1138,13 @@ def test_a_child_run_from_a_subdirectory_is_red_by_name(env: support.Env) -> Non
 
 
 @pytest.mark.usefixtures("_pytest_tool")
-def test_the_same_child_from_the_root_renders_the_report(env: support.Env) -> None:
+def test_the_same_child_from_the_root_renders_the_report(
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     """Control: started from the root, it measures and renders."""
-    done, wrote = run_python_leg(".", env=env)
+    done, wrote = run_python_leg(".", env=env, monkeypatch=monkeypatch, capfd=capfd)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "python 100.0\npython-branches 100.0\n"
     assert wrote

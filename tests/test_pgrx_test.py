@@ -20,9 +20,9 @@ The stub `cargo pgrx test` writes a profile where LLVM_PROFILE_FILE
 points, unless the row plants none, and the stub `cargo llvm-cov
 report` writes the lcov lines the row plants.
 
-The rows that drive coverage-measure.sh and the coverage:check task
-run them in bash, over a planted belt whose pgrx_env.py and
-pgrx_postgres.py are stand-ins of the same shape.
+The rows that call `belt coverage-measure` call it in this process;
+the coverage:check task's rows run it in bash, over a planted belt
+whose pgrx_env.py and pgrx_postgres.py are stand-ins of the same shape.
 
 Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
@@ -48,6 +48,7 @@ from belt import (
 )
 from belt.testing.typed_pytest import fixture
 from tests import support
+from tests.test_coverage_tasks import Measured, measure_in
 
 # The suites run, one per major, pg17 and pg18.
 SUITES = 2
@@ -1040,9 +1041,9 @@ def test_a_value_that_is_not_the_plans_shape_is_refused(
 class CoverageTasks:
     """coverage:check leaves the extension to test:pgrx; `pgrx` measures it.
 
-    These rows drive coverage-measure.sh and the coverage:check task in
-    bash, over a planted belt whose pgrx_env.py and pgrx_postgres.py are
-    the stand-ins above.
+    These rows call `belt coverage-measure` in this process, and run the
+    coverage:check task in bash, over a planted belt whose pgrx_env.py
+    and pgrx_postgres.py are the stand-ins above.
     """
 
     def __init__(
@@ -1117,14 +1118,27 @@ class CoverageTasks:
         )
         return done, self.planted.log.read_text(encoding="utf-8").splitlines()
 
-    def measure(self, caller: str, selector: str) -> list[str]:
-        """Spell coverage-measure.sh's call for one selector.
+    def measure(
+        self,
+        argv: list[str],
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+        **env: str,
+    ) -> tuple[Measured, list[str]]:
+        """Call `belt coverage-measure` in this process, in the planted tree.
 
         Returns:
-            The argv bash runs.
+            The measurement and the stubs' call log.
 
         """
-        return [str(self.belt / "coverage-measure.sh"), caller, selector]
+        done = measure_in(
+            self.planted.tree,
+            self.env | env,
+            argv,
+            monkeypatch=monkeypatch,
+            capfd=capfd,
+        )
+        return done, self.planted.log.read_text(encoding="utf-8").splitlines()
 
 
 @fixture
@@ -1216,10 +1230,12 @@ def test_coverage_exclude_naming_the_extension_is_refused(
 
 def test_the_pgrx_selector_prints_one_line_per_declared_major(
     coverage_tasks: CoverageTasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Every major, measured, stdout holding the leg lines and no more."""
-    done, log = coverage_tasks.run_bash(
-        coverage_tasks.measure("coverage:adopt", "pgrx"), ORG_PGRX_MAJOR="18"
+    done, log = coverage_tasks.measure(
+        ["coverage:adopt", "pgrx"], monkeypatch, capfd, ORG_PGRX_MAJOR="18"
     )
     assert done.returncode == 0, done.stderr
     want = ["pgrx-pg17 77.77777777777777", "pgrx-pg18 77.77777777777777"]
@@ -1230,19 +1246,25 @@ def test_the_pgrx_selector_prints_one_line_per_declared_major(
 
 def test_the_majors_selector_lists_what_the_pgrx_selector_measures(
     coverage_tasks: CoverageTasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """pgrx-majors: the same majors, one per line, and no suite run (#1692)."""
-    done, log = coverage_tasks.run_bash(
-        coverage_tasks.measure("release:coverage-floor", "pgrx-majors")
+    done, log = coverage_tasks.measure(
+        ["release:coverage-floor", "pgrx-majors"], monkeypatch, capfd
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout == "17\n18\n"
     assert not suites(log), log
 
 
-def test_the_pgrx_selector_holds_no_floor(coverage_tasks: CoverageTasks) -> None:
+def test_the_pgrx_selector_holds_no_floor(
+    coverage_tasks: CoverageTasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     """Adoption and the release derive the floor; measuring is not holding."""
     coverage_tasks.planted.floor()
-    done, _ = coverage_tasks.run_bash(coverage_tasks.measure("coverage:adopt", "pgrx"))
+    done, _ = coverage_tasks.measure(["coverage:adopt", "pgrx"], monkeypatch, capfd)
     assert done.returncode == 0, done.stderr
     assert "below its derived floor" not in done.stderr
