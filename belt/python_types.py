@@ -53,14 +53,13 @@ from belt import (
     python_populations,
     python_roots,
     python_types_seams,
+    selections,
     tool_python,
-    tracked,
 )
 from belt.tree import MISE
 
 # Every tracked Python source and stub, less a vendored tree: the task
 # file's guard lists the same, and skips clean when it is empty.
-PATHSPECS = (":!vendor/**", "*.py", "*.pyi")
 
 
 def pinned(belt: Path) -> str:
@@ -223,7 +222,7 @@ def main(argv: list[str]) -> int:
     )
     parser.parse_args(argv)
     task = findings.task_name()
-    files = tracked.tracked(*PATHSPECS)
+    files = selections.selected("python")
     belt = Path(os.environ.get("ORG_BELT_DIR") or MISE)
     found = pinned_mypy(belt)
     runs = None if found is None else interpreters(task, files)

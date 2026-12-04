@@ -4,7 +4,7 @@ tracked=() && org_tracked_read tracked ':!vendor/**'
 # shfmt --find prints the list's shell files; given no list it walks the directory.
 listed=$([[ -z ${tracked[0]+set} ]] || printf '%s\0' "${tracked[@]}" | xargs -0 shfmt --find 2> /dev/null)
 scripts=() && while IFS= read -r f; do [[ -z ${f} ]] || scripts+=("${f}"); done <<< "${listed}"
-flows=() && org_nul_read flows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" action-files workflows
+flows=() && org_nul_read flows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections workflows
 [[ -n ${flows[0]+set} || -n ${scripts[0]+set} ]] || {
   echo "lint:bash-portability: nothing to check, skipped"
   exit 0

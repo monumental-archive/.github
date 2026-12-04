@@ -1,12 +1,15 @@
-"""Table tests for belt/action_files.py, the one selection (#1448, #2007).
+"""Table tests for belt/selections.py, the one selection of each kind.
 
 Each row calls the command's `main` in this process, in a planted git
 tree: every selection prints its tracked files NUL-separated, in the
 order the selections are named; an empty tree prints nothing and
 passes; a tree git cannot read is a finding naming the selection; an
-unknown selection is a usage error. Which files each selection takes
-(by file name, at any depth, outside vendor/, tracked only) is
-tests/test_action_lints.py's `test_action_files_at_any_depth_and_nothing_else`.
+unknown selection is a usage error (#1448, #2007). Which files the
+action selection takes (by file name, at any depth, outside vendor/,
+tracked only) is tests/test_action_lints.py's
+`test_action_definitions_at_any_depth_and_nothing_else`; which files
+each other kind takes, and leaves, is `test_each_kind_selects_its_own`
+here (#2295).
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -16,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import action_files
+from belt import selections
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
@@ -72,7 +75,7 @@ def planted(
 
 
 @pytest.mark.parametrize(
-    ("selections", "want"),
+    ("names", "want"),
     [
         (["workflows"], [".github/workflows/ci.yml"]),
         (["actions"], [".github/workflows/ci.yml", "actions/x/action.yml"]),
@@ -92,14 +95,14 @@ def planted(
     ],
 )
 def test_each_selection_prints_its_files(
-    selections: list[str],
+    names: list[str],
     want: list[str],
     planted: Path,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """NUL-separated, every entry terminated, in the order named."""
     assert planted.is_dir()
-    status = action_files.main(selections)
+    status = selections.main(names)
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert out == "".join(f"{path}\0" for path in want)
@@ -114,7 +117,7 @@ def test_an_empty_tree_prints_nothing(
     """Nothing selected is an empty list, not a failure."""
     plant(tmp_path, {"README.md": ""}, track)
     monkeypatch.chdir(tmp_path)
-    status = action_files.main(["actions"])
+    status = selections.main(["actions"])
     assert (status, capfd.readouterr()) == (0, ("", ""))
 
 
@@ -127,7 +130,7 @@ def test_a_name_is_printed_as_on_disk(
     """A name with a space and a non-ASCII letter is one entry, unquoted."""
     plant(tmp_path, {".github/workflows/a b\u00e9.yml": ""}, track)
     monkeypatch.chdir(tmp_path)
-    status = action_files.main(["workflows"])
+    status = selections.main(["workflows"])
     out, _err = capfdbinary.readouterr()
     assert (status, out) == (0, ".github/workflows/a b\u00e9.yml\0".encode())
 
@@ -140,9 +143,9 @@ def test_git_failing_is_a_finding(
     """Outside a repository git exits 128: named, never an empty list."""
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     monkeypatch.chdir(tmp_path)
-    status = action_files.main(["workflows", "templates"])
+    status = selections.main(["workflows", "templates"])
     out, err = capfd.readouterr()
-    assert (status, out) == (action_files.EXIT_RED, "")
+    assert (status, out) == (selections.EXIT_RED, "")
     lines = err.splitlines()
     assert lines[0] == f"{TASK}: git could not list the workflows (exit 128)"
     assert lines[1].startswith("  fatal: not a git repository"), err
@@ -160,6 +163,98 @@ def test_a_usage_error_exits_2(
 ) -> None:
     """The parser refuses the call by name."""
     with pytest.raises(SystemExit) as exited:
-        action_files.main(argv)
+        selections.main(argv)
     assert exited.value.code == USAGE
-    assert f"belt action-files: error: {error}" in capfd.readouterr().err
+    assert f"belt selections: error: {error}" in capfd.readouterr().err
+
+
+# Each kind's files on one tree: the paths a kind selects, and beside
+# them the near misses it leaves (#2295).
+KINDS = {
+    "Dockerfile": "",
+    "sub/Dockerfile": "",
+    "sub/Dockerfile.x": "",
+    "Dockerfile.dev": "",
+    "app.Dockerfile": "",
+    "sub/Dockerfiles.md": "",
+    "vendor/Dockerfile": "",
+    "go.mod": "",
+    "a/go.mod": "",
+    "a/b/go.mod": "",
+    "vendor/x/go.mod": "",
+    "a/b/vendor/x/go.mod": "",
+    "a/go.sum": "",
+    "Cargo.toml": "",
+    "crates/x/Cargo.toml": "",
+    "Cargo.lock": "",
+    "fuzz/Cargo.lock": "",
+    "vendor/y/Cargo.toml": "",
+    "README.markdown": "",
+    "docs/x.md": "",
+    "mise.lock": "",
+    ".config/mise/mise.lock": "",
+    "db/schema.sql": "",
+    "belt/x.py": "",
+    "belt/x.pyi": "",
+    "belt/x.pyc": "",
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "want"),
+    [
+        pytest.param(
+            "dockerfiles",
+            [
+                "Dockerfile",
+                "Dockerfile.dev",
+                "app.Dockerfile",
+                "sub/Dockerfile",
+                "sub/Dockerfile.x",
+            ],
+            id="dockerfiles: a nested Dockerfile.<x> is one",
+        ),
+        pytest.param(
+            "go-modules",
+            ["a/b/go.mod", "a/go.mod", "go.mod"],
+            id="go-modules: no vendored module at any depth",
+        ),
+        pytest.param(
+            "cargo-manifests",
+            ["Cargo.toml", "crates/x/Cargo.toml"],
+            id="cargo-manifests",
+        ),
+        pytest.param(
+            "cargo-locks", ["Cargo.lock", "fuzz/Cargo.lock"], id="cargo-locks"
+        ),
+        pytest.param(
+            "markdown",
+            ["README.markdown", "docs/x.md", "sub/Dockerfiles.md"],
+            id="markdown",
+        ),
+        pytest.param(
+            "mise-locks", [".config/mise/mise.lock", "mise.lock"], id="mise-locks"
+        ),
+        pytest.param("sql", ["db/schema.sql"], id="sql"),
+        pytest.param("python", ["belt/x.py", "belt/x.pyi"], id="python"),
+    ],
+)
+def test_each_kind_selects_its_own(
+    name: str,
+    want: list[str],
+    tmp_path: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every file of the kind, at the root and any depth; none in vendor/."""
+    plant(tmp_path, KINDS, track)
+    monkeypatch.chdir(tmp_path)
+    assert sorted(selections.selected(name)) == want
+
+
+def test_a_vendored_go_module_is_not_selected(
+    tmp_path: Path, track: support.Track
+) -> None:
+    """`a/b/vendor/x/go.mod` is a dependency's module, not the tree's (#2295)."""
+    plant(tmp_path, {"go.mod": "", "a/b/vendor/x/go.mod": ""}, track)
+    assert selections.selected("go-modules", root=tmp_path) == ["go.mod"]

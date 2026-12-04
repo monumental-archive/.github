@@ -1,7 +1,8 @@
 """The tracked Go modules a Go task runs over, and its go guard (#2191).
 
 Every Go task of the belt starts the same way. Its task file lists the
-tracked `go.mod` files outside `vendor/` and skips, by name, when there
+tracked `go.mod` files outside any `vendor/` (belt/selections.py's
+`go-modules`, #2295) and skips, by name, when there
 are none: the skip stays in the file, where the gate-tools table reads
 it (mise/gate-tools.toml, #1410). Its command then takes the same list,
 each a module run in its own directory, in git's order; and a tracked
@@ -19,9 +20,8 @@ Not a command: the tasks' modules call it.
 import shutil
 from pathlib import Path
 
-from belt import findings, tracked
+from belt import findings, selections
 
-MODULES = (":!vendor/**", "go.mod", "*/go.mod", "*/*/go.mod")
 NO_GO = "go.mod present but go missing — pin go in mise.toml"
 
 
@@ -33,7 +33,7 @@ def found() -> tuple[int, list[str]]:
         after the missing-go finding.
 
     """
-    directories = [str(Path(m).parent) for m in tracked.tracked(*MODULES)]
+    directories = [str(Path(m).parent) for m in selections.selected("go-modules")]
     if shutil.which("go") is None:
         findings.finding("", NO_GO)
         return 1, []

@@ -288,13 +288,16 @@ def test_no_govulncheck_is_red_naming_the_pin(
 def test_no_module_prints_the_skip_line(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> None:
-    """No tracked go.mod: the task's own guard skips, and the belt never starts."""
+    """No tracked go.mod: the task's own guard skips, the scan never runs.
+
+    The selection is the belt's (`belt selections go-modules`, #2295).
+    """
     subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
     as_mise = task_run(TASK)
     done = subprocess.run(
         as_mise.argv,
         cwd=tmp_path,
-        env=env() | {"ORG_PYTHON": "/nonexistent"} | as_mise.env,
+        env=env() | {"ORG_PYTHON": str(support.tool("python3"))} | as_mise.env,
         capture_output=True,
         text=True,
         check=False,

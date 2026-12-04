@@ -26,7 +26,7 @@
 when = ["Cargo.lock", "*/Cargo.lock"]
 
 [repo-dependencies.go-vulns]
-when = ["go.mod", "*/go.mod", "*/*/go.mod"]
+when = ["go.mod", "*/go.mod"]
 
 [repo-dependencies.actions]
 when = [".github/workflows/*.y*ml"]
@@ -48,7 +48,7 @@ when = ["mise.lock", "*/mise.lock"]
 
 [repo-deep-tests.fuzz]
 # audit:fuzz on fuzz/, audit:go-fuzz on a go.mod: one job runs both.
-when = ["fuzz/", "go.mod", "*/go.mod", "*/*/go.mod"]
+when = ["fuzz/", "go.mod", "*/go.mod"]
 
 [repo-deep-tests.propose]
 # Runs no task, so no `when`: it opens what the fuzz job kept (#1897),

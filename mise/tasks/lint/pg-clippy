@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-manifests=() && org_tracked_read manifests ':!vendor/**' "Cargo.toml" "*/Cargo.toml"
+manifests=() && org_nul_read manifests "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections cargo-manifests
 [[ -n ${manifests[0]+set} ]] || {
   echo "lint:pg-clippy: no Cargo.toml tracked, skipped"
   exit 0

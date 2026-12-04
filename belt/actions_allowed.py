@@ -8,7 +8,7 @@ the same list.
 
     belt actions-allowed lint --owner OWNER FILE...
         lint:actions-allowed: judges every `uses:` in the files named
-        (the action lints' one selection, belt/action_files.py);
+        (the action lints' one selection, belt/selections.py);
     belt actions-allowed audit --owner OWNER
         audit:actions-allowlist: compares the list with the live org
         setting, read with `gh api`.

@@ -45,7 +45,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import action_files, decoded, gate_tools, python_runs, typed_std
+from belt import decoded, gate_tools, python_runs, selections, typed_std
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -84,8 +84,8 @@ DISPATCH = {"lint:scaffold-assembly": ("lint:", "fix:"), "audit": ("audit:",)}
 SCRIPT = re.compile(r"(?<![\w.-])([\w-]+\.(?:sh|py))\b")
 SKIP = re.compile(r"\bexit 0\b")
 SELECTED = re.compile(
-    r"\baction-files((?:\s+(?:"
-    + "|".join(map(re.escape, action_files.SELECTIONS))
+    r"\bselections((?:\s+(?:"
+    + "|".join(map(re.escape, selections.SELECTIONS))
     + r"))+)"
 )
 
@@ -554,11 +554,16 @@ def guard_paths(lines: list[tuple[str, str]]) -> set[str]:
             kept = [w for w in kept if "$" not in w and w != "\\"]
             every: list[str] = ["*"]
             paths.update(kept or ([] if dynamic else every))
-        # A selection read through `belt action-files` (#2191) guards on
-        # the pathspecs belt/action_files.py names for it.
+        # A selection read through `belt selections` (#2191, #2295)
+        # guards on the pathspecs belt/selections.py names for it, its
+        # exclusions left out as the literal reads' are.
         for named in found(SELECTED, text):
             for selection in named.split():
-                paths.update(action_files.SELECTIONS[selection])
+                paths.update(
+                    p
+                    for p in selections.SELECTIONS[selection]
+                    if not p.startswith(":!")
+                )
         paths.update(found(r'compgen -G "([^"$]+)"', text))
         paths.update(found(r"-[fde] ([\w./-]+)", text))
     return paths
@@ -773,20 +778,21 @@ def test_a_continued_selection_is_read_whole() -> None:
             "workflows templates",
             {".github/workflows/*.y*ml", "workflow-templates/*.y*ml"},
         ),
+        ("go-modules", {"go.mod", "*/go.mod"}),
     ],
 )
 def test_a_selection_guards_with_its_own_pathspec(
     selections: str, want: set[str]
 ) -> None:
-    """A body reading `belt action-files` is guarded on what it selects (#2007).
+    """A body reading `belt selections` is guarded on what it selects (#2007).
 
-    belt/action_files.py names three selections; a task reading the
+    belt/selections.py names each selection; a task reading the
     workflows is guarded on the workflows alone, and one reading the
     templates on the templates alone.
     """
     skip = '[[ -n ${f[0]+set} ]] || {\n  echo "x: skipped"\n  exit 0\n}\n'
     launch = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
-    read = f"f=() && org_nul_read f {launch} action-files {selections}\n"
+    read = f"f=() && org_nul_read f {launch} selections {selections}\n"
     lines = expand(read + skip, set())
     at = first_skip(lines)
     if at is None:

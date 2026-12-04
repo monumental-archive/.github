@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # The action lints' one selection (#1448), and the workflow templates.
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" action-files actions templates
+files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections actions templates
 [[ -n ${files[0]+set} ]] || {
   echo "lint:workflow-shell: no workflows, actions or templates, skipped"
   exit 0

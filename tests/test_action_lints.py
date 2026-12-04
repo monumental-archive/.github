@@ -6,7 +6,7 @@ allow-list was one unquoted string, so `actions/*` expanded against the
 working directory, and in a repository tracking `actions/<name>/` every
 GitHub-owned action was reported forbidden (reproduced by the stele#386
 lane). And an action published from `actions/<name>/action.yml` was read
-by none of the three. The three now share belt/action_files.py.
+by none of the three. The three now share belt/selections.py.
 
 Each task's own file, runs in a planted git
 tree with the belt directory as ORG_BELT_DIR, so the selection, the
@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import action_files, decoded, gate_tools, zizmor_ignores
+from belt import decoded, gate_tools, selections, zizmor_ignores
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -178,10 +178,10 @@ class Planted:
         """Read the one selection in the planted tree.
 
         Returns:
-            The paths `belt action-files actions` prints.
+            The paths `belt selections actions` prints.
 
         """
-        return action_files.selected("actions", root=self.tree)
+        return selections.selected("actions", root=self.tree)
 
 
 @fixture
@@ -554,7 +554,7 @@ def test_the_fixer_lowers_a_top_level_action_entry(planted: Planted) -> None:
     ) == "actions/x/action.yml\tBig\t16\t# canon helper: #1\n"
 
 
-def test_action_files_at_any_depth_and_nothing_else(planted: Planted) -> None:
+def test_action_definitions_at_any_depth_and_nothing_else(planted: Planted) -> None:
     """By file name, tracked, outside vendor/."""
     planted.plant({
         "action.yml": "",

@@ -40,6 +40,7 @@ from belt import (
     findings,
     rust_suppressions,
     rust_workspaces,
+    selections,
     tracked,
 )
 from belt.rust_task import (
@@ -64,7 +65,6 @@ WHOLE_FILE = re.compile(rb"^[ \t\v\f\r]*#!\[rustfmt::skip", re.MULTILINE)
 NARROW = re.compile(rb"^[ \t\v\f\r]*#\[rustfmt::skip", re.MULTILINE)
 WARNING = re.compile(r"^Warning", re.MULTILINE)
 UNKNOWN_LINT = re.compile(r"E0602|has been renamed to")
-MANIFESTS = (":!vendor/**", "Cargo.toml", "*/Cargo.toml")
 CONF = (
     "clippy.toml",
     ".clippy.toml",
@@ -484,7 +484,7 @@ def lint() -> int:
     if found is None:
         return 1
     cargo, installed = found
-    status = checks_before_clippy(installed, tracked.tracked(*MANIFESTS))
+    status = checks_before_clippy(installed, selections.selected("cargo-manifests"))
     return status or clippy_leg(cargo)
 
 

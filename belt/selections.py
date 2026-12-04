@@ -1,11 +1,14 @@
-"""The one selection of the action files, the workflows and the templates.
+"""The one selection of each kind of file the belt reads (#2295).
 
-The files the action lints read (#1448), and the workflows and the
-workflow templates (#2007), are named here and nowhere else, so no two
-tasks can disagree about what an action file is. A task reads a
-selection through its command; a belt module calls `selected`.
+Each kind of file more than one task reads is named here and nowhere
+else, so no two tasks can disagree about what a Dockerfile or a Go
+module is: the action files (#1448), the workflows and the templates
+(#2007), and every other kind the tasks share (#2295). A task reads a
+selection through its command; a belt module calls `selected`. A site
+that wants part of a kind (one directory, one suffix) filters the
+selection's answer; it never respells the patterns.
 
-    belt action-files SELECTION...
+    belt selections SELECTION...
 
 prints, NUL-separated and never quoted, the tracked files each
 SELECTION names, in the order given, for mise/tracked.sh's
@@ -22,14 +25,24 @@ SELECTION names, in the order given, for mise/tracked.sh's
   `.github/actions/<name>/action.yml` is. Naming a second fixed
   directory was rejected: the next layout would be a third;
 - `templates`: `workflow-templates/*.y*ml`, the same form one
-  directory over.
+  directory over;
+- `dockerfiles`: `Dockerfile` and `Dockerfile.<x>` at the root or in
+  any directory, and `<x>.Dockerfile` anywhere;
+- `go-modules`: every `go.mod`, and none under a `vendor/` at any
+  depth: a vendored module is a dependency's, not the repository's;
+- `cargo-manifests`, `cargo-locks`, `mise-locks`: every `Cargo.toml`,
+  `Cargo.lock` or `mise.lock`, at the root and below it;
+- `markdown`: `*.md` and `*.markdown`; `sql`: `*.sql`; `python`:
+  `*.py` and `*.pyi`.
 
-Tracked files only (belt/tracked.py, #1986), never a walker, and
-vendor/ is not ours to lint. A task that names particular workflows
-(`build-*.yml`, `publish.yml`) is not selecting "the workflows" and
-names its own. mise/gate-tools.toml's `when` rows name the wider
-`*action.y*ml`, so the gate installs pinact and zizmor wherever this
-selects a file.
+git's pathspec `*` crosses `/`, so `*/go.mod` names a module at any
+depth. Tracked files only (belt/tracked.py, #1986), never a walker,
+and vendor/ is not ours to lint. A task that names particular
+workflows (`build-*.yml`, `publish.yml`) is not selecting "the
+workflows" and names its own. mise/gate-tools.toml's `when` rows are
+literal lists, held to these by tests/test_gate_tools.py; the action
+rows name the wider `*action.y*ml`, so the gate installs pinact and
+zizmor wherever this selects a file.
 
 Exit 0 with the list (empty when nothing is tracked), 1 with git's
 failure as a finding, 2 on a usage error. Stdlib only.
@@ -62,6 +75,20 @@ SELECTIONS: dict[str, tuple[str, ...]] = {
         "*/action.yaml",
     ),
     "templates": ("workflow-templates/*.y*ml",),
+    "dockerfiles": (
+        "Dockerfile",
+        "*/Dockerfile",
+        "*.Dockerfile",
+        "Dockerfile.*",
+        "*/Dockerfile.*",
+    ),
+    "go-modules": (":!*/vendor/*", "go.mod", "*/go.mod"),
+    "cargo-manifests": ("Cargo.toml", "*/Cargo.toml"),
+    "cargo-locks": ("Cargo.lock", "*/Cargo.lock"),
+    "markdown": ("*.md", "*.markdown"),
+    "mise-locks": ("mise.lock", "*/mise.lock"),
+    "sql": ("*.sql",),
+    "python": ("*.py", "*.pyi"),
 }
 
 
@@ -89,7 +116,7 @@ def main(argv: list[str]) -> int:
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt action-files",
+        prog="belt selections",
         description="Print the tracked files each selection names, NUL-separated",
     )
     names: list[str] = list(SELECTIONS)

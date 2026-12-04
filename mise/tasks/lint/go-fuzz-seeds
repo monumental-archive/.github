@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-mods=() && org_tracked_read mods ':!vendor/**' "go.mod" "*/go.mod" "*/*/go.mod"
+mods=() && org_nul_read mods "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections go-modules
 [[ -n ${mods[0]+set} ]] || {
   echo "lint:go-fuzz-seeds: no go.mod tracked, skipped"
   exit 0

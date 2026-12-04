@@ -753,11 +753,18 @@ def run_body(
 def test_no_cargo_toml_tracked_is_skipped(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
-    """No tracked Cargo.toml: the skip line, green, and no helper."""
+    """No tracked Cargo.toml: the skip line, green, and no helper.
+
+    The selection is the belt's (`belt selections`, #2295); the helper
+    it guards never starts.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         subprocess.run([GIT, "init", "-q", tmp], check=True, env=env())
-        overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": "/nonexistent"}
+        overrides = {
+            "ORG_BELT_DIR": str(BELT),
+            "ORG_PYTHON": str(support.tool("python3")),
+        }
         done = run_body(tree, overrides, env=env, task_run=task_run)
     assert (done.returncode, done.stdout) == (
         0,

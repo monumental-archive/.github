@@ -49,7 +49,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, mise_tasks, tracked
+from belt import decoded, findings, mise_tasks, selections
 
 EXIT_USAGE = 2
 NAME = "proptest"
@@ -172,7 +172,6 @@ def seed(given: str) -> int | None:
 
 
 LABELS = {"lint": "lint:rust-properties", "audit": "audit:rust-properties"}
-LOCKS = ("Cargo.lock", "*/Cargo.lock")
 SLOW = (
     "proptest below 1.7.0 ignores PROPTEST_RNG_SEED,"
     " so the gate's seed never reaches it:"
@@ -279,7 +278,7 @@ def main(argv: list[str]) -> int:
     # The task this reports for, where mise named none (#1934).
     os.environ.setdefault("MISE_TASK_NAME", label)
     try:
-        pins = locked(Path.cwd(), lockfiles(tracked.tracked(*LOCKS)))
+        pins = locked(Path.cwd(), lockfiles(selections.selected("cargo-locks")))
     except (decoded.UndecodableError, OSError) as err:
         findings.finding("", "a tracked Cargo.lock could not be read:", [str(err)])
         return 1

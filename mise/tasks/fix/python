@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_tracked_read files ':!vendor/**' "*.py" "*.pyi"
+files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections python
 [[ -n ${files[0]+set} ]] || {
   echo "fix:python: no Python tracked, skipped"
   exit 0

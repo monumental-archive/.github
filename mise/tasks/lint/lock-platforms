@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-workflows=() && org_nul_read workflows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" action-files workflows
+workflows=() && org_nul_read workflows "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections workflows
 printf '%s\0' ${workflows[@]+"${workflows[@]}"} \
   | "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" lock-platforms \
     --defaults "${ORG_CANON_DIR}/.github/workflows/publish.yml"
