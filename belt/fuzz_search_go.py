@@ -261,7 +261,7 @@ class Search:
         return staged
 
     def verdict(self) -> int:
-        """Close a run that searched at least one target.
+        """Close a run that searched a target, or failed to place one.
 
         Returns:
             1 after the closing finding naming the passes that failed
@@ -352,9 +352,11 @@ def run(search: Search, modules: list[str]) -> int:
     """Search each target in turn, and close the run.
 
     Returns:
-        0 when there was nothing to search, or every target ran clean;
-        1 when FUZZ_TARGET names no target, a step ends the run, or
-        after the closing verdict.
+        0 when there was nothing to search (no target ran and none
+        failed `go list`), or every target ran clean; 1 when
+        FUZZ_TARGET names no target, a step ends the run, or after the
+        closing verdict, which a target `go list` could not place
+        reaches whether or not another ran (#2279).
 
     """
     one = os.environ.get("FUZZ_TARGET", "")
@@ -364,7 +366,7 @@ def run(search: Search, modules: list[str]) -> int:
     if not search.ran and one:
         fuzz_search.unknown(one, "of this tree's Go packages")
         return 1
-    if not search.ran:
+    if not (search.ran or search.failed):
         print(f"{TASK}: no Go fuzz targets, skipped")
         return 0
     fuzz_search.staged_under(TASK, search.stage)
