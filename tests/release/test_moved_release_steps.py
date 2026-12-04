@@ -198,6 +198,7 @@ class Containers(Script):
         return self.run_script(
             PGRX / "upgrade-previous.sh",
             ORG_PYTHON=self.fetcher(prev),
+            ORG_CANON_DIR=str(support.CANON),
             GITHUB_REPOSITORY="o/r",
             UNTRUSTED_VERSION="1.1.0",
             UNTRUSTED_CRATE_DIR="crates/edtf-pg",

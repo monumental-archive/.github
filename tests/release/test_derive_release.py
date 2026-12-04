@@ -130,7 +130,7 @@ def test_the_shipped_step_calls_the_helper(job: str, mode: str) -> None:
         for s in workflow_yaml.steps(workflow_yaml.jobs(document)[job])
         if "derive-release" in str(s.get("run"))
     ]
-    assert runs == [f'"${{ORG_PYTHON}}" -I .org-canon/belt derive-release {mode}']
+    assert runs == [f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}/belt" derive-release {mode}']
 
 
 def test_the_facts_are_derived_and_split(

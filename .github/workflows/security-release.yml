@@ -83,7 +83,7 @@ jobs:
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
         run: |
-          "${ORG_PYTHON}" -I .org-canon/belt caller-pins install \
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" caller-pins install \
             --input-of "the release's advisory triage" \
             --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
@@ -106,14 +106,13 @@ jobs:
         # tree judged below is the tree that would be tagged — version
         # mirrors and refreshed lockfiles included.
         id: prepare
-        run: '"${ORG_PYTHON}" -I .org-canon/belt prepare-release'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" prepare-release'
 
       - name: Decide
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
           PLAN: ${{ steps.prepare.outputs.plan }}
-          ORG_CANON_DIR: ${{ github.workspace }}/.org-canon
           FILE_ISSUE: "true"
         run: |
           if [[ -z ${PLAN} ]]; then
@@ -121,7 +120,7 @@ jobs:
             echo "merge=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          "${ORG_PYTHON}" -I .org-canon/belt security-release
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" security-release
       - name: Say what was decided
         if: always()
         env:

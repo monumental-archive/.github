@@ -1221,7 +1221,7 @@ def test_the_release_job_reads_with_a_token_that_can() -> None:
     """The floor step has a token, and its job may read artifacts."""
     job = load("release.yml")["release-pr"]
     floor = step(job, "Re-derive the coverage floor")
-    assert floor["run"] == '"${ORG_PYTHON}" -I .org-canon/belt derive-coverage-floor'
+    assert floor["run"] == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" derive-coverage-floor'
     assert table(floor, "env")["GH_TOKEN"] == JOBS_OWN
     assert table(job, "permissions").get("actions") == "read"
 
@@ -1542,7 +1542,7 @@ def planted_uninstalled(
             load("attach-release.yml")["attach"],
             {
                 "name": "Planted",
-                "run": '"${ORG_PYTHON}" -I .org-canon/belt planted-call',
+                "run": '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" planted-call',
             },
         )
         monkeypatch.setattr(f"{__name__}.CANON", root)
@@ -2095,7 +2095,7 @@ def test_the_runners_python3_is_named(env: support.Env) -> None:
     text = PLANTED_JOB + (
         "      - name: Push the image\n"
         "        run: |\n"
-        '          python3 -I .org-canon/belt registry push --image "${IMAGE}"\n'
+        '          python3 -I "${ORG_CANON_DIR:?}/belt" registry push --image "${IMAGE}"\n'
     )
     assert strings(
         ".github/workflows/x.yml build: step 'Push the image' starts"
@@ -2176,9 +2176,9 @@ def test_an_argument_an_untracked_file_and_inline_code_are_not_starts(
         "          git ls-files '*.py' | wc -l\n"
         "          ./caller-build.py --release\n"
         "          python3 -c 'print(1)'\n"
-        '          "${ORG_PYTHON}" -I .org-canon/belt gate-tools'
+        '          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-tools'
         " --helper registry.py\n"
-        "          # python3 -I .org-canon/belt registry tag\n"
+        "          # python3 -I \"${ORG_CANON_DIR:?}/belt\" registry tag\n"
     )
     assert strings() == interpreter_findings(
         {".github/workflows/x.yml": text}, {"registry.py", "gate_tools.py"}, env=env
@@ -2538,7 +2538,7 @@ def test_the_badge_job_downloads_beside_the_checkout() -> None:
 # runs on the first. A split leg is a row per task and shard (#2160).
 GATE_LEGS = ("lint", "test", "properties")
 RUN_LEG = (
-    '"${ORG_PYTHON}" -I .org-canon/belt gate-shard run'
+    '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard run'
     ' "${LEG}" "${TASK}" "${SHARD}" "${OF}"'
 )
 # The row's name is the plan's (#2160): its leg, task and shard.

@@ -154,7 +154,7 @@ jobs:
           # The decisions to sign, as stele's arguments (belt vex-decisions,
           # #1660, #2191); the stele call stays here, where the
           # population-read law reads it (#1602).
-          "${ORG_PYTHON}" -I .org-canon/belt vex-decisions --before "${BEFORE}" --store "${REPO}" "${RUNNER_TEMP}/vex-args"
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" vex-decisions --before "${BEFORE}" --store "${REPO}" "${RUNNER_TEMP}/vex-args"
           args=()
           while IFS= read -r -d '' arg; do args+=("${arg}"); done < "${RUNNER_TEMP}/vex-args"
           ((${#args[@]})) || exit 0

@@ -216,7 +216,7 @@ def step(name: str) -> dict[str, object]:
 def test_the_shipped_step_calls_the_helper() -> None:
     """The run: is the call alone, through `.org-canon`."""
     body = step("Refuse a binary whose stamp is not the released commit")["run"]
-    assert body == '"${ORG_PYTHON}" -I .org-canon/belt check-go-stamps\n'
+    assert body == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" check-go-stamps\n'
 
 
 # A clean build of the released commit passes, every binary.

@@ -14,7 +14,8 @@
 name: canon
 description: >-
   Link the canon tree this run resolved to .org-canon, name the
-  resolved ref, and export the belt's Python as ORG_PYTHON
+  resolved ref, and export the belt's Python as ORG_PYTHON and the
+  tree as ORG_CANON_DIR
 outputs:
   ref:
     description: >-
@@ -44,11 +45,12 @@ runs:
         version: 2026.12.2
         cache: false
         install: false
-    # Every step that runs a tracked helper runs it as
-    # `"${ORG_PYTHON}" <helper.py>`: the belt's pinned, locked Python,
-    # never the runner's python3. PATH is left alone, so the caller's
-    # own code sees the interpreter it saw before.
-    - name: Install the belt's Python as ORG_PYTHON
+    # Every step that starts the belt starts it as
+    # `"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" <command>`: the
+    # belt's pinned, locked Python, never the runner's python3. PATH is
+    # left alone, so the caller's own code sees the interpreter it saw
+    # before.
+    - name: Install the belt's Python as ORG_PYTHON, with ORG_CANON_DIR
       shell: bash
       run: '"${GITHUB_ACTION_PATH}/python.sh"'
 ...

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Install the belt's Python and export its path as ORG_PYTHON (#1543).
+# Install the belt's Python and export its path as ORG_PYTHON (#1543),
+# and the canon tree as ORG_CANON_DIR (#2191): the two names a step
+# starts the belt with, the one way every task does,
+# `"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" <command>`.
 #
 # The canon action's last step. Every workflow step that runs a tracked
 # helper runs `"${ORG_PYTHON}" <helper.py>`, so the helpers run under
@@ -16,10 +19,12 @@
 # runs. PATH does not change, so the caller's own build code sees the
 # python3 it saw before.
 #
-# Inputs: GITHUB_ENV, RUNNER_TEMP, and mise on PATH. Output: ORG_PYTHON
-# in GITHUB_ENV, the interpreter's absolute path.
+# Inputs: GITHUB_ENV, GITHUB_WORKSPACE, RUNNER_TEMP, and mise on PATH.
+# Output, in GITHUB_ENV: ORG_PYTHON, the interpreter's absolute path, and
+# ORG_CANON_DIR, the workspace's `.org-canon` that link.sh made.
 set -euo pipefail
 : "${GITHUB_ENV:?}"
+: "${GITHUB_WORKSPACE:?}"
 : "${RUNNER_TEMP:?}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 # The canon's finding writer (#1890, #1934), in this tree: it reports
@@ -67,5 +72,8 @@ if [[ ! -x ${python} ]]; then
   org_finding_annotated "" "${python} is not an executable interpreter"
   exit 1
 fi
-echo "ORG_PYTHON=${python}" >> "${GITHUB_ENV}"
+{
+  echo "ORG_PYTHON=${python}"
+  echo "ORG_CANON_DIR=${GITHUB_WORKSPACE}/.org-canon"
+} >> "${GITHUB_ENV}"
 org_say "the belt's python ${version}: ${python}"

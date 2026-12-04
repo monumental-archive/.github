@@ -59,7 +59,7 @@ jobs:
 
       - name: Decide which jobs apply
         id: applies
-        run: '"${ORG_PYTHON}" -I .org-canon/belt audit-legs repo-dependencies >> "${GITHUB_OUTPUT}"'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" audit-legs repo-dependencies >> "${GITHUB_OUTPUT}"'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job

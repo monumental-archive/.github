@@ -92,6 +92,7 @@ class InstallTheBeltsPython:
         self.log = self.tmp / "mise.log"
         self.env_file = self.tmp / "github-env"
         self.env_file.write_text("", encoding="utf-8")
+        self.workspace = self.tmp / "work"
         self.runner_temp = self.tmp / "runner-temp"
         self.runner_temp.mkdir()
         self.where = self.tmp / "installs" / "python" / VERSION
@@ -112,7 +113,9 @@ class InstallTheBeltsPython:
             encoding="utf-8",
         )
 
-    def install(self, *, status: int = 0) -> subprocess.CompletedProcess[str]:
+    def install(
+        self, *, status: int = 0, workspace: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
         """Run the planted script as the action does.
 
         Returns:
@@ -125,6 +128,9 @@ class InstallTheBeltsPython:
                 PATH=self.path,
                 HOME=str(self.tmp),
                 GITHUB_ENV=str(self.env_file),
+                GITHUB_WORKSPACE=(
+                    str(self.workspace) if workspace is None else workspace
+                ),
                 RUNNER_TEMP=str(self.runner_temp),
                 STUB_LOG=str(self.log),
                 STUB_INSTALL=str(status),
@@ -169,9 +175,9 @@ def test_the_interpreters_path_is_exported(
         done.stdout
         == f"the belt's python {VERSION}: {install_the_belts_python.python}\n"
     )
-    assert (
-        install_the_belts_python.env_file.read_text(encoding="utf-8")
-        == f"ORG_PYTHON={install_the_belts_python.python}\n"
+    assert install_the_belts_python.env_file.read_text(encoding="utf-8") == (
+        f"ORG_PYTHON={install_the_belts_python.python}\n"
+        f"ORG_CANON_DIR={install_the_belts_python.workspace / '.org-canon'}\n"
     )
     work = install_the_belts_python.runner_temp / "org-python"
     call = (
@@ -186,6 +192,32 @@ def test_the_interpreters_path_is_exported(
         install_the_belts_python.calls()
         == f"args: install python\n{call}args: where python@{VERSION}\n{call}"
     )
+
+
+# The belt starts one way in a workflow as in a task (#2191):
+# `"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" <command>`, so the step
+# that exports the one name exports the other, the workspace's link.
+def test_the_canon_tree_is_exported_beside_the_interpreter(
+    install_the_belts_python: InstallTheBeltsPython,
+) -> None:
+    """ORG_CANON_DIR is the workspace's `.org-canon`, the action's path."""
+    done = install_the_belts_python.install()
+    assert done.returncode == 0, done.stdout + done.stderr
+    exported = install_the_belts_python.env_file.read_text("utf-8").splitlines()
+    assert (
+        f"ORG_CANON_DIR={install_the_belts_python.workspace}/.org-canon" in exported
+    )
+
+
+def test_no_workspace_exports_nothing(
+    install_the_belts_python: InstallTheBeltsPython,
+) -> None:
+    """An unset GITHUB_WORKSPACE is refused before mise is run."""
+    done = install_the_belts_python.install(workspace="")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "GITHUB_WORKSPACE" in done.stderr
+    assert not install_the_belts_python.calls()
+    assert not install_the_belts_python.env_file.read_text(encoding="utf-8")
 
 
 def test_a_failed_install_is_red_by_name(

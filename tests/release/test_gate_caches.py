@@ -633,7 +633,7 @@ FALLBACK_INPUTS = FALLBACK_END.replace(
     "format('{0}-{1}', steps.rustc.outputs.digest, steps.rustc.outputs.inputs))",
 )
 CARGO_RUN = (
-    '\'"${ORG_PYTHON}" -I .org-canon/belt gate-cache-key cargo'
+    '\'"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key cargo'
     ' --canon-ref "${ORG_CANON_REF}"\''
 )
 HANDED = (
