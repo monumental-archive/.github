@@ -35,7 +35,7 @@ from belt import (
     coverage_floor,
     coverage_go_branches,
     coverage_measure,
-    gate_shard,
+    mise_tasks,
     rust_task,
     tracked,
 )
@@ -81,7 +81,12 @@ def start() -> int:
 
     """
     mise = shutil.which("mise")
-    if mise is None or gate_shard.task_info(mise, "test") is None:
+    try:
+        defined = mise is not None and "test" in mise_tasks.tasks(mise)
+    except mise_tasks.MiseUnanswerableError as err:
+        writer.finding("", str(err))
+        return 1
+    if not defined:
         writer.finding("", NO_TEST, [REMEDY])
         return 1
     floor = coverage_floor.DEFAULT_PATH

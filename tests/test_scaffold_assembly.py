@@ -35,12 +35,13 @@ GIT = support.tool("git")
 NEW = "docs/new-guide.md.stub"
 FIXERS = ["fix:one", "fix:two"]
 GATES = ["lint:one", "lint:two"]
-# A stub mise: `tasks ls` answers STUB_TASKS (or exits STUB_LS_RC), and
+# A stub mise: `tasks ls --hidden --json` answers STUB_TASKS (or exits
+# STUB_LS_RC), and
 # `run` logs one JSON line per task and fails a task STUB_RED names.
 MISE = f"""\
 import json, os, subprocess, sys
 args = sys.argv[1:]
-if args[:2] == ["tasks", "ls"]:
+if args == ["tasks", "ls", "--hidden", "--json"]:
     print("stub mise: listing", file=sys.stderr)
     rc = int(os.environ.get("STUB_LS_RC", "0"))
     if rc:
@@ -335,22 +336,30 @@ def test_a_failed_commit_is_red(
     same(planted.ran(), [])
 
 
-@pytest.mark.parametrize(
-    ("rc", "names"),
-    [
-        pytest.param("3", FIXERS, id="mise cannot list"),
-        pytest.param("0", GATES, id="no fixer named"),
-    ],
-)
+def test_a_mise_that_cannot_list_is_red_by_its_words(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mise that cannot list tasks is red in its words, not "no fixer"."""
+    planted.enter(monkeypatch, STUB_LS_RC="3", STUB_TASKS=" ".join(FIXERS))
+    status, out, err = run(capfd, [])
+    same(status, scaffold_assembly.EXIT_RED)
+    same(out.splitlines()[0], ASSEMBLED)
+    same(
+        err.splitlines()[-1],
+        f"{TASK}: 'mise tasks ls --hidden --json' failed (exit 3): stub mise: listing",
+    )
+    same(planted.ran(), [])
+
+
 def test_no_fixer_is_red(
-    rc: str,
-    names: list[str],
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """No fix:* task to run: a run that checked nothing is red."""
-    planted.enter(monkeypatch, STUB_LS_RC=rc, STUB_TASKS=" ".join(names))
+    planted.enter(monkeypatch, STUB_TASKS=" ".join(GATES))
     status, out, err = run(capfd, [])
     same(status, scaffold_assembly.EXIT_RED)
     same(out.splitlines()[0], ASSEMBLED)

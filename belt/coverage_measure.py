@@ -107,6 +107,7 @@ from belt import (
     findings,
     gate_cache_key,
     gate_surface,
+    mise_tasks,
     pgrx_test,
     plpgsql_coverage,
     rust_task,
@@ -282,18 +283,28 @@ def listed(*pathspecs: str) -> list[str]:
 
 
 def test_task() -> bool:
-    """Say whether mise resolves a `test` task here.
+    """Say whether mise defines a `test` task here.
 
-    `mise tasks info --json` is the read-only query other belt tasks
-    already make from inside a task, not a nested `mise run`, which is
-    the #82 race. A mise that cannot answer means no test task, and the
-    leg says so rather than dying mute.
+    The belt's one task query (belt/mise_tasks.py, #2360) is read-only,
+    not a nested `mise run`, which is the #82 race. A mise that cannot
+    answer is red in its own words, never read as "no test task".
 
     Returns:
-        True when mise answered with the task.
+        True when mise lists the task.
+
+    Raises:
+        RedError: mise is missing or could not list the tree's tasks.
 
     """
-    return bool(quiet(["mise", "tasks", "info", "test", "--json"]).strip())
+    mise = shutil.which("mise")
+    if mise is None:
+        finding("mise is not on PATH — nothing can say whether a test task exists")
+        raise RedError
+    try:
+        return "test" in mise_tasks.tasks(mise)
+    except mise_tasks.MiseUnanswerableError as err:
+        finding(str(err))
+        raise RedError from err
 
 
 def number(value: object) -> str:

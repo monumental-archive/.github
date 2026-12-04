@@ -2,7 +2,8 @@
 
 A row per branch, each asserting its message: no belt, a belt config
 missing, not TOML, or defining no audit task, a task list mise cannot
-give or that does not decode, no task of the repository's own, every
+give or that does not decode, no task of the repository's own, an
+own task mise hides, every
 own task green, a red one beside a green one (both run), and a stray
 argument. One row reads the real belt config, so the belt's own audit
 tasks are what is subtracted; one runs the task's file.
@@ -11,6 +12,7 @@ mise is a stand-in first on PATH (support.mise_stub): it lists what the
 row names, and records each task it is asked to run.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -188,7 +190,10 @@ def test_a_failed_listing_is_refused(
     same(
         err,
         [
-            "audit: 'mise tasks ls --json' failed — refusing to report an empty",
+            (
+                "audit: 'mise tasks ls --hidden --json' failed (exit 3) — refusing"
+                " to report an empty"
+            ),
             "  audit set, which would read as 'this repository defines none'",
         ],
     )
@@ -207,7 +212,8 @@ def test_an_unreadable_listing_is_refused(
     planted.mise(listing)
     status, out, err = run(capfd)
     same((status, out, len(err)), (1, [], 2))
-    same(err[0], "audit: could not read the task list")
+    unread = "audit: 'mise tasks ls --hidden --json' printed no task listing: "
+    assert err[0].startswith(unread), err
     assert err[1].startswith("  "), err
     same(planted.ran(), [])
 
@@ -217,6 +223,18 @@ def test_no_own_task_is_skipped(
 ) -> None:
     """Only the belt's audit tasks, and others: skipped, nothing run."""
     planted.mise(support.listing(*BELT_AUDITS, "lint:x", "audit"))
+    status, out, err = run(capfd)
+    same((status, out, err), (0, [SKIPPED], []))
+    same(planted.ran(), [])
+
+
+def test_an_own_task_mise_hides_is_not_run(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A hidden own audit task is not listed, as `mise tasks ls` hides it."""
+    entries: list[dict[str, object]] = [{"name": n} for n in BELT_AUDITS]
+    entries.append({"name": "audit:hidden", "hide": True})
+    planted.mise(json.dumps(entries))
     status, out, err = run(capfd)
     same((status, out, err), (0, [SKIPPED], []))
     same(planted.ran(), [])

@@ -123,8 +123,13 @@ case "$1 ${2:-}" in
 esac
 """
 
-# mise: no `test` task, so the go leg measures `go test ./...` itself.
-MISE = "#!/usr/bin/env bash\nexit 1\n"
+# mise: the task query (belt/mise_tasks.py) lists no `test` task, so
+# the go leg measures `go test ./...` itself; anything else fails.
+MISE = """\
+#!/usr/bin/env bash
+[[ $* == "tasks ls --hidden --json" ]] || exit 1
+echo "[]"
+"""
 
 
 def manifest(*targets: str) -> str:

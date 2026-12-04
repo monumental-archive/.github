@@ -95,7 +95,8 @@ gets a stand-in mise (#2191), first on the child's PATH:
     bin_dir = support.mise_stub(tmp / "bin", '[{"name": "audit:x"}]')
     environ = env(PATH=f"{bin_dir}:{os.environ['PATH']}")
 
-`tasks ls --json` prints the listing as given (and exits `status`);
+`tasks ls --hidden --json`, belt/mise_tasks.py's one query (#2360),
+prints the listing as given (and exits `status`);
 `run <task>` writes the task's name to `<bin_dir>/ran`, one per line,
 and fails a task `red` names.
 """
@@ -524,7 +525,7 @@ MISE_STUB = """\
 import pathlib, sys
 here = pathlib.Path(__file__).parent
 args = sys.argv[1:]
-if args == ["tasks", "ls", "--json"]:
+if args == ["tasks", "ls", "--hidden", "--json"]:
     print((here / "listing").read_text(encoding="utf-8"))
     sys.exit(int((here / "status").read_text(encoding="utf-8")))
 if args[:1] == ["run"] and len(args) == 2:
@@ -555,7 +556,7 @@ def mise_stub(
 
 
 def listing(*names: str) -> str:
-    """Render what `mise tasks ls --json` prints for these tasks.
+    """Render what `mise tasks ls --hidden --json` prints for these tasks.
 
     Returns:
         The JSON text.

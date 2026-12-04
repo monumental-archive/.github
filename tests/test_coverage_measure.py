@@ -204,6 +204,24 @@ def test_a_profile_with_no_total_is_refused(row: Row) -> None:
     assert f"{LABEL}: go: no test task: measuring `go test ./...`\n" in err
 
 
+def test_a_mise_that_cannot_answer_is_red_not_no_test_task(row: Row) -> None:
+    """A mise exiting 1 on the task query ends the Go leg red in its words.
+
+    It is never "no test task", which would measure `go test ./...` in
+    place of the repository's own suite (#2360).
+    """
+    row.tracks("go.mod")
+    row.facts()
+    row.stub("mise", 'echo "mise ERROR could not load the config" >&2\nexit 1\n')
+    row.stub("go", "exit 0\n")
+    status, out, err = row.main()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{LABEL}: 'mise tasks ls --hidden --json' failed (exit 1): mise ERROR"
+        " could not load the config\n"
+    )
+
+
 def test_a_failed_go_tool_is_its_status(row: Row) -> None:
     """The merge failing ends the measurement with the tool's own status."""
     row.tracks("go.mod")

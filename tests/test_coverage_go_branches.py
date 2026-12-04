@@ -125,12 +125,14 @@ case "${STUB_REPORT:-}" in
 esac
 """
 
-# mise's shim: `which gobco` names the real binary, anything else is
-# refused, as a shim run would be.
+# mise's shim: `which gobco` names the real binary, the task query
+# (belt/mise_tasks.py) lists no task, and anything else is refused, as
+# a shim run would be.
 MISE = """\
 #!/usr/bin/env bash
 case "$*" in
   "which gobco") printf '%s\\n' "${STUB_REAL_GOBCO}" ;;
+  "tasks ls --hidden --json") echo "[]" ;;
   *) echo "mise ERROR shim refused: $*" >&2; exit 2 ;;
 esac
 """

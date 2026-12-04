@@ -49,7 +49,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, mise_tasks, tracked
 
 EXIT_USAGE = 2
 NAME = "proptest"
@@ -200,19 +200,19 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
     """Run the repository's `test` task at a drawn seed, printed first.
 
     Returns:
-        The `test` task's status; 1 with no `test` task, 2 on a seed
-        proptest would not read.
+        The `test` task's status; 1 with no `test` task or a mise that
+        cannot list the tasks, 2 on a seed proptest would not read.
 
     """
     # The properties run inside the repository's own `test` task: with
     # none, nothing runs them, and a green audit would say nothing.
     mise = shutil.which("mise")
-    if (
-        mise is None
-        or subprocess.run(
-            [mise, "tasks", "info", "test"], capture_output=True, check=False
-        ).returncode
-    ):
+    try:
+        defined = mise is not None and "test" in mise_tasks.tasks(mise)
+    except mise_tasks.MiseUnanswerableError as err:
+        findings.finding("", str(err))
+        return 1
+    if mise is None or not defined:
         files = " ".join(sorted({name for name, _ in pins}))
         findings.finding(
             "",
