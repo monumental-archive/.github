@@ -90,7 +90,6 @@ when = []
 # every task whose belt script reports a finding calls it (#1934).
 tasks = [
   "coverage:check",
-  "lint:biome-domains",
   "lint:rust-properties",
   "lint:scaffold-assembly",
   "lint:source-attest",
@@ -222,6 +221,7 @@ tasks = [
   "lint:belt-tree",
   "lint:bestpractices",
   "lint:biome",
+  "lint:biome-domains",
   "lint:canon-pins",
   "lint:caller-permissions",
   "lint:capability-boundary",
