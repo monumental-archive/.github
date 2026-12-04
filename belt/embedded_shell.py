@@ -1162,7 +1162,7 @@ def nested(bodies: list[TaskBody]) -> list[str]:
     reaching for its own `fix:` half, and the red it produces names no
     finding, which is the least debuggable failure a gate can produce.
 
-    The remedy is a derivation both halves invoke — the `derive-badges.sh`
+    The remedy is a derivation both halves invoke — the `belt badges`
     pattern — or mise's own `depends`, which composes tasks without a
     second mise. Where invoking a task BY NAME is genuinely the job, the
     marker says so and stays lintable.

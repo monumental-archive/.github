@@ -474,7 +474,7 @@ def test_wrong_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     )
 
 
-# `belt pg-snapshots`, mise/pg-schema.sh's call.
+# `belt pg-snapshots`, the derivation belt/pg_schema.py calls in process.
 type Snapshots = Callable[[list[str]], tuple[int, str, str]]
 
 

@@ -1,7 +1,7 @@
 """Which pg-schema snapshots the belt owns (#1240).
 
 One derivation, three consumers: `lint:pg-schema` and `fix:pg-schema`
-(through mise/pg-schema.sh) generate and write these files, and
+(belt/pg_schema.py) generate and write these files, and
 `lint:sql` and `fix:sql` (belt/sql_lint.py) leave exactly these files
 out of sqlfluff's file list. Two copies of the answer would let a task
 lint a file the other owns, which is the defect: the belt wrote a

@@ -1,0 +1,191 @@
+"""Reconcile the signer's live allowlist with the declared surface (#349 S5).
+
+    belt signer-surface
+
+The org signer's `sign.yml` holds the enforcement: a case statement
+whose URL-shaped arms are the predicate types it will sign beyond its
+default build-provenance mode. `security/signing-surface.toml` is the
+declaration, one `[[surface]]` row per type naming the caller that
+requires it. This reads the LIVE signer file through `gh api` and the
+canon's tracked callers, and reds on three different defects:
+
+- an allowlist arm with no declared row (undeclared capability);
+- a declared row missing from the allowlist (its caller is about to
+  break);
+- a declared row whose caller is gone, or no longer requests the type
+  (dead capability: #349 finding 6's shape, now a Monday red).
+
+Canon-only: the task's guard skips a tree with no identity
+declaration, so a missing input here is red by name, never a skip
+(#738). A read that fails is said and is red: a leg that cannot read
+the signer must not report agreement or drift. Every disagreement is
+reported before the exit.
+"""
+
+import argparse
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from belt import decoded, findings, identity, tracked, typed_std
+
+TAG = "audit:signer-surface"
+SURFACE = "security/signing-surface.toml"
+
+# The allowlist arms: URL-shaped case patterns, each alone at the head
+# of its line, closed by the case statement's `)`.
+ARM = re.compile(r"^\s+(https://[^)]+)\)", re.MULTILINE)
+
+GH = shutil.which("gh")
+
+
+class SurfaceError(Exception):
+    """An input cannot be read; the text says which and why."""
+
+
+def gh_raw(gh: str, workflow: str) -> str:
+    """Read the signer's workflow file, raw, through `gh api`.
+
+    Returns:
+        The file's text.
+
+    Raises:
+        SurfaceError: gh could not read it.
+
+    """
+    repo, _, path = workflow.partition("/.github/")
+    result = subprocess.run(
+        [
+            gh,
+            "api",
+            f"repos/{repo}/contents/.github/{path}",
+            "-H",
+            "Accept: application/vnd.github.raw",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        msg = "could not read the signer's sign.yml — no comparison was made"
+        raise SurfaceError(msg)
+    return result.stdout
+
+
+def allowlist(signer: str) -> set[str]:
+    """Find the allowlist arms in the signer's text.
+
+    Returns:
+        The predicate types its case statement accepts.
+
+    """
+    return {arm for m in ARM.finditer(signer) if (arm := typed_std.group(m, 1))}
+
+
+def declared(text: bytes) -> list[tuple[str, str]]:
+    """Read the declaration's rows.
+
+    Returns:
+        (type, caller) for each `[[surface]]` row, in file order. A file
+        that is not TOML, or a row that is not a table with a string type
+        and caller, is decoded's refusal naming the row.
+
+    """
+    table = decoded.load_toml(text)
+    rows: list[tuple[str, str]] = []
+    for i, raw in enumerate(decoded.as_array(table.get("surface", []), "surface")):
+        where = f"surface[{i}]"
+        row = decoded.as_object(raw, where)
+        rows.append((
+            decoded.as_str(row.get("type"), f"{where}.type"),
+            decoded.as_str(row.get("caller"), f"{where}.caller"),
+        ))
+    return rows
+
+
+def disagreements(live: set[str], rows: list[tuple[str, str]]) -> list[str]:
+    """Compare the allowlist, the declaration and the callers.
+
+    Returns:
+        One line per disagreement; empty when they agree.
+
+    """
+    types = {t for t, _ in rows}
+    fail = [f"allowlist arm has no declared row: {t}" for t in sorted(live - types)]
+    fail.extend(
+        f"declared type is not on the signer's allowlist: {t}"
+        for t in sorted(types - live)
+    )
+    for t, caller in rows:
+        if not tracked.has(caller):
+            fail.append(f"declared caller does not exist: {caller} (for {t})")
+        elif f"predicate-type: {t}" not in Path(caller).read_text(encoding="utf-8"):
+            fail.append(
+                f"declared caller {caller} does not request {t} — dead capability"
+            )
+    if not rows:
+        fail.append(
+            "signing-surface.toml declares no rows — an empty declaration"
+            " declares nothing"
+        )
+    return fail
+
+
+def judge() -> int:
+    """Read the inputs and reconcile them.
+
+    Returns:
+        The process exit status. An input that cannot be read (the
+        signer, the identity, a malformed declaration) is the reader's
+        refusal, for `main` to report.
+
+    """
+    if not tracked.has(SURFACE):
+        findings.finding(
+            "",
+            f"on the canon, and the input this leg reads is missing: {SURFACE}",
+            (
+                "the declaration is one half of the reconciliation, so without it",
+                "there is nothing to compare the signer against; a canon-only audit",
+                "reds on a missing input, never skips (#738).",
+            ),
+        )
+        return 1
+    if GH is None:
+        findings.finding("", "gh missing")
+        return 1
+    rows = declared(Path(SURFACE).read_bytes())
+    live = allowlist(gh_raw(GH, identity.field("signer-workflow")))
+    fail = disagreements(live, rows)
+    if fail:
+        findings.finding(
+            "",
+            "the surface and its callers disagree:",
+            (
+                *fail,
+                "reconcile security/signing-surface.toml with the signer's case",
+                "statement and the callers' predicate-type lines (#349 S5)",
+            ),
+        )
+        return 1
+    print(f"{TAG}: {len(rows)} declared type(s), allowlist and callers agree")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    """Reconcile the signer's allowlist, the declaration and its callers.
+
+    Returns:
+        0 when they agree; 1 with findings when they do not, or when an
+        input cannot be read.
+
+    """
+    argparse.ArgumentParser(
+        prog="belt signer-surface", description=__doc__.splitlines()[0]
+    ).parse_args(argv)
+    try:
+        return judge()
+    except (SurfaceError, identity.IdentityError, decoded.UndecodableError) as err:
+        findings.finding("", str(err))
+        return 1
