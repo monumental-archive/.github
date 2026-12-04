@@ -3699,7 +3699,7 @@ depends = [{ task = "test", optional = true }]
 # separate non-blocking job, which uploads the reports THIS run wrote.
 #
 # The measurement is mise/coverage-measure.sh, shared with
-# release/derive-coverage-floor.sh, so the number enforced here, the
+# `belt derive-coverage-floor`, so the number enforced here, the
 # number the floor is derived from and the reports the badge uploads
 # cannot come from different flags (#707) —
 # the #316 shape, where a second hardcoded --workspace drifted from the
