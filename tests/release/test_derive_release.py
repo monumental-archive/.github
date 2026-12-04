@@ -26,6 +26,8 @@ WORKFLOW = CANON / ".github" / "workflows" / "publish.yml"
 
 # A failing stele's status, passed on as the step's.
 STELE_FAILED = 3
+# argparse's status for a usage error.
+USAGE_ERROR = 2
 
 STELE_STUB = """#!/usr/bin/env bash
 { printf '%s\\n' "$@"; echo; } >> "${STUB_LOG}"
@@ -164,10 +166,10 @@ def test_the_facts_are_derived_and_split(
 def test_a_failing_facts_derivation_writes_nothing(
     capfd: pytest.CaptureFixture[str], stele: Stele
 ) -> None:
-    """stele refuses the facts: its status, and no output or line."""
+    """Stele refuses the facts: its status, and no output or line."""
     stele.says("facts=partial\\n", STELE_FAILED)
     assert facts(stele) == STELE_FAILED
-    assert capfd.readouterr().out == ""
+    assert not capfd.readouterr().out
     assert not stele.output.read_text("utf-8")
 
 
@@ -211,7 +213,7 @@ def test_a_basename_names_the_documents(stele: Stele, basename: str) -> None:
 
 
 def test_an_undecided_advisory_fails_the_step(stele: Stele) -> None:
-    """stele refuses the VEX: its status is the step's."""
+    """Stele refuses the VEX: its status is the step's."""
     stele.says("", STELE_FAILED)
     assert derive_release.main(["vex"], env=vex_env("")) == STELE_FAILED
     assert len(stele.calls()) == 1
@@ -221,7 +223,7 @@ def test_an_unknown_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> 
     """A mode other than facts or vex: argparse's usage error."""
     with pytest.raises(SystemExit) as stopped:
         derive_release.main(["sbom"], env={})
-    assert stopped.value.code == 2
+    assert stopped.value.code == USAGE_ERROR
     assert capfd.readouterr().err == (
         "usage: belt derive-release [-h] {facts,vex}\n"
         "belt derive-release: error: argument mode: invalid choice: 'sbom'"

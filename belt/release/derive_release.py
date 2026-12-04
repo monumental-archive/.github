@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 from belt import typed_std
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 # The canon's tree, whose policies and decisions the VEX is derived by.
 CANON = Path(__file__).absolute().parent.parent.parent
@@ -125,7 +125,7 @@ def vex(env: Mapping[str, str]) -> int:
     ).returncode
 
 
-MODES = {"facts": facts, "vex": vex}
+MODES: dict[str, Callable[[Mapping[str, str]], int]] = {"facts": facts, "vex": vex}
 
 
 class Args(argparse.Namespace):
@@ -145,6 +145,7 @@ def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
         prog="belt derive-release",
         description="Derive a versioned release's facts or its VEX with stele",
     )
-    parser.add_argument("mode", choices=sorted(MODES))
+    modes: tuple[str, ...] = tuple(MODES)
+    parser.add_argument("mode", choices=modes)
     args = parser.parse_args(argv, namespace=Args())
     return MODES[args.mode](os.environ if env is None else env)
