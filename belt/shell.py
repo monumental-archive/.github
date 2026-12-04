@@ -21,13 +21,12 @@ Usage: belt shell {lint,fix}
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from belt import findings, tracked, typed_std
+from belt import decoded, findings, tracked, typed_std
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -125,7 +124,7 @@ def disables(text: str, name: str) -> list[int]:
     )
     if parsed.returncode != 0:
         return []
-    tree: object = json.loads(parsed.stdout)
+    tree = decoded.load_json(parsed.stdout)
     return sorted(line for line, said in _comments(tree) if DISABLE_RE.match(said))
 
 
