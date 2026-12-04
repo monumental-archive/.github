@@ -126,7 +126,7 @@ def test_unformatted_shell_is_a_finding(
     as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """shfmt's diff, then the finding naming the fixer; no shellcheck."""
+    """The shfmt diff, then the finding naming the fixer; no shellcheck."""
     as_task(LINT)
     planted({"bad.sh": UNFORMATTED})
     status = shell.main(["lint"])
@@ -182,14 +182,16 @@ def test_a_tracked_shellcheckrc_is_refused(
     assert (shell.main(["lint"]), *capfd.readouterr()) == (
         1,
         "",
-        f"{LINT}: the belt delivers the org's shellcheck settings; a repo must"
-        " not track its own\n"
-        "  tracked: .shellcheckrc\n"
-        "  tracked: sub/.shellcheckrc\n"
-        "  git rm --cached it: --rcfile beats discovery, so it changes nothing"
-        " and reads as if it did\n"
-        "  a check genuinely wrong for one site takes a # shellcheck"
-        " disable=SCxxxx there, with a reason\n",
+        (
+            f"{LINT}: the belt delivers the org's shellcheck settings; a repo"
+            " must not track its own\n"
+            "  tracked: .shellcheckrc\n"
+            "  tracked: sub/.shellcheckrc\n"
+            "  git rm --cached it: --rcfile beats discovery, so it changes nothing"
+            " and reads as if it did\n"
+            "  a check genuinely wrong for one site takes a # shellcheck"
+            " disable=SCxxxx there, with a reason\n"
+        ),
     )
 
 

@@ -55,7 +55,7 @@ def shell_files() -> list[str]:
     if not files:
         return []
     found = subprocess.run(
-        ["shfmt", "--find", *files],
+        [typed_std.on_path("shfmt"), "--find", *files],
         capture_output=True,
         text=True,
         check=True,
@@ -82,10 +82,14 @@ def lint(task: str, files: list[str]) -> int:
             " its own",
             [
                 *(f"tracked: {path}" for path in own),
-                "git rm --cached it: --rcfile beats discovery, so it changes nothing"
-                " and reads as if it did",
-                "a check genuinely wrong for one site takes a # shellcheck"
-                " disable=SCxxxx there, with a reason",
+                (
+                    "git rm --cached it: --rcfile beats discovery, so it changes"
+                    " nothing and reads as if it did"
+                ),
+                (
+                    "a check genuinely wrong for one site takes a # shellcheck"
+                    " disable=SCxxxx there, with a reason"
+                ),
             ],
         )
         return 1
