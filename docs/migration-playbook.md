@@ -37,10 +37,11 @@ a fresh session **started in the target repo's checkout**.
 - [ ] Attach the org security configuration of the repo's visibility
       (transfers do **not** inherit the new-repo default): Settings →
       Advanced Security, or the API attach call in `security/README.md`.
-- [ ] `./settings/repo-baseline.sh apply` (from the `.github` checkout —
-      settings, immutable OIDC sub claim, the `publish` environment
-      where the canonical entry `publish.yml` exists, and the
-      `merge-queue` ruleset on a public repository). The gate stub's
+- [ ] `mise exec -- sh -c '"${ORG_PYTHON}" -I belt repo-baseline apply'`
+      (from the `.github` checkout — settings, immutable OIDC sub
+      claim, the `publish` environment where the canonical entry
+      `publish.yml` exists, and the `merge-queue` ruleset on a public
+      repository). The gate stub's
       `merge_group` trigger must be on the default branch first, or a
       queued pull request waits for a check that cannot report.
 - [ ] The ORG's rulesets need nothing: they are org-level,
@@ -50,7 +51,7 @@ a fresh session **started in the target repo's checkout**.
       not touch them, so delete them in Settings → Rules. This is the
       one that blocked iiif-server — `protect-main` required five
       contexts from the pipeline the import was deleting (#671, #876).
-      `repo-baseline.sh check` reports any that survive, and never
+      `belt repo-baseline check` reports any that survive, and never
       deletes one. The single exception is `merge-queue`, which `apply`
       writes (`rulesets.md`).
 - [ ] **Delete the repo's CLASSIC branch protection** (Settings →
@@ -60,7 +61,7 @@ a fresh session **started in the target repo's checkout**.
       iiif-server arrived requiring five, and its first PR sat blocked
       on "5 of 5 required status checks are expected" with nothing able
       to report them (#761). Rulesets are the law; classic protection is
-      redundant with them or contradicts them. `repo-baseline.sh check`
+      redundant with them or contradicts them. `belt repo-baseline check`
       reports it and never deletes it — this is the hand step.
 - [ ] Org secrets and App installations need nothing either: every org
       secret is readable by all org repositories and all three App
@@ -71,8 +72,8 @@ a fresh session **started in the target repo's checkout**.
       alternative is why this line exists: under the old per-repo
       selection, tag-mint was on nobody's checklist, and the first
       import to reach a release died on an unreadable 404 (#757, #751).
-- [ ] Verify: `./settings/repo-baseline.sh check` exits clean; ruleset
-      shows `current_user_can_bypass: never`.
+- [ ] Verify: `belt repo-baseline check`, started the same way, exits
+      clean; ruleset shows `current_user_can_bypass: never`.
 
 ## Phase 2 — scaffold and toolchain (session, in-repo)
 

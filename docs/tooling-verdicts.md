@@ -3548,7 +3548,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   database, which is that repository's work. *Reopen:* a maintained
   in-database property-testing tool past alpha.
 - **Allstar / Minder** — continuous org-policy enforcement services.
-  The org enforces settings as code (`settings/repo-baseline.sh`,
+  The org enforces settings as code (`belt repo-baseline`,
   org rulesets) and audits drift on Mondays with zero standing
   infrastructure. *Reopen:* drift the Monday audit structurally cannot
   see, or an org too large for a weekly sweep.

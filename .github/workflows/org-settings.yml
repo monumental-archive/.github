@@ -161,8 +161,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # The belt's Python as ORG_PYTHON and the canon tree at
+      # .org-canon, the ref this run resolved (#165, #1543).
+      - name: Resolve the canon tree and the belt's Python
+        uses: $/.github/actions/canon
+
       - name: Check every repo against the baseline
-        run: ./settings/repo-baseline.sh check
+        run: '"${ORG_PYTHON}" -I .org-canon/belt repo-baseline check'
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job

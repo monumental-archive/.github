@@ -4,7 +4,7 @@
 #   gh api orgs/<org>/repos --paginate --jq '.[].name' \
 #     | roster-reconcile.sh <caller> <roster.json>
 #
-# The one comparison behind two guards: settings/repo-baseline.sh and
+# The one comparison behind two guards: `belt repo-baseline` and
 # audit:org-pins (#680). Both walk every repository the token lists, and
 # a token that sees fewer repositories than exist makes that walk exit 0
 # with nothing checked (#290 finding 7) — so each guard must know the
