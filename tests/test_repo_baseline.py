@@ -13,7 +13,7 @@ files: the roster in `slsa/assert-policy.json`, the keys and labels in
 `settings/repo-baseline.json`, and the ruleset in
 `settings/merge-queue.json`. A row then changes one thing and asserts
 the command's own words about it. The listing is reconciled against
-the roster by the real `mise/roster-reconcile.sh`.
+the roster by `belt/roster.py`, in process.
 
 Each row carries the issue or pull request of the fix it holds, and
 fails on its assertion with that fix's code reverted (#1360).
