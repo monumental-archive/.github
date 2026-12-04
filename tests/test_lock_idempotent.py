@@ -11,14 +11,13 @@ the command's `main` in this process. Each branch's message is
 asserted whole.
 """
 
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import lock_idempotent
+from belt import decoded, lock_idempotent
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -72,11 +71,11 @@ BELT = '[tools]\nshellcheck = "0.10.0"\n'
 class Tree:
     """A planted repository with a stub mise first on its PATH."""
 
-    def __init__(self, root: Path, log: Path, env: dict[str, str]) -> None:
+    def __init__(self, root: Path, log: Path, *, env: support.Env) -> None:
         """Hold the tree, the stub's log and the tree's environment."""
         self.dir = root
         self.log = log
-        self.env = env
+        self.env = env(root.parent / "home")
 
     def add(self, where: str, text: str = "", *, track: bool = True) -> None:
         """Plant a file, and track it unless told not to."""
@@ -86,6 +85,11 @@ class Tree:
         if track:
             add = [GIT, "add", "--", where]
             subprocess.run(add, cwd=self.dir, env=self.env, check=True)
+
+    def commit(self) -> None:
+        """Commit what is tracked, so the tree is clean."""
+        commit = [GIT, "commit", "-q", "--no-gpg-sign", "-m", "planted"]
+        subprocess.run(commit, cwd=self.dir, env=self.env, check=True)
 
     def calls(self) -> list[dict[str, object]]:
         """Read the stub's log.
@@ -97,7 +101,7 @@ class Tree:
         if not self.log.exists():
             return []
         lines = self.log.read_text(encoding="utf-8").splitlines()
-        return [json.loads(line) for line in lines]
+        return [decoded.as_object(decoded.load_json(line), "log") for line in lines]
 
 
 @fixture
@@ -123,7 +127,7 @@ def tree(
     stub = bin_dir / "mise"
     stub.write_text(f"#!{sys.executable}\n{MISE}", encoding="utf-8")
     stub.chmod(0o755)
-    planted = Tree(root, bin_dir / "log", env(base / "home"))
+    planted = Tree(root, bin_dir / "log", env=env)
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{Path(GIT).parent}")
@@ -223,9 +227,11 @@ def test_no_belt_cannot_judge(
     assert judged(capfd) == (
         1,
         "",
-        f"{TASK}: CANNOT_JUDGE — the belt did not arrive\n"
-        "  (ORG_BELT_DIR is empty). Every lock was resolved under the belt's\n"
-        "  settings, so a run without it would judge a different resolver.\n",
+        (
+            f"{TASK}: CANNOT_JUDGE — the belt did not arrive\n"
+            "  (ORG_BELT_DIR is empty). Every lock was resolved under the belt's\n"
+            "  settings, so a run without it would judge a different resolver.\n"
+        ),
     )
     assert tree.calls() == []
 
@@ -251,14 +257,16 @@ def test_a_lock_without_its_config_is_a_stray(
     assert judged(capfd) == (
         1,
         "",
-        f"{TASK}: mise.lock has no tracked config beside it —\n"
-        "  nothing to regenerate it from. A lock without its config is a\n"
-        "  stray; delete it or commit the config that produced it.\n"
-        f"{TASK}: drifted from today's resolution: mise.lock\n"
-        "  Regenerating is not the whole fix, and that is the accepted cost\n"
-        "  (#904): prove the newly resolved assets actually run (#899 ran every\n"
-        "  binary in ubuntu:24.04 on both architectures), then commit the lock\n"
-        "  in a change of its own.\n",
+        (
+            f"{TASK}: mise.lock has no tracked config beside it —\n"
+            "  nothing to regenerate it from. A lock without its config is a\n"
+            "  stray; delete it or commit the config that produced it.\n"
+            f"{TASK}: drifted from today's resolution: mise.lock\n"
+            "  Regenerating is not the whole fix, and that is the accepted cost\n"
+            "  (#904): prove the newly resolved assets actually run (#899 ran every\n"
+            "  binary in ubuntu:24.04 on both architectures), then commit the lock\n"
+            "  in a change of its own.\n"
+        ),
     )
     assert tree.calls() == []
 
@@ -275,9 +283,11 @@ def test_a_failed_lock_cannot_judge(
     assert judged(capfd) == (
         1,
         "",
-        "mise ERROR no registry answered\n"
-        f"{TASK}: CANNOT_JUDGE a/mise.lock — `mise lock` failed in\n"
-        "  scratch (above). Not judged, not passed.\n",
+        (
+            "mise ERROR no registry answered\n"
+            f"{TASK}: CANNOT_JUDGE a/mise.lock — `mise lock` failed in\n"
+            "  scratch (above). Not judged, not passed.\n"
+        ),
     )
     assert len(tree.calls()) == 1
 
@@ -356,14 +366,16 @@ def test_a_changed_tree_is_red(
     assert judged(capfd) == (
         1,
         f"{TASK}: mise.lock is what `mise lock` writes today\n",
-        f"{TASK}: the working tree CHANGED during the check —\n"
-        "  it must run entirely in scratch. Before:\n"
-        "    A  mise.lock\n"
-        "    A  mise.toml\n"
-        "  After:\n"
-        "    A  mise.lock\n"
-        "    A  mise.toml\n"
-        "    ?? stray.txt\n",
+        (
+            f"{TASK}: the working tree CHANGED during the check —\n"
+            "  it must run entirely in scratch. Before:\n"
+            "    A  mise.lock\n"
+            "    A  mise.toml\n"
+            "  After:\n"
+            "    A  mise.lock\n"
+            "    A  mise.toml\n"
+            "    ?? stray.txt\n"
+        ),
     )
 
 
@@ -373,8 +385,7 @@ def test_a_clean_tree_that_changes_says_clean(
     """A committed tree before the run is spelled `(clean)`."""
     tree.add("mise.lock", LOCK)
     tree.add("mise.toml", "[tools]\n")
-    commit = [GIT, "commit", "-q", "--no-gpg-sign", "-m", "planted"]
-    subprocess.run(commit, cwd=tree.dir, env=tree.env, check=True)
+    tree.commit()
     monkeypatch.setenv("STUB_MODE", "dirty")
     status, _, err = judged(capfd)
     assert status == 1

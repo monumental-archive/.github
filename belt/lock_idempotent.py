@@ -144,7 +144,7 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
     )
     if done.returncode:
         print(done.stdout, end="", file=sys.stderr)
-        raise subprocess.CalledProcessError(done.returncode, done.args)
+        raise subprocess.CalledProcessError(done.returncode, "mise lock")
     return work / "mise.lock"
 
 
