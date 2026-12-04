@@ -865,13 +865,9 @@ def rust_export(mise: str, task: str) -> int:
     except decoded.UndecodableError as err:
         findings.finding("", str(err))
         return 1
-    saved = dict(os.environ)
-    os.environ.update({k: v for k, v in answer.items() if isinstance(v, str)})
-    try:
+    given = {k: v for k, v in answer.items() if isinstance(v, str)}
+    with coverage_measure.overriding(given):
         return coverage_measure.main([task, "rust-export"])
-    finally:
-        os.environ.clear()
-        os.environ.update(saved)
 
 
 def first_task(leg: str) -> str:

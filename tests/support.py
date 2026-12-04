@@ -88,13 +88,25 @@ the row's own fact only if the compiler is: the suite's own, or none on
 a machine without Rust, would make it the machine's. The stand-in
 answers for RUSTUP_TOOLCHAIN, `stable` when unset, as the rustup proxy
 selects, so a leg's per-command toolchain reaches it.
+
+A row whose helper asks mise for the task list, or runs a task by name,
+gets a stand-in mise (#2191), first on the child's PATH:
+
+    bin_dir = support.mise_stub(tmp / "bin", '[{"name": "audit:x"}]')
+    environ = env(PATH=f"{bin_dir}:{os.environ['PATH']}")
+
+`tasks ls --json` prints the listing as given (and exits `status`);
+`run <task>` writes the task's name to `<bin_dir>/ran`, one per line,
+and fails a task `red` names.
 """
 
 import ast
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -505,6 +517,52 @@ t=${RUSTUP_TOOLCHAIN:-stable}
 printf 'rustc (hermetic stand-in)\\nbinary: rustc\\nhost: x86_64-unknown-linux-gnu\\n'
 printf 'release: %s\\nLLVM version: 21.1.2\\n' "$t"
 """
+
+
+# The stand-in mise's script: its listing and red tasks beside it.
+MISE_STUB = """\
+import pathlib, sys
+here = pathlib.Path(__file__).parent
+args = sys.argv[1:]
+if args == ["tasks", "ls", "--json"]:
+    print((here / "listing").read_text(encoding="utf-8"))
+    sys.exit(int((here / "status").read_text(encoding="utf-8")))
+if args[:1] == ["run"] and len(args) == 2:
+    with (here / "ran").open("a", encoding="utf-8") as ran:
+        ran.write(args[1] + "\\n")
+    sys.exit(args[1] in (here / "red").read_text(encoding="utf-8").split())
+sys.exit(f"stand-in mise: no answer for {args}")
+"""
+
+
+def mise_stub(
+    dest: Path, listing: str, *, status: int = 0, red: Iterable[str] = ()
+) -> Path:
+    """Plant a stand-in mise in `dest` (see the module's text).
+
+    Returns:
+        `dest`, the directory to put first on a PATH.
+
+    """
+    dest.mkdir(parents=True, exist_ok=True)
+    mise = dest / "mise"
+    mise.write_text(f"#!{sys.executable}\n{MISE_STUB}", encoding="utf-8")
+    mise.chmod(0o755)
+    (dest / "listing").write_text(listing, encoding="utf-8")
+    (dest / "status").write_text(str(status), encoding="utf-8")
+    (dest / "red").write_text(" ".join(red), encoding="utf-8")
+    return dest
+
+
+def listing(*names: str) -> str:
+    """Render what `mise tasks ls --json` prints for these tasks.
+
+    Returns:
+        The JSON text.
+
+    """
+    entries: list[dict[str, str]] = [{"name": n} for n in names]
+    return json.dumps(entries)
 
 
 class Env(Protocol):

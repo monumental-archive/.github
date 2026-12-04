@@ -74,7 +74,7 @@ and that suite is `test:pgrx`, which measures each major's run itself
 and holds it to the floor in the gate. `all` therefore leaves the
 extension crates out of the rust leg (their lines would read as zero)
 and names the `pgrx-pgNN` legs `test:pgrx` owns; the `pgrx` selector
-runs pgrx-test.sh's `measure` mode for every declared major and prints
+runs `belt pgrx-test measure` for every declared major and prints
 its `pgrx-pgNN <percent>` lines, for `coverage:adopt` and the release
 path, which derive the floor. `pgrx-majors` (#1692) prints the majors
 it measures, one per line, measuring nothing.
@@ -100,7 +100,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
-    belt_scripts,
     coverage_floor,
     coverage_js_runner,
     coverage_run,
@@ -108,12 +107,12 @@ from belt import (
     findings,
     gate_cache_key,
     gate_surface,
+    pgrx_test,
     plpgsql_coverage,
     rust_task,
     tool_python,
     tracked,
 )
-from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -778,9 +777,10 @@ def rust_leg(leg: Leg, *, export: bool) -> list[str]:
 
 
 def pgrx_leg() -> list[str]:
-    """Run pgrx-test.sh's own measurement of every declared major.
+    """Call test:pgrx's own measurement of every declared major (belt/pgrx_test.py).
 
-    Its leg lines are kept; everything else it prints goes to stderr.
+    In this process, with no major asked for. Its leg lines are kept;
+    everything else it prints goes to stderr.
 
     Returns:
         The `pgrx-pgNN <percent>` lines.
@@ -789,22 +789,16 @@ def pgrx_leg() -> list[str]:
         RedError: the measurement failed, with its status.
 
     """
-    sys.stdout.flush()
-    done = subprocess.run(
-        [str(belt_scripts.script(MISE, "pgrx-test.sh")), "measure"],
-        stdout=subprocess.PIPE,
-        text=True,
-        env=os.environ | {"ORG_PGRX_MAJOR": ""},
-        check=False,
-    )
+    with overriding({"ORG_PGRX_MAJOR": ""}):
+        status, out = rust_task.call(pgrx_test.main, ["measure"])
     kept: list[str] = []
-    for line in done.stdout.splitlines():
+    for line in out.splitlines():
         if PGRX_LINE.fullmatch(line):
             kept.append(line)
         else:
             say(line)
-    if done.returncode != 0:
-        raise RedError(done.returncode)
+    if status != 0:
+        raise RedError(status)
     return kept
 
 
@@ -1211,24 +1205,35 @@ def selected(label: str, selector: str) -> list[str]:
 
 
 @contextlib.contextmanager
-def task_named(label: str) -> Generator[None]:
-    """Name the task this command reports for, where mise named none (#1934).
+def overriding(values: Mapping[str, str]) -> Generator[None]:
+    """Set variables in this process's environment, and put them back after.
 
-    Set for the measurement's children too, and put back after it.
+    The children it starts meanwhile see them too.
 
     Yields:
         Nothing.
 
     """
-    named = os.environ.get("MISE_TASK_NAME")
-    os.environ["MISE_TASK_NAME"] = named or label
+    saved = {name: os.environ.get(name) for name in values}
+    os.environ.update(values)
     try:
         yield
     finally:
-        if named is None:
-            del os.environ["MISE_TASK_NAME"]
-        else:
-            os.environ["MISE_TASK_NAME"] = named
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def task_named(label: str) -> contextlib.AbstractContextManager[None]:
+    """Name the task this command reports for, where mise named none (#1934).
+
+    Returns:
+        The naming, put back after the measurement.
+
+    """
+    return overriding({"MISE_TASK_NAME": os.environ.get("MISE_TASK_NAME") or label})
 
 
 class Args(argparse.Namespace):

@@ -22,6 +22,7 @@ from belt import (
     coverage_measure,
     coverage_run,
     gate_cache_key,
+    pgrx_test,
     rust_task,
     tool_python,
     tracked,
@@ -445,37 +446,50 @@ def test_lines_found_and_hit_sum_over_every_file(tmp_path: Path) -> None:
     assert not coverage_measure.lcov_percent(tmp_path / "none")
 
 
-# pgrx: pgrx-test.sh's own lines kept, the rest to stderr, its status.
+# pgrx: `belt pgrx-test measure`'s own lines kept, the rest to stderr.
+
+
+class PgrxMeasure:
+    """Stand in for `belt pgrx-test`'s `main`: print, record, answer."""
+
+    def __init__(self, status: int) -> None:
+        """Hold the status it answers."""
+        self.status = status
+        self.seen: list[tuple[list[str], str | None]] = []
+
+    def __call__(self, argv: list[str]) -> int:
+        """Record the call and the major asked for, then print three lines.
+
+        Returns:
+            The status it holds.
+
+        """
+        self.seen.append((argv, os.environ.get("ORG_PGRX_MAJOR")))
+        print("pgrx-test: 2 suite run(s)")
+        print("pgrx-pg17 90.5")
+        print("pgrx-pg18 nope")
+        return self.status
 
 
 def test_pgrx_keeps_its_leg_lines_and_says_the_rest(row: Row) -> None:
-    """Only `pgrx-pgNN <percent>` reaches stdout; the major is the script's."""
+    """Only `pgrx-pgNN <percent>` reaches stdout; no major is asked for."""
     row.tracks("Cargo.toml")
-    script = row.tmp / "mise" / "pgrx-test.sh"
-    script.parent.mkdir()
-    script.write_text(
-        '#!/usr/bin/env bash\necho "major=[${ORG_PGRX_MAJOR-unset}]"\n'
-        "echo pgrx-pg17 90.5\necho pgrx-pg18 nope\n",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
-    row.monkeypatch.setattr(coverage_measure, "MISE", script.parent)
+    stand_in = PgrxMeasure(0)
+    row.monkeypatch.setattr(pgrx_test, "main", stand_in)
     row.monkeypatch.setenv("ORG_PGRX_MAJOR", "18")
     status, out, err = row.main("pgrx")
     assert status == 0, err
     assert out == "pgrx-pg17 90.5\n"
-    assert err == "major=[]\npgrx-pg18 nope\n"
+    assert err == "pgrx-test: 2 suite run(s)\npgrx-pg18 nope\n"
+    assert stand_in.seen == [(["measure"], "")]
+    assert os.environ["ORG_PGRX_MAJOR"] == "18"
 
 
 def test_a_failed_pgrx_measurement_is_its_status(row: Row) -> None:
-    """The script's red is the selector's."""
+    """The measurement's red is the selector's."""
     row.tracks("Cargo.toml")
-    script = row.tmp / "mise" / "pgrx-test.sh"
-    script.parent.mkdir()
     failed = 5
-    script.write_text(f"#!/usr/bin/env bash\nexit {failed}\n", encoding="utf-8")
-    script.chmod(0o755)
-    row.monkeypatch.setattr(coverage_measure, "MISE", script.parent)
+    row.monkeypatch.setattr(pgrx_test, "main", PgrxMeasure(failed))
     assert row.main("pgrx")[0] == failed
 
 

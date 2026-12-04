@@ -9,11 +9,11 @@ Half 1, the BELT's audit tasks, only where the belt's config is
 header names a task, and each must appear as `mise run audit:<n>` in a
 workflow. Zero headers is red: the enumeration is broken.
 
-Half 2, this repository's OWN audit tasks (`--own`, one per line, from
-own-audits.sh's `own_audit_tasks`), everywhere: none is the ordinary
-answer; with no workflow at all they are red; otherwise a workflow that
-calls the canon's repo-own-audits.yml collects them all, or each must
-appear as `mise run <task>` in a workflow.
+Half 2, this repository's OWN audit tasks (belt/own_audits.py's
+`tasks`, read in process), everywhere: none is the ordinary answer;
+with no workflow at all they are red; otherwise a workflow that calls
+the canon's repo-own-audits.yml collects them all, or each must appear
+as `mise run <task>` in a workflow.
 
 The workflows searched are the files named, exactly: GitHub runs a
 workflow only from those, so nothing else in the directory schedules a
@@ -21,12 +21,12 @@ task. A name matches when no `[a-z-]` follows it, so `audit:fuzz` is not
 `audit:fuzz-long`.
 
 Usage:
-  belt audit-scheduled --own TASKS [--canon OWNER/REPO] [WORKFLOW...]
+  belt audit-scheduled [WORKFLOW...]
 
-`--canon` (security/identity.toml, read by the task) is needed when there
-are own tasks and workflows. Each file is read as UTF-8, strictly. Exit
-0 with each half's line, 1 on a finding, 2 on a usage or read error.
-Stdlib only.
+The canon's OWNER/REPO (security/identity.toml, `identity.field`) is
+read when there are own tasks and workflows. Each file is read as UTF-8,
+strictly. Exit 0 with each half's line, 1 on a finding or when the own
+tasks or the canon cannot be read, 2 on a read error. Stdlib only.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings, tracked
+from belt import findings, identity, own_audits, tracked
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -47,8 +47,6 @@ NAME = "lint:audit-scheduled"
 class Args(argparse.Namespace):
     """The command line, typed."""
 
-    own: str = ""
-    canon: str = ""
     workflows: list[str]
 
 
@@ -166,22 +164,40 @@ def own_half(own: list[str], lines: list[str], canon: str, *, any_flow: bool) ->
     return 0
 
 
+def canon_of() -> str | None:
+    """Name the canon, as the identity declaration states it.
+
+    Returns:
+        OWNER/REPO; None after the finding when it cannot be read.
+
+    """
+    try:
+        return f"{identity.field('owner')}/{identity.field('repo')}"
+    except identity.IdentityError as err:
+        findings.finding("", str(err))
+        return None
+
+
 def main(argv: list[str]) -> int:
     """Run both halves over the workflows named.
 
     Returns:
-        0 when both hold, EXIT_RED when one does not, EXIT_ERROR on a
-        usage or read error.
+        0 when both hold; EXIT_RED when one does not, or when the own
+        tasks or the canon cannot be read; EXIT_ERROR on a read error.
 
     """
     parser = argparse.ArgumentParser(prog="belt audit-scheduled")
-    parser.add_argument("--own", required=True)
-    parser.add_argument("--canon", default="")
     parser.add_argument("workflows", nargs="*")
     args = parser.parse_args(argv, namespace=Args())
-    own = [t for t in args.own.split("\n") if t]
-    if own and args.workflows and "/" not in args.canon.strip("/"):
-        parser.error("--canon OWNER/REPO is needed to judge own tasks")
+    own = own_audits.tasks()
+    if own is None:
+        return EXIT_RED
+    canon = ""
+    if own and args.workflows:
+        named = canon_of()
+        if named is None:
+            return EXIT_RED
+        canon = named
     try:
         lines = [line for name in args.workflows for line in read(Path(name))]
         # The belt half applies where git tracks a belt config (#2013).
@@ -193,4 +209,4 @@ def main(argv: list[str]) -> int:
     if not own:
         print(f"{NAME}: this repository defines no audit:* of its own", flush=True)
         return status
-    return own_half(own, lines, args.canon, any_flow=bool(args.workflows)) or status
+    return own_half(own, lines, canon, any_flow=bool(args.workflows)) or status

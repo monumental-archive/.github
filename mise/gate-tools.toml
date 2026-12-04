@@ -86,21 +86,16 @@ tasks = []
 when = []
 
 [tools.jq]
-# lint:audit-scheduled calls it with no guard. The finding writer
-# (findings.sh) encodes each record with it, so every task whose belt
-# script reports a finding calls it too (#1934).
+# The finding writer (findings.sh) encodes each record with it, so
+# every task whose belt script reports a finding calls it (#1934).
 tasks = [
-  "coverage:check",
-  "lint:audit-scheduled",
   "lint:badges",
   "lint:biome-domains",
-  "lint:fuzz-build",
   "lint:pg-schema",
   "lint:rust-properties",
   "lint:scaffold-assembly",
   "lint:source-attest",
   "lint:typescript-properties",
-  "test:pgrx",
   "test:python-properties",
   "test:typescript-properties",
 ]

@@ -1,81 +1,122 @@
-"""The reading and judging half of audit:mutants' Rust leg (#1355, #1486).
+"""The Rust leg of `audit:mutants`: would the suite fail? (#1355, #2191).
 
-mutants-rust.sh runs the commands: cargo metadata, cargo-mutants'
-listings and runs, Postgres provisioning. Everything that reads or
-decides is here, one subcommand per step the shell takes, so that it
-comes under the canon's coverage figure and its own mutation run
-(CONTRIBUTING.md, "A helper's language", #1352):
+cargo-mutants changes the code one site at a time and runs the tests; a
+mutant the tests still pass is a SURVIVOR, and a survivor is a named
+line to fix.
 
-- `reasons CONFIG`: every `exclude_re` / `exclude_globs` entry of
-  `.cargo/mutants.toml` sits on its own line under a `#` reason line,
-  and no `exclude_re` entry pins a position (`:<digits>:<digits>:`):
-  a site's mutant is recorded at its site (#1987). Read as TEXT, line
-  by line, never with tomllib: the rule is about the comment above an
-  entry, and a TOML parser drops comments.
-- `records`: the site records, `git grep -n` of every
-  `// mutants:equivalent` comment on stdin. One with no mutation text
-  or no reason is red by name; otherwise prints each one's derived
-  `--exclude-re` pattern, one per line.
-- `default-major NAME`: the one `pgNN` a crate's `default` feature
-  names, from `cargo metadata` on stdin; empty when there is not
-  exactly one.
-- `plan`: one run's listings (all mutants with no config, the
-  configured ones, and the shard's), its "mutating" line, and whether
-  the shard has anything to run.
-- `verdict SCRATCH`: every run in the order the shell made them, from
-  the scratch directory: which exit statuses of `cargo mutants` mean
-  "judged" (0, 2 survivors, 3 timeouts), the tally from each
-  `outcomes.json` (a count it does not state is red by name, never
-  read as zero), the survivors from `missed.txt`, and each site record
-  held to the `--no-config` listings. Prints them and the summary line,
-  writes `rust.tsv` for the totals, and returns the leg's exit status.
+THE MEASURE IS "NO UNEXPLAINED SURVIVOR", NEVER A SCORE (#1336). A
+percentage can be bought by deleting hard code, and it lets the one
+survivor in the code that matters hide in the average. So this is red
+while any survivor stands. Its three outcomes, in order (#1981): delete
+code it proves redundant, kill it with an assertion, or (the code must
+stay and no input can tell) record it, at its site, as equivalent, with
+a reason.
 
-A RECORD is `// mutants:equivalent <mutation>: <reason>`, either
+ADOPTION IS THE TOOL'S OWN CONFIG FILE. A repository adopts by tracking
+`.cargo/mutants.toml`; without one this skips clean, by name. No list of
+adopters lives in the belt, and no exclusion does either: an equivalent
+mutant is a fact about one site in one repository.
+
+THE RECORD OF AN EQUIVALENT MUTANT IS A COMMENT AT ITS SITE (#1987):
+
+    // mutants:equivalent <mutation>: <reason>
+
 trailing the mutant's line (code before the comment: its site is that
-line) or alone on the line directly above it (its site is the next
+line), or alone on the line directly above it (its site is the next
 line). `<mutation>` is cargo-mutants' own text for the mutant without
-its ` in <function>` suffix, and the record explains every mutant with
-that text at its site: the leg passes
-`^<path>:<site>:[0-9]+: <mutation>( in .*)?$` as `--exclude-re` to the
-configured listings and the run, beside whatever the config holds. It
-is red, by name, when it gives no mutation text or no reason, when it
-is in no mutated file, and when its pattern matches nothing in the
-`--no-config` listing (stale: the mutant is gone, or the line has no
-such mutant).
+its ` in <function>` (`replace > with >=`, `delete -`), and the record
+explains every mutant with that text at its site. It moves with the
+code: the leg derives `^<path>:<site>:[0-9]+: <mutation>( in .*)?$` from
+where the comment stands and passes it as `--exclude-re` to the
+configured listings and the run, beside the config's own. A record is
+red, by name, when it gives no mutation text or no reason (before
+anything is built), when it is in no mutated file, and when its pattern
+matches nothing in the `--no-config` listing (stale: the mutant is
+gone, or the line has no such mutant).
 
-The scratch directory's `runs.tsv` is the shell's log, one line per
-event in order: `run <TAB> name <TAB> dir` for a cargo-mutants run, or
-`red <TAB> message` for a crate the shell could not run. A run's
-directory holds `all.txt` (the `--no-config` listing), `counts`
-(written by `plan`), `status` (cargo mutants' exit status, absent when
-there was nothing to run) and cargo-mutants' own `mutants.out/`.
-`records.txt` beside it is the `git grep -n` the records came from.
+EVERY CONFIG EXCLUSION CARRIES ITS REASON, AND NONE IS A SITE.
+`exclude_re` is for rules that are not a site (the pgrx `tests::`
+pattern). Each `exclude_re` (and `exclude_globs`) entry sits on its own
+line under a `#` line that says why; one without is red by name, and so
+is an `exclude_re` entry that pins a line and column: it goes stale as
+soon as the code above it moves. The config is read as TEXT, line by
+line, never with tomllib: the rule is about the comment above an entry,
+and a TOML parser drops comments. `#[mutants::skip]` is refused: it puts
+a dependency in shipped code. A comment is not one.
 
-Stdlib only. Every message is the one the shell printed before #1486,
-byte for byte, but where #1987 moved the record to the site:
-test_mutants_rust.py's stub rows hold them.
+THE POPULATION IS EVERY WORKSPACE MEMBER, named one by one. Measured on
+release-lab: a bare `cargo mutants` follows `default-members`, which
+there leaves out the pgrx crate, an exclusion the repository never wrote
+for this purpose. The members, and which are pgrx extensions, are
+gate_surface.py's. The plain members are mutated in one workspace run,
+compiled at the default major `pgrx_env.provision` names when the
+workspace holds an extension (#1940). A pgrx extension is mutated in a
+run of its own, under ONE major, the crate's default (`default =
+["pgNN"]`), with `pg_test` so its `#[pg_test]` suite runs. Each run
+takes its own major's ICU headers and Postgres from pgrx_env.py, in its
+own child's environment, so no run sees another's (#1774, #1940). A
+crate that cannot be provisioned, or whose headers are not pinned, is
+red by name and the leg still reports the rest.
+
+ONE SHARD, NAMED ONCE. repo-mutants.yml's matrix runs the leg as one
+shard, MUTANTS_SHARD=k/n (belt/shard.py, the one reader, #2199);
+unset, the whole population, named 1/1. A shard takes every n-th
+mutant (round-robin), as the Go and Python legs do, never
+cargo-mutants' default contiguous slice: a slice is a run of whole
+files, so one shard gets the slowest crate entire (edtf #107, run
+44840394536: one slice was all edtf-core and took 16 minutes, another
+six). Listing and run are both cut by these flags, or the plan would
+name mutants the run never tests. cargo-mutants counts shards from 0,
+so it is handed `k - 1`, here and nowhere else.
+
+EXCLUDED IS THE WHOLE POPULATION'S, never a shard's: a shard is cut
+from the list AFTER exclusion, so the configured and unconfigured lists
+slice differently and a per-shard difference means nothing (it can go
+negative). Every shard reports the same figure. Measured on
+cargo-mutants 27.1.0: a shard with nothing in it exits 0 and writes no
+outcomes.json, so nothing to run is said by name and nothing runs.
+
+THE VERDICT: which exit statuses of `cargo mutants` mean "judged" (0, 2
+survivors, 3 timeouts), the tally from each `outcomes.json` (a count it
+does not state is red by name, never read as zero), the survivors from
+`missed.txt`, and each site record held to the `--no-config` listings.
+Prints each survivor (file:line:col: the mutation) and one summary
+line: mutants, killed, survived, excluded. Given MUTANTS_SUMMARY_DIR, a
+shard that judged everything it was given writes its counts to
+`rust.tsv` there for the job that states the totals across shards.
+
+    belt mutants-rust      run the leg on this shard
 """
 
 import argparse
 import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, gate_surface, pgrx_env, shard, typed_std
+from belt.tracked import has, tracked
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 LABEL = "audit:mutants: rust"
 # The leg's language: the subject of its findings, as LABEL names it.
 LANGUAGE = "rust"
+SHARD = "MUTANTS_SHARD"
+ADOPTION = ".cargo/mutants.toml"
 # The statuses that mean cargo-mutants judged every mutant it was given:
 # 0 (all caught), 2 (survivors), 3 (timeouts). Anything else judged
 # nothing; a red baseline is 4.
 JUDGED = frozenset({0, 2, 3})
 EXIT_RED = 1
+# The Rust files the leg reads for records and skips.
+SOURCES = ("*.rs", ":!vendor/**")
 
 # awk's [[:space:]] on one line: never a newline, always these.
 SPACE = " \t\r\f\v"
@@ -87,7 +128,6 @@ CLOSED_AT_END = re.compile(rf"\][{SPACE}]*$")
 COMMENT = re.compile(rf"^[{SPACE}]*#")
 BLANK = re.compile(rf"^[{SPACE}]*$")
 TRAILING_COMMA = re.compile(rf",[{SPACE}]*$")
-MAJOR = re.compile(r"^pg[0-9]+$")
 # A position as cargo-mutants names a mutant by it: `:line:col:`.
 POSITION = re.compile(r":[0-9]+:[0-9]+:")
 
@@ -100,6 +140,16 @@ RECORD = re.compile(r"^(?P<mutation>.*?)(?::[ \t]+(?P<reason>.*)|:?)$")
 NAME = re.compile(r"^(?P<path>.+?):[0-9]+:[0-9]+: ")
 # What Rust's `regex::escape` escapes: the pattern is cargo-mutants'.
 META = frozenset("\\.+*?()|[]{}^$#&-~")
+# The attribute that skips a mutant with nowhere to say why.
+SKIP = "mutants::skip"
+NO_SINGLE_MAJOR = (
+    "a pgrx extension whose default features name no single pgNN"
+    " — it is mutated under its default major"
+)
+
+
+class StoppedError(Exception):
+    """The leg ends red here; what stopped it is already said."""
 
 
 def lines_of(text: str) -> list[str]:
@@ -110,7 +160,7 @@ def lines_of(text: str) -> list[str]:
 
     """
     lines = text.split("\n")
-    if lines and not lines[-1]:
+    if not lines[-1]:
         lines.pop()
     return lines
 
@@ -207,7 +257,7 @@ def pinned(text: str) -> list[tuple[int, str]]:
     ]
 
 
-def reasons(config: Path) -> int:
+def reasons(root: Path) -> int:
     """Hold every exclusion to its reason line, and to naming no position.
 
     Returns:
@@ -215,12 +265,12 @@ def reasons(config: Path) -> int:
         otherwise.
 
     """
-    text = config.read_text(encoding="utf-8", errors="replace")
+    text = (root / ADOPTION).read_text(encoding="utf-8", errors="replace")
     found = unexplained(text)
     for number, key, entry in found:
         findings.finding(
             LANGUAGE,
-            f"{config}:{number}: {key} entry {entry} has no # reason line above it",
+            f"{ADOPTION}:{number}: {key} entry {entry} has no # reason line above it",
             [
                 (
                     "an exclusion records a mutant the suite cannot kill;"
@@ -232,7 +282,7 @@ def reasons(config: Path) -> int:
     for number, entry in positions:
         findings.finding(
             LANGUAGE,
-            f"{config}:{number}: exclude_re entry {entry} pins a line and column",
+            f"{ADOPTION}:{number}: exclude_re entry {entry} pins a line and column",
             [
                 (
                     "record the mutant at its site instead, on its line or"
@@ -279,23 +329,21 @@ class Record:
         )
 
 
-def read_records(text: str) -> list[Record]:
-    """Parse every `// mutants:equivalent` comment `git grep -n` found.
+def records_in(path: str, text: str) -> list[Record]:
+    """Parse every `// mutants:equivalent` comment in one file's text.
 
     Returns:
         One record per comment, malformed ones included.
 
     """
     found = []
-    for hit in lines_of(text):
-        if not hit:
+    for line, content in enumerate(lines_of(text), start=1):
+        before, mark, after = content.partition(MARK)
+        if not mark:
             continue
-        path, number, content = hit.split(":", 2)
-        before, _, after = content.partition(MARK)
         match = RECORD.match(after.strip())
         mutation = typed_std.group(match, "mutation") if match else None
         reason = typed_std.group(match, "reason") if match else None
-        line = int(number)
         found.append(
             Record(
                 path=path,
@@ -306,6 +354,37 @@ def read_records(text: str) -> list[Record]:
             )
         )
     return found
+
+
+def read_records(root: Path) -> list[Record]:
+    """Parse every record in a tracked Rust file outside `vendor/`.
+
+    Returns:
+        One record per comment, in the files' and lines' order.
+
+    """
+    return [
+        record
+        for path in tracked(*SOURCES, root=root)
+        for record in records_in(path, (root / path).read_text(encoding="utf-8"))
+    ]
+
+
+def skips(root: Path) -> list[str]:
+    """Find every `#[mutants::skip]` in a tracked Rust file outside `vendor/`.
+
+    Returns:
+        `path:line:text` for each line naming it.
+
+    """
+    return [
+        f"{path}:{line}:{content}"
+        for path in tracked(*SOURCES, root=root)
+        for line, content in enumerate(
+            lines_of((root / path).read_text(encoding="utf-8")), start=1
+        )
+        if SKIP in content
+    ]
 
 
 def malformed(records: Sequence[Record]) -> list[str]:
@@ -324,14 +403,13 @@ def malformed(records: Sequence[Record]) -> list[str]:
     return found
 
 
-def records(text: str) -> int:
-    """Hold the site records to their form; print each one's pattern.
+def sound(found: Sequence[Record]) -> bool:
+    """Hold the site records to their form, each fault named.
 
     Returns:
-        0 when every record is well formed, 1 otherwise.
+        True when every record is well formed.
 
     """
-    found = read_records(text)
     wrong = malformed(found)
     for message in wrong:
         findings.finding(
@@ -344,11 +422,7 @@ def records(text: str) -> int:
                 )
             ],
         )
-    if wrong:
-        return EXIT_RED
-    for r in found:
-        print(r.pattern)
-    return 0
+    return not wrong
 
 
 def unmatched(found: Sequence[Record], names: Sequence[str]) -> list[str]:
@@ -377,68 +451,6 @@ def unmatched(found: Sequence[Record], names: Sequence[str]) -> list[str]:
     return reds
 
 
-@dataclass(frozen=True)
-class Package:
-    """A package of `cargo metadata`, as far as its default major goes."""
-
-    name: str
-    # The features its `default` feature names.
-    default: tuple[str, ...]
-
-
-def read_package(item: object, where: str) -> Package:
-    """Decode one entry of `cargo metadata`'s `packages`.
-
-    Returns:
-        The package; no `features`, or no `default` in them, is none.
-
-    """
-    package = decoded.as_object(item, where)
-    features = package.get("features")
-    table = decoded.as_object(features, f"{where}.features") if features else {}
-    default = table.get("default")
-    named = decoded.as_array(default, f"{where}.features.default") if default else []
-    return Package(
-        name=decoded.as_str(package.get("name"), f"{where}.name"),
-        default=tuple(
-            decoded.as_str(feature, f"{where}.features.default[{index}]")
-            for index, feature in enumerate(named)
-        ),
-    )
-
-
-def read_metadata(value: object) -> tuple[Package, ...]:
-    """Decode `cargo metadata --format-version 1` for the packages' defaults.
-
-    A field of another shape is refused by name, through `decoded`'s
-    readers.
-
-    Returns:
-        Every package, in cargo's order; none when `packages` is absent.
-
-    """
-    packages = decoded.as_object(value, "the metadata").get("packages", [])
-    return tuple(
-        read_package(item, f"packages[{index}]")
-        for index, item in enumerate(decoded.as_array(packages, "packages"))
-    )
-
-
-def default_major(packages: Sequence[Package], name: str) -> str:
-    """Name the one Postgres major a crate's `default` feature selects.
-
-    Returns:
-        The `pgNN` feature, or "" when the default names none or several.
-
-    """
-    for package in packages:
-        if package.name != name:
-            continue
-        majors = [f for f in package.default if MAJOR.match(f)]
-        return majors[0] if len(majors) == 1 else ""
-    return ""
-
-
 def count_listed(text: str) -> int:
     """Count the mutants a `cargo mutants --list` printed.
 
@@ -461,75 +473,6 @@ class Plan:
     def excluded(self) -> int:
         """The whole population's exclusions: never a shard's."""
         return self.every - self.listed
-
-
-class Args(argparse.Namespace):
-    """One step's arguments, each typed as parsed."""
-
-    command: str
-    config: Path
-    name: str
-    where: str
-    dir: str
-    all: str
-    listed: str
-    here: str
-    scratch: str
-    shard: str
-
-
-def plan(args: Args) -> int:
-    """Count one run's listings, say what it mutates, record the counts.
-
-    EXCLUDED IS THE WHOLE POPULATION'S, never a shard's: a shard is cut
-    from the list AFTER exclusion, so the configured and unconfigured
-    lists slice differently and a per-shard difference means nothing (it
-    can go negative). Every shard reports the same figure.
-
-    Measured on cargo-mutants 27.1.0: a shard with nothing in it exits 0
-    and writes no outcomes.json, so nothing to run is said by name and
-    the shell runs nothing; `empty` in the run's directory says so.
-
-    Returns:
-        0.
-
-    """
-    out = Path(args.dir)
-    out.mkdir(parents=True, exist_ok=True)
-    every = count_listed(Path(args.all).read_text(encoding="utf-8"))
-    listed = count_listed(Path(args.listed).read_text(encoding="utf-8"))
-    here = listed
-    if args.here:
-        here = count_listed(Path(args.here).read_text(encoding="utf-8"))
-    counts = Plan(every, listed, here)
-    (out / "counts").write_text(f"{every}\t{listed}\t{here}\n", encoding="utf-8")
-    print(
-        f"{LABEL}: mutating {args.name}{args.where}"
-        f" ({counts.here} mutants, {counts.excluded} excluded)"
-    )
-    if counts.here == 0:
-        print(
-            f"{LABEL}: {args.name}{args.where}:"
-            " no mutants in this shard, nothing to run"
-        )
-        (out / "empty").touch()
-    return 0
-
-
-@dataclass
-class Verdict:
-    """Every run's outcome, summed."""
-
-    total: int = 0
-    killed: int = 0
-    survived: int = 0
-    excluded: int = 0
-    survivors: list[str] = field(default_factory=list)
-    runs: list[str] = field(default_factory=list)
-    # Every mutant the `--no-config` listings name, in every run.
-    names: list[str] = field(default_factory=list)
-    # The site records that explain nothing.
-    records: list[str] = field(default_factory=list)
 
 
 COUNTS = ("total_mutants", "caught", "timeout", "missed")
@@ -585,64 +528,87 @@ def tally(outcomes: dict[str, int]) -> tuple[int, int, int]:
     )
 
 
-def judge_run(verdict: Verdict, name: str, run: Path) -> None:
+@dataclass(frozen=True)
+class Run:
+    """One cargo-mutants run: its listings' counts, and what it left."""
+
+    name: str
+    plan: Plan
+    # Every mutant the `--no-config` listing names.
+    names: list[str]
+    out: Path
+    # cargo mutants' exit status; None when the shard had nothing to run.
+    status: int | None
+
+
+@dataclass
+class Verdict:
+    """Every run's outcome, summed."""
+
+    total: int = 0
+    killed: int = 0
+    survived: int = 0
+    excluded: int = 0
+    survivors: list[str] = field(default_factory=list)
+    runs: list[str] = field(default_factory=list)
+    # Every mutant the `--no-config` listings name, in every run.
+    names: list[str] = field(default_factory=list)
+    # The site records that explain nothing.
+    records: list[str] = field(default_factory=list)
+
+
+def judge_run(verdict: Verdict, run: Run) -> None:
     """Add one cargo-mutants run to the verdict."""
-    every, listed, _ = (int(n) for n in (run / "counts").read_text().split("\t"))
-    verdict.excluded += every - listed
-    listing = (run / "all.txt").read_text(encoding="utf-8")
-    verdict.names.extend(line for line in lines_of(listing) if line.strip(" \t"))
-    if (run / "empty").exists():
+    verdict.excluded += run.plan.excluded
+    verdict.names.extend(run.names)
+    if run.status is None:
         return
-    status = int((run / "status").read_text().strip())
-    if status not in JUDGED:
+    if run.status not in JUDGED:
         verdict.runs.append(
-            f"{name}: cargo mutants exited {status}"
+            f"{run.name}: cargo mutants exited {run.status}"
             " — nothing judged (a red baseline is exit 4)"
         )
         return
-    outcomes = run / "mutants.out" / "outcomes.json"
+    outcomes = run.out / "mutants.out" / "outcomes.json"
     if not outcomes.is_file():
-        verdict.runs.append(f"{name}: cargo mutants wrote no outcomes.json")
+        verdict.runs.append(f"{run.name}: cargo mutants wrote no outcomes.json")
         return
     try:
         document = decoded.load_json(outcomes.read_bytes())
     except decoded.UndecodableError as err:
-        verdict.runs.append(f"{name}: outcomes.json: {err}")
+        verdict.runs.append(f"{run.name}: outcomes.json: {err}")
         return
     missing = missing_counts(document)
     if missing:
-        verdict.runs.extend(f"{name}: outcomes.json states no {key}" for key in missing)
+        verdict.runs.extend(
+            f"{run.name}: outcomes.json states no {key}" for key in missing
+        )
         return
     total, killed, missed = tally(stated(document))
     verdict.total += total
     verdict.killed += killed
     verdict.survived += missed
     if missed > 0:
-        text = (run / "mutants.out" / "missed.txt").read_text(encoding="utf-8")
+        text = (run.out / "mutants.out" / "missed.txt").read_text(encoding="utf-8")
         verdict.survivors.extend(line for line in lines_of(text) if line)
 
 
-def read_runs(scratch: Path) -> Verdict:
-    """Replay the shell's log of runs, in order; then hold the records.
+def judge(log: Sequence[Run | str], found: Sequence[Record]) -> Verdict:
+    """Judge every run in the order it was made; then hold the records.
+
+    A string in the log is a crate the leg could not run, as said.
 
     Returns:
         The summed verdict.
 
     """
     verdict = Verdict()
-    log = scratch / "runs.tsv"
-    text = log.read_text(encoding="utf-8") if log.is_file() else ""
-    for line in lines_of(text):
-        kind, _, rest = line.partition("\t")
-        if kind == "red":
-            verdict.runs.append(rest)
-        elif kind == "run":
-            name, _, directory = rest.partition("\t")
-            judge_run(verdict, name, Path(directory))
-    grepped = scratch / "records.txt"
-    if grepped.is_file():
-        found = read_records(grepped.read_text(encoding="utf-8"))
-        verdict.records = unmatched(found, verdict.names)
+    for entry in log:
+        if isinstance(entry, str):
+            verdict.runs.append(entry)
+        else:
+            judge_run(verdict, entry)
+    verdict.records = unmatched(found, verdict.names)
     return verdict
 
 
@@ -657,7 +623,16 @@ def red(verdict: Verdict) -> bool:
     return bool(verdict.survived or verdict.runs or verdict.records)
 
 
-def report(args: Args) -> int:
+def summary(row: str) -> None:
+    """Write the shard's row for the totals job, where it reads one."""
+    folder = os.environ.get("MUTANTS_SUMMARY_DIR", "")
+    if not folder:
+        return
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    (Path(folder) / "rust.tsv").write_text(f"{row}\n", encoding="utf-8")
+
+
+def report(verdict: Verdict, named: tuple[int, int]) -> int:
     """Print the survivors, the runs that judged nothing and the summary.
 
     Only a shard that judged everything it was given writes `rust.tsv`:
@@ -668,26 +643,22 @@ def report(args: Args) -> int:
         0 when green, 1 when red.
 
     """
-    verdict = read_runs(Path(args.scratch))
     for survivor in verdict.survivors:
         print(f"{LABEL}: survived: {survivor}")
     for run in verdict.runs:
-        findings.finding(LANGUAGE, str(run))
+        findings.finding(LANGUAGE, run)
     for record in verdict.records:
         findings.finding(LANGUAGE, record)
-    scope = args.where.removeprefix(",")
-    scope = f"{scope}:" if scope else ""
+    k, n = named
+    scope = f" shard {k}/{n}:" if n > 1 else ""
     print(
         f"{LABEL}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
         f" {verdict.survived} survived, {verdict.excluded} excluded"
     )
-    summary_dir = os.environ.get("MUTANTS_SUMMARY_DIR", "")
-    if summary_dir and not verdict.runs:
-        Path(summary_dir).mkdir(parents=True, exist_ok=True)
-        Path(summary_dir, "rust.tsv").write_text(
-            f"{args.shard}\t{verdict.total}\t{verdict.killed}"
-            f"\t{verdict.survived}\t{verdict.excluded}\twhole\n",
-            encoding="utf-8",
+    if not verdict.runs:
+        summary(
+            f"{k}/{n}\t{verdict.total}\t{verdict.killed}"
+            f"\t{verdict.survived}\t{verdict.excluded}\twhole"
         )
     if red(verdict):
         findings.finding(
@@ -700,51 +671,349 @@ def report(args: Args) -> int:
     return 0
 
 
-def parse_args(argv: list[str] | None) -> Args:
-    """Read the subcommand and its arguments.
+@dataclass
+class Leg:
+    """One shard's runs of cargo-mutants, and the log of them in order."""
+
+    cargo: str
+    named: tuple[int, int]
+    excludes: list[str]
+    scratch: Path
+    log: list[Run | str] = field(default_factory=list)
+
+    @property
+    def sharding(self) -> list[str]:
+        """The flags that cut a listing or a run to this shard: none for 1/1."""
+        k, n = self.named
+        if n == 1:
+            return []
+        return ["--shard", f"{k - 1}/{n}", "--sharding", "round-robin"]
+
+    @property
+    def where(self) -> str:
+        """The shard, as a run's lines name it: nothing for 1/1."""
+        k, n = self.named
+        return f", shard {k}/{n}" if n > 1 else ""
+
+    def listing(self, flags: list[str], env: Mapping[str, str]) -> str:
+        """List the mutants cargo-mutants would run under `flags`.
+
+        Returns:
+            The listing, one mutant a line.
+
+        Raises:
+            StoppedError: cargo-mutants failed, its own words above.
+
+        """
+        sys.stdout.flush()
+        done = subprocess.run(
+            [self.cargo, "mutants", "--list", *flags],
+            stdout=subprocess.PIPE,
+            text=True,
+            check=False,
+            env=dict(env),
+        )
+        if done.returncode != 0:
+            raise StoppedError
+        return done.stdout
+
+    def mutate(self, name: str, flags: list[str], env: Mapping[str, str]) -> None:
+        """List one run's mutants, say what it mutates, and run it.
+
+        The records' exclusions cut every listing but the `--no-config`
+        one, which is the population they are counted and held against.
+        """
+        every = self.listing(["--no-config", *flags], env)
+        listed = count_listed(self.listing([*self.excludes, *flags], env))
+        here = listed
+        if self.sharding:
+            here = count_listed(
+                self.listing([*self.sharding, *self.excludes, *flags], env)
+            )
+        plan = Plan(count_listed(every), listed, here)
+        out = self.scratch / name
+        out.mkdir(parents=True, exist_ok=True)
+        names = [line for line in lines_of(every) if line.strip(" \t")]
+        print(
+            f"{LABEL}: mutating {name}{self.where}"
+            f" ({plan.here} mutants, {plan.excluded} excluded)"
+        )
+        if plan.here == 0:
+            print(
+                f"{LABEL}: {name}{self.where}: no mutants in this shard, nothing to run"
+            )
+            self.log.append(Run(name, plan, names, out, None))
+            return
+        sys.stdout.flush()
+        status = subprocess.run(
+            [
+                self.cargo,
+                "mutants",
+                "--output",
+                str(out),
+                *self.sharding,
+                *self.excludes,
+                *flags,
+            ],
+            check=False,
+            env=dict(env),
+        ).returncode
+        self.log.append(Run(name, plan, names, out, status))
+
+
+def at(major: str, env: Mapping[str, str]) -> dict[str, str]:
+    """Take the environment one compile at `major` runs in.
 
     Returns:
-        The parsed arguments.
+        `env` with that major's variables; `env` itself for no major.
+
+    Raises:
+        StoppedError: the major could not be provisioned, as said.
 
     """
-    parser = argparse.ArgumentParser(
-        prog="belt mutants-rust", description=__doc__.splitlines()[0]
+    try:
+        return {**env, **pgrx_env.compile_env(major, env)}
+    except pgrx_env.RefusedError as err:
+        raise StoppedError from err
+
+
+def pinned_icu(major: str, env: Mapping[str, str]) -> bool:
+    """Check the SDK and `major`'s ICU headers before it compiles.
+
+    Returns:
+        True when they are there; False after the pin to add is said.
+
+    """
+    try:
+        pgrx_env.check(major, env)
+    except pgrx_env.RefusedError:
+        return False
+    return True
+
+
+def surface(document: object) -> tuple[list[str], list[str]]:
+    """Split the workspace members into plain crates and pgrx extensions.
+
+    Returns:
+        The plain members' names, then the extensions', in cargo's order.
+
+    Raises:
+        StoppedError: the metadata is not a JSON object, as said.
+
+    """
+    if not decoded.is_object(document):
+        # cargo prints an object; any other document names no workspace,
+        # and must not read as one with no crates (#1555).
+        findings.finding("", "cargo metadata is not a JSON object")
+        raise StoppedError
+    plain: list[str] = []
+    pgrx: list[str] = []
+    for package in gate_surface.members(gate_surface.metadata(document)):
+        (pgrx if gate_surface.majors(package) else plain).append(package.name)
+    return plain, pgrx
+
+
+def extensions(
+    leg: Leg, document: object, pgrx: list[str], *, provisioned: bool
+) -> None:
+    """Run each extension under its default major, with `pg_test`.
+
+    An extension that names no single default major, that could not be
+    provisioned, or whose headers are not pinned is logged red, and the
+    rest still run.
+
+    Raises:
+        StoppedError: the metadata names no packages' defaults, as said.
+
+    """
+    try:
+        packages = pgrx_env.read_metadata(document)
+    except decoded.UndecodableError as err:
+        findings.finding(LANGUAGE, f"cargo metadata: {err}")
+        raise StoppedError from err
+    env = dict(os.environ)
+    for name in pgrx:
+        major = pgrx_env.default_major(packages, name)
+        if not major:
+            leg.log.append(f"{name}: {NO_SINGLE_MAJOR}")
+            continue
+        if not provisioned:
+            leg.log.append(f"{name} at {major}: no Postgres could be provisioned")
+            continue
+        digits = major.removeprefix("pg")
+        if not pinned_icu(digits, env):
+            leg.log.append(
+                f"{name} at {major}: no ICU headers for it are pinned (above)"
+            )
+            continue
+        print(
+            f"{LABEL}: {name} is a pgrx extension,"
+            f" mutated under its default major, {major}"
+        )
+        leg.mutate(
+            f"{name}-{major}",
+            ["--package", name, "--features", "pg_test"],
+            at(digits, env),
+        )
+
+
+def mutated(leg: Leg, document: object) -> None:
+    """Run the workspace's plain members, then each extension at its major.
+
+    The plain members compile at the default major `provision` names,
+    once, when the workspace holds an extension; a failed provisioning
+    reds each extension and a missing pin the workspace run, and the
+    leg still runs the rest.
+
+    Raises:
+        StoppedError: no crate, or a step that cannot go on, as said.
+
+    """
+    plain, pgrx = surface(document)
+    if not plain and not pgrx:
+        findings.finding(LANGUAGE, f"{ADOPTION} tracked but no crate in the workspace")
+        raise StoppedError
+    env = dict(os.environ)
+    default = ""
+    provisioned = True
+    if pgrx:
+        try:
+            default = pgrx_env.provision(env)
+        except pgrx_env.RefusedError:
+            provisioned = False
+    if plain:
+        flags = [flag for name in plain for flag in ("--package", name)]
+        if default and not pinned_icu(default, env):
+            leg.log.append(
+                f"workspace at pg{default}: no ICU headers for it are pinned (above)"
+            )
+        else:
+            leg.mutate("workspace", flags, at(default, env))
+    if pgrx:
+        extensions(leg, document, pgrx, provisioned=provisioned)
+
+
+def workspace(cargo: str) -> object:
+    """Read the workspace's `cargo metadata`.
+
+    Returns:
+        The decoded document.
+
+    Raises:
+        StoppedError: cargo failed, or did not give JSON, as said.
+
+    """
+    sys.stdout.flush()
+    done = subprocess.run(
+        [cargo, "metadata", "--no-deps", "--format-version", "1", "--locked"],
+        stdout=subprocess.PIPE,
+        text=True,
+        check=False,
     )
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("reasons").add_argument("config", type=Path)
-    sub.add_parser("records")
-    sub.add_parser("default-major").add_argument("name")
-    planned = sub.add_parser("plan")
-    for name in ("name", "where", "dir", "all", "listed"):
-        planned.add_argument(f"--{name}", required=True)
-    planned.add_argument("--here", default="")
-    judged = sub.add_parser("verdict")
-    judged.add_argument("scratch")
-    judged.add_argument("--where", required=True)
-    judged.add_argument("--shard", required=True)
-    return parser.parse_args(argv, namespace=Args())
+    if done.returncode != 0:
+        raise StoppedError
+    try:
+        return decoded.load_json(done.stdout)
+    except decoded.UndecodableError as err:
+        findings.finding("", "cargo metadata did not give JSON", [str(err)])
+        raise StoppedError from err
+
+
+def tools() -> str:
+    """Find cargo and cargo-mutants.
+
+    Returns:
+        cargo.
+
+    Raises:
+        StoppedError: either is missing, with its remedy.
+
+    """
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        findings.finding(
+            LANGUAGE, f"{ADOPTION} present but cargo missing — pin rust in mise.toml"
+        )
+        raise StoppedError
+    if shutil.which("cargo-mutants") is None:
+        findings.finding(
+            LANGUAGE,
+            "cargo-mutants missing — the belt pins it lazy; install it by name:",
+            ["  mise install cargo:cargo-mutants"],
+        )
+        raise StoppedError
+    return cargo
+
+
+def mutate_all(named: tuple[int, int], found: Sequence[Record]) -> Verdict:
+    """Run every crate's mutants on this shard, and judge them.
+
+    A step that cannot go on stops it with StoppedError, as said.
+
+    Returns:
+        The verdict, judged while the runs' outputs still exist.
+
+    """
+    cargo = tools()
+    document = workspace(cargo)
+    excludes = [flag for r in found for flag in ("--exclude-re", r.pattern)]
+    with tempfile.TemporaryDirectory() as scratch:
+        leg = Leg(cargo, named, excludes, Path(scratch))
+        mutated(leg, document)
+        return judge(leg.log, found)
+
+
+def run(root: Path, named: tuple[int, int]) -> int:
+    """Run the leg on this shard of the tree at `root`.
+
+    The reasons, the skips and the records are held first: cheap, and
+    a malformed exclusion is red whatever the run would have found.
+
+    Returns:
+        0 when nothing is unexplained or the leg skips, 1 otherwise.
+
+    """
+    k, n = named
+    if not has(ADOPTION, root=root):
+        print(f"{LABEL}: no {ADOPTION} tracked, skipped")
+        summary(f"{k}/{n}\tskipped")
+        return 0
+    if reasons(root):
+        return EXIT_RED
+    skipped = skips(root)
+    if skipped:
+        findings.finding(
+            LANGUAGE,
+            "#[mutants::skip] in the tree:",
+            [
+                *skipped,
+                f"record an equivalent mutant at its site instead: {SPELLING}",
+            ],
+        )
+        return EXIT_RED
+    found = read_records(root)
+    if not sound(found):
+        return EXIT_RED
+    try:
+        verdict = mutate_all(named, found)
+    except StoppedError:
+        return EXIT_RED
+    return report(verdict, named)
 
 
 def main(argv: list[str]) -> int:
-    """Run one step.
+    """Run the leg on the shard MUTANTS_SHARD names.
 
     Returns:
-        The step's exit status.
+        The leg's status: 0 green or skipped, 1 red.
 
     """
-    args = parse_args(argv)
-    if args.command == "reasons":
-        return reasons(args.config)
-    if args.command == "records":
-        return records(typed_std.stdin_text())
-    if args.command == "default-major":
-        try:
-            packages = read_metadata(decoded.load_json(typed_std.stdin_text()))
-        except decoded.UndecodableError as err:
-            findings.finding(LANGUAGE, f"cargo metadata: {err}")
-            return EXIT_RED
-        print(default_major(packages, args.name))
-        return 0
-    if args.command == "plan":
-        return plan(args)
-    return report(args)
+    argparse.ArgumentParser(
+        prog="belt mutants-rust", description="Run this shard's Rust mutants"
+    ).parse_args(argv)
+    try:
+        named = shard.parse(os.environ.get(SHARD, ""), SHARD)
+    except shard.ShardError as bad:
+        findings.finding("", str(bad))
+        return EXIT_RED
+    return run(Path.cwd().resolve(), named or (1, 1))

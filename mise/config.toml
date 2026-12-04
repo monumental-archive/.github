@@ -745,10 +745,10 @@ dir = "{{cwd}}"
 # wrong here: the belt arrives as mise's global config, so its own two
 # dozen audit tasks are visible to every consumer and the wildcard
 # would re-run the belt's legs inside the leg collecting them. Which
-# tasks are the CALLER's is derived once, in own-audits.sh — by the
-# file that defines them, NOT by mise's `global` flag, which reports
+# tasks are the CALLER's is derived once, in belt/own_audits.py — by
+# the file that defines them, NOT by mise's `global` flag, which reports
 # how a config was loaded and calls the belt's own tasks non-global in
-# the canon (own-audits.sh carries the measurement).
+# the canon (belt/own_audits.py carries the measurement).
 #
 # EVERY TASK RUNS, THEN THE FAILURES ARE REPORTED. Failing fast would
 # let one red task hide the rest — and the belt's own legs do not hide
@@ -2361,7 +2361,7 @@ dir = "{{cwd}}"
 # ONE MAJOR PER RUN, and the majors side by side (#1148). Serially the
 # five took the gate from about one minute to 8m14s on release-lab and
 # 8m48s on edtf, paid twice per merge because the merge queue runs the
-# gate again. The body is `pgrx-test.sh` so that three callers run the
+# gate again. The body is `belt pgrx-test` so that three callers run the
 # same code: this task with nothing set (every major, concurrently —
 # the local form), one leg of ci.yml's fan-out with ORG_PGRX_MAJOR set
 # (one major, one runner), and ci.yml's main job with ORG_PGRX_FANNED
@@ -3045,7 +3045,8 @@ dir = "{{cwd}}"
 # command line or in a clone URL — the token never reaches argv, a
 # config file, or the cloned repo's remote. The token must carry
 # Contents: read across the org; without it this walk can only report
-# that it could not look.
+# that it could not look. The walk is belt/org_pins.py, the roster
+# comparison belt/roster.py, shared with `belt repo-baseline` (#2191).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/org-pins"
 
 [tasks."audit:biome-rules"]
@@ -3793,7 +3794,7 @@ dir = "{{cwd}}"
 # `.coverage-floor` exists. `start` creates it empty where there is none
 # (and refuses a tree with no `test` task), `test` runs by reference
 # once `start` has ended, in this run's measurement directory, and
-# `write` reads that run and writes the floor (coverage-adopt.sh).
+# `write` reads that run and writes the floor (`belt coverage-adopt`).
 #
 # Each shell step is a hidden file task of its own (#2189): a `run`
 # holds no shell, and the sequence stays mise's, so all three steps see
@@ -3842,9 +3843,10 @@ dir = "{{cwd}}"
 # files (links followed) are copied to a scratch directory and only that
 # directory is handed to cargo fuzz run, so the lint never writes into
 # the tree's corpus and never replays an untracked local find. The
-# replay reuses the `-s none` build above, so nothing is rebuilt. That
-# half lives in fuzz-corpus.sh, the body being over lint:task-shell's
-# ceiling already.
+# replay reuses the `-s none` build above, so nothing is rebuilt. The
+# targets are `cargo fuzz list`'s, the same list counted and replayed.
+# The logic is `belt fuzz-corpus` (belt/fuzz_corpus.py, #2191), whose
+# copy the nightly search starts from too.
 # cargo-fuzz is asserted with a remedy, never installed mid-run — the
 # coverage:check/llvm-tools pattern.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/fuzz-build"
@@ -4091,6 +4093,9 @@ dir = "{{cwd}}"
 # obligations under their canonical alternate names, and the canon's
 # own name — read from security/identity.toml — is what spares it the
 # two subjects it has none of (public-api, own-audits; #1858).
+#
+# The walk is belt/audit_adoption.py (#2191); the task keeps the
+# canon-only guard and calls it.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/adoption"
 
 [tasks."audit:signer-surface"]
@@ -4279,10 +4284,9 @@ dir = "{{cwd}}"
 # Would the suite fail if the code were wrong? (#1336, property 1.)
 # Coverage counts a line as covered when a test runs it, whether or not
 # any test would notice a change to it; a mutation run changes it and
-# asks. One task, one leg per language, each leg its own delivered file
-# (mise/mutants-<language>.sh) or belt command (`mutants-<language>`),
-# so a language is ONE added name in the LEGS of `belt mutants`, the
-# task's command (#2191).
+# asks. One task, one leg per language, each leg its own belt command
+# (`mutants-<language>`), so a language is ONE added name in the LEGS of
+# `belt mutants`, the task's command (#2191).
 #
 # NEVER IN `ci` AND NEVER ON A PULL REQUEST: a mutation run repeats the
 # suite once per mutant. repo-mutants.yml runs it weekly: per language a
