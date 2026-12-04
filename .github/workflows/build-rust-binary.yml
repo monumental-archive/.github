@@ -20,7 +20,7 @@
 #   would destroy the cargo-auditable section), fat LTO instead of the
 #   profile's default thin LOCAL LTO — which was measured not to
 #   reproduce, #778 — and archives normalised. The first four live in
-#   release/rust-build.sh with the compile they govern; the last is
+#   belt rust-build with the compile they govern; the last is
 #   this file's own step.
 #
 # No cache of any kind: everything downstream of this job gets signed.
@@ -159,7 +159,7 @@ jobs:
       # Measured in the lab, 2026-08-09.
       #
       # The reproducibility inputs are NOT restated here: they live in
-      # release/rust-build.sh beside the compile they govern — one
+      # belt rust-build beside the compile they govern — one
       # definition for the two classes that ship a Rust binary (#775),
       # so a flag can never reach one class's build and miss the other's.
     steps:
@@ -169,8 +169,8 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
-      # The canon tree, for release/rust-build.sh: a symlink to the tree
-      # this run already resolved — no checkout, no network and no belt.
+      # The canon tree, for belt rust-build: a symlink to the tree this
+      # run already resolved — no checkout, no network and no toolbelt.
       # The toolbelt note above is about MISE_GLOBAL_CONFIG_FILE, which
       # stays absent.
       - name: Resolve the canon tree (the ref the caller pinned)
@@ -252,11 +252,11 @@ jobs:
           # 'rust-binary' on both legs.
           PLAN_CLASS: ${{ !inputs.repro && 'rust-binary' || '' }}
           PLAN_DOC_PREFIX: sbom-cargo-
-        run: .org-canon/release/rust-build.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt rust-build'
 
       - name: Test on the target
         # After the build, not before it: the target toolchain this test
-        # needs is installed by release/rust-build.sh, which is the one
+        # needs is installed by belt rust-build, which is the one
         # place the class's build environment is stated (#775).
         env:
           TARGET: ${{ matrix.target }}

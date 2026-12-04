@@ -23,16 +23,12 @@ mise/config.toml	lint:shell	27	# #1544 unassigned
 mise/config.toml	lint:belt-tree	63	# #1544 unassigned
 mise/config.toml	lint:tsc-flags	24	# #1544 unassigned
 mise/config.toml	audit:source-vsa	22	# #1544 unassigned
-mise/config.toml	audit:canon-pins	83	# #1544 unassigned
 mise/config.toml	lint:source-attest	74	# #1544 unassigned
 mise/config.toml	audit:security-config	25	# #1544 unassigned
-mise/config.toml	audit:spec-drift	65	# #1544 unassigned
 mise/config.toml	audit:release-tags	22	# #1544 unassigned
-mise/config.toml	audit:drafts	130	# #1544 unassigned
 mise/config.toml	audit:coverage-branches	20	# #1544 unassigned
 mise/config.toml	lint:release-stub	33	# #1544 unassigned
 mise/config.toml	lint:toolbelt-lock	35	# #1544 unassigned
-mise/config.toml	audit:lock-arch	63	# #1544 unassigned
 mise/config.toml	audit:lock-idempotent	100	# #1544 unassigned
 mise/config.toml	lint:policy-load	45	# #1544 unassigned
 mise/config.toml	lint:release-planned	35	# #1544 unassigned
