@@ -1,0 +1,388 @@
+"""Table tests for `lint:types`' command, `belt types-lint` (#445, #2191).
+
+Each row plants a tracked tree, steps into it and calls `main` in this
+process with the belt's own tsc and the delivered `mise/tsc-flags.txt`,
+then asserts the status and every line said: the skip, each refusal
+before tsc runs (no project, tsc missing, `@ts-nocheck`, a bare
+`@ts-expect-error`, dependencies not installed), tsc's own red, a
+listing that fails, the escaped file and the pass.
+
+Three rows hold the cull of #2191: a tsconfig tsc cannot parse, and a
+project declaring `references` beside a program of its own, are tsc's
+own reds under `-p` and the org's flags; a solution config checks
+nothing while its projects are checked. The command asks nothing of
+the config before the run.
+
+GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
+"""
+
+import re
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import typed_std, types_lint
+from belt.testing.typed_pytest import fixture
+from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+TASK = "lint:types"
+FLAGS = support.MISE / "tsc-flags.txt"
+SCAFFOLD = (support.CANON / "scaffold" / "tsconfig.json").read_text(encoding="utf-8")
+SOURCE = "export const a = 1;\n"
+MODULE = '{"name": "fixture", "private": true, "type": "module"}\n'
+# A project with its dependencies installed, and one clean source.
+CLEAN = {"tsconfig.json": SCAFFOLD, "package.json": MODULE, "src/a.ts": SOURCE}
+NOCHECK_REMEDY = (
+    "  use @ts-expect-error with a written reason on the single line that needs it"
+)
+BARE_REMEDY = (
+    "  the compiler retires the directive when the error goes; it cannot supply the why"
+)
+# A stand-in tsc that checks clean and cannot list a program's files.
+NO_LISTING = """\
+import sys
+if "--listFiles" in sys.argv:
+    print("the listing failed")
+    sys.exit(3)
+"""
+LISTING_FAILED = 3
+
+
+@fixture
+def planted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+    track: support.Track,
+) -> Callable[[dict[str, str]], Path]:
+    """Stand each row in a tracked tree of its files, as the task does.
+
+    Returns:
+        A function that plants and tracks `files`, makes node_modules,
+        steps in and returns the tree.
+
+    """
+
+    def plant(files: dict[str, str]) -> Path:
+        as_task(TASK)
+        for name, text in files.items():
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text(text, encoding="utf-8")
+        track(tmp_path)
+        (tmp_path / "node_modules").mkdir()
+        monkeypatch.chdir(tmp_path)
+        return tmp_path
+
+    return plant
+
+
+def command() -> int:
+    """Run the command as the task file does.
+
+    Returns:
+        Its status.
+
+    """
+    return types_lint.main(["--flags", str(FLAGS)])
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param({"README": "x\n"}, id="nothing tracked"),
+        pytest.param({"vendor/v.ts": SOURCE}, id="vendored only"),
+    ],
+)
+def test_no_typescript_tracked_is_a_skip(
+    files: dict[str, str],
+    planted: Callable[[dict[str, str]], Path],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """An untracked source is not one either."""
+    tree = planted(files)
+    (tree / "loose.ts").write_text(SOURCE, encoding="utf-8")
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (0, f"{TASK}: no TypeScript tracked, skipped\n", "")
+
+
+def test_typescript_with_no_project_is_refused(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A project is how the org checks."""
+    planted({"src/a.ts": SOURCE, "vendor/tsconfig.json": SCAFFOLD})
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{TASK}: TypeScript is tracked but no tsconfig.json is — copy"
+        " scaffold/tsconfig.json\n"
+        "  tsc refuses a file list when a project exists, so a project is how the"
+        " org checks\n"
+    )
+
+
+def test_tsc_missing_is_a_finding(
+    planted: Callable[[dict[str, str]], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Named before any source is read."""
+    tree = planted(CLEAN)
+    monkeypatch.setenv("PATH", str(tree / "nothing"))
+    status = command()
+    assert (status, *capfd.readouterr()) == (
+        1,
+        "",
+        f"{TASK}: tsc missing from the belt\n",
+    )
+
+
+def test_ts_nocheck_is_refused_by_file_and_line(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Before a bare directive; a tracked file gone from the tree is passed over."""
+    tree = planted(
+        CLEAN
+        | {
+            "src/b.ts": "// first\n// @ts-nocheck\n// @ts-expect-error\n",
+            "src/gone.ts": "// @ts-nocheck\n",
+        }
+    )
+    (tree / "src" / "gone.ts").unlink()
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines() == [
+        f"{TASK}: @ts-nocheck disables checking for an entire file",
+        "  src/b.ts:2:// @ts-nocheck",
+        NOCHECK_REMEDY,
+    ]
+
+
+def test_a_bare_ts_expect_error_is_refused_by_file_and_line(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Trailing whitespace, a CR included, is still no reason; a reason is."""
+    planted(
+        CLEAN
+        | {
+            "src/b.ts": (
+                "// @ts-expect-error   \n"
+                "// @ts-expect-error the reason\n"
+                "// @ts-expect-error\r\n"
+            )
+        }
+    )
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines() == [
+        f"{TASK}: @ts-expect-error without a written reason",
+        "  src/b.ts:1:// @ts-expect-error   ",
+        "  src/b.ts:3:// @ts-expect-error\\r",
+        BARE_REMEDY,
+    ]
+
+
+def test_dependencies_not_installed_are_refused(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A manifest and no node_modules: nothing would be resolved."""
+    tree = planted(CLEAN)
+    (tree / "node_modules").rmdir()
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines() == [
+        f"{TASK}: dependencies are not installed, so their types cannot be read",
+        (
+            "  install from the tracked lockfile before checking (a check against"
+            " absent types"
+        ),
+        "  is not a weaker check, it is a green one that resolved nothing)",
+    ]
+
+
+def test_no_manifest_needs_no_node_modules(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A repository with no dependencies is checked as it is."""
+    # An ES module by its extension: no package.json says `"type"`.
+    tree = planted({"tsconfig.json": SCAFFOLD, "src/a.mts": SOURCE})
+    (tree / "node_modules").rmdir()
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out == f"{TASK}: 1 project(s) checked, 1 files covered\n"
+
+
+def test_every_project_clean_and_every_file_covered_passes(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two projects, three files, one of them shared."""
+    planted(
+        CLEAN
+        | {
+            "src/b.mts": "export const b = 2;\n",
+            "apps/x/tsconfig.json": SCAFFOLD,
+            "apps/x/src/c.ts": "export const c = 3;\n",
+        }
+    )
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out == f"{TASK}: 2 project(s) checked, 3 files covered\n"
+
+
+def test_tsc_s_own_red_is_the_status(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Tsc prints why; nothing is added and nothing else is checked."""
+    planted(CLEAN | {"src/b.ts": 'export const b: number = "two";\n'})
+    status = command()
+    out, err = capfd.readouterr()
+    assert status != 0
+    assert "src/b.ts(1,14): error TS2322:" in out
+    assert "covered" not in out
+    assert not err
+
+
+def test_a_config_tsc_cannot_parse_is_tsc_s_red(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Under `-p` the compiler refuses it by its own code (#2191's cull)."""
+    unknown = SCAFFOLD.replace(
+        '"compilerOptions": {', '"compilerOptions": {\n    "nonsense": true,', 1
+    )
+    planted(CLEAN | {"tsconfig.json": unknown})
+    status = command()
+    out, _err = capfd.readouterr()
+    assert status != 0
+    assert "error TS5023: Unknown compiler option 'nonsense'" in out
+
+
+# A project referencing another, which `tsc -b` would follow.
+REFERENCING = SCAFFOLD.replace(
+    '"compilerOptions": {',
+    '"references": [{"path": "../lib"}],\n  "compilerOptions": {',
+    1,
+)
+COMPOSITE = SCAFFOLD.replace(
+    '"compilerOptions": {', '"compilerOptions": {\n    "composite": true,', 1
+)
+
+
+@pytest.mark.parametrize(
+    ("lib", "codes"),
+    [
+        pytest.param(COMPOSITE, ["TS6310"], id="a composite reference"),
+        pytest.param(SCAFFOLD, ["TS6306", "TS6310"], id="a plain reference"),
+    ],
+)
+def test_a_project_declaring_references_is_tsc_s_red(
+    lib: str,
+    codes: list[str],
+    planted: Callable[[dict[str, str]], Path],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The org's `--noEmit` is one a referenced project may not have (#2191's cull).
+
+    Followed or not: the referencing project imports nothing from it.
+    """
+    planted({
+        "package.json": MODULE,
+        "app/tsconfig.json": REFERENCING,
+        "app/src/a.ts": SOURCE,
+        "lib/tsconfig.json": lib,
+        "lib/src/b.ts": "export const b: number = 1;\n",
+    })
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, err) == (1, "")
+    found = [
+        typed_std.group(m, 1)
+        for m in re.finditer(r"app/tsconfig\.json\(2,18\): error (TS[0-9]+):", out)
+    ]
+    assert found == codes, out
+
+
+def test_a_solution_config_checks_nothing_and_its_projects_are_checked(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`files: []` + `references`: inert, every file in a project's program."""
+    planted({
+        "package.json": MODULE,
+        "tsconfig.json": '{"files": [], "references": [{"path": "./lib"}]}\n',
+        "lib/tsconfig.json": COMPOSITE,
+        "lib/src/b.ts": "export const b: number = 1;\n",
+    })
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out == f"{TASK}: 2 project(s) checked, 1 files covered\n"
+
+
+def test_tracked_typescript_no_project_checks_is_named(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Outside every project's include, sorted."""
+    planted(CLEAN | {"tools/z.ts": SOURCE, "other/y.cts": SOURCE})
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines() == [
+        f"{TASK}: tracked TypeScript that no project checks",
+        "  other/y.cts",
+        "  tools/z.ts",
+        "  add it to a project's include, or give it a project — an excluded file is",
+        "  unchecked, and the gate cannot tell that apart from checked-and-clean",
+    ]
+
+
+def test_a_listing_that_fails_is_the_status(
+    planted: Callable[[dict[str, str]], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """What the listing printed is shown, and its status returned."""
+    tree = planted(CLEAN)
+    stubs = tree / "stubs"
+    stubs.mkdir()
+    (stubs / "tsc").write_text(f"#!{sys.executable}\n{NO_LISTING}", encoding="utf-8")
+    (stubs / "tsc").chmod(0o755)
+    monkeypatch.setenv("PATH", str(stubs))
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (LISTING_FAILED, "the listing failed\n", "")
+
+
+def test_the_flags_are_every_word_outside_the_comments(tmp_path: Path) -> None:
+    """Comments and blank lines are not flags; a value is its own word."""
+    path = tmp_path / "tsc-flags.txt"
+    path.write_text("--a\n\n# --no\n--b false  # why\n  --c\n", encoding="utf-8")
+    want: list[str] = ["--a", "--b", "false", "--c"]
+    assert types_lint.flag_words(path) == want
+
+
+def test_a_listing_is_read_relative_to_the_tree() -> None:
+    """Under the tree, relative; anywhere else, as printed."""
+    text = "/t/src/a.ts\n/lib/lib.es5.d.ts\n/tx/b.ts\n"
+    assert types_lint.listed(text, "/t") == {
+        "src/a.ts",
+        "/lib/lib.es5.d.ts",
+        "/tx/b.ts",
+    }
+
+
+def test_a_line_that_is_not_utf8_is_shown_replaced(tmp_path: Path) -> None:
+    """The finding is text whatever the file's bytes."""
+    path = tmp_path / "a.ts"
+    path.write_bytes(b"\xff // @ts-nocheck\n")
+    found = types_lint.marked([str(path)], re.compile(rb"@ts-nocheck"))
+    assert found == [f"{path}:1:� // @ts-nocheck"]

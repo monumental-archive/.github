@@ -14,10 +14,8 @@ exercised code in the org, where a check that admits what it should
 refuse looks precisely like success.
 """
 
-import io
 import json
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -926,21 +924,7 @@ def test_the_delivered_tables_silence_the_measured_counts() -> None:
     assert none - react == react_rules
 
 
-# End to end, through the same entry point the belt task calls.
-@fixture
-def piped(monkeypatch: pytest.MonkeyPatch) -> Callable[[list[Path]], None]:
-    """Pipe manifest paths to the generator's stdin, as the task does.
-
-    Returns:
-        A function that lists `paths`, NUL-separated, on stdin.
-
-    """
-
-    def pipe(paths: list[Path]) -> None:
-        listing = "".join(f"{path}\0" for path in paths)
-        monkeypatch.setattr(sys, "stdin", io.StringIO(listing))
-
-    return pipe
+# End to end, through the generator `write_config` hands its inputs to.
 
 
 def declared(body: object, manifests: dict[str, object]) -> tuple[Path, list[Path]]:
@@ -994,15 +978,14 @@ def test_an_org_config_it_cannot_read_is_refused_by_name(
 
 
 def test_a_conforming_react_repository_generates(
-    capfd: pytest.CaptureFixture[str], piped: Callable[[list[Path]], None]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The MA shape: one claim, one matching dependency."""
     tree, manifests = declared(
         {"linter": {"domains": {"react": "all"}}},
         {"apps/web/package.json": {"dependencies": {"react": "19.2.8"}}},
     )
-    piped(manifests)
-    status = biome_config.main(generating(tree, tree / "generated.json"))
+    status = biome_config.run(arguments(tree, tree / "generated.json"), manifests)
     out, _err = capfd.readouterr()
     path = tree / "generated.json"
     assert status == 0
@@ -1014,12 +997,11 @@ def test_a_conforming_react_repository_generates(
 
 
 def test_a_repository_with_no_declaration_and_no_framework_generates(
-    capfd: pytest.CaptureFixture[str], piped: Callable[[list[Path]], None]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The canon itself must keep working with no biome.json at all."""
     tree, manifests = declared(None, {})
-    piped(manifests)
-    status = biome_config.main(generating(tree, tree / "generated.json"))
+    status = biome_config.run(arguments(tree, tree / "generated.json"), manifests)
     _out, _err = capfd.readouterr()
     path = tree / "generated.json"
     assert status == 0
@@ -1027,14 +1009,13 @@ def test_a_repository_with_no_declaration_and_no_framework_generates(
 
 
 def test_an_undeclared_framework_fails_with_the_manifest_named(
-    capfd: pytest.CaptureFixture[str], piped: Callable[[list[Path]], None]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Lowering by silence, refused, with the evidence in the message."""
     tree, manifests = declared(
         None, {"apps/web/package.json": {"dependencies": {"react": "19.2.8"}}}
     )
-    piped(manifests)
-    status = biome_config.main(generating(tree, tree / "generated.json"))
+    status = biome_config.run(arguments(tree, tree / "generated.json"), manifests)
     _out, err = capfd.readouterr()
     path = tree / "generated.json"
     assert status == 1
@@ -1043,15 +1024,12 @@ def test_an_undeclared_framework_fails_with_the_manifest_named(
     assert not path.exists()
 
 
-def test_a_declaration_carrying_rules_fails(
-    capfd: pytest.CaptureFixture[str], piped: Callable[[list[Path]], None]
-) -> None:
+def test_a_declaration_carrying_rules_fails(capfd: pytest.CaptureFixture[str]) -> None:
     """No config is written when the declaration is refused."""
     tree, manifests = declared(
         {"linter": {"rules": {"correctness": {"noNodejsModules": "off"}}}}, {}
     )
-    piped(manifests)
-    status = biome_config.main(generating(tree, tree / "generated.json"))
+    status = biome_config.run(arguments(tree, tree / "generated.json"), manifests)
     _out, err = capfd.readouterr()
     path = tree / "generated.json"
     assert status == 1
@@ -1091,19 +1069,20 @@ NO_ENTRIES: list[dict[str, object]] = []
 NODE_OFF = {"rules": {"correctness": {"noNodejsModules": "off"}}}
 
 
-def generating(tree: Path, generated: Path, *extra: str) -> list[str]:
-    """Spell the generator's argv with a tree's declaration.
+def arguments(tree: Path, generated: Path) -> biome_config.Args:
+    """Name the delivered files, a tree's declaration and the output.
 
     Returns:
-        The argv.
+        The generator's arguments.
 
     """
-    return [
-        *("--org", str(ORG_FILE), "--domains", str(DOMAINS_FILE)),
-        *("--nursery", str(NURSERY_FILE), "--out", str(generated)),
-        *("--declaration", str(tree / "biome.json")),
-        *extra,
-    ]
+    args = biome_config.Args()
+    args.org = ORG_FILE
+    args.domains = DOMAINS_FILE
+    args.nursery = NURSERY_FILE
+    args.out = generated
+    args.declaration = tree / "biome.json"
+    return args
 
 
 def node_tsconfig(types: list[str]) -> str:
@@ -1236,7 +1215,7 @@ def test_the_rule_stays_on_at_the_top_level() -> None:
 
 
 def test_a_repository_stating_the_rule_is_still_refused(
-    capfd: pytest.CaptureFixture[str], piped: Callable[[list[Path]], None]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The repository writes nothing: its own override is refused as before."""
     stated: tuple[object, ...] = (
@@ -1247,16 +1226,9 @@ def test_a_repository_stating_the_rule_is_still_refused(
         tree = Path(tempfile.mkdtemp())
         text = declaration(document)
         (tree / "biome.json").write_text(text, encoding="utf-8")
-        shown = tree / "shown.json"
-        node = json.dumps(resolved(["node"]))
-        shown.write_text(node, encoding="utf-8")
+        shown = {"apps/a/tsconfig.json": json.dumps(resolved(["node"]))}
         generated = tree / "generated.json"
-        piped([])
-        status = biome_config.main(
-            generating(
-                tree, generated, "--tsconfig", "apps/a/tsconfig.json", str(shown)
-            )
-        )
+        status = biome_config.run(arguments(tree, generated), [], shown)
         _out, err = capfd.readouterr()
         assert status == 1
         assert "says more than a repository may say" in err
@@ -1264,17 +1236,13 @@ def test_a_repository_stating_the_rule_is_still_refused(
 
 
 def test_a_resolved_file_that_is_not_json_is_refused_by_its_tsconfig(
-    capfd: pytest.CaptureFixture[str], piped: Callable[[list[Path]], None]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The task hands over tsc's output; garbage there is named, not crashed on."""
+    """Tsc's output is handed over; garbage there is named, not crashed on."""
     tree = Path(tempfile.mkdtemp())
-    resolved = tree / "resolved.json"
-    resolved.write_text("{", encoding="utf-8")
     generated = tree / "generated.json"
-    piped([])
-    status = biome_config.main(
-        generating(tree, generated, "--tsconfig", "apps/a/tsconfig.json", str(resolved))
-    )
+    shown = {"apps/a/tsconfig.json": "{"}
+    status = biome_config.run(arguments(tree, generated), [], shown)
     _out, err = capfd.readouterr()
     assert status == 1
     lines = err.splitlines()
@@ -1286,47 +1254,20 @@ def test_a_resolved_file_that_is_not_json_is_refused_by_its_tsconfig(
     assert not generated.exists()
 
 
-def show_configs(
-    tree: Path, env: dict[str, str], projects: tuple[str, ...]
-) -> list[str]:
-    """Resolve each project's tsconfig with real tsc, as the task does.
-
-    Returns:
-        The generator's `--tsconfig` arguments, one triple per project.
-
-    """
-    tsc = support.tool("tsc")
-    pairs: list[str] = []
-    for project in projects:
-        cfg = f"apps/{project}/tsconfig.json"
-        resolved = tree / f"{project}.resolved.json"
-        shown = subprocess.run(
-            [tsc, "-p", cfg, "--showConfig"],
-            cwd=tree,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        resolved.write_text(shown.stdout, encoding="utf-8")
-        pairs += ["--tsconfig", cfg, str(resolved)]
-    return pairs
-
-
 # The same `node:fs` import in two projects, under real tsc and biome (#2116).
 #
-# Both tools are the belt's own: tsc resolves each tsconfig exactly as
-# the task does, the generator writes the config, and biome judges the
+# Both tools are the belt's own: `write_config` selects and resolves each
+# tracked tsconfig with tsc, writes the config, and biome judges the
 # two files. Measured without `--only`, which turns a rule on whatever
 # the config says.
 def test_the_node_project_is_clean_and_the_other_is_a_finding(
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
-    piped: Callable[[list[Path]], None],
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """apps/a declares node and passes; apps/b does not and is reported."""
     biome = support.tool("biome")
-    git = support.tool("git")
     with tempfile.TemporaryDirectory() as tmp:
         # Resolved: biome anchors `includes` at the config's real
         # directory, and macOS's /var is a link to /private/var.
@@ -1340,11 +1281,10 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
                 NODE_IMPORT, encoding="utf-8"
             )
         environ = env()
-        subprocess.run([git, "init", "-q"], cwd=tree, env=environ, check=True)
-        pairs = show_configs(tree, environ, ("a", "b"))
+        track(tree)
+        monkeypatch.chdir(tree)
         generated = tree / "biome-org.generated.json"
-        piped([])
-        status = biome_config.main(generating(tree, generated, *pairs))
+        status = biome_config.write_config(arguments(tree, generated))
         out, err = capfd.readouterr()
         assert status == 0, err
         assert "noNodejsModules off in 1 Node project(s)" in out
@@ -1370,66 +1310,6 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
     expected: list[str] = ["apps/b/src/probe.ts"]
     posix: list[str] = [Path(f).as_posix() for f in found]
     assert posix == expected
-
-
-# The task resolves each tracked tsconfig; one tsc refuses ends it by name.
-def run_body(
-    task: str, *, env: support.Env, task_run: support.TaskRunner
-) -> subprocess.CompletedProcess[str]:
-    """Run one belt task body over a tree whose tracked tsconfig is gone.
-
-    tsc 7.0.2's `--showConfig` exits 0 on a tsconfig it cannot parse;
-    the refusal it does make is TS5058, a path that does not exist,
-    which is what a tracked tsconfig deleted from the tree meets.
-
-    Returns:
-        The finished process.
-
-    """
-    git = support.tool("git")
-    tsc = Path(support.tool("tsc")).parent
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp)
-        (tree / "apps" / "a" / "src").mkdir(parents=True)
-        (tree / "apps" / "a" / "tsconfig.json").write_text(
-            node_tsconfig(["node"]), encoding="utf-8"
-        )
-        probe = tree / "apps" / "a" / "src" / "probe.ts"
-        probe.write_text(NODE_IMPORT, encoding="utf-8")
-        environ = env(
-            PATH=f"{tsc}:{env().get('PATH', '')}",
-            ORG_PYTHON=sys.executable,
-            ORG_BELT_DIR=str(BELT),
-        )
-        subprocess.run([git, "init", "-q"], cwd=tree, env=environ, check=True)
-        subprocess.run([git, "add", "."], cwd=tree, env=environ, check=True)
-        (tree / "apps" / "a" / "tsconfig.json").unlink()
-        as_mise = task_run(task)
-        done = subprocess.run(
-            as_mise.argv,
-            cwd=tree,
-            env=environ | as_mise.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        leftovers = sorted(p.name for p in tree.iterdir())
-    expected: list[str] = [".git", "apps"]
-    assert leftovers == expected, "the run left residue"
-    return done
-
-
-@pytest.mark.parametrize("task", ["lint:biome", "fix:biome"])
-def test_a_tsconfig_tsc_refuses_ends_both_tasks_by_name(
-    task: str, env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The compiler's own message is printed under the tsconfig's name."""
-    done = run_body(task, env=env, task_run=task_run)
-    assert done.returncode == 1, done.stderr
-    lines = done.stderr.splitlines()
-    said = f"{task}: apps/a/tsconfig.json does not resolve"
-    assert lines[0] == said
-    assert lines[1].startswith("  error TS5058:"), done.stderr
 
 
 BIOME_STUB = """#!/bin/sh
