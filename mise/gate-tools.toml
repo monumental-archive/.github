@@ -245,6 +245,7 @@ tasks = [
   "lint:pg-schema",
   "lint:pg-upgrade-path",
   "lint:plan-producers",
+  "lint:policy-load",
   "lint:python-types",
   "lint:release-phases",
   "lint:release-planned",
@@ -285,7 +286,6 @@ tasks = []
 when = []
 
 [tools."github:monumental-archive/stele"]
-# lint:policy-load reads its guard from a loop the table cannot read.
 tasks = [
   "lint:caller-permissions",
   "lint:policy-load",
