@@ -1,10 +1,10 @@
-"""Table tests for lint:fuzz-build's probe, manifest guard and corpus (#1290, #1889).
+"""Table tests for lint:fuzz-build: belt/fuzz_corpus.py, in process (#2191).
 
-The task under test is its own file (#2189), run by bash in a planted
-`fuzz/` crate. `cargo` and `cargo-fuzz` are stubs (the canon pins no
-Rust): the stub answers `metadata` with what the row plants and logs
-every call, which each row asserts, so a row cannot pass by stopping
-somewhere else.
+Each row plants a `fuzz/` crate in a git tree, stands in it, and calls
+the command's `main`. `cargo` and `cargo-fuzz` are stubs (the canon
+pins no Rust) on a PATH of the row's own: the stub answers `metadata`
+with what the row plants and logs every call, which each row asserts,
+so a row cannot pass by stopping somewhere else.
 
 The cargo texts are measured, never written by hand. The stale-lock
 refusal was produced in a scratch crate whose parent version moved
@@ -16,7 +16,7 @@ crate with no `[workspace]` table under another workspace (cargo
 `[workspace]` table, so the remedy printed is the empty table cargo's
 own error recommends, which edtf and release-lab carry.
 
-The corpus rows (#1889) plant a git repository, because the task reads
+The corpus rows (#1889) plant a git repository, because the lint reads
 the committed corpus through `git ls-files`: a target with no tracked
 file under fuzz/corpus/<target>/ is red by name, an untracked corpus is
 no corpus, and the tracked seeds are copied to a scratch directory and
@@ -24,32 +24,20 @@ replayed once each (`cargo fuzz run -s none <target> <scratch> --
 -runs=0`). The stub logs the directory it was given and the seeds in it,
 so a row proves the replay never reads the tree's own directory and
 never sees an untracked file. A seed containing CRASH makes the stub
-exit as libFuzzer does on a crashing input. That half lives in
-mise/fuzz-corpus.sh, which the body calls. Mutation-checked against it:
-the replay handed fuzz/corpus/<target> reds 3 rows, a failed replay
-ignored reds 2, the listing read with `find` in place of `git ls-files`
-reds 3, and a missing corpus ignored reds 3. A crashing seed's artifact
-goes to the scratch directory too (`-artifact_prefix=`, after cargo-fuzz's
-own, so it wins), never into fuzz/artifacts/.
-
-Mutation-checked, one mutant at a time against the task body: every
-failure called stale reds 2 rows, none called stale reds 2, matching
-only 1.97's dialect reds 1, cargo's text dropped from the stale branch
-reds 2 and from the other branch 2, the table guard removed reds 1, the
-guard as a grep for a bare `[workspace]` line in place of the TOML read
-reds 2, a parse error read as a missing table reds 1, and the probe's
-stderr discarded again (the defect) reds 4.
+exit as libFuzzer does on a crashing input. A crashing seed's artifact
+goes to the scratch directory too (`-artifact_prefix=`, after
+cargo-fuzz's own, so it wins), never into fuzz/artifacts/. A failing
+build or target listing ends the lint with cargo's status and nothing
+after it runs.
 """
 
-import functools
 import os
-import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 import pytest
 
+from belt import fuzz_corpus
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -58,13 +46,12 @@ from tests import support
 RUN_WORDS = 9
 SEEDS = 2
 
-BELT = support.MISE
-BASH = support.tool("bash")
 GIT = support.tool("git")
 
 # Stands in for cargo. `metadata` succeeds when no refusal is planted and
 # otherwise prints the planted text on stderr and exits 101, as cargo
-# does; `fuzz build` and `fuzz list` answer as a two-target crate would.
+# does; `fuzz build` and `fuzz list` answer as a two-target crate would,
+# unless PLANT_FAILS names one, which then exits 3 or 4.
 # `fuzz run` logs the seeds in the directory it was given (relative, one
 # line) and exits 77 with a libFuzzer-shaped report when one holds CRASH.
 # Anything else is red, so a row that reaches for an unexpected command
@@ -79,8 +66,13 @@ case "$1 ${2:-}" in
     fi
     echo '{}'
     ;;
-  "fuzz build") ;;
-  "fuzz list") printf 'parse\\nround_trip\\n' ;;
+  "fuzz build")
+    [[ ${PLANT_FAILS} != build ]] || exit 3
+    ;;
+  "fuzz list")
+    [[ ${PLANT_FAILS} != list ]] || exit 4
+    printf 'parse\\nround_trip\\n'
+    ;;
   "fuzz run")
     seeds=$(cd "$6" && find . -type f | LC_ALL=C sort | tr '\\n' ' ')
     printf 'seeds:%s\\n' "${seeds}" >> "${PLANT_LOG}"
@@ -185,6 +177,17 @@ CRASHED = (
 LIBFUZZER_SAYS = (
     "==1== ERROR: libFuzzer: deadly signal\nSUMMARY: libFuzzer: deadly signal\n"
 )
+NO_CARGO_FUZZ = (
+    "lint:fuzz-build: fuzz/ exists but cargo-fuzz is missing — pin it as a "
+    "build input:\n"
+    '  mise.toml: "cargo:cargo-fuzz" = "<version>" (installed before tasks, '
+    "never mid-run)\n"
+)
+NO_LOCK = (
+    "lint:fuzz-build: fuzz/Cargo.lock is not committed — an unlocked fuzz "
+    "build is not deterministic\n"
+)
+UNCOPIED = "lint:fuzz-build: could not copy fuzz/corpus/parse/a out of the tree\n"
 CRASHED_REMEDY = (
     "  every tracked file under fuzz/corpus/<target>/ is replayed once; "
     "fix the target or the seed\n"
@@ -211,30 +214,41 @@ class FuzzBuild:
 
     def __init__(
         self,
-        tmp_path: Path,
-        request: pytest.FixtureRequest,
+        root: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
         *,
         env: support.Env,
-        task_run: support.TaskRunner,
     ) -> None:
-        """Plant a fuzz crate with a committed lock, and the stubs."""
-        self.task_run = task_run
+        """Plant a fuzz crate with a committed lock and the stubs; stand in it."""
         self.make_env = env
-        self.root = tmp_path
-        (self.root / "fuzz").mkdir()
+        self.capfd = capfd
+        self.root = root / "repo"
+        (self.root / "fuzz").mkdir(parents=True)
         (self.root / "fuzz" / "Cargo.lock").write_text("", encoding="utf-8")
-        self.stubs = Path(tempfile.mkdtemp()).resolve()
-        request.addfinalizer(
-            functools.partial(shutil.rmtree, self.stubs, ignore_errors=True)
-        )
+        self.stubs = root / "bin"
+        self.stubs.mkdir()
         for name, text in (("cargo", CARGO_STUB), ("cargo-fuzz", CARGO_FUZZ_STUB)):
-            stub = self.stubs / name
-            stub.write_text(text, encoding="utf-8")
-            stub.chmod(0o755)
+            self.stub(name, text)
         self.log = self.stubs / "calls.log"
         self.refusal = self.stubs / "refusal.txt"
+        for name, value in env().items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("PATH", f"{self.stubs}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("PLANT_LOG", str(self.log))
+        monkeypatch.setenv("PLANT_REFUSAL", str(self.refusal))
+        monkeypatch.setenv("PLANT_FAILS", "")
+        monkeypatch.setenv("MISE_TASK_NAME", "lint:fuzz-build")
+        monkeypatch.setenv("ORG_FINDINGS", "")
+        monkeypatch.chdir(self.root)
         self.git("init", "-q")
         self.git("add", "--", "fuzz/Cargo.lock")
+
+    def stub(self, name: str, text: str) -> None:
+        """Plant an executable in the row's tool directory."""
+        path = self.stubs / name
+        path.write_text(text, encoding="utf-8")
+        path.chmod(0o755)
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree, under the fixture environment."""
@@ -264,7 +278,7 @@ class FuzzBuild:
         self.refusal.write_text(text, encoding="utf-8")
 
     def run_lint(self) -> tuple[int, str, str, list[str]]:
-        """Run the task body in the planted crate.
+        """Run the command in the planted crate.
 
         Returns:
             Exit status, stdout, stderr, and the cargo calls made.
@@ -272,35 +286,23 @@ class FuzzBuild:
         """
         if self.log.exists():
             self.log.unlink()
-        env = self.make_env() | {
-            "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
-            "PLANT_LOG": str(self.log),
-            "PLANT_REFUSAL": str(self.refusal),
-            "ORG_BELT_DIR": str(BELT),
-        }
-        as_mise = self.task_run("lint:fuzz-build")
-        done = subprocess.run(
-            as_mise.argv,
-            cwd=self.root,
-            env=env | as_mise.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        self.capfd.readouterr()
+        status = fuzz_corpus.main([])
+        out, err = self.capfd.readouterr()
         calls = (
             self.log.read_text(encoding="utf-8").splitlines()
             if self.log.exists()
             else []
         )
-        return done.returncode, done.stdout, done.stderr, calls
+        return status, out, err, calls
 
 
 @fixture
 def fuzz_build(
     tmp_path: Path,
-    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
     env: support.Env,
-    task_run: support.TaskRunner,
 ) -> FuzzBuild:
     """Give each row its own FuzzBuild.
 
@@ -308,7 +310,8 @@ def fuzz_build(
         The row's FuzzBuild.
 
     """
-    return FuzzBuild(tmp_path, request, env=env, task_run=task_run)
+    root = Path(str(tmp_path)).resolve()
+    return FuzzBuild(root, monkeypatch, capfd, env=env)
 
 
 def replays(calls: list[str]) -> list[tuple[str, Path, str]]:
@@ -493,3 +496,58 @@ def test_a_crash_artifact_lands_in_the_scratch_directory(fuzz_build: FuzzBuild) 
         assert prefix == directory.parent
         assert not prefix.resolve().is_relative_to(fuzz_build.root), line
         assert "fuzz/artifacts" not in line
+
+
+def test_cargo_fuzz_missing_is_red(
+    fuzz_build: FuzzBuild, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No cargo-fuzz on PATH reds with the pin remedy, before any cargo call."""
+    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    (fuzz_build.stubs / "cargo-fuzz").unlink()
+    monkeypatch.setenv("PATH", str(fuzz_build.stubs))
+    status, out, err, calls = fuzz_build.run_lint()
+    assert (status, out, err) == (1, "", NO_CARGO_FUZZ)
+    assert calls == NO_CALLS
+
+
+def test_an_untracked_lock_is_red(fuzz_build: FuzzBuild) -> None:
+    """A lockfile on disk that git does not track is no lockfile."""
+    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.git("rm", "-q", "--cached", "--", "fuzz/Cargo.lock")
+    status, out, err, calls = fuzz_build.run_lint()
+    assert (status, out, err) == (1, "", NO_LOCK)
+    assert calls == NO_CALLS
+
+
+STEPS = {"build": "fuzz build -s none", "list": "fuzz list"}
+
+
+@pytest.mark.parametrize(("step", "code"), [("build", 3), ("list", 4)])
+def test_a_failed_build_or_listing_ends_with_cargo_status(
+    fuzz_build: FuzzBuild, monkeypatch: pytest.MonkeyPatch, step: str, code: int
+) -> None:
+    """Cargo's own status and words; nothing after the failed step runs."""
+    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.seed("parse", "a", "x")
+    fuzz_build.seed("round_trip", "b", "y")
+    monkeypatch.setenv("PLANT_FAILS", step)
+    status, out, err, calls = fuzz_build.run_lint()
+    assert (status, out, err) == (code, "", "")
+    assert (
+        calls
+        == BUILT[
+            : BUILT.index(f"fuzz {step} -s none" if step == "build" else "fuzz list")
+            + 1
+        ]
+    )
+
+
+def test_a_seed_that_cannot_be_copied_is_red(fuzz_build: FuzzBuild) -> None:
+    """A tracked seed missing from disk: the copy names it and nothing replays."""
+    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.seed("parse", "a", "x")
+    fuzz_build.seed("round_trip", "b", "y")
+    (fuzz_build.root / "fuzz" / "corpus" / "parse" / "a").unlink()
+    status, out, err, calls = fuzz_build.run_lint()
+    assert (status, out, err) == (1, "", UNCOPIED)
+    assert calls == BUILT

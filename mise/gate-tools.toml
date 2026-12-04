@@ -100,7 +100,6 @@ tasks = [
   "lint:biome-domains",
   "lint:canon-pins",
   "lint:commits",
-  "lint:fuzz-build",
   "lint:gate-stub",
   "lint:gate-surface",
   "lint:msrv",
