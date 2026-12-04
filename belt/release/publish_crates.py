@@ -14,9 +14,10 @@ So the index is asked first, and what is there is excluded.
 1. The members this run would publish: workspace members with crates.io
    among their registries, with their versions. Nothing else narrows it
    (#1273): a member the build could not compile still publishes unless
-   its own manifest says `publish = false`. The set is the canon helper's
-   (crates-io-members.sh), the same one the build read to decide its
-   release subjects (#1310) — one definition.
+   its own manifest says `publish = false`. The set is the canon's
+   (belt/release/crates_io_members.py), the same one the build read to
+   decide its release subjects (#1310) — one definition, read from the
+   one cargo metadata run.
 2. The sparse index, the static host, is asked for each exact name and
    version, at the path the belt's one index rule names (#1383). A 404 or
    a record without the version is "not published"; any other answer
@@ -68,8 +69,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from belt import crates_index, decoded, findings, typed_std, workflow_command
-from belt.belt_scripts import script
-from belt.tree import RELEASE
+from belt.release import crates_io_members
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -175,24 +175,6 @@ def checked(
     if done.returncode != 0:
         raise CommandError(argv, done.returncode)
     return done.stdout if capture else ""
-
-
-def members(env: Mapping[str, str], cwd: Path) -> list[tuple[str, str]]:
-    """Ask the shared member helper which crates publish to crates.io.
-
-    Returns:
-        Each member's name and version.
-
-    """
-    out = checked(
-        [str(script(RELEASE, "crates-io-members.sh"))], env, cwd, capture=True
-    )
-    pairs: list[tuple[str, str]] = []
-    for line in out.splitlines():
-        if line:
-            name, version = line.split("\t", 1)
-            pairs.append((name, version))
-    return pairs
 
 
 def index_records(body: bytes) -> list[IndexRecord] | None:
@@ -343,22 +325,21 @@ def run(env: Mapping[str, str], cwd: Path, fetch: Fetch = http) -> int:
     Returns:
         The exit code: cargo publish's own, or 0 when nothing was left.
 
+    Raises:
+        RefusalError: cargo metadata is not its shape, naming the field.
+
     """
     # cargo is the caller's pinned toolchain, resolved on PATH.
-    metadata_cmd = [
-        "cargo",
-        "metadata",
-        "--format-version",
-        "1",
-        "--no-deps",
-        "--locked",
-    ]
-    metadata = checked(metadata_cmd, env, cwd, capture=True)
+    metadata = checked(["cargo", *crates_io_members.METADATA], env, cwd, capture=True)
     target_dir = Path(answer_field(metadata, "target_directory", "cargo metadata"))
+    try:
+        shipping = crates_io_members.members(metadata)
+    except decoded.UndecodableError as err:
+        raise RefusalError(str(err)) from err
 
     held: list[tuple[str, str, str]] = []
     pending = 0
-    for name, version in members(env, cwd):
+    for name, version in shipping:
         cksum = published_checksum(name, version, env["ORG_USER_AGENT"], fetch)
         if cksum:
             held.append((name, version, cksum))

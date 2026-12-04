@@ -14,7 +14,7 @@
 
 # The canon repository: the tree every pin, lefthook ref and preset
 # reference must name (lint:canon-pins, lint:template-pins,
-# lint:release-stub, lint:gate-stub; audit:canon-pins, audit:org-pins,
+# lint:release-stub, lint:gate-stub; audit:org-pins,
 # audit:template-pins). Also the org owner whose Actions allowlist the
 # belt carries an enforcement copy of (lint:actions-allowed,
 # audit:actions-allowlist).

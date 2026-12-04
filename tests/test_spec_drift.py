@@ -1,0 +1,424 @@
+"""Table tests for belt/spec_drift.py, audit:spec-drift (#349 S2, #2191).
+
+A row per branch, each asserting its message: an input missing, the
+page unreachable, a page with no requirement rows, the matrix moved, a
+pinned id neither mapped nor declined, a mapped id the pin lacks, both
+together, a mapping that is not well formed, and agreement. Two rows
+run the task's file: its guard skips a tree with no identity, and on a
+canon tree it starts the command, which reds on the missing inputs.
+
+The planted tree is a git repository (the `track` fixture), because the
+command asks git whether its inputs are tracked. The page is served
+from 127.0.0.1, standing in for slsa.dev; PAGE is the shape the live
+page has, one `<tr id>` row per requirement with a `<td>✓` per level.
+"""
+
+import functools
+import subprocess
+import sys
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from typing import TYPE_CHECKING, override
+
+import pytest
+
+from belt import spec_drift
+from belt.testing.typed_pytest import fixture
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from tests import support
+
+TASK = "audit:spec-drift"
+PAGE = """\
+<html><body><table>
+<tr><th>Requirement</th><th>L1</th><th>L2</th></tr>
+<tr id="choose-scs"><td>Choose</td>
+<td>✓</td><td>✓</td></tr>
+<tr id="history"><td>History</td><td></td><td>✓</td></tr>
+</table></body></html>
+"""
+MATRIX = "# the pin\nchoose-scs 2\nhistory 1\n"
+REQUIREMENTS = """\
+[[source]]
+requirement = "Choose"
+spec_ids = ["choose-scs"]
+
+[[source]]
+requirement = "No ids"
+
+[[declined]]
+spec_id = "history"
+reason = "x"
+"""
+MOVED = [
+    f"{TASK}: the spec's requirement matrix moved:",
+    "  --- slsa/spec-source-matrix.txt",
+]
+REPIN = [
+    "  re-map slsa/requirements.toml against the spec, then re-pin",
+    "  slsa/spec-source-matrix.txt (#349 S2, the #203 lesson)",
+]
+UNCOVERED = [
+    "  add spec_ids to the discharging [[source]] row, or a [[declined]]",
+    "  entry naming the decision — silence is the defect (#123 finding 3)",
+]
+STALE = ["  an anchor was renamed or removed; re-map against the live page"]
+
+
+@fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding."""
+    as_task(TASK)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+def same[T](got: T, want: T, msg: str = "") -> None:
+    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
+    assert got == want, msg or None
+
+
+class Quiet(SimpleHTTPRequestHandler):
+    """Serve the planted page, logging nothing a row's stderr would read."""
+
+    @override
+    def log_message(self, *_: object) -> None:
+        """Log nothing."""
+
+
+class Planted:
+    """A canon tree, its two inputs, and the page served locally."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        request: pytest.FixtureRequest,
+        track: support.Track,
+    ) -> None:
+        """Plant an agreeing tree and page; nothing is tracked until `run`."""
+        self.track = track
+        self.tree = tmp_path / "tree"
+        self.site = tmp_path / "site"
+        self.site.mkdir()
+        self.write("security/identity.toml", "x = 1\n")
+        self.write(spec_drift.MATRIX, MATRIX)
+        self.write(spec_drift.REQUIREMENTS, REQUIREMENTS)
+        self.serve(PAGE)
+        handler = functools.partial(Quiet, directory=str(self.site))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(
+            target=lambda: server.serve_forever(poll_interval=0.01), daemon=True
+        ).start()
+        request.addfinalizer(server.server_close)
+        request.addfinalizer(server.shutdown)
+        self.url = f"http://127.0.0.1:{server.server_port}/page.html"
+        monkeypatch.setattr(spec_drift, "PAGE", self.url)
+        monkeypatch.chdir(self.tree)
+
+    def write(self, path: str, text: str) -> None:
+        """Write one file of the tree."""
+        dest = self.tree / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text, encoding="utf-8")
+
+    def serve(self, text: str) -> None:
+        """Make the stand-in site serve this page."""
+        (self.site / "page.html").write_text(text, encoding="utf-8")
+
+    def run(self, capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], str]:
+        """Track the tree and run the command in process.
+
+        Returns:
+            The status, stderr's lines, and stdout.
+
+        """
+        self.track(self.tree)
+        status = spec_drift.main([])
+        out, err = capfd.readouterr()
+        return status, err.splitlines(), out
+
+
+@fixture
+def planted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    track: support.Track,
+) -> Planted:
+    """Plant a canon tree whose pin, mappings and page agree.
+
+    Returns:
+        The planted tree.
+
+    """
+    return Planted(tmp_path, monkeypatch, request, track)
+
+
+def test_agreement_is_green(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Pin, page and mappings agree: one line counting the requirements."""
+    same(
+        planted.run(capfd),
+        (0, [], f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("gone", "named"),
+    [
+        ([spec_drift.MATRIX], f" {spec_drift.MATRIX}"),
+        ([spec_drift.REQUIREMENTS], f" {spec_drift.REQUIREMENTS}"),
+        (
+            [spec_drift.MATRIX, spec_drift.REQUIREMENTS],
+            f" {spec_drift.MATRIX} {spec_drift.REQUIREMENTS}",
+        ),
+    ],
+)
+def test_a_missing_input_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str], gone: list[str], named: str
+) -> None:
+    """An input the leg reads is not tracked: red naming each, never a skip."""
+    for path in gone:
+        (planted.tree / path).unlink()
+    same(
+        planted.run(capfd),
+        (
+            1,
+            [
+                f"{TASK}: on the canon, and input(s) this leg reads are missing:"
+                + named,
+                "  a canon-only audit reds on a missing input, never skips (#738).",
+            ],
+            "",
+        ),
+    )
+
+
+def test_an_unreachable_page_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The page answers 404: red, and nothing was compared."""
+    (planted.site / "page.html").unlink()
+    same(
+        planted.run(capfd),
+        (1, [f"{TASK}: could not fetch the spec page — nothing was compared"], ""),
+    )
+
+
+def test_a_refused_connection_is_red(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No server answers at all: the same red as a refusal."""
+    monkeypatch.setattr(spec_drift, "PAGE", "http://127.0.0.1:9/page.html")
+    same(
+        planted.run(capfd),
+        (1, [f"{TASK}: could not fetch the spec page — nothing was compared"], ""),
+    )
+
+
+def test_a_page_with_no_rows_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No `<tr id>` on the page: the shape moved, and that is drift."""
+    planted.serve("<html><tr class=x><td>✓</td></tr></html>\n")
+    same(
+        planted.run(capfd),
+        (
+            1,
+            [
+                f"{TASK}: extracted zero requirement rows — the page shape changed;",
+                "  that is itself drift: re-derive the extraction and re-map (#349 S2)",
+            ],
+            "",
+        ),
+    )
+
+
+def test_a_moved_level_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A tick lost: the diff shows the pin's line and the page's."""
+    planted.serve(PAGE.replace("<td>✓</td><td>✓</td>", "<td></td><td>✓</td>"))
+    same(
+        planted.run(capfd),
+        (
+            1,
+            [
+                *MOVED,
+                f"  +++ {planted.url}",
+                "  @@ -1 +1 @@",
+                "  -choose-scs 2",
+                "  +choose-scs 1",
+                *REPIN,
+            ],
+            "",
+        ),
+    )
+
+
+def test_a_new_requirement_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A row the pin lacks: the diff adds it."""
+    planted.serve(PAGE.replace("</table>", '<tr id="zeta"><td>✓</td></tr></table>'))
+    same(
+        planted.run(capfd),
+        (
+            1,
+            [*MOVED, f"  +++ {planted.url}", "  @@ -2,0 +3 @@", "  +zeta 1", *REPIN],
+            "",
+        ),
+    )
+
+
+def test_an_unmapped_id_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A pinned id no row maps and none declines: silence is the defect."""
+    planted.write(
+        spec_drift.REQUIREMENTS,
+        REQUIREMENTS.removesuffix('[[declined]]\nspec_id = "history"\nreason = "x"\n'),
+    )
+    same(
+        planted.run(capfd),
+        (
+            1,
+            [
+                f"{TASK}: spec requirement(s) neither mapped nor declined: history",
+                *UNCOVERED,
+            ],
+            "",
+        ),
+    )
+
+
+def test_a_stale_mapping_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A mapping names an id the pin does not have: a renamed anchor."""
+    planted.write(
+        spec_drift.REQUIREMENTS,
+        REQUIREMENTS.replace('["choose-scs"]', '["choose-scs", "gone", "also"]'),
+    )
+    same(
+        planted.run(capfd),
+        (
+            1,
+            [f"{TASK}: mapping names id(s) the spec does not have: also gone", *STALE],
+            "",
+        ),
+    )
+
+
+def test_both_coverage_defects_are_reported(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An unmapped id and a stale one: both findings before the exit."""
+    planted.write(
+        spec_drift.REQUIREMENTS,
+        REQUIREMENTS.replace('"history"', '"historic"'),
+    )
+    same(
+        planted.run(capfd),
+        (
+            1,
+            [
+                f"{TASK}: spec requirement(s) neither mapped nor declined: history",
+                *UNCOVERED,
+                f"{TASK}: mapping names id(s) the spec does not have: historic",
+                *STALE,
+            ],
+            "",
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("was", "now", "where"),
+    [
+        ('["choose-scs"]', "[1]", "source[0].spec_ids[0]"),
+        ('spec_id = "history"\n', "", "declined[0].spec_id"),
+    ],
+)
+def test_a_malformed_mapping_is_red(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    was: str,
+    now: str,
+    where: str,
+) -> None:
+    """A spec id that is not a string, or absent: decoded's refusal, naming it."""
+    planted.write(spec_drift.REQUIREMENTS, REQUIREMENTS.replace(was, now))
+    status, err, out = planted.run(capfd)
+    same((status, out, len(err)), (1, "", 1))
+    assert err[0].startswith(f"{TASK}: "), err
+    assert where in err[0], err
+
+
+def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """The command takes no argument: argparse's usage error."""
+    with pytest.raises(SystemExit) as cm:
+        spec_drift.main(["x"])
+    same(cm.value.code, 2)
+    assert "unrecognized arguments: x" in capfd.readouterr().err
+
+
+def test_the_task_skips_a_tree_with_no_identity(
+    tmp_path: Path,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    track: support.Track,
+) -> None:
+    """Off the canon the task's guard skips clean, before the belt starts."""
+    (tmp_path / "README.md").write_text("x\n", encoding="utf-8")
+    track(tmp_path)
+    as_mise = task_run(TASK)
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=tmp_path,
+        env=env(ORG_FINDINGS="") | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    same(
+        (done.returncode, done.stdout),
+        (0, f"{TASK}: no tracked security/identity.toml, not the canon, skipped\n"),
+        done.stderr,
+    )
+
+
+def test_the_task_runs_the_command(
+    planted: Planted, env: support.Env, task_run: support.TaskRunner
+) -> None:
+    """On a canon tree the task's file starts the command, before any fetch."""
+    (planted.tree / spec_drift.MATRIX).unlink()
+    planted.track(planted.tree)
+    as_mise = task_run(TASK)
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=planted.tree,
+        env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    same(
+        (done.returncode, done.stderr.splitlines()[0]),
+        (
+            1,
+            (
+                f"{TASK}: on the canon, and input(s) this leg reads are missing:"
+                f" {spec_drift.MATRIX}"
+            ),
+        ),
+        done.stderr,
+    )

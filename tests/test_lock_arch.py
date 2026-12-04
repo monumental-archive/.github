@@ -3,15 +3,20 @@
 import io
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import lock_arch
 
+if TYPE_CHECKING:
+    from tests import support
+
 # A lock with nothing to name, as a typed list.
-NO_CANDIDATES: list[str] = []
+NO_CANDIDATES: list[lock_arch.Candidate] = []
 
 
 # The architecture a release asset's filename claims.
@@ -128,14 +133,18 @@ def test_reports_the_811_defect() -> None:
         'url = "https://github.com/wasm-bindgen/wasm-pack/releases/'
         'download/v0.15.0/wasm-pack-v0.15.0-x86_64-apple-darwin.tar.gz"\n'
     )
-    found = lock_arch.candidates(path)
-    assert len(found) == 1
-    fields = found[0].split("\t")
-    assert fields[1] == "aqua:rustwasm/wasm-pack"
-    assert fields[2] == "macos-arm64"
-    assert fields[3] == "macos/arm64"
-    assert fields[5] == "wasm-bindgen/wasm-pack"
-    assert fields[6] == "v0.15.0"
+    assert lock_arch.candidates(path) == [
+        lock_arch.Candidate(
+            path,
+            "aqua:rustwasm/wasm-pack",
+            "macos-arm64",
+            "macos/arm64",
+            "wasm-pack-v0.15.0-x86_64-apple-darwin.tar.gz",
+            "wasm-bindgen/wasm-pack",
+            "v0.15.0",
+            lock_arch.native_regex("macos", "arm64"),
+        )
+    ]
 
 
 def test_agreeing_entry_is_silent() -> None:
@@ -192,30 +201,227 @@ DEFECT = (
     'url = "https://github.com/wasm-bindgen/wasm-pack/releases/'
     'download/v0.15.0/wasm-pack-v0.15.0-x86_64-apple-darwin.tar.gz"\n'
 )
+ASSET = "wasm-pack-v0.15.0-x86_64-apple-darwin.tar.gz"
+NATIVE = "wasm-pack-v0.15.0-aarch64-apple-darwin.tar.gz"
+RELEASE = "wasm-bindgen/wasm-pack@v0.15.0"
+ENDPOINT = "repos/wasm-bindgen/wasm-pack/releases/tags/v0.15.0"
+TOOL = "aqua:rustwasm/wasm-pack"
+TASK = "audit:lock-arch"
+USAGE = 2
+OK = f"{TASK}: ok\n"
+# The three lines an entry with no native asset to choose prints.
+EMULATED = (
+    f"{TASK}: {TOOL} [macos-arm64] resolves {ASSET}; {RELEASE}\n"
+    "  publishes no macos/arm64 asset at all, so emulation is the only\n"
+    "  thing upstream offers — not a defect.\n"
+)
+SUMMED = f"{TASK}: lock entries naming an architecture they do not carry:"
+REMEDY = (
+    "  a native asset exists for each. Correct the resolution — the belt's\n"
+    "  mise/aqua-registry.yaml is the delivered channel for an aqua package.\n"
+)
 
 
-def planted_lock(body: str) -> pathlib.Path:
-    """Write a lock file into a temporary directory.
+def red_entry(lock: pathlib.Path, native: str) -> str:
+    """Spell the finding for one entry whose release has a native asset.
 
     Returns:
-        The path written.
+        Its three lines.
 
     """
-    path = pathlib.Path(tempfile.mkdtemp()) / "mise.lock"
-    path.write_text(body, encoding="utf-8")
-    return path
+    return (
+        f"{TASK}: {TOOL} [macos-arm64] in {lock} resolves {ASSET},\n"
+        f"  but {RELEASE} publishes {native} — the lock names an\n"
+        "  architecture it does not carry.\n"
+    )
 
 
-# The entry the task starts, called in the test process (#1697).
-def test_each_lock_on_stdin_is_read_and_its_candidates_printed(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+class Planted:
+    """A lock, and a stand-in gh on PATH serving one release's assets."""
+
+    def __init__(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        assets: str | None,
+    ) -> None:
+        """Plant the lock and the stand-in.
+
+        `assets` is what the listing prints, one name per line, or None
+        for a listing that does not read.
+
+        """
+        self.monkeypatch = monkeypatch
+        self.lock = tmp_path / "mise.lock"
+        self.lock.write_text(DEFECT, encoding="utf-8")
+        self.bin = tmp_path / "bin"
+        self.bin.mkdir()
+        listing = tmp_path / "assets"
+        answer = "exit 1\n"
+        if assets is not None:
+            listing.write_text(assets, encoding="utf-8")
+            answer = f'cat "{listing}"\n'
+        gh = self.bin / "gh"
+        gh.write_text(
+            "#!/bin/sh\n"
+            f'[ "$*" = "api {ENDPOINT} --jq .assets[].name" ] || exit 2\n' + answer,
+            encoding="utf-8",
+        )
+        gh.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{self.bin}:/usr/bin:/bin")
+        monkeypatch.setenv("MISE_TASK_NAME", TASK)
+        monkeypatch.setenv("ORG_FINDINGS", "")
+
+    def run(
+        self, capfd: pytest.CaptureFixture[str], *names: str
+    ) -> tuple[int, str, str]:
+        """Run the command on the lock paths given, else the planted lock.
+
+        Returns:
+            The status, stdout and stderr.
+
+        """
+        listing = "".join(f"{name}\0" for name in names or (str(self.lock),))
+        self.monkeypatch.setattr(sys, "stdin", io.StringIO(listing))
+        status = lock_arch.main([])
+        out, err = capfd.readouterr()
+        return status, out, err
+
+
+def test_a_native_asset_unchosen_is_red(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """An empty entry and a missing file are passed over; exit is 0."""
-    path = planted_lock(DEFECT)
-    listing = f"\0{path}\0{path.parent / 'absent.lock'}\0"
-    monkeypatch.setattr(sys, "stdin", io.StringIO(listing))
-    status = lock_arch.main([])
-    out, _err = capfd.readouterr()
-    assert status == 0
-    assert lock_arch.candidates(path) == out.splitlines()
-    assert len(out.splitlines()) == 1
+    """The release publishes the arm64 build the lock did not name.
+
+    The asset names are matched without regard to case, and the first
+    match is the one named.
+
+    """
+    upper = NATIVE.upper()
+    tree = Planted(tmp_path, monkeypatch, f"{ASSET}\n{upper}\n{NATIVE}\n")
+    want = red_entry(tree.lock, upper) + f"{SUMMED} {TOOL}[macos-arm64]\n" + REMEDY
+    assert tree.run(capfd) == (1, "", want)
+
+
+def test_every_red_entry_is_named_then_summed(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Two locks red together: each entry, then one finding naming both."""
+    tree = Planted(tmp_path, monkeypatch, f"{NATIVE}\n")
+    other = tmp_path / "sub" / "mise.lock"
+    other.parent.mkdir()
+    other.write_text(DEFECT, encoding="utf-8")
+    both = f"{SUMMED} {TOOL}[macos-arm64] {TOOL}[macos-arm64]\n"
+    want = red_entry(tree.lock, NATIVE) + red_entry(other, NATIVE) + both + REMEDY
+    assert tree.run(capfd, str(tree.lock), str(other)) == (1, "", want)
+
+
+def test_no_native_asset_is_emulation_not_a_defect(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Upstream ships no arm64 build: said, and green."""
+    tree = Planted(tmp_path, monkeypatch, f"{ASSET}\nchecksums.txt\n")
+    assert tree.run(capfd) == (0, EMULATED + OK, "")
+
+
+def test_an_unread_listing_is_not_judged(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A listing gh cannot read reds: not judged, not passed."""
+    tree = Planted(tmp_path, monkeypatch, None)
+    want = (
+        f"{TASK}: CANNOT_JUDGE {RELEASE} — the release listing did not read\n"
+        "  (rate limit, or a tag that no longer exists). Not judged, not passed.\n"
+    )
+    assert tree.run(capfd) == (1, "", want)
+
+
+def test_gh_missing_cannot_judge(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No gh, no listing: red before any lock is read."""
+    tree = Planted(tmp_path, monkeypatch, "")
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    want = (
+        f"{TASK}: gh is missing — CANNOT_JUDGE. This check asks a\n"
+        "  release which assets it published; without gh it cannot ask.\n"
+    )
+    assert tree.run(capfd) == (1, "", want)
+
+
+def test_agreeing_and_absent_locks_are_ok(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No candidate asks nothing; an empty entry and a missing file pass."""
+    tree = Planted(tmp_path, monkeypatch, None)
+    tree.lock.write_text(DEFECT.replace(ASSET, NATIVE), encoding="utf-8")
+    absent = str(tmp_path / "absent")
+    assert tree.run(capfd, "", str(tree.lock), absent) == (0, OK, "")
+
+
+def test_arguments_are_refused(capfd: pytest.CaptureFixture[str]) -> None:
+    """The command takes none."""
+    with pytest.raises(SystemExit) as raised:
+        lock_arch.main(["x"])
+    assert raised.value.code == USAGE
+    assert "unrecognized arguments: x" in capfd.readouterr().err
+
+
+def test_the_task_skips_a_tree_with_no_lock(
+    tmp_path: pathlib.Path,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    track: support.Track,
+) -> None:
+    """No tracked mise.lock: the guard skips before the belt starts."""
+    (tmp_path / "README.md").write_text("x\n", encoding="utf-8")
+    track(tmp_path)
+    as_mise = task_run(TASK)
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=tmp_path,
+        env=env(ORG_FINDINGS="") | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    skipped = f"{TASK}: no mise.lock tracked, skipped\n"
+    assert (done.returncode, done.stdout) == (0, skipped), done.stderr
+
+
+def test_the_task_hands_its_locks_to_the_command(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    track: support.Track,
+) -> None:
+    """Tracked locks reach the command; one under vendor/ does not."""
+    tree = Planted(tmp_path, monkeypatch, f"{ASSET}\n")
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "vendor" / "mise.lock").write_text(DEFECT, encoding="utf-8")
+    track(tmp_path)
+    as_mise = task_run(TASK)
+    environ = env(ORG_PYTHON=sys.executable, ORG_FINDINGS="")
+    environ["PATH"] = f"{tree.bin}:{environ['PATH']}"
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=tmp_path,
+        env=environ | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stdout) == (0, EMULATED + OK), done.stderr

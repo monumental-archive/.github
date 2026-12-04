@@ -10,8 +10,8 @@ message. One row starts the helper as the step does instead: the
 script contract, and the one row whose assertions read `diff`'s own
 output, which only a child's stdout carries.
 
-The rehearsal row runs the real `release/record-draft.sh`, so the
-record it writes is the one a kept draft carries.
+The rehearsal row runs the real recorder, `belt record-draft`'s, in
+process, so the record it writes is the one a kept draft carries.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ echo >> "${GH_LOG}"
 case "$1 $2" in
   "release view")
     case " $* " in
+      *" isDraft,body "*) echo "{\\"isDraft\\":${STUB_DRAFT},\\"body\\":\\"\\"}" ;;
       *" isDraft "*) echo "${STUB_DRAFT}" ;;
       *" body "*) echo "" ;;
     esac
@@ -63,7 +64,10 @@ case "$1 $2" in
     ;;
   "release edit")
     for ((i = 1; i <= $#; i++)); do
-      [[ ${!i} != --notes-file ]] || { j=$((i + 1)); cp "${!j}" "${GH_LOG}.notes"; }
+      if [[ ${!i} == --notes-file ]]; then
+        j=$((i + 1))
+        cat -- "${!j}" > "${GH_LOG}.notes"
+      fi
     done
     ;;
 esac
