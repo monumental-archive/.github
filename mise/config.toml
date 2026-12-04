@@ -3842,9 +3842,10 @@ dir = "{{cwd}}"
 # files (links followed) are copied to a scratch directory and only that
 # directory is handed to cargo fuzz run, so the lint never writes into
 # the tree's corpus and never replays an untracked local find. The
-# replay reuses the `-s none` build above, so nothing is rebuilt. That
-# half lives in fuzz-corpus.sh, the body being over lint:task-shell's
-# ceiling already.
+# replay reuses the `-s none` build above, so nothing is rebuilt. The
+# targets are `cargo fuzz list`'s, the same list counted and replayed.
+# The logic is `belt fuzz-corpus` (belt/fuzz_corpus.py, #2191), whose
+# copy the nightly search starts from too.
 # cargo-fuzz is asserted with a remedy, never installed mid-run — the
 # coverage:check/llvm-tools pattern.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/fuzz-build"
@@ -4278,10 +4279,9 @@ dir = "{{cwd}}"
 # Would the suite fail if the code were wrong? (#1336, property 1.)
 # Coverage counts a line as covered when a test runs it, whether or not
 # any test would notice a change to it; a mutation run changes it and
-# asks. One task, one leg per language, each leg its own delivered file
-# (mise/mutants-<language>.sh) or belt command (`mutants-<language>`),
-# so a language is ONE added name in the LEGS of `belt mutants`, the
-# task's command (#2191).
+# asks. One task, one leg per language, each leg its own belt command
+# (`mutants-<language>`), so a language is ONE added name in the LEGS of
+# `belt mutants`, the task's command (#2191).
 #
 # NEVER IN `ci` AND NEVER ON A PULL REQUEST: a mutation run repeats the
 # suite once per mutant. repo-mutants.yml runs it weekly: per language a

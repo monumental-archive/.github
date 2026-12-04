@@ -93,7 +93,6 @@ tasks = [
   "coverage:check",
   "lint:audit-scheduled",
   "lint:biome-domains",
-  "lint:fuzz-build",
   "lint:pg-schema",
   "lint:rust-properties",
   "lint:scaffold-assembly",

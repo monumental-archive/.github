@@ -1,41 +1,43 @@
-"""Table tests for audit:mutants' Rust leg, mise/mutants-rust.sh (#1355).
+"""Table tests for audit:mutants' Rust leg, belt/mutants_rust.py (#1355, #2191).
 
-The leg runs for real in a planted git tree, with `cargo` as a stub on
-PATH. The stub answers `metadata` with the workspace the row plants,
+The leg runs in process, in a planted git tree, with `cargo` as a stub
+on PATH. The stub answers `metadata` with the workspace the row plants,
 `mutants --list` with the mutant names the row plants (all of them
 under `--no-config`, the configured subset otherwise, less any name an
 `--exclude-re` on the command line matches, as cargo-mutants adds
-command-line exclusions to the config's), and a mutation
-run by writing the `outcomes.json` and `missed.txt` the row plants into
-the `--output` directory and exiting with the row's status. Every call
-is logged; each row asserts the exact calls and the exact messages, so
-a row cannot pass by stopping somewhere else.
+command-line exclusions to the config's), and a mutation run by writing
+the `outcomes.json` and `missed.txt` the row plants into the `--output`
+directory and exiting with the row's status. Every call is logged, with
+the ICU mark of the major it was compiled at; each row asserts the
+exact calls and the exact messages, so a row cannot pass by stopping
+somewhere else.
 
-gate_surface.py and jq are the real ones. Postgres provisioning is the
-one thing replaced: `belt pgrx-env provision` only logs, because
-provisioning is pgrx_env.py's to prove and needs a Postgres.
+gate_surface.py is the real one. Postgres provisioning is the one
+thing replaced: pgrx_env's `provision`, `check` and `compile_env` are
+stand-ins that log, because provisioning is pgrx_env.py's to prove and
+needs a Postgres.
 
 GIT ENVIRONMENT IS SCRUBBED (#857): git exports GIT_DIR to hooks run in
 a linked worktree, and a fixture that inherited it would write into the
 caller's index when this suite runs from the pre-push hook.
 """
 
-import io
 import json
 import os
 import re
 import subprocess
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
 from belt import mutants_rust as helper
+from belt import pgrx_env
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
 # The mutants a listing with two named lines holds; the seven of every
@@ -45,7 +47,7 @@ LISTED = 2
 EXCLUDED = 2
 SITE = 7
 
-# The task that runs the helper, whose name its findings carry (#1934).
+# The task that runs the leg, whose name its findings carry (#1934).
 TASK = "audit:mutants"
 
 
@@ -58,16 +60,15 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-BELT = support.MISE
-SCRIPT = BELT / "mutants-rust.sh"
-BASH = support.tool("bash")
 GIT = support.tool("git")
 LABEL = "audit:mutants: rust"
 CONFIG = ".cargo/mutants.toml"
 
 
 CARGO_STUB = """#!/usr/bin/env bash
-printf 'cargo %s\\n' "$*" >> "${PLANT_LOG}"
+mark=""
+[[ -z ${BINDGEN_EXTRA_CLANG_ARGS:-} ]] || mark=" [${BINDGEN_EXTRA_CLANG_ARGS}]"
+printf 'cargo %s%s\\n' "$*" "${mark}" >> "${PLANT_LOG}"
 # A listing less every name the command line's --exclude-re matches.
 listing() {
   local file="$1" prev="" patterns=()
@@ -76,15 +77,21 @@ listing() {
     [[ ${prev} != --exclude-re ]] || patterns+=("${word}")
     prev="${word}"
   done
-  "${ORG_PYTHON}" -c 'import re, sys
+  "${ORG_PYTHON:?}" -c 'import re, sys
 patterns = [re.compile(p) for p in sys.argv[2:]]
 for name in open(sys.argv[1], encoding="utf-8"):
     if not any(p.search(name.rstrip("\\n")) for p in patterns):
         sys.stdout.write(name)' "${file}" ${patterns[@]+"${patterns[@]}"}
 }
 case "$*" in
-  "metadata --no-deps --format-version 1 --locked") cat "${PLANT_METADATA}" ;;
-  "mutants --list --no-config "*) cat "${PLANT_ALL}" ;;
+  "metadata --no-deps --format-version 1 --locked")
+    cat "${PLANT_METADATA}"
+    exit "${PLANT_METADATA_STATUS:-0}"
+    ;;
+  "mutants --list --no-config "*)
+    cat "${PLANT_ALL}"
+    exit "${PLANT_LIST_STATUS:-0}"
+    ;;
   "mutants --list --shard "*) listing "${PLANT_SHARD}" "$@" ;;
   "mutants --list "*) listing "${PLANT_LISTED}" "$@" ;;
   "mutants --output "*)
@@ -98,30 +105,6 @@ case "$*" in
 esac
 """
 CARGO_MUTANTS_STUB = "#!/usr/bin/env bash\nexit 99\n"
-# The belt's pgrx-env command (#1774, #1940): `provision` logs and names
-# PLANT_DEFAULT, answering PLANT_PROVISION; `check` answers
-# PLANT_ICU_CHECK; `env` logs its major and gives a mark the stub cargo
-# could show.
-PGRX_ENV_STUB = """import os
-
-
-def log(line):
-    with open(os.environ["PLANT_LOG"], "a", encoding="utf-8") as out:
-        out.write(line + "\\n")
-
-
-def main(argv):
-    if argv[0] == "provision":
-        log("provision")
-        print(os.environ.get("PLANT_DEFAULT", ""))
-        return int(os.environ.get("PLANT_PROVISION", "0"))
-    if argv[0] == "check":
-        return int(os.environ.get("PLANT_ICU_CHECK", "0"))
-    if argv[1]:
-        log(f"major {argv[1]}")
-        print(f"export BINDGEN_EXTRA_CLANG_ARGS=-Iicu-pg{argv[1]}")
-    return 0
-"""
 
 SURVIVOR = "src/lib.rs:12:5: replace answer -> u32 with 0"
 NAMES = [
@@ -151,16 +134,8 @@ FORM = (
     f"  {SPELLING} — the mutation is cargo-mutants' own text"
     " for the mutant, without its ' in <function>'"
 )
-
-
-def clean_env(*, env: support.Env) -> dict[str, str]:
-    """Copy the environment without git's own variables.
-
-    Returns:
-        os.environ minus every GIT_* key.
-
-    """
-    return env(MISE_TASK_NAME=TASK)
+# The variable a stand-in compile_env sets, and the mark it gives.
+ICU = "BINDGEN_EXTRA_CLANG_ARGS"
 
 
 def package(
@@ -219,28 +194,43 @@ def outcomes(
     }
 
 
-class Planted:
-    """A planted tree, a stub PATH and a belt with stub provisioning."""
+@dataclass(frozen=True)
+class Ran:
+    """One run of the leg: its status, what it printed, the stub's calls."""
 
-    def __init__(self, tmp_path: Path, *, belt: support.Belt, env: support.Env) -> None:
-        """Plant a git tree, the stubs and the belt the leg reads."""
-        self.plant_belt = belt
+    returncode: int
+    stdout: str
+    stderr: str
+    log: list[str]
+
+
+class Planted:
+    """A planted tree, a stub PATH, and stand-ins for pgrx_env's steps."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        env: support.Env,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
+        """Plant a git tree, the stubs and the stand-ins the leg calls."""
         self.make_env = env
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
-        bins = self.tmp / "bin"
-        bins.mkdir()
+        self.bins = self.tmp / "bin"
+        self.bins.mkdir()
         for name, body in {
             "cargo": CARGO_STUB,
             "cargo-mutants": CARGO_MUTANTS_STUB,
         }.items():
-            stub = bins / name
+            stub = self.bins / name
             stub.write_text(body, encoding="utf-8")
             stub.chmod(0o755)
-        belt_dir = self.plant_belt(
-            self.tmp / "belt", stubs={"belt/pgrx_env.py": PGRX_ENV_STUB}
-        )
         self.log = self.tmp / "log"
         self.log.touch()
         self.files = {
@@ -254,9 +244,9 @@ class Planted:
                 "shard",
             )
         }
-        self.env = clean_env(env=self.make_env) | {
-            "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
-            "ORG_BELT_DIR": str(belt_dir),
+        # What the row's environment adds to the suite's.
+        self.env = {
+            "PATH": f"{self.bins}{os.pathsep}{os.environ['PATH']}",
             "PLANT_LOG": str(self.log),
             "PLANT_METADATA": str(self.files["metadata.json"]),
             "PLANT_ALL": str(self.files["all"]),
@@ -265,12 +255,66 @@ class Planted:
             "PLANT_MISSED": str(self.files["missed"]),
             "PLANT_SHARD": str(self.files["shard"]),
         }
+        # What the stand-ins answer: the default major `provision` names,
+        # whether it provisions, and the majors with no ICU headers.
+        self.default = ""
+        self.provisioned = True
+        self.unpinned: set[str] = set()
         self.git("init", "-q")
+
+    def say(self, line: str) -> None:
+        """Log a stand-in's call beside the stub cargo's."""
+        with self.log.open("a", encoding="utf-8") as out:
+            out.write(f"{line}\n")
+
+    def provision(self, _env: Mapping[str, str]) -> str:
+        """Stand in for `pgrx_env.provision`: log, and name the default.
+
+        Returns:
+            The planted default major.
+
+        Raises:
+            RefusedError: the row plants a failed provisioning.
+
+        """
+        self.say("provision")
+        if not self.provisioned:
+            raise pgrx_env.RefusedError
+        return self.default
+
+    def check(self, major: str, _env: Mapping[str, str]) -> dict[str, str]:
+        """Stand in for `pgrx_env.check`: refuse an unpinned major.
+
+        Returns:
+            No SDK correction.
+
+        Raises:
+            RefusedError: the row plants no ICU headers for `major`.
+
+        """
+        if major in self.unpinned:
+            raise pgrx_env.RefusedError
+        return {}
+
+    def compile_env(self, major: str, _env: Mapping[str, str]) -> dict[str, str]:
+        """Stand in for `pgrx_env.compile_env`: log the major, give its mark.
+
+        Returns:
+            The mark the stub cargo logs; nothing for no major.
+
+        """
+        if not major:
+            return {}
+        self.say(f"major {major}")
+        return {ICU: f"-Iicu-pg{major}"}
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree, scrubbed of the caller's git state."""
         subprocess.run(
-            [GIT, *args], cwd=self.tree, env=clean_env(env=self.make_env), check=True
+            [GIT, *args],
+            cwd=self.tree,
+            env=self.make_env(MISE_TASK_NAME=TASK),
+            check=True,
         )
 
     def track(self, path: str, text: str) -> None:
@@ -311,33 +355,39 @@ class Planted:
             "".join(f"{m}\n" for m in shard or []), encoding="utf-8"
         )
 
-    def run_leg(self, **env: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-        """Run the leg in the planted tree.
+    def run_leg(self, **env: str) -> Ran:
+        """Run the leg in the planted tree, in this process.
 
         Returns:
-            The finished process and the stub's call log.
+            Its status, what it printed, and the stub's call log.
 
         """
-        done = subprocess.run(
-            [BASH, str(SCRIPT)],
-            cwd=self.tree,
-            env=self.env | env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return done, self.log.read_text(encoding="utf-8").splitlines()
+        for name, value in (self.env | env).items():
+            self.monkeypatch.setenv(name, value)
+        self.monkeypatch.chdir(self.tree)
+        self.monkeypatch.setattr(pgrx_env, "provision", self.provision)
+        self.monkeypatch.setattr(pgrx_env, "check", self.check)
+        self.monkeypatch.setattr(pgrx_env, "compile_env", self.compile_env)
+        self.capfd.readouterr()
+        status = helper.main([])
+        out, err = self.capfd.readouterr()
+        return Ran(status, out, err, self.log.read_text(encoding="utf-8").splitlines())
 
 
 @fixture
-def planted(tmp_path: Path, belt: support.Belt, env: support.Env) -> Planted:
+def planted(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, belt=belt, env=env)
+    return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def calls(log: list[str]) -> list[str]:
@@ -359,11 +409,11 @@ def calls(log: list[str]) -> list[str]:
 def test_no_config_skips_clean_by_name(planted: Planted) -> None:
     """No .cargo/mutants.toml: exit 0, named, nothing called."""
     planted.track("Cargo.toml", "[workspace]\n")
-    done, log = planted.run_leg()
-    assert done.returncode == 0, done.stderr
+    ran = planted.run_leg()
+    assert ran.returncode == 0, ran.stderr
     want = [f"{LABEL}: no {CONFIG} tracked, skipped"]
-    assert done.stdout.splitlines() == want
-    assert log == list[str]()
+    assert ran.stdout.splitlines() == want
+    assert ran.log == list[str]()
 
 
 def test_untracked_config_is_not_adoption(planted: Planted) -> None:
@@ -371,31 +421,32 @@ def test_untracked_config_is_not_adoption(planted: Planted) -> None:
     planted.track("Cargo.toml", "[workspace]\n")
     (planted.tree / ".cargo").mkdir()
     (planted.tree / CONFIG).write_text("", encoding="utf-8")
-    done, log = planted.run_leg()
-    assert done.returncode == 0, done.stderr
+    ran = planted.run_leg()
+    assert ran.returncode == 0, ran.stderr
     want = [f"{LABEL}: no {CONFIG} tracked, skipped"]
-    assert done.stdout.splitlines() == want
-    assert log == list[str]()
+    assert ran.stdout.splitlines() == want
+    assert ran.log == list[str]()
 
 
 def test_clean(planted: Planted) -> None:
     """Every mutant killed: exit 0 and the summary line."""
     planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
-    done, log = planted.run_leg(PLANT_DEFAULT="18")
-    assert done.returncode == 0, done.stderr
+    planted.default = "18"
+    ran = planted.run_leg()
+    assert ran.returncode == 0, ran.stderr
     want = [
         f"{LABEL}: mutating workspace (3 mutants, 0 excluded)",
         f"{LABEL}: 3 mutants, 3 killed, 0 survived, 0 excluded",
     ]
-    assert done.stdout.splitlines() == want
-    assert not done.stderr
+    assert ran.stdout.splitlines() == want
+    assert not ran.stderr
     want = [
         METADATA,
         "cargo mutants --list --no-config --package alpha",
         "cargo mutants --list --package alpha",
         "cargo mutants --output OUT --package alpha",
     ]
-    assert calls(log) == want
+    assert calls(ran.log) == want
 
 
 def test_one_survivor_is_red_with_file_and_line(planted: Planted) -> None:
@@ -405,15 +456,15 @@ def test_one_survivor_is_red_with_file_and_line(planted: Planted) -> None:
         result=outcomes(3, 2, 1),
         missed=[SURVIVOR],
     )
-    done, _ = planted.run_leg(PLANT_STATUS="2")
-    assert done.returncode == 1
+    ran = planted.run_leg(PLANT_STATUS="2")
+    assert ran.returncode == 1
     want = [
         f"{LABEL}: mutating workspace (3 mutants, 0 excluded)",
         f"{LABEL}: survived: {SURVIVOR}",
         f"{LABEL}: 3 mutants, 2 killed, 1 survived, 0 excluded",
     ]
-    assert done.stdout.splitlines() == want
-    assert done.stderr.splitlines() == RED
+    assert ran.stdout.splitlines() == want
+    assert ran.stderr.splitlines() == RED
 
 
 def test_excluded_survivor_with_reason_is_counted_excluded(planted: Planted) -> None:
@@ -431,31 +482,31 @@ def test_excluded_survivor_with_reason_is_counted_excluded(planted: Planted) -> 
         listed=kept,
         result=outcomes(2, 2, 0),
     )
-    done, _ = planted.run_leg()
-    assert done.returncode == 0, done.stderr
+    ran = planted.run_leg()
+    assert ran.returncode == 0, ran.stderr
     want = [
         f"{LABEL}: mutating workspace (2 mutants, 1 excluded)",
         f"{LABEL}: 2 mutants, 2 killed, 0 survived, 1 excluded",
     ]
-    assert done.stdout.splitlines() == want
+    assert ran.stdout.splitlines() == want
 
 
 def test_timeout_counts_as_killed(planted: Planted) -> None:
     """Exit 3 (timeouts) is a result: a hung suite noticed the mutant."""
     planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 2, 0, 1))
-    done, _ = planted.run_leg(PLANT_STATUS="3")
-    assert done.returncode == 0, done.stderr
+    ran = planted.run_leg(PLANT_STATUS="3")
+    assert ran.returncode == 0, ran.stderr
     assert (
         f"{LABEL}: 3 mutants, 3 killed, 0 survived, 0 excluded"
-        in done.stdout.splitlines()
+        in ran.stdout.splitlines()
     )
 
 
 def test_red_baseline_judges_nothing(planted: Planted) -> None:
     """Exit 4 (the unmutated suite failed) is red, never a clean zero."""
     planted.plant(package("alpha", str(planted.tree)))
-    done, _ = planted.run_leg(PLANT_STATUS="4")
-    assert done.returncode == 1
+    ran = planted.run_leg(PLANT_STATUS="4")
+    assert ran.returncode == 1
     want = [
         (
             f"{LABEL}: workspace: cargo mutants exited 4"
@@ -463,7 +514,16 @@ def test_red_baseline_judges_nothing(planted: Planted) -> None:
         ),
         *RED,
     ]
-    assert done.stderr.splitlines() == want
+    assert ran.stderr.splitlines() == want
+
+
+def test_no_outcomes_json_is_red_by_name(planted: Planted) -> None:
+    """A judged status with no outcomes.json is not judged, never zero."""
+    planted.plant(package("alpha", str(planted.tree)))
+    ran = planted.run_leg()
+    assert ran.returncode == 1
+    want = [f"{LABEL}: workspace: cargo mutants wrote no outcomes.json", *RED]
+    assert ran.stderr.splitlines() == want
 
 
 def test_an_outcomes_json_that_does_not_decode_is_red_by_name(planted: Planted) -> None:
@@ -472,10 +532,10 @@ def test_an_outcomes_json_that_does_not_decode_is_red_by_name(planted: Planted) 
     planted.files["outcomes.json"].write_text(
         '{"missed": 0, "missed": 1}', encoding="utf-8"
     )
-    done, _ = planted.run_leg()
-    assert done.returncode == 1
+    ran = planted.run_leg()
+    assert ran.returncode == 1
     want = [f'{LABEL}: workspace: outcomes.json: duplicate key "missed"', *RED]
-    assert done.stderr.splitlines() == want
+    assert ran.stderr.splitlines() == want
 
 
 def test_a_count_outcomes_json_does_not_state_is_red_by_name(planted: Planted) -> None:
@@ -483,13 +543,13 @@ def test_a_count_outcomes_json_does_not_state_is_red_by_name(planted: Planted) -
     result = outcomes(3, 3, 0)
     del result["timeout"]
     planted.plant(package("alpha", str(planted.tree)), result=result)
-    done, _ = planted.run_leg(MUTANTS_SUMMARY_DIR=str(planted.tmp / "summary"))
-    assert done.returncode == 1
+    ran = planted.run_leg(MUTANTS_SUMMARY_DIR=str(planted.tmp / "summary"))
+    assert ran.returncode == 1
     want = [f"{LABEL}: workspace: outcomes.json states no timeout", *RED]
-    assert done.stderr.splitlines() == want
+    assert ran.stderr.splitlines() == want
     assert (
         f"{LABEL}: 0 mutants, 0 killed, 0 survived, 0 excluded"
-        in done.stdout.splitlines()
+        in ran.stdout.splitlines()
     )
     assert not (planted.tmp / "summary" / "rust.tsv").exists()
 
@@ -504,8 +564,8 @@ def test_exclude_re_without_reason_is_red_by_name(planted: Planted) -> None:
         "]\n"
     )
     planted.plant(package("alpha", str(planted.tree)), config=config)
-    done, log = planted.run_leg()
-    assert done.returncode == 1
+    ran = planted.run_leg()
+    assert ran.returncode == 1
     want = [
         (
             f"{LABEL}: {CONFIG}:4: exclude_re entry"
@@ -513,16 +573,16 @@ def test_exclude_re_without_reason_is_red_by_name(planted: Planted) -> None:
         ),
         REASON,
     ]
-    assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert ran.stderr.splitlines() == want
+    assert ran.log == list[str]()
 
 
 def test_exclude_globs_needs_a_reason_too(planted: Planted) -> None:
     """A whole-file exclusion is an exclusion: the same rule."""
     config = 'exclude_globs = [\n  "src/generated.rs",\n]\n'
     planted.plant(package("alpha", str(planted.tree)), config=config)
-    done, _ = planted.run_leg()
-    assert done.returncode == 1
+    ran = planted.run_leg()
+    assert ran.returncode == 1
     want = [
         (
             f"{LABEL}: {CONFIG}:2: exclude_globs entry"
@@ -530,15 +590,15 @@ def test_exclude_globs_needs_a_reason_too(planted: Planted) -> None:
         ),
         REASON,
     ]
-    assert done.stderr.splitlines() == want
+    assert ran.stderr.splitlines() == want
 
 
 def test_entry_on_the_opening_line_is_red(planted: Planted) -> None:
     """`exclude_re = ["x"]` leaves nowhere to write the reason."""
     config = '# cosmetic\nexclude_re = ["replace banner"]\n'
     planted.plant(package("alpha", str(planted.tree)), config=config)
-    done, _ = planted.run_leg()
-    assert done.returncode == 1
+    ran = planted.run_leg()
+    assert ran.returncode == 1
     want = [
         (
             f"{LABEL}: {CONFIG}:2: exclude_re entry"
@@ -546,22 +606,68 @@ def test_entry_on_the_opening_line_is_red(planted: Planted) -> None:
         ),
         REASON,
     ]
-    assert done.stderr.splitlines() == want
+    assert ran.stderr.splitlines() == want
+
+
+def test_a_pinned_exclude_re_entry_is_red_by_name(planted: Planted) -> None:
+    """`:line:col:` in an entry: record it at its site instead."""
+    config = (
+        "exclude_re = [\n"
+        "  # a and b are one value\n"
+        '  "src/lib\\\\.rs:20:9: replace == with !=",\n'
+        "]\n"
+    )
+    planted.plant(package("alpha", str(planted.tree)), config=config)
+    ran = planted.run_leg()
+    assert ran.returncode == 1
+    want = [
+        (
+            f"{LABEL}: {CONFIG}:3: exclude_re entry"
+            ' "src/lib\\\\.rs:20:9: replace == with !=" pins a line and column'
+        ),
+        (
+            "  record the mutant at its site instead, on its line or"
+            f" the line above: {SPELLING}"
+        ),
+    ]
+    assert ran.stderr.splitlines() == want
+    assert ran.log == list[str]()
+
+
+def test_an_unpinned_exclude_re_entry_with_its_reason_is_accepted(
+    planted: Planted,
+) -> None:
+    """A rule that is not a site stays in the config; [0-9]+ is no position."""
+    config = (
+        "exclude_re = [\n"
+        "  # pgrx's generated test shims are not the extension's code\n"
+        '  "tests::",\n'
+        "  # every banner is cosmetic\n"
+        '  "src/lib\\\\.rs:[0-9]+:[0-9]+: replace banner",\n'
+        "]\n"
+    )
+    planted.plant(
+        package("alpha", str(planted.tree)), config=config, result=outcomes(3, 3, 0)
+    )
+    ran = planted.run_leg()
+    assert ran.returncode == 0, ran.stderr
+    assert not ran.stderr
 
 
 def test_mutants_skip_attribute_is_refused(planted: Planted) -> None:
     """#[mutants::skip] is an exclusion with nowhere for the reason."""
     planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
     planted.track("alpha/src/lib.rs", "#[mutants::skip]\nfn f() {}\n")
-    done, log = planted.run_leg()
-    assert done.returncode == 1
+    planted.track("vendor/dep/src/lib.rs", "#[mutants::skip]\nfn g() {}\n")
+    ran = planted.run_leg()
+    assert ran.returncode == 1
     want = [
         f"{LABEL}: #[mutants::skip] in the tree:",
         "  alpha/src/lib.rs:1:#[mutants::skip]",
         (f"  record an equivalent mutant at its site instead: {SPELLING}"),
     ]
-    assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert ran.stderr.splitlines() == want
+    assert ran.log == list[str]()
 
 
 def source(**lines: str) -> str:
@@ -585,7 +691,7 @@ def test_the_leg_end_to_end_derives_counts_and_holds_its_records(
     three mutants, so the one excluded is the record's (test_clean,
     on the same planting, is 0). Every cut listing and the run carry
     exactly the records' derived patterns; the stale record is named
-    by its file and line.
+    by its file and line. A record under `vendor/` is not read.
     """
     planted.plant(package("alpha", str(planted.tree)), result=outcomes(2, 2, 0))
     text = source(
@@ -593,13 +699,14 @@ def test_the_leg_end_to_end_derives_counts_and_holds_its_records(
         l19=f"    {MARK} {EQUAL}: a and b are one value",
     )
     planted.track("src/lib.rs", text)
-    done, log = planted.run_leg()
-    assert done.returncode == 1
+    planted.track("vendor/dep/src/lib.rs", f"{MARK} delete !: theirs\n")
+    ran = planted.run_leg()
+    assert ran.returncode == 1
     want = [
         f"{LABEL}: mutating workspace (2 mutants, 1 excluded)",
         f"{LABEL}: 2 mutants, 2 killed, 0 survived, 1 excluded",
     ]
-    assert done.stdout.splitlines() == want
+    assert ran.stdout.splitlines() == want
     want = [
         (
             f"{LABEL}: src/lib.rs:3: {MARK} delete ! is stale:"
@@ -607,7 +714,7 @@ def test_the_leg_end_to_end_derives_counts_and_holds_its_records(
         ),
         *RED,
     ]
-    assert done.stderr.splitlines() == want
+    assert ran.stderr.splitlines() == want
     stale = r"^src/lib\.rs:4:[0-9]+: delete !( in .*)?$"
     derived = f"--exclude-re {stale} --exclude-re {DERIVED}"
     want = [
@@ -616,150 +723,121 @@ def test_the_leg_end_to_end_derives_counts_and_holds_its_records(
         f"cargo mutants --list {derived} --package alpha",
         f"cargo mutants --output OUT {derived} --package alpha",
     ]
-    assert calls(log) == want
+    assert calls(ran.log) == want
 
 
-# Each record and config rule, through mutants_rust.py's own steps.
-@fixture
-def grepped(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
-    """Pipe a planted `git grep -n` to the `records` step.
-
-    Returns:
-        A function that puts `grep` on stdin.
-
-    """
-
-    def feed(grep: str) -> None:
-        monkeypatch.setattr("sys.stdin", io.StringIO(grep))
-
-    return feed
-
-
-@fixture
-def configured(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> Callable[[str], None]:
-    """Plant a config for the `reasons` step and step into its tree.
-
-    Returns:
-        A function that writes `config` as the tree's CONFIG.
-
-    """
-
-    def plant(config: str) -> None:
-        (tmp_path / ".cargo").mkdir(exist_ok=True)
-        (tmp_path / CONFIG).write_text(config, encoding="utf-8")
-        monkeypatch.chdir(tmp_path)
-
-    return plant
-
-
-def test_a_trailing_record_derives_its_lines_pattern(
-    capfd: pytest.CaptureFixture[str], grepped: Callable[[str], None]
-) -> None:
-    """Code before the comment: the site is the comment's own line."""
-    grep = f"src/lib.rs:20:if a == b {{ {MARK} {EQUAL}: one value\n"
-    grepped(grep)
-    status = helper.main(["records"])
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (0, f"{DERIVED}\n", "")
-
-
-def test_a_record_on_the_line_above_derives_the_next_lines_pattern(
-    capfd: pytest.CaptureFixture[str], grepped: Callable[[str], None]
-) -> None:
-    """A comment alone on its line: the site is the line below it."""
-    grep = f"src/lib.rs:19:    {MARK} {EQUAL}: one value\n"
-    grepped(grep)
-    status = helper.main(["records"])
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (0, f"{DERIVED}\n", "")
+def test_a_malformed_record_is_red_before_anything_runs(planted: Planted) -> None:
+    """A record with no reason: named, with the form, and nothing built."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    planted.track("src/lib.rs", source(l19=f"    {MARK} {EQUAL}:"))
+    ran = planted.run_leg()
+    assert ran.returncode == 1
+    want = [f"{LABEL}: src/lib.rs:19: {MARK} {EQUAL} gives no reason", FORM]
+    assert ran.stderr.splitlines() == want
+    assert ran.log == list[str]()
 
 
 def test_a_record_with_no_mutation_text_is_red_by_file_and_line(
-    capfd: pytest.CaptureFixture[str], grepped: Callable[[str], None]
+    planted: Planted,
 ) -> None:
     """A reason with nothing before it: nothing to match, no pattern."""
-    grep = f"src/lib.rs:19:    {MARK} : one value\n"
-    want = f"{LABEL}: src/lib.rs:19: {MARK} names no mutation\n{FORM}\n"
-    grepped(grep)
-    status = helper.main(["records"])
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (1, "", want)
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    planted.track("src/lib.rs", source(l19=f"    {MARK} : one value"))
+    ran = planted.run_leg()
+    assert ran.returncode == 1
+    want = [f"{LABEL}: src/lib.rs:19: {MARK} names no mutation", FORM]
+    assert ran.stderr.splitlines() == want
 
 
-def test_a_record_with_no_reason_is_red_by_file_and_line(
-    capfd: pytest.CaptureFixture[str], grepped: Callable[[str], None]
-) -> None:
-    """Mutation text and no reason: nothing says why it cannot be killed."""
-    grep = f"src/lib.rs:19:    {MARK} {EQUAL}:\n"
-    want = f"{LABEL}: src/lib.rs:19: {MARK} {EQUAL} gives no reason\n{FORM}\n"
-    grepped(grep)
-    status = helper.main(["records"])
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (1, "", want)
+def isolated(planted: Planted, *names: str) -> str:
+    """Make a PATH holding only the named stubs.
+
+    Returns:
+        The directory, as a PATH.
+
+    """
+    alone = planted.tmp / "alone"
+    alone.mkdir()
+    for name in names:
+        (alone / name).symlink_to(planted.bins / name)
+    return str(alone)
 
 
-def test_a_record_in_a_file_the_run_does_not_mutate_is_red() -> None:
-    """No mutant of the listing is in its file: named, never matched."""
-    found = helper.read_records(f"src/other.rs:2:    {MARK} delete !: why\n")
-    want = [f"src/other.rs:2: {MARK} delete ! is in no mutated file"]
-    assert helper.unmatched(found, NAMES) == want
+def test_a_missing_cargo_is_red_by_name(planted: Planted) -> None:
+    """Adopted with no cargo on PATH: pin rust."""
+    planted.plant(package("alpha", str(planted.tree)))
+    ran = planted.run_leg(PATH=isolated(planted, "cargo-mutants"))
+    assert ran.returncode == 1
+    want = [f"{LABEL}: {CONFIG} present but cargo missing — pin rust in mise.toml"]
+    assert ran.stderr.splitlines() == want
+    assert ran.log == list[str]()
 
 
-def test_a_stale_record_is_red_by_file_and_line() -> None:
-    """Its file is mutated, but no mutant of its text is at its site."""
-    found = helper.read_records(
-        f"src/lib.rs:3:    {MARK} delete !: why\n"
-        f"src/lib.rs:19:    {MARK} {EQUAL}: why\n"
-    )
+def test_a_missing_cargo_mutants_is_red_with_its_install(planted: Planted) -> None:
+    """cargo-mutants is lazy: the leg names the install that brings it."""
+    planted.plant(package("alpha", str(planted.tree)))
+    ran = planted.run_leg(PATH=isolated(planted, "cargo"))
+    assert ran.returncode == 1
     want = [
-        (
-            f"src/lib.rs:3: {MARK} delete ! is stale:"
-            " no such mutant at line 4 — delete it"
-        )
+        f"{LABEL}: cargo-mutants missing — the belt pins it lazy; install it by name:",
+        "    mise install cargo:cargo-mutants",
     ]
-    assert helper.unmatched(found, NAMES) == want
+    assert ran.stderr.splitlines() == want
+    assert ran.log == list[str]()
 
 
-def test_a_pinned_exclude_re_entry_is_red_by_name(
-    capfd: pytest.CaptureFixture[str], configured: Callable[[str], None]
+def test_a_failing_cargo_metadata_stops_the_leg(planted: Planted) -> None:
+    """Cargo's own words are the finding; nothing is listed or judged."""
+    planted.plant(package("alpha", str(planted.tree)))
+    ran = planted.run_leg(PLANT_METADATA_STATUS="101")
+    assert ran.returncode == 1
+    assert not ran.stdout
+    assert not ran.stderr
+    assert calls(ran.log) == [METADATA]
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("{", ["cargo metadata did not give JSON", "  "]),
+        ("[]", ["cargo metadata is not a JSON object"]),
+    ],
+    ids=["not JSON", "not an object"],
+)
+def test_metadata_naming_no_workspace_is_red_by_name(
+    planted: Planted, text: str, said: list[str]
 ) -> None:
-    """`:line:col:` in an entry: record it at its site instead."""
-    config = (
-        "exclude_re = [\n"
-        "  # a and b are one value\n"
-        '  "src/lib\\\\.rs:20:9: replace == with !=",\n'
-        "]\n"
-    )
-    want = (
-        f"{LABEL}: {CONFIG}:3: exclude_re entry"
-        ' "src/lib\\\\.rs:20:9: replace == with !=" pins a line and column\n'
-        "  record the mutant at its site instead, on its line or"
-        f" the line above: {SPELLING}\n"
-    )
-    configured(config)
-    status = helper.main(["reasons", CONFIG])
-    _out, err = capfd.readouterr()
-    assert (status, err) == (1, want)
+    """A document that names no workspace never reads as an empty one."""
+    planted.plant(package("alpha", str(planted.tree)))
+    planted.files["metadata.json"].write_text(text, encoding="utf-8")
+    ran = planted.run_leg()
+    assert ran.returncode == 1
+    lines = ran.stderr.splitlines()
+    assert len(lines) == len(said)
+    for line, start in zip(lines, said, strict=True):
+        assert line.startswith(start if start.startswith(" ") else f"{TASK}: {start}")
+    assert calls(ran.log) == [METADATA]
 
 
-def test_an_unpinned_exclude_re_entry_with_its_reason_is_accepted(
-    capfd: pytest.CaptureFixture[str], configured: Callable[[str], None]
-) -> None:
-    """A rule that is not a site stays in the config; [0-9]+ is no position."""
-    config = (
-        "exclude_re = [\n"
-        "  # pgrx's generated test shims are not the extension's code\n"
-        '  "tests::",\n'
-        "  # every banner is cosmetic\n"
-        '  "src/lib\\\\.rs:[0-9]+:[0-9]+: replace banner",\n'
-        "]\n"
-    )
-    configured(config)
-    status = helper.main(["reasons", CONFIG])
-    _out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
+def test_a_workspace_with_no_crate_is_red_by_name(planted: Planted) -> None:
+    """Adopted, and nothing to mutate: never a green run of nothing."""
+    planted.plant()
+    ran = planted.run_leg()
+    assert ran.returncode == 1
+    want = [f"{LABEL}: {CONFIG} tracked but no crate in the workspace"]
+    assert ran.stderr.splitlines() == want
+    assert calls(ran.log) == [METADATA]
+
+
+def test_a_failing_listing_stops_the_leg(planted: Planted) -> None:
+    """cargo-mutants' own words are the finding; nothing runs after."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    ran = planted.run_leg(PLANT_LIST_STATUS="1")
+    assert ran.returncode == 1
+    assert not ran.stdout
+    assert not ran.stderr
+    want = [METADATA, "cargo mutants --list --no-config --package alpha"]
+    assert calls(ran.log) == want
 
 
 def test_pgrx_crate_runs_under_its_default_major(planted: Planted) -> None:
@@ -770,37 +848,63 @@ def test_pgrx_crate_runs_under_its_default_major(planted: Planted) -> None:
         package("ext", root, default=["pg18"]),
         result=outcomes(3, 3, 0),
     )
-    done, log = planted.run_leg(PLANT_DEFAULT="18")
-    assert done.returncode == 0, done.stderr
+    planted.default = "18"
+    ran = planted.run_leg()
+    assert ran.returncode == 0, ran.stderr
     want = [
         f"{LABEL}: mutating workspace (3 mutants, 0 excluded)",
         (f"{LABEL}: ext is a pgrx extension, mutated under its default major, pg18"),
         f"{LABEL}: mutating ext-pg18 (3 mutants, 0 excluded)",
         f"{LABEL}: 6 mutants, 6 killed, 0 survived, 0 excluded",
     ]
-    assert done.stdout.splitlines() == want
+    assert ran.stdout.splitlines() == want
+    pg18 = " [-Iicu-pg18]"
     want = [
         METADATA,
         # Provisioned once, before the workspace run, which compiles
         # at the default major it names (#1940).
         "provision",
         "major 18",
-        "cargo mutants --list --no-config --package alpha",
-        "cargo mutants --list --package alpha",
-        "cargo mutants --output OUT --package alpha",
+        f"cargo mutants --list --no-config --package alpha{pg18}",
+        f"cargo mutants --list --package alpha{pg18}",
+        f"cargo mutants --output OUT --package alpha{pg18}",
         "major 18",
-        "cargo mutants --list --no-config --package ext --features pg_test",
-        "cargo mutants --list --package ext --features pg_test",
-        "cargo mutants --output OUT --package ext --features pg_test",
+        f"cargo mutants --list --no-config --package ext --features pg_test{pg18}",
+        f"cargo mutants --list --package ext --features pg_test{pg18}",
+        f"cargo mutants --output OUT --package ext --features pg_test{pg18}",
     ]
-    assert calls(log) == want
+    assert calls(ran.log) == want
+
+
+def test_each_run_compiles_with_its_own_majors_variables(planted: Planted) -> None:
+    """No run's major reaches another run, or the leg's own environment.
+
+    The workspace compiles at the default `provision` names, the
+    extension at its own; each run's ICU mark is its own (#1774).
+    """
+    root = str(planted.tree)
+    planted.plant(
+        package("alpha", root),
+        package("ext", root, default=["pg18"]),
+        result=outcomes(3, 3, 0),
+    )
+    planted.default = "17"
+    ran = planted.run_leg()
+    assert ran.returncode == 0, ran.stderr
+    runs = [c for c in calls(ran.log) if c.startswith("cargo mutants --output")]
+    want = [
+        "cargo mutants --output OUT --package alpha [-Iicu-pg17]",
+        "cargo mutants --output OUT --package ext --features pg_test [-Iicu-pg18]",
+    ]
+    assert runs == want
+    assert ICU not in os.environ
 
 
 def test_pgrx_crate_without_a_single_default_major_is_red(planted: Planted) -> None:
     """No pgNN in `default`: red by name, never a guessed major."""
     planted.plant(package("ext", str(planted.tree), default=[]))
-    done, log = planted.run_leg()
-    assert done.returncode == 1
+    ran = planted.run_leg()
+    assert ran.returncode == 1
     want = [
         (
             f"{LABEL}: ext: a pgrx extension whose default features name"
@@ -808,29 +912,85 @@ def test_pgrx_crate_without_a_single_default_major_is_red(planted: Planted) -> N
         ),
         *RED,
     ]
-    assert done.stderr.splitlines() == want
-    mutated = [c for c in log if "--package ext" in c]
+    assert ran.stderr.splitlines() == want
+    mutated = [c for c in ran.log if "--package ext" in c]
     assert mutated == list[str]()
+
+
+def test_metadata_whose_defaults_cannot_be_read_stops_the_leg(
+    planted: Planted,
+) -> None:
+    """A `default` that is not a list: named where it is, nothing run after."""
+    ext = package("ext", str(planted.tree), default=["pg18"])
+    ext["features"] = {"default": "pg18", "pg18": ["pgrx/pg18"]}
+    planted.plant(ext)
+    ran = planted.run_leg()
+    assert ran.returncode == 1
+    want = [f"{LABEL}: cargo metadata: packages[0].features.default is not a list"]
+    assert ran.stderr.splitlines() == want
+    assert calls(ran.log) == [METADATA, "provision"]
 
 
 def test_failed_provisioning_is_red(planted: Planted) -> None:
     """No Postgres: the extension is red, never skipped."""
     planted.plant(package("ext", str(planted.tree), default=["pg18"]))
-    done, _ = planted.run_leg(PLANT_PROVISION="1")
-    assert done.returncode == 1
+    planted.provisioned = False
+    ran = planted.run_leg()
+    assert ran.returncode == 1
     want = [f"{LABEL}: ext at pg18: no Postgres could be provisioned", *RED]
-    assert done.stderr.splitlines() == want
+    assert ran.stderr.splitlines() == want
 
 
 def test_missing_icu_headers_are_red(planted: Planted) -> None:
     """No ICU headers for the default major: red by name, never mutated."""
     planted.plant(package("ext", str(planted.tree), default=["pg18"]))
-    done, log = planted.run_leg(PLANT_ICU_CHECK="1")
-    assert done.returncode == 1
+    planted.unpinned = {"18"}
+    ran = planted.run_leg()
+    assert ran.returncode == 1
     want = [f"{LABEL}: ext at pg18: no ICU headers for it are pinned (above)", *RED]
-    assert done.stderr.splitlines() == want
-    mutated = [c for c in log if c.startswith("cargo mutants")]
+    assert ran.stderr.splitlines() == want
+    mutated = [c for c in ran.log if c.startswith("cargo mutants")]
     assert mutated == list[str]()
+
+
+def test_missing_icu_headers_for_the_workspace_run_are_red(planted: Planted) -> None:
+    """The workspace's default major unpinned: it is red, the extension runs."""
+    root = str(planted.tree)
+    planted.plant(
+        package("alpha", root),
+        package("ext", root, default=["pg18"]),
+        result=outcomes(3, 3, 0),
+    )
+    planted.default = "17"
+    planted.unpinned = {"17"}
+    ran = planted.run_leg()
+    assert ran.returncode == 1
+    want = [
+        f"{LABEL}: workspace at pg17: no ICU headers for it are pinned (above)",
+        *RED,
+    ]
+    assert ran.stderr.splitlines() == want
+    assert not [c for c in ran.log if "--package alpha" in c]
+    assert [c for c in ran.log if "--package ext" in c]
+
+
+def test_a_major_that_cannot_be_provisioned_stops_the_leg(planted: Planted) -> None:
+    """compile_env refusing: its finding stands, and nothing runs after."""
+    planted.default = "18"
+
+    def refused(_major: str, _env: Mapping[str, str]) -> dict[str, str]:
+        raise pgrx_env.RefusedError
+
+    planted.monkeypatch.setattr(planted, "compile_env", refused)
+    planted.plant(
+        package("alpha", str(planted.tree)),
+        package("ext", str(planted.tree), default=["pg18"]),
+        result=outcomes(3, 3, 0),
+    )
+    ran = planted.run_leg()
+    assert ran.returncode == 1
+    assert not ran.stderr
+    assert not [c for c in ran.log if c.startswith("cargo mutants")]
 
 
 class Shards(Planted):
@@ -860,14 +1020,19 @@ class Shards(Planted):
 
 
 @fixture
-def shards(tmp_path: Path, belt: support.Belt, env: support.Env) -> Shards:
+def shards(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Shards:
     """Give each row its own Shards.
 
     Returns:
         The row's Shards.
 
     """
-    return Shards(tmp_path, belt=belt, env=env)
+    return Shards(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
 
 
 def test_shard_runs_its_round_robin_share_and_reports_its_counts(
@@ -880,14 +1045,14 @@ def test_shard_runs_its_round_robin_share_and_reports_its_counts(
         result=outcomes(2, 1, 1),
         missed=[SURVIVOR],
     )
-    done, log = shards.run_leg(PLANT_STATUS="2", **shards.shard_env("1/4"))
-    assert done.returncode == 1
+    ran = shards.run_leg(PLANT_STATUS="2", **shards.shard_env("1/4"))
+    assert ran.returncode == 1
     want = [
         f"{LABEL}: mutating workspace, shard 1/4 (2 mutants, 0 excluded)",
         f"{LABEL}: survived: {SURVIVOR}",
         f"{LABEL}: shard 1/4: 2 mutants, 1 killed, 1 survived, 0 excluded",
     ]
-    assert done.stdout.splitlines() == want
+    assert ran.stdout.splitlines() == want
     want = [
         METADATA,
         "cargo mutants --list --no-config --package alpha",
@@ -898,7 +1063,7 @@ def test_shard_runs_its_round_robin_share_and_reports_its_counts(
             " --package alpha"
         ),
     ]
-    assert calls(log) == want
+    assert calls(ran.log) == want
     assert shards.summary() == "1/4\t2\t1\t1\t0\twhole\n"
 
 
@@ -908,18 +1073,18 @@ def test_empty_shard_is_green_by_name(shards: Shards) -> None:
     It is the last shard, 4/4, which cargo-mutants is handed as 3/4.
     """
     shards.plant(package("alpha", str(shards.tree)), shard=[])
-    done, log = shards.run_leg(**shards.shard_env("4/4"))
-    assert done.returncode == 0, done.stderr
+    ran = shards.run_leg(**shards.shard_env("4/4"))
+    assert ran.returncode == 0, ran.stderr
     want = [
         f"{LABEL}: mutating workspace, shard 4/4 (0 mutants, 0 excluded)",
         (f"{LABEL}: workspace, shard 4/4: no mutants in this shard, nothing to run"),
         f"{LABEL}: shard 4/4: 0 mutants, 0 killed, 0 survived, 0 excluded",
     ]
-    assert done.stdout.splitlines() == want
+    assert ran.stdout.splitlines() == want
     assert (
         "cargo mutants --list --shard 3/4 --sharding round-robin --package alpha"
-    ) in calls(log)
-    assert not [c for c in calls(log) if c.startswith("cargo mutants --output")]
+    ) in calls(ran.log)
+    assert not [c for c in calls(ran.log) if c.startswith("cargo mutants --output")]
     assert shards.summary() == "4/4\t0\t0\t0\t0\twhole\n"
 
 
@@ -934,24 +1099,24 @@ def test_excluded_is_the_whole_population(shards: Shards) -> None:
         shard=kept[:1],
         result=outcomes(1, 1, 0),
     )
-    done, _ = shards.run_leg(**shards.shard_env("2/4"))
-    assert done.returncode == 0, done.stderr
+    ran = shards.run_leg(**shards.shard_env("2/4"))
+    assert ran.returncode == 0, ran.stderr
     assert shards.summary() == "2/4\t1\t1\t0\t1\twhole\n"
 
 
 def test_unadopted_shard_writes_skipped(shards: Shards) -> None:
     """No config: skipped by name, and the totals are told so."""
     shards.track("Cargo.toml", "[workspace]\n")
-    done, _ = shards.run_leg(**shards.shard_env("2/4"))
-    assert done.returncode == 0, done.stderr
+    ran = shards.run_leg(**shards.shard_env("2/4"))
+    assert ran.returncode == 0, ran.stderr
     assert shards.summary() == "2/4\tskipped\n"
 
 
 def test_red_run_writes_no_counts(shards: Shards) -> None:
     """A run that judged nothing reports nothing; the totals name it."""
     shards.plant(package("alpha", str(shards.tree)), shard=NAMES[:1])
-    done, _ = shards.run_leg(PLANT_STATUS="4", **shards.shard_env("1/4"))
-    assert done.returncode == 1
+    ran = shards.run_leg(PLANT_STATUS="4", **shards.shard_env("1/4"))
+    assert ran.returncode == 1
     assert not (shards.tmp / "summary" / "rust.tsv").exists()
 
 
@@ -959,11 +1124,210 @@ def test_red_run_writes_no_counts(shards: Shards) -> None:
 def test_malformed_shard_is_red(shards: Shards, bad: str) -> None:
     """1 <= k <= n: a typo never quietly runs everything n times (#2199)."""
     shards.plant(package("alpha", str(shards.tree)))
-    done, log = shards.run_leg(MUTANTS_SHARD=bad)
-    assert done.returncode == 1
+    ran = shards.run_leg(MUTANTS_SHARD=bad)
+    assert ran.returncode == 1
     want = [f"{TASK}: MUTANTS_SHARD='{bad}' is not a shard (k/n, 1 <= k <= n)"]
-    assert done.stderr.splitlines() == want
-    assert log == list[str]()
+    assert ran.stderr.splitlines() == want
+    assert ran.log == list[str]()
+
+
+# Each record, and the verdict over runs, through mutants_rust.py's own
+# functions.
+def at_line(path: str, number: int, content: str) -> list[helper.Record]:
+    """Read the records of a file holding `content` at line `number`.
+
+    Returns:
+        Its records.
+
+    """
+    return helper.records_in(path, "\n" * (number - 1) + content + "\n")
+
+
+def test_a_trailing_record_derives_its_lines_pattern() -> None:
+    """Code before the comment: the site is the comment's own line."""
+    (record,) = at_line("src/lib.rs", 20, f"if a == b {{ {MARK} {EQUAL}: one value")
+    assert record.pattern == DERIVED
+
+
+def test_a_record_on_the_line_above_derives_the_next_lines_pattern() -> None:
+    """A comment alone on its line: the site is the line below it."""
+    (record,) = at_line("src/lib.rs", 19, f"    {MARK} {EQUAL}: one value")
+    assert record.pattern == DERIVED
+
+
+def test_a_record_in_a_file_the_run_does_not_mutate_is_red() -> None:
+    """No mutant of the listing is in its file: named, never matched."""
+    found = at_line("src/other.rs", 2, f"    {MARK} delete !: why")
+    want = [f"src/other.rs:2: {MARK} delete ! is in no mutated file"]
+    assert helper.unmatched(found, NAMES) == want
+
+
+def test_a_stale_record_is_red_by_file_and_line() -> None:
+    """Its file is mutated, but no mutant of its text is at its site."""
+    found = [
+        *at_line("src/lib.rs", 3, f"    {MARK} delete !: why"),
+        *at_line("src/lib.rs", 19, f"    {MARK} {EQUAL}: why"),
+    ]
+    want = [
+        (
+            f"src/lib.rs:3: {MARK} delete ! is stale:"
+            " no such mutant at line 4 — delete it"
+        )
+    ]
+    assert helper.unmatched(found, NAMES) == want
+
+
+def test_a_name_off_the_listing_form_holds_no_record() -> None:
+    """A listing line that is no `path:line:col:` name adds no file."""
+    found = at_line("src/lib.rs", 19, f"    {MARK} {EQUAL}: why")
+    want = [f"src/lib.rs:19: {MARK} {EQUAL} is in no mutated file"]
+    assert helper.unmatched(found, ["a listing banner"]) == want
+
+
+def test_a_line_naming_no_mark_holds_no_record() -> None:
+    """A file with no mark has no record, whatever else it says."""
+    assert helper.records_in("src/lib.rs", "// mutants: other\nfn f() {}\n") == []
+
+
+def run_of(
+    tmp_path: Path,
+    files: dict[str, str],
+    *,
+    status: int | None = 0,
+    plan: tuple[int, int, int] = (3, 3, 3),
+) -> helper.Run:
+    """Plant one run's output directory, as cargo-mutants leaves it.
+
+    Returns:
+        The run, `a`, its listing NAMES.
+
+    """
+    out = tmp_path / "a"
+    for relative, text in files.items():
+        path = out / "mutants.out" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return helper.Run("a", helper.Plan(*plan), list(NAMES), out, status)
+
+
+@fixture
+def summarised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point MUTANTS_SUMMARY_DIR at a row's own directory.
+
+    Returns:
+        Where the leg writes rust.tsv.
+
+    """
+    folder = tmp_path / "summary"
+    monkeypatch.setenv("MUTANTS_SUMMARY_DIR", str(folder))
+    return folder / "rust.tsv"
+
+
+@pytest.mark.parametrize(
+    ("left", "said"),
+    [
+        (
+            ({}, 4),
+            "a: cargo mutants exited 4 — nothing judged (a red baseline is exit 4)",
+        ),
+        (({}, 0), "a: cargo mutants wrote no outcomes.json"),
+        (({"outcomes.json": "{"}, 0), "a: outcomes.json: "),
+        (
+            ({"outcomes.json": '{"total_mutants": 1}'}, 0),
+            "a: outcomes.json states no caught",
+        ),
+    ],
+    ids=["a red baseline", "no outcomes", "undecodable outcomes", "a count unstated"],
+)
+def test_a_run_that_judged_nothing_is_red_and_unsummarised(
+    left: tuple[dict[str, str], int],
+    said: str,
+    tmp_path: Path,
+    summarised: Path,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each run that judged nothing is a finding; no summary is written."""
+    files, status = left
+    verdict = helper.judge([run_of(tmp_path, files, status=status)], [])
+    assert helper.report(verdict, (1, 1)) == 1
+    err = capfd.readouterr().err
+    assert err.startswith(f"{LABEL}: {said}")
+    assert err.splitlines()[-len(RED) :] == RED
+    assert not summarised.exists()
+
+
+def test_a_clean_run_is_green_and_summarised(
+    tmp_path: Path, summarised: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every mutant caught or timed out: green, the counts written."""
+    files = {"outcomes.json": json.dumps(outcomes(3, 1, 0, 1)), "missed.txt": ""}
+    run = run_of(tmp_path, files, plan=(3, 2, 2))
+    status = helper.report(helper.judge([run], []), (1, 1))
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out == f"{LABEL}: 3 mutants, 2 killed, 0 survived, 1 excluded\n"
+    assert summarised.read_text(encoding="utf-8") == "1/1\t3\t2\t0\t1\twhole\n"
+
+
+def test_no_run_is_nothing_judged_and_green(
+    summarised: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No run: zero of everything, still summarised under its shard."""
+    assert helper.report(helper.judge([], []), (1, 2)) == 0
+    assert capfd.readouterr().out == (
+        f"{LABEL}: shard 1/2: 0 mutants, 0 killed, 0 survived, 0 excluded\n"
+    )
+    assert summarised.read_text(encoding="utf-8") == "1/2\t0\t0\t0\t0\twhole\n"
+
+
+def test_no_summary_dir_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unset, the leg is a local run: nothing for a totals job."""
+    monkeypatch.delenv("MUTANTS_SUMMARY_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+    helper.summary("1/1\tskipped")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_empty_shard_counts_its_exclusions_and_judges_nothing(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A run with nothing to run: its exclusions counted, no status read."""
+    run = run_of(tmp_path, {}, status=None, plan=(4, 1, 0))
+    assert helper.report(helper.judge([run], []), (1, 1)) == 0
+    assert capfd.readouterr().out == (
+        f"{LABEL}: 0 mutants, 0 killed, 0 survived, 3 excluded\n"
+    )
+
+
+def test_a_run_the_leg_found_red_is_named_in_order(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A logged message is a finding as written, in the order of the runs."""
+    run = run_of(tmp_path, {}, status=4)
+    verdict = helper.judge(["pkg: no Postgres could be provisioned", run], [])
+    assert helper.report(verdict, (1, 1)) == 1
+    assert capfd.readouterr().err.splitlines()[:2] == [
+        f"{LABEL}: pkg: no Postgres could be provisioned",
+        (
+            f"{LABEL}: a: cargo mutants exited 4"
+            " — nothing judged (a red baseline is exit 4)"
+        ),
+    ]
+
+
+def test_a_record_matching_nothing_is_red_after_the_runs(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A record in no mutated file: named, red."""
+    files = {"outcomes.json": json.dumps(outcomes(3, 3, 0)), "missed.txt": ""}
+    found = at_line("src/other.rs", 2, f"    {MARK} delete !: why")
+    verdict = helper.judge([run_of(tmp_path, files)], found)
+    assert helper.report(verdict, (1, 1)) == 1
+    assert capfd.readouterr().err.splitlines()[0] == (
+        f"{LABEL}: src/other.rs:2: {MARK} delete ! is in no mutated file"
+    )
 
 
 # mutants_rust.py's reader of `.cargo/mutants.toml`, on planted text (#1486).
@@ -1008,71 +1372,6 @@ def test_other_keys_are_not_read() -> None:
 
 
 # mutants_rust.py's other readers, directly (#1486).
-def test_default_major_is_the_one_pg_feature() -> None:
-    """One pgNN in `default` is the major; none or two is no answer."""
-    meta = {
-        "packages": [
-            {"name": "one", "features": {"default": ["pg17", "serde"]}},
-            {"name": "two", "features": {"default": ["pg17", "pg18"]}},
-            {"name": "none", "features": {"default": []}},
-            {"name": "bare", "features": {}},
-        ]
-    }
-    packages = helper.read_metadata(meta)
-    assert helper.default_major(packages, "one") == "pg17"
-    assert not helper.default_major(packages, "two")
-    assert not helper.default_major(packages, "none")
-    assert not helper.default_major(packages, "bare")
-    assert not helper.default_major(packages, "absent")
-
-
-def test_metadata_of_the_wrong_shape_is_refused_by_name() -> None:
-    """Each field the default major reads, where it is."""
-    rows: tuple[tuple[object, str], ...] = (
-        ([], "the metadata is not an object"),
-        ({"packages": {}}, "packages is not a list"),
-        ({"packages": [3]}, "packages[0] is not an object"),
-        ({"packages": [{"name": 3}]}, "packages[0].name is not a string"),
-        (
-            {"packages": [{"name": "a", "features": ["default"]}]},
-            "packages[0].features is not an object",
-        ),
-        (
-            {"packages": [{"name": "a", "features": {"default": "pg17"}}]},
-            "packages[0].features.default is not a list",
-        ),
-        (
-            {"packages": [{"name": "a", "features": {"default": [17]}}]},
-            "packages[0].features.default[0] is not a string",
-        ),
-    )
-    for value, why in rows:
-        with pytest.raises(decoded.UndecodableError) as caught:
-            helper.read_metadata(value)
-        assert str(caught.value) == why
-
-
-def test_default_major_refuses_metadata_it_cannot_read(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The step says so on stderr and exits 1; the leg stops with it."""
-    monkeypatch.setattr("sys.stdin", io.StringIO('{"packages": 1}'))
-    status = helper.main(["default-major", "a"])
-    err = capfd.readouterr().err
-    assert status == 1
-    assert err == f"{LABEL}: cargo metadata: packages is not a list\n"
-
-
-def test_default_major_prints_the_crates_major(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The step prints the one pgNN in the crate's default features."""
-    meta = {"packages": [{"name": "a", "features": {"default": ["pg17"]}}]}
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(meta)))
-    assert helper.main(["default-major", "a"]) == 0
-    assert capfd.readouterr().out == "pg17\n"
-
-
 def test_a_listing_counts_lines_with_anything_on_them() -> None:
     """Blank and whitespace-only lines are not mutants."""
     assert helper.count_listed("a\n\n  \t\nb\n") == LISTED
@@ -1118,11 +1417,11 @@ def test_a_pattern_escapes_what_rusts_regex_escape_escapes() -> None:
 
 def test_a_record_reads_its_mutation_up_to_the_first_colon_and_space() -> None:
     """`String::new()` is part of the mutation; `: ` begins the reason."""
-    hit = (
-        "crates/a/src/x.rs:7:    v // mutants:equivalent replace f -> String"
-        " with String::new(): the caller trims: always empty here\n"
+    content = (
+        "    v // mutants:equivalent replace f -> String"
+        " with String::new(): the caller trims: always empty here"
     )
-    (record,) = helper.read_records(hit + "\n")
+    (record,) = at_line("crates/a/src/x.rs", 7, content)
     assert record.site == SITE
     assert record.mutation == "replace f -> String with String::new()"
     assert record.reason == "the caller trims: always empty here"
@@ -1134,7 +1433,7 @@ def test_a_record_reads_its_mutation_up_to_the_first_colon_and_space() -> None:
 
 def test_a_derived_pattern_matches_its_site_with_or_without_a_function() -> None:
     """Any column, an optional ` in <fn>`, and nothing else."""
-    (record,) = helper.read_records(f"src/lib.rs:19:  {MARK} {EQUAL}: why\n")
+    (record,) = at_line("src/lib.rs", 19, f"  {MARK} {EQUAL}: why")
     pattern = re.compile(record.pattern)
     for name in (
         "src/lib.rs:20:9: replace == with != in check",
@@ -1162,27 +1461,11 @@ def test_a_malformed_record_is_named_for_its_first_fault() -> None:
         (f"{MARK} {EQUAL}:  \t", f"{EQUAL} gives no reason"),
     )
     for comment, fault in rows:
-        found = helper.read_records(f"src/lib.rs:19:  {comment}\n")
+        found = at_line("src/lib.rs", 19, f"  {comment}")
         want = [f"src/lib.rs:19: {MARK} {fault}"]
         assert helper.malformed(found) == want
-    sound = helper.read_records(f"src/lib.rs:19: {MARK} {EQUAL}: why\n")
+    sound = at_line("src/lib.rs", 19, f" {MARK} {EQUAL}: why")
     assert helper.malformed(sound) == list[str]()
-
-
-def test_records_prints_each_pattern_when_every_record_is_sound(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """One pattern a line, in the grep's order; blank input is no record."""
-    grep = (
-        f"src/lib.rs:19:  {MARK} {EQUAL}: why\n"
-        f"src/lib.rs:20:  x {MARK} delete -: why\n\n"
-    )
-    monkeypatch.setattr("sys.stdin", io.StringIO(grep))
-    status = helper.main(["records"])
-    out = capfd.readouterr().out
-    assert status == 0
-    want = [DERIVED, r"^src/lib\.rs:20:[0-9]+: delete \-( in .*)?$"]
-    assert out.splitlines() == want
 
 
 def test_a_pinned_entry_is_an_exclude_re_entry_holding_a_position() -> None:
@@ -1209,275 +1492,3 @@ def test_only_0_2_and_3_are_judged() -> None:
     """4 is a red baseline; 1 is a failure to run."""
     want = frozenset({0, 2, 3})
     assert want == helper.JUDGED
-
-
-# The plan and verdict steps in this process, over the files the shell
-# writes: the rows above run the shell, whose steps they do not measure.
-def test_an_unexplained_exclusion_is_red_by_name(
-    capfd: pytest.CaptureFixture[str], configured: Callable[[str], None]
-) -> None:
-    """An entry with no # line above it: named, with what to write."""
-    configured('exclude_re = [\n  "tests::",\n]\n')
-    status = helper.main(["reasons", CONFIG])
-    _out, err = capfd.readouterr()
-    entry = f'{CONFIG}:2: exclude_re entry "tests::"'
-    assert (status, err) == (
-        1,
-        f"{LABEL}: {entry} has no # reason line above it\n{REASON}\n",
-    )
-
-
-def listings(tmp_path: Path, **texts: str) -> list[str]:
-    """Write each listing as `<name>.txt` and spell the `plan` step's options.
-
-    Returns:
-        `--<name> <path>` for each.
-
-    """
-    argv: list[str] = []
-    for name, text in texts.items():
-        path = tmp_path / f"{name}.txt"
-        path.write_text(text, encoding="utf-8")
-        argv += [f"--{name}", str(path)]
-    return argv
-
-
-def test_the_plan_counts_and_records_a_shard(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Three in all, two listed, one here: one excluded, said and recorded."""
-    every, listed, here = "a\nb\n\t\nc", "a\nb\n", "a\n"
-    argv = listings(tmp_path, all=every, listed=listed, here=here)
-    out_dir = tmp_path / "run"
-    status = helper.main([
-        "plan",
-        "--name=demo",
-        "--where=,pkg",
-        f"--dir={out_dir}",
-        *argv,
-    ])
-    assert (status, capfd.readouterr().out) == (
-        0,
-        f"{LABEL}: mutating demo,pkg (1 mutants, 1 excluded)\n",
-    )
-    assert (out_dir / "counts").read_text(encoding="utf-8") == "3\t2\t1\n"
-    assert not (out_dir / "empty").exists()
-
-
-def test_an_empty_shard_says_so_and_marks_its_run(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No --here, nothing listed: nothing to run, `empty` written."""
-    argv = listings(tmp_path, all="a\n", listed="")
-    out_dir = tmp_path / "run"
-    status = helper.main(["plan", "--name=demo", "--where=", f"--dir={out_dir}", *argv])
-    said = [
-        f"{LABEL}: mutating demo (0 mutants, 1 excluded)",
-        f"{LABEL}: demo: no mutants in this shard, nothing to run",
-    ]
-    assert (status, capfd.readouterr().out.splitlines()) == (0, said)
-    assert (out_dir / "empty").is_file()
-
-
-class Scratch:
-    """The shell's scratch directory: its log of runs, and each run's files."""
-
-    def __init__(self, root: Path) -> None:
-        """Start with no run logged."""
-        self.root = root
-        self.log: list[str] = []
-
-    def red(self, message: str) -> None:
-        """Log a run the shell itself found red."""
-        self.log.append(f"red\t{message}")
-
-    def run(self, name: str, files: dict[str, str]) -> Path:
-        """Log a run and write its files, by path under its directory.
-
-        Returns:
-            The run's directory.
-
-        """
-        run = self.root / name
-        run.mkdir(parents=True)
-        for relative, text in files.items():
-            path = run / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        self.log.append(f"run\t{name}\t{run}")
-        return run
-
-    def verdict(self, *, where: str = "") -> int:
-        """Write the log and run the verdict step.
-
-        Returns:
-            Its exit status.
-
-        """
-        text = "".join(f"{line}\n" for line in self.log)
-        self.root.mkdir(parents=True, exist_ok=True)
-        (self.root / "runs.tsv").write_text(text, encoding="utf-8")
-        return helper.main([
-            "verdict",
-            str(self.root),
-            f"--where={where}",
-            "--shard=1/1",
-        ])
-
-
-@fixture
-def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Scratch:
-    """Give a row its scratch directory, the summary written beside it.
-
-    Returns:
-        The row's Scratch.
-
-    """
-    monkeypatch.setenv("MUTANTS_SUMMARY_DIR", str(tmp_path / "summary"))
-    return Scratch(tmp_path / "scratch")
-
-
-def judged(total: int, caught: int, missed: int, *, timeout: int = 0) -> dict[str, str]:
-    """Spell a run cargo-mutants judged: its counts, listing and outcomes.
-
-    Returns:
-        The run's files, by path under its directory.
-
-    """
-    return {
-        "counts": "3\t2\t2\n",
-        "all.txt": "".join(f"{name}\n" for name in NAMES),
-        "status": "2\n" if missed else "0\n",
-        "mutants.out/outcomes.json": json.dumps(
-            outcomes(total, caught, missed, timeout)
-        ),
-        "mutants.out/missed.txt": f"{SURVIVOR}\n" if missed else "",
-    }
-
-
-def summary(tmp_path: Path) -> str | None:
-    """Read the shard's summary line, where the verdict wrote one.
-
-    Returns:
-        The rust.tsv text, or None.
-
-    """
-    path = tmp_path / "summary" / "rust.tsv"
-    return path.read_text(encoding="utf-8") if path.exists() else None
-
-
-def test_a_clean_run_is_green_and_summarised(
-    scratch: Scratch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Every mutant caught or timed out: green, the counts written."""
-    scratch.run("a", judged(3, 1, 0, timeout=1))
-    status = scratch.verdict(where=",pkg")
-    out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
-    assert out == f"{LABEL}:pkg: 3 mutants, 2 killed, 0 survived, 1 excluded\n"
-    assert summary(tmp_path) == "1/1\t3\t2\t0\t1\twhole\n"
-
-
-def test_no_run_logged_is_nothing_judged_and_green(
-    scratch: Scratch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A scratch with no log: zero of everything, still summarised."""
-    scratch.root.mkdir()
-    status = helper.main(["verdict", str(scratch.root), "--where=", "--shard=1/2"])
-    assert (status, capfd.readouterr().out) == (
-        0,
-        f"{LABEL}: 0 mutants, 0 killed, 0 survived, 0 excluded\n",
-    )
-    assert summary(tmp_path) == "1/2\t0\t0\t0\t0\twhole\n"
-
-
-def test_a_survivor_is_printed_and_red(
-    scratch: Scratch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A missed mutant: named from missed.txt, then the red finding."""
-    scratch.run("a", judged(3, 1, 1))
-    status = scratch.verdict()
-    out, err = capfd.readouterr()
-    assert status == 1
-    assert out.splitlines()[0] == f"{LABEL}: survived: {SURVIVOR}"
-    assert err.splitlines() == RED
-
-
-@pytest.mark.parametrize(
-    ("files", "said"),
-    [
-        (
-            {"status": "4\n"},
-            "a: cargo mutants exited 4 — nothing judged (a red baseline is exit 4)",
-        ),
-        ({"status": "0\n"}, "a: cargo mutants wrote no outcomes.json"),
-        (
-            {"status": "0\n", "mutants.out/outcomes.json": "{"},
-            "a: outcomes.json: ",
-        ),
-        (
-            {"status": "0\n", "mutants.out/outcomes.json": '{"total_mutants": 1}'},
-            "a: outcomes.json states no caught",
-        ),
-    ],
-    ids=["a red baseline", "no outcomes", "undecodable outcomes", "a count unstated"],
-)
-def test_a_run_that_judged_nothing_is_red_and_unsummarised(
-    files: dict[str, str],
-    said: str,
-    scratch: Scratch,
-    tmp_path: Path,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Each run that judged nothing is a finding; no summary is written."""
-    listing = {"counts": "3\t3\t3\n", "all.txt": "".join(f"{n}\n" for n in NAMES)}
-    scratch.run("a", listing | files)
-    assert scratch.verdict() == 1
-    err = capfd.readouterr().err
-    assert err.startswith(f"{LABEL}: {said}")
-    assert err.splitlines()[-len(RED) :] == RED
-    assert summary(tmp_path) is None
-
-
-def test_a_run_the_shell_found_red_is_named(
-    scratch: Scratch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A `red` line in the log is a finding as written; a blank one is none."""
-    scratch.red("pkg: cargo metadata failed")
-    scratch.log.append("")
-    assert scratch.verdict() == 1
-    assert capfd.readouterr().err.splitlines()[0] == (
-        f"{LABEL}: pkg: cargo metadata failed"
-    )
-
-
-def test_an_empty_shard_counts_its_exclusions_and_judges_nothing(
-    scratch: Scratch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`empty` in a run: its exclusions counted, no status read."""
-    scratch.run("a", {"counts": "4\t1\t0\n", "all.txt": "x:1:1: y", "empty": ""})
-    assert scratch.verdict() == 0
-    assert capfd.readouterr().out == (
-        f"{LABEL}: 0 mutants, 0 killed, 0 survived, 3 excluded\n"
-    )
-
-
-def test_a_record_matching_nothing_is_red_after_the_runs(
-    scratch: Scratch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """records.txt holds a record in no mutated file: named, red."""
-    scratch.run("a", judged(3, 3, 0))
-    (scratch.root / "records.txt").write_text(
-        f"src/other.rs:2:    {MARK} delete !: why\n", encoding="utf-8"
-    )
-    assert scratch.verdict() == 1
-    assert capfd.readouterr().err.splitlines()[0] == (
-        f"{LABEL}: src/other.rs:2: {MARK} delete ! is in no mutated file"
-    )
-
-
-def test_a_name_off_the_listing_form_holds_no_record() -> None:
-    """A listing line that is no `path:line:col:` name adds no file."""
-    found = helper.read_records(f"src/lib.rs:19:    {MARK} {EQUAL}: why\n")
-    want = [f"src/lib.rs:19: {MARK} {EQUAL} is in no mutated file"]
-    assert helper.unmatched(found, ["a listing banner"]) == want
