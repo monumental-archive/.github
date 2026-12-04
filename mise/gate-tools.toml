@@ -248,6 +248,7 @@ tasks = [
   "lint:gate-surface",
   "lint:go",
   "lint:go-fuzz-seeds",
+  "lint:go-tidy",
   "lint:installer-pinned",
   "lint:input-forwarding",
   "lint:lock-platforms",

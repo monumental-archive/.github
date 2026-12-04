@@ -22,7 +22,6 @@ mise/config.toml	lint:biome-domains	77	# #1544 unassigned
 mise/config.toml	lint:shell	27	# #1544 unassigned
 mise/config.toml	lint:belt-tree	63	# #1544 unassigned
 mise/config.toml	lint:tsc-flags	24	# #1544 unassigned
-mise/config.toml	lint:go-tidy	19	# #1544 unassigned
 mise/config.toml	audit:go-vulns	43	# #1544 unassigned
 mise/config.toml	audit:source-vsa	22	# #1544 unassigned
 mise/config.toml	audit:canon-pins	83	# #1544 unassigned

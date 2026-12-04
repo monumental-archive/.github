@@ -5,6 +5,4 @@ mods=() && org_tracked_read mods ':!vendor/**' "go.mod" "*/go.mod" "*/*/go.mod"
   echo "fix:go-tidy: no go.mod tracked, skipped"
   exit 0
 }
-for m in "${mods[@]}"; do
-  (cd "$(dirname "${m}")" && go mod tidy)
-done
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" go-tidy --fix
