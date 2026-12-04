@@ -519,7 +519,7 @@ python = "3.15.2"
   "cargo-mutants",
 ] }
 # Mutation testing for Go (#1356): `audit:mutants`' Go leg,
-# mise/mutants-go.sh. Chosen over gremlins and go-mutesting on a
+# belt/mutants_go.py. Chosen over gremlins and go-mutesting on a
 # measured comparison (docs/tooling-verdicts.md): eleven kinds of mutant
 # gremlins cannot produce, and a compile check that keeps a mutant that
 # does not build out of the killed count.

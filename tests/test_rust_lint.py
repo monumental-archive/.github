@@ -17,10 +17,10 @@ prove; the row is about which crates are asked.
 The task's body after its guard is `belt rust-lint` (#1911). The
 rows from `Planted` on call its `main` in this process too, one row per
 branch of lint:rust and of fix:rust with its message asserted, against
-a planted belt whose ladder and pgrx provisioning are stubs.
+a planted belt whose pgrx provisioning is a stub, under a ladder of one
+flag.
 """
 
-import itertools
 import json
 import os
 import subprocess
@@ -31,7 +31,7 @@ from typing import NamedTuple, Protocol
 
 import pytest
 
-from belt import pgrx_env, pgrx_postgres, rust_lint, rust_workspaces
+from belt import clippy_ladder, pgrx_env, pgrx_postgres, rust_lint, rust_workspaces
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -369,45 +369,6 @@ def test_a_lint_named_after_a_group_passes_the_group_grep(lint: Lint) -> None:
     assert_passed(lint, planted)
 
 
-# The ladder excludes single_call_fn and tests_outside_test_module (#1995).
-#
-# Both were suppressed at every site in every Rust repository: the
-# first contradicts `too_many_lines` and cannot see a caller in
-# another crate, a wasm host or a macro; the second demands a module
-# that gates nothing in the `tests/` targets where it fires. The row
-# sources the real mise/clippy-ladder.sh, so a name dropped from the
-# list, or a pgrx-only list reintroduced beside it, goes red here.
-def ladder(call: str, *, env: support.Env) -> str:
-    """Source the belt's ladder and run one of its functions.
-
-    Returns:
-        What the function printed.
-
-    """
-    done = subprocess.run(
-        [BASH, "-c", f'. "$1" && {call}', "ladder", str(BELT / "clippy-ladder.sh")],
-        capture_output=True,
-        text=True,
-        env=env(),
-        check=False,
-    )
-    assert done.returncode == 0, done.stdout + done.stderr
-    return done.stdout
-
-
-def test_the_ladder_allows_both_lints(env: support.Env) -> None:
-    """org_clippy_ladder prints an `-A` for each of the two."""
-    words = ladder("org_clippy_ladder", env=env).split()
-    allowed = [b for a, b in itertools.pairwise(words) if a == "-A"]
-    assert "clippy::single_call_fn" in allowed
-    assert "clippy::tests_outside_test_module" in allowed
-
-
-def test_the_count_is_thirteen(env: support.Env) -> None:
-    """org_clippy_contradiction_count prints 13."""
-    assert ladder("org_clippy_contradiction_count", env=env) == "13\n"
-
-
 # The rustup stub answers 0 even when nobody reads it (#1623).
 def test_a_reader_that_has_gone_does_not_kill_the_stub(env: support.Env) -> None:
     """Written into a pipe whose reader is closed, the stub still exits 0."""
@@ -430,10 +391,10 @@ def test_a_reader_that_has_gone_does_not_kill_the_stub(env: support.Env) -> None
 
 
 # The rows below call belt/rust_lint.py's `main` in this process (#1911),
-# in a planted tree, against a planted belt whose ladder, pgrx
-# provisioning and Postgres pin check are stubs. cargo, rustup and mise
-# are stubs on a PATH that holds nothing else, and each logs what it was
-# asked. The workspace: two plain members, `a` and `b`; `ext`, a pgrx
+# in a planted tree, against a planted belt whose pgrx provisioning
+# and Postgres pin check are stubs, under a ladder of one flag. cargo,
+# rustup and mise are stubs on a PATH that holds nothing else, and each
+# logs what it was asked. The workspace: two plain members, `a` and `b`; `ext`, a pgrx
 # extension at majors 16 and 17; and `held`, named in CLIPPY_EXCLUDE.
 # The fuzz root's metadata is STUB_FUZZ_METADATA's; STUB_FMT_RED names
 # the one root whose format check fails.
@@ -479,14 +440,13 @@ STUB_MISE = """\
 printf 'mise %s\\n' "$*" >> "${STUB_LOG}"
 echo '[]'
 """
-# What the belt's three provisioning files are replaced with: a ladder
-# of one flag and no contradiction, a prepare that exports a mark the
-# stub cargo logs (or fails), a major's headers as a second mark, and a
-# pin check that reads its input and exits as the row says.
+# What the belt's provisioning is replaced with: a check that logs its
+# majors (or refuses) and returns a mark the stub cargo logs, a major's
+# headers as a second mark, and a pin check that reads its input and
+# exits as the row says. The ladder is `plant_ladder`'s.
 #
 # Each stub that fails fails with a status of its own, so a row reads
 # whose status the run kept.
-LADDER_FAILED = 3
 # A refused check or union, the belt's status for a red (#2191).
 REFUSED = 1
 FETCH_FAILED = 7
@@ -494,13 +454,6 @@ FORMAT_FAILED = 4
 FIX_PASS_FAILED = 6
 PIN_MISSING = 8
 EXTENSION_FAILED = 9
-STUB_LADDER = f"""
-org_clippy_ladder() {{
-  [[ -z ${{STUB_LADDER_FAILS:-}} ]] || return {LADDER_FAILED}
-  echo "-D warnings"
-}}
-org_clippy_contradiction_count() {{ echo 0; }}
-"""
 
 
 def stub_check(majors: str, _env: object) -> dict[str, str]:
@@ -528,6 +481,12 @@ def stub_major(major: str, _env: object) -> dict[str, str]:
 
     """
     return {"STUB_MAJOR": f"pg{major}"}
+
+
+def plant_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the org's ladder one flag and no contradiction, for a row's log."""
+    monkeypatch.setattr(clippy_ladder, "GROUPS", ("-D", "warnings"))
+    monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
 
 
 def stub_pin(argv: list[str]) -> int:
@@ -653,6 +612,7 @@ class Planted:
         self.make_env = env
         # `belt pgrx-postgres`, which the registration calls in process.
         monkeypatch.setattr(pgrx_postgres, "main", stub_pin)
+        plant_ladder(monkeypatch)
         monkeypatch.setattr(pgrx_env, "check", stub_check)
         monkeypatch.setattr(pgrx_env, "major_env", stub_major)
         tmp = tmp_path
@@ -669,12 +629,7 @@ class Planted:
         # The stubs' own interpreter; the rest of PATH is the system's,
         # which holds no cargo, rustup or mise.
         (self.bins / "bash").symlink_to(BASH)
-        self.belt = self.plant_belt(
-            tmp / "belt",
-            stubs={
-                "clippy-ladder.sh": STUB_LADDER,
-            },
-        )
+        self.belt = self.plant_belt(tmp / "belt")
         self.log = tmp / "log"
         self.metadata = tmp / "metadata.json"
         self.metadata.write_text(FOUR, encoding="utf-8")
@@ -1025,16 +980,6 @@ def test_a_suppression_clippy_cannot_see_is_red(
     assert "cargo fetch" not in "\n".join(planted_state.logged())
 
 
-def test_a_failing_ladder_keeps_its_status(
-    planted_state: Planted, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The ladder cannot be read: nothing is linted."""
-    planted_state.enter(monkeypatch, STUB_LADDER_FAILS="1")
-    status = rust_lint.main(["lint"])
-    assert status == LADDER_FAILED
-    assert "cargo fetch" not in "\n".join(planted_state.logged())
-
-
 def test_a_failing_fetch_keeps_its_status(
     planted_state: Planted, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1355,20 +1300,6 @@ def test_a_failing_format_keeps_its_status(
     out = capfd.readouterr().out
     assert status == FORMAT_FAILED
     assert "formatted" not in out
-
-
-def test_fix_branches_a_failing_ladder_keeps_its_status(
-    fix_branches: FixBranches,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The ladder cannot be read: nothing formatted or fixed."""
-    fix_branches.enter(monkeypatch, STUB_LADDER_FAILS="1")
-    status = rust_lint.main(["fix"])
-    out = capfd.readouterr().out
-    assert status == LADDER_FAILED
-    assert not out
-    assert fix_branches.logged() == NOT_ASKED
 
 
 def test_a_workspace_without_extensions(

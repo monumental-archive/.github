@@ -283,12 +283,12 @@ def test_the_table_matches_the_legs() -> None:
 def test_a_renamed_leg_file_is_red_by_name() -> None:
     """A planted copy whose Go leg guards on another file drifts, named."""
     texts = legs()
-    text = texts["mutants-go.sh"]
-    planted = text.replace('adoption=".gomuignore"', 'adoption=".gomutants"')
+    text = texts["mutants_go.py"]
+    planted = text.replace('ADOPTION = ".gomuignore"', 'ADOPTION = ".gomutants"')
     assert text != planted
-    texts["mutants-go.sh"] = planted
+    texts["mutants_go.py"] = planted
     expected: list[str] = [
-        "Go: the table names .gomuignore, mutants-go.sh guards on .gomutants"
+        "Go: the table names .gomuignore, mutants_go.py guards on .gomutants"
     ]
     assert expected == drift(texts)
 

@@ -1,45 +1,51 @@
 """Table tests for lint:vendored, one row per branch, each on its message.
 
 #1160: the belt skips vendor/ on purpose and nothing asked what was
-there. mise/vendored.sh is the check; every row below builds a real git
-tree, because `git ls-files` is what the script reads, and asserts the
-exact message as well as the status — a red scored on exit status alone
-can pass for the wrong reason.
-
-GIT ENVIRONMENT IS SCRUBBED, deliberately — see #857. `git` reads
-`GIT_DIR` and `GIT_INDEX_FILE` from the environment regardless of `cwd`,
-and git exports `GIT_DIR` to hooks run in a linked worktree, so a harness
-that inherits it writes its fixture into the caller's real index.
+there. `belt vendored` (belt/vendored.py) is the check; every row plants
+a real git tree, because `git ls-files` is what the command reads, calls
+its `main` in this process, and asserts every line it prints as well as
+the status: a red scored on exit status alone can pass for the wrong
+reason. Two rows run lint:vendored's own file.
 """
 
 import hashlib
 import subprocess
-from pathlib import Path
-from tempfile import TemporaryDirectory
+import sys
+from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import vendored
+from belt.testing.typed_pytest import fixture
 from tests import support
 
-CANON = support.CANON
-SCRIPT = CANON / "mise" / "vendored.sh"
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
 
-BASH = support.tool("bash")
-GIT = support.tool("git")
-
+TASK = "lint:vendored"
 COMMIT = "90dacfc6c25f151fc3d48fdba150c677e9dddf1d"
 SKILL = b"# upstream skill\n"
 REFERENCE = b"# upstream reference\n"
+MANIFEST = "vendor/atlas/PINNED.toml"
+HINT = (
+    "  vendored text is verified, never linted: re-fetch at a full commit "
+    "and update PINNED.toml in the same change"
+)
 
 
-def clean_env(*, env: support.Env) -> dict[str, str]:
-    """Build the caller's environment with git's own variables removed.
+@fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding."""
+    as_task(TASK)
 
-    Returns:
-        A copy of os.environ carrying no GIT_* variable (#857).
 
-    """
-    return env()
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+def same[T](got: T, want: T, msg: str = "") -> None:
+    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
+    assert got == want, msg or None
 
 
 def sha(data: bytes) -> str:
@@ -78,53 +84,6 @@ def manifest(
 
 
 PINNED = {"SKILL.md": SKILL, "references/lint.md": REFERENCE}
-MANIFEST = "vendor/atlas/PINNED.toml"
-
-
-class Tree:
-    """A throwaway repository whose tracked files are exactly `files`."""
-
-    def __init__(
-        self, root: str, files: dict[str, bytes | str], *, env: support.Env
-    ) -> None:
-        """Write every file, then track all of them."""
-        self.make_env = env
-        self.root = Path(root)
-        for rel, body in files.items():
-            path = self.root / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if isinstance(body, str):
-                path.write_text(body)
-            else:
-                path.write_bytes(body)
-        self.git("init", "-q", ".")
-        self.git("add", "-A")
-
-    def git(self, *args: str) -> None:
-        """Run one git command against this tree, and nothing else (#857)."""
-        subprocess.run(
-            [GIT, *args],
-            cwd=self.root,
-            env=clean_env(env=self.make_env),
-            check=True,
-            capture_output=True,
-        )
-
-    def lint(self) -> subprocess.CompletedProcess[str]:
-        """Run the real check over this tree.
-
-        Returns:
-            The completed process; rows assert on output and status.
-
-        """
-        return subprocess.run(
-            [BASH, str(SCRIPT)],
-            cwd=self.root,
-            env=clean_env(env=self.make_env),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
 
 
 def skill_tree(
@@ -140,7 +99,7 @@ def skill_tree(
     """
     files: dict[str, bytes | str] = {
         "README.md": "ours\n",
-        "vendor/atlas/PINNED.toml": manifest(PINNED),
+        MANIFEST: manifest(PINNED),
         "vendor/atlas/SKILL.md": SKILL,
         "vendor/atlas/references/lint.md": REFERENCE,
     }
@@ -152,181 +111,425 @@ def skill_tree(
     return files
 
 
-def run_tree(
-    files: dict[str, bytes | str], *, env: support.Env
-) -> subprocess.CompletedProcess[str]:
-    """Lay out `files` in a fresh repository and lint it.
+class Tree:
+    """A planted git tree the lint reads."""
+
+    def __init__(self, root: Path, track: support.Track) -> None:
+        """Hold the tree and its tracker."""
+        self.root = root
+        self.track = track
+
+    def plant(self, files: dict[str, bytes | str]) -> None:
+        """Write each file and track the tree."""
+        for rel, body in files.items():
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(body, str):
+                path.write_text(body, encoding="utf-8")
+            else:
+                path.write_bytes(body)
+        self.track(self.root)
+
+
+@fixture
+def tree(tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch) -> Tree:
+    """Stand each row in its own git tree.
 
     Returns:
-        The completed process.
+        The row's tree.
 
     """
-    with TemporaryDirectory() as d:
-        return Tree(d, files, env=env).lint()
+    monkeypatch.chdir(tmp_path)
+    return Tree(tmp_path, track)
 
 
-# Every branch the issue names, red with its own message or green.
-def assert_red(result: subprocess.CompletedProcess[str], message: str) -> None:
-    """Red, with `message` on stderr."""
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert message in result.stderr
+def lint(capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], list[str]]:
+    """Run the command in this process over the working directory.
+
+    Returns:
+        Its status, then its stdout and stderr lines.
+
+    """
+    status = vendored.main([])
+    out, err = capfd.readouterr()
+    return status, out.splitlines(), err.splitlines()
 
 
-def test_no_vendor_directory_skips_clean(env: support.Env) -> None:
+def red(*messages: str, verified: int = 1, manifests: int = 1) -> list[str]:
+    """Render a red run's stderr: each finding, then the summary.
+
+    Returns:
+        The lines, in order.
+
+    """
+    summary = (
+        f"{TASK}: {verified} files verified against {manifests} manifests, "
+        f"{len(messages)} problems above"
+    )
+    return [*(f"{TASK}: {m}" for m in messages), summary, HINT]
+
+
+SKIPPED = [f"{TASK}: no tracked file under a vendor/ directory, skipped"]
+
+
+def test_no_vendor_directory_skips_clean(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
     """A linter that cannot skip cannot be universal."""
-    result = run_tree({"README.md": "ours\n"}, env=env)
-    assert result.returncode == 0, result.stderr
-    assert (
-        result.stdout
-        == "lint:vendored: no tracked file under a vendor/ directory, skipped\n"
-    )
+    tree.plant({"README.md": "ours\n"})
+    same(lint(capfd), (0, SKIPPED, []))
 
 
-def test_an_untracked_vendor_tree_skips_clean(env: support.Env) -> None:
+def test_an_untracked_vendor_tree_skips_clean(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
     """Tracked files only: a vendor/ git does not hold is not ours to ask."""
-    with TemporaryDirectory() as d:
-        tree = Tree(d, {"README.md": "ours\n"}, env=env)
-        (tree.root / "vendor").mkdir()
-        (tree.root / "vendor" / "stray.md").write_text("untracked\n")
-        result = tree.lint()
-    assert result.returncode == 0, result.stderr
-    assert "skipped" in result.stdout
+    tree.plant({"README.md": "ours\n"})
+    (tree.root / "vendor").mkdir()
+    (tree.root / "vendor" / "stray.md").write_text("untracked\n", encoding="utf-8")
+    same(lint(capfd), (0, SKIPPED, []))
 
 
-def test_a_correct_tree_passes_and_counts(env: support.Env) -> None:
+def test_a_correct_tree_passes_and_counts(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
     """Two files listed and matching; the manifest is not counted."""
-    result = run_tree(skill_tree(), env=env)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == "lint:vendored: 2 files verified against 1 manifests\n"
+    tree.plant(skill_tree())
+    same(lint(capfd), (0, [f"{TASK}: 2 files verified against 1 manifests"], []))
 
 
-def test_an_unlisted_file_reds(env: support.Env) -> None:
+def test_an_unlisted_file_reds(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """Every file is covered, not only `.md` — the old check's gap."""
-    result = run_tree(
-        skill_tree({"vendor/atlas/extra/run.sh": b"#!/bin/sh\n"}), env=env
-    )
-    assert_red(
-        result,
-        "lint:vendored: vendor/atlas/extra/run.sh is tracked but not listed "
-        "in vendor/atlas/PINNED.toml",
+    tree.plant(skill_tree({"vendor/atlas/extra/run.sh": b"#!/bin/sh\n"}))
+    same(
+        lint(capfd),
+        (
+            1,
+            [],
+            red(
+                f"vendor/atlas/extra/run.sh is tracked but not listed in {MANIFEST}",
+                verified=2,
+            ),
+        ),
     )
 
 
-def test_a_listed_file_that_is_missing_reds(env: support.Env) -> None:
+def test_a_listed_file_that_is_not_tracked_reds(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
     """Listed and not tracked: the manifest describes a tree that is not here."""
-    result = run_tree(skill_tree({"vendor/atlas/references/lint.md": None}), env=env)
-    assert_red(
-        result,
-        "lint:vendored: vendor/atlas/references/lint.md is listed in "
-        "vendor/atlas/PINNED.toml but not tracked under it",
+    tree.plant(skill_tree({"vendor/atlas/references/lint.md": None}))
+    same(
+        lint(capfd),
+        (
+            1,
+            [],
+            red(
+                "vendor/atlas/references/lint.md is listed in "
+                f"{MANIFEST} but not tracked under it"
+            ),
+        ),
     )
 
 
-def test_a_drifted_file_reds(env: support.Env) -> None:
+def test_a_tracked_file_absent_from_the_working_tree_reds(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Tracked, then deleted: there are no bytes to hash."""
+    tree.plant(skill_tree())
+    (tree.root / "vendor/atlas/SKILL.md").unlink()
+    same(
+        lint(capfd),
+        (
+            1,
+            [],
+            red("vendor/atlas/SKILL.md is tracked but absent from the working tree"),
+        ),
+    )
+
+
+def test_a_drifted_file_reds(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """Edited in place: the bytes are no longer the pinned commit's."""
-    result = run_tree(skill_tree({"vendor/atlas/SKILL.md": b"# edited\n"}), env=env)
-    assert_red(
-        result,
-        "lint:vendored: vendor/atlas/SKILL.md does not match its sha256 in "
-        "vendor/atlas/PINNED.toml",
+    tree.plant(skill_tree({"vendor/atlas/SKILL.md": b"# edited\n"}))
+    same(
+        lint(capfd),
+        (
+            1,
+            [],
+            red(
+                f"vendor/atlas/SKILL.md does not match its sha256 in {MANIFEST} "
+                "(edited in place, or re-fetched without updating the manifest)"
+            ),
+        ),
     )
 
 
-def test_a_short_commit_reds(env: support.Env) -> None:
-    """Seven characters is a prefix, and can come to name another commit."""
-    result = run_tree(
-        skill_tree({MANIFEST: manifest(PINNED, commit=COMMIT[:7])}), env=env
+@pytest.mark.parametrize(
+    "commit",
+    [
+        pytest.param(COMMIT[:7], id="short-sha"),
+        pytest.param("master", id="branch"),
+        pytest.param("", id="empty"),
+        pytest.param(COMMIT.upper(), id="uppercase"),
+    ],
+)
+def test_a_commit_that_moves_reds(
+    tree: Tree, capfd: pytest.CaptureFixture[str], commit: str
+) -> None:
+    """Anything but 40 lowercase hex can come to name another commit."""
+    tree.plant(skill_tree({MANIFEST: manifest(PINNED, commit=commit)}))
+    same(
+        lint(capfd),
+        (
+            1,
+            [],
+            red(
+                f"{MANIFEST} pins commit '{commit}' — a full 40-character commit "
+                "SHA is required; a branch, a tag or a short SHA moves",
+                verified=2,
+            ),
+        ),
     )
-    assert_red(
-        result,
-        "lint:vendored: vendor/atlas/PINNED.toml pins commit '90dacfc' — a full "
-        "40-character commit SHA is required; a branch, a tag or a short SHA moves",
-    )
-
-
-def test_a_branch_reds(env: support.Env) -> None:
-    """A branch name is the moving ref the pin exists to refuse."""
-    result = run_tree(
-        skill_tree({MANIFEST: manifest(PINNED, commit="master")}), env=env
-    )
-    assert_red(result, "pins commit 'master' — a full 40-character")
 
 
 @pytest.mark.parametrize("key", ["repo", "commit", "upstream_path"])
-def test_a_missing_key_reds(key: str, env: support.Env) -> None:
+def test_a_missing_key_reds(
+    tree: Tree, capfd: pytest.CaptureFixture[str], key: str
+) -> None:
     """repo, commit and upstream_path are each required."""
-    result = run_tree(skill_tree({MANIFEST: manifest(PINNED, drop=key)}), env=env)
-    assert_red(
-        result,
-        f"lint:vendored: vendor/atlas/PINNED.toml is missing required key '{key}'",
+    tree.plant(skill_tree({MANIFEST: manifest(PINNED, drop=key)}))
+    same(
+        lint(capfd),
+        (1, [], red(f"{MANIFEST} is missing required key '{key}'", verified=2)),
     )
 
 
-def test_a_missing_manifest_reds(env: support.Env) -> None:
+def test_an_empty_head_reds_on_every_key_in_order(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Empty values are missing; each key is its own red, repo first."""
+    text = 'repo = ""\nupstream_path = ""\n'
+    tree.plant({MANIFEST: text})
+    same(
+        lint(capfd),
+        (
+            1,
+            [],
+            red(
+                f"{MANIFEST} is missing required key 'repo'",
+                f"{MANIFEST} is missing required key 'upstream_path'",
+                f"{MANIFEST} is missing required key 'commit'",
+                verified=0,
+            ),
+        ),
+    )
+
+
+def test_a_missing_manifest_reds(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """A vendored file with nothing covering it is pinned to nothing."""
-    result = run_tree(skill_tree({"vendor/atlas/PINNED.toml": None}), env=env)
-    assert_red(
-        result,
-        "lint:vendored: vendor/atlas/SKILL.md has no PINNED.toml in its "
-        "directory or any ancestor under vendor/ — vendored text must be "
-        "pinned to an upstream commit",
+    tree.plant(skill_tree({MANIFEST: None}))
+    gone = "has no PINNED.toml in its directory or any ancestor under vendor/"
+    why = "vendored text must be pinned to an upstream commit"
+    same(
+        lint(capfd),
+        (
+            1,
+            [],
+            red(
+                f"vendor/atlas/SKILL.md {gone} — {why}",
+                f"vendor/atlas/references/lint.md {gone} — {why}",
+                verified=0,
+                manifests=0,
+            ),
+        ),
     )
 
 
-def test_a_malformed_files_entry_reds(env: support.Env) -> None:
-    """A [files] line that does not parse is never silently skipped."""
+def test_a_files_value_that_is_not_a_sha256_reds(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A [files] value that is not a sha256 is never silently skipped."""
     bad = manifest(PINNED).replace(
         f'"SKILL.md" = "{sha(SKILL)}"', '"SKILL.md" = "not-a-sha"'
     )
-    result = run_tree(skill_tree({"vendor/atlas/PINNED.toml": bad}), env=env)
-    assert_red(
-        result,
-        "lint:vendored: vendor/atlas/PINNED.toml:8 is not a "
-        '"<path>" = "<sha256>" entry',
+    tree.plant(skill_tree({MANIFEST: bad}))
+    same(
+        lint(capfd),
+        (
+            1,
+            [],
+            red(
+                f'{MANIFEST} lists "SKILL.md", which is not a "<path>" = '
+                '"<sha256>" entry (64 lowercase hex characters)'
+            ),
+        ),
     )
 
 
+REFUSED = [
+    pytest.param(
+        manifest(PINNED).replace("[files]\n", "[files]\nnot toml here\n"),
+        "Expected '=' after a key in a key/value pair (at line 8, column 5)",
+        id="not-toml",
+    ),
+    pytest.param(
+        manifest(PINNED).replace(
+            "[files]\n", f'[files]\n"SKILL.md" = "{sha(SKILL)}"\n'
+        ),
+        "Cannot overwrite a value (at line 9, column 80)",
+        id="listed-twice",
+    ),
+    pytest.param(
+        manifest(PINNED).replace("[files]\n", "files = 1\n[omit]\n"),
+        "[files] is not an object",
+        id="files-not-a-table",
+    ),
+    pytest.param(
+        b"repo = '\xff'\n",
+        "not UTF-8: byte 8 cannot be decoded",
+        id="not-utf-8",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "fault"), REFUSED)
+def test_a_manifest_decoded_refuses_reds_with_its_fault(
+    tree: Tree, capfd: pytest.CaptureFixture[str], text: str | bytes, fault: str
+) -> None:
+    """The one TOML reader's refusal, named by the manifest; nothing verified."""
+    tree.plant(skill_tree({MANIFEST: text}))
+    same(
+        lint(capfd),
+        (1, [], red(f"{MANIFEST} cannot be read: {fault}", verified=0)),
+    )
+
+
+def test_a_manifest_absent_from_the_working_tree_reds(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Tracked, then deleted: the manifest cannot be opened."""
+    tree.plant(skill_tree())
+    (tree.root / MANIFEST).unlink()
+    status, out, err = lint(capfd)
+    same((status, out, err[1:]), (1, [], red("", verified=0)[1:]))
+    assert err[0].startswith(f"{TASK}: {MANIFEST} cannot be read: "), err
+
+
+@pytest.mark.parametrize("key", ["repo", "commit", "upstream_path"])
+def test_a_key_that_is_not_a_string_is_missing(
+    tree: Tree, capfd: pytest.CaptureFixture[str], key: str
+) -> None:
+    """A number where a string belongs is no value at all."""
+    text = manifest(PINNED, drop=key).replace("[files]", f"{key} = 1\n[files]")
+    tree.plant(skill_tree({MANIFEST: text}))
+    same(
+        lint(capfd),
+        (1, [], red(f"{MANIFEST} is missing required key '{key}'", verified=2)),
+    )
+
+
+def test_a_manifest_without_a_trailing_newline_reads_its_last_line(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The last line counts whether or not a newline ends it."""
+    text = (
+        f'repo = "r"\ncommit = "{COMMIT}"\nupstream_path = "p"\n'
+        f'[files]\n"SKILL.md" = "{sha(SKILL)}"'
+    )
+    tree.plant({MANIFEST: text, "vendor/atlas/SKILL.md": SKILL})
+    same(lint(capfd), (0, [f"{TASK}: 1 files verified against 1 manifests"], []))
+
+
 def test_the_nearest_manifest_covers_and_an_ancestor_one_reaches_down(
-    env: support.Env,
+    tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An ancestor's manifest covers a subtree that has none of its own."""
     nested = {"a/SKILL.md": SKILL, "a/deep/ref.md": REFERENCE}
-    result = run_tree(
+    tree.plant(
         skill_tree({
-            "vendor/atlas/PINNED.toml": manifest({**PINNED, **nested}),
+            MANIFEST: manifest({**PINNED, **nested}),
             "vendor/atlas/a/SKILL.md": SKILL,
             "vendor/atlas/a/deep/ref.md": REFERENCE,
             # A second tree with its own manifest: its files are its
             # own, and the outer manifest must not be asked about them.
             "vendor/atlas/b/PINNED.toml": manifest({"x.md": SKILL}),
             "vendor/atlas/b/x.md": SKILL,
-        }),
-        env=env,
+        })
     )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == "lint:vendored: 5 files verified against 2 manifests\n"
+    same(lint(capfd), (0, [f"{TASK}: 5 files verified against 2 manifests"], []))
 
 
-def test_a_nested_vendor_directory_is_bounded_by_its_own_root(env: support.Env) -> None:
+def test_a_nested_vendor_directory_is_bounded_by_its_own_root(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
     """A manifest above vendor/ is outside it and covers nothing inside."""
-    result = run_tree(
-        {
-            "web/PINNED.toml": manifest({"vendor/lib.js": SKILL}),
-            "web/vendor/lib.js": SKILL,
-        },
-        env=env,
-    )
-    assert_red(
-        result,
-        "lint:vendored: web/vendor/lib.js has no PINNED.toml in its "
-        "directory or any ancestor under web/vendor/",
+    tree.plant({
+        "web/PINNED.toml": manifest({"vendor/lib.js": SKILL}),
+        "web/vendor/lib.js": SKILL,
+    })
+    same(
+        lint(capfd),
+        (
+            1,
+            [],
+            red(
+                "web/vendor/lib.js has no PINNED.toml in its directory or any "
+                "ancestor under web/vendor/ — vendored text must be pinned to "
+                "an upstream commit",
+                verified=0,
+                manifests=0,
+            ),
+        ),
     )
 
 
-def test_the_summary_on_red_counts_what_did_verify(env: support.Env) -> None:
-    """One bad file does not hide how much of the tree held."""
-    result = run_tree(skill_tree({"vendor/atlas/SKILL.md": b"# edited\n"}), env=env)
-    assert_red(
-        result,
-        "lint:vendored: 1 files verified against 1 manifests, 1 problems above",
+def test_vendored_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> None:
+    """An argument: argparse's usage error."""
+    with pytest.raises(SystemExit) as raised:
+        vendored.main(["vendor"])
+    same(raised.value.code, support.USAGE)
+    _, err = capfd.readouterr()
+    assert "unrecognized arguments: vendor" in err, err
+
+
+TASK_ROWS = [
+    pytest.param(
+        (skill_tree(), 0, [f"{TASK}: 2 files verified against 1 manifests"], []),
+        id="pass",
+    ),
+    pytest.param(
+        (
+            skill_tree({"vendor/atlas/SKILL.md": b"# edited\n"}),
+            vendored.EXIT_RED,
+            [],
+            red(
+                f"vendor/atlas/SKILL.md does not match its sha256 in {MANIFEST} "
+                "(edited in place, or re-fetched without updating the manifest)"
+            ),
+        ),
+        id="red",
+    ),
+]
+
+
+@pytest.mark.parametrize("row", TASK_ROWS)
+def test_the_task_file_runs_the_lint(
+    tree: Tree,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    row: tuple[dict[str, bytes | str], int, list[str], list[str]],
+) -> None:
+    """lint:vendored's own file starts the belt and keeps its status."""
+    files, status, out, err = row
+    tree.plant(files)
+    as_mise = task_run(TASK)
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=tree.root,
+        env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
     )
+    same(done.returncode, status, done.stderr)
+    same((done.stdout.splitlines(), done.stderr.splitlines()), (out, err))
