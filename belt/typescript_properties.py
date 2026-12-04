@@ -1,12 +1,44 @@
 """A repository's fast-check properties, under the belt's seed (#1549).
 
-The Python half of `test:typescript-properties` (the gate),
-`audit:typescript-properties` (the Monday audit) and
-`lint:typescript-properties`, called by `typescript-properties.sh` and
-by the lint's body. #1332's shape for TypeScript: the runner (vitest)
-and fast-check are the repository's own, read from its lockfile, and
-the belt pins neither; what the belt owns is every bound on a
-property: the seed, the run count and the time (#2144).
+`belt typescript-properties gate|audit|lint` is the body of
+`test:typescript-properties` (the gate), `audit:typescript-properties`
+(the Monday audit) and `lint:typescript-properties`: one command, so
+the three tasks find the same files the same way (the TypeScript half
+of #1332's shape). The runner (vitest) and fast-check are the
+repository's own, read from its lockfile, and the belt pins neither;
+what the belt owns is every bound on a property: the seed, the run
+count and the time (#2144).
+
+THE SUBJECT is every tracked `*.prop.test.{ts,tsx,mts,cts}` outside
+`vendor/`, run by the repository's own `node_modules/.bin/vitest` with
+fast-check's seed and run count set by the belt: a fixed seed in the
+gate (1336, the testing standard's issue, and 200 runs), so two runs
+execute the same examples; on the cron a fresh one (or
+ORG_PROPERTY_SEED, to replay) and 10,000 runs, the seed printed first
+so a failure replays. No fast-check in a tracked lockfile skips clean,
+by name (the lockfile decides, as for the coverage leg, #1357); so does
+no property file. A property file with no vitest in the lockfile, or
+none installed, is red.
+
+THE LINT (`lint`) reads the design conditions from the source of every
+tracked TypeScript and JavaScript file outside `vendor/`: no fast-check
+import outside a property file, and no property restating the seed,
+the run count or a time bound (#2144: the belt runs properties with no
+per-test limit), so a property that would override the belt's bounds
+is red before it runs.
+
+THE GATE'S QUESTION FIRST: the repository's OWN run must not collect a
+property file (#1549, ruling of 2026-11-19), or its `test` task would
+run the properties a second time, unseeded, inside the same gate.
+vitest answers which files it collects from the repository's config as
+vitest resolves it (`vitest list --filesOnly` loads the config and runs
+no globalSetup), so this reads the evaluated include/exclude, never the
+config's text. The audit is not a gate and does not ask.
+
+A SHARD of the gate's row (#2160): ORG_SHARD=k/n keeps every n-th
+property file from the k-th, sorted, and the shard reports what it kept
+for the gate's union check (belt/shard.py). The collection question
+above holds every file.
 
 HOW THE SEED REACHES FAST-CHECK, measured on vitest 4.1.12 and
 fast-check 4.9.0 as monumental-archive locks them (the verdict entry in
@@ -14,10 +46,10 @@ docs/tooling-verdicts.md has the numbers). fast-check reads no
 environment variable, so the seed has to be set from inside the test
 process: `fc.configureGlobal`. vitest's CLI refuses `--setupFiles`
 (`CACError: Unknown option`), so the setup file reaches vitest through
-a WRAPPER CONFIG this script writes to a scratch directory and the
-shell hands vitest with `-c`. The wrapper imports the repository's own
+a WRAPPER CONFIG this command writes to a scratch directory and hands
+vitest with `-c`. The wrapper imports the repository's own
 vitest config unchanged and adds, for this run only, a JSON report,
-which `verify` reads to prove every file ran, and a reporter whose
+which `unproven` reads to prove every file ran, and a reporter whose
 `onInit` hands the belt's setup file to every project vitest resolved,
 however the config declared it (#2104): a project does not inherit
 the root's `setupFiles`. The same hook sets each project's `exclude`
@@ -33,7 +65,9 @@ is. Where the config has no
 tracked property files, so a property the repository's own globs miss
 still runs; where it has projects, the file filters put each property
 file in the project whose `include` matches it, and a file no project
-includes does not run. Nothing is written into the repository.
+includes does not run. Nothing is written into the repository. The
+repository's config is the first of `vitest.config.*` then
+`vite.config.*` it tracks, in vitest's own lookup order.
 
 The setup file configures every fast-check instance the repository can
 import — `fast-check` itself and the `fc` that `@fast-check/vitest`
@@ -47,44 +81,30 @@ own report, counterexample and replay path included. Last, it appends
 its test file's path to the file `ORG_PROPERTY_SEEDED` names: `onInit`
 changing a project's config is not a contract vitest documents, and
 that list is what makes a vitest that stops loading the seed red by
-name rather than green at fast-check's own random seed.
+name rather than green at fast-check's own random seed. vitest exits 0
+for a filter that matched nothing it could run, or for a file no
+project includes, so the JSON report is the proof each file ran, and
+the seeded list that it ran under the belt's seed.
 
-Subcommands, run from the repository root:
+    belt typescript-properties gate|audit|lint
 
-  locked LOCKFILE...         prints `fast-check` and/or `vitest` for
-                             what the lockfiles carry, one per line
-  lint FILE...               every tracked TypeScript/JavaScript file;
-                             prints each import of fast-check outside a
-                             property file and each property file that
-                             restates the seed, the run count or a time
-                             bound
-  stage DIR [CONFIG]         writes the wrapper and setup file into
-                             DIR; the property files come on stdin,
-                             NUL-separated (org_tracked, #1986)
-  verify REPORT SEEDED FILE...
-                             exits 1 unless every FILE ran, with at
-                             least one test, in vitest's JSON report,
-                             and is in SEEDED, the setup file's list
-  collected LIST FILE...     exits 1, printing each, when a FILE is in
-                             `vitest list --filesOnly --json`'s LIST:
-                             the repository's own run collects it
-  share FILE...              prints, NUL-separated, the FILEs this shard
-                             runs (ORG_SHARD=k/n, belt/shard.py, #2160):
-                             sorted, every n-th from the k-th, every
-                             FILE where no shard is named; and writes
-                             the shard's report for the gate's union
-
-Exits 0 when clean, 1 on a finding, 2 on a usage error.
+Exits 0 when clean or skipped, 1 on a finding (or vitest's own status
+when it fails), 2 on a usage error or a malformed ORG_PROPERTY_SEED or
+ORG_SHARD.
 """
 
 import argparse
 import json
+import os
 import re
-import sys
+import secrets
+import subprocess
+import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
-from belt import coverage_js_runner, decoded, shard, typed_std
-from belt.tracked import stdin_paths
+from belt import coverage_js_runner, decoded, shard, tracked, typed_std
+from belt import findings as writer
 
 EXIT_USAGE = 2
 
@@ -239,19 +259,49 @@ export default async (env: any) => {{
 """
 
 
-def locked(lockfiles: list[str]) -> int:
-    """Print what the lockfiles carry of fast-check and vitest.
+# The tracked files each part reads, outside vendor/ (the belt's walk
+# rule: vendored code is upstream's). gate_shard.py's APPLIES names the
+# same population for the gate's plan (#2160).
+LOCKFILES = ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock")
+PROPERTY_FILES = (
+    "*.prop.test.ts",
+    "*.prop.test.tsx",
+    "*.prop.test.mts",
+    "*.prop.test.cts",
+)
+SOURCES = ("*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs")
+NOT_VENDORED = ":!vendor/**"
+# Where the repository's own vitest is, and its config, in vitest's
+# own lookup order.
+RUNNER = "node_modules/.bin/vitest"
+CONFIGS = tuple(
+    f"{base}.{ext}"
+    for base in ("vitest.config", "vite.config")
+    for ext in ("ts", "mts", "cts", "js", "mjs", "cjs")
+)
+# The audit's random seed: fast-check takes a 32-bit signed integer.
+SEED_BOUND = 2**31
+# A shell's status for a child killed by a signal.
+SIGNALLED = 128
 
-    Returns:
-        0.
 
-    """
-    text = "\n".join(Path(f).read_text(encoding="utf-8") for f in lockfiles)
-    if FAST_CHECK.search(text):
-        print("fast-check")
-    if VITEST.search(text):
-        print("vitest")
-    return 0
+@dataclass(frozen=True)
+class Profile:
+    """What a task runs the properties with."""
+
+    label: str
+    # None for the audit, which draws or is given one; "" for the lint.
+    seed: str | None
+    runs: int
+
+
+PROFILES = {
+    # Fixed: the gate is deterministic. The number is the testing
+    # standard's issue (#1336), and nothing else about it matters.
+    "gate": Profile("test:typescript-properties", "1336", 200),
+    "audit": Profile("audit:typescript-properties", None, 10000),
+    "lint": Profile("lint:typescript-properties", "", 0),
+}
 
 
 def _quoted_end(text: str, i: int) -> int:
@@ -449,11 +499,26 @@ def time_bounds(name: str, text: str) -> list[str]:
     ]
 
 
-def lint(files: list[str]) -> int:
+def carried(lockfiles: list[str]) -> set[str]:
+    """Read what the lockfiles carry of fast-check and vitest.
+
+    Returns:
+        `fast-check` and/or `vitest`, for what any lockfile pins.
+
+    """
+    text = "\n".join(Path(f).read_text(encoding="utf-8") for f in lockfiles)
+    return {
+        name
+        for name, pattern in (("fast-check", FAST_CHECK), ("vitest", VITEST))
+        if pattern.search(text)
+    }
+
+
+def lint_findings(files: list[str]) -> list[str]:
     """Name each import outside a property file and each restatement.
 
     Returns:
-        0 when clean, 1 with a finding.
+        One line per finding; empty when clean.
 
     """
     findings = []
@@ -484,20 +549,17 @@ def lint(files: list[str]) -> int:
                     " count and time bound own every property"
                 )
         findings.extend(time_bounds(name, text))
-    for finding in findings:
-        print(finding)
-    return 1 if findings else 0
+    return findings
 
 
-def stage(scratch: str, config: str | None, files: list[str]) -> int:
+def stage(scratch: Path, config: str | None, files: list[str]) -> Path:
     """Write the wrapper config and the setup file into `scratch`.
 
     Returns:
-        0.
+        The wrapper config's path.
 
     """
-    out = Path(scratch)
-    setup = out / "org-property-setup.mts"
+    setup = scratch / "org-property-setup.mts"
     setup.write_text(SETUP, encoding="utf-8")
     if config:
         target = json.dumps(str(Path(config).resolve()))
@@ -506,7 +568,8 @@ def stage(scratch: str, config: str | None, files: list[str]) -> int:
     else:
         import_line = "// The repository has no vitest config."
         config_expr = "{}"
-    (out / "org-property.config.mts").write_text(
+    wrapper = scratch / "org-property.config.mts"
+    wrapper.write_text(
         WRAPPER.format(
             import_line=import_line,
             config_expr=config_expr,
@@ -516,7 +579,7 @@ def stage(scratch: str, config: str | None, files: list[str]) -> int:
         ),
         encoding="utf-8",
     )
-    return 0
+    return wrapper
 
 
 def report_runs(data: object) -> dict[str, int]:
@@ -565,26 +628,24 @@ def listed_files(data: object) -> set[str]:
     return out
 
 
-def verify(report: str, seeded: str, files: list[str]) -> int:
-    """Prove every property file ran, with at least one test, seeded.
+def unproven(report: Path, seeded: Path, files: list[str]) -> list[str]:
+    """Name each property file not proven to have run, with a test, seeded.
 
     Returns:
-        0 when each did, 1 otherwise.
+        One line per file that did not, or the one line saying the
+        report or the seeded list cannot be read; empty when each did.
 
     """
     try:
-        ran = report_runs(decoded.load_json(Path(report).read_bytes()))
+        ran = report_runs(decoded.load_json(report.read_bytes()))
     except OSError as err:
-        print(f"no vitest JSON report at {report} ({err.__class__.__name__})")
-        return 1
+        return [f"no vitest JSON report at {report} ({err.__class__.__name__})"]
     except decoded.UndecodableError as err:
-        print(f"no vitest JSON report at {report} ({err})")
-        return 1
+        return [f"no vitest JSON report at {report} ({err})"]
     try:
-        lines = Path(seeded).read_text(encoding="utf-8").splitlines()
+        lines = seeded.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError) as err:
-        print(f"no seeded list at {seeded} ({err.__class__.__name__})")
-        return 1
+        return [f"no seeded list at {seeded} ({err.__class__.__name__})"]
     under_seed = {str(Path(line).resolve()) for line in lines if line}
     found = []
     for name in files:
@@ -593,109 +654,303 @@ def verify(report: str, seeded: str, files: list[str]) -> int:
             found.append(f"{name}: did not run, or ran no test")
         elif path not in under_seed:
             found.append(f"{name}: ran without the belt's seed")
-    for finding in found:
-        print(finding)
-    return 1 if found else 0
+    return found
 
 
-def collected(listing: str, files: list[str]) -> int:
+def leaked(listing: Path, files: list[str]) -> list[str]:
     """Name each property file the repository's own vitest run collects.
 
+    A listing that cannot be read raises OSError, and one that is not
+    vitest's raises `decoded.UndecodableError`, each for the caller to
+    name.
+
     Returns:
-        0 when none is, 1 when one is or the listing cannot be read.
+        Those files, in the order given.
 
     """
+    found = listed_files(decoded.load_json(listing.read_bytes()))
+    return [f for f in files if str(Path(f).resolve()) in found]
+
+
+def seed_of(profile: Profile) -> str:
+    """Name the seed this run takes: the gate's, or the audit's.
+
+    Returns:
+        The gate's fixed seed; for the audit ORG_PROPERTY_SEED, or a
+        fresh one when it is unset or empty.
+
+    """
+    if profile.seed is not None:
+        return profile.seed
+    return os.environ.get("ORG_PROPERTY_SEED") or str(secrets.randbelow(SEED_BOUND))
+
+
+def lint(label: str) -> int:
+    """Hold every tracked source to the design conditions.
+
+    Returns:
+        0 when clean or skipped, 1 on a finding.
+
+    """
+    sources = tracked.tracked(NOT_VENDORED, *SOURCES)
+    if not sources:
+        print(f"{label}: no TypeScript or JavaScript tracked, skipped")
+        return 0
+    found = lint_findings(sources)
+    if found:
+        writer.finding(
+            "",
+            "properties live in *.prop.test.* files and take the belt's bounds:",
+            found,
+        )
+        return 1
+    print(f"{label}: {len(sources)} file(s) clean")
+    return 0
+
+
+def runner(pins: set[str]) -> Path | None:
+    """Find the repository's own vitest, refusing by name where there is none.
+
+    Returns:
+        Its path, or None after the finding.
+
+    """
+    if "vitest" not in pins:
+        writer.finding(
+            "",
+            "*.prop.test.* tracked but the lockfile pins no vitest —",
+            ["the leg runs properties with the repository's own vitest (#1549)"],
+        )
+        return None
+    vitest = Path.cwd() / RUNNER
+    if not os.access(vitest, os.X_OK):
+        writer.finding(
+            "",
+            "vitest is in the lockfile but not installed — install from the",
+            ["lockfile first (pnpm install --frozen-lockfile, or npm ci)"],
+        )
+        return None
+    return vitest
+
+
+def collects_none(vitest: Path, scratch: Path, files: list[str], config: str) -> bool:
+    """Ask vitest whether the repository's own run collects a property file.
+
+    Returns:
+        True when it collects none; False after the finding.
+
+    """
+    listing = scratch / "collected.json"
+    listed = subprocess.run(
+        [vitest, "list", "--filesOnly", f"--json={listing}", "--root", Path.cwd()],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    if listed.returncode != 0:
+        writer.finding(
+            "",
+            "vitest could not list the files the repository's own config collects:",
+            listed.stdout.splitlines(),
+        )
+        return False
     try:
-        found = listed_files(decoded.load_json(Path(listing).read_bytes()))
+        found = leaked(listing, files)
     except OSError as err:
-        print(f"no readable vitest file list at {listing} ({err.__class__.__name__})")
-        return 1
+        writer.finding(
+            "",
+            f"no readable vitest file list at {listing} ({err.__class__.__name__})",
+        )
+        return False
     except decoded.UndecodableError as err:
-        print(f"no readable vitest file list at {listing} ({err})")
-        return 1
-    leaked = [f for f in files if str(Path(f).resolve()) in found]
-    for name in leaked:
-        print(name)
-    return 1 if leaked else 0
+        writer.finding("", f"no readable vitest file list at {listing} ({err})")
+        return False
+    if found:
+        writer.finding(
+            "",
+            "the repository's own vitest run collects these property files,",
+            [
+                "so its test task runs them a second time with no seed:",
+                *(f"  {name}" for name in found),
+                (
+                    "add the property pattern to test.exclude in"
+                    f" {config or 'a vitest.config.ts'}, beside vitest's"
+                ),
+                "defaults (configDefaults from vitest/config):",
+                '  exclude: [...configDefaults.exclude, "**/*.prop.test.*"],',
+            ],
+        )
+        return False
+    return True
 
 
-def share(files: list[str]) -> int:
-    """Print the property files this shard runs, NUL-separated.
+def share(label: str, files: list[str]) -> list[str] | None:
+    """Cut this shard's property files (#2160), saying what it kept.
 
     Returns:
-        0; 2 after naming an ORG_SHARD that is not k/n.
+        The files this shard runs: every file where no shard is named;
+        None after the finding when ORG_SHARD is not k/n.
 
     """
     try:
-        named = shard.read()
-    except SystemExit:
-        return EXIT_USAGE
-    if named is None:
-        mine = files
+        named = shard.parse(os.environ.get(shard.VARIABLE, ""))
+    except shard.ShardError as err:
+        writer.finding("", str(err))
+        return None
+    if named is None or named == (1, 1):
+        return files
+    k, n = named
+    mine = sorted(files)[k - 1 :: n]
+    shard.report("typescript-properties", "", files, mine)
+    spec = f"{k}/{n}"
+    if mine:
+        print(f"{label}: shard {spec}, {len(mine)} of {len(files)} file(s)")
     else:
-        k, n = named
-        mine = sorted(files)[k - 1 :: n]
-        shard.report("typescript-properties", "", files, mine)
-    sys.stdout.write("".join(f"{f}\0" for f in mine))
+        print(f"{label}: shard {spec} holds none of the {len(files)} file(s), skipped")
+    return mine
+
+
+@dataclass(frozen=True)
+class Ran:
+    """One run of the property files: what vitest is handed."""
+
+    label: str
+    seed: str
+    runs: int
+    config: str
+    vitest: Path
+    wrapper: Path
+    scratch: Path
+    files: list[str]
+
+
+def run(name: str) -> int:
+    """Run one task's properties, or its lint.
+
+    Returns:
+        0 when clean or skipped, 1 on a finding, vitest's status when it
+        fails, 2 on a malformed seed or shard.
+
+    """
+    profile = PROFILES[name]
+    label = profile.label
+    # The task this command reports for, where mise named none (#1934).
+    os.environ.setdefault("MISE_TASK_NAME", label)
+    # The lint takes no seed: "" passes, and only a given one can fail.
+    seed = seed_of(profile)
+    if not re.fullmatch(r"[0-9]*", seed):
+        writer.finding(
+            "", f"ORG_PROPERTY_SEED must be a non-negative integer, got '{seed}'"
+        )
+        return EXIT_USAGE
+    pins = carried(tracked.tracked(*LOCKFILES))
+    if "fast-check" not in pins:
+        print(f"{label}: no fast-check in a tracked lockfile, skipped")
+        return 0
+    if name == "lint":
+        return lint(label)
+    files = tracked.tracked(NOT_VENDORED, *PROPERTY_FILES)
+    if not files:
+        print(f"{label}: no *.prop.test.{{ts,tsx,mts,cts}} tracked, skipped")
+        return 0
+    return properties(name, seed, pins, files)
+
+
+def properties(name: str, seed: str, pins: set[str], files: list[str]) -> int:
+    """Run the property files: the gate's question first, then the run.
+
+    Returns:
+        0 when every file held or the shard holds none, 1 on a finding,
+        vitest's status when it fails, 2 on a malformed shard.
+
+    """
+    profile = PROFILES[name]
+    label = profile.label
+    vitest = runner(pins)
+    if vitest is None:
+        return 1
+    config = next((c for c in CONFIGS if tracked.has(c)), "")
+    with tempfile.TemporaryDirectory() as named:
+        scratch = Path(named)
+        wrapper = stage(scratch, config, files)
+        if name == "gate" and not collects_none(vitest, scratch, files, config):
+            return 1
+        if name == "audit":
+            print(f"{label}: seed {seed} (reproduce: ORG_PROPERTY_SEED={seed})")
+        mine = share(label, files)
+        if mine is None:
+            return EXIT_USAGE
+        if not mine:
+            return 0
+        return held(
+            Ran(label, seed, profile.runs, config, vitest, wrapper, scratch, mine),
+            audit=name == "audit",
+        )
+
+
+def held(ran: Ran, *, audit: bool) -> int:
+    """Run the files under the belt's seed and prove each ran, seeded.
+
+    Returns:
+        0 when every file held, vitest's status when it fails, 1 when a
+        file is not proven to have run seeded.
+
+    """
+    print(
+        f"{ran.label}: seed {ran.seed}, {ran.runs} runs per property,"
+        f" {ran.config or 'no vitest config'}",
+        flush=True,
+    )
+    report = ran.scratch / "report.json"
+    # Each property file's setup appends its path here; `unproven` reds
+    # a file that ran and is not in it (#2104).
+    seeded = ran.scratch / "seeded"
+    seeded.touch()
+    status = subprocess.run(
+        [ran.vitest, "run", "--root", Path.cwd(), "-c", ran.wrapper, *ran.files],
+        env=os.environ
+        | {
+            "ORG_PROPERTY_SEED": ran.seed,
+            "ORG_PROPERTY_RUNS": str(ran.runs),
+            "ORG_PROPERTY_REPORT": str(report),
+            "ORG_PROPERTY_SEEDED": str(seeded),
+        },
+        check=False,
+    ).returncode
+    if status != 0:
+        if audit:
+            writer.finding(
+                "",
+                f"seed {ran.seed} — commit each counterexample above as a fixed",
+                ["example of its property, with its fix, and the gate replays it"],
+            )
+        # A vitest killed by a signal reads as a shell reads it.
+        return SIGNALLED - status if status < 0 else status
+    found = unproven(report, seeded, ran.files)
+    if found:
+        writer.finding("", "not every property file ran:", found)
+        return 1
+    print(f"{ran.label}: every property file held")
     return 0
 
 
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
-    mode: str
-    files: list[str]
-    scratch: str = ""
-    config: str | None = None
-    report: str = ""
-    seeded: str = ""
-    listing: str = ""
-
-
-def parser() -> argparse.ArgumentParser:
-    """Name the six subcommands and their arguments.
-
-    Returns:
-        The parser.
-
-    """
-    named = argparse.ArgumentParser(
-        prog="belt typescript-properties",
-        description="A repository's fast-check properties, under the belt's seed",
-    )
-    modes = named.add_subparsers(dest="mode", required=True)
-    for mode, at_least in (("locked", "+"), ("lint", "*"), ("share", "+")):
-        modes.add_parser(mode).add_argument("files", nargs=at_least, metavar="FILE")
-    staging = modes.add_parser("stage", help="property files on stdin")
-    staging.add_argument("scratch", metavar="DIR")
-    staging.add_argument("config", nargs="?", metavar="CONFIG")
-    staging.set_defaults(files=list[str]())
-    verifying = modes.add_parser("verify")
-    verifying.add_argument("report", metavar="REPORT")
-    verifying.add_argument("seeded", metavar="SEEDED")
-    verifying.add_argument("files", nargs="+", metavar="FILE")
-    collecting = modes.add_parser("collected")
-    collecting.add_argument("listing", metavar="LIST")
-    collecting.add_argument("files", nargs="+", metavar="FILE")
-    return named
+    profile: str
 
 
 def main(argv: list[str]) -> int:
-    """Dispatch a subcommand.
+    """Run the named task's properties, or its lint.
 
     Returns:
-        The subcommand's exit status; argparse's 2 on a usage error.
+        The run's status; argparse's 2 on a usage error.
 
     """
-    args = parser().parse_args(argv, namespace=Args())
-    if args.mode == "locked":
-        return locked(args.files)
-    if args.mode == "lint":
-        return lint(args.files)
-    if args.mode == "stage":
-        return stage(args.scratch, args.config, stdin_paths())
-    if args.mode == "verify":
-        return verify(args.report, args.seeded, args.files)
-    if args.mode == "collected":
-        return collected(args.listing, args.files)
-    return share(args.files)
+    parser = argparse.ArgumentParser(
+        prog="belt typescript-properties", description=__doc__.splitlines()[0]
+    )
+    parser.add_argument("profile", choices=("audit", "gate", "lint"))
+    return run(parser.parse_args(argv, namespace=Args()).profile)

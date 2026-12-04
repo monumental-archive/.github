@@ -3947,12 +3947,10 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     (`test_prepare_release.py`); the upgrade-script generator's whole
     statement-classification table and its psql-guard arithmetic
     (`test_upgrade_script.py`); and the applicability and
-    input-validation branches of `record-draft.sh`
-    (`test_release_guards.py`), and `belt rust-build`'s,
-    `belt derive-coverage-floor`'s,
-    `belt release-pr`'s and `belt tag-release`'s
-    (`test_rust_build.py`, `test_coverage_figures.py`,
-    `test_release_pr.py`,
+    input-validation branches of `belt rust-build`, `belt record-draft`,
+    `belt derive-coverage-floor`, `belt release-pr` and
+    `belt tag-release` (`test_rust_build.py`, `test_record_draft.py`,
+    `test_coverage_figures.py`, `test_release_pr.py`,
     `test_tag_release.py`). Mutation-checked,
     not trusted: eight deliberate defects in the generator, each caught
     by the row that claims it.
