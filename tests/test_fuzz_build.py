@@ -155,7 +155,7 @@ STALE_HEAD = (
 STALE_REMEDY = (
     "  fuzz/ is its own workspace: its lock names the parent crate's "
     "version and\n"
-    "  the release script refreshes it (release/prepare-release.sh)\n"
+    "  the release step refreshes it (belt prepare-release)\n"
     "  fix locally with: cargo update --workspace --manifest-path "
     "fuzz/Cargo.toml\n"
 )

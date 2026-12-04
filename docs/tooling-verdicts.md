@@ -3939,7 +3939,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     predecessor search over a recorded forge listing
     (`tests/release/test_generate_pgrx_upgrade.py`, including the three tag
     histories an import can arrive with); the derive-notes input
-    contract and `prepare-release.sh`'s own tree refusals
+    contract and `belt prepare-release`'s own tree refusals
     (`test_prepare_release.py`); the upgrade-script generator's whole
     statement-classification table and its psql-guard arithmetic
     (`test_upgrade_script.py`); and the applicability and

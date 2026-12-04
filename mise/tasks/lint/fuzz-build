@@ -56,7 +56,7 @@ if ! probe=$(cargo metadata --locked --manifest-path fuzz/Cargo.toml --format-ve
   if [[ ${probe} == *"--locked was passed to prevent this"* ]]; then
     org_finding "" "fuzz/Cargo.lock is stale — it would be rewritten by the build" \
       "fuzz/ is its own workspace: its lock names the parent crate's version and" \
-      "the release script refreshes it (release/prepare-release.sh)" \
+      "the release step refreshes it (belt prepare-release)" \
       "fix locally with: cargo update --workspace --manifest-path fuzz/Cargo.toml"
   else
     org_finding "" "the fuzz manifest does not resolve — cargo says:"

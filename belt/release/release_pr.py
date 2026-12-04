@@ -10,7 +10,7 @@ writes nothing.
 OPEN makes no release decisions (stele#155). The version, the commit
 subject, the files the commit carries, the branch it lands on and the
 staging ref it is built through are all read from the plan document
-prepare-release.sh emitted. What remains is API plumbing, and it is here
+`belt prepare-release` emitted. What remains is API plumbing, and it is here
 rather than in the engine because it is capability, not judgment. Its
 inputs, from the environment as the step sets them: `PLAN`, `GH_TOKEN`
 (the tag-mint App token), `GITHUB_REPOSITORY`, `GITHUB_SHA`, `APP_SLUG`,
@@ -49,7 +49,7 @@ still open is stale by definition (opened before its own merge landed,
 or for a fix since reverted), and merging it would tag a version that
 exists or one main no longer holds. So it is closed, with one comment
 saying why. The branch is left; the next release overwrites it. The
-branch name is `RELEASE_BRANCH`, prepare-release.sh's step output, never
+branch name is `RELEASE_BRANCH`, `belt prepare-release`'s step output, never
 the plan's: a nothing plan names no branch (stele v0.22.0 emits
 `{"schema":7,"release":false}`).
 """
@@ -68,7 +68,7 @@ from belt.release import forge
 _PLANNED_AT = re.compile(r"^Planned-At: ([0-9a-f]{40})$", re.MULTILINE)
 
 OPEN_INPUTS = (
-    ("PLAN", "the plan document prepare-release.sh emitted"),
+    ("PLAN", "the plan document belt prepare-release emitted"),
     ("GH_TOKEN", "the tag-mint App token, not GITHUB_TOKEN"),
     ("GITHUB_REPOSITORY", ""),
     ("GITHUB_SHA", ""),
