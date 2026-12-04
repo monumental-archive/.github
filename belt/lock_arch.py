@@ -9,25 +9,28 @@ an x86_64 binary's checksum (#811). That is a pin describing a platform
 other than the one it names, and it is silent — the install succeeds,
 the binary runs under emulation, and the lock looks complete.
 
-Reads lock paths on stdin, NUL-separated (`org_tracked`, #1986).
-Prints one TAB-separated candidate per disagreeing entry:
+Reads lock paths on stdin, NUL-separated (`org_tracked`, #1986), and
+finds every entry whose asset names another architecture than its key.
+Offline, that cannot tell two cases apart: a native asset EXISTS and
+was not chosen (a defect), or upstream ships none for that platform
+and emulation is the only thing on offer (not a defect). So each
+candidate's release is asked, through `gh api`, which assets it
+publishes. That is why this is an `audit:*` and not a `lint:*` — the
+answer lives in a release listing, not in the diff.
 
-    lock  tool  platform  declared  asset  repo  tag  native_regex
-
-The caller resolves `native_regex` against the release's real asset list
-to separate the two cases this cannot tell apart offline: a native asset
-EXISTS and was not chosen (a defect), or upstream ships none for that
-platform and emulation is the only thing on offer (not a defect). That
-second case is why this is an `audit:*` and not a `lint:*` — the answer
-lives in a release listing, not in the diff.
-
-Prints nothing when every entry agrees.
+Red on any entry whose release publishes a native asset, and on any
+listing that cannot be read: not judged is not passed.
 """
 
 import argparse
 import pathlib
+import re
+import shutil
+import subprocess
 import sys
+from typing import NamedTuple
 
+from belt import findings
 from belt.decoded import UndecodableError, as_object, is_object, load_toml
 from belt.tracked import stdin_paths
 
@@ -155,13 +158,26 @@ def release_source(url: str) -> tuple[str, str] | None:
     return (repo, tail.rsplit("/", 1)[0])
 
 
-def entry_line(
+class Candidate(NamedTuple):
+    """One lock entry whose asset names another architecture than its key."""
+
+    lock: pathlib.Path
+    tool: str
+    platform: str
+    declared: str
+    asset: str
+    repo: str
+    tag: str
+    native: str
+
+
+def entry(
     lock_path: pathlib.Path, tool: str, key: str, value: object
-) -> str | None:
+) -> Candidate | None:
     """Judge one platform entry of one tool.
 
     Returns:
-        A candidate line when the asset contradicts the key, or None —
+        A candidate when the asset contradicts the key, or None —
         which covers agreement and every case that cannot be judged at
         all: a key that is not a platform, an entry with no URL, an
         unrecognised platform, an asset naming no architecture, and a
@@ -188,8 +204,8 @@ def entry_line(
     if source is None:
         return None
     repo, tag = source
-    return "\t".join((
-        str(lock_path),
+    return Candidate(
+        lock_path,
         tool,
         platform_key,
         f"{os_family}/{arch_family}",
@@ -197,14 +213,14 @@ def entry_line(
         repo,
         tag,
         native_regex(os_family, arch_family),
-    ))
+    )
 
 
-def candidates(lock_path: pathlib.Path) -> list[str]:
+def candidates(lock_path: pathlib.Path) -> list[Candidate]:
     """Find every entry in one lock whose asset contradicts its key.
 
     Returns:
-        Ready-to-print TAB-separated candidate lines.
+        The candidates, tool by tool and key by key.
 
     """
     try:
@@ -213,35 +229,117 @@ def candidates(lock_path: pathlib.Path) -> list[str]:
     except (OSError, UndecodableError) as exc:
         print(f"lock-arch: cannot read {lock_path}: {exc}", file=sys.stderr)
         return []
-    lines: list[str] = []
+    found: list[Candidate] = []
     for tool, entries in sorted(tools.items()):
         blocks: list[object] = entries if isinstance(entries, list) else [entries]
         for block in blocks:
             if not is_object(block):
                 continue
             for key, value in sorted(block.items()):
-                line = entry_line(lock_path, tool, key, value)
-                if line is not None:
-                    lines.append(line)
-    return lines
+                candidate = entry(lock_path, tool, key, value)
+                if candidate is not None:
+                    found.append(candidate)
+    return found
+
+
+def release_assets(gh: str, repo: str, tag: str) -> list[str] | None:
+    """Ask a release which assets it publishes, through `gh api`.
+
+    Returns:
+        The asset names, or None when the listing did not read.
+
+    """
+    done = subprocess.run(
+        [gh, "api", f"repos/{repo}/releases/tags/{tag}", "--jq", ".assets[].name"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        return None
+    return done.stdout.splitlines()
+
+
+def judge(gh: str, found: list[Candidate]) -> int:
+    """Ask each candidate's release whether a native asset exists.
+
+    Returns:
+        0 when every candidate's release publishes no native asset, 1
+        when one does or a listing did not read.
+
+    """
+    failed = ""
+    for c in found:
+        assets = release_assets(gh, c.repo, c.tag)
+        if assets is None:
+            findings.finding(
+                "",
+                f"CANNOT_JUDGE {c.repo}@{c.tag} — the release listing did not read",
+                [
+                    (
+                        "(rate limit, or a tag that no longer exists)."
+                        " Not judged, not passed."
+                    )
+                ],
+            )
+            return 1
+        native = next(
+            (a for a in assets if re.search(c.native, a, re.IGNORECASE)), None
+        )
+        if native is None:
+            print(
+                f"audit:lock-arch: {c.tool} [{c.platform}] resolves {c.asset};"
+                f" {c.repo}@{c.tag}"
+            )
+            print(f"  publishes no {c.declared} asset at all, so emulation is the only")
+            print("  thing upstream offers — not a defect.")
+            continue
+        failed = f"{failed} {c.tool}[{c.platform}]"
+        findings.finding(
+            "",
+            f"{c.tool} [{c.platform}] in {c.lock} resolves {c.asset},",
+            [
+                f"but {c.repo}@{c.tag} publishes {native} — the lock names an",
+                "architecture it does not carry.",
+            ],
+        )
+    if failed:
+        findings.finding(
+            "",
+            f"lock entries naming an architecture they do not carry:{failed}",
+            [
+                "a native asset exists for each. Correct the resolution — the belt's",
+                "mise/aqua-registry.yaml is the delivered channel for an aqua package.",
+            ],
+        )
+        return 1
+    print("audit:lock-arch: ok")
+    return 0
 
 
 def main(argv: list[str]) -> int:
-    """Emit a candidate line for every disagreeing lock entry on stdin.
+    """Judge every lock on stdin against the releases its entries name.
 
     Returns:
-        0 always — finding a candidate is a report, not a failure. The
-        caller decides, once it has asked the release what it publishes.
+        0 when no lock names an architecture it does not carry, 1 when
+        one does, a release cannot be asked, or gh is missing.
 
     """
     argparse.ArgumentParser(
         prog="belt lock-arch",
-        description="Emit a candidate line for every disagreeing lock entry on stdin",
+        description="Judge every lock on stdin against the releases it names",
     ).parse_args(argv)
+    gh = shutil.which("gh")
+    if gh is None:
+        findings.finding(
+            "",
+            "gh is missing — CANNOT_JUDGE. This check asks a",
+            ["release which assets it published; without gh it cannot ask."],
+        )
+        return 1
+    found: list[Candidate] = []
     for name in stdin_paths():
         path = pathlib.Path(name)
-        if not path.is_file():
-            continue
-        for line in candidates(path):
-            print(line)
-    return 0
+        if path.is_file():
+            found.extend(candidates(path))
+    return judge(gh, found)

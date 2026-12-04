@@ -10,7 +10,7 @@ generated platform keys and release asset names:
   have named.
 - Round trip (T): a release download URL reads back as the repository
   and tag it was built from.
-- Refusal (R): `entry_line` judges any value under any key and
+- Refusal (R): `entry` judges any value under any key and
   answers with a candidate or None, never a traceback.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
@@ -73,7 +73,7 @@ def test_own_architecture_is_never_a_candidate(
     """Any spelling, either order: agreement."""
     name = data.draw(asset(os_family, arch))
     value = {"url": url(*source, name)}
-    assert la.entry_line(LOCK, "t", f"platforms.{os_family}-{arch}", value) is None
+    assert la.entry(LOCK, "t", f"platforms.{os_family}-{arch}", value) is None
 
 
 @given(st.data(), OS, ARCH, SOURCE)
@@ -84,14 +84,12 @@ def test_another_architecture_always_is(
     other = "arm64" if arch == "x64" else "x64"
     name = data.draw(asset(os_family, other))
     value = {"url": url(*source, name)}
-    line = la.entry_line(LOCK, "t", f"platforms.{os_family}-{arch}", value)
-    if line is None:
+    found = la.entry(LOCK, "t", f"platforms.{os_family}-{arch}", value)
+    if found is None:
         pytest.fail(name)
-    fields = line.split("\t")
-    named = [name, *source]
-    assert fields[4:7] == named
+    assert (found.asset, found.repo, found.tag) == (name, *source)
     native = data.draw(asset(os_family, arch))
-    assert re.search(fields[7], native.lower()), (fields[7], native)
+    assert re.search(found.native, native.lower()), (found.native, native)
 
 
 # A release URL names its repository and tag.
@@ -134,7 +132,7 @@ ENTRY: st.SearchStrategy[object] = st.one_of(
     st.one_of(st.text(max_size=30), st.text(max_size=20).map("platforms.{}".format)),
     ENTRY,
 )
-def test_entry_line_answers_anything(key: str, value: object) -> None:
-    """A candidate line or None."""
-    line = la.entry_line(LOCK, "t", key, value)
-    assert line is None or line.startswith("mise.lock\t")
+def test_entry_answers_anything(key: str, value: object) -> None:
+    """A candidate or None."""
+    found = la.entry(LOCK, "t", key, value)
+    assert found is None or found.lock == LOCK
