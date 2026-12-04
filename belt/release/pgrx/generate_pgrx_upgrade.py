@@ -33,7 +33,7 @@ other SQL; it is folded into the derived script (and removed by the
 release commit), and the round-trip proof applies to it like everything
 else.
 
-Expects the working tree AFTER prepare-release.sh: manifests already
+Expects the working tree AFTER `belt prepare-release`: manifests already
 carry the version, so the candidate build names its schema correctly.
 `--version` is the bumped version, `--prev-manifest` the pre-bump
 manifest version (cross-checked against the upgrade graph), `--repo`

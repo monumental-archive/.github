@@ -5,8 +5,6 @@ files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CA
   echo "lint:actions-allowed: no workflows or actions, skipped"
   exit 0
 }
-# shellcheck source=mise/identity.sh
-. "${ORG_BELT_DIR:?}/identity.sh"
-canon_owner=$(org_identity owner)
+canon_owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
 # The one list, and the judgement: belt/actions_allowed.py.
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" actions-allowed lint --owner "${canon_owner}" "${files[@]}"

@@ -291,6 +291,6 @@ mise trust && mise install && mise run hooks:install
 ```
 
 And per migration: attach the org security configuration (transferred
-repos do not inherit the default) and run `settings/repo-baseline.sh
-apply`. Rulesets need nothing — they are org-level, scope `~ALL`, and
-cover a repository the moment it lands.
+repos do not inherit the default) and run `belt repo-baseline apply`
+from the `.github` checkout. Rulesets need nothing — they are
+org-level, scope `~ALL`, and cover a repository the moment it lands.

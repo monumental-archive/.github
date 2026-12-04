@@ -15,9 +15,7 @@ command -v gh > /dev/null || {
   org_finding "" "gh missing"
   exit 1
 }
-# shellcheck source=mise/identity.sh
-. "${ORG_BELT_DIR:?}/identity.sh"
-signer_wf=$(org_identity signer-workflow)
+signer_wf=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity signer-workflow)
 signer_repo="${signer_wf%%/.github/*}"
 signer_path="${signer_wf#"${signer_repo}"/}"
 if ! signer=$(gh api "repos/${signer_repo}/contents/${signer_path}" \

@@ -125,10 +125,10 @@ mechanism; there is no tooling behind it.
 
 ## The audit-claims contract (#240, #266, #290, #310)
 
-Every checking task — `audit:*`, `settings/repo-baseline.sh check`, and
+Every checking task — `audit:*`, `belt repo-baseline check`, and
 anything that walks a population — must satisfy three properties, learned
 the hard way seven separate times (`claims.sh` #240, `audit:source-vsa`
-issue #266, `generate-sbom.sh`, `repo-baseline.sh` #290 finding 7,
+issue #266, `generate-sbom.sh`, the repository baseline #290 finding 7,
 `audit:actions` and the baseline output #310 findings 2–3, and
 `audit:drafts` #604):
 

@@ -46,7 +46,7 @@ CALLER = "fix:citation"
 OUT = "CITATION.cff"
 PLACEHOLDER = "<SPDX expression>"
 GIT = shutil.which("git") or "git"
-# The stamped date, quoted or not: release/prepare-release.sh writes it
+# The stamped date, quoted or not: `belt prepare-release` writes it
 # bare, a hand edit may quote it.
 RELEASED = re.compile(r'date-released: "?([0-9-]*)"?')
 HEADER = """\
@@ -175,8 +175,8 @@ def render(licence: str, person: str, repo_url: str, kept: Kept) -> str:
 
     """
     family, given = names(person)
-    # date-released unquoted deliberately: release/prepare-release.sh's
-    # sed rewrites the whole line unquoted at every release, and the
+    # date-released unquoted deliberately: `belt prepare-release` rewrites
+    # the whole line unquoted at every release, and the
     # render must byte-match what the stamper writes or lint:citation
     # reddens every release PR (measured on canon v1.20.0's).
     text = (

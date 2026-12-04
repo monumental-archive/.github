@@ -204,10 +204,10 @@ jobs:
           cache: false
 
       - name: Prepare the release
-        # No token: prepare-release.sh derives the plan from the local
+        # No token: `belt prepare-release` derives the plan from the local
         # history and writes the tree it names, reaching no forge.
         id: prepare
-        run: .org-canon/release/prepare-release.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt prepare-release'
 
       - name: Derive and prove pgrx upgrade scripts
         # Upgrade SQL is a build product, never authored (#132): derived

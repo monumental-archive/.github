@@ -5,7 +5,5 @@ files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CA
   echo "audit:actions: no workflows, skipped"
   exit 0
 }
-# shellcheck source=mise/identity.sh
-. "${ORG_BELT_DIR:?}/identity.sh"
-signer_wf=$(org_identity signer-workflow)
+signer_wf=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity signer-workflow)
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" zizmor-signer --signer-workflow "${signer_wf}" --persona=auditor "${files[@]}"

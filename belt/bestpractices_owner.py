@@ -6,22 +6,20 @@ monumental-archive-db wore project 13998, which passes, and whose
 `repo_url` names `github.com/CarlAllenn/monumental-archive-db`: a shield
 bound to another repository's entry is a claim about that repository.
 
-The project JSON, as bestpractices.dev serves it, arrives on stdin; the
-repository wearing the shield is the one argument. The comparison
-ignores case, one trailing slash and one trailing `.git`, and nothing
-else: a redirect from an old owner is still a mismatch, because the
-entry still names the old owner.
+`verdict` takes the project JSON as bestpractices.dev serves it and the
+repository wearing the shield; `audit:badges` (belt/audit_badges.py)
+asks it in process. The comparison ignores case, one trailing slash and
+one trailing `.git`, and nothing else: a redirect from an old owner is
+still a mismatch, because the entry still names the old owner.
 
-Exit 0 when the entry is the wearer's. Exit 1 with one line naming both
-URLs when it is not, or when the entry names no repository at all.
+It answers None when the entry is the wearer's, and one line naming
+both URLs when it is not, or when the entry names no repository at all.
 """
 
-import argparse
 from dataclasses import dataclass
 from typing import Self
 
 from belt import decoded
-from belt.typed_std import NoStdinError, stdin_text
 
 
 def normalised(url: str) -> str:
@@ -78,37 +76,19 @@ def finding(entry: Entry, wearer: str) -> str | None:
     )
 
 
-class Args(argparse.Namespace):
-    """The arguments, typed as the parser declares them."""
-
-    wearer: str
-
-
-def main(argv: list[str]) -> int:
-    """Read the entry from stdin and judge it against the argument.
+def verdict(text: str, wearer: str) -> str | None:
+    """Judge the issuer's answer, as text, against the wearer.
 
     Returns:
-        The process exit status.
+        None when the entry is the wearer's, else the one line saying
+        why not: the answer is not JSON, not a project object, or not
+        the wearer's entry.
 
     """
-    parser = argparse.ArgumentParser(
-        prog="belt bestpractices-owner", description=__doc__.splitlines()[0]
-    )
-    parser.add_argument("wearer", help="https URL of the repository wearing the shield")
-    args = parser.parse_args(argv, namespace=Args())
     try:
-        entry = decoded.load_json(stdin_text())
-    except NoStdinError as err:
-        print(f"the issuer's answer cannot be read: {err}")
-        return 1
+        entry = decoded.load_json(text)
     except decoded.UndecodableError as err:
-        print(f"the issuer's answer is not JSON: {err}")
-        return 1
+        return f"the issuer's answer is not JSON: {err}"
     if not decoded.is_object(entry):
-        print("the issuer's answer is not a project object")
-        return 1
-    found = finding(Entry.of(entry), args.wearer)
-    if found is None:
-        return 0
-    print(found)
-    return 1
+        return "the issuer's answer is not a project object"
+    return finding(Entry.of(entry), wearer)

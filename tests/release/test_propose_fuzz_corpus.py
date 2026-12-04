@@ -1,59 +1,75 @@
-"""Table tests for the fuzz-corpus proposal and the signed commit (#1897).
+"""`belt propose-fuzz-corpus` against a stubbed forge (#1897).
 
-`propose-fuzz-corpus.sh` turns the scheduled search's artifact into a
-pull request. The artifact was written by the job that ran the
-repository's code, so the rows that matter most are its refusals: a
-path outside the two corpus shapes, a `..` segment and a symbolic link
-each refuse the whole artifact, by name, with nothing committed. The
-script runs against a stubbed `gh` that answers every call and records
-each one, so a row asserts exactly what was written.
+The command turns the scheduled search's artifact into a pull request.
+The artifact was written by the job that ran the repository's code, so
+the rows that matter most are its refusals: a path outside the two
+corpus shapes, a `..` segment and a symbolic link each refuse the whole
+artifact, by name, with nothing committed. Each row runs `main` in
+process against a stubbed `gh` first on PATH that answers every call
+and records each one, so a row asserts exactly what was written.
 
-`signed-commit.sh` is the shell signed-commit call (the Release PR's
-is belt/release/forge.py's, rows in test_release_pr.py): one row each
-for a signed and an unsigned answer.
+The signed commit is belt/release/forge.py's; its own rows are in
+test_release_pr.py. The two here hold that this command fails red,
+naming its commit, when the forge's answer is not a signed commit.
 
 Each row asserts the message, not just the exit status.
 """
 
+from __future__ import annotations
+
 import base64
 import os
 import shutil
-import subprocess
+import sys
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import decoded
+from belt.release import forge as release_forge
+from belt.release import propose_fuzz_corpus
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-RELEASE = support.RELEASE
-PROPOSE = RELEASE / "propose-fuzz-corpus.sh"
-SIGNED = RELEASE / "signed-commit.sh"
-# The finding writer every caller of signed-commit.sh sources (#1934).
-WRITER = RELEASE.parent / "mise" / "findings.sh"
-BASH = support.tool("bash")
+COMMAND = "propose-fuzz-corpus"
 REPO = "monumental-archive/under-test"
 OID = "c" * 40
 MAIN = "a" * 40
 BRANCH_HEAD = "b" * 40
+OUTSIDE = (
+    "outside fuzz/corpus/<target>/<file> and <dirs>/testdata/fuzz/Fuzz<Name>/<file>"
+)
 
 # gh: every call logged, one line each. A ref read answers from
 # ${STATE}/refs (`<ref> <sha>` lines) or fails; the commit read answers
 # ${STATE}/verified (default true); the commit mutation keeps its
-# request and answers ${STATE}/oid (default OID).
+# request and answers ${STATE}/oid (default OID). A call listed in
+# ${STATE}/refuse, made as a call the run cannot survive (--include),
+# is refused as the forge refused #633, and a pr
+# subcommand with a ${STATE}/pr-fails-<subcommand> file fails.
 GH = """\
 #!/usr/bin/env bash
 set -uo pipefail
 log() { printf '%s\\n' "$*" >> "${STATE}/calls"; }
 headers() {
   [[ " $* " == *" --include "* ]] || return 0
-  printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'
+  printf 'HTTP/2.0 %s\\r\\nX-Github-Request-Id: STUB:633\\r\\n\\r\\n' \\
+    "${status:-200 OK}"
+}
+refused() {
+  [[ " ${*:2} " == *" --include "* ]] || return 1
+  [[ -f ${STATE}/refuse ]] && grep -qxF "$1" "${STATE}/refuse" || return 1
+  status="403 Forbidden" headers "${@:2}"
+  echo "gh: Resource not accessible by integration (HTTP 403)" >&2
+  exit 1
 }
 if [[ $1 == api && $2 == graphql ]]; then
   cat > "${STATE}/commit-request"
   log graphql createCommitOnBranch
+  refused "graphql createCommitOnBranch" "$@"
   headers "$@"
   cat "${STATE}/oid" 2> /dev/null || echo "${OID}"
   exit 0
@@ -64,6 +80,7 @@ if [[ $1 == api ]]; then
     [[ ${!i} != --method ]] || { j=$((i + 1)); method=${!j}; }
   done
   log "${method} ${path}"
+  refused "${method} ${path}" "$@"
   case "${method} ${path}" in
     "GET repos/"*"/git/ref/heads/"*)
       ref=${path#*/git/ref/heads/}
@@ -93,7 +110,9 @@ if [[ $1 == pr ]]; then
     exit 1
   fi
   log pr "$2"
+  if [[ -f ${STATE}/pr-fails-$2 ]]; then echo "gh: HTTP 502" >&2; exit 1; fi
   if [[ $2 == list ]]; then cat "${STATE}/open" 2> /dev/null; fi
+  if [[ $2 == create ]]; then echo "https://github.com/${repo}/pull/18"; fi
   while [[ $# -gt 0 ]]; do
     [[ $1 != --body ]] || printf '%s' "$2" > "${STATE}/body"
     shift
@@ -104,6 +123,17 @@ echo "gh stub: refusing '$*'" >&2
 exit 1
 """
 
+PROPOSED: tuple[str, ...] = (
+    f"GET repos/{REPO}/git/ref/heads/fuzz-corpus",
+    f"GET repos/{REPO}/git/ref/heads/main",
+    f"POST repos/{REPO}/git/refs",
+    "GET users/org-tag-mint%5Bbot%5D",
+    "graphql createCommitOnBranch",
+    f"GET repos/{REPO}/commits/{OID}",
+    "pr list",
+    "pr create",
+)
+
 
 def same(want: list[str], got: list[str]) -> None:
     """Assert two lists of strings are equal, typed so a literal is too."""
@@ -113,9 +143,15 @@ def same(want: list[str], got: list[str]) -> None:
 class Forge:
     """A scratch directory with the stubbed gh first on PATH."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
         """Lay out the stub, its state and an empty artifact."""
-        self.make_env = env
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
         self.tmp = tmp_path
         self.state = self.tmp / "state"
         self.state.mkdir()
@@ -131,19 +167,20 @@ class Forge:
         (stubs / "gh").write_text(GH, encoding="utf-8")
         (stubs / "gh").chmod(0o755)
         (self.state / "refs").write_text(f"main {MAIN}\n", encoding="utf-8")
-        environ = self.make_env(self.tmp / "home")
-        self.env = environ | {
-            "PATH": f"{stubs}{os.pathsep}{environ.get('PATH', '')}",
+        self.env = {
+            "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
             "STATE": str(self.state),
             "OID": OID,
-            # Not a credential: the stub reads none.
-            "GH_TOKEN": "stub",
+            "GH_TOKEN": support.FAKE_CREDENTIAL,
             "GITHUB_REPOSITORY": REPO,
             "DEFAULT_BRANCH": "main",
             "APP_SLUG": "org-tag-mint",
             "CANDIDATES": str(self.artifact),
             "SUMMARIES": str(self.summaries),
+            "GITHUB_OUTPUT": str(self.tmp / "output"),
+            "ORG_FINDINGS": "",
         }
+        monkeypatch.setattr(sys, "argv", [COMMAND])
 
     def plant(self, path: str, text: str = "x") -> Path:
         """Write a file into the artifact at a repository path.
@@ -157,20 +194,26 @@ class Forge:
         where.write_text(text, encoding="utf-8")
         return where
 
-    def run_script(self, *args: str) -> subprocess.CompletedProcess[str]:
-        """Run propose-fuzz-corpus.sh.
+    def inputs(self, *unset: str) -> None:
+        """Set the step's inputs, with `unset` ones left out."""
+        for name, value in self.env.items():
+            if name in unset:
+                self.monkeypatch.delenv(name, raising=False)
+            else:
+                self.monkeypatch.setenv(name, value)
+
+    def run(self, mode: str, *unset: str) -> tuple[int, str, str]:
+        """Run one mode in process, with `unset` inputs left out.
 
         Returns:
-            The finished process.
+            The status, and what it printed to stdout and stderr.
 
         """
-        return subprocess.run(
-            [BASH, str(PROPOSE), *args],
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        self.inputs(*unset)
+        self.capfd.readouterr()
+        status = propose_fuzz_corpus.main([mode])
+        out, err = self.capfd.readouterr()
+        return status, out, err
 
     def calls(self) -> list[str]:
         """Read back the forge calls, in order.
@@ -196,27 +239,81 @@ class Forge:
 
 
 @fixture
-def forge(tmp_path: Path, env: support.Env) -> Forge:
+def forge(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Forge:
     """Give each row its own Forge.
 
     Returns:
         The row's Forge.
 
     """
-    return Forge(tmp_path, env=env)
+    return Forge(tmp_path, monkeypatch, capfd)
+
+
+@pytest.mark.parametrize(
+    ("mode", "missing", "said"),
+    [
+        (
+            "check",
+            "CANDIDATES",
+            "CANDIDATES must be set (the downloaded fuzz-corpus-candidates artifact)",
+        ),
+        (
+            "staged",
+            "CANDIDATES",
+            "CANDIDATES must be set (the downloaded fuzz-corpus-candidates artifact)",
+        ),
+        ("staged", "GITHUB_OUTPUT", "GITHUB_OUTPUT must be set"),
+        ("handover", "SUMMARY", "SUMMARY must be set"),
+        ("handover", "GITHUB_STEP_SUMMARY", "GITHUB_STEP_SUMMARY must be set"),
+        ("propose", "GH_TOKEN", "GH_TOKEN must be set (the release App token)"),
+        ("propose", "GITHUB_REPOSITORY", "GITHUB_REPOSITORY must be set"),
+        ("propose", "DEFAULT_BRANCH", "DEFAULT_BRANCH must be set"),
+        (
+            "propose",
+            "APP_SLUG",
+            "APP_SLUG must be set (the create-github-app-token app-slug output)",
+        ),
+        (
+            "propose",
+            "SUMMARIES",
+            "SUMMARIES must be set (the downloaded fuzz-corpus-summary-* tree)",
+        ),
+    ],
+)
+def test_each_required_input_is_named_when_it_is_missing(
+    forge: Forge, mode: str, missing: str, said: str
+) -> None:
+    """A mode refuses to run blind, naming the input; no forge call is made."""
+    forge.env |= {"SUMMARY": str(forge.tmp / "summary.md")}
+    forge.env |= {"GITHUB_STEP_SUMMARY": str(forge.tmp / "page")}
+    forge.plant("fuzz/corpus/parse_marker/abc")
+    status, out, err = forge.run(mode, missing)
+    assert status == 1, out
+    assert err == f"{COMMAND}: {said}\n"
+    same([], forge.calls())
+
+
+def test_a_mode_is_required(forge: Forge) -> None:
+    """No mode is argparse's usage error, listing the four."""
+    with pytest.raises(SystemExit) as stopped:
+        propose_fuzz_corpus.main([])
+    assert stopped.value.code == support.USAGE
+    assert "{handover,staged,check,propose}" in forge.capfd.readouterr().err
 
 
 def test_a_path_outside_the_corpus_shapes_is_refused_by_name(forge: Forge) -> None:
     """A workflow file beside a good seed: the whole artifact is refused."""
     forge.plant("fuzz/corpus/parse_marker/abc")
     forge.plant(".github/workflows/x.yml")
-    result = forge.run_script("propose")
-    assert result.returncode == 1, result.stdout
-    assert result.stderr == (
-        "propose-fuzz-corpus.sh: refused .github/workflows/x.yml: outside"
-        " fuzz/corpus/<target>/<file> and <dirs>/testdata/fuzz/Fuzz<Name>/<file>\n"
-        "propose-fuzz-corpus.sh: the artifact is refused whole; nothing is"
-        " committed\n"
+    status, out, err = forge.run("propose")
+    assert status == 1, out
+    assert err == (
+        f"{COMMAND}: refused .github/workflows/x.yml: {OUTSIDE}\n"
+        f"{COMMAND}: the artifact is refused whole; nothing is committed\n"
     )
     same([], forge.calls())
 
@@ -225,53 +322,88 @@ def test_a_symbolic_link_is_refused_by_name(forge: Forge) -> None:
     """A link at a corpus path is refused, and nothing is committed."""
     (forge.artifact / "fuzz/corpus/t").mkdir(parents=True)
     (forge.artifact / "fuzz/corpus/t/abc").symlink_to("/etc/passwd")
-    result = forge.run_script("propose")
-    assert result.returncode == 1, result.stdout
-    assert (
-        "propose-fuzz-corpus.sh: refused fuzz/corpus/t/abc: a symbolic link\n"
-        in result.stderr
+    status, out, err = forge.run("propose")
+    assert status == 1, out
+    assert err == (
+        f"{COMMAND}: refused fuzz/corpus/t/abc: a symbolic link\n"
+        f"{COMMAND}: the artifact is refused whole; nothing is committed\n"
     )
-    assert "nothing is committed" in result.stderr
     same([], forge.calls())
 
 
-def test_a_dot_dot_segment_is_refused_by_name(forge: Forge) -> None:
+def test_a_file_that_is_not_regular_is_refused_by_name(forge: Forge) -> None:
+    """A named pipe at a corpus path is no file to commit."""
+    (forge.artifact / "fuzz/corpus/t").mkdir(parents=True)
+    os.mkfifo(forge.artifact / "fuzz/corpus/t/abc")
+    status, out, err = forge.run("check")
+    assert status == 1, out
+    assert err == (
+        f"{COMMAND}: refused fuzz/corpus/t/abc: not a regular file\n"
+        f"{COMMAND}: the artifact is refused whole; nothing is committed\n"
+    )
+
+
+def test_a_candidates_path_that_is_no_directory_is_refused(forge: Forge) -> None:
+    """Absent, or a link to a directory: never read as the artifact."""
+    linked = forge.tmp / "linked"
+    linked.symlink_to(forge.artifact)
+    for candidates in (forge.tmp / "absent", linked):
+        forge.env["CANDIDATES"] = str(candidates)
+        status, out, err = forge.run("check")
+        assert status == 1, out
+        assert err == (
+            f"{COMMAND}: {candidates} is not the downloaded artifact directory\n"
+        )
+
+
+def test_an_artifact_that_cannot_be_listed_is_refused(forge: Forge) -> None:
+    """A directory the reader cannot open fails by name, never as empty."""
+    sealed = forge.artifact / "fuzz"
+    sealed.mkdir()
+    sealed.chmod(0)
+    try:
+        status, out, err = forge.run("check")
+    finally:
+        sealed.chmod(0o755)
+    assert status == 1, out
+    assert err == f"{COMMAND}: could not list {forge.artifact}\n"
+
+
+def test_each_path_is_held_to_the_corpus_shapes() -> None:
     """No filesystem entry is named `..`, so the reader is held directly."""
     rows = (
         ("fuzz/corpus/../x", "a '..' segment"),
         ("fuzz/corpus/t/..", "a '..' segment"),
         ("a/./testdata/fuzz/FuzzX/f", "a '.' segment"),
         ("fuzz/corpus/t/a b", "a segment outside [A-Za-z0-9._-]"),
-        (
-            "fuzz/corpus/t/x/y",
-            (
-                "outside fuzz/corpus/<target>/<file> and"
-                " <dirs>/testdata/fuzz/Fuzz<Name>/<file>"
-            ),
-        ),
+        ("fuzz/corpus/t/x/y", OUTSIDE),
+        ("fuzz/corpus/t", OUTSIDE),
+        ("testdata/fuzz/Fuzz-x/abc", OUTSIDE),
         ("fuzz/corpus/t/abc", ""),
         ("internal/policy/testdata/fuzz/FuzzLoad/crash-abc", ""),
         ("testdata/fuzz/FuzzLoad/abc", ""),
+        ("testdata/fuzz/Fuzz/abc", ""),
     )
     for path, why in rows:
-        said = subprocess.run(
-            [BASH, "-c", f'. "{PROPOSE}"; corpus_path_refusal "$1"', "t", path],
-            env=forge.env,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        assert why == said.strip()
+        assert why == propose_fuzz_corpus.corpus_path_refusal(path), path
 
 
 def test_an_empty_artifact_proposes_nothing(forge: Forge) -> None:
     """No file: refused before any call."""
-    result = forge.run_script("check")
-    assert result.returncode == 1, result.stdout
-    assert (
-        result.stderr
-        == "propose-fuzz-corpus.sh: the artifact holds no file; nothing to propose\n"
-    )
+    (forge.artifact / "fuzz/corpus/t").mkdir(parents=True)
+    status, out, err = forge.run("check")
+    assert status == 1, out
+    assert err == f"{COMMAND}: the artifact holds no file; nothing to propose\n"
+    same([], forge.calls())
+
+
+def test_a_checked_artifact_is_counted(forge: Forge) -> None:
+    """Every file at a corpus path: the count is said, and nothing called."""
+    forge.plant("fuzz/corpus/parse_marker/abc")
+    forge.plant("testdata/fuzz/FuzzLoad/f1")
+    status, out, err = forge.run("check")
+    assert status == 0, err
+    assert out == ("the artifact holds 2 corpus file(s), every one at a corpus path\n")
     same([], forge.calls())
 
 
@@ -281,20 +413,14 @@ def test_a_new_branch_is_cut_from_the_default_head(forge: Forge) -> None:
     forge.plant(
         "internal/policy/testdata/fuzz/FuzzLoad/crash-f00d", "go test fuzz v1\n"
     )
-    result = forge.run_script("propose")
-    assert result.returncode == 0, result.stderr
-    same(
-        [
-            f"GET repos/{REPO}/git/ref/heads/fuzz-corpus",
-            f"GET repos/{REPO}/git/ref/heads/main",
-            f"POST repos/{REPO}/git/refs",
-            "GET users/org-tag-mint%5Bbot%5D",
-            "graphql createCommitOnBranch",
-            f"GET repos/{REPO}/commits/{OID}",
-            "pr list",
-            "pr create",
-        ],
-        forge.calls(),
+    status, out, err = forge.run("propose")
+    assert status == 0, err
+    same(list(PROPOSED), forge.calls())
+    assert out == (
+        f"created fuzz-corpus at {MAIN}\n"
+        f"committed {OID} to fuzz-corpus, signature verified\n"
+        f"https://github.com/{REPO}/pull/18\n"
+        "opened the fuzz corpus PR\n"
     )
     sent = forge.commit()
     assert sent["expectedHeadOid"] == MAIN
@@ -327,9 +453,12 @@ def test_a_new_branch_is_cut_from_the_default_head(forge: Forge) -> None:
         [decoded.as_str(entry["contents"], "contents") for entry in added],
     )
     assert not decoded.as_array(changes["deletions"], "deletions")
-    body = (forge.state / "body").read_text(encoding="utf-8")
-    assert "- `parse_marker`: corpus 10% to 11%" in body
-    assert f"committed {OID} to fuzz-corpus, signature verified" in result.stdout
+    assert (forge.state / "body").read_text(encoding="utf-8") == (
+        "The scheduled fuzz search kept these inputs (#1897):\n\n"
+        "each raised its target's corpus coverage, or crashed it.\n\n"
+        "- `parse_marker`: corpus 10% to 11%\n\n"
+        "A crash- file keeps the gate red until its fix is pushed here."
+    )
 
 
 def test_an_unmerged_proposal_is_built_on_and_its_pr_updated(forge: Forge) -> None:
@@ -339,12 +468,120 @@ def test_an_unmerged_proposal_is_built_on_and_its_pr_updated(forge: Forge) -> No
         f"main {MAIN}\nfuzz-corpus {BRANCH_HEAD}\n", encoding="utf-8"
     )
     (forge.state / "open").write_text("17\n", encoding="utf-8")
-    result = forge.run_script("propose")
-    assert result.returncode == 0, result.stderr
+    status, out, err = forge.run("propose")
+    assert status == 0, err
     assert forge.commit()["expectedHeadOid"] == BRANCH_HEAD
-    assert f"POST repos/{REPO}/git/refs" not in forge.calls()
+    same(
+        [
+            f"GET repos/{REPO}/git/ref/heads/fuzz-corpus",
+            f"GET repos/{REPO}/git/ref/heads/fuzz-corpus",
+            *PROPOSED[3:7],
+            "pr edit",
+        ],
+        forge.calls(),
+    )
+    assert out == (
+        f"fuzz-corpus exists at {BRANCH_HEAD}; adding to it\n"
+        f"committed {OID} to fuzz-corpus, signature verified\n"
+        "updated PR #17\n"
+    )
+
+
+def test_a_refused_call_names_itself_and_stops_there(forge: Forge) -> None:
+    """A 403 says which call was refused, and nothing after it is made."""
+    rows = (
+        (f"GET repos/{REPO}/git/ref/heads/main", "read the head of main", 2),
+        (f"POST repos/{REPO}/git/refs", f"create fuzz-corpus at {MAIN}", 3),
+        ("GET users/org-tag-mint%5Bbot%5D", "read the bot user of org-tag-mint", 4),
+        (
+            "graphql createCommitOnBranch",
+            "create the fuzz corpus commit on fuzz-corpus",
+            5,
+        ),
+    )
+    forge.plant("fuzz/corpus/parse_marker/abc")
+    for refuse, what, made in rows:
+        (forge.state / "calls").unlink(missing_ok=True)
+        (forge.state / "refuse").write_text(refuse + "\n", encoding="utf-8")
+        status, out, err = forge.run("propose")
+        assert status == 1, out
+        assert err == (
+            "gh: Resource not accessible by integration (HTTP 403)\n"
+            f"{COMMAND}: could not {what}\n"
+            "  HTTP/2.0 403 Forbidden\n"
+            "  X-Github-Request-Id: STUB:633\n"
+        )
+        same(list(PROPOSED[:made]), forge.calls())
+
+
+def test_a_refused_read_of_the_existing_branch_stops_the_run(forge: Forge) -> None:
+    """The branch exists but its head cannot be read: red, by name."""
+    forge.plant("fuzz/corpus/parse_marker/abc")
+    (forge.state / "refs").write_text(
+        f"main {MAIN}\nfuzz-corpus {BRANCH_HEAD}\n", encoding="utf-8"
+    )
+    ref = f"GET repos/{REPO}/git/ref/heads/fuzz-corpus"
+    # The existence probe passes; the read that carries --include is
+    # the one refused.
+    (forge.state / "refuse").write_text(ref + "\n", encoding="utf-8")
+    status, out, err = forge.run("propose")
+    assert status == 1, out
+    assert err == (
+        "gh: Resource not accessible by integration (HTTP 403)\n"
+        f"{COMMAND}: could not read the head of fuzz-corpus\n"
+        "  HTTP/2.0 403 Forbidden\n"
+        "  X-Github-Request-Id: STUB:633\n"
+    )
+    same([ref, ref], forge.calls())
+
+
+def test_an_unsigned_answer_is_refused_by_name(forge: Forge) -> None:
+    """GitHub reports the commit unverified: red, naming the commit."""
+    forge.plant("fuzz/corpus/parse_marker/abc")
+    (forge.state / "verified").write_text("false\n", encoding="utf-8")
+    status, out, err = forge.run("propose")
+    assert status == 1, out
+    assert err == (
+        f"{COMMAND}: fuzz corpus commit {OID} is unsigned;"
+        " the PR would be unmergeable\n"
+    )
+    same(list(PROPOSED[:6]), forge.calls())
+
+
+def test_no_commit_in_the_answer_is_refused(forge: Forge) -> None:
+    """An empty oid is never read back as a commit."""
+    forge.plant("fuzz/corpus/parse_marker/abc")
+    (forge.state / "oid").write_text("", encoding="utf-8")
+    status, out, err = forge.run("propose")
+    assert status == 1, out
+    assert err == f"{COMMAND}: the API returned no commit\n"
+    same(list(PROPOSED[:5]), forge.calls())
+
+
+@pytest.mark.parametrize("failing", ["list", "create", "edit"])
+def test_a_failed_pr_call_stops_the_run(forge: Forge, failing: str) -> None:
+    """The forge says why; the run is red and says it opened or updated nothing."""
+    forge.plant("fuzz/corpus/parse_marker/abc")
+    if failing == "edit":
+        (forge.state / "open").write_text("17\n", encoding="utf-8")
+    (forge.state / f"pr-fails-{failing}").write_text("", encoding="utf-8")
+    status, out, err = forge.run("propose")
+    assert status == 1, out
+    assert err == "gh: HTTP 502\n"
+    assert "opened the fuzz corpus PR" not in out
+    assert "updated PR" not in out
+
+
+def test_every_pr_call_of_a_proposal_names_the_repository(forge: Forge) -> None:
+    """Opened, then updated: both runs pass the stub's --repo check."""
+    forge.plant("fuzz/corpus/parse_marker/abc")
+    opened, _, err = forge.run("propose")
+    assert opened == 0, err
+    same(["pr list", "pr create"], forge.calls()[-2:])
+    (forge.state / "open").write_text("17\n", encoding="utf-8")
+    updated, _, err = forge.run("propose")
+    assert updated == 0, err
     same(["pr list", "pr edit"], forge.calls()[-2:])
-    assert "updated PR #17" in result.stdout
 
 
 class Runners(Forge):
@@ -366,18 +603,14 @@ class Runners(Forge):
         summary = self.tmp / "runners" / name / f"{name}.md"
         summary.write_text(f"- `{name}`: {len(files)} kept\n", encoding="utf-8")
         output = self.tmp / "runners" / name / "output"
-        subprocess.run(
-            [BASH, str(PROPOSE), "handover"],
-            env=self.env
-            | {
-                "CANDIDATES": str(stage),
-                "SUMMARY": str(summary),
-                "GITHUB_OUTPUT": str(output),
-                "GITHUB_STEP_SUMMARY": str(self.tmp / "runners" / name / "page"),
-            },
-            capture_output=True,
-            check=True,
-        )
+        for key, value in {
+            "CANDIDATES": str(stage),
+            "SUMMARY": str(summary),
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": str(self.tmp / "runners" / name / "page"),
+        }.items():
+            self.monkeypatch.setenv(key, value)
+        assert propose_fuzz_corpus.main(["handover"]) == 0
         if output.read_text(encoding="utf-8") != "staged=true\n":
             return
         shutil.copytree(stage, self.artifact, dirs_exist_ok=True)
@@ -385,14 +618,18 @@ class Runners(Forge):
 
 
 @fixture
-def runners(tmp_path: Path, env: support.Env) -> Runners:
+def runners(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Runners:
     """Give each row its own Runners.
 
     Returns:
         The row's Runners.
 
     """
-    return Runners(tmp_path, env=env)
+    return Runners(tmp_path, monkeypatch, capfd)
 
 
 def test_two_staging_runners_and_one_quiet_one_make_one_proposal(
@@ -403,8 +640,8 @@ def test_two_staging_runners_and_one_quiet_one_make_one_proposal(
     runners.runner("go-FuzzLoad", {"internal/policy/testdata/fuzz/FuzzLoad/f1": "g"})
     runners.runner("rust-parse_date", {})
     runners.runner("rust-parse_marker", {"fuzz/corpus/parse_marker/abc": "r"})
-    result = runners.run_script("propose")
-    assert result.returncode == 0, result.stderr
+    status, _, err = runners.run("propose")
+    assert status == 0, err
     changes = decoded.as_object(runners.commit()["fileChanges"], "fileChanges")
     paths = [
         decoded.as_str(decoded.as_object(e, "addition")["path"], "path")
@@ -418,126 +655,61 @@ def test_two_staging_runners_and_one_quiet_one_make_one_proposal(
         paths,
     )
     body = (runners.state / "body").read_text(encoding="utf-8")
-    assert "- `go-FuzzLoad`: 1 kept\n- `rust-parse_marker`: 1 kept\n" in body
+    assert "- `go-FuzzLoad`: 1 kept\n- `rust-parse_marker`: 1 kept\n\n" in body
     assert "parse_date" not in body
+
+
+def test_no_summaries_tree_leaves_the_body_without_one(forge: Forge) -> None:
+    """A summaries download that made no directory: the body still opens."""
+    forge.plant("fuzz/corpus/parse_marker/abc")
+    forge.env["SUMMARIES"] = str(forge.tmp / "never-downloaded")
+    status, _, err = forge.run("propose")
+    assert status == 0, err
+    assert (forge.state / "body").read_text(encoding="utf-8") == (
+        "The scheduled fuzz search kept these inputs (#1897):\n\n"
+        "each raised its target's corpus coverage, or crashed it.\n\n\n\n"
+        "A crash- file keeps the gate red until its fix is pushed here."
+    )
 
 
 def test_no_candidates_means_no_mint_and_no_forge_call(runners: Runners) -> None:
     """No runner staged: the propose job's reader says so, and stops it green."""
     runners.env["CANDIDATES"] = str(runners.tmp / "never-downloaded")
+    status, out, err = runners.run("staged")
+    assert status == 0, err
     output = runners.tmp / "output"
-    runners.env["GITHUB_OUTPUT"] = str(output)
-    result = runners.run_script("staged")
-    assert result.returncode == 0, result.stderr
     assert output.read_text(encoding="utf-8") == "staged=false\n"
-    assert result.stdout == (
+    assert out == (
         "nothing staged: no runner kept an input or a crash, so nothing is proposed\n"
     )
     same([], runners.calls())
 
 
+def test_a_link_is_not_a_staged_file(runners: Runners) -> None:
+    """Only a regular file, never a link to one, counts as staged."""
+    (runners.artifact / "abc").symlink_to(runners.summaries / "rust-parse_marker.md")
+    status, _, err = runners.run("staged")
+    assert status == 0, err
+    assert (runners.tmp / "output").read_text(encoding="utf-8") == "staged=false\n"
+
+
 def test_a_downloaded_candidate_lets_the_proposal_run(runners: Runners) -> None:
     """One file in the merged tree: staged=true, and nothing else said."""
     runners.plant("fuzz/corpus/parse_marker/abc")
-    output = runners.tmp / "output"
-    runners.env["GITHUB_OUTPUT"] = str(output)
-    result = runners.run_script("staged")
-    assert result.returncode == 0, result.stderr
-    assert output.read_text(encoding="utf-8") == "staged=true\n"
-    assert not result.stdout
+    status, out, err = runners.run("staged")
+    assert status == 0, err
+    assert (runners.tmp / "output").read_text(encoding="utf-8") == "staged=true\n"
+    assert not out
 
 
-def test_a_pr_call_without_the_repository_is_refused_by_the_stub(forge: Forge) -> None:
+def test_a_pr_call_without_the_repository_is_refused_by_the_stub(
+    forge: Forge,
+) -> None:
     """The stub answers as gh does outside a git repository."""
-    result = subprocess.run(
-        [str(forge.tmp / "stubs" / "gh"), "pr", "list", "--head", "fuzz-corpus"],
-        env=forge.env,
-        capture_output=True,
-        text=True,
-        check=False,
+    forge.inputs()
+    forge.capfd.readouterr()
+    done = release_forge.gh("pr", "list", "--head", "fuzz-corpus")
+    assert done.returncode == 1, done.stdout
+    assert forge.capfd.readouterr().err == (
+        "failed to run git: fatal: not a git repository\n"
     )
-    assert result.returncode == 1, result.stdout
-    assert result.stderr == "failed to run git: fatal: not a git repository\n"
-
-
-def test_every_pr_call_of_a_proposal_names_the_repository(forge: Forge) -> None:
-    """Opened, then updated: both runs pass the stub's --repo check."""
-    forge.plant("fuzz/corpus/parse_marker/abc")
-    opened = forge.run_script("propose")
-    assert opened.returncode == 0, opened.stderr
-    same(["pr list", "pr create"], forge.calls()[-2:])
-    (forge.state / "open").write_text("17\n", encoding="utf-8")
-    updated = forge.run_script("propose")
-    assert updated.returncode == 0, updated.stderr
-    same(["pr list", "pr edit"], forge.calls()[-2:])
-
-
-class SignedCommit(Forge):
-    """The shared helper: a commit GitHub signed, or a named refusal."""
-
-    def helper(self) -> subprocess.CompletedProcess[str]:
-        """Write one commit through org_signed_commit.
-
-        Returns:
-            The finished process.
-
-        """
-        changes = self.tmp / "changes.json"
-        changes.write_text('{"additions": [], "deletions": []}', encoding="utf-8")
-        return subprocess.run(
-            [
-                BASH,
-                "-c",
-                (
-                    f'. "{WRITER}"; . "{SIGNED}"; '
-                    'org_signed_commit "fuzz corpus commit" b "$1" h "" "$2"'
-                ),
-                # $0, the caller's name, which the writer names.
-                PROPOSE.name,
-                MAIN,
-                str(changes),
-            ],
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-
-@fixture
-def signed_commit(tmp_path: Path, env: support.Env) -> SignedCommit:
-    """Give each row its own SignedCommit.
-
-    Returns:
-        The row's SignedCommit.
-
-    """
-    return SignedCommit(tmp_path, env=env)
-
-
-def test_a_signed_answer_prints_the_commit(signed_commit: SignedCommit) -> None:
-    """GitHub reports the commit verified: its oid is printed."""
-    result = signed_commit.helper()
-    assert result.returncode == 0, result.stderr
-    assert f"{OID}\n" == result.stdout
-    assert signed_commit.commit()["expectedHeadOid"] == MAIN
-
-
-def test_an_unsigned_answer_is_refused_by_name(signed_commit: SignedCommit) -> None:
-    """GitHub reports it unverified: red, naming the commit."""
-    (signed_commit.state / "verified").write_text("false\n", encoding="utf-8")
-    result = signed_commit.helper()
-    assert result.returncode == 1, result.stdout
-    assert not result.stdout
-    assert (
-        f"propose-fuzz-corpus.sh: fuzz corpus commit {OID} is unsigned;"
-        " the PR would be unmergeable\n"
-    ) == result.stderr
-
-
-def test_no_commit_in_the_answer_is_refused(signed_commit: SignedCommit) -> None:
-    """An empty oid is never read back as a commit."""
-    (signed_commit.state / "oid").write_text("", encoding="utf-8")
-    result = signed_commit.helper()
-    assert result.returncode == 1, result.stdout
-    assert result.stderr == "propose-fuzz-corpus.sh: the API returned no commit\n"

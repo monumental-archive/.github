@@ -23,7 +23,13 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import belt_scripts, findings, mutants_python, mutants_typescript
+from belt import (
+    belt_scripts,
+    findings,
+    mutants_go,
+    mutants_python,
+    mutants_typescript,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -56,14 +62,14 @@ def shell(script: Path) -> int:
     return subprocess.run([BASH, str(script)], check=False).returncode
 
 
-def go(belt: Path) -> int:
-    """Run the Go leg, mise/mutants-go.sh.
+def go(_belt: Path) -> int:
+    """Run the Go leg, `belt mutants-go`, in process.
 
     Returns:
         The leg's status.
 
     """
-    return shell(belt_scripts.script(belt, "mutants-go.sh"))
+    return mutants_go.main([])
 
 
 def python(_belt: Path) -> int:

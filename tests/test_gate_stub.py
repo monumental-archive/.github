@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import gate_stub_fix
+from belt import gate_stub_fix, identity
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -54,7 +54,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 CANON = support.CANON
 BELT = CANON / "mise"
-BASH = support.tool("bash")
 
 STUB = (CANON / "workflow-templates" / "ci.yml").read_text(encoding="utf-8")
 GATE = (CANON / ".github" / "workflows" / "gate.yml").read_text(encoding="utf-8")
@@ -137,22 +136,13 @@ def lint(
 
 
 def canon_name() -> str:
-    """Ask identity.sh, the identity file's one reader, for owner/repo.
+    """Ask the identity file's one reader for owner/repo.
 
     Returns:
         The canon's name, as fix:gate-stub's body passes it.
 
     """
-    script = (
-        f'. "{BELT}/identity.sh"; echo "$(org_identity owner)/$(org_identity repo)"'
-    )
-    return subprocess.run(
-        [BASH, "-euo", "pipefail", "-c", script],
-        env=support.environment(ORG_CANON_DIR=str(CANON)),
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    return f"{identity.field('owner', CANON)}/{identity.field('repo', CANON)}"
 
 
 CANON_NAME = canon_name()
@@ -392,7 +382,7 @@ def assert_rewritten(
 def test_the_task_body_hands_the_helper_the_canon(
     env: support.Env, track: support.Track, task_run: support.TaskRunner
 ) -> None:
-    """fix:gate-stub's body names the canon from identity.sh and fixes."""
+    """fix:gate-stub's body names the canon from `belt identity` and fixes."""
     with tempfile.TemporaryDirectory() as tmp:
         flows = Path(tmp) / ".github" / "workflows"
         flows.mkdir(parents=True)

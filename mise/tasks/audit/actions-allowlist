@@ -7,8 +7,6 @@ org_tracked_has security/identity.toml || {
   echo "audit:actions-allowlist: no tracked security/identity.toml, not the canon, skipped"
   exit 0
 }
-# shellcheck source=mise/identity.sh
-. "${ORG_BELT_DIR:?}/identity.sh"
-canon_owner=$(org_identity owner)
+canon_owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
 # The read, the comparison and their messages: belt/actions_allowed.py.
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" actions-allowed audit --owner "${canon_owner}"
