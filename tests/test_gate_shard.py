@@ -59,7 +59,7 @@ def test_the_workflow_runs_the_plan() -> None:
     """ci.yml's gate matrix is the plan job's output, nothing else."""
     text = CI.read_text("utf-8")
     assert "      matrix: ${{ fromJSON(needs.plan.outputs.legs) }}\n" in text
-    assert 'belt gate-shard plan >> "${GITHUB_OUTPUT}"' in text
+    assert 'belt" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
 
 
 COSTS = gate_shard.Costs(

@@ -317,7 +317,7 @@ def job_drift(
     runs = " ".join(
         decoded.as_str(s.get("run", ""), "run") for s in workflow_yaml.steps(applies)
     )
-    if f"belt audit-legs {stem} " not in runs:
+    if f'belt" audit-legs {stem} ' not in runs:
         out.append(f"{stem}.yml: applies runs no `belt audit-legs {stem}`")
     report = jobs.get("report")
     if report is not None and "applies" not in needs_of(report):
