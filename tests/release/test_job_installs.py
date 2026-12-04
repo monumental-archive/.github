@@ -1056,7 +1056,7 @@ def test_a_tool_named_only_in_a_comment_is_not_a_call(env: support.Env) -> None:
 def test_every_gate_list_installs_what_it_calls(
     workflow: str, job_id: str, env: support.Env
 ) -> None:
-    """The real jobs against pgrx-test.sh and belt/pgrx_env.py."""
+    """The real jobs against belt/pgrx_test.py and belt/pgrx_env.py."""
     assert strings() == uninstalled(workflow, job_id, load(workflow)[job_id], env=env)
 
 

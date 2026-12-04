@@ -4,7 +4,7 @@ A coverage build directory belongs to the checkout; a measurement run
 belongs to a process. Two `mise run`s measuring at once in one checkout
 get separate run directories (`org-coverage-<pid>`, coverage_run.py)
 but the same `CARGO_TARGET_DIR` (coverage_run.py; each pgrx
-major's in pgrx-test.sh). Each run's first call cleans that directory,
+major's in pgrx_test.py). Each run's first call cleans that directory,
 so without an owner one run deletes what the other is measuring and
 both read a figure from a directory neither owns.
 
@@ -47,6 +47,8 @@ remove (#2061) stayed and joined the figure with zero hits: edtf's
 release measured 72% on a suite that holds its 90% floor.
 """
 
+from __future__ import annotations
+
 import argparse
 import fcntl
 import os
@@ -54,8 +56,12 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import findings
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 OWNER = ".org-coverage-owner"
 LOCK = ".org-coverage-owner.lock"
@@ -129,20 +135,26 @@ def claim(target: Path, run: str) -> str | None:
     return None
 
 
-def clean() -> int:
+def clean(env: Mapping[str, str] = os.environ) -> int:
     """Run the workspace clean, red when cargo refused or failed it.
+
+    `env` is the measured build's, its CARGO_TARGET_DIR the claimed
+    directory: this process's own for the command, a major's for
+    pgrx_test.py, which calls it in process.
 
     Returns:
         0 when the clean ran; else 1, or cargo-llvm-cov's own status.
 
     """
-    done = subprocess.run(CLEAN, stderr=subprocess.PIPE, text=True, check=False)
+    done = subprocess.run(
+        CLEAN, stderr=subprocess.PIPE, text=True, check=False, env=env
+    )
     sys.stderr.write(done.stderr)
     if done.returncode != 0:
         return done.returncode
     refused = [ln for ln in done.stderr.splitlines() if ln.startswith(FAILED)]
     if refused:
-        target = os.environ.get("CARGO_TARGET_DIR", "")
+        target = env.get("CARGO_TARGET_DIR", "")
         findings.finding(
             "",
             f"the workspace clean of {target or 'the build directory'} did not"

@@ -108,7 +108,6 @@ tasks = [
   "lint:template-pins",
   "lint:typescript-properties",
   "lint:vendored",
-  "test:pgrx",
   "test:python-properties",
   "test:typescript-properties",
 ]
