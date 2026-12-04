@@ -819,18 +819,18 @@ def fix() -> int:
     return 0
 
 
-def regions(text: str) -> tuple[list[str], list[str]]:
+def regions(text: str) -> tuple[list[str], list[tuple[int, str]]]:
     """Split README.md at the markers.
 
     Returns:
-        The lines between the markers, and every line outside them (the
-        marker lines in neither).
+        The lines between the markers, and every line outside them with
+        its line number in README.md (the marker lines in neither).
 
     """
     inside: list[str] = []
-    outside: list[str] = []
+    outside: list[tuple[int, str]] = []
     within = False
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), start=1):
         if BEGIN in line:
             within = True
         elif END in line:
@@ -838,7 +838,7 @@ def regions(text: str) -> tuple[list[str], list[str]]:
         elif within:
             inside.append(line)
         else:
-            outside.append(line)
+            outside.append((number, line))
     return inside, outside
 
 
@@ -882,9 +882,7 @@ def lint() -> int:
     # The block is the whole badge surface (#1161): a shield written by
     # hand outside it is one the derivation never saw.
     stray = [
-        f"{number}:{line}"
-        for number, line in enumerate(outside, start=1)
-        if STRAY.search(line)
+        f"{README}:{number}: {line}" for number, line in outside if STRAY.search(line)
     ]
     if stray:
         findings.finding(

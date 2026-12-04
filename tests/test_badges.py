@@ -1182,16 +1182,40 @@ def test_a_drifted_block_is_red_with_its_diff(
     )
 
 
+@pytest.mark.parametrize(
+    ("anchor", "want"),
+    [
+        pytest.param(
+            "Prose.\n",
+            [
+                "README.md:11: ![x](https://img.shields.io/badge/x-y-blue)",
+                "README.md:13: [![s](https://example.org/p/badge)](x)",
+            ],
+            id="below the block",
+        ),
+        pytest.param(
+            f"# {DB}\n",
+            [
+                "README.md:2: ![x](https://img.shields.io/badge/x-y-blue)",
+                "README.md:4: [![s](https://example.org/p/badge)](x)",
+            ],
+            id="above the block",
+        ),
+    ],
+)
 def test_a_shield_outside_the_block_is_red(
-    linted: Planted, capfd: pytest.CaptureFixture[str]
+    anchor: str,
+    want: list[str],
+    linted: Planted,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A hand-written shield is one the derivation never saw (#1161).
 
-    Its number counts the lines outside the block, markers excluded.
+    Its number is its line in README.md, wherever the block stands.
     """
     text = linted.read("README.md").replace(
-        "Prose.\n",
-        "Prose.\n![x](https://img.shields.io/badge/x-y-blue)\n"
+        anchor,
+        f"{anchor}![x](https://img.shields.io/badge/x-y-blue)\n"
         "![ok](https://example.com/logo.png)\n"
         "[![s](https://example.org/p/badge)](x)\n",
     )
@@ -1203,9 +1227,8 @@ def test_a_shield_outside_the_block_is_red(
             "",
             (
                 f"{LINT}: shield(s) outside the rendered block:\n"
-                "  5:![x](https://img.shields.io/badge/x-y-blue)\n"
-                "  7:[![s](https://example.org/p/badge)](x)\n"
-                "  every badge is rendered by fix:badges — declare a claim of the"
+                + "".join(f"  {line}\n" for line in want)
+                + "  every badge is rendered by fix:badges — declare a claim of the"
                 " repository's own in .badge-states\n"
                 "  as 'static <path> <label>=<message>', where <path> is the tracked"
                 " file that enforces it\n"
