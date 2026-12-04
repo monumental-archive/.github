@@ -22,7 +22,8 @@ their resolved tracks, the forge's word for their visibility and
 whether they carry a release tag, after reconciling the roster against
 the listing by name. This file keeps no second reading of the roster —
 no track vocabulary, no rule for an absent or empty `tracks`, no
-listing — and reads that document on stdin. What it keeps is the one
+listing — and reads that document as `belt audit-adoption`
+(belt/audit_adoption.py) hands it over. What it keeps is the one
 thing that is the canon's: which house workflows a member owes.
 
   ci, dependencies,       every member, always. These ask no track
@@ -72,12 +73,10 @@ see"). The table tests in test_adoption_population.py reach shapes the
 live org does not contain.
 """
 
-import argparse
-import sys
 from dataclasses import dataclass
-from typing import Self, TextIO
+from typing import Self
 
-from belt import decoded, findings
+from belt import decoded
 
 # The population document's epoch this reader was written against
 # (stele docs/population.md). A different one is refused, never read
@@ -156,11 +155,46 @@ class Member:
         return cls(repo, tuple(tracks), visibility, tagged)
 
 
-def load_members(stream: TextIO) -> list[Member]:
-    """Read stele's population document and return its members.
+@dataclass(frozen=True)
+class Population:
+    """What stele printed: the members and both directions of reconciliation."""
+
+    members: list[Member]
+    undeclared: list[str]  # in the org listing, not in the roster
+    unlisted: list[str]  # in the roster, not in the org listing
+
+
+def reconciled(doc: dict[str, object], key: str) -> list[str]:
+    """Read one direction of the reconciliation.
 
     Returns:
-        Every member, in the document's order.
+        Its repository names.
+
+    Raises:
+        RefusalError: the reconciliation or the direction is not there.
+
+    """
+    reconciliation = doc.get("reconciliation")
+    names = reconciliation.get(key) if decoded.is_object(reconciliation) else None
+    if not decoded.is_strings(names):
+        msg = (
+            f"population document reconciliation.{key} is absent or not a list"
+            " of strings"
+        )
+        raise RefusalError(msg)
+    return names
+
+
+def load(text: str) -> Population:
+    """Read stele's population document.
+
+    A roster the listing disagrees with prints no members and names
+    both directions, so it derives nothing and the reconciliation says
+    why. An agreeing one with no members is refused: a walk over nobody
+    passes by covering nothing.
+
+    Returns:
+        The population, its members in the document's order.
 
     Raises:
         RefusalError: the document cannot be read, is another epoch, or
@@ -168,7 +202,7 @@ def load_members(stream: TextIO) -> list[Member]:
 
     """
     try:
-        doc = decoded.load_json(stream.read())
+        doc = decoded.load_json(text)
     except decoded.UndecodableError as exc:
         msg = f"population document is not JSON — {exc}"
         raise RefusalError(msg) from exc
@@ -185,13 +219,19 @@ def load_members(stream: TextIO) -> list[Member]:
     if not decoded.is_array(members):
         msg = "population document members is absent or not a list"
         raise RefusalError(msg)
-    if not members:
+    undeclared = reconciled(doc, "undeclared")
+    unlisted = reconciled(doc, "unlisted")
+    if not members and not undeclared and not unlisted:
         msg = (
             "population document has no members — a walk over nobody passes"
             " by covering nothing (#290 f7)"
         )
         raise RefusalError(msg)
-    return [Member.of(item, f"members[{i}]") for i, item in enumerate(members)]
+    return Population(
+        [Member.of(item, f"members[{i}]") for i, item in enumerate(members)],
+        undeclared,
+        unlisted,
+    )
 
 
 def by_repo(member: Member) -> str:
@@ -231,40 +271,3 @@ def obligations(member: Member, canon: str) -> list[tuple[str, tuple[str, ...]]]
     if member.release_tags:
         owed.extend((("release", RELEASE), ("publish", PUBLISH)))
     return owed
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    canon: str
-
-
-def main(argv: list[str]) -> int:
-    """Print every derived obligation, one per line, from stdin.
-
-    The one argument is the canon's own repository name (#1858).
-
-    Returns:
-        0 on success, 2 when the arguments or the document are refused.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt adoption-population",
-        description="Print every derived obligation, one per line, from stdin",
-    )
-    parser.add_argument(
-        "canon", metavar="OWNER/REPO", help="the canon's own repository"
-    )
-    args = parser.parse_args(argv, namespace=Args())
-    if not args.canon:
-        parser.error("the canon's repository name is empty")
-    canon = args.canon
-    try:
-        members = load_members(sys.stdin)
-    except RefusalError as exc:
-        findings.finding("", str(exc))
-        return 2
-    for member in sorted(members, key=by_repo):
-        for artifact, names in obligations(member, canon):
-            print(f"OWES\t{member.repo}\t{artifact}\t{'|'.join(names)}")
-    return 0

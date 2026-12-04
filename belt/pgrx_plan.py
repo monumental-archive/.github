@@ -13,7 +13,7 @@ pinned toolchain to answer one question would cost every pull request
 a minute before any leg could start. It uses the runner's own cargo
 instead (and the belt's Python, which the canon action installs for
 every job, #1543), but only to PLAN. The answer is checked by the
-gate's main job, where `pgrx-test.sh` derives the same list from the
+gate's main job, where `belt pgrx-test` derives the same list from the
 pinned toolchain and reds on any difference, so an unpinned tool can
 make a gate fail and can never make one pass.
 
