@@ -75,14 +75,18 @@ def go_branches() -> str | None:
     return "go-branches 80.0"
 
 
-# `mise tasks info test --json`: the planted test task, where there is one.
+# `mise tasks ls --hidden --json`: the planted test task, where there is
+# one; a mise that cannot answer where the row says so.
 MISE = f"""\
 #!{sys.executable}
 import os, sys
-if sys.argv[1:] == ["tasks", "info", "test", "--json"] and os.environ.get("STUB_TEST"):
-    print('{{"name": "test", "run": ["pytest"]}}')
+TEST = '[{{"name": "test", "run": ["pytest"]}}]'
+if sys.argv[1:] == ["tasks", "ls", "--hidden", "--json"] and not os.environ.get(
+    "STUB_MISE_FAILS"
+):
+    print(TEST if os.environ.get("STUB_TEST") else "[]")
     sys.exit(0)
-print("mise ERROR no task test found", file=sys.stderr)
+print("mise ERROR could not load the config", file=sys.stderr)
 sys.exit(1)
 """
 
@@ -223,6 +227,23 @@ def test_start_without_mise_is_red_as_no_test_task(
     status, out, err = said(capfd, "start")
     assert (status, out, planted.floor()) == (1, "", None)
     assert err.startswith("coverage:adopt: no test task"), err
+
+
+def test_start_with_a_mise_that_cannot_answer_is_red_by_its_words(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A mise that cannot list the tasks: red in its words, not "no test task"."""
+    monkeypatch.setenv("STUB_TEST", "1")
+    monkeypatch.setenv("STUB_MISE_FAILS", "1")
+    want = (
+        1,
+        "",
+        (
+            "coverage:adopt: 'mise tasks ls --hidden --json' failed (exit 1): mise"
+            " ERROR could not load the config\n"
+        ),
+    )
+    assert (want, None) == (said(capfd, "start"), planted.floor())
 
 
 def test_start_leaves_an_empty_floor_to_measure(

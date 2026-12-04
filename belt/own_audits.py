@@ -55,7 +55,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, mise_tasks
 
 NAME = "audit"
 PREFIX = "audit:"
@@ -114,34 +114,22 @@ def belt_audits(config: Path) -> set[str] | None:
 
 
 def listed() -> list[str] | None:
-    """List every audit task mise defines here.
+    """List every audit task mise shows here, hidden ones left out.
 
     Returns:
         The names; None after the finding when mise cannot list them.
 
     """
-    done = subprocess.run(
-        [shutil.which("mise") or "mise", "tasks", "ls", "--json"],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if done.returncode:
+    try:
+        every = mise_tasks.tasks(shutil.which("mise") or "mise")
+    except mise_tasks.MiseUnanswerableError as err:
         findings.finding(
             "",
-            "'mise tasks ls --json' failed — refusing to report an empty",
+            f"{err} — refusing to report an empty",
             ["audit set, which would read as 'this repository defines none'"],
         )
         return None
-    try:
-        entries = decoded.as_array(decoded.load_json(done.stdout), "mise tasks ls")
-        names = [
-            decoded.as_str(decoded.as_object(e, "a task").get("name"), "a task's name")
-            for e in entries
-        ]
-    except decoded.UndecodableError as err:
-        findings.finding("", "could not read the task list", [str(err)])
-        return None
+    names = [name for name, task in every.items() if not task.get("hide")]
     return [n for n in names if n.startswith(PREFIX)]
 
 

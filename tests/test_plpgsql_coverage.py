@@ -151,14 +151,11 @@ case "${sql}" in
 esac
 """
 
-# `mise tasks info test --json`: the planted test task, or nothing.
+# `mise tasks ls --hidden --json`: the planted test task, or none.
 MISE = """\
 #!/usr/bin/env bash
-if [[ "$1 $2 $3" == "tasks info test" && -f ${STUB_TASK} ]]; then
-  cat "${STUB_TASK}"
-  exit 0
-fi
-exit 1
+[[ $* == "tasks ls --hidden --json" ]] || exit 1
+if [[ -f ${STUB_TASK} ]]; then echo '[{"name": "test"}]'; else echo '[]'; fi
 """
 
 
@@ -1398,15 +1395,20 @@ def test_two_databases_leave_the_branch_floor_as_it_stands(
 # The coverage.py stub the python leg's rows use, read from its suite.
 COVERAGE = str(test_coverage_tasks.COVERAGE)
 
-# `mise tasks info <name> --json`, for any task planted in STUB_TASKS.
+# `mise tasks ls --hidden --json`: each task planted in STUB_TASKS, by
+# its file's name.
 MISE_TASKS = """\
 #!/usr/bin/env bash
-f="${STUB_TASKS}/$3.json"
-if [[ "$1 $2" == "tasks info" && -f ${f} ]]; then
-  cat "${f}"
-  exit 0
-fi
-exit 1
+[[ $* == "tasks ls --hidden --json" ]] || exit 1
+sep=""
+printf "["
+for f in "${STUB_TASKS}"/*.json; do
+  [[ -f ${f} ]] || continue
+  name=$(basename "${f}" .json)
+  printf '%s{"name": "%s"}' "${sep}" "${name}"
+  sep=", "
+done
+echo "]"
 """
 
 

@@ -87,6 +87,7 @@ from belt import (
     decoded,
     embedded_shell,
     findings,
+    mise_tasks,
     shard,
     typescript_properties,
 )
@@ -672,26 +673,6 @@ def deal(names: list[str], of: int, weigh: dict[str, int]) -> list[list[str]]:
     return [sorted(h) for h in hands]
 
 
-def mise_tasks(mise: str) -> list[str]:
-    """List every task mise defines in this tree.
-
-    Returns:
-        The task names, sorted.
-
-    """
-    out = subprocess.run(
-        [mise, "tasks", "ls", "--hidden", "--json"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    entries = decoded.as_array(decoded.load_json(out), "mise tasks ls")
-    return sorted(
-        decoded.as_str(decoded.as_object(e, "task").get("name"), "name")
-        for e in entries
-    )
-
-
 def lint_tasks(mise: str) -> list[str]:
     """List the tasks `ci:lint`'s `lint:*` collects, as mise lists them.
 
@@ -699,7 +680,7 @@ def lint_tasks(mise: str) -> list[str]:
         The task names, sorted.
 
     """
-    return [n for n in mise_tasks(mise) if fnmatch.fnmatchcase(n, LINTS)]
+    return sorted(n for n in mise_tasks.tasks(mise) if fnmatch.fnmatchcase(n, LINTS))
 
 
 def hands(of: int, mise: str, costs: Costs) -> list[list[str]]:
@@ -714,46 +695,20 @@ def hands(of: int, mise: str, costs: Costs) -> list[list[str]]:
     return deal(names, of, {n: cost(n, costs, files) for n in names})
 
 
-def task_info(mise: str, name: str) -> Task | None:
-    """Ask mise for one task.
-
-    Returns:
-        The task's JSON, or None when the tree defines no such task.
-
-    """
-    done = subprocess.run(
-        [mise, "tasks", "info", name, "--json"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if done.returncode != 0:
-        return None
-    return decoded.as_object(decoded.load_json(done.stdout), name)
-
-
-def held(leg: str, mise: str) -> list[str]:
+def held(leg: str, every: dict[str, Task]) -> list[str]:
     """Hold the plan's closure of a split leg to mise's own.
 
     Returns:
         One line per difference; empty when mise agrees with the plan.
 
     """
-    names = mise_tasks(mise)
-    cache: dict[str, Task | None] = {}
-
-    def lookup(name: str) -> Task | None:
-        if name not in cache:
-            cache[name] = task_info(mise, name) if name in names else None
-        return cache[name]
-
     start, own = STARTS[leg]
-    reached, _ = closure(start, lookup, names)
+    reached, _ = closure(start, every.get, sorted(every))
     files = tracked()
     live = [
         n
         for n in reached
-        if (t := lookup(n)) is not None
+        if (t := every.get(n)) is not None
         and runs(t)
         and (n != start or own)
         and applies(n, files)
@@ -803,8 +758,9 @@ def run_row(leg: str, task: str, at: int, of: int, mise: str) -> int:
 
     """
     first = at == 1 and task == first_task(leg)
+    every = mise_tasks.tasks(mise) if first else {}
     if first:
-        red = held(leg, mise)
+        red = held(leg, every)
         for line in red:
             findings.finding("", line)
         if red:
@@ -815,7 +771,7 @@ def run_row(leg: str, task: str, at: int, of: int, mise: str) -> int:
     # line goes in a run of its own, beside the one that runs the rest.
     others: list[list[str]] = []
     if leg == "test" and first:
-        others += [["build"]] if task_info(mise, "build") is not None else []
+        others += [["build"]] if "build" in every else []
         others.append(["test:pgrx"])
     if task != start:
         status = run_tasks(mise, [[task], *others], env)
@@ -1011,8 +967,13 @@ def main(argv: list[str]) -> int:
     if mise is None:
         print("gate_shard: mise is not on PATH", file=sys.stderr)
         return 1
-    if command == "run":
-        return run(leg, task, at, of, mise)
-    for k, hand in enumerate(hands(of, mise, load()), 1):
+    try:
+        if command == "run":
+            return run(leg, task, at, of, mise)
+        dealt = hands(of, mise, load())
+    except mise_tasks.MiseUnanswerableError as err:
+        findings.finding("", str(err))
+        return 1
+    for k, hand in enumerate(dealt, 1):
         print(f"lint {k}/{of}: {' '.join(hand)}")
     return 0

@@ -780,13 +780,14 @@ def test_a_start_nothing_defines_reaches_nothing() -> None:
 
 
 # The command over a tracked tree, mise a stub: each `mise run` is
-# recorded with the shard it was handed, and mise's task listing and
-# `tasks info` are written per row.
+# recorded with the shard it was handed, and mise's task listing is
+# written per row.
 MISE_STUB = """#!/bin/bash
 here=$(dirname "$0")
 case "$1 $2" in
-  "tasks ls") cat "${here}/tasks.json" ;;
-  "tasks info") cat "${here}/info/$3.json" 2>/dev/null || exit 1 ;;
+  "tasks ls") [[ $* == "tasks ls --hidden --json" ]] || exit 2
+    [[ ! -f ${here}/ls-status ]] || { echo "mise ERROR no config" >&2; exit 1; }
+    cat "${here}/tasks.json" ;;
   "env --json")
     printf '%s|%s\\n' "${ORG_SHARD:-}" "$*" >> "${here}/calls"
     [[ ! -f ${here}/env-status ]] || exit "$(cat "${here}/env-status")"
@@ -806,7 +807,7 @@ class Gate:
         self.tree = tmp_path / "repo"
         self.tree.mkdir()
         self.bin = tmp_path / "bin"
-        (self.bin / "info").mkdir(parents=True)
+        self.bin.mkdir(parents=True)
         stub = self.bin / "mise"
         stub.write_text(MISE_STUB, encoding="utf-8")
         stub.chmod(0o755)
@@ -826,14 +827,9 @@ class Gate:
         self.tell(tasks)
 
     def tell(self, tasks: dict[str, gate_shard.Task]) -> None:
-        """Answer `mise tasks ls` and `mise tasks info` with these tasks."""
-        names = [{"name": name} for name in sorted(tasks)]
-        (self.bin / "tasks.json").write_text(json.dumps(names), encoding="utf-8")
-        for old in (self.bin / "info").iterdir():
-            old.unlink()
-        for name, task in tasks.items():
-            info = self.bin / "info" / f"{name}.json"
-            info.write_text(json.dumps(task), encoding="utf-8")
+        """Answer `mise tasks ls --hidden --json` with these tasks."""
+        listing = [{**tasks[name], "name": name} for name in sorted(tasks)]
+        (self.bin / "tasks.json").write_text(json.dumps(listing), encoding="utf-8")
 
     def answer(self, status: int) -> None:
         """Make every `mise run` exit with this status."""
@@ -1110,6 +1106,34 @@ def test_a_first_row_mise_disagrees_with_is_red(
         "gate: the plan read the test leg's tasks as test:py, test:rs, test:ts,"
         " and mise reads them as test:py, test:rs: a task defined where the"
         " plan cannot read it (a file task, an untracked config) cannot be split\n"
+    )
+    assert gate.calls() == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        pytest.param(["run", "test", "test:py", "1", "1"], id="first test row"),
+        pytest.param(["run", "lint", "ci:lint", "1", "2"], id="lint shard"),
+        pytest.param(["deal", "2"], id="deal"),
+    ],
+)
+def test_a_mise_that_cannot_list_is_red_by_its_words(
+    argv: list[str],
+    gate: Gate,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A mise that cannot list tasks is red in its words; nothing runs."""
+    as_task("gate")
+    gate.plant({"mise.toml": THREE + LINTS}, track)
+    (gate.bin / "ls-status").touch()
+    assert gate_shard.main(argv) == 1
+    out, err = capfd.readouterr()
+    assert (out, err) == (
+        "",
+        "gate: 'mise tasks ls --hidden --json' failed (exit 1): mise ERROR no config\n",
     )
     assert gate.calls() == []
 

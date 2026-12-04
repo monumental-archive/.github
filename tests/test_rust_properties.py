@@ -68,14 +68,15 @@ def lock(*packages: tuple[str, str]) -> str:
 LOCKED = {"Cargo.lock": lock(("proptest", "1.12.0"))}
 
 # The repository's mise: records each call and what `run test` was
-# handed, answers `tasks info test` with STUB_HAS_TEST, and
-# exits STUB_EXIT from `run test`.
+# handed, lists a `test` task to `tasks ls` with STUB_HAS_TEST (or
+# cannot list with STUB_LS_FAILS), and exits STUB_EXIT from `run test`.
 STUB = """\
 #!/usr/bin/env bash
 out="${STUB_OUT:?}"
 echo "$*" >> "${out}/calls"
-if [[ $1 == tasks && $2 == info ]]; then
-  [[ ${STUB_HAS_TEST:-1} == 1 && $3 == test ]]
+if [[ $* == "tasks ls --hidden --json" ]]; then
+  [[ -z ${STUB_LS_FAILS:-} ]] || { echo "mise ERROR no config" >&2; exit 1; }
+  if [[ ${STUB_HAS_TEST:-1} == 1 ]]; then echo '[{"name": "test"}]'; else echo '[]'; fi
   exit
 fi
 echo "${ORG_PROPERTY_SEED-unset}" > "${out}/seed"
@@ -303,7 +304,7 @@ def test_an_unset_seed_is_drawn_printed_and_handed_on(tree: Planter) -> None:
     assert typed_std.group(found, 1) == typed_std.group(found, 2)
     assert typed_std.group(found, 1) == got.seed
     assert int(typed_std.group(found, 1) or "") < 1 << rp.SEED_BITS
-    assert got.calls == ["tasks info test", "run test"]
+    assert got.calls == ["tasks ls --hidden --json", "run test"]
     assert got.cases == "unset"
 
 
@@ -373,7 +374,18 @@ def test_no_test_task_is_red_by_lock_file(tree: Planter) -> None:
     assert got.stderr == (
         f"audit:rust-properties: crates/a/Cargo.lock crates/b/Cargo.lock{NO_TEST}"
     )
-    assert got.calls == ["tasks info test"]
+    assert got.calls == ["tasks ls --hidden --json"]
+
+
+def test_a_mise_that_cannot_list_is_red_by_its_words(tree: Planter) -> None:
+    """A mise that cannot list tasks is red in its words, not "no test task"."""
+    got = tree(LOCKED).run("audit", STUB_LS_FAILS="1")
+    assert (got.returncode, got.stdout) == (1, "")
+    assert got.stderr == (
+        "audit:rust-properties: 'mise tasks ls --hidden --json' failed (exit 1):"
+        " mise ERROR no config\n"
+    )
+    assert got.calls == ["tasks ls --hidden --json"]
 
 
 def test_no_mise_is_no_test_task(
