@@ -11,9 +11,10 @@
 #   run    the commands the tool puts on PATH, where not its key's name
 #
 # The rows are derived, not remembered: tests/test_gate_tools.py reads
-# every gate task and the belt scripts it runs, and fails when a task
-# calls a tool missing here, or one whose `when` misses a pathspec the
-# task's guard tests. A call before a task's first "skipped" exit, or a
+# every gate task, the belt scripts it runs and the functions BASH_ENV
+# delivers that it calls (#2391), and fails when a task calls a tool
+# missing here, or one whose `when` misses a pathspec the task's guard
+# tests. A call before a task's first "skipped" exit, or a
 # guard it cannot read, means no `when`.
 #
 # `scaffold/` is in every conditional row a lint or fixer reaches:
@@ -86,9 +87,31 @@ tasks = []
 when = []
 
 [tools.jq]
-# The finding writer (findings.sh) encodes each record with it, so
-# every task whose belt script reports a finding calls it (#1934).
-tasks = ["lint:scaffold-assembly", "lint:source-attest"]
+# The finding writer (findings.sh) encodes each record with it (#1934).
+# The callers reach jq through the functions BASH_ENV delivers:
+# org_finding, org_finding_annotated, and org_tracked_has, which reports
+# through them (#2391).
+tasks = [
+  "commits:check",
+  "coverage:check",
+  "lint:belt-link",
+  "lint:biome-domains",
+  "lint:codecov-yml",
+  "lint:editorconfig",
+  "lint:fuzz-build",
+  "lint:gate-surface",
+  "lint:licence",
+  "lint:markdown",
+  "lint:plan-producers",
+  "lint:policy-load",
+  "lint:python",
+  "lint:release-stub",
+  "lint:reuse",
+  "lint:scaffold-assembly",
+  "lint:source-attest",
+  "lint:version-mirrors",
+  "lint:workspace-inherit",
+]
 
 [tools.yq]
 # belt/embedded_shell.py reads every run: value through
