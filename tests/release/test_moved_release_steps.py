@@ -20,7 +20,6 @@ PATH that record what they were given.
 import json
 import os
 import subprocess
-import tarfile
 from pathlib import Path
 
 from belt import decoded
@@ -524,71 +523,6 @@ def test_no_stele_is_refused_by_name(derive_facts: DeriveFacts) -> None:
     assert (done.returncode, done.stdout) == (1, ""), done.stderr
     assert done.stderr == NO_STELE.format("derive-facts.sh")
     assert not derive_facts.output.read_text("utf-8")
-
-
-UNPACK_GO_LEGS_SCRIPT = CANON / "release" / "unpack-go-legs.sh"
-
-
-class UnpackGoLegs(Helper):
-    """release/unpack-go-legs.sh: publish.yml's go-binary unpack (#1934)."""
-
-    def unpack(self) -> subprocess.CompletedProcess[str]:
-        """Run the unpack with a fresh GITHUB_ENV.
-
-        Returns:
-            The finished process.
-
-        """
-        self.github_env = self.root / "github-env"
-        self.github_env.write_text("", "utf-8")
-        (self.work / "shipped-archives").mkdir(exist_ok=True)
-        return self.run_script(UNPACK_GO_LEGS_SCRIPT, GITHUB_ENV=str(self.github_env))
-
-    def archive(self, leg: str) -> None:
-        """Pack one leg's archive holding a `tool` command."""
-        src = self.root / "src" / leg
-        src.mkdir(parents=True)
-        (src / "tool").write_text(leg, "utf-8")
-        (self.work / "shipped-archives").mkdir(exist_ok=True)
-        out = self.work / "shipped-archives" / f"{leg}.tar.gz"
-        with tarfile.open(out, "w:gz") as packed:
-            packed.add(src / "tool", arcname="tool")
-
-
-@fixture
-def unpack_go_legs(tmp_path: Path, env: support.Env) -> UnpackGoLegs:
-    """Give each row its own UnpackGoLegs.
-
-    Returns:
-        The row's UnpackGoLegs.
-
-    """
-    return UnpackGoLegs(tmp_path, env=env)
-
-
-def test_each_leg_gets_its_own_directory(unpack_go_legs: UnpackGoLegs) -> None:
-    """Two legs shipping one basename both survive."""
-    for leg in ("tool_linux_amd64", "tool_linux_arm64"):
-        unpack_go_legs.archive(leg)
-    done = unpack_go_legs.unpack()
-    assert done.returncode == 0, done.stderr
-    for leg in ("tool_linux_amd64", "tool_linux_arm64"):
-        tool = unpack_go_legs.work / "shipped" / leg / "tool"
-        assert tool.read_text("utf-8") == leg
-    assert (
-        unpack_go_legs.github_env.read_text("utf-8")
-        == f"BINARIES_DIR={unpack_go_legs.work.resolve()}/shipped\n"
-    )
-
-
-def test_no_archive_is_refused_by_name(unpack_go_legs: UnpackGoLegs) -> None:
-    """An artifact with no archive: one finding, no BINARIES_DIR."""
-    done = unpack_go_legs.unpack()
-    assert (done.returncode, done.stdout) == (1, ""), done.stderr
-    assert done.stderr == (
-        "::error::unpack-go-legs.sh: the go-binary build artifact holds no archives\n"
-    )
-    assert not unpack_go_legs.github_env.read_text("utf-8")
 
 
 DERIVE_VEX_SCRIPT = CANON / "release" / "derive-vex.sh"

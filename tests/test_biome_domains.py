@@ -15,7 +15,6 @@ import json
 import os
 import subprocess
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -26,6 +25,7 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 TASK = "lint:biome-domains"
 VERSION = "2.5.7"
@@ -74,7 +74,8 @@ def explanation(domain: str = "", triggers: tuple[str, ...] = ()) -> str:
     if domain:
         text += f"Domains\n\n- Name: {domain}\n- The rule is recommended\n"
         if triggers:
-            text += "- The rule is enabled when one of these dependencies are detected:\n"
+            text += "- The rule is enabled when one of these dependencies"
+            text += " are detected:\n"
             text += "".join(f"  - {t}\n" for t in triggers)
         text += "\n- Name: second\n- The rule is enabled when one of these"
         text += " dependencies are detected:\n  - second@>=1.0.0\n"
@@ -181,9 +182,8 @@ def nursery_red(*lines: str) -> tuple[int, list[str], list[str]]:
     return 1, [], [head, *(f"  {line}" for line in lines), NURSERY_ADVICE]
 
 
-def test_agreeing_tables_pass(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
+@pytest.mark.usefixtures("planted")
+def test_agreeing_tables_pass(capfd: pytest.CaptureFixture[str]) -> None:
     """Both tables agree: both counts and the version; no Summary decoy read."""
     said = f"{TASK}: 2 domains and 2 nursery rules agree with biome {VERSION}"
     assert run(capfd) == (0, [said], [])
@@ -200,7 +200,7 @@ def test_no_biome_is_red(
 def test_an_unknown_domain_rule_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """biome does not know a row's rule: the row and the rule named."""
+    """A row whose rule biome does not know: the row and the rule named."""
     del planted.answers["noCycles"]
     planted.answer()
     want = domain_red("project: biome does not know the rule noCycles")
@@ -257,9 +257,8 @@ def test_every_disagreeing_row_is_named(
     assert run(capfd) == want
 
 
-def test_no_nursery_table_counts_the_domains(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
+@pytest.mark.usefixtures("planted")
+def test_no_nursery_table_counts_the_domains(capfd: pytest.CaptureFixture[str]) -> None:
     """No tracked nursery table, though a file stands there: the domains only."""
     subprocess.run(
         [support.tool("git"), "rm", "-q", "--cached", NURSERY],
@@ -289,8 +288,10 @@ def test_drift_names_both_directions_grouped(
             "  enforced but unmapped: noZ",
             "  mapped but not enforced: noA",
             "  mapped but not enforced: noB",
-            "  an unmapped rule escapes its domain and runs in every repo"
-            " whatever the repo is",
+            (
+                "  an unmapped rule escapes its domain and runs in every repo"
+                " whatever the repo is"
+            ),
         ],
     )
 
@@ -302,7 +303,10 @@ def test_a_config_with_no_nursery_maps_nothing(
     planted.write(CONFIG, "{}")
     status, out, err = run(capfd)
     assert (status, out) == (1, [])
-    assert err[1:3] == ["  mapped but not enforced: noA", "  mapped but not enforced: noB"]
+    assert err[1:3] == [
+        "  mapped but not enforced: noA",
+        "  mapped but not enforced: noB",
+    ]
 
 
 def test_a_config_that_is_not_json_is_red(
@@ -317,7 +321,7 @@ def test_a_config_that_is_not_json_is_red(
 def test_an_unknown_nursery_rule_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """biome does not know a nursery row's rule: the rule named."""
+    """A nursery rule biome does not know: the rule named."""
     del planted.answers["noB"]
     planted.answer()
     assert run(capfd) == nursery_red("noB: biome does not know it")

@@ -1,10 +1,9 @@
 """A repository's proptest properties, under the belt's seed (#1930).
 
-The Python half of `lint:rust-properties` (the gate) and
-`audit:rust-properties` (the nightly search), called by
-`rust-properties.sh`, and the one answer to "is proptest locked" that
-`audit_legs.py` asks for the scheduled job: the three read lock files
-the same way, so they cannot disagree.
+`lint:rust-properties` (the gate, `lint`) and `audit:rust-properties`
+(the nightly search, `audit`), and the one answer to "is proptest
+locked" that `audit_legs.py` asks for the scheduled job: the three read
+lock files the same way, so they cannot disagree.
 
 #1332's and #1549's split, for Rust: a fixed seed in the gate, a drawn
 one on the scheduled run. Unlike Hypothesis and fast-check, proptest
@@ -16,22 +15,29 @@ in proptest 1.7.0; an older proptest ignores it without a word, so a
 gate holding it would draw a fresh seed on every run. That is the lint.
 The measurements are docs/tooling-verdicts.md's proptest entry.
 
+The audit draws a fresh seed (ORG_PROPERTY_SEED when set), prints it
+before anything runs, and runs the repository's own `test` task under
+it, with the repository's own case counts: a larger PROPTEST_CASES
+aborts a correct test on proptest's fixed reject limit (measured on
+edtf, docs/tooling-verdicts.md). A failure leaves proptest's minimal
+failing input in the log; `ORG_PROPERTY_SEED=<n> mise run test`
+reproduces it and writes proptest's line into the
+*.proptest-regressions file beside the test, which is committed with
+the fix and replayed first by every later run, the gate's included.
+The scheduled run never pushes.
+
 The lock files read are every tracked `Cargo.lock` outside a vendor/
 directory, with tomllib (through `decoded`): a `[[package]]` named
-`proptest` is a lock of it.
+`proptest` is a lock of it. The task file skips clean before this
+command where no `Cargo.lock` is tracked; this command skips clean
+where none locks proptest.
 
-Subcommands, run from the repository root:
+    belt rust-properties lint    red on a proptest below 1.7.0
+    belt rust-properties audit   `mise run test` at a drawn seed
 
-  locked LOCKFILE...    prints `<file>: proptest <version>` for each
-                        proptest each lock file holds, one per line
-  lint LOCKFILE...      prints each proptest below 1.7.0, naming the
-                        file and the version; exits 1 when one is
-  seed                  prints ORG_PROPERTY_SEED when it is set, else
-                        64 random bits; a value proptest would not
-                        read as a seed is a usage error
-
-Exits 0 when clean, 1 on a finding or an unreadable lock file, 2 on a
-usage error.
+Exits 0 when clean or skipped, 1 on a finding or an unreadable lock
+file, 2 on a usage error (a seed proptest would not read), and the
+`test` task's own status when that fails.
 """
 
 import argparse
@@ -39,9 +45,11 @@ import os
 import posixpath
 import random
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, tracked
 
 EXIT_USAGE = 2
 NAME = "proptest"
@@ -98,7 +106,7 @@ def locked(root: Path, files: list[str]) -> list[tuple[str, str]]:
     """Read every proptest the lock files hold.
 
     Returns:
-        (file, version) for each, vendored files left out.
+        (file, version) for each, in the order given.
 
     Raises:
         UndecodableError: a file will not decode; the text names it.
@@ -106,8 +114,6 @@ def locked(root: Path, files: list[str]) -> list[tuple[str, str]]:
     """
     out: list[tuple[str, str]] = []
     for name in files:
-        if vendored(name):
-            continue
         try:
             out += [(name, v) for v in versions(root / name)]
         except decoded.UndecodableError as err:
@@ -165,54 +171,121 @@ def seed(given: str) -> int | None:
     return int(given)
 
 
+LABELS = {"lint": "lint:rust-properties", "audit": "audit:rust-properties"}
+LOCKS = ("Cargo.lock", "*/Cargo.lock")
+SLOW = (
+    "proptest below 1.7.0 ignores PROPTEST_RNG_SEED,"
+    " so the gate's seed never reaches it:"
+)
+UPDATE = "update proptest to 1.7.0 or later (cargo update -p proptest)"
+
+
+def lint(label: str, pins: list[tuple[str, str]]) -> int:
+    """Red each proptest below 1.7.0; name each pin that reads the seed.
+
+    Returns:
+        1 when one is below, else 0.
+
+    """
+    low = [f"{n}: {NAME} {v} is below 1.7.0" for n, v in pins if below_minimum(v)]
+    if low:
+        findings.finding("", SLOW, [*low, UPDATE])
+        return 1
+    for name, version in pins:
+        print(f"{label}: {name}: {NAME} {version}, reads the belt's seed")
+    return 0
+
+
+def audit(label: str, pins: list[tuple[str, str]]) -> int:
+    """Run the repository's `test` task at a drawn seed, printed first.
+
+    Returns:
+        The `test` task's status; 1 with no `test` task, 2 on a seed
+        proptest would not read.
+
+    """
+    # The properties run inside the repository's own `test` task: with
+    # none, nothing runs them, and a green audit would say nothing.
+    mise = shutil.which("mise")
+    if (
+        mise is None
+        or subprocess.run(
+            [mise, "tasks", "info", "test"], capture_output=True, check=False
+        ).returncode
+    ):
+        files = " ".join(sorted({name for name, _ in pins}))
+        findings.finding(
+            "",
+            f"{files} locks proptest, but the repository defines no test task —",
+            [
+                (
+                    "nothing runs its properties; the gate's and this run's seed"
+                    " reach proptest through mise run test"
+                )
+            ],
+        )
+        return 1
+    given = os.environ.get("ORG_PROPERTY_SEED", "")
+    chosen = seed(given)
+    if chosen is None:
+        findings.finding(
+            "", f"ORG_PROPERTY_SEED must be an integer from 0 to 2^64-1, got '{given}'"
+        )
+        return EXIT_USAGE
+    print(f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})", flush=True)
+    status = subprocess.run(
+        [mise, "run", "test"],
+        env=os.environ | {"ORG_PROPERTY_SEED": str(chosen)},
+        check=False,
+    ).returncode
+    if status != 0:
+        findings.finding(
+            "",
+            f"seed {chosen} — ORG_PROPERTY_SEED={chosen} mise run test"
+            " reproduces it and",
+            [
+                (
+                    "writes proptest's line into the *.proptest-regressions file"
+                    " beside the test;"
+                ),
+                (
+                    "commit that line with the fix, and every run, the gate's"
+                    " included, replays it first"
+                ),
+            ],
+        )
+    return status
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
-    mode: str
-    files: list[str]
+    profile: str
 
 
 def main(argv: list[str]) -> int:
-    """Run one subcommand.
+    """Read the tracked lock files and run one profile.
 
     Returns:
         The exit status.
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt rust-properties", description="Read or judge the proptest pins"
+        prog="belt rust-properties", description="Hold proptest to the belt's seed"
     )
-    modes = parser.add_subparsers(dest="mode", required=True)
-    for mode, said in (("locked", "print each pin"), ("lint", "red below 1.7.0")):
-        modes.add_parser(mode, help=said).add_argument(
-            "files", nargs="*", metavar="CARGO_LOCK"
-        )
-    modes.add_parser("seed", help="print ORG_PROPERTY_SEED's seed").set_defaults(
-        files=list[str]()
-    )
+    parser.add_argument("profile", choices=("lint", "audit"))
     args = parser.parse_args(argv, namespace=Args())
-    command, files = args.mode, args.files
-    if command == "seed":
-        given = os.environ.get("ORG_PROPERTY_SEED", "")
-        chosen = seed(given)
-        if chosen is None:
-            findings.finding(
-                "",
-                f"ORG_PROPERTY_SEED must be an integer from 0 to 2^64-1, got '{given}'",
-            )
-            return EXIT_USAGE
-        print(chosen)
-        return 0
+    label = LABELS[args.profile]
+    # The task this reports for, where mise named none (#1934).
+    os.environ.setdefault("MISE_TASK_NAME", label)
     try:
-        pins = locked(Path.cwd(), files)
+        pins = locked(Path.cwd(), lockfiles(tracked.tracked(*LOCKS)))
     except (decoded.UndecodableError, OSError) as err:
-        findings.finding("", str(err))
+        findings.finding("", "a tracked Cargo.lock could not be read:", [str(err)])
         return 1
-    if command == "locked":
-        for name, version in pins:
-            print(f"{name}: {NAME} {version}")
+    if not pins:
+        print(f"{label}: no tracked Cargo.lock locks proptest, skipped")
         return 0
-    low = [(n, v) for n, v in pins if below_minimum(v)]
-    for name, version in low:
-        print(f"{name}: {NAME} {version} is below 1.7.0")
-    return 1 if low else 0
+    if args.profile == "lint":
+        return lint(label, pins)
+    return audit(label, pins)

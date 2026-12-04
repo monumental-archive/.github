@@ -230,41 +230,20 @@ def version_of(biome: str) -> str:
     return words[1] if len(words) > 1 else ""
 
 
-def main(argv: list[str]) -> int:
-    """Hold the org's biome domain tables against the pinned biome.
+def judge_nursery(biome: str, args: Args, domains: int) -> int:
+    """Hold the nursery table against the org config and biome.
+
+    The domain table has agreed, with `domains` rows.
 
     Returns:
-        0 when they agree, EXIT_RED on a finding; argparse's 2 on a
-        usage error.
+        0 when it agrees or is not tracked, EXIT_RED on a finding.
 
     """
     task = findings.task_name()
-    parser = argparse.ArgumentParser(
-        prog="belt biome-domains",
-        description="Hold the org's biome domain tables against the pinned biome",
-    )
-    parser.add_argument("domains", type=Path, metavar="DOMAINS")
-    parser.add_argument("nursery", type=Path, metavar="NURSERY")
-    parser.add_argument("config", type=Path, metavar="CONFIG")
-    args = parser.parse_args(argv, namespace=Args())
-    biome = shutil.which("biome")
-    if biome is None:
-        findings.finding("", "biome missing from the belt")
-        return EXIT_RED
-    domains = rows(args.domains)
-    problems = domain_problems(biome, domains)
-    if problems:
-        findings.finding(
-            "",
-            "the table no longer matches the pinned biome",
-            [*problems, DOMAINS_ADVICE],
-        )
-        return EXIT_RED
     version = version_of(biome)
     if not tracked.has(str(args.nursery)):
         print(
-            f"{task}: {len(domains)} domains agree with biome {version};"
-            " no nursery table",
+            f"{task}: {domains} domains agree with biome {version}; no nursery table",
             flush=True,
         )
         return 0
@@ -290,8 +269,40 @@ def main(argv: list[str]) -> int:
         )
         return EXIT_RED
     print(
-        f"{task}: {len(domains)} domains and {len(nursery)} nursery rules"
+        f"{task}: {domains} domains and {len(nursery)} nursery rules"
         f" agree with biome {version}",
         flush=True,
     )
     return 0
+
+
+def main(argv: list[str]) -> int:
+    """Hold the org's biome domain tables against the pinned biome.
+
+    Returns:
+        0 when they agree, EXIT_RED on a finding; argparse's 2 on a
+        usage error.
+
+    """
+    parser = argparse.ArgumentParser(
+        prog="belt biome-domains",
+        description="Hold the org's biome domain tables against the pinned biome",
+    )
+    parser.add_argument("domains", type=Path, metavar="DOMAINS")
+    parser.add_argument("nursery", type=Path, metavar="NURSERY")
+    parser.add_argument("config", type=Path, metavar="CONFIG")
+    args = parser.parse_args(argv, namespace=Args())
+    biome = shutil.which("biome")
+    if biome is None:
+        findings.finding("", "biome missing from the belt")
+        return EXIT_RED
+    domains = rows(args.domains)
+    problems = domain_problems(biome, domains)
+    if problems:
+        findings.finding(
+            "",
+            "the table no longer matches the pinned biome",
+            [*problems, DOMAINS_ADVICE],
+        )
+        return EXIT_RED
+    return judge_nursery(biome, args, len(domains))

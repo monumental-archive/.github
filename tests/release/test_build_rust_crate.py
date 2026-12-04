@@ -13,9 +13,9 @@ which must rewrite every verified crate byte for byte.
 `publish = false` member's crate was a release subject - hashed,
 planned, and fetched back from static.crates.io by the verifier, which
 would fail on a crate the registry never received. The Package step
-now keeps exactly the crates release/crates-io-members.sh names (the
-helper the publisher reads too) and fails by name on one it names that
-cargo did not write.
+now keeps exactly the crates belt/release/crates_io_members.py names
+(the module the publisher reads too) and fails by name on one it names
+that cargo did not write.
 
 WHAT RUNS. The Package step's helper, belt/release/package_crates.py
 (#1384), its `main` called in this process (#1698), then the `run:`
@@ -25,8 +25,7 @@ in order, the two bodies under `bash -c`, with a stub `cargo` first on
 PATH. One row starts the helper as the job does instead, through a
 `.org-canon` link to this tree exactly as the canon action lays it
 out: the script contract (it starts, and exits with cargo's own
-status and message). crates-io-members.sh, which it calls, runs from
-this tree;
+status and message).
 `sha256sum`, `sed` and `jq` are the real ones; GITHUB_OUTPUT is a real
 file the hash step writes and the test reads back. One row holds the
 shipped Package step to the helper call, so what runs here is what the
@@ -58,7 +57,8 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from pathlib import Path
+from typing import Protocol
 
 import pytest
 
@@ -66,9 +66,6 @@ from belt import decoded, workflow_yaml
 from belt.release import package_crates
 from belt.testing.typed_pytest import fixture
 from tests import support
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 CANON = support.CANON
 WORKFLOW = CANON / ".github" / "workflows" / "build-rust-crate.yml"
@@ -601,3 +598,39 @@ def test_a_named_crate_cargo_did_not_write_fails_by_name(
         f" but cargo package wrote no edtf-cli-{VERSION}.crate\n"
     ) == run.stderr
     assert not run.outputs
+
+
+# The member set is read from cargo metadata, which must answer.
+def test_metadata_not_cargo_s_shape_fails_by_field(
+    capfd: pytest.CaptureFixture[str], package: Package
+) -> None:
+    """An unread member set is never an empty one."""
+    packaging = package("", members=("edtf-core", "edtf-cli"))
+    Path(packaging.environ["STUB_METADATA"]).write_text(
+        '{"packages": []}', encoding="utf-8"
+    )
+    status = package_crates.main([])
+    run = packaging.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert run.stderr == (
+        "::error::package-crates: cargo metadata's workspace_members is not a list\n"
+    )
+    assert not run.outputs
+
+
+def test_a_failing_cargo_metadata_fails_with_its_status(
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Cargo's own status and message, and no member set."""
+    stub = tmp_path / "cargo"
+    stub.write_text(
+        "#!/usr/bin/env bash\necho 'error: lock file needs updating' >&2\nexit 101\n"
+    )
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(package_crates.CargoFailedError) as failed:
+        package_crates.published()
+    assert failed.value.status == support.CARGO_FAILED
+    assert capfd.readouterr() == ("", "error: lock file needs updating\n")

@@ -90,11 +90,8 @@ when = []
 # every task whose belt script reports a finding calls it (#1934).
 tasks = [
   "coverage:check",
-  "lint:rust-properties",
   "lint:scaffold-assembly",
   "lint:source-attest",
-  "lint:typescript-properties",
-  "test:typescript-properties",
 ]
 
 [tools.yq]
