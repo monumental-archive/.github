@@ -1207,16 +1207,15 @@ def test_a_command_is_named(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 # Every shell site that compiles the extension (#1774), and how many
-# compiles each runs with a major's headers: test:pgrx runs a suite
-# three ways, one of them in a subshell of its own (measure_one).
-# fix:rust's, lint:msrv's, lint:pg-clippy's and audit:semver's compiles
-# are belt/rust_task.py's `at_major`, in process, and audit:mutants'
-# are belt/mutants_rust.py's, `compile_env` in each run's own child
-# environment: test_pgrx_task_majors.py, test_semver_audit.py and
-# test_mutants_rust.py prove each carries its own major's headers and
+# compiles each runs with a major's headers. fix:rust's, lint:msrv's,
+# lint:pg-clippy's and audit:semver's compiles are belt/rust_task.py's
+# `at_major`, in process; audit:mutants' are belt/mutants_rust.py's,
+# `compile_env` in each run's own child environment; and test:pgrx's
+# suites are belt/pgrx_test.py's, each with an environment of its own:
+# test_pgrx_task_majors.py, test_semver_audit.py, test_mutants_rust.py
+# and test_pgrx_test.py prove each carries its own major's headers and
 # not the last one's.
 SITES = {
-    "mise/pgrx-test.sh": 3,
     "mise/pg-schema.sh": 1,
 }
 COMPILE = re.compile(r"\bcargo(-semver-checks)? ")

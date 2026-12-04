@@ -4,7 +4,7 @@ A coverage build directory belongs to the checkout; a measurement run
 belongs to a process. Two `mise run`s measuring at once in one checkout
 get separate run directories (`org-coverage-<pid>`, coverage_run.py)
 but the same `CARGO_TARGET_DIR` (coverage_run.py; each pgrx
-major's in pgrx-test.sh). Each run's first call cleans that directory,
+major's in pgrx_test.py). Each run's first call cleans that directory,
 so without an owner one run deletes what the other is measuring and
 both read a figure from a directory neither owns.
 
