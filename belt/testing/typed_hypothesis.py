@@ -15,11 +15,11 @@ would let through. The arities are the ones the canon's property files
 use (1 to 6); a seventh strategy is "no overload variant", red until an
 overload is added here.
 
-`belt python-properties` puts the canon's tree on pytest's path for
+`belt property-runner` puts the canon's tree on pytest's path for
 the run and `belt/python_types.py` hands mypy the same, so a
 repository's property file needs one line,
-`from belt.testing.typed_hypothesis import given`; `test:python-properties`
-refuses `given` taken from `hypothesis`.
+`from belt.testing.typed_hypothesis import given`; the belt's mypy
+(`lint:python-types`) reds `given` taken from `hypothesis`.
 """
 
 from typing import TYPE_CHECKING, Protocol, cast, overload

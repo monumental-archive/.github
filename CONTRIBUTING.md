@@ -82,7 +82,10 @@ executable form:
    name in `security/task-shell-debt.txt`, which only shrinks the same
    way. `fix:task-shell` generates that file where none exists,
    in the pull request that takes the pin, and from then on only
-   lowers a number or removes an entry. Where the logic goes, for a
+   lowers a number or removes an entry. Until #2191 deletes that
+   file, an entry whose body is gone or now fits is a notice, not a
+   red, so a change that extracts a body may leave its entry for the
+   file's deletion. Where the logic goes, for a
    block or a body:
    - a block that **judges or emits SLSA evidence** moves to stele,
      one stele issue per capability;

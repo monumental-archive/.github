@@ -1,13 +1,15 @@
 """Table tests for `test:python-properties` and its audit half (#1332).
 
 The tasks under test are their own files (#2189), run by bash in a
-planted git tree, and they call the real `mise/python-properties.sh` and
-`belt python-properties`. The rows that run a property use the
-belt's real Hypothesis tool venv, found on PATH as the gate finds it:
-a stub could not print Hypothesis's own falsifying example, which is
-what a failing row exists to assert. The rows about the shell's own
-refusals (nothing tracked, Hypothesis missing, the wrong interpreter,
-an ordinary test importing Hypothesis) need no Hypothesis at all.
+planted git tree, and they call the real `belt python-properties`,
+which starts `belt property-runner` on the venv (#2191). The rows that
+run a property use the belt's real Hypothesis tool venv, found on PATH
+as the gate finds it: a stub could not print Hypothesis's own
+falsifying example, which is what a failing row exists to assert. The
+rows about the command's own refusals (nothing tracked, Hypothesis
+missing, the wrong interpreter, an ordinary test importing Hypothesis)
+need no Hypothesis at all; `belt python-properties` is also called in
+process, over a stand-in venv.
 
 This file never imports Hypothesis: it runs the tool venv's
 interpreter as a subprocess, so the ordinary suite stays runnable on
@@ -17,6 +19,7 @@ Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
 """
 
+import dataclasses
 import os
 import re
 import subprocess
@@ -24,12 +27,12 @@ import sys
 import tempfile
 import types
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded, shard, workflow_yaml
-from belt.testing import python_properties
+from belt import decoded, python_properties, shard, tool_python, workflow_yaml
+from belt.testing import property_runner
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -66,17 +69,6 @@ from belt.testing.typed_hypothesis import given
 @given(st.integers(min_value=0))
 def test_small(n):
     assert n < 10
-"""
-
-# A property taking Hypothesis's own `given`, which the belt's mypy reds
-# on every property (#1604): the gate names the file and the remedy.
-UNTYPED = """\
-from hypothesis import given, strategies as st
-
-
-@given(st.integers())
-def test_double_is_even(n):
-    assert (2 * n) % 2 == 0
 """
 
 NO_PROPERTY = """\
@@ -247,24 +239,6 @@ def test_an_ordinary_test_importing_hypothesis_is_red(
     assert "  pkg/test_leak.py\n" in done.stderr
 
 
-def test_given_from_hypothesis_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """A property taking Hypothesis's own `given`: red, file and remedy named."""
-    done = run(
-        task_run(GATE),
-        {"prop_x.py": HOLDS, "pkg/prop_y.py": UNTYPED},
-        tool_dir=None,
-        make_env=env,
-    )
-    assert done.returncode == 1
-    assert (
-        "test:python-properties: these take given from hypothesis,"
-        " not the belt's typed one:\n  pkg/prop_y.py\n"
-        "  write: from belt.testing.typed_hypothesis import given\n"
-    ) in done.stderr
-
-
 def test_hypothesis_source_in_a_string_is_not_an_import(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -430,7 +404,7 @@ def test_a_malformed_shard_is_refused_by_name(
         env={"ORG_SHARD": spec},
         make_env=env,
     )
-    assert done.returncode == python_properties.EXIT_USAGE
+    assert done.returncode == property_runner.EXIT_USAGE
     assert (
         f"test:python-properties: ORG_SHARD={spec!r} is not a shard (k/n, 1 <= k <= n)"
     ) in done.stderr
@@ -692,8 +666,8 @@ def test_both_jobs_carry_a_bound_planned_shards_and_one_seed() -> None:
 
 # The runner in this process, over a stand-in pytest: the rows above
 # start the task body, whose runner is a child they do not measure.
-GATE_LABEL = python_properties.LABELS["gate"]
-AUDIT_LABEL = python_properties.LABELS["audit"]
+GATE_LABEL = property_runner.LABELS["gate"]
+AUDIT_LABEL = property_runner.LABELS["audit"]
 # The plugin as the runner reads it, after a collection: a stand-in,
 # since importing the real one here is a module pytest could not
 # rewrite when a row's own pytest loads it.
@@ -704,7 +678,7 @@ class StandIn(types.ModuleType):
 
     def __init__(self) -> None:
         """Name the module as the plugin, refusing nothing."""
-        super().__init__(python_properties.PLUGIN)
+        super().__init__(property_runner.PLUGIN)
         self.REFUSED: list[str] = []
 
 
@@ -741,13 +715,13 @@ def labelled(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
 
     """
     monkeypatch.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)
-    monkeypatch.setitem(sys.modules, python_properties.PLUGIN, STAND_IN)
+    monkeypatch.setitem(sys.modules, property_runner.PLUGIN, STAND_IN)
     STAND_IN.REFUSED = []
-    for name in (python_properties.STORAGE, "PYTHONDONTWRITEBYTECODE"):
+    for name in (property_runner.STORAGE, "PYTHONDONTWRITEBYTECODE"):
         monkeypatch.delenv(name, raising=False)
 
     def label(profile: str) -> None:
-        monkeypatch.setenv("MISE_TASK_NAME", python_properties.LABELS[profile])
+        monkeypatch.setenv("MISE_TASK_NAME", property_runner.LABELS[profile])
 
     return label
 
@@ -759,7 +733,7 @@ def test_a_held_run_collects_then_runs(
     """Collected with no refusal, run, held: exit 0 and the count."""
     stub = Pytest((0, []), (0, []))
     labelled("gate")
-    status = python_properties.run(
+    status = property_runner.run(
         "gate", [Path("a/prop_x.py")], {"ORG_TEST_WORKERS": "1"}, pytest_main=stub
     )
     out, err = capfd.readouterr()
@@ -768,7 +742,7 @@ def test_a_held_run_collects_then_runs(
     assert collect[-3:] == ["a/prop_x.py", "--collect-only", "-q"]
     assert run[-1] == "a/prop_x.py"
     assert "--collect-only" not in run
-    assert os.environ[python_properties.STORAGE]
+    assert os.environ[property_runner.STORAGE]
     assert sys.dont_write_bytecode
     assert os.environ["PYTHONDONTWRITEBYTECODE"] == "1"
 
@@ -780,7 +754,7 @@ def test_each_refusal_is_named_and_nothing_runs(
     refused = ["prop_x.py: holds no Hypothesis test (no @given)", "prop_y.py::t"]
     stub = Pytest((0, refused))
     labelled("gate")
-    status = python_properties.run(
+    status = property_runner.run(
         "gate", [Path("prop_x.py"), Path("prop_y.py")], {}, pytest_main=stub
     )
     out, err = capfd.readouterr()
@@ -795,7 +769,7 @@ def test_a_collection_that_failed_is_red_by_its_status(
     """Pytest could not collect (an import error): exit 1, its status named."""
     stub = Pytest((2, []))
     labelled("gate")
-    status = python_properties.run("gate", [Path("prop_x.py")], {}, pytest_main=stub)
+    status = property_runner.run("gate", [Path("prop_x.py")], {}, pytest_main=stub)
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == f"{GATE_LABEL}: pytest could not collect the files (exit 2)\n"
@@ -806,7 +780,7 @@ def test_a_failed_gate_run_is_red(
 ) -> None:
     """A property failed: exit 1, pytest's status named."""
     labelled("gate")
-    status = python_properties.run(
+    status = property_runner.run(
         "gate", [Path("prop_x.py")], {}, pytest_main=Pytest((0, []), (1, []))
     )
     out, err = capfd.readouterr()
@@ -820,7 +794,7 @@ def test_the_runner_prints_the_audit_seed_and_honours_a_given_one(
     """ORG_PROPERTY_SEED reproduces a run; the seed comes first."""
     stub = Pytest((0, []), (1, []))
     labelled("audit")
-    status = python_properties.run(
+    status = property_runner.run(
         "audit",
         [Path("prop_x.py")],
         {"ORG_PROPERTY_SEED": "7", "ORG_TEST_WORKERS": "1"},
@@ -846,8 +820,8 @@ def test_more_workers_than_one_spread_the_files(
     stub = Pytest((0, []), (0, []))
     labelled("gate")
     files = [Path("prop_a.py"), Path("prop_b.py")]
-    status = python_properties.run(
-        "gate", files, {python_properties.WORKERS: "2"}, pytest_main=stub
+    status = property_runner.run(
+        "gate", files, {property_runner.WORKERS: "2"}, pytest_main=stub
     )
     assert (status, capfd.readouterr().out) == (0, f"{GATE_LABEL}: 2 file(s) held\n")
     collect, run_ = stub.calls
@@ -858,8 +832,8 @@ def test_more_workers_than_one_spread_the_files(
 @pytest.mark.parametrize("named", ["", "0", "x"])
 def test_workers_default_to_the_cores_at_most_eight(named: str) -> None:
     """ORG_TEST_WORKERS unset, zero or not a number: the cores, capped."""
-    cores = min(os.cpu_count() or 1, python_properties.MAX_WORKERS)
-    assert python_properties.workers({python_properties.WORKERS: named}) == cores
+    cores = min(os.cpu_count() or 1, property_runner.MAX_WORKERS)
+    assert property_runner.workers({property_runner.WORKERS: named}) == cores
 
 
 def test_an_audit_with_no_seed_chooses_and_prints_one(
@@ -868,7 +842,7 @@ def test_an_audit_with_no_seed_chooses_and_prints_one(
     """No ORG_PROPERTY_SEED: a seed is drawn, printed, and handed to pytest."""
     stub = Pytest((0, []), (0, []))
     labelled("audit")
-    status = python_properties.run("audit", [Path("prop_x.py")], {}, pytest_main=stub)
+    status = property_runner.run("audit", [Path("prop_x.py")], {}, pytest_main=stub)
     out = capfd.readouterr().out
     assert status == 0
     seed = re.fullmatch(
@@ -907,7 +881,7 @@ def ran(monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]) -> Ran:
 
     """
     stand_in = Ran()
-    monkeypatch.setattr(python_properties, "run", stand_in)
+    monkeypatch.setattr(property_runner, "run", stand_in)
     monkeypatch.setenv("ORG_SHARD_REPORTS", "")
     as_task(GATE_LABEL)
     return stand_in
@@ -915,10 +889,10 @@ def ran(monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]) -> Ran:
 
 def test_an_unsharded_run_takes_every_file_as_given(ran: Ran) -> None:
     """No ORG_SHARD: every file, in the order given, the workers untouched."""
-    assert python_properties.main(["gate", "b/prop_y.py", "a/prop_x.py"]) == 0
+    assert property_runner.main(["gate", "b/prop_y.py", "a/prop_x.py"]) == 0
     ((profile, files, environ),) = ran.calls
     assert (profile, files) == ("gate", [Path("b/prop_y.py"), Path("a/prop_x.py")])
-    assert python_properties.WORKERS not in environ
+    assert property_runner.WORKERS not in environ
 
 
 def test_one_of_one_is_every_file_unsharded(
@@ -926,10 +900,10 @@ def test_one_of_one_is_every_file_unsharded(
 ) -> None:
     """ORG_SHARD=1/1 is the whole run: no shard line, the workers untouched."""
     monkeypatch.setenv(shard.VARIABLE, "1/1")
-    assert python_properties.main(["gate", "prop_x.py"]) == 0
+    assert property_runner.main(["gate", "prop_x.py"]) == 0
     assert not capfd.readouterr().out
     ((_, _, environ),) = ran.calls
-    assert python_properties.WORKERS not in environ
+    assert property_runner.WORKERS not in environ
 
 
 def test_a_named_shard_runs_its_share_in_one_process(
@@ -938,11 +912,11 @@ def test_a_named_shard_runs_its_share_in_one_process(
     """2/2 of three files is the second sorted one, on one worker."""
     monkeypatch.setenv(shard.VARIABLE, "2/2")
     argv = ["gate", "c/prop_z.py", "a/prop_x.py", "b/prop_y.py"]
-    assert python_properties.main(argv) == 0
+    assert property_runner.main(argv) == 0
     assert capfd.readouterr().out == f"{GATE_LABEL}: shard 2/2, 1 of 3 file(s)\n"
     ((_, files, environ),) = ran.calls
     assert files == [Path("b/prop_y.py")]
-    assert environ[python_properties.WORKERS] == "1"
+    assert environ[property_runner.WORKERS] == "1"
 
 
 def test_a_shard_holding_no_file_says_so_and_runs_nothing(
@@ -950,7 +924,7 @@ def test_a_shard_holding_no_file_says_so_and_runs_nothing(
 ) -> None:
     """3/3 of two files holds none: exit 0, said, nothing run."""
     monkeypatch.setenv(shard.VARIABLE, "3/3")
-    assert python_properties.main(["gate", "prop_a.py", "prop_b.py"]) == 0
+    assert property_runner.main(["gate", "prop_a.py", "prop_b.py"]) == 0
     held = "holds none of the 2 file(s), skipped"
     assert capfd.readouterr().out == f"{GATE_LABEL}: shard 3/3 {held}\n"
     assert ran.calls == []
@@ -961,7 +935,7 @@ def test_a_shard_that_is_not_k_of_n_is_a_usage_error(
 ) -> None:
     """ORG_SHARD=3/2 is refused by name, exit 2, nothing run."""
     monkeypatch.setenv(shard.VARIABLE, "3/2")
-    assert python_properties.main(["gate", "prop_a.py"]) == python_properties.EXIT_USAGE
+    assert property_runner.main(["gate", "prop_a.py"]) == property_runner.EXIT_USAGE
     assert capfd.readouterr().err == (
         f"{GATE_LABEL}: ORG_SHARD='3/2' is not a shard (k/n, 1 <= k <= n)\n"
     )
@@ -970,8 +944,8 @@ def test_a_shard_that_is_not_k_of_n_is_a_usage_error(
 
 def test_no_plugin_loaded_is_no_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
     """A collection that never loaded the plugin refused nothing."""
-    monkeypatch.delitem(sys.modules, python_properties.PLUGIN, raising=False)
-    assert python_properties.refused() == []
+    monkeypatch.delitem(sys.modules, property_runner.PLUGIN, raising=False)
+    assert property_runner.refused() == []
 
 
 # The real plugin, collecting planted property files in a pytest this
@@ -1013,7 +987,7 @@ class Kept:
 
     def pytest_collection_finish(self) -> None:
         """Keep the plugin module the collection ran."""
-        self.module = sys.modules.get(python_properties.PLUGIN)
+        self.module = sys.modules.get(property_runner.PLUGIN)
 
 
 def collected_by_the_plugin(
@@ -1035,17 +1009,17 @@ def collected_by_the_plugin(
         # Each run imports the plugin afresh, with the Hypothesis it
         # imports: the module kept from the last would register its
         # profiles with a Hypothesis this run no longer has.
-        monkeypatch.delitem(sys.modules, python_properties.PLUGIN, raising=False)
+        monkeypatch.delitem(sys.modules, property_runner.PLUGIN, raising=False)
         kept = Kept()
         plugins: list[object] = [kept]
         status = int(pytester.runpytest_inprocess(*argv, plugins=plugins).ret)
         if kept.module is not None:
-            monkeypatch.setitem(sys.modules, python_properties.PLUGIN, kept.module)
+            monkeypatch.setitem(sys.modules, property_runner.PLUGIN, kept.module)
         return status
 
     paths = [pytester.path / f"{name}.py" for name in files]
-    environ = {python_properties.WORKERS: "1"}
-    return python_properties.run("gate", paths, environ, pytest_main=inprocess)
+    environ = {property_runner.WORKERS: "1"}
+    return property_runner.run("gate", paths, environ, pytest_main=inprocess)
 
 
 def test_the_plugin_lets_a_property_file_run(
@@ -1075,3 +1049,215 @@ def test_the_plugin_refuses_a_bare_file_and_a_test_with_its_own_bounds(
         f"{GATE_LABEL}: prop_few.py::test_few sets its own bounds (max_examples=3);"
         " the belt's profile owns them"
     ) in err
+
+
+# `belt python-properties` in this process (#2191): what it decides
+# before the runner, and the runner it starts. The venv is a stand-in:
+# `tool_python.check`'s own refusals are its rows' (test_tool_python.py)
+# and the task rows' above.
+VENV_STUB = """\
+#!/bin/sh
+printf '%s\\n' "$@" > "$STUB_LOG"
+exit "$STUB_STATUS"
+"""
+LEAK_REMEDY = (
+    "  property tests live in prop_*.py, so the ordinary suites run with"
+    " nothing installed\n"
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class Front:
+    """One in-process call's outcome."""
+
+    status: int
+    out: str
+    err: str
+    checks: list[tuple[str, str, str | None]]
+    started: list[str]
+
+
+class FrontCall(Protocol):
+    """The `front` fixture's caller."""
+
+    def __call__(
+        self,
+        profile: str,
+        files: dict[str, str],
+        *,
+        refuse: str = "",
+        status: int = 0,
+    ) -> Front:
+        """Call the command in a planted tree."""
+        ...
+
+
+@fixture
+def front(
+    tmp_path: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> FrontCall:
+    """Give a row the command, called in a planted tree over a stand-in venv.
+
+    Returns:
+        A caller: `front(profile, files, refuse=..., status=...)`, where
+        `refuse` names the check (`"pytest"`, `"hypothesis"`) that
+        answers None, and `status` is the stand-in runner's exit.
+
+    """
+
+    def call(
+        profile: str,
+        files: dict[str, str],
+        *,
+        refuse: str = "",
+        status: int = 0,
+    ) -> Front:
+        tree = tmp_path / "repo"
+        for name, text in files.items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text(text, encoding="utf-8")
+        tree.mkdir(exist_ok=True)
+        track(tree)
+        venv = tmp_path / "python"
+        venv.write_text(VENV_STUB, encoding="utf-8")
+        venv.chmod(0o755)
+        log = tmp_path / "started.log"
+        checks: list[tuple[str, str, str | None]] = []
+
+        def check(label: str, command: str, site: str | None = None) -> str | None:
+            checks.append((label, command, site))
+            if refuse == (command if site is None else site):
+                return None
+            return str(venv) if site is None else "site"
+
+        monkeypatch.setattr(tool_python, "check", check)
+        monkeypatch.setenv("STUB_LOG", str(log))
+        monkeypatch.setenv("STUB_STATUS", str(status))
+        monkeypatch.delenv("MISE_TASK_NAME", raising=False)
+        monkeypatch.chdir(tree)
+        got = python_properties.main([profile])
+        out, err = capfd.readouterr()
+        started = log.read_text("utf-8").splitlines() if log.exists() else []
+        return Front(status=got, out=out, err=err, checks=checks, started=started)
+
+    return call
+
+
+@pytest.mark.parametrize(("profile", "label"), [("gate", GATE), ("audit", AUDIT)])
+def test_no_file_named_prop_skips_clean_by_name(
+    profile: str, label: str, front: FrontCall
+) -> None:
+    """A `*prop_*.py` the task's guard lets by, none NAMED prop_: skipped."""
+    done = front(profile, {"myprop_x.py": HOLDS, "vendor/prop_v.py": HOLDS})
+    assert (done.status, done.out, done.err) == (
+        0,
+        f"{label}: no prop_*.py tracked, skipped\n",
+        "",
+    )
+    assert done.checks == []
+
+
+def test_the_runner_starts_on_the_venv_with_every_property_file(
+    front: FrontCall,
+) -> None:
+    """Every prop_*.py at any depth, outside vendor/, to the runner, in order."""
+    done = front(
+        "gate",
+        {
+            "prop_a.py": HOLDS,
+            "pkg/deep/prop_b.py": HOLDS,
+            "pkg/myprop_c.py": NO_PROPERTY,
+            "vendor/prop_v.py": HOLDS,
+            "belt/testing/property_profiles.py": HOLDS,
+            "belt/testing/typed_hypothesis.py": HOLDS,
+            "test_x.py": f"SOURCE = {HOLDS!r}\n",
+        },
+    )
+    assert (done.status, done.err) == (0, "")
+    assert done.checks == [
+        (GATE, "pytest", None),
+        (GATE, "pytest", "hypothesis"),
+    ]
+    assert done.started == [
+        "-I",
+        str(python_properties.BELT),
+        "property-runner",
+        "gate",
+        "pkg/deep/prop_b.py",
+        "prop_a.py",
+    ]
+    assert os.environ["MISE_TASK_NAME"] == GATE
+
+
+@pytest.mark.parametrize("status", [1, 2])
+def test_the_runners_status_is_the_commands(status: int, front: FrontCall) -> None:
+    """A failed run, or the runner's usage error, is this command's status."""
+    done = front("audit", {"prop_a.py": HOLDS}, status=status)
+    assert done.status == status
+    assert done.started[2:] == ["property-runner", "audit", "prop_a.py"]
+
+
+@pytest.mark.parametrize("refuse", ["pytest", "hypothesis"])
+def test_a_venv_refused_starts_no_runner(refuse: str, front: FrontCall) -> None:
+    """Either check's refusal is red, and nothing runs."""
+    done = front("gate", {"prop_a.py": HOLDS}, refuse=refuse)
+    assert (done.status, done.started) == (1, [])
+    assert len(done.checks) == (1 if refuse == "pytest" else 2)
+
+
+def test_an_ordinary_importer_is_red_by_name(front: FrontCall) -> None:
+    """A test and a helper that import Hypothesis: each named, nothing run."""
+    done = front(
+        "gate",
+        {
+            "prop_a.py": HOLDS,
+            "pkg/test_leak.py": HOLDS,
+            "helper.py": "def f():\n    import hypothesis\n",
+        },
+    )
+    assert (done.status, done.out, done.started, done.checks) == (1, "", [], [])
+    assert done.err == (
+        "test:python-properties: these import Hypothesis (or cannot be read)"
+        " but are not prop_*.py files:\n"
+        "  helper.py\n"
+        "  pkg/test_leak.py\n" + LEAK_REMEDY
+    )
+
+
+def test_an_unreadable_python_file_is_red_with_its_reason(
+    front: FrontCall,
+) -> None:
+    """A tracked .py that does not parse cannot be cleared."""
+    done = front("gate", {"prop_a.py": HOLDS, "broken.py": "def (:\n"})
+    assert done.status == 1
+    assert re.fullmatch(
+        r"test:python-properties: these import Hypothesis \(or cannot be read\)"
+        r" but are not prop_\*\.py files:\n"
+        r"  broken\.py \(could not be read: invalid syntax[^\n]*\)\n"
+        + re.escape(LEAK_REMEDY),
+        done.err,
+    )
+
+
+def test_the_audit_does_not_hold_the_line(front: FrontCall) -> None:
+    """The audit runs the properties; the importer line is the gate's."""
+    done = front("audit", {"prop_a.py": HOLDS, "test_leak.py": HOLDS})
+    assert (done.status, done.err) == (0, "")
+    assert done.started[2:] == ["property-runner", "audit", "prop_a.py"]
+
+
+def test_a_profile_that_is_neither_is_a_usage_error(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Only gate and audit: anything else is argparse's 2, named."""
+    with pytest.raises(SystemExit) as ended:
+        python_properties.main(["weekly"])
+    assert ended.value.code == support.USAGE
+    assert capfd.readouterr().err == (
+        "usage: belt python-properties [-h] {gate,audit}\n"
+        "belt python-properties: error: argument profile: invalid choice:"
+        " 'weekly' (choose from 'gate', 'audit')\n"
+    )

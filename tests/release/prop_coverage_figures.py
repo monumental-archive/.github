@@ -122,13 +122,16 @@ def test_any_listing_and_run(doc: object) -> None:
 @given(st.binary(max_size=64) | st.text(max_size=64).map(str.encode))
 def test_any_bytes(data: bytes) -> None:
     """Any download and any answer: an answer or a refusal."""
-    for command in ("choose", "judge", "figures"):
+    for decide in (
+        lambda: figures.choose(figures.parse(data), SHA),
+        lambda: figures.judge(figures.parse(data), SHA),
+        lambda: figures.figures(figures.unpack(data)),
+    ):
         try:
-            said = figures.answer(command, SHA, data)
+            decide()
         except figures.RefusedError as refused:
             why = str(refused)
         else:
-            assert said.endswith("\n"), said
             continue
         assert why, "a refusal says why"
 
