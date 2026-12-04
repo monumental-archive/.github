@@ -158,14 +158,12 @@ if [[ -n ${only} && ",${declared}," != *",${only},"* ]]; then
 fi
 
 cargo fetch --locked
-# shellcheck source=mise/pgrx-env.sh
-. "${belt}/pgrx-env.sh"
 # The SDK, and every major's ICU headers checked before anything
 # compiles (#1774); each run below adds its own major's.
-org_pgrx_darwin_prepare "${only:-${declared}}"
+"${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env check "${only:-${declared}}"
 # Every major's pin checked before anything compiles; each run below
 # takes its own major's Postgres, a clone of that pin for its target
-# directory, through org_pgrx_major (#1940).
+# directory, from `belt pgrx-env env` (#1940).
 installed=$(mise ls "aqua:theseus-rs/postgresql-binaries" --json)
 "${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-postgres --majors "${only:-${declared}}" <<< "${installed}" > /dev/null
 
@@ -219,7 +217,8 @@ measure_one() { # usage: measure_one <dir> <crate> <major>
     export CARGO_TARGET_DIR="${root}/llvm-cov-${leg}-${compiler}"
     # Its clang driver (#2022), its major's ICU headers and Postgres,
     # after the target directory the Postgres clone is chosen by (#1940).
-    org_pgrx_major_env "${one}" || exit 1
+    envs=$("${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env env "${one}") || exit 1
+    eval "${envs}"
     envs=$(cargo llvm-cov show-env --sh) || exit 1
     eval "${envs}"
     # pgrx deletes the data directory on shutdown, and that is every
@@ -302,7 +301,12 @@ if [[ ${runs} != *" "* ]]; then
     hold "${line}" "${one}"
     keep "${line}"
   else
-    (cd "${dir}" && org_pgrx_major "${one}" cargo pgrx test "pg${one}")
+    (
+      cd "${dir}"
+      envs=$("${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env env "${one}") || exit 1
+      eval "${envs}"
+      cargo pgrx test "pg${one}"
+    )
   fi
   echo "${label}: 1 suite run: ${dir}(pg${one})"
   org_done=1
@@ -326,7 +330,10 @@ for run in ${runs}; do
   else
     (
       cd "${dir}"
-      CARGO_TARGET_DIR="${root}/pgrx-pg${one}" org_pgrx_major "${one}" cargo pgrx test "pg${one}"
+      target="${root}/pgrx-pg${one}"
+      envs=$(CARGO_TARGET_DIR="${target}" "${ORG_PYTHON}" -I "${belt%/*}/belt" pgrx-env env "${one}") || exit 1
+      eval "${envs}"
+      CARGO_TARGET_DIR="${target}" cargo pgrx test "pg${one}"
     ) > "${logs}/pg${one}.log" 2>&1 &
   fi
   pids="${pids} $!:${dir}:${one}"
