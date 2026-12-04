@@ -357,12 +357,13 @@ def test_a_named_properties_task_is_sharded(plan_state: Plan) -> None:
 
 @pytest.mark.usefixtures("plan_state")
 def test_the_applies_table_is_each_tasks_guard() -> None:
-    """Each pattern is in the task's own script, which lists that population."""
-    scripts = {
-        "test:python-properties": "python-properties.sh",
-        "test:typescript-properties": "typescript-properties.sh",
-    }
-    names: list[str] = sorted(scripts)
+    """Each pattern is in the task's own script, which lists that population.
+
+    The TypeScript leg's population is its module's own PROPERTY_FILES,
+    which APPLIES names rather than restates.
+    """
+    scripts = {"test:python-properties": "python-properties.sh"}
+    names: list[str] = sorted([*scripts, "test:typescript-properties"])
     applied: list[str] = sorted(gate_shard.APPLIES)
     assert names == applied
     for task, script in scripts.items():
@@ -520,9 +521,13 @@ def test_the_matrix_stays_under_githubs_limit(planted_state: Planted) -> None:
         ("pytest tests", None),
         ('"${ORG_BELT_DIR}/python-properties.sh" gate', "python-properties"),
         (
-            '"${ORG_BELT_DIR}/typescript-properties.sh" gate',
+            (
+                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+                ' "${ORG_CANON_DIR:?}/belt" typescript-properties gate'
+            ),
             "typescript-properties",
         ),
+        ('echo "typescript-properties: skipped"', None),
         (
             (
                 '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
