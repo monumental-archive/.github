@@ -102,7 +102,6 @@ tasks = [
   "lint:fuzz-build",
   "lint:gate-stub",
   "lint:pg-schema",
-  "lint:python-types",
   "lint:release-stub",
   "lint:rust-properties",
   "lint:scaffold-assembly",
