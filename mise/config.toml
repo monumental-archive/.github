@@ -796,21 +796,16 @@ dir = "{{cwd}}"
 # the quieter one, where the verdict depends on a file nothing tells a
 # repo to carry.
 #
-# Two measured facts shape the guards, the same pair `lint:shell` met at
-# #696 and for the same reasons:
+# A repo-local `taplo.toml` or `.taplo.toml` is REFUSED. `--config`
+# REPLACES the discovered file rather than merging with it (measured:
+# with the belt's config passed, a local `array_trailing_comma = false`
+# changes nothing), so a repo copy cannot lower the org format — it can
+# only be a file a maintainer believes in that does nothing. This also
+# ends the asymmetry #691 names: lint:rust hard-fails on a repo-local
+# clippy.toml while lint:toml silently DEPENDED on a repo-local config.
 #
-#   A repo-local `taplo.toml` or `.taplo.toml` is REFUSED. `--config`
-#   REPLACES the discovered file rather than merging with it (measured:
-#   with the belt's config passed, a local `array_trailing_comma = false`
-#   changes nothing), so a repo copy cannot lower the org format — it can
-#   only be a file a maintainer believes in that does nothing. This also
-#   ends the asymmetry #691 names: lint:rust hard-fails on a repo-local
-#   clippy.toml while lint:toml silently DEPENDED on a repo-local config.
-#
-#   An unreadable `--config` is a WARN on stderr and exit 0 — taplo falls
-#   back to its own defaults and formats on. So a belt that did not
-#   arrive would produce a green run at a level nobody chose, and the
-#   file is checked here before either half runs.
+# `taplo lint` runs after `fmt --check`: a duplicate key formats clean.
+# The logic is belt/toml_lint.py (#2191).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/toml"
 
 [tasks."fix:toml"]

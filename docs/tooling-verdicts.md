@@ -671,7 +671,9 @@ than tolerated: it could only be a file someone believes in that does
 nothing. And an unreadable `--config` is a WARN at **exit 0**, taplo
 formatting on at its own defaults, so the task checks the file before
 running — without that check a belt that never arrived reports a green
-gate at a level nobody chose (mutation-checked).
+gate at a level nobody chose (mutation-checked). #2191 culled that
+check: the file is delivered from the belt's own tree, beside the task
+that reads it, so a belt that never arrived has no task to run either.
 
 The delivered file is `taplo-org.toml`, not `taplo.toml`, for the reason
 `biome-org.json` carries its suffix: the belt lives inside the canon, and
