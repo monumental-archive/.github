@@ -2019,5 +2019,5 @@ jobs:
             npm=${{ needs.publish-wasm.result }}
             ghcr.io (extension images)=${{ needs.tag-extension-images.result }}
             ghcr.io (image)=${{ needs.tag-image.result }}
-        run: .org-canon/release/record-draft.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt record-draft'
 ...

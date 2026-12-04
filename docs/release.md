@@ -406,12 +406,13 @@ the silence costs something real. At thirty-two accumulated drafts,
 
 **So the draft becomes the record.** Both paths that leave one write a
 `<!-- draft-record: -->` marker at the moment their reason is known, through
-one writer, [`release/record-draft.sh`](../release/record-draft.sh):
+one writer, `belt record-draft`
+([`belt/release/record_draft.py`](../belt/release/record_draft.py)):
 
 | Path | Written by | Says |
 | --- | --- | --- |
 | the publish failed | `publish.yml`'s `burn-record` job | burned version, the run that burned it, what became public |
-| `dry-run: true` | `attach-release.yml` | rehearsal, deliberately unpublished |
+| `dry-run: true` | `attach-release.yml` (`belt attach-publish`) | rehearsal, deliberately unpublished |
 
 **A burn record says what got out** (#1280). The registry uploads run
 side by side after the commit point and none can be taken back, so a
