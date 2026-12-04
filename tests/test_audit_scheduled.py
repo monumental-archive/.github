@@ -2,10 +2,11 @@
 
 The task's own file, runs in a planted tree
 that carries a belt config and workflows. Its second half (the
-repository's OWN audit tasks) asks mise for the task list; that is
-own-audits.sh's to prove, so the belt directory here holds a stub
-`own_audit_tasks`: it reports none for the belt-half rows, and one task
-for the repository-half rows.
+repository's OWN audit tasks) asks mise for the task list
+(belt/own_audits.py, tests/test_own_audits.py), so mise here is a
+stand-in first on PATH (support.mise_stub): it lists only the belt's
+audit tasks for the belt-half rows, and one task of the repository's own
+beside them for the repository-half rows.
 
 The row that matters for #1355: `audit:mutants` runs from
 repo-mutants.yml, its own workflow. A scheduler counts wherever it lives
@@ -20,6 +21,7 @@ single audit workflow is red, by name.
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
+import os
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -33,8 +35,8 @@ if TYPE_CHECKING:
 BELT = support.MISE
 BASH = support.tool("bash")
 GIT = support.tool("git")
-OWN_AUDITS_STUB = "own_audit_tasks() { :; }\n"
-OWN_AUDIT_STUB = "own_audit_tasks() { echo audit:custom; }\n"
+# The belt's audit tasks the planted config names, both the real belt's.
+BELT_AUDITS = ("audit:fuzz", "audit:mutants")
 CANON = "monumental-archive/.github/.github/workflows"
 PIN = "6d6916fcdaa4e632bd12af51e8240af6b597d75e # v1.71.1"
 # The retired single audit workflow (#1858), spelled in two parts so the
@@ -50,14 +52,12 @@ class Scheduled:
         self,
         tmp_path: Path,
         *,
-        belt: support.Belt,
         env: support.Env,
         track: support.Track,
         task_run: support.TaskRunner,
     ) -> None:
-        """Plant a tree with two belt audit tasks and a stub belt."""
+        """Plant a tree with two belt audit tasks; mise lists only those."""
         self.task_run = task_run
-        self.plant_belt = belt
         self.make_env = env
         self.track_tree = track
         self.tmp = tmp_path
@@ -65,12 +65,9 @@ class Scheduled:
         (self.tree / "mise").mkdir(parents=True)
         (self.tree / "mise" / "config.toml").write_text(CONFIG, encoding="utf-8")
         (self.tree / ".github" / "workflows").mkdir(parents=True)
-        stubs = {"own-audits.sh": OWN_AUDITS_STUB}
-        belt_dir = self.plant_belt(self.tmp / "belt", stubs=stubs)
-        self.env = self.make_env() | {
-            "ORG_BELT_DIR": str(belt_dir),
-            "ORG_PYTHON": sys.executable,
-        }
+        bin_dir = support.mise_stub(self.tmp / "bin", support.listing(*BELT_AUDITS))
+        self.env = self.make_env(ORG_BELT_DIR=str(BELT), ORG_PYTHON=sys.executable)
+        self.env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
 
     def workflow(self, name: str, task: str) -> None:
         """Plant a workflow whose one step runs one audit task."""
@@ -106,7 +103,6 @@ class Scheduled:
 @fixture
 def scheduled(
     tmp_path: Path,
-    belt: support.Belt,
     env: support.Env,
     track: support.Track,
     task_run: support.TaskRunner,
@@ -117,7 +113,7 @@ def scheduled(
         The row's Scheduled.
 
     """
-    return Scheduled(tmp_path, belt=belt, env=env, track=track, task_run=task_run)
+    return Scheduled(tmp_path, env=env, track=track, task_run=task_run)
 
 
 def test_mutants_scheduled_by_its_own_workflow(scheduled: Scheduled) -> None:
@@ -176,28 +172,26 @@ class OwnTasks:
         self,
         tmp_path: Path,
         *,
-        belt: support.Belt,
         canon: support.Canon,
         env: support.Env,
         track: support.Track,
     ) -> None:
         """Plant a consumer tree (no belt config) defining one audit task."""
-        self.plant_belt = belt
         self.plant_canon = canon
         self.make_env = env
         self.track_tree = track
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
         (self.tree / ".github" / "workflows").mkdir(parents=True)
-        belt_dir = self.plant_belt(
-            self.tmp / "belt", stubs={"own-audits.sh": OWN_AUDIT_STUB}
-        )
+        listing = support.listing(*BELT_AUDITS, "audit:custom")
+        bin_dir = support.mise_stub(self.tmp / "bin", listing)
         canon_dir = self.plant_canon(self.tmp / "canon", "security/identity.toml")
-        self.env = self.make_env() | {
-            "ORG_BELT_DIR": str(belt_dir),
-            "ORG_CANON_DIR": str(canon_dir),
-            "ORG_PYTHON": sys.executable,
-        }
+        self.env = self.make_env(
+            ORG_BELT_DIR=str(canon_dir / "mise"),
+            ORG_CANON_DIR=str(canon_dir),
+            ORG_PYTHON=sys.executable,
+        )
+        self.env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
         subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=self.env, check=True)
 
     def caller(self, name: str, callee: str) -> None:
@@ -231,7 +225,6 @@ class OwnTasks:
 @fixture
 def own_tasks(
     tmp_path: Path,
-    belt: support.Belt,
     canon: support.Canon,
     env: support.Env,
     track: support.Track,
@@ -242,7 +235,7 @@ def own_tasks(
         The row's OwnTasks.
 
     """
-    return OwnTasks(tmp_path, belt=belt, canon=canon, env=env, track=track)
+    return OwnTasks(tmp_path, canon=canon, env=env, track=track)
 
 
 def test_the_own_audits_caller_collects_them(

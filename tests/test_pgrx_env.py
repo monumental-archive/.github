@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pgrx_env
+from belt import decoded, pgrx_env
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -567,7 +567,7 @@ def member(name: str, root: Path, default: list[str] | None) -> dict[str, object
 class Provision(PostgresCase):
     """`provision` names the workspace's default major (#1940).
 
-    gate_surface.py and mutants_rust.py over planted metadata: what a
+    gate_surface.py and pgrx_env.py over planted metadata: what a
     workspace-wide caller runs its command at.
     """
 
@@ -1208,19 +1208,17 @@ def test_a_command_is_named(capsys: pytest.CaptureFixture[str]) -> None:
 
 # Every shell site that compiles the extension (#1774), and how many
 # compiles each runs with a major's headers: test:pgrx runs a suite
-# three ways, one of them in a subshell of its own (measure_one), and
-# the workspace-wide mutation audit runs its workspace command at the
-# default major `provision` names beside its per-extension one (#1940).
+# three ways, one of them in a subshell of its own (measure_one).
 # fix:rust's, lint:msrv's, lint:pg-clippy's, lint:pg-schema's and
 # audit:semver's compiles are belt/rust_task.py's `at_major`, in
-# process: test_pgrx_task_majors.py, test_pg_schema_task.py and
-# test_semver_audit.py prove each carries its own major's headers and
-# not the last one's.
+# process, and audit:mutants' are belt/mutants_rust.py's, `compile_env`
+# in each run's own child environment: test_pgrx_task_majors.py,
+# test_pg_schema_task.py, test_semver_audit.py and test_mutants_rust.py
+# prove each carries its own major's headers and not the last one's.
 SITES = {
     "mise/pgrx-test.sh": 3,
-    "mise/mutants-rust.sh": 2,
 }
-COMPILE = re.compile(r"\bcargo(-semver-checks)? |\bmutate ")
+COMPILE = re.compile(r"\bcargo(-semver-checks)? ")
 CALL = re.compile(r"\bpgrx-env env ")
 CHECK = re.compile(r"\bpgrx-env (check|provision)\b")
 EVAL = 'eval "${envs}"'
@@ -1297,3 +1295,49 @@ def test_no_site_beyond_the_table() -> None:
             found.add(str(path.relative_to(support.CANON)))
     sites = set(SITES)
     assert sites == found
+
+
+# The default major a workspace-wide build compiles an extension at,
+# from `cargo metadata` (#1486).
+def test_default_major_is_the_one_pg_feature() -> None:
+    """One pgNN in `default` is the major; none or two is no answer."""
+    meta = {
+        "packages": [
+            {"name": "one", "features": {"default": ["pg17", "serde"]}},
+            {"name": "two", "features": {"default": ["pg17", "pg18"]}},
+            {"name": "none", "features": {"default": []}},
+            {"name": "bare", "features": {}},
+        ]
+    }
+    packages = pgrx_env.read_metadata(meta)
+    assert pgrx_env.default_major(packages, "one") == "pg17"
+    assert not pgrx_env.default_major(packages, "two")
+    assert not pgrx_env.default_major(packages, "none")
+    assert not pgrx_env.default_major(packages, "bare")
+    assert not pgrx_env.default_major(packages, "absent")
+
+
+def test_metadata_of_the_wrong_shape_is_refused_by_name() -> None:
+    """Each field the default major reads, where it is."""
+    rows: tuple[tuple[object, str], ...] = (
+        ([], "the metadata is not an object"),
+        ({"packages": {}}, "packages is not a list"),
+        ({"packages": [3]}, "packages[0] is not an object"),
+        ({"packages": [{"name": 3}]}, "packages[0].name is not a string"),
+        (
+            {"packages": [{"name": "a", "features": ["default"]}]},
+            "packages[0].features is not an object",
+        ),
+        (
+            {"packages": [{"name": "a", "features": {"default": "pg17"}}]},
+            "packages[0].features.default is not a list",
+        ),
+        (
+            {"packages": [{"name": "a", "features": {"default": [17]}}]},
+            "packages[0].features.default[0] is not a string",
+        ),
+    )
+    for value, why in rows:
+        with pytest.raises(decoded.UndecodableError) as caught:
+            pgrx_env.read_metadata(value)
+        assert str(caught.value) == why
