@@ -3045,7 +3045,8 @@ dir = "{{cwd}}"
 # command line or in a clone URL — the token never reaches argv, a
 # config file, or the cloned repo's remote. The token must carry
 # Contents: read across the org; without it this walk can only report
-# that it could not look.
+# that it could not look. The walk is belt/org_pins.py, the roster
+# comparison belt/roster.py, shared with `belt repo-baseline` (#2191).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/org-pins"
 
 [tasks."audit:biome-rules"]
