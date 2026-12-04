@@ -28,7 +28,7 @@ A form no overload names (`autouse=`, `params=` with a scope) is "no
 overload variant", red until an overload is added here.
 
 The tree the belt package sits in is on pytest's path for a run and on
-mypy's (`mise/python-types.sh`), so a repository's test file needs one
+mypy's (`belt/python_types.py`), so a repository's test file needs one
 line, `from belt.testing.typed_pytest import fixture`.
 """
 

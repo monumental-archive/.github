@@ -90,8 +90,6 @@ when = []
 # (findings.sh) encodes each record with it, so every task whose belt
 # script reports a finding calls it too (#1934).
 tasks = [
-  "break:check",
-  "commits:check",
   "coverage:check",
   "lint:actions-allowed",
   "lint:audit-scheduled",
@@ -99,20 +97,13 @@ tasks = [
   "lint:bestpractices",
   "lint:biome-domains",
   "lint:canon-pins",
-  "lint:commits",
   "lint:gate-stub",
-  "lint:gate-surface",
-  "lint:msrv",
-  "lint:pg-clippy",
   "lint:pg-schema",
-  "lint:python-types",
   "lint:release-stub",
-  "lint:rust",
   "lint:rust-properties",
   "lint:scaffold-assembly",
   "lint:signer-pin",
   "lint:source-attest",
-  "lint:sql",
   "lint:template-pins",
   "lint:typescript-properties",
   "lint:vendored",
@@ -229,6 +220,7 @@ when = []
 # Every belt helper; lint:test-adoption runs one with no guard.
 tasks = [
   "break:check",
+  "commits:check",
   "coverage:check",
   "lint:action-pins",
   "lint:actions",
@@ -243,6 +235,7 @@ tasks = [
   "lint:caller-permissions",
   "lint:capability-boundary",
   "lint:citation",
+  "lint:commits",
   "lint:cold-attested",
   "lint:coverage-exclusions",
   "lint:dco",
@@ -254,6 +247,7 @@ tasks = [
   "lint:gate-stub",
   "lint:gate-surface",
   "lint:go",
+  "lint:go-fuzz-seeds",
   "lint:installer-pinned",
   "lint:input-forwarding",
   "lint:lock-platforms",
