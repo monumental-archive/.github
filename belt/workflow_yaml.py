@@ -14,6 +14,9 @@ never read as empty.
 - `steps(job)` is a job's `steps`, each the mapping YAML holds.
 - `runs(path)` is one record per `run:` value: where it is, how it was
   written, and the text bash receives after folding and chomping.
+- `comments(path)` is each job id's own comments, the lines above it
+  and those yq leaves below it, in file order: where a `# phase:`
+  marker is read (#2191).
 
 stdlib plus the yq binary on PATH.
 """
@@ -48,6 +51,22 @@ RUNS = """[.. | select(tag == "!!map" and has("run"))
      "path": (path | join("/")),
      "run": (.run | explode(.)
        | if tag == "!!null" then "" else to_string end)}]"""
+
+
+# Each job id's comments: the head comment yq attaches to the key (the
+# lines above it, `# ` taken off each, a blank line as an empty one)
+# and its foot comment (lines yq leaves below a job, as after the last).
+COMMENTS = """[(.jobs // {}) | keys | .[]
+  | {"id": ., "head": headComment, "foot": footComment}]"""
+
+
+@dataclass(frozen=True)
+class Comments:
+    """One job id's comments, each a list of lines as yq reads them."""
+
+    job: str
+    head: list[str]
+    foot: list[str]
 
 
 @dataclass(frozen=True)
@@ -172,6 +191,38 @@ def records(answer: object) -> list[Run]:
                 shell=_optional(record.get("shell"), "shell"),
                 path=decoded.as_str(record.get("path"), "path"),
                 alias=record.get("kind") == "alias",
+            )
+        )
+    return out
+
+
+def _lines(comment: str) -> list[str]:
+    """Split one comment yq read into its lines.
+
+    Returns:
+        Its lines; none for no comment.
+
+    """
+    return comment.split("\n") if comment else []
+
+
+def comments(path: Path | str) -> list[Comments]:
+    """Read each job id's comments in a workflow.
+
+    A file yq cannot parse is a ValueError, as `document()` refuses it.
+
+    Returns:
+        One record per job, in file order.
+
+    """
+    out = []
+    for i, raw in enumerate(decoded.as_array(_yq(COMMENTS, path), "comments")):
+        record = decoded.as_object(raw, f"comments[{i}]")
+        out.append(
+            Comments(
+                job=decoded.as_str(record.get("id"), "id"),
+                head=_lines(decoded.as_str(record.get("head"), "head")),
+                foot=_lines(decoded.as_str(record.get("foot"), "foot")),
             )
         )
     return out

@@ -2619,9 +2619,9 @@ statement coverage read it as 90.0% and saw one of the three.
 `-branch` mode was measured too and refused: it missed the planted
 `a && b` (4/6), the very gap the issue named.
 
-*What the leg does for gobco* (`mise/coverage-go-branches.sh`, held by
+*What the leg does for gobco* (`belt coverage-go-branches`, held by
 stub rows in `tests/test_coverage_go_branches.py`; no row runs gobco). A
-helper of its own rather than a selector of `coverage-measure.sh`: the
+command of its own rather than a selector of `coverage-measure.sh`: the
 gate's tool derivation (#1410) reads every call in a script a gate task
 runs, and `coverage:check` runs that one, so a gobco call there would
 record the gate as calling a tool it never runs.
@@ -2749,8 +2749,10 @@ Two consequences worth recording. First, the `brackets` rule's
 flow-to-block rewrite broke `lint:release-phases`, whose awk parser
 read only flow-style `needs:` lists — the parser learned block
 sequences rather than the tree keeping flow style, because the org
-conforms to the tool, not the tool to a parser. Second, yamllint lints
-its own config, which therefore also carries `---`/`...`.
+conforms to the tool, not the tool to a parser. (The lint now reads
+the graph through yq, where every `needs:` form is one, #2191.)
+Second, yamllint lints its own config, which therefore also carries
+`---`/`...`.
 
 `lint:yaml` passes `-c mise/yamllint.yaml` from `ORG_BELT_DIR`, so the
 config is DELIVERED and no repo tracks one (#455). The delivery is what
@@ -3944,10 +3946,10 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     (`test_prepare_release.py`); the upgrade-script generator's whole
     statement-classification table and its psql-guard arithmetic
     (`test_upgrade_script.py`); and the applicability and
-    input-validation branches of `record-draft.sh`,
-    `derive-coverage-floor.sh` and `rust-build.sh`
-    (`test_release_guards.py`), and `belt release-pr`'s and
-    `belt tag-release`'s (`test_release_pr.py`,
+    input-validation branches of `record-draft.sh` and `rust-build.sh`
+    (`test_release_guards.py`), and `belt derive-coverage-floor`'s,
+    `belt release-pr`'s and `belt tag-release`'s
+    (`test_coverage_figures.py`, `test_release_pr.py`,
     `test_tag_release.py`). Mutation-checked,
     not trusted: eight deliberate defects in the generator, each caught
     by the row that claims it.

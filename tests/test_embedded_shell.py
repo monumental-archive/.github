@@ -1996,12 +1996,14 @@ def test_a_run_after_a_continuation_is_named_on_its_own_line() -> None:
 
 
 # lint:badges never runs fix:badges through a nested mise (#394): the
-# derivation is mise/derive-badges.sh, which both tasks run directly.
+# derivation is `belt badges` (belt/badges.py), which both tasks start.
 # These rows run the check over the REAL task file, as it is and with
 # #394's old line put back.
 BADGES = support.task_file("lint:badges")
-BADGES_NOW = 'BADGES_OUT="${tmp}" "${ORG_BELT_DIR:?}/derive-badges.sh" > /dev/null\n'
-BADGES_OLD = 'BADGES_OUT="${tmp}" mise run fix:badges > /dev/null\n'
+BADGES_NOW = (
+    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" badges lint\n'
+)
+BADGES_OLD = "mise run fix:badges > /dev/null\n"
 
 
 def badges_findings(source: str) -> list[str]:
@@ -2016,7 +2018,7 @@ def badges_findings(source: str) -> list[str]:
 
 
 def test_the_belt_as_it_is_runs_the_derivation_directly() -> None:
-    """The real file calls derive-badges.sh, and the check is silent."""
+    """The real file starts the belt's derivation, and the check is silent."""
     source = BADGES.read_text(encoding="utf-8")
     assert badges_findings(source) == list[str]()
     assert source.count(BADGES_NOW) == 1

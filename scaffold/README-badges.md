@@ -108,7 +108,7 @@ claim true) and the shield links it. fix:badges refuses an untracked
 path; the audit asks again from outside.
 
 A shield from any other host is unrecognised and red: add its check to
-audit:badges first, then its render to derive-badges.sh.
+audit:badges first, then its render to belt/badges.py.
 
 Passive observers — NO wiring exists or is needed; they index public
 repos on their own: deps.dev / OpenSSF criticality score, Libraries.io

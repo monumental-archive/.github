@@ -1,41 +1,58 @@
-"""Table tests for lint:release-phases' tag-order rule (#1280).
+"""Table tests for lint:release-phases and its helper (#349, #1280, #2191).
 
-A registry tag is the last thing a release does. edtf v1.3.2 and v1.3.3
-burned at the crates.io upload while the extension images' tag job,
-which needed only the commit point, had already named their digests:
-pullable images of versions that were never released. The tag jobs now
-need `attach`, and the lint holds every job that calls tag-images.yml
-to that edge. An orchestrator with no attach job — the continuous
-archetype, a stream with no release — holds its tag job to a job that
-calls the signer's sign.yml instead: the signature is the last thing
-before the name.
+The barrier's eight rules are belt/release_phases.py. Every row but two
+calls its `main` in this process, in a planted tree, and asserts the
+exit status and the whole of stdout and stderr: a planted row scored
+on exit alone can pass for the wrong reason (another rule tripping
+instead). There is one red row per problem the helper can name, and
+one per way a workflow is read (needs as one id, a flow list, a block
+list; a marker under prose, a marker cut off by a blank line, a marker
+below the last job). The green rows plant the canon's real publish.yml
+and continuous.yml, so the orchestrators and the lint cannot drift
+apart. Two rows run the task's own file: the skip when no orchestrator
+is tracked, and a red graph end to end.
 
-The task under test is its own file (#2189), run by bash in a planted
-tree — not a copy of it — so a change to the lint has to face these
-rows.
-
-Each red row asserts the whole of stderr, not just the exit status: a
-planted row scored on exit alone can pass for the wrong reason (another
-rule tripping instead). The green rows plant the canon's real
-publish.yml and continuous.yml, so the orchestrators and the lint
-cannot drift apart.
+The tag-order rule (#1280): a registry tag is the last thing a release
+does. edtf v1.3.2 and v1.3.3 burned at the crates.io upload while the
+extension images' tag job, which needed only the commit point, had
+already named their digests: pullable images of versions that were
+never released. An orchestrator with no attach job (the continuous
+archetype) holds its tag job to a job that calls the signer's sign.yml
+instead.
 """
 
 import re
 import subprocess
-import tempfile
-from pathlib import Path
+import sys
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
+import pytest
+
+from belt import release_phases
+from belt.testing.typed_pytest import fixture
 from tests import support
 
-CANON = support.CANON
-BELT = CANON / "mise"
-BASH = support.tool("bash")
-GIT = support.tool("git")
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
 
-FLOWS = CANON / ".github" / "workflows"
-PUBLISH = (FLOWS / "publish.yml").read_text(encoding="utf-8")
-CONTINUOUS = (FLOWS / "continuous.yml").read_text(encoding="utf-8")
+TASK = "lint:release-phases"
+INTACT = r"lint:release-phases: {}: \d+ jobs, barrier intact"
+PUBLISH = ".github/workflows/publish.yml"
+CONTINUOUS = ".github/workflows/continuous.yml"
+FLOWS = support.CANON / ".github" / "workflows"
+REAL_PUBLISH = (FLOWS / "publish.yml").read_text(encoding="utf-8")
+REAL_CONTINUOUS = (FLOWS / "continuous.yml").read_text(encoding="utf-8")
+
+
+@fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding."""
+    as_task(TASK)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
 
 # The smallest graph the barrier rules accept, with one tag job whose
 # needs are filled in per row.
@@ -101,76 +118,43 @@ TAG_NEEDS
     uses: ./.github/workflows/tag-images.yml # zizmor: ignore[self-repository]
 """
 
-TRAILER = (
-    "  every publish/attest job must reach commit-point (#349 finding 1);\n"
-    "  see the PHASES header in the orchestrator named above\n"
-)
+# The fixture graph with its tag job wired correctly: every red row
+# below is this graph with one thing broken.
+GOOD = FIXTURE.replace("TAG_NEEDS", "      - commit-point\n      - attach")
+
+TRAILER = [
+    "  every publish/attest job must reach commit-point (#349 finding 1);",
+    "  see the PHASES header in the orchestrator named above",
+]
 
 
-def message(job: str) -> str:
-    """Return the whole of stderr for one tag job missing its attach edge.
-
-    Returns:
-        The lint's red output, line for line.
-
-    """
-    return (
-        "lint:release-phases: .github/workflows/publish.yml: the commitment"
-        " barrier is unwired:\n"
-        f"  tag job {job} calls tag-images.yml without needing attach"
-        " — a registry tag is the last thing a release does (#1280)\n" + TRAILER
-    )
+def same[T](got: T, want: T, msg: str = "") -> None:
+    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
+    assert got == want, msg or None
 
 
-def stream_message(job: str) -> str:
-    """Return the whole of stderr for a stream's tag job missing its signer.
+def red(*problems: str, name: str = PUBLISH) -> list[str]:
+    """Build the red message for one orchestrator.
 
     Returns:
-        The lint's red output, line for line.
+        Its stderr lines.
 
     """
-    return (
-        "lint:release-phases: .github/workflows/continuous.yml: the commitment"
-        " barrier is unwired:\n"
-        f"  tag job {job} calls tag-images.yml without needing a sign.yml job"
-        " — with no attach, a tag names only signed bytes (#1280)\n" + TRAILER
-    )
+    head = f"lint:release-phases: {name}: the commitment barrier is unwired:"
+    return [head, *(f"  {p}" for p in problems), *TRAILER]
 
 
-def lint(
-    workflow: str,
-    name: str = "publish.yml",
-    *,
-    env: support.Env,
-    task_run: support.TaskRunner,
-) -> subprocess.CompletedProcess[str]:
-    """Run the lint against one planted orchestrator.
+def intact(jobs: int, name: str = PUBLISH) -> list[str]:
+    """Build the green line for one orchestrator.
 
     Returns:
-        The finished process, stdout and stderr captured as text.
+        Its stdout lines.
 
     """
-    with tempfile.TemporaryDirectory() as tmp:
-        flows = Path(tmp) / ".github" / "workflows"
-        flows.mkdir(parents=True)
-        (flows / name).write_text(workflow, encoding="utf-8")
-        environ = env()
-        environ |= {"ORG_BELT_DIR": str(BELT), "ORG_CANON_DIR": str(CANON)}
-        # The lint reads a tracked orchestrator only (#2013).
-        for step in (["init", "-q"], ["add", "-A"]):
-            subprocess.run([GIT, *step], cwd=tmp, env=environ, check=True)
-        as_mise = task_run("lint:release-phases")
-        return subprocess.run(
-            as_mise.argv,
-            cwd=tmp,
-            env=environ | as_mise.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+    return [f"lint:release-phases: {name}: {jobs} jobs, barrier intact"]
 
 
-def fixture(*needs: str, graph: str = FIXTURE) -> str:
+def fixture_graph(*needs: str, graph: str = FIXTURE) -> str:
     """Return a fixture graph with the tag job needing exactly these.
 
     Returns:
@@ -180,8 +164,8 @@ def fixture(*needs: str, graph: str = FIXTURE) -> str:
     return graph.replace("TAG_NEEDS", "\n".join(f"      - {n}" for n in needs))
 
 
-def planted(old: str, new: str, text: str = PUBLISH) -> str:
-    """Return a real orchestrator with one block swapped.
+def planted(old: str, new: str, text: str = GOOD) -> str:
+    """Return an orchestrator with one block swapped.
 
     Returns:
         The orchestrator text with the swap made.
@@ -197,158 +181,435 @@ def planted(old: str, new: str, text: str = PUBLISH) -> str:
     return text.replace(old, new)
 
 
-# The shapes the rule must pass.
-def test_the_canons_publish_graph_passes(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The real orchestrator, both tag jobs after attach, is clean."""
-    done = lint(PUBLISH, env=env, task_run=task_run)
-    assert done.returncode == 0, done.stderr
-    assert not done.stderr
-    assert re.search(
-        r"^lint:release-phases: \.github/workflows/publish\.yml:"
-        r" \d+ jobs, barrier intact\n$",
-        done.stdout,
+@dataclass(frozen=True)
+class Tree:
+    """A planted repository; the lint's verdict on its orchestrators."""
+
+    root: Path
+    run_task: Callable[[Path], subprocess.CompletedProcess[str]]
+    capfd: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch
+
+    def plant(self, text: str, name: str = PUBLISH) -> str:
+        """Write one workflow.
+
+        Returns:
+            Its path from the tree's top.
+
+        """
+        (self.root / name).write_text(text, encoding="utf-8")
+        return name
+
+    def task(self) -> subprocess.CompletedProcess[str]:
+        """Run the task's own file in the planted tree.
+
+        Returns:
+            The finished process.
+
+        """
+        return self.run_task(self.root)
+
+    def judged(self, *names: str) -> tuple[int, list[str], list[str]]:
+        """Call the helper in the planted tree on the workflows named.
+
+        Returns:
+            Its status, then its stdout and stderr lines.
+
+        """
+        self.monkeypatch.chdir(self.root)
+        status = release_phases.main(list(names))
+        out, err = self.capfd.readouterr()
+        return status, out.splitlines(), err.splitlines()
+
+
+@fixture
+def run_task(
+    env: support.Env, track: support.Track, task_run: support.TaskRunner
+) -> Callable[[Path], subprocess.CompletedProcess[str]]:
+    """Give a row the task's own file, run as mise runs it in a tree.
+
+    Returns:
+        The runner: it tracks the tree, then runs the task there.
+
+    """
+    environ = env(ORG_BELT_DIR=str(support.MISE), ORG_PYTHON=sys.executable)
+
+    def run(root: Path) -> subprocess.CompletedProcess[str]:
+        track(root)
+        as_mise = task_run(TASK)
+        return subprocess.run(
+            as_mise.argv,
+            cwd=root,
+            env=environ | as_mise.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    return run
+
+
+@fixture
+def tree(
+    tmp_path: Path,
+    run_task: Callable[[Path], subprocess.CompletedProcess[str]],
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Tree:
+    """Give each row its own tree, an empty workflows directory planted.
+
+    Returns:
+        The row's tree.
+
+    """
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    return Tree(root=tmp_path, run_task=run_task, capfd=capfd, monkeypatch=monkeypatch)
+
+
+# The task's own file.
+def test_no_orchestrator_tracked_is_skipped_by_name(tree: Tree) -> None:
+    """Neither orchestrator tracked: the task says it skipped."""
+    done = tree.task()
+    same(done.returncode, 0, done.stderr)
+    same(
+        done.stdout.splitlines(),
+        ["lint:release-phases: no workflow_call release orchestrator here, skipped"],
+    )
+    same(done.stderr, "")
+
+
+def test_a_red_graph_is_red_through_the_task(tree: Tree) -> None:
+    """The task hands the helper each tracked orchestrator; both are judged."""
+    tree.plant(fixture_graph("commit-point"))
+    tree.plant(fixture_graph("commit-point", "sign", graph=STREAM), CONTINUOUS)
+    done = tree.task()
+    same(done.returncode, release_phases.EXIT_RED)
+    same(done.stdout.splitlines(), intact(6, CONTINUOUS))
+    same(
+        done.stderr.splitlines(),
+        red(
+            "tag job tag-extension-images calls tag-images.yml without needing"
+            " attach — a registry tag is the last thing a release does (#1280)"
+        ),
     )
 
 
-def test_a_tag_job_needing_attach_passes(
-    env: support.Env, task_run: support.TaskRunner
+# The shapes the rules pass.
+@pytest.mark.parametrize(
+    ("name", "text", "jobs"),
+    [
+        pytest.param(PUBLISH, REAL_PUBLISH, None, id="the canon's publish graph"),
+        pytest.param(CONTINUOUS, REAL_CONTINUOUS, None, id="the canon's stream graph"),
+        pytest.param(PUBLISH, GOOD, 6, id="a tag job needing attach"),
+        pytest.param(
+            CONTINUOUS,
+            fixture_graph("commit-point", "sign", graph=STREAM),
+            6,
+            id="a stream tag job needing its signer",
+        ),
+        pytest.param(
+            PUBLISH,
+            planted(
+                "    needs:\n      - guard\n      - repro-gate\n",
+                "    needs: [guard, repro-gate]\n",
+            ),
+            6,
+            id="needs as a flow list",
+        ),
+        pytest.param(
+            PUBLISH,
+            planted(
+                "  # phase: admit\n", "  # Prose above the marker.\n  # phase: admit\n"
+            ),
+            6,
+            id="a marker under prose",
+        ),
+    ],
+)
+def test_an_intact_barrier_passes(
+    tree: Tree,
+    name: str,
+    text: str,
+    jobs: int | None,
 ) -> None:
-    """The fixture with the edge in place is clean."""
-    done = lint(fixture("commit-point", "attach"), env=env, task_run=task_run)
-    assert done.returncode == 0, done.stderr
-    assert not done.stderr
-    assert done.stdout == (
-        "lint:release-phases: .github/workflows/publish.yml: 6 jobs, barrier intact\n"
+    """Each shape the rules accept is clean, its jobs counted.
+
+    The canon's own graphs grow, so their count is any count.
+    """
+    status, out, err = tree.judged(tree.plant(text, name))
+    same(status, 0, "\n".join(err))
+    if jobs is None:
+        assert re.fullmatch(INTACT.format(re.escape(name)), "\n".join(out)), out
+    else:
+        same(out, intact(jobs, name))
+    same(err, [])
+
+
+def test_a_caller_stub_is_not_judged(tree: Tree) -> None:
+    """A publish.yml that declares no workflow_call is a caller: skipped."""
+    stub = tree.plant("on:\n  push:\njobs:\n  publish:\n    uses: x/y@z\n")
+    status, out, err = tree.judged(stub)
+    same(status, 0, "\n".join(err))
+    same(
+        out,
+        ["lint:release-phases: no workflow_call release orchestrator here, skipped"],
     )
+    same(err, [])
 
 
-def test_the_canons_continuous_graph_passes(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The real stream orchestrator, its tag job after sign, is clean."""
-    done = lint(CONTINUOUS, "continuous.yml", env=env, task_run=task_run)
-    assert done.returncode == 0, done.stderr
-    assert not done.stderr
-    assert re.search(
-        r"^lint:release-phases: \.github/workflows/continuous\.yml:"
-        r" \d+ jobs, barrier intact\n$",
-        done.stdout,
-    )
+def test_a_workflow_yq_cannot_read_is_an_error(tree: Tree) -> None:
+    """A file yq refuses is named, exit 2, never read as empty."""
+    bad = tree.plant("on: [\n")
+    status, out, err = tree.judged(bad)
+    same(status, release_phases.EXIT_ERROR)
+    same(out, [])
+    assert err, "no refusal printed"
+    assert err[0].startswith(f"lint:release-phases: {bad}: "), err
 
 
-def test_a_stream_tag_job_needing_its_signer_passes(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """With no attach, the edge to the signing job is the rule."""
-    done = lint(
-        fixture("commit-point", "sign", graph=STREAM),
-        "continuous.yml",
-        env=env,
-        task_run=task_run,
-    )
-    assert done.returncode == 0, done.stderr
-    assert not done.stderr
-    assert done.stdout == (
-        "lint:release-phases: .github/workflows/continuous.yml: 6 jobs,"
-        " barrier intact\n"
-    )
-
-
-# A tag job that does not wait for attach, named in the message.
-def assert_red(
-    workflow: str, job: str, *, env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """Assert the run is red with exactly the tag-order message."""
-    done = lint(workflow, env=env, task_run=task_run)
-    assert done.returncode == 1
-    assert not done.stdout
-    assert done.stderr == message(job)
-
-
-def test_a_tag_job_needing_only_commit_point_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The shape that burned edtf v1.3.2 and v1.3.3."""
-    assert_red(
-        fixture("commit-point"), "tag-extension-images", env=env, task_run=task_run
-    )
-
-
-def test_the_extension_tag_job_without_attach_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The real pgrx tag job, its attach edge dropped."""
-    assert_red(
+# One row per problem the helper names.
+RED = [
+    pytest.param(
+        fixture_graph("commit-point"),
+        [
+            (
+                "tag job tag-extension-images calls tag-images.yml without needing"
+                " attach — a registry tag is the last thing a release does (#1280)"
+            )
+        ],
+        id="a tag job needing only commit-point",
+    ),
+    pytest.param(
+        planted("  # phase: attest\n", "  # phase: sideways\n"),
+        ['attach: unknown phase "sideways"'],
+        id="an unknown phase",
+    ),
+    pytest.param(
+        planted("  # phase: admit\n", ""),
+        ['guard: unknown phase ""', "jobs with no # phase: marker: guard"],
+        id="a job with no marker",
+    ),
+    pytest.param(
+        planted("  # phase: admit\n", "  # phase: admit\n  # trailing prose\n"),
+        [
+            'guard: unknown phase ""',
+            "jobs with no # phase: marker: guard",
+            "markers not directly above a job id: admit",
+        ],
+        id="a marker above prose",
+    ),
+    pytest.param(
+        planted("  # phase: admit\n", "  # phase: admit\n\n"),
+        [
+            'guard: unknown phase ""',
+            "jobs with no # phase: marker: guard",
+            "markers not directly above a job id: admit",
+        ],
+        id="a marker cut off by a blank line",
+    ),
+    pytest.param(
+        GOOD + "  # phase: record\n",
+        ["markers not directly above a job id: record"],
+        id="a marker below the last job",
+    ),
+    pytest.param(
+        planted("  # phase: prove\n", "  # phase: commit-point\n"),
+        [
+            "commit-point: second commit-point (repro-gate already is)",
+            "commit-point needs repro-gate, which is neither guard nor a prove job",
+        ],
+        id="a second commit-point",
+    ),
+    pytest.param(
+        planted("  # phase: commit-point\n", "  # phase: prove\n"),
+        ["no commit-point job"],
+        id="no commit-point",
+    ),
+    pytest.param(
+        planted("      - repro-gate\n", ""),
+        ["commit-point needs is missing repro-gate"],
+        id="a proof commit-point does not need",
+    ),
+    pytest.param(
+        planted("      - repro-gate\n", "      - repro-gate\n      - attach\n"),
+        [
+            "commit-point needs attach, which is neither guard nor a prove job",
+        ],
+        id="commit-point needing a non-proof",
+    ),
+    pytest.param(
+        planted("    needs: commit-point\n", "    needs: guard\n"),
+        [
+            "publish job publish-crates does not need commit-point directly",
+            "publish job publish-crates cannot reach commit-point through needs",
+            "attest job attach cannot reach commit-point through needs",
+        ],
+        id="a publish job off the barrier",
+    ),
+    pytest.param(
         planted(
+            "    needs: commit-point\n    if: ${{ needs.commit-point.result =="
+            " 'success' }}\n",
+            "    needs: commit-point\n",
+        ),
+        ["publish job publish-crates never tests needs.commit-point.result"],
+        id="a publish job that never tests the result",
+    ),
+    pytest.param(
+        planted(
+            "  repro-gate:\n    needs: guard\n",
+            "  repro-gate:\n    needs: guard\n    permissions:\n"
+            "      id-token: write\n",
+        ),
+        [
+            (
+                "prove job repro-gate holds id-token or contents write"
+                " — pre-barrier jobs sign and publish nothing"
+            )
+        ],
+        id="a proof holding id-token",
+    ),
+    pytest.param(
+        planted(
+            "    runs-on: ubuntu-26.04\n",
+            "    runs-on: ubuntu-26.04\n    permissions:\n      contents: write\n",
+        ),
+        [
+            (
+                "admit job guard holds id-token or contents write"
+                " — pre-barrier jobs sign and publish nothing"
+            )
+        ],
+        id="an admit job holding contents write",
+    ),
+    pytest.param(
+        GOOD + "  # phase: record\n  burn:\n    permissions:\n      id-token: write\n",
+        [
+            (
+                "record job burn holds id-token"
+                " — a record writes down what happened, it signs nothing"
+            )
+        ],
+        id="a record holding id-token",
+    ),
+    pytest.param(
+        planted("    needs: publish-crates\n", "    needs: [publish-crates, burn]\n")
+        + "  # phase: record\n  burn:\n    needs: commit-point\n",
+        [
+            (
+                "attach needs record job burn"
+                " — a record is terminal and cannot gate anything"
+            )
+        ],
+        id="a job needing a record",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "problems"), RED)
+def test_a_broken_barrier_is_red_and_named(
+    tree: Tree,
+    text: str,
+    problems: list[str],
+) -> None:
+    """Each problem is named in the one finding, with the remedy."""
+    status, out, err = tree.judged(tree.plant(text))
+    same(status, release_phases.EXIT_RED)
+    same(out, [])
+    same(err, red(*problems))
+
+
+STREAM_RED = (
+    "tag job tag calls tag-images.yml without needing a sign.yml job"
+    " — with no attach, a tag names only signed bytes (#1280)"
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            fixture_graph("commit-point", graph=STREAM), id="only commit-point"
+        ),
+        pytest.param(
+            fixture_graph("commit-point", "assemble", graph=STREAM),
+            id="a non-signer",
+        ),
+        pytest.param(
+            planted(
+                "      - assemble\n      - commit-point\n      - sign\n",
+                "      - assemble\n      - commit-point\n",
+                REAL_CONTINUOUS,
+            ),
+            id="the canon's stream tag job without sign",
+        ),
+    ],
+)
+def test_a_stream_tag_job_not_after_its_signer_is_red(
+    tree: Tree,
+    text: str,
+) -> None:
+    """With no attach, the tag job must need the job that signs."""
+    status, out, err = tree.judged(tree.plant(text, CONTINUOUS))
+    same(status, release_phases.EXIT_RED)
+    same(out, [])
+    same(err, red(STREAM_RED, name=CONTINUOUS))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "job"),
+    [
+        pytest.param(
             "      - build-extension-images\n      - commit-point\n      - attach\n",
             "      - build-extension-images\n      - commit-point\n",
+            "tag-extension-images",
+            id="the pgrx tag job",
         ),
-        "tag-extension-images",
-        env=env,
-        task_run=task_run,
-    )
-
-
-def test_the_image_tag_job_without_attach_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The real oci-image tag job, its attach edge dropped."""
-    assert_red(
-        planted(
+        pytest.param(
             "      - assemble-oci\n      - commit-point\n      - attach\n",
             "      - assemble-oci\n      - commit-point\n",
+            "tag-image",
+            id="the oci-image tag job",
         ),
-        "tag-image",
-        env=env,
-        task_run=task_run,
-    )
-
-
-# A stream's tag job that does not wait for its signature.
-def red_stream_assert_red(
-    workflow: str, job: str, *, env: support.Env, task_run: support.TaskRunner
+    ],
+)
+def test_the_canons_tag_jobs_without_attach_are_red(
+    tree: Tree,
+    old: str,
+    new: str,
+    job: str,
 ) -> None:
-    """Assert the run is red with exactly the stream tag-order message."""
-    done = lint(workflow, "continuous.yml", env=env, task_run=task_run)
-    assert done.returncode == 1
-    assert not done.stdout
-    assert done.stderr == stream_message(job)
-
-
-def test_a_stream_tag_job_needing_only_commit_point_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The name would land before the signature does."""
-    red_stream_assert_red(
-        fixture("commit-point", graph=STREAM), "tag", env=env, task_run=task_run
-    )
-
-
-def test_a_stream_tag_job_needing_a_non_signer_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """Needing the job that pushed the index is not needing its signer."""
-    red_stream_assert_red(
-        fixture("commit-point", "assemble", graph=STREAM),
-        "tag",
-        env=env,
-        task_run=task_run,
-    )
-
-
-def test_the_continuous_tag_job_without_sign_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The real stream tag job, its sign edge dropped."""
-    red_stream_assert_red(
-        planted(
-            "      - assemble\n      - commit-point\n      - sign\n",
-            "      - assemble\n      - commit-point\n",
-            CONTINUOUS,
+    """The real publish graph, one tag job's attach edge dropped."""
+    text = planted(old, new, REAL_PUBLISH)
+    status, out, err = tree.judged(tree.plant(text))
+    same(status, release_phases.EXIT_RED)
+    same(out, [])
+    same(
+        err,
+        red(
+            f"tag job {job} calls tag-images.yml without needing attach"
+            " — a registry tag is the last thing a release does (#1280)"
         ),
-        "tag",
-        env=env,
-        task_run=task_run,
     )
+
+
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        pytest.param(
+            [],
+            "belt release-phases: error: the following arguments are required:"
+            " WORKFLOW",
+            id="no workflows",
+        ),
+    ],
+)
+def test_usage_errors_exit_2(
+    capfd: pytest.CaptureFixture[str], argv: list[str], error: str
+) -> None:
+    """A call with no workflow is a usage error, argparse's."""
+    with pytest.raises(SystemExit) as exited:
+        release_phases.main(argv)
+    same(exited.value.code, support.USAGE)
+    _out, err = capfd.readouterr()
+    same(err.splitlines()[-1], error)

@@ -539,7 +539,7 @@ python = "3.15.2"
 "go:github.com/sivchari/gomu/cmd/gomu" = { version = "0.3.0", lazy = true, lazy_bins = [
   "gomu",
 ] }
-# Go condition coverage (#1546): mise/coverage-go-branches.sh, the
+# Go condition coverage (#1546): belt/coverage_go_branches.py, the
 # `go-branches` leg, held by audit:coverage-go-branches on the Monday cron, never the
 # gate (6.15 times `go test` on stele, measured per package). Chosen
 # over gocoverageplus on a measured comparison (docs/tooling-verdicts.md):
@@ -2319,8 +2319,8 @@ dir = "{{cwd}}"
 # An extension that tracks no `schema.snapshot.sql` beside its
 # Cargo.toml is RED, naming the file and `fix:pg-schema` (ruled on
 # #896); only a repository with no extension skips. The derivation,
-# the normalisation and the reasons live in pg-schema.sh and
-# pg_schema.py, shared with the fixer so the two cannot drift.
+# the normalisation and the reasons live in belt/pg_schema.py, shared
+# with the fixer so the two cannot drift.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/pg-schema"
 
 [tasks."fix:pg-schema"]
@@ -2792,12 +2792,13 @@ dir = "{{cwd}}"
 # exit 0), so the verdict is computed from the findings. The scanner's
 # exit code is still checked, because a scan that FAILED to build exits
 # nonzero having emitted a partial stream, and that is not a clean scan.
-# Hence the explicit status capture rather than a pipe: under pipefail a
-# broken scan would reach the judge as a truncated stream first.
+# Hence the scan is written whole and its status read before the judge
+# sees it: a broken scan never reaches the judge as a truncated stream.
 #
-# The subject is the module PATH, read from the go.mod being scanned —
-# a report names what it judged, and the directory is a fact about this
-# checkout's layout, not about the module.
+# The subject is the module PATH, as `go mod edit -json` reads it from
+# the go.mod being scanned — a report names what it judged, and the
+# directory is a fact about this checkout's layout, not about the
+# module. The loop is belt/go_vulns.py's (#2191).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/go-vulns"
 
 [tasks."audit:blast-radius"]
@@ -3345,9 +3346,8 @@ dir = "{{cwd}}"
 # gained the same barrier for the same reason, and a rule that covered
 # only publish.yml would have made the second one convention while
 # calling the first structural — the exact split #349 finding 1 was.
-# Each file is parsed on its own: the awk carries per-file state, and
-# one invocation over both would let one archetype's guard satisfy the
-# other's.
+# Each file is judged on its own (belt/release_phases.py, #2191): one
+# graph over both would let one archetype's guard satisfy the other's.
 #
 # Enforced, from the `# phase:` markers in each orchestrator:
 #   1. every job carries exactly one marker, from the closed vocabulary
@@ -3685,7 +3685,7 @@ depends = [{ task = "test", optional = true }]
 # separate non-blocking job, which uploads the reports THIS run wrote.
 #
 # The measurement is mise/coverage-measure.sh, shared with
-# release/derive-coverage-floor.sh, so the number enforced here, the
+# `belt derive-coverage-floor`, so the number enforced here, the
 # number the floor is derived from and the reports the badge uploads
 # cannot come from different flags (#707) —
 # the #316 shape, where a second hardcoded --workspace drifted from the
@@ -4158,7 +4158,7 @@ description = "Hold the Go condition-coverage floor (.coverage-floor's go-branch
 dir = "{{cwd}}"
 # The Go half of #1336's property 2 (#1546), beside the Rust half above.
 # Go's own coverage counts statements, so the figure is gobco's condition
-# coverage: mise/coverage-go-branches.sh, one package per
+# coverage: `belt coverage-go-branches`, one package per
 # call. Held here, on the Monday cron, because it costs 6.15 times
 # `go test` (measured on stele) where the gate's budget is a fifth. The
 # floor is the `go-branches` line coverage:adopt derived, read through
@@ -4407,8 +4407,9 @@ dir = "{{cwd}}"
 # repo's render needs an `if repo == .github` branch, the design is
 # wrong — there is none. fair-software is computed from the other
 # shields' truth, dot by dot, never the static 5/5 image (#316).
-# Renders between `badges:begin`/`badges:end` markers in README.md;
-# BADGES_OUT renders the block alone to a path, for lint:badges.
+# Renders between `badges:begin`/`badges:end` markers in README.md.
+# The derivation is `belt badges` (belt/badges.py, #2191), whose lint
+# half derives the same block in process.
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/badges"
 
 [tasks."lint:bestpractices"]

@@ -12,8 +12,7 @@ clean tracked workflow, is not read (exit 0, never named); the same
 file tracked is the task's finding, naming it. `fix:gate-stub` leaves an
 untracked stub it would rewrite byte for byte. Each of the nine tasks
 that skipped on the glob, on a tree whose only workflow (or template)
-is untracked, takes its skip branch. derive-badges.sh's coverage check
-is not satisfied by an untracked workflow.
+is untracked, takes its skip branch.
 
 lint:actions runs the belt's real actionlint, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
@@ -293,33 +292,3 @@ def test_audit_scheduled_has_no_workflows(planted: Planted) -> None:
         "  this repository defines (#704, #1858).",
     ]
     assert done.stderr.splitlines() == expected
-
-
-def test_an_untracked_token_feeds_no_shield(planted: Planted) -> None:
-    """`.coverage-floor` with codecov-token only in an untracked workflow: red."""
-    reuse = (
-        "version = 1\n"
-        'SPDX-PackageDownloadLocation = "https://github.com/'
-        'monumental-archive/demo"\n\n'
-        '[[annotations]]\npath = "**"\nSPDX-License-Identifier = "0BSD"\n'
-    )
-    planted.plant("REUSE.toml", reuse)
-    planted.plant(".coverage-floor", "80\n")
-    planted.plant(
-        STRAY,
-        "jobs:\n  ci:\n    secrets:\n      codecov-token: ${{ secrets.X }}\n",
-        track=False,
-    )
-    out = planted.tmp / "block.md"
-    done = subprocess.run(
-        [BASH, str(BELT / "derive-badges.sh")],
-        cwd=planted.tree,
-        env=planted.env | {"BADGES_OUT": str(out)},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert done.stderr.startswith(
-        "fix:badges: .coverage-floor is tracked and no workflow passes codecov-token"
-    ), done.stderr

@@ -1,7 +1,7 @@
 """Tests for project_licence.py, the reader both derivations call (#1589).
 
 The derivation rows live beside their derivations (`test_citation.py`,
-`test_derive_badges.py`), which run each one whole. These run the
+`test_badges.py`), which run each one whole. These run the
 reader in process for the branches neither derivation's rows reach.
 """
 
