@@ -7,8 +7,8 @@
 # or a moved level means slsa/requirements.toml needs re-mapping
 # by a human — the check that would have caught the v1.2
 # verified-properties surprise (#203) and the History omission
-# (#349 finding 4) mechanically. Regenerate with the extraction
-# command in the audit task after re-mapping.
+# (#349 finding 4) mechanically. Regenerate with `extract` in
+# belt/spec_drift.py after re-mapping.
 choose-scs 4
 access-and-history 3
 safe-expunging-process 3
