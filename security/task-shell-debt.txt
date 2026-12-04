@@ -24,6 +24,5 @@ mise/config.toml	lint:tsc-flags	24	# #1544 unassigned
 mise/config.toml	lint:source-attest	74	# #1544 unassigned
 mise/config.toml	audit:release-tags	22	# #1544 unassigned
 mise/config.toml	audit:coverage-branches	20	# #1544 unassigned
-mise/config.toml	lint:release-stub	33	# #1544 unassigned
 mise/config.toml	lint:toolbelt-lock	35	# #1544 unassigned
 mise/config.toml	lint:policy-load	45	# #1544 unassigned
