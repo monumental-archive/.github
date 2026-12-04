@@ -97,9 +97,11 @@ tasks = ["lint:scaffold-assembly", "lint:source-attest"]
 # the workflow templates. lint:task-shell runs the same helper over mise
 # configs and task files (#2189), so the derivation, which reads a
 # helper whole, counts it too. lint:release-phases reads the release
-# orchestrators' jobs and markers through it (#2191).
+# orchestrators' jobs and markers through it, and lint:release-stub the
+# caller stubs' jobs (#2191).
 tasks = [
   "lint:release-phases",
+  "lint:release-stub",
   "lint:scaffold-assembly",
   "lint:shell-embedded",
   "lint:task-shell",
@@ -117,6 +119,7 @@ when = [
   ".github/workflows/*.y*ml",
   ".github/workflows/continuous.yml",
   ".github/workflows/publish.yml",
+  ".github/workflows/release.yml",
   "action.yaml",
   "action.yml",
   "scaffold/",
@@ -244,6 +247,7 @@ tasks = [
   "lint:plan-producers",
   "lint:python-types",
   "lint:release-phases",
+  "lint:release-planned",
   "lint:release-stub",
   "lint:runner-pin",
   "lint:rust",

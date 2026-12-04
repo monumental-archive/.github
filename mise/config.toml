@@ -4475,7 +4475,8 @@ dir = "{{cwd}}"
 # directory`, and a hand-invented preamble whose h2 carries a version
 # gives `already carries a section for <version>` when it carries none
 # — which is why the remedy is the scaffold's file rather than "write
-# one".
+# one". The judgment is belt/release_stub.py (#2191): each stub's jobs
+# read through yq, the canon's coordinates through `identity.field`.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/release-stub"
 
 [tasks."lint:toolbelt-lock"]
