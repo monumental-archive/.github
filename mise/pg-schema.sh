@@ -6,7 +6,7 @@
 #
 # THE EXTENSION IS DERIVED, never declared, and so is its snapshot's
 # path — `schema.snapshot.sql` beside the extension's Cargo.toml — so a
-# repository configures nothing. Both come from pg-snapshots.sh, the
+# repository configures nothing. Both come from `belt pg-snapshots`, the
 # one answer lint:sql also takes to leave these files to this task
 # (#1240): the two cannot disagree about which files the belt owns.
 #
@@ -54,7 +54,7 @@ command -v cargo > /dev/null || {
 # Assigned first: a `<<< "$(...)"` discards the helper's exit status,
 # and a red derivation would read as a workspace with no extension —
 # the skip this task must not take.
-records=$("${belt}/pg-snapshots.sh")
+records=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" pg-snapshots)
 targets=()
 majors=""
 while IFS=$'\t' read -r snapshot name major dir; do

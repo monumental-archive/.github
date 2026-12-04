@@ -17,18 +17,12 @@
 # (belt/embedded_shell.py), never typed.
 mise/config.toml	audit	19	# #1544 unassigned
 mise/config.toml	lint:toml	26	# #1544 unassigned
-mise/config.toml	lint:sql	25	# #1544 unassigned
-mise/config.toml	fix:sql	19	# #1544 unassigned
 mise/config.toml	lint:yaml	20	# #1544 unassigned
-mise/config.toml	lint:biome	44	# #1544 unassigned
-mise/config.toml	fix:biome	24	# #1544 unassigned
 mise/config.toml	lint:biome-domains	77	# #1544 unassigned
 mise/config.toml	lint:shell	27	# #1544 unassigned
 mise/config.toml	lint:belt-tree	63	# #1544 unassigned
 mise/config.toml	lint:commits	24	# #1544 unassigned
 mise/config.toml	lint:tsc-flags	24	# #1544 unassigned
-mise/config.toml	lint:types	68	# #1544 unassigned
-mise/config.toml	lint:tsconfig-dials	28	# #1544 unassigned
 mise/config.toml	lint:go-fuzz-seeds	37	# #1544 unassigned
 mise/config.toml	audit:go-vulns	43	# #1544 unassigned
 mise/config.toml	audit:source-vsa	22	# #1544 unassigned
@@ -37,7 +31,6 @@ mise/config.toml	audit:org-pins	127	# #1544 unassigned
 mise/config.toml	lint:release-phases	112	# #1544 unassigned
 mise/config.toml	lint:source-attest	74	# #1544 unassigned
 mise/config.toml	audit:security-config	25	# #1544 unassigned
-mise/config.toml	lint:from-digests	20	# #1544 unassigned
 mise/config.toml	lint:fuzz-build	40	# #1544 unassigned
 mise/config.toml	audit:spec-drift	65	# #1544 unassigned
 mise/config.toml	audit:release-tags	22	# #1544 unassigned

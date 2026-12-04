@@ -1,0 +1,388 @@
+"""Table tests for `lint:biome` and `fix:biome`'s command (#2191).
+
+Each row plants a tracked tree, steps into it and calls `belt biome`'s
+`main` in this process, with the belt's own biome and tsc or a stand-in
+biome first on PATH, then asserts the status, every line said, and that
+the generated config is gone after the run: the skip, the nested config
+and the tracked generated config refused, a file-wide suppression, a
+tsconfig tsc refuses and tsc missing (both ending the generator), a
+generator finding, the clean and red lint, the summary shape refused,
+the fix written and the fix's status.
+
+The generator's own rows are tests/test_biome_config.py's; the task end
+to end, through mise, is tests/test_biome_suppressions.py's and
+tests/test_import_extensions.py's.
+
+GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
+"""
+
+import json
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import biome, biome_suppressions
+from belt.testing.typed_pytest import fixture
+from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+BELT = support.MISE
+SOURCE = "export const a: number = 1;\n"
+NOT_FORMATTED = "export const a: number   =   1\n"
+# A lint finding biome cannot fix: a `debugger` statement.
+DEBUGGER = "export function f(): void {\n  debugger;\n}\n"
+GENERATED = biome.GENERATED
+# A stand-in biome: writes the row's report and exits with the row's status.
+STUB = """\
+import os, sys
+for arg in sys.argv[1:]:
+    if arg.startswith("--reporter-file=") and os.environ["STUB_REPORT"]:
+        with open(arg.split("=", 1)[1], "w", encoding="utf-8") as out:
+            out.write(os.environ["STUB_REPORT"])
+print("stub biome:", *(a.split("=")[0] for a in sys.argv[1:] if a[:2] == "--"))
+sys.exit(int(os.environ["STUB_RC"]))
+"""
+# The stand-in fixer's status, which the command must return as its own.
+REFUSED = 7
+SHAPE = [
+    "biome's JSON summary is not the shape this task reads — the reporter is",
+    (
+        "  experimental and may move in a PATCH release, so a shape change fails"
+        " rather than"
+    ),
+    "  silently counting zero. Re-read the reporter output and update the task.",
+]
+
+
+class Tree:
+    """A planted tree the row stands in, and the command run in it."""
+
+    def __init__(
+        self,
+        root: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        as_task: Callable[[str], None],
+        track: support.Track,
+    ) -> None:
+        """Keep what planting needs."""
+        self.root = root
+        self.monkeypatch = monkeypatch
+        self.as_task = as_task
+        self.track = track
+
+    def plant(self, files: dict[str, str]) -> None:
+        """Write and track `files`, then step in."""
+        for name, text in files.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(text, encoding="utf-8")
+        self.track(self.root)
+        self.monkeypatch.chdir(self.root)
+
+    def stub(self, report: str, status: int) -> None:
+        """Put the stand-in biome first on PATH."""
+        stubs = self.root.parent / f"{self.root.name}-stubs"
+        stubs.mkdir()
+        (stubs / "biome").write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
+        (stubs / "biome").chmod(0o755)
+        self.monkeypatch.setenv("PATH", str(stubs))
+        self.monkeypatch.setenv("STUB_REPORT", report)
+        self.monkeypatch.setenv("STUB_RC", str(status))
+
+    def run(self, mode: str) -> int:
+        """Run the command as the task file does, under the task's name.
+
+        Returns:
+            Its status.
+
+        """
+        self.as_task(f"{mode}:biome")
+        argv = [mode, "--org", str(BELT / "biome-org.json")]
+        argv += ["--domains", str(BELT / "biome-domains.tsv")]
+        argv += ["--nursery", str(BELT / "biome-nursery-domains.tsv")]
+        status = biome.main(argv)
+        assert not (self.root / GENERATED).exists(), "the generated config was left"
+        return status
+
+
+@fixture
+def tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+    track: support.Track,
+) -> Tree:
+    """Give a row an empty tree to plant.
+
+    Returns:
+        The tree.
+
+    """
+    root = tmp_path / "tree"
+    root.mkdir()
+    return Tree(root, monkeypatch, as_task, track)
+
+
+@pytest.mark.parametrize("mode", ["lint", "fix"])
+def test_nothing_biome_parses_is_a_skip(
+    mode: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Vendored and untracked files are not the repository's."""
+    tree.plant({"README.md": "x\n", "vendor/v.ts": SOURCE})
+    (tree.root / "loose.ts").write_text(SOURCE, encoding="utf-8")
+    status = tree.run(mode)
+    said = f"{mode}:biome: nothing biome parses is tracked, skipped\n"
+    assert (status, *capfd.readouterr()) == (0, said, "")
+
+
+@pytest.mark.parametrize("mode", ["lint", "fix"])
+def test_a_config_other_than_the_root_biome_json_is_refused(
+    mode: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each named; the root `biome.json` is not among them."""
+    tree.plant({
+        "a.ts": SOURCE,
+        "biome.json": "{}\n",
+        "biome.jsonc": "{}\n",
+        "apps/x/biome.json": "{}\n",
+    })
+    status = tree.run(mode)
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines() == [
+        (
+            f"{mode}:biome: a repo declares its biome domains in a root biome.json"
+            " and nowhere else"
+        ),
+        "  tracked: apps/x/biome.json",
+        "  tracked: biome.jsonc",
+        (
+            "  a nested config takes root:false + extends and may then switch a rule"
+            " off in one"
+        ),
+        (
+            "  subtree — biome's own monorepo guide demonstrates exactly that; the org"
+            " has no"
+        ),
+        (
+            "  such surface. A .jsonc root is refused for the plainer reason: one"
+            " shape, one name."
+        ),
+    ]
+
+
+def test_a_tracked_generated_config_is_refused_and_kept(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The belt writes it; a tracked one is not the belt's to remove."""
+    tree.plant({"a.ts": SOURCE, GENERATED: "{}\n"})
+    tree.as_task("lint:biome")
+    status = biome.main([
+        "lint",
+        *("--org", str(BELT / "biome-org.json")),
+        *("--domains", str(BELT / "biome-domains.tsv")),
+        *("--nursery", str(BELT / "biome-nursery-domains.tsv")),
+    ])
+    said = (
+        f"lint:biome: {GENERATED} is tracked; the belt writes it for the length"
+        " of one run\n"
+    )
+    assert (status, *capfd.readouterr()) == (1, "", said)
+    assert (tree.root / GENERATED).read_text(encoding="utf-8") == "{}\n"
+
+
+def test_lint_refuses_a_file_wide_suppression_before_generating(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """belt/biome_suppressions.py's finding; nothing generated."""
+    tree.plant({"a.ts": f"// biome-ignore-all lint/x/y: z\n{SOURCE}"})
+    status = tree.run("lint")
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines()[:2] == [
+        f"lint:biome: {biome_suppressions.HEAD}",
+        "  a.ts:1: biome-ignore-all",
+    ]
+
+
+def test_fix_does_not_judge_suppressions(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The fixer writes; the check judges. biome's own status is the row's."""
+    tree.plant({"a.ts": f"// biome-ignore-all lint/x/y: z\n{SOURCE}"})
+    tree.run("fix")
+    assert biome_suppressions.HEAD not in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("mode", ["lint", "fix"])
+def test_a_tsconfig_tsc_refuses_ends_the_run_by_name(
+    mode: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A tracked tsconfig gone from the tree: TS5058, the compiler's own."""
+    tree.plant({"a.ts": SOURCE, "apps/a/tsconfig.json": "{}\n"})
+    (tree.root / "apps" / "a" / "tsconfig.json").unlink()
+    status = tree.run(mode)
+    out, err = capfd.readouterr()
+    lines = err.splitlines()
+    assert (status, out) == (1, "")
+    assert lines[0] == f"{mode}:biome: apps/a/tsconfig.json does not resolve"
+    assert lines[1].startswith("  error TS5058:"), err
+
+
+def test_tsc_missing_ends_the_run_where_a_project_is_tracked(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Named; with no project, tsc is never asked for."""
+    tree.plant({"a.ts": SOURCE, "tsconfig.json": "{}\n"})
+    monkeypatch.setenv("PATH", str(tree.root / "nothing"))
+    status = tree.run("lint")
+    assert (status, *capfd.readouterr()) == (
+        1,
+        "",
+        "lint:biome: tsc missing from the belt\n",
+    )
+
+
+def test_a_generator_finding_ends_the_run(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A framework the repository has and did not claim; biome never runs."""
+    document: dict[str, object] = {"dependencies": {"react": "19.2.8"}}
+    manifest = json.dumps(document, indent=2) + "\n"
+    tree.plant({"package.json": manifest})
+    status = tree.run("lint")
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines()[:2] == [
+        (
+            "lint:biome: a domain this repository HAS is not declared, so the belt"
+            " would turn its rules off"
+        ),
+        '  "react" — package.json declares react',
+    ]
+
+
+def test_lint_clean_says_how_many_files(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The generator's line, then the count; nothing on stderr but biome's."""
+    tree.plant({"a.ts": SOURCE, "b.ts": SOURCE})
+    status = tree.run("lint")
+    out, _err = capfd.readouterr()
+    assert status == 0, out
+    assert out.splitlines()[-1] == "lint:biome: clean across 2 files"
+    assert out.splitlines()[0].startswith("biome-config: domains claimed: none;")
+
+
+def test_lint_red_counts_every_severity_and_shows_the_report(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A `debugger` statement: the human report, then the counts and remedy."""
+    tree.plant({"a.ts": DEBUGGER})
+    status = tree.run("lint")
+    out, err = capfd.readouterr()
+    assert status == 1
+    assert "noDebugger" in out + err
+    lines = err.splitlines()
+    assert lines[-2].startswith("lint:biome: "), err
+    assert lines[-2].endswith(
+        "error(s), 0 warning(s), 0 info(s) — every severity fails"
+    ), err
+    assert lines[-1] == "  run fix:biome for what biome can write; the rest is by hand"
+
+
+# A summary of each severity on its own, through a stand-in biome.
+@pytest.mark.parametrize(
+    ("summary", "said"),
+    [
+        pytest.param({"errors": 0, "warnings": 2, "infos": 0}, "0 error(s), 2", id="w"),
+        pytest.param({"errors": 0, "warnings": 0, "infos": 3}, "0 error(s), 0", id="i"),
+        pytest.param({"errors": 4, "warnings": 0, "infos": 0}, "4 error(s), 0", id="e"),
+    ],
+)
+def test_a_warning_or_an_info_alone_fails(
+    summary: dict[str, int],
+    said: str,
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Every severity fails; the second, human, run is biome's."""
+    tree.plant({"a.ts": SOURCE})
+    report: dict[str, object] = {"summary": summary}
+    tree.stub(json.dumps(report), 0)
+    status = tree.run("lint")
+    out, err = capfd.readouterr()
+    assert status == 1
+    # The reporting run says nothing; the human one is shown.
+    assert out.splitlines()[-1] == "stub biome: --config-path"
+    assert "--reporter" not in out
+    assert err.splitlines()[0].startswith(f"lint:biome: {said} warning(s)"), err
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        pytest.param("", id="no report written"),
+        pytest.param("{", id="not JSON"),
+        pytest.param("[]", id="not an object"),
+        pytest.param('{"summary": []}', id="a summary not an object"),
+        pytest.param('{"summary": {"errors": 0, "warnings": 0}}', id="a count missing"),
+        pytest.param(
+            '{"summary": {"errors": null, "warnings": 0, "infos": 0}}', id="a null"
+        ),
+        pytest.param(
+            '{"summary": {"errors": -1, "warnings": 0, "infos": 0}}', id="negative"
+        ),
+        pytest.param(
+            '{"summary": {"errors": true, "warnings": 0, "infos": 0}}', id="a boolean"
+        ),
+        pytest.param(
+            '{"summary": {"errors": 1.5, "warnings": 0, "infos": 0}}', id="a fraction"
+        ),
+    ],
+)
+def test_a_summary_not_of_the_shape_read_fails_rather_than_counting_zero(
+    report: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The reporter is experimental; a shape change is a finding."""
+    tree.plant({"a.ts": SOURCE})
+    tree.stub(report, 0)
+    status = tree.run("lint")
+    out, err = capfd.readouterr()
+    assert status == 1
+    assert "clean across" not in out
+    assert err.splitlines() == [f"lint:biome: {SHAPE[0]}", *SHAPE[1:]]
+
+
+def test_a_zero_summary_is_clean(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
+    """Zero of each, and biome's own status is not read."""
+    tree.plant({"a.ts": SOURCE})
+    tree.stub('{"summary": {"errors": 0, "warnings": 0, "infos": 0}}', 1)
+    status = tree.run("lint")
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out.splitlines()[-1] == "lint:biome: clean across 1 files"
+
+
+def test_fix_writes_the_safe_fixes(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The format is rewritten in place, and the run is green."""
+    tree.plant({"a.ts": NOT_FORMATTED})
+    status = tree.run("fix")
+    _out, err = capfd.readouterr()
+    assert status == 0, err
+    assert (tree.root / "a.ts").read_text(encoding="utf-8") == SOURCE
+
+
+def test_fix_s_status_is_biome_s(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
+    """A fix biome refuses is the command's red, with biome's code."""
+    tree.plant({"a.ts": SOURCE})
+    tree.stub("", REFUSED)
+    status = tree.run("fix")
+    out, _err = capfd.readouterr()
+    assert status == REFUSED
+    assert out.splitlines()[-1] == "stub biome: --config-path --write"
