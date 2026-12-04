@@ -12,11 +12,11 @@
 # leg leaves it only through a line `dropped: <leg> <why>`.
 #
 # band: 2
-# derived: v1.79.2
+# derived: v1.80.0
 # legs: python python-branches
 #
-# python measured: 96.9
+# python measured: 98.3
 python 90
 #
-# python-branches measured: 94.5
+# python-branches measured: 96.7
 python-branches 90
