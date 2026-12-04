@@ -90,12 +90,11 @@ import argparse
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, typed_std
+from belt import archives, decoded, findings, typed_std
 
 ARCHES = ("amd64", "arm64")
 
@@ -127,8 +126,7 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
         msg = f"missing {shown} — the extension build did not produce this cell"
         raise RefusalError(msg)
     arch_dir.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(tarball, "r:gz") as tar:
-        tar.extractall(arch_dir, filter="tar")
+    archives.extract(tarball, arch_dir)
     lib = Path("pkgroot/usr/lib/postgresql") / pg / "lib"
     share = Path("pkgroot/usr/share/postgresql") / pg / "extension"
     for rel in (lib, share):

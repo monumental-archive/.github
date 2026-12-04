@@ -26,8 +26,8 @@ Stdlib only, so the logic sits under the coverage and mutation legs
 (#1352). The answers are pure functions of the listing, the `sql/`
 directory's file names and the version (`parse_listing`, `graph_of`,
 `predecessor`, `judge`, `wanted`, `graph_targets`); the modes below read the forge with
-`gh` and the directory with one listing, unpack with `tar`, and call
-them.
+`gh` and the directory with one listing, unpack with `belt.archives`
+(#2359), and call them.
 
     belt previous-release guard --repo R --version V --crate-dir D
         Refuse a control file that strands existing installations. The
@@ -65,17 +65,17 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, workflow_command
+from belt import archives, findings, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
 
 # The runner's own, resolved on PATH once.
 GH = shutil.which("gh") or "gh"
-TAR = shutil.which("tar") or "tar"
 
 # One listing of every non-draft release's assets, a line per asset. The
 # filter only maps, never aggregates: `--paginate` runs it over each page
@@ -368,7 +368,7 @@ def fetch(args: Args) -> int:
 
     Returns:
         0, having printed the predecessor's version where it was fetched;
-        `gh`'s status where the listing failed, tar's where extracting
+        `gh`'s status where the listing failed, 1 where extracting
         failed.
 
     """
@@ -406,9 +406,11 @@ def fetch(args: Args) -> int:
         )
         return 0
     Path(args.dest).mkdir(parents=True, exist_ok=True)
-    extract = subprocess.run([TAR, "-xzf", args.tarball, "-C", args.dest], check=False)
-    if extract.returncode != 0:
-        return extract.returncode
+    try:
+        archives.extract(Path(args.tarball), Path(args.dest))
+    except tarfile.TarError as error:
+        print(f"{args.tarball}: {error}", file=sys.stderr)
+        return 1
     print(prev.version)
     return 0
 

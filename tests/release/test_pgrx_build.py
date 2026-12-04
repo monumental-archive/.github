@@ -609,21 +609,27 @@ def test_the_tarball_is_extracted_and_the_version_printed(
     assert extracted.read_bytes() == b"\x7fELF"
 
 
+# The first line of tarfile's refusal of bytes that are no archive.
+UNREADABLE = "file could not be opened successfully:\n"
+
+
 def test_a_corrupt_tarball_is_red(
     previous_tarball: PreviousTarball,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Tar failing is tar's own red, and no version is printed."""
+    """An archive tarfile cannot read is red by name; no version printed."""
     previous_tarball.forge([release("v1.1.0", DEMO_CELL)])
     previous_tarball.graph("demo_ext--1.0.0--1.1.0.sql")
     tarball = previous_tarball.root / "asset.tar.gz"
     tarball.write_bytes(b"not a tarball")
     previous_tarball.enter(monkeypatch, tarball=str(tarball))
     status = previous_release.main(previous_tarball.fetch())
-    out = capfd.readouterr().out
-    assert status != 0
+    out, err = capfd.readouterr()
+    assert status == 1
     assert not out
+    downloaded = previous_tarball.root / "prev.tar.gz"
+    assert f"{downloaded}: {UNREADABLE}" in err
 
 
 class OnePredecessor(PreviousRelease):

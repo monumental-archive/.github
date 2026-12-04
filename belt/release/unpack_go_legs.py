@@ -13,29 +13,27 @@ Exit status: 0 unpacked, 1 the artifact holds no archive.
 """
 
 import argparse
-import tarfile
 from pathlib import Path
 
-from belt import findings
+from belt import archives, findings
 
 ARCHIVES = Path("shipped-archives")
 SHIPPED = Path("shipped")
 SUFFIX = ".tar.gz"
 
 
-def unpack(archives: Path, shipped: Path) -> int:
+def unpack(packed: Path, shipped: Path) -> int:
     """Extract each archive into its own directory under `shipped`.
 
     Returns:
         How many archives were unpacked.
 
     """
-    legs = sorted(archives.glob(f"*{SUFFIX}"))
+    legs = sorted(packed.glob(f"*{SUFFIX}"))
     for archive in legs:
         leg = shipped / archive.name.removesuffix(SUFFIX)
         leg.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(archive, "r:gz") as tar:
-            tar.extractall(leg, filter="tar")
+        archives.extract(archive, leg)
     return len(legs)
 
 

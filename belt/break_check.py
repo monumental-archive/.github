@@ -66,16 +66,14 @@ Run in the repository's root, with git and cargo on PATH; stdlib only.
 from __future__ import annotations
 
 import argparse
-import io
 import os
 import shutil
 import subprocess
-import tarfile
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, rust_api, squash_message, tracked
+from belt import archives, decoded, findings, rust_api, squash_message, tracked
 from belt.rust_task import NO_CARGO
 
 if TYPE_CHECKING:
@@ -290,8 +288,7 @@ def workspaces(cargo: str, scratch: Path) -> tuple[int, object, object]:
     """
     base = scratch / "base"
     base.mkdir()
-    with tarfile.open(fileobj=io.BytesIO(git("archive", "HEAD^1"))) as tar:
-        tar.extractall(base, filter="tar")
+    archives.extract(git("archive", "HEAD^1"), base)
     status, head = cargo_metadata(cargo, None)
     if status != 0 or not (base / "Cargo.toml").is_file():
         return status, None, head
