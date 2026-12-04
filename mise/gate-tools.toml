@@ -244,6 +244,7 @@ tasks = [
   "lint:plan-producers",
   "lint:python-types",
   "lint:release-phases",
+  "lint:release-planned",
   "lint:release-stub",
   "lint:runner-pin",
   "lint:rust",

@@ -4,24 +4,4 @@ org_tracked_has security/identity.toml || {
   echo "audit:security-config: no tracked security/identity.toml, not the canon, skipped"
   exit 0
 }
-# Canon-only, so a missing input is red by name, never a skip (#738).
-for f in security/org-default.json security/org-private.json slsa/assert-policy.json; do
-  org_tracked_has "${f}" || {
-    org_finding "" "${f} missing — it is an input this audit holds to live"
-    exit 1
-  }
-done
-command -v gh > /dev/null || {
-  org_finding "" "gh missing"
-  exit 1
-}
-[[ -n ${GH_TOKEN:-} ]] || {
-  org_finding "" "GH_TOKEN is unset — CANNOT_JUDGE. The reads need" \
-    "organisation permission Administration: read and repository" \
-    "permission Metadata: read (#1213)."
-  exit 1
-}
-owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" security-config --owner "${owner}" \
-  --record security/org-default.json --private-record security/org-private.json \
-  --roster slsa/assert-policy.json
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" security-config
