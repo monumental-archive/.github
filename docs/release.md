@@ -1005,12 +1005,13 @@ answers.
 `.crate` for a `publish = false` member too, and the class once hashed,
 planned and uploaded that crate as a release subject, which the
 verifier then fetches from `static.crates.io` and cannot find, after
-the release's other crates are public. `release/crates-io-members.sh`
-is now the one answer to "which crates does this release ship": the
-workspace members whose `publish` key names crates.io (unset means any
-registry). The Package step removes every packaged crate it does not
-name, one log line each, before anything hashes it, and fails by name
-on one it names that cargo did not write; the publisher uploads the
+the release's other crates are public.
+`belt/release/crates_io_members.py` is now the one answer to "which
+crates does this release ship": the workspace members whose `publish`
+key names crates.io (unset means any registry). The Package step
+removes every packaged crate it does not name, one log line each,
+before anything hashes it, and fails by name on one it names that
+cargo did not write; the publisher uploads the
 same set. A member that does not publish is still tested and still
 verified by `cargo package`; only its `.crate` leaves the subject set.
 The verifier is not taught to skip a crate crates.io does not serve:
