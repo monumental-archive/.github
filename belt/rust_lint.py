@@ -17,8 +17,8 @@ cargo-fuzz builds it, with `--cfg fuzzing` (#2093).
 
 The task's reasoning for each step rides beside the step below. The
 steps every Rust task's helper shares (the belt and its Python, the
-compile surface, the clippy ladder, the pgrx derivation and
-provisioning) are belt/rust_task.py's.
+compile surface, the pgrx derivation and provisioning) are
+belt/rust_task.py's, and the clippy ladder is belt/clippy_ladder.py's.
 
 Run in the repository's root, with cargo, rustup and the belt on PATH;
 stdlib only.
@@ -35,7 +35,13 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, rust_suppressions, rust_workspaces, tracked
+from belt import (
+    clippy_ladder,
+    findings,
+    rust_suppressions,
+    rust_workspaces,
+    tracked,
+)
 from belt.rust_task import (
     NO_CARGO,
     PIN,
@@ -44,7 +50,6 @@ from belt.rust_task import (
     features,
     has,
     installed_components,
-    ladder,
     name_of,
     pgrx_pairs,
     register,
@@ -493,9 +498,7 @@ def clippy_leg(cargo: str) -> int:
     # The canon's clippy.toml, delivered by directory: an unresolvable
     # belt would leave clippy at its own defaults, silently.
     os.environ["CLIPPY_CONF_DIR"] = str(belt())
-    status, flags, count = ladder()
-    if status != 0:
-        return status
+    flags = clippy_ladder.flags()
     trees = rust_workspaces.resolved()
     if trees is None:
         return 1
@@ -504,6 +507,7 @@ def clippy_leg(cargo: str) -> int:
     # its own root — was never formatted or linted, and the population
     # read as the whole tree. Each root is run even when an earlier one
     # is red, and the task exits with the last red status.
+    status = 0
     red: list[str] = []
     for root in trees:
         # A cargo-fuzz crate is built with `--cfg fuzzing`, as
@@ -517,8 +521,8 @@ def clippy_leg(cargo: str) -> int:
     if status != 0:
         return status
     print(
-        f"lint:rust: clean at every group (restriction minus {count}"
-        " named contradictions)"
+        "lint:rust: clean at every group (restriction minus"
+        f" {len(clippy_ladder.CONTRADICTIONS)} named contradictions)"
     )
     return 0
 
@@ -633,14 +637,13 @@ def fix_leg(cargo: str) -> int:
 
     """
     os.environ["CLIPPY_CONF_DIR"] = str(belt())
-    status, flags, _ = ladder()
-    if status != 0:
-        return status
+    flags = clippy_ladder.flags()
     trees = rust_workspaces.resolved()
     if trees is None:
         return 1
     # Every workspace in the tree, as the gate leg (#2004); each root is
     # fixed even when an earlier one failed.
+    status = 0
     for root in trees:
         with rust_workspaces.built_as(root):
             status = fix_root(cargo, root, flags) or status

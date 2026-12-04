@@ -201,7 +201,7 @@ module, incompatible attributes — the same test the ones above pass, with
 pgrx standing where the other lint usually stands. Measured on edtf's
 extension crate the first time it was ever linted at this level: **7 of
 73 findings** were this lint, one per `#[pg_test]`, on a module carrying
-exactly the cfg pgrx documents. It is named in `mise/clippy-ladder.sh`
+exactly the cfg pgrx documents. It is named in `belt/clippy_ladder.py`
 rather than left to seven `#[expect]` attributes in every pgrx crate in
 the org forever. Since #1995 there is one ladder for every crate, and
 `lint:pg-clippy` lints an extension at exactly what `lint:rust` uses.
