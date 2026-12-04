@@ -450,8 +450,8 @@ def older(built: str, running: str) -> bool:
     return have is None or (need is not None and have < need)
 
 
-def binary(gomu: str) -> str:
-    """Resolve gomu to its binary where it is mise's shim.
+def binary(found: str, name: str) -> str:
+    """Resolve a Go tool to its binary where it is mise's shim.
 
     Returns:
         The binary's path.
@@ -461,15 +461,15 @@ def binary(gomu: str) -> str:
 
     """
     try:
-        target = Path(gomu).readlink()
+        target = Path(found).readlink()
     except OSError:
-        return gomu
+        return found
     if target.name != "mise":
-        return gomu
-    done = run_tool([str(Path(gomu).parent / target), "which", "gomu"])
+        return found
+    done = run_tool([str(Path(found).parent / target), "which", name])
     named = done.stdout.strip()
     if done.returncode != 0 or not named:
-        msg = "gomu resolves to a mise shim and `mise which gomu` names no binary"
+        msg = f"{name} resolves to a mise shim and `mise which {name}` names no binary"
         raise RefusedError(msg)
     return named
 
@@ -493,7 +493,7 @@ def toolchain() -> Toolchain:
     if found is None:
         msg = "gomu missing — the belt pins it lazy; install it by name:"
         raise RefusedError(msg, [f"  mise install {GOMU}"])
-    gomu = binary(found)
+    gomu = binary(found, "gomu")
     goroot = run_tool([first, "env", "GOROOT"]).stdout.strip()
     go = f"{goroot}/bin/go"
     path = f"{goroot}/bin{os.pathsep}{os.environ.get('PATH', '')}"
