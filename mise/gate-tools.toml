@@ -106,9 +106,11 @@ tasks = [
 # the workflow templates. lint:task-shell runs the same helper over mise
 # configs and task files (#2189), so the derivation, which reads a
 # helper whole, counts it too. lint:release-phases reads the release
-# orchestrators' jobs and markers through it (#2191).
+# orchestrators' jobs and markers through it, and lint:release-stub the
+# caller stubs' jobs (#2191).
 tasks = [
   "lint:release-phases",
+  "lint:release-stub",
   "lint:scaffold-assembly",
   "lint:shell-embedded",
   "lint:task-shell",
