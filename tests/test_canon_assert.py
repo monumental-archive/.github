@@ -6,9 +6,9 @@ with the row's status, then asserts the exit status and every line
 printed: the skip off the canon, an untracked identity (still a skip),
 each missing-input message, the owner unset or empty, stele's pass and
 its red, the advice a red adds, and a call with no target. Two rows
-each run the files of audit:attestations, audit:blast-radius and
-audit:caller-permissions; the rest call the command's `main` in this
-process.
+each run the files of audit:attestations, audit:blast-radius,
+audit:caller-permissions and audit:release-tags; the rest call the
+command's `main` in this process.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -284,6 +284,28 @@ def test_a_short_grant_names_the_fix(planted: Planted) -> None:
     ]
     same(done.stderr.splitlines(), expected)
     same(planted.logged(), ["\t".join(GRANTS)])
+
+
+TAGS = "audit:release-tags"
+
+
+def test_the_task_asserts_the_tags(planted: Planted) -> None:
+    """audit:release-tags' file: the policy alone, PASS."""
+    planted.plant(canon_assert.IDENTITY, ASSERT)
+    done = planted.task(TAGS)
+    same(done.returncode, 0, done.stderr)
+    same(done.stdout.splitlines(), [f"{TAGS}: stele: PASS"])
+    call = ["assert", "tags", "--json", "--org", OWNER, "--policy", ASSERT]
+    same(planted.logged(), ["\t".join(call)])
+
+
+def test_the_tags_red_on_no_policy(planted: Planted) -> None:
+    """audit:release-tags' file with no policy tracked: red, stele never runs."""
+    planted.plant(canon_assert.IDENTITY)
+    done = planted.task(TAGS)
+    same(done.returncode, canon_assert.EXIT_RED)
+    same(done.stderr.splitlines(), [f"{TAGS}: {ONE} {ASSERT}", NEVER_SKIPS])
+    same(planted.logged(), [])
 
 
 ADVISED = ["--advice", "fix it", "--advice", "like this", "evidence"]
