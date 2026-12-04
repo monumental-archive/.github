@@ -1667,13 +1667,20 @@ def test_a_remedy_line_names_nothing(
     )
 
 
-@pytest.mark.parametrize(
-    "rel", ["mise/roster-reconcile.sh", "release/inventory-digests.sh"]
-)
-def test_the_jq_calls_on_assignment_lines_are_read(rel: str, env: support.Env) -> None:
-    """The two `jq` calls the line regex dropped are seen."""
-    text = (CANON / rel).read_text("utf-8")
-    assert word("jq", code(text, env=env)), rel
+def test_the_jq_calls_on_assignment_lines_are_read(env: support.Env) -> None:
+    """The two `jq` calls the line regex dropped are seen.
+
+    One stands in release/inventory-digests.sh; the other stood in
+    mise/roster-reconcile.sh, a quoted assignment, gone to the belt
+    (#2191), and is planted as it was.
+    """
+    text = (CANON / "release/inventory-digests.sh").read_text("utf-8")
+    assert word("jq", code(text, env=env))
+    quoted = """named="$(jq -r '.population.repositories[].repo' "${roster}")" || {
+  exit 2
+}
+"""
+    assert word("jq", code(quoted, env=env))
 
 
 def test_each_span_is_blanked_or_kept(env: support.Env) -> None:
