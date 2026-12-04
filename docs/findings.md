@@ -71,18 +71,6 @@ all, records under the task rather than its own file name. The
 function exports; a site written as a bare `${MISE_TASK_NAME:=…}`
 would name the task to the script alone.
 
-## A program that cannot call the writer
-
-An awk program, or any program that is not shell, prints its findings
-to stdout and pipes them into `org_finding_lines`: one finding per
-line, its fields the subject, the message and each detail line,
-separated by the unit separator (`\037`), never a tab, since bash's
-`read` collapses empty tab-separated fields. Each line is one
-`org_finding` call. A line with no separator is not a finding and goes
-to stdout as a plain line (`org_say`), so the program's own summary
-still prints. Under
-`pipefail` the program's status is the pipeline's.
-
 ## The record
 
 One JSON object on one line:

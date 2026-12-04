@@ -29,7 +29,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import shutil
 from collections import ChainMap
 from concurrent.futures import ThreadPoolExecutor
@@ -40,10 +39,11 @@ import pytest
 
 from belt import decoded, pgrx_env
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests import support
 
 # The task a finding names: here test:pgrx.
 TASK = "test:pgrx"
@@ -1204,97 +1204,6 @@ def test_a_command_is_named(capsys: pytest.CaptureFixture[str]) -> None:
             pgrx_env.main(argv)
         assert stopped.value.code == USAGE
     assert "usage: belt pgrx-env" in capsys.readouterr().err
-
-
-# Every shell site that compiles the extension (#1774), and how many
-# compiles each runs with a major's headers. fix:rust's, lint:msrv's,
-# lint:pg-clippy's and audit:semver's compiles are belt/rust_task.py's
-# `at_major`, in process; audit:mutants' are belt/mutants_rust.py's,
-# `compile_env` in each run's own child environment; and test:pgrx's
-# suites are belt/pgrx_test.py's, each with an environment of its own:
-# test_pgrx_task_majors.py, test_semver_audit.py, test_mutants_rust.py
-# and test_pgrx_test.py prove each carries its own major's headers and
-# not the last one's.
-SITES = {
-    "mise/pg-schema.sh": 1,
-}
-COMPILE = re.compile(r"\bcargo(-semver-checks)? ")
-CALL = re.compile(r"\bpgrx-env env ")
-CHECK = re.compile(r"\bpgrx-env (check|provision)\b")
-EVAL = 'eval "${envs}"'
-
-
-def indent(line: str) -> int:
-    """Count a line's leading blanks.
-
-    Returns:
-        The indentation.
-
-    """
-    return len(line) - len(line.lstrip())
-
-
-def subshell(lines: list[str], at: int) -> list[str]:
-    """Find the `( ... )` that holds line `at`.
-
-    Returns:
-        Its lines, opener to closer, or [] when the line is in none.
-
-    """
-    depth = indent(lines[at])
-    for j in range(at - 1, -1, -1):
-        text = lines[j].strip()
-        if not text or text.startswith("#") or indent(lines[j]) >= depth:
-            continue
-        if text == "(" or text.endswith(" ("):
-            for k in range(at + 1, len(lines)):
-                closes = lines[k].strip().startswith(")")
-                if closes and indent(lines[k]) == indent(lines[j]):
-                    return lines[j : k + 1]
-        return []
-    return []
-
-
-# No call site lets one major's variables reach the next (#1774).
-#
-# A subshell cannot change its parent's BINDGEN_EXTRA_CLANG_ARGS or
-# CFLAGS. Here every site is read for that shape: each `pgrx-env env`
-# is evaluated inside a subshell that compiles after it. And the check
-# runs first.
-@pytest.mark.parametrize(("site", "calls"), SITES.items())
-def test_every_compile_carries_its_major_in_a_subshell(site: str, calls: int) -> None:
-    """Each site's compiles are the shape above, and checked first."""
-    lines = (support.CANON / site).read_text(encoding="utf-8").splitlines()
-    hits = [
-        i
-        for i, line in enumerate(lines)
-        if CALL.search(line) and not line.lstrip().startswith("#")
-    ]
-    assert calls == len(hits)
-    text = "\n".join(lines)
-    first_check = CHECK.search(text)
-    first_call = CALL.search(text)
-    assert first_check is not None, "no check before compiling"
-    assert first_call is not None
-    assert first_check.start() < first_call.start()
-    for at in hits:
-        block = subshell(lines, at)
-        assert block, f"line {at + 1} is in no subshell"
-        after = block[block.index(lines[at]) + 1 :]
-        assert after[0].strip() == EVAL, f"line {at + 1} is not evaluated"
-        assert any(COMPILE.search(line) for line in after), (
-            f"line {at + 1}'s subshell compiles nothing after it"
-        )
-
-
-def test_no_site_beyond_the_table() -> None:
-    """A new compile site cannot add headers without joining the table."""
-    found = set()
-    for path in sorted((support.CANON / "mise").rglob("*")):
-        if path.is_file() and CALL.search(path.read_text(encoding="utf-8")):
-            found.add(str(path.relative_to(support.CANON)))
-    sites = set(SITES)
-    assert sites == found
 
 
 # The default major a workspace-wide build compiles an extension at,

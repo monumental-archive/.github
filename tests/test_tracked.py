@@ -30,7 +30,6 @@ import pytest
 from belt import tracked
 from belt.testing.typed_pytest import fixture
 from tests import support
-from tests import test_derive_badges as derive
 
 BELT = support.MISE
 BASH = support.tool("bash")
@@ -708,14 +707,3 @@ def test_deny_finds_no_deny_toml_where_it_is_untracked(
     )
     assert done.returncode == 1, done.stdout + done.stderr
     assert "lint:deny: Cargo.lock present but no deny.toml" in done.stderr
-
-
-def test_badges_render_no_coverage_shield_for_an_untracked_floor(
-    env: support.Env,
-) -> None:
-    """Red at 50c77201: refused for a floor no workflow feeds."""
-    done, block = derive.render(
-        {".coverage-floor": "80\n"}, untracked=(".coverage-floor",), env=env
-    )
-    assert (done.returncode, done.stderr) == (0, "")
-    assert "codecov.io" not in block

@@ -2319,8 +2319,8 @@ dir = "{{cwd}}"
 # An extension that tracks no `schema.snapshot.sql` beside its
 # Cargo.toml is RED, naming the file and `fix:pg-schema` (ruled on
 # #896); only a repository with no extension skips. The derivation,
-# the normalisation and the reasons live in pg-schema.sh and
-# pg_schema.py, shared with the fixer so the two cannot drift.
+# the normalisation and the reasons live in belt/pg_schema.py, shared
+# with the fixer so the two cannot drift.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/pg-schema"
 
 [tasks."fix:pg-schema"]
@@ -2792,12 +2792,13 @@ dir = "{{cwd}}"
 # exit 0), so the verdict is computed from the findings. The scanner's
 # exit code is still checked, because a scan that FAILED to build exits
 # nonzero having emitted a partial stream, and that is not a clean scan.
-# Hence the explicit status capture rather than a pipe: under pipefail a
-# broken scan would reach the judge as a truncated stream first.
+# Hence the scan is written whole and its status read before the judge
+# sees it: a broken scan never reaches the judge as a truncated stream.
 #
-# The subject is the module PATH, read from the go.mod being scanned —
-# a report names what it judged, and the directory is a fact about this
-# checkout's layout, not about the module.
+# The subject is the module PATH, as `go mod edit -json` reads it from
+# the go.mod being scanned — a report names what it judged, and the
+# directory is a fact about this checkout's layout, not about the
+# module. The loop is belt/go_vulns.py's (#2191).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/go-vulns"
 
 [tasks."audit:blast-radius"]
@@ -3359,9 +3360,8 @@ dir = "{{cwd}}"
 # gained the same barrier for the same reason, and a rule that covered
 # only publish.yml would have made the second one convention while
 # calling the first structural — the exact split #349 finding 1 was.
-# Each file is parsed on its own: the awk carries per-file state, and
-# one invocation over both would let one archetype's guard satisfy the
-# other's.
+# Each file is judged on its own (belt/release_phases.py, #2191): one
+# graph over both would let one archetype's guard satisfy the other's.
 #
 # Enforced, from the `# phase:` markers in each orchestrator:
 #   1. every job carries exactly one marker, from the closed vocabulary
@@ -4422,8 +4422,9 @@ dir = "{{cwd}}"
 # repo's render needs an `if repo == .github` branch, the design is
 # wrong — there is none. fair-software is computed from the other
 # shields' truth, dot by dot, never the static 5/5 image (#316).
-# Renders between `badges:begin`/`badges:end` markers in README.md;
-# BADGES_OUT renders the block alone to a path, for lint:badges.
+# Renders between `badges:begin`/`badges:end` markers in README.md.
+# The derivation is `belt badges` (belt/badges.py, #2191), whose lint
+# half derives the same block in process.
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/badges"
 
 [tasks."lint:bestpractices"]

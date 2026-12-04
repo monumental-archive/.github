@@ -19,7 +19,6 @@
 #
 #   org_finding <subject> <message> [<detail>…]
 #   org_finding_annotated <subject> <message> [<detail>…]
-#   <program> | org_finding_lines
 #   org_task <task>
 #
 # Each prints to stderr `<task>: <subject>: <message>` (or `<task>:
@@ -31,16 +30,6 @@
 # A record that cannot be appended is said in one more stderr line, and
 # the call still returns 0: the finding was printed, and the report
 # falls back to the step's output. The task's status is the task's.
-#
-# `org_finding_lines` is for a program that cannot call a shell
-# function, an awk program above all (#1934): it prints one finding per
-# line to stdout, piped in. Its fields are the subject, the message, then
-# each detail line, separated by the unit separator (\037), never a tab:
-# bash's `read` collapses empty tab-separated fields, and an empty
-# subject is a field. Each line is one `org_finding` call. A line with no
-# separator is not a finding and goes to stdout through `org_say`, so the
-# program's own summary still prints and cannot open a workflow command.
-# It returns 0; under pipefail the program's status is the pipeline's.
 #
 # `org_task` states the task a script reports for, where mise named
 # none (#1979): it exports MISE_TASK_NAME, so every child the script
@@ -147,17 +136,3 @@ org_finding() { org__finding 0 "$@"; }
 org_finding_annotated() { org__finding 1 "$@"; }
 
 org_task() { export MISE_TASK_NAME="${MISE_TASK_NAME:-$1}"; }
-
-org_finding_lines() {
-  local line
-  local -a field
-  while IFS= read -r line || [[ -n ${line} ]]; do
-    if [[ ${line} != *$'\037'* ]]; then
-      org_say "${line}"
-      continue
-    fi
-    IFS=$'\037' read -r -a field <<< "${line}"
-    org_finding "${field[0]-}" "${field[1]-}" "${field[@]:2}"
-  done
-  return 0
-}
