@@ -23,8 +23,8 @@ WHAT RUNS. belt/release/publish_crates.py, the step's body since #1383,
 in-process through its `run`, with a stub `cargo` first on PATH and the
 helper's one HTTP function replaced by a stub that answers the index
 from a directory laid out like the index host. `jq` and `sha256sum` are
-the real ones, and so is release/crates-io-members.sh, the member set
-the publisher shares with the build (#1310). The index path is the
+the real ones, and so is belt/release/crates_io_members.py, the member
+set the publisher shares with the build (#1310). The index path is the
 belt's one rule (belt/crates_index.py), so a wrong layout reads as 404
 and fails the "some published" row rather than passing quietly. Until
 #1383 these rows cut the step's `run:` block out of the workflow; they
@@ -693,3 +693,21 @@ def test_success_is_run_s_exit(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(publish_crates, "run", published)
     assert publish_crates.main([]) == 0
+
+
+# The member set is read from the one cargo metadata run.
+def test_metadata_not_cargo_s_shape_is_refused_by_field(
+    capfd: pytest.CaptureFixture[str], publish: Publish
+) -> None:
+    """An unread member set is never "nothing to publish"."""
+    publishing = publish(CORE | WASM)
+    Path(os.environ["STUB_METADATA"]).write_text(
+        '{"workspace_members": []}', encoding="utf-8"
+    )
+    status = publish_crates.main([])
+    run = publishing.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert run.stderr == (
+        "::error::publish-crates: cargo metadata's packages is not a list\n"
+    )
+    assert run.cargo == ["metadata --format-version 1 --no-deps --locked"]

@@ -21,9 +21,9 @@ the `publish` key, so it writes a crate for a `publish = false` member
 too, and every crate left in target/package is hashed, planned,
 uploaded and fetched back from static.crates.io by the verifier, which
 fails on one the registry never got. So a crate
-release/crates-io-members.sh does not name is removed here, after it
-was packaged, before anything hashes it; and a crate it names that
-cargo did not write fails by name. That helper is the one the
+belt/release/crates_io_members.py does not name is removed here, after
+it was packaged, before anything hashes it; and a crate it names that
+cargo did not write fails by name. That module is the one the
 publisher reads, so the subjects and the uploads are one set.
 
 Exit status: 0 packaged, 1 refused, else cargo's own failing status.
@@ -35,9 +35,8 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import findings, typed_std
-from belt.belt_scripts import script
-from belt.tree import RELEASE
+from belt import decoded, findings, typed_std
+from belt.release import crates_io_members
 
 PACKAGE = Path("target") / "package"
 
@@ -98,29 +97,24 @@ def changed_unverified(verified: dict[Path, str]) -> list[str]:
 
 
 def published() -> list[tuple[str, str]]:
-    """Read the members crates.io receives, from the publisher's helper.
+    """Read the members crates.io receives, as the publisher does.
 
     Returns:
-        (name, version) per member, in the helper's order.
+        (name, version) per member, in cargo metadata's order.
 
     Raises:
-        CargoFailedError: the helper failed; it said why.
+        CargoFailedError: cargo metadata failed; it said why.
 
     """
     done = subprocess.run(
-        [str(script(RELEASE, "crates-io-members.sh"))],
+        [typed_std.on_path("cargo"), *crates_io_members.METADATA],
         stdout=subprocess.PIPE,
         text=True,
         check=False,
     )
     if done.returncode != 0:
         raise CargoFailedError(done.returncode)
-    out = []
-    for line in done.stdout.splitlines():
-        name, _, version = line.strip("\t").partition("\t")
-        if name:
-            out.append((name, version.strip("\t")))
-    return out
+    return crates_io_members.members(done.stdout)
 
 
 def package(flags: str) -> list[str]:
@@ -139,9 +133,13 @@ def package(flags: str) -> list[str]:
         changed = changed_unverified(verified)
         if changed:
             return changed
+    try:
+        shipping = published()
+    except decoded.UndecodableError as err:
+        return [str(err)]
     ships = set()
     missing = []
-    for name, version in published():
+    for name, version in shipping:
         crate = f"{name}-{version}.crate"
         ships.add(crate)
         if not (PACKAGE / crate).is_file():

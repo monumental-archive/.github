@@ -8,22 +8,16 @@ response moved the block into a canon script the step runs:
   crate's manifest (or the workspace's) is refused by name;
 - release/pgrx/build-in-container.sh and upgrade-previous.sh: the
   container runs, with the canon's release/pgrx and the writer mounted
-  and named;
-- release/wasm-inventory-plan.sh: the plan and one notice per entry;
-- release/inventory-digests.sh: both per-arch inventories, or a
-  refusal of a partial image.
+  and named.
 
 Each row runs the script itself, by its path, with stub tools first on
 PATH that record what they were given.
 """
 
-import json
 import os
 import subprocess
-import tarfile
 from pathlib import Path
 
-from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -281,126 +275,6 @@ def test_no_previous_release_skips_clean(containers: Containers) -> None:
     assert containers.calls() == none
 
 
-def test_the_plan_and_its_notice(script_state: Script) -> None:
-    """One package, one entry, one notice."""
-    crate = script_state.work / "crates" / "edtf-wasm"
-    crate.mkdir(parents=True)
-    (crate / "Cargo.toml").write_text("[package]\n", "utf-8")
-    meta = {
-        "packages": [
-            {
-                "name": "edtf-wasm",
-                "manifest_path": str((crate / "Cargo.toml").resolve()),
-            },
-            {"name": "other", "manifest_path": "/elsewhere/Cargo.toml"},
-        ]
-    }
-    (script_state.root / "meta.json").write_text(json.dumps(meta), "utf-8")
-    script_state.stub(
-        "cargo", f"#!/usr/bin/env bash\ncat '{script_state.root / 'meta.json'}'\n"
-    )
-    done = script_state.run_script(
-        CANON / "release" / "wasm-inventory-plan.sh",
-        UNTRUSTED_CRATE_DIR="crates/edtf-wasm",
-        PLAN_DOC_PREFIX="sbom-npm-",
-    )
-    assert done.returncode == 0, done.stderr
-    plan: list[object] = [
-        {
-            "class": "wasm-npm",
-            "doc": "sbom-npm-edtf-wasm",
-            "params": {"cargoPackage": "edtf-wasm"},
-        }
-    ]
-    assert (
-        decoded.load_json((script_state.work / "plan" / "plan.json").read_text("utf-8"))
-        == plan
-    )
-    assert (
-        done.stdout
-        == "::notice::plans inventory sbom-npm-edtf-wasm for package edtf-wasm\n"
-    )
-
-
-TRIVY = """#!/usr/bin/env bash
-{ printf '%s\\n' trivy "$@"; echo; } >> "${STUB_LOG}"
-out="" ref=""
-while (($#)); do
-  case $1 in --output) out=$2; shift ;; *) ref=$1 ;; esac
-  shift
-done
-printf '{"name": "%s"}' "${ref}" > "${out}"
-"""
-SHA = "sha256:" + "a" * 64
-
-
-class Inventory(Script):
-    """release/inventory-digests.sh."""
-
-    def run_inventory(
-        self, digests: dict[str, str]
-    ) -> subprocess.CompletedProcess[str]:
-        """Inventory the planted per-arch digests.
-
-        Returns:
-            The finished process.
-
-        """
-        for name in ("docker", "stele"):
-            self.stub(name)
-        self.stub("trivy", TRIVY)
-        (self.work / "digests").mkdir()
-        for arch, digest in digests.items():
-            (self.work / "digests" / arch).write_text(digest, "utf-8")
-        output = self.root / "output"
-        output.write_text("", "utf-8")
-        self.output = output
-        return self.run_script(
-            CANON / "release" / "inventory-digests.sh",
-            GITHUB_REPOSITORY="Org/Repo",
-            GITHUB_ACTOR="bot",
-            GH_TOKEN=support.FAKE_CREDENTIAL,
-            GITHUB_OUTPUT=str(output),
-        )
-
-
-@fixture
-def inventory(tmp_path: Path, env: support.Env) -> Inventory:
-    """Give each row its own Inventory.
-
-    Returns:
-        The row's Inventory.
-
-    """
-    return Inventory(tmp_path, env=env)
-
-
-def test_both_arches_are_inventoried_and_judged(inventory: Inventory) -> None:
-    """Each digest's document, then stele over both, then the subjects."""
-    done = inventory.run_inventory({"amd64": SHA, "arm64": SHA})
-    assert done.returncode == 0, done.stderr
-    tools = [argv[0] for argv in inventory.calls()]
-    assert tools == strings("docker", "trivy", "trivy", "stele")
-    ref = f"ghcr.io/org/repo@{SHA}"
-    assert (
-        inventory.output.read_text("utf-8")
-        == f"subjects={ref}=dist/amd64.spdx.json,{ref}=dist/arm64.spdx.json\n"
-    )
-
-
-def test_a_partial_image_is_refused_by_name(inventory: Inventory) -> None:
-    """A missing arm64 digest: one error command, no stele."""
-    done = inventory.run_inventory({"amd64": SHA})
-    assert done.returncode == 1
-    assert done.stderr == (
-        "::error::inventory-digests.sh: no arm64 digest to inventory; refusing"
-        " to decide about a"
-        " partial image\n"
-    )
-    called: list[str] = [argv[0] for argv in inventory.calls()]
-    assert "stele" not in called
-
-
 # The runner's own directories, without the belt: a row that needs stele
 # missing puts only these after its stub bin.
 SYSTEM_PATH = "/usr/bin:/bin"
@@ -524,71 +398,6 @@ def test_no_stele_is_refused_by_name(derive_facts: DeriveFacts) -> None:
     assert (done.returncode, done.stdout) == (1, ""), done.stderr
     assert done.stderr == NO_STELE.format("derive-facts.sh")
     assert not derive_facts.output.read_text("utf-8")
-
-
-UNPACK_GO_LEGS_SCRIPT = CANON / "release" / "unpack-go-legs.sh"
-
-
-class UnpackGoLegs(Helper):
-    """release/unpack-go-legs.sh: publish.yml's go-binary unpack (#1934)."""
-
-    def unpack(self) -> subprocess.CompletedProcess[str]:
-        """Run the unpack with a fresh GITHUB_ENV.
-
-        Returns:
-            The finished process.
-
-        """
-        self.github_env = self.root / "github-env"
-        self.github_env.write_text("", "utf-8")
-        (self.work / "shipped-archives").mkdir(exist_ok=True)
-        return self.run_script(UNPACK_GO_LEGS_SCRIPT, GITHUB_ENV=str(self.github_env))
-
-    def archive(self, leg: str) -> None:
-        """Pack one leg's archive holding a `tool` command."""
-        src = self.root / "src" / leg
-        src.mkdir(parents=True)
-        (src / "tool").write_text(leg, "utf-8")
-        (self.work / "shipped-archives").mkdir(exist_ok=True)
-        out = self.work / "shipped-archives" / f"{leg}.tar.gz"
-        with tarfile.open(out, "w:gz") as packed:
-            packed.add(src / "tool", arcname="tool")
-
-
-@fixture
-def unpack_go_legs(tmp_path: Path, env: support.Env) -> UnpackGoLegs:
-    """Give each row its own UnpackGoLegs.
-
-    Returns:
-        The row's UnpackGoLegs.
-
-    """
-    return UnpackGoLegs(tmp_path, env=env)
-
-
-def test_each_leg_gets_its_own_directory(unpack_go_legs: UnpackGoLegs) -> None:
-    """Two legs shipping one basename both survive."""
-    for leg in ("tool_linux_amd64", "tool_linux_arm64"):
-        unpack_go_legs.archive(leg)
-    done = unpack_go_legs.unpack()
-    assert done.returncode == 0, done.stderr
-    for leg in ("tool_linux_amd64", "tool_linux_arm64"):
-        tool = unpack_go_legs.work / "shipped" / leg / "tool"
-        assert tool.read_text("utf-8") == leg
-    assert (
-        unpack_go_legs.github_env.read_text("utf-8")
-        == f"BINARIES_DIR={unpack_go_legs.work.resolve()}/shipped\n"
-    )
-
-
-def test_no_archive_is_refused_by_name(unpack_go_legs: UnpackGoLegs) -> None:
-    """An artifact with no archive: one finding, no BINARIES_DIR."""
-    done = unpack_go_legs.unpack()
-    assert (done.returncode, done.stdout) == (1, ""), done.stderr
-    assert done.stderr == (
-        "::error::unpack-go-legs.sh: the go-binary build artifact holds no archives\n"
-    )
-    assert not unpack_go_legs.github_env.read_text("utf-8")
 
 
 DERIVE_VEX_SCRIPT = CANON / "release" / "derive-vex.sh"

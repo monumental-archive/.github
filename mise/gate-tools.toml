@@ -91,11 +91,8 @@ when = []
 tasks = [
   "coverage:check",
   "lint:biome-domains",
-  "lint:rust-properties",
   "lint:scaffold-assembly",
   "lint:source-attest",
-  "lint:typescript-properties",
-  "test:typescript-properties",
 ]
 
 [tools.yq]

@@ -1,0 +1,230 @@
+"""Run `belt inventory-digests`, continuous.yml's inventory step (#2191).
+
+WHAT RUNS. The command's `main`, called in this process, from a scratch
+workspace holding digests/<arch>, with stub `docker`, `trivy` and
+`stele` first on PATH, each appending its argv to $STUB_LOG.
+GITHUB_OUTPUT is a real file the command writes and the row reads back.
+
+THE TRIVY STUB IS TRIVY'S SHAPE: it writes `{"name": <reference>}` to
+its --output, the reference it was given stamped as the document name.
+A row can make it fail, or write a document with no name.
+"""
+
+import sys
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol
+
+import pytest
+
+from belt import workflow_yaml
+from belt.release import inventory_digests
+from belt.testing.typed_pytest import fixture
+from tests import support
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+WORKFLOW = support.CANON / ".github" / "workflows" / "continuous.yml"
+COMMAND = "inventory-digests"
+SHA = "sha256:" + "a" * 64
+REF = f"ghcr.io/org/repo@{SHA}"
+TRIVY_FAILED = 3
+
+RECORDER = """#!/usr/bin/env bash
+{ printf '%s\\n' "$(basename "$0")" "$@"; echo; } >> "${STUB_LOG}"
+cat > /dev/null || true
+"""
+
+TRIVY = """#!/usr/bin/env bash
+{ printf '%s\\n' trivy "$@"; echo; } >> "${STUB_LOG}"
+out="" ref=""
+while (($#)); do
+  case $1 in --output) out=$2; shift ;; *) ref=$1 ;; esac
+  shift
+done
+case ${STUB_MODE} in
+  fail) exit 3 ;;
+  nameless) printf '{}' > "${out}" ;;
+  garbled) printf 'not json' > "${out}" ;;
+  *) printf '{"name": "%s"}' "${ref}" > "${out}" ;;
+esac
+"""
+
+
+@fixture
+def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Name the command by itself, as a run outside mise does (#1934)."""
+    monkeypatch.setattr(sys, "argv", [COMMAND])
+    monkeypatch.delenv("MISE_TASK_NAME", raising=False)
+    monkeypatch.setenv("ORG_FINDINGS", "")
+
+
+pytestmark = pytest.mark.usefixtures("_outside_mise")
+
+
+@dataclass
+class Workspace:
+    """One step's world: where the command writes, and what it ran."""
+
+    log: Path
+    output: Path
+
+    def calls(self) -> list[list[str]]:
+        """Read the stubs' recorded calls.
+
+        Returns:
+            One argv per call, the tool's name first.
+
+        """
+        text = self.log.read_text("utf-8")
+        return [block.split("\n") for block in text.split("\n\n") if block.strip()]
+
+
+class Lay(Protocol):
+    """What the `lay` fixture hands a row."""
+
+    def __call__(self, digests: dict[str, str], mode: str = ...) -> Workspace:
+        """Lay out the workspace."""
+        ...
+
+
+@fixture
+def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
+    """Lay out the stub tools and the build legs' digests.
+
+    Returns:
+        A function that plants the digests and returns the workspace.
+
+    """
+
+    def planted(digests: dict[str, str], mode: str = "ok") -> Workspace:
+        stubs, work = tmp_path / "bin", tmp_path / "work"
+        (work / "digests").mkdir(parents=True)
+        stubs.mkdir()
+        for name, body in (("docker", RECORDER), ("stele", RECORDER), ("trivy", TRIVY)):
+            (stubs / name).write_text(body, "utf-8")
+            (stubs / name).chmod(0o755)
+        for arch, digest in digests.items():
+            (work / "digests" / arch).write_text(digest, "utf-8")
+        log, output = tmp_path / "stub.log", tmp_path / "output"
+        log.write_text("", "utf-8")
+        output.write_text("", "utf-8")
+        monkeypatch.setenv("PATH", f"{stubs}:/usr/bin:/bin")
+        monkeypatch.setenv("STUB_LOG", str(log))
+        monkeypatch.setenv("STUB_MODE", mode)
+        monkeypatch.setenv("GITHUB_REPOSITORY", "Org/Repo")
+        monkeypatch.setenv("GITHUB_ACTOR", "bot")
+        monkeypatch.setenv("GH_TOKEN", support.FAKE_CREDENTIAL)
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+        monkeypatch.chdir(work)
+        return Workspace(log, output)
+
+    return planted
+
+
+def test_the_shipped_step_calls_the_command() -> None:
+    """The step's run: is the command alone, under the belt's Python."""
+    document = workflow_yaml.document(WORKFLOW)
+    (step,) = [
+        s
+        for job in workflow_yaml.jobs(document).values()
+        for s in workflow_yaml.steps(job)
+        if s.get("name") == "Inventory each pushed digest from the registry"
+    ]
+    assert f'"${{ORG_PYTHON}}" -I .org-canon/belt {COMMAND}' == step["run"]
+
+
+def test_both_arches_are_inventoried_and_judged(
+    capfd: pytest.CaptureFixture[str], lay: Lay
+) -> None:
+    """Login, each digest's document, then stele over both, then subjects."""
+    space = lay({"amd64": f"{SHA}\n", "arm64": SHA})
+    assert inventory_digests.main([]) == 0, capfd.readouterr()
+    expected = [
+        ["docker", "login", "ghcr.io", "-u", "bot", "--password-stdin"],
+        *(
+            [
+                "trivy",
+                "image",
+                "--config",
+                "/dev/null",
+                "--format",
+                "spdx-json",
+                "--output",
+                f"dist/{arch}.spdx.json",
+                REF,
+            ]
+            for arch in ("amd64", "arm64")
+        ),
+        [
+            "stele",
+            "assert",
+            "inventory",
+            "dist/amd64.spdx.json",
+            "dist/arm64.spdx.json",
+        ],
+    ]
+    assert space.calls() == expected
+    assert (
+        space.output.read_text("utf-8")
+        == f"subjects={REF}=dist/amd64.spdx.json,{REF}=dist/arm64.spdx.json\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "digests",
+    [
+        {"amd64": SHA},
+        {"amd64": SHA, "arm64": "sha256:" + "A" * 64},
+        {"amd64": SHA, "arm64": f"{SHA}x"},
+        {"amd64": SHA, "arm64": ""},
+    ],
+    ids=["missing", "uppercase", "trailing", "empty"],
+)
+def test_a_partial_image_is_refused_by_name(
+    digests: dict[str, str], capfd: pytest.CaptureFixture[str], lay: Lay
+) -> None:
+    """No arm64 digest that is one: one error command, no stele, no output."""
+    space = lay(digests)
+    assert inventory_digests.main([]) == 1
+    out, err = capfd.readouterr()
+    assert (out, err) == (
+        "",
+        (
+            "::error::inventory-digests: no arm64 digest to inventory; refusing"
+            " to decide about a partial image\n"
+        ),
+    )
+    assert [argv[0] for argv in space.calls()] == ["docker", "trivy"]
+    assert not space.output.read_text("utf-8")
+
+
+def test_a_failing_tool_is_the_steps_status(
+    capfd: pytest.CaptureFixture[str], lay: Lay
+) -> None:
+    """The status of trivy ends the step, before stele and the output."""
+    space = lay({"amd64": SHA, "arm64": SHA}, mode="fail")
+    assert inventory_digests.main([]) == TRIVY_FAILED
+    assert capfd.readouterr() == ("", "")
+    assert [argv[0] for argv in space.calls()] == ["docker", "trivy"]
+    assert not space.output.read_text("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("mode", "message"),
+    [
+        ("nameless", "dist/amd64.spdx.json .name is not a string"),
+        ("garbled", "dist/amd64.spdx.json is not JSON: "),
+    ],
+)
+def test_an_export_with_no_name_is_refused(
+    mode: str, message: str, capfd: pytest.CaptureFixture[str], lay: Lay
+) -> None:
+    """A document that names no reference is no subject."""
+    space = lay({"amd64": SHA, "arm64": SHA}, mode=mode)
+    assert inventory_digests.main([]) == 1
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.startswith(f"::error::inventory-digests: {message}")
+    assert [argv[0] for argv in space.calls()] == ["docker", "trivy"]
+    assert not space.output.read_text("utf-8")

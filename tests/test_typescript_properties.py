@@ -1,27 +1,26 @@
 """Table tests for the TypeScript property legs and their lint (#1549).
 
-The tasks under test are their own files (#2189), run by bash in a
-planted git tree, and they call the real `mise/typescript-properties.sh` and
-`belt/typescript_properties.py`. The runner is a STUB standing at
-`node_modules/.bin/vitest`, where the leg looks for the repository's
-own: the belt pins neither vitest nor fast-check (#1357's rule), so
-there is no real one to run here. The stub records its arguments, the
-seed and run count it was handed and the wrapper config it was given,
-prints a seed line per file and appends it to the seeded list as the
-belt's setup file would, and writes the JSON report the leg verifies.
-What fast-check does with the seed was measured on a real repository and is recorded in
-docs/tooling-verdicts.md.
+The command (`belt typescript-properties gate|audit|lint`) is called in
+process in a planted git tree, as its three task files start it. The
+runner is a STUB standing at `node_modules/.bin/vitest`, where the leg
+looks for the repository's own: the belt pins neither vitest nor
+fast-check (#1357's rule), so there is no real one to run here. The
+stub records its arguments, the seed and run count it was handed and
+the wrapper config it was given, prints a seed line per file and
+appends it to the seeded list as the belt's setup file would, and
+writes the JSON report the leg verifies. What fast-check does with the
+seed was measured on a real repository and is recorded in
+docs/tooling-verdicts.md. The task files' own guard, a tracked
+lockfile, is run by bash in its own rows.
 
 Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
 """
 
-import io
 import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,16 +39,19 @@ if TYPE_CHECKING:
 # The restated settings the rows plant: every kind, then one file's.
 RESTATED_IN_ALL = 7
 RESTATED_IN_ONE = 3
+# A shell's status for a child killed by SIGTERM.
+TERMINATED = 143
 
-CANON = support.CANON
-BELT = CANON / "mise"
-BASH = support.tool("bash")
 GIT = support.tool("git")
-PYTHON = support.tool("python3")
 
-GATE = "test:typescript-properties"
-AUDIT = "audit:typescript-properties"
-LINT = "lint:typescript-properties"
+GATE = "gate"
+AUDIT = "audit"
+LINT = "lint"
+TASKS = {
+    GATE: "test:typescript-properties",
+    AUDIT: "audit:typescript-properties",
+    LINT: "lint:typescript-properties",
+}
 
 # pnpm's shape, the proving repository's lockfile format.
 LOCK_BOTH = "packages:\n\n  fast-check@4.9.0:\n    x\n\n  vitest@4.1.12:\n    x\n"
@@ -74,8 +76,11 @@ test("one", () => {
 # report vitest's JSON reporter would. STUB_SKIP leaves one file out of
 # the report, as vitest does a file no project includes; STUB_UNSEEDED
 # runs one without the belt's setup file, so it prints no seed line and
-# is not in the seeded list; STUB_EXIT is its exit status. Asked to `list`, it answers
-# with STUB_COLLECTS, the repository's own collection.
+# is not in the seeded list; STUB_EXIT is its exit status, and
+# STUB_SIGNAL has it die by SIGTERM, and STUB_NO_REPORT writes no
+# report. Asked to `list`, it answers with
+# STUB_COLLECTS, the repository's own collection; STUB_LISTING is a
+# listing written as it is, and STUB_UNLISTED writes none.
 STUB = """\
 #!/usr/bin/env bash
 out="${STUB_OUT:?}"
@@ -90,7 +95,11 @@ if [[ $1 == list ]]; then
   for f in ${STUB_COLLECTS:-}; do
     entries+="${entries:+,}{\\"file\\": \\"${PWD}/${f}\\"}"
   done
-  echo "[${entries}]" > "${listing:?}"
+  if [[ -n ${STUB_LISTING:-} ]]; then
+    printf '%s' "${STUB_LISTING}" > "${listing:?}"
+  elif [[ -z ${STUB_UNLISTED:-} ]]; then
+    echo "[${entries}]" > "${listing:?}"
+  fi
   echo "listed"
   exit "${STUB_LIST_EXIT:-0}"
 fi
@@ -107,6 +116,7 @@ while (($#)); do
   esac
 done
 cp "${config}" "${out}/wrapper"
+[[ -z ${STUB_SIGNAL:-} ]] || kill -TERM "$$"
 results=""
 for f in "${files[@]}"; do
   [[ ${f} == "${STUB_SKIP:-}" ]] && continue
@@ -116,7 +126,8 @@ for f in "${files[@]}"; do
   fi
   results+="${results:+,}{\\"name\\": \\"${PWD}/${f}\\", \\"assertionResults\\": [{}]}"
 done
-echo "{\\"testResults\\": [${results}]}" > "${ORG_PROPERTY_REPORT:?}"
+[[ -n ${STUB_NO_REPORT:-} ]] ||
+  echo "{\\"testResults\\": [${results}]}" > "${ORG_PROPERTY_REPORT:?}"
 exit "${STUB_EXIT:-0}"
 """
 
@@ -125,6 +136,16 @@ GIT_ISOLATED = {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
 }
+
+# What the suite's own run may carry that would steer a leg: a row
+# names each it wants.
+STEERING = (
+    "MISE_TASK_NAME",
+    "ORG_PROPERTY_SEED",
+    shard.VARIABLE,
+    shard.REPORTS,
+    shard.TASK,
+)
 
 
 def plant(root: Path, files: dict[str, str], *, runner: bool, env: support.Env) -> None:
@@ -147,7 +168,7 @@ def plant(root: Path, files: dict[str, str], *, runner: bool, env: support.Env) 
 
 @dataclass(frozen=True)
 class Ran:
-    """A finished body: exit status, output, and what the stub saw."""
+    """A finished run: exit status, output, and what the stub saw."""
 
     returncode: int
     stdout: str
@@ -189,56 +210,83 @@ class Ran:
         return self.wrapper
 
 
-def run(
-    as_mise: support.TaskRun,
-    files: dict[str, str],
-    *,
-    runner: bool = True,
-    env: dict[str, str] | None = None,
-    make_env: support.Env,
-) -> Ran:
-    """Run a task in a planted tree.
+class Leg(Protocol):
+    """Run the command in a planted tree, in this process."""
+
+    def __call__(
+        self,
+        profile: str,
+        files: dict[str, str],
+        *,
+        runner: bool = True,
+        env: dict[str, str] | None = None,
+    ) -> Ran:
+        """Plant the files and run `belt typescript-properties <profile>`.
+
+        Returns:
+            The exit status, stdout and stderr, and the stub's records
+            (`argv`, `seed`, `runs`, `wrapper`; None where it never ran).
+
+        """
+        ...
+
+
+@fixture
+def leg(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+) -> Leg:
+    """Give a row the command, run in a tree it plants.
 
     Returns:
-        The exit status, stdout and stderr, and the stub's records
-        (`argv`, `seed`, `runs`, `wrapper`; None where it never ran).
+        The runner; each call plants a tree of its own.
 
     """
-    with tempfile.TemporaryDirectory() as scratch:
-        root = Path(scratch) / "repo"
-        out = Path(scratch) / "out"
-        out.mkdir()
+    runs: list[Path] = []
+
+    def ran(
+        profile: str,
+        files: dict[str, str],
+        *,
+        runner: bool = True,
+        env: dict[str, str] | None = None,
+    ) -> Ran:
+        scratch = tmp_path / f"run{len(runs)}"
+        runs.append(scratch)
+        root = scratch / "repo"
+        out = scratch / "out"
+        out.mkdir(parents=True)
         plant(root, files, runner=runner, env=make_env)
-        path = [str(Path(PYTHON).parent), str(Path(GIT).parent), "/usr/bin", "/bin"]
-        environ = make_env(
-            PATH=os.pathsep.join(path),
-            HOME=scratch,
-            ORG_BELT_DIR=str(BELT),
-            STUB_OUT=str(out),
-            **env or {},
-        )
-        done = subprocess.run(
-            as_mise.argv,
-            cwd=root,
-            env=environ | as_mise.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        monkeypatch.chdir(root)
+        for name in STEERING:
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("ORG_FINDINGS", "")
+        monkeypatch.setenv("STUB_OUT", str(out))
+        for name, value in (env or {}).items():
+            monkeypatch.setenv(name, value)
+        status = tp.main([profile])
+        stdout, stderr = capfd.readouterr()
+        for name in env or {}:
+            monkeypatch.delenv(name)
         argv = out / "argv"
-        seed, runs = (
+        seed, runs_ = (
             (out / "env").read_text("utf-8").split() if argv.exists() else (None, None)
         )
         return Ran(
-            returncode=done.returncode,
-            stdout=done.stdout,
-            stderr=done.stderr,
+            returncode=status,
+            stdout=stdout,
+            stderr=stderr,
             root=str(root.resolve()),
             argv=argv.read_text("utf-8").splitlines() if argv.exists() else None,
             seed=seed,
-            runs=runs,
+            runs=runs_,
             wrapper=(out / "wrapper").read_text("utf-8") if argv.exists() else None,
         )
+
+    make_env = env
+    return ran
 
 
 def args_after_config(argv: list[str]) -> list[str]:
@@ -251,58 +299,62 @@ def args_after_config(argv: list[str]) -> list[str]:
     return argv[argv.index("-c") + 2 :]
 
 
-# Nothing to run: exit 0, skipped, named.
-@pytest.mark.parametrize(
-    ("body", "label"),
-    [
-        (GATE, "test:typescript-properties"),
-        (AUDIT, "audit:typescript-properties"),
-        (LINT, "lint:typescript-properties"),
-    ],
-)
-def test_no_fast_check_skips_clean_by_name(
-    body: str, label: str, env: support.Env, task_run: support.TaskRunner
+# The task files' own guard: no lockfile tracked, no belt started.
+@pytest.mark.parametrize("profile", [GATE, AUDIT, LINT])
+def test_no_lockfile_skips_clean_by_name_in_the_task_file(
+    profile: str,
+    tmp_path: Path,
+    env: support.Env,
+    task_run: support.TaskRunner,
 ) -> None:
+    """No lockfile tracked: the task file skips before the belt starts."""
+    task = TASKS[profile]
+    root = tmp_path / "repo"
+    plant(root, {"a.prop.test.ts": PROPERTY}, runner=False, env=env)
+    as_mise = task_run(task)
+    done = subprocess.run(
+        as_mise.argv,
+        cwd=root,
+        env=env(ORG_PYTHON_UNSET="unset", ORG_PYTHON="/nonexistent") | as_mise.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout == f"{task}: no fast-check in a tracked lockfile, skipped\n"
+
+
+# Nothing to run: exit 0, skipped, named.
+@pytest.mark.parametrize("profile", [GATE, AUDIT, LINT])
+def test_no_fast_check_skips_clean_by_name(profile: str, leg: Leg) -> None:
     """A vitest lockfile without fast-check: every leg skips."""
     files = {"pnpm-lock.yaml": LOCK_VITEST, "a.prop.test.ts": PROPERTY}
-    done = run(task_run(body), files, make_env=env)
+    done = leg(profile, files)
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"{label}: no fast-check in a tracked lockfile, skipped\n"
+    assert done.stdout == (
+        f"{TASKS[profile]}: no fast-check in a tracked lockfile, skipped\n"
+    )
     assert done.argv is None
 
 
-def test_no_lockfile_skips_clean_by_name(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_no_lockfile_skips_clean_by_name(leg: Leg) -> None:
     """No lockfile tracked at all: the same skip."""
-    done = run(task_run(GATE), {"a.prop.test.ts": PROPERTY}, make_env=env)
+    done = leg(GATE, {"a.prop.test.ts": PROPERTY})
     assert done.returncode == 0, done.stderr
     assert done.stdout == (
         "test:typescript-properties: no fast-check in a tracked lockfile, skipped\n"
     )
 
 
-def test_an_untracked_lockfile_is_not_read(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_an_untracked_lockfile_is_not_read(leg: Leg) -> None:
     """A lockfile git does not track is not the repository's."""
-    done = run(
-        task_run(GATE),
-        {"a.prop.test.ts": PROPERTY, ".gitignore": "pnpm-lock.yaml\n"},
-        make_env=env,
-    )
+    done = leg(GATE, {"a.prop.test.ts": PROPERTY, ".gitignore": "pnpm-lock.yaml\n"})
     assert "no fast-check in a tracked lockfile, skipped" in done.stdout
 
 
-def test_no_property_file_skips_clean_by_name(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_no_property_file_skips_clean_by_name(leg: Leg) -> None:
     """fast-check locked, no *.prop.test.*: skipped, named."""
-    done = run(
-        task_run(GATE),
-        {"pnpm-lock.yaml": LOCK_BOTH, "a.test.ts": ORDINARY},
-        make_env=env,
-    )
+    done = leg(GATE, {"pnpm-lock.yaml": LOCK_BOTH, "a.test.ts": ORDINARY})
     assert done.returncode == 0, done.stderr
     assert done.stdout == (
         "test:typescript-properties: no *.prop.test.{ts,tsx,mts,cts} tracked, skipped\n"
@@ -311,15 +363,9 @@ def test_no_property_file_skips_clean_by_name(
 
 
 # Properties tracked, but nothing the leg may run them with.
-def test_no_vitest_in_the_lockfile_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_no_vitest_in_the_lockfile_is_red(leg: Leg) -> None:
     """fast-check locked, vitest not: red, named."""
-    done = run(
-        task_run(GATE),
-        {"pnpm-lock.yaml": LOCK_FC_ONLY, "a.prop.test.ts": PROPERTY},
-        make_env=env,
-    )
+    done = leg(GATE, {"pnpm-lock.yaml": LOCK_FC_ONLY, "a.prop.test.ts": PROPERTY})
     assert done.returncode == 1
     assert (
         "test:typescript-properties: *.prop.test.* tracked but the lockfile pins"
@@ -327,15 +373,10 @@ def test_no_vitest_in_the_lockfile_is_red(
     ) in done.stderr
 
 
-def test_vitest_not_installed_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_vitest_not_installed_is_red(leg: Leg) -> None:
     """Locked but no node_modules/.bin/vitest: red, with the remedy."""
-    done = run(
-        task_run(GATE),
-        {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY},
-        runner=False,
-        make_env=env,
+    done = leg(
+        GATE, {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY}, runner=False
     )
     assert done.returncode == 1
     assert (
@@ -344,15 +385,12 @@ def test_vitest_not_installed_is_red(
     )
 
 
-def test_a_bad_audit_seed_is_a_usage_error(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_bad_audit_seed_is_a_usage_error(leg: Leg) -> None:
     """ORG_PROPERTY_SEED that is not an integer: exit 2, named."""
-    done = run(
-        task_run(AUDIT),
+    done = leg(
+        AUDIT,
         {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY},
         env={"ORG_PROPERTY_SEED": "seven"},
-        make_env=env,
     )
     assert done.returncode == tp.EXIT_USAGE
     assert (
@@ -372,12 +410,9 @@ AUDIT_FILES = {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY}
 
 
 # The gate leg: the fixed seed, and only the property files.
-def test_the_runner_gets_the_fixed_seed_and_only_property_files(
-    env: support.Env,
-    task_run: support.TaskRunner,
-) -> None:
+def test_the_runner_gets_the_fixed_seed_and_only_property_files(leg: Leg) -> None:
     """Seed 1336, 200 runs, the two property files and nothing else."""
-    done = run(task_run(GATE), GATE_FILES, make_env=env)
+    done = leg(GATE, GATE_FILES)
     assert done.returncode == 0, done.stderr
     assert (done.seed, done.runs) == ("1336", "200")
     argv = done.handed()
@@ -396,35 +431,24 @@ def test_the_runner_gets_the_fixed_seed_and_only_property_files(
     )
 
 
-def test_two_runs_hand_the_runner_the_same_seed(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_two_runs_hand_the_runner_the_same_seed(leg: Leg) -> None:
     """Deterministic: the seed does not move between runs."""
     first, second = (
-        run(task_run(GATE), GATE_FILES, make_env=env),
-        run(task_run(GATE), GATE_FILES, make_env=env),
+        leg(GATE, GATE_FILES),
+        leg(GATE, GATE_FILES),
     )
     assert (first.seed, first.handed()[5:]) == (second.seed, second.handed()[5:])
 
 
-def test_the_gate_ignores_a_given_seed(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_the_gate_ignores_a_given_seed(leg: Leg) -> None:
     """ORG_PROPERTY_SEED is the audit's replay, never the gate's."""
-    done = run(
-        task_run(GATE),
-        GATE_FILES,
-        env={"ORG_PROPERTY_SEED": "7"},
-        make_env=env,
-    )
+    done = leg(GATE, GATE_FILES, env={"ORG_PROPERTY_SEED": "7"})
     assert done.seed == "1336"
 
 
-def test_the_wrapper_imports_the_repository_config(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_the_wrapper_imports_the_repository_config(leg: Leg) -> None:
     """The repo's config, the exact files and the belt's setup file."""
-    done = run(task_run(GATE), GATE_FILES, make_env=env)
+    done = leg(GATE, GATE_FILES)
     assert (
         f"import * as repo from {json.dumps(done.root + '/vitest.config.ts')};"
         in done.written()
@@ -443,21 +467,21 @@ def test_the_wrapper_imports_the_repository_config(
 
 @pytest.mark.parametrize(("body", "files"), [(GATE, GATE_FILES), (AUDIT, AUDIT_FILES)])
 def test_every_project_has_no_per_test_limit(
-    body: str, files: dict[str, str], env: support.Env, task_run: support.TaskRunner
+    body: str,
+    files: dict[str, str],
+    leg: Leg,
 ) -> None:
     """No per-test limit per project, in both profiles; hooks untouched (#2144)."""
-    done = run(task_run(body), files, make_env=env)
+    done = leg(body, files)
     assert done.returncode == 0, done.stderr
     written = done.written()
     assert "project.config.testTimeout = 0;" in written
     assert "hookTimeout =" not in written
 
 
-def test_a_config_without_projects_narrows_include(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_config_without_projects_narrows_include(leg: Leg) -> None:
     """No test.projects: include is exactly the tracked property files."""
-    done = run(task_run(GATE), GATE_FILES, make_env=env)
+    done = leg(GATE, GATE_FILES)
     assert (
         "const narrowed = test.projects === undefined"
         " ? { include: files, exclude } : {};"
@@ -465,50 +489,34 @@ def test_a_config_without_projects_narrows_include(
     assert "...narrowed," in done.written()
 
 
-def test_no_repository_config_still_runs(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_no_repository_config_still_runs(leg: Leg) -> None:
     """No vitest config: the wrapper stands alone, named so."""
     files = {k: v for k, v in GATE_FILES.items() if k != "vitest.config.ts"}
-    done = run(task_run(GATE), files, make_env=env)
+    done = leg(GATE, files)
     assert done.returncode == 0, done.stderr
     assert "200 runs per property, no vitest config\n" in done.stdout
     assert "let config: any = {};" in done.written()
     assert "import * as repo" not in done.written()
 
 
-def test_vitest_config_wins_over_vite_config(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_vitest_config_wins_over_vite_config(leg: Leg) -> None:
     """Follow vitest's own lookup order: vitest.config.* first."""
     files = {**GATE_FILES, "vite.config.ts": "export default {};\n"}
-    done = run(task_run(GATE), files, make_env=env)
+    done = leg(GATE, files)
     assert "200 runs per property, vitest.config.ts\n" in done.stdout
 
 
-def test_a_config_excluding_the_properties_passes(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_config_excluding_the_properties_passes(leg: Leg) -> None:
     """The repo's own run collects only ordinary tests: green."""
-    done = run(
-        task_run(GATE),
-        GATE_FILES,
-        env={"STUB_COLLECTS": "src/c.test.ts"},
-        make_env=env,
-    )
+    done = leg(GATE, GATE_FILES, env={"STUB_COLLECTS": "src/c.test.ts"})
     assert done.returncode == 0, done.stderr
     assert done.argv is not None
 
 
-def test_a_config_collecting_a_property_is_red_by_name(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_config_collecting_a_property_is_red_by_name(leg: Leg) -> None:
     """The repo's own run would run a property unseeded: red, the fix."""
-    done = run(
-        task_run(GATE),
-        GATE_FILES,
-        env={"STUB_COLLECTS": "src/c.test.ts src/b.prop.test.tsx"},
-        make_env=env,
+    done = leg(
+        GATE, GATE_FILES, env={"STUB_COLLECTS": "src/c.test.ts src/b.prop.test.tsx"}
     )
     assert done.returncode == 1
     assert done.stderr == (
@@ -524,11 +532,9 @@ def test_a_config_collecting_a_property_is_red_by_name(
     assert done.argv is None, "nothing may run before the refusal"
 
 
-def test_a_listing_that_fails_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_listing_that_fails_is_red(leg: Leg) -> None:
     """Refuse when vitest cannot resolve the repo's config: red, its output kept."""
-    done = run(task_run(GATE), GATE_FILES, env={"STUB_LIST_EXIT": "1"}, make_env=env)
+    done = leg(GATE, GATE_FILES, env={"STUB_LIST_EXIT": "1"})
     assert done.returncode == 1
     assert (
         "test:typescript-properties: vitest could not list the files the"
@@ -536,36 +542,22 @@ def test_a_listing_that_fails_is_red(
     ) in done.stderr
 
 
-def test_the_audit_does_not_ask(env: support.Env, task_run: support.TaskRunner) -> None:
+def test_the_audit_does_not_ask(leg: Leg) -> None:
     """The refusal is the gate's: the audit runs regardless."""
-    done = run(
-        task_run(AUDIT),
-        AUDIT_FILES,
-        env={"STUB_COLLECTS": "a.prop.test.ts"},
-        make_env=env,
-    )
+    done = leg(AUDIT, AUDIT_FILES, env={"STUB_COLLECTS": "a.prop.test.ts"})
     assert done.returncode == 0, done.stderr
 
 
-def test_a_failing_property_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_failing_property_is_red(leg: Leg) -> None:
     """The runner's red is the leg's red, its status kept."""
-    done = run(task_run(GATE), GATE_FILES, env={"STUB_EXIT": "1"}, make_env=env)
+    done = leg(GATE, GATE_FILES, env={"STUB_EXIT": "1"})
     assert done.returncode == 1
     assert "every property file held" not in done.stdout
 
 
-def test_a_file_that_ran_unseeded_is_red_by_name(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_file_that_ran_unseeded_is_red_by_name(leg: Leg) -> None:
     """In the report but not in the seeded list: red (#2104)."""
-    done = run(
-        task_run(GATE),
-        GATE_FILES,
-        env={"STUB_UNSEEDED": "src/a.prop.test.ts"},
-        make_env=env,
-    )
+    done = leg(GATE, GATE_FILES, env={"STUB_UNSEEDED": "src/a.prop.test.ts"})
     assert done.returncode == 1
     assert done.stderr == (
         "test:typescript-properties: not every property file ran:\n"
@@ -574,16 +566,9 @@ def test_a_file_that_ran_unseeded_is_red_by_name(
     assert "every property file held" not in done.stdout
 
 
-def test_a_file_the_runner_did_not_run_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_file_the_runner_did_not_run_is_red(leg: Leg) -> None:
     """Green from the runner but a file absent from its report: red."""
-    done = run(
-        task_run(GATE),
-        GATE_FILES,
-        env={"STUB_SKIP": "src/b.prop.test.tsx"},
-        make_env=env,
-    )
+    done = leg(GATE, GATE_FILES, env={"STUB_SKIP": "src/b.prop.test.tsx"})
     assert done.returncode == 1
     assert (
         "test:typescript-properties: not every property file ran:\n"
@@ -620,7 +605,7 @@ def test_the_staged_wrapper_seeds_projects_and_does_not_refuse() -> None:
         config.write_text(PROJECTS_CONFIG, encoding="utf-8")
         staged = Path(scratch, "staged")
         staged.mkdir()
-        tp.stage(str(staged), str(config), ["tests/unit/h.prop.test.ts"])
+        tp.stage(staged, str(config), ["tests/unit/h.prop.test.ts"])
         wrapper = (staged / "org-property.config.mts").read_text("utf-8")
     assert "throw" not in wrapper
     assert "does not inherit the root setupFiles the belt" not in wrapper
@@ -634,10 +619,7 @@ def test_the_staged_wrapper_seeds_projects_and_does_not_refuse() -> None:
     assert 'reporters: ["default", "json", seeder],' in wrapper
 
 
-def test_each_project_s_property_runs_seeded_and_an_orphan_is_red(
-    env: support.Env,
-    task_run: support.TaskRunner,
-) -> None:
+def test_each_project_s_property_runs_seeded_and_an_orphan_is_red(leg: Leg) -> None:
     """A property per project prints seed 1336; one no project has is red."""
     files = {
         "pnpm-lock.yaml": LOCK_BOTH,
@@ -646,12 +628,7 @@ def test_each_project_s_property_runs_seeded_and_an_orphan_is_red(
         "tests/stack/trig.prop.test.ts": PROPERTY,
         "orphan/o.prop.test.ts": PROPERTY,
     }
-    done = run(
-        task_run(GATE),
-        files,
-        env={"STUB_SKIP": "orphan/o.prop.test.ts"},
-        make_env=env,
-    )
+    done = leg(GATE, files, env={"STUB_SKIP": "orphan/o.prop.test.ts"})
     assert done.returncode == 1
     for name in ("tests/stack/trig.prop.test.ts", "tests/unit/h.prop.test.ts"):
         assert f"fast-check: {name}: 200 runs, seed 1336\n" in done.stdout
@@ -662,17 +639,9 @@ def test_each_project_s_property_runs_seeded_and_an_orphan_is_red(
 
 
 # The cron leg: a printed seed and a far larger run count.
-def test_the_audit_prints_its_seed_first_and_honours_a_given_one(
-    env: support.Env,
-    task_run: support.TaskRunner,
-) -> None:
+def test_the_audit_prints_its_seed_first_and_honours_a_given_one(leg: Leg) -> None:
     """ORG_PROPERTY_SEED reproduces a run; the seed line comes first."""
-    done = run(
-        task_run(AUDIT),
-        AUDIT_FILES,
-        env={"ORG_PROPERTY_SEED": "7"},
-        make_env=env,
-    )
+    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "7"})
     assert done.returncode == 0, done.stderr
     assert done.stdout.startswith(
         "audit:typescript-properties: seed 7 (reproduce: ORG_PROPERTY_SEED=7)\n"
@@ -680,11 +649,9 @@ def test_the_audit_prints_its_seed_first_and_honours_a_given_one(
     assert (done.seed, done.runs) == ("7", "10000")
 
 
-def test_an_unset_seed_is_random_and_printed(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_an_unset_seed_is_random_and_printed(leg: Leg) -> None:
     """No seed given: a fresh one, and the printed one is the one used."""
-    done = run(task_run(AUDIT), AUDIT_FILES, make_env=env)
+    done = leg(AUDIT, AUDIT_FILES)
     printed = re.match(
         r"audit:typescript-properties: seed (\d+)"
         r" \(reproduce: ORG_PROPERTY_SEED=\1\)\n",
@@ -694,16 +661,9 @@ def test_an_unset_seed_is_random_and_printed(
     assert done.seed == typed_std.group(printed, 1)
 
 
-def test_a_failure_says_where_the_example_lands(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_a_failure_says_where_the_example_lands(leg: Leg) -> None:
     """Red at a seed: the seed and the remedy, on stderr."""
-    done = run(
-        task_run(AUDIT),
-        AUDIT_FILES,
-        env={"ORG_PROPERTY_SEED": "7", "STUB_EXIT": "1"},
-        make_env=env,
-    )
+    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "7", "STUB_EXIT": "1"})
     assert done.returncode == 1
     assert (
         "audit:typescript-properties: seed 7 — commit each counterexample above"
@@ -711,40 +671,31 @@ def test_a_failure_says_where_the_example_lands(
     )
 
 
-def lint(
-    files: dict[str, str], *, env: support.Env, task_run: support.TaskRunner
-) -> Ran:
+def lint(files: dict[str, str], *, leg: Leg) -> Ran:
     """Run the lint with fast-check locked.
 
     Returns:
-        The finished body.
+        The finished run.
 
     """
-    return run(
-        task_run(LINT),
-        {"pnpm-lock.yaml": LOCK_BOTH, **files},
-        runner=False,
-        make_env=env,
-    )
+    return leg(LINT, {"pnpm-lock.yaml": LOCK_BOTH, **files}, runner=False)
 
 
 class Judge(Protocol):
-    """Judge planted files with the lint's own command, in this process."""
+    """Judge planted files with the lint's own judgment, in this process."""
 
     def __call__(self, files: dict[str, str]) -> tuple[int, str]:
         """Write the files and judge them all.
 
         Returns:
-            The exit status and what it printed.
+            1 with a finding, else 0, and the findings, a line each.
 
         """
         ...
 
 
 @fixture
-def judge(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> Judge:
+def judge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Judge:
     """Give a row the lint's judgment over files it plants, by relative name.
 
     Returns:
@@ -758,8 +709,8 @@ def judge(
             path = tmp_path / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
-        status = tp.main(["lint", *files])
-        return status, capfd.readouterr().out
+        found = tp.lint_findings(list(files))
+        return (1 if found else 0), "".join(f"{line}\n" for line in found)
 
     return judged
 
@@ -894,29 +845,22 @@ def test_a_two_argument_call_and_other_options_are_clean(judge: Judge) -> None:
     assert (status, out) == (0, "")
 
 
-def test_clean_files_pass_and_text_is_not_an_import(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_clean_files_pass_and_text_is_not_an_import(leg: Leg) -> None:
     """A property file importing it, and the name in a string: clean."""
     done = lint(
         {
             "a.prop.test.ts": PROPERTY,
             "b.ts": 'export const name = "fast-check";\n// from fast-check\n',
         },
-        env=env,
-        task_run=task_run,
+        leg=leg,
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout == "lint:typescript-properties: 2 file(s) clean\n"
 
 
-def test_vendored_code_is_not_the_repository_s(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
+def test_vendored_code_is_not_the_repository_s(leg: Leg) -> None:
     """vendor/ is upstream's code (the belt's walk rule)."""
-    done = lint(
-        {"vendor/x.ts": 'import fc from "fast-check";\n'}, env=env, task_run=task_run
-    )
+    done = lint({"vendor/x.ts": 'import fc from "fast-check";\n'}, leg=leg)
     assert done.returncode == 0, done.stderr
     assert done.stdout == (
         "lint:typescript-properties: no TypeScript or JavaScript tracked, skipped\n"
@@ -946,40 +890,17 @@ def test_an_unclosed_call_and_a_bare_chain_still_read() -> None:
 
 
 # vitest's report and file list, each refused by name when misshapen.
-def document(tmp_path: Path, command: str, text: str) -> list[str]:
-    """Write one document for verify or collected; spell the call's argv.
-
-    Returns:
-        The argv, the document's path second.
-
-    """
-    path = tmp_path / "doc.json"
-    path.write_text(text, encoding="utf-8")
-    seeded = tmp_path / "seeded"
-    seeded.write_text("", encoding="utf-8")
-    # verify also takes the seeded list; collected does not.
-    extra = [str(seeded)] if command == "verify" else []
-    return [command, str(path), *extra, "a.prop.test.ts"]
+def test_a_missing_seeded_list_is_red(tmp_path: Path) -> None:
+    """Refuse a report with no seeded list to read: red, named."""
+    report = tmp_path / "report.json"
+    report.write_text('{"testResults": []}', encoding="utf-8")
+    gone = tmp_path / "seeded"
+    got = tp.unproven(report, gone, ["a.prop.test.ts"])
+    want: list[str] = [f"no seeded list at {gone} (FileNotFoundError)"]
+    assert want == got
 
 
-def test_a_missing_seeded_list_is_red(capfd: pytest.CaptureFixture[str]) -> None:
-    """Refuse verify with no seeded list to read: red, named."""
-    with tempfile.TemporaryDirectory() as scratch:
-        report = Path(scratch, "report.json")
-        report.write_text('{"testResults": []}', encoding="utf-8")
-        gone = Path(scratch, "seeded")
-        status = tp.main(["verify", str(report), str(gone), "a.prop.test.ts"])
-        out = capfd.readouterr().out
-    assert status == 1
-    assert (
-        out.replace(str(gone), "SEEDED")
-        == "no seeded list at SEEDED (FileNotFoundError)\n"
-    )
-
-
-def test_a_report_of_the_wrong_shape(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_report_of_the_wrong_shape(tmp_path: Path) -> None:
     """Each field the leg reads, by name."""
     rows = (
         ("[]", "the report is not an object"),
@@ -992,27 +913,50 @@ def test_a_report_of_the_wrong_shape(
         ),
         ('{"a": 1, "a": 2}', 'duplicate key "a"'),
     )
+    report = tmp_path / "report.json"
+    seeded = tmp_path / "seeded"
+    seeded.write_text("", encoding="utf-8")
     for text, why in rows:
-        argv = document(tmp_path, "verify", text)
-        assert tp.main(argv) == 1
-        said = capfd.readouterr().out.replace(argv[1], "DOC")
-        assert said == f"no vitest JSON report at DOC ({why})\n"
+        report.write_text(text, encoding="utf-8")
+        got = tp.unproven(report, seeded, ["a.prop.test.ts"])
+        want: list[str] = [f"no vitest JSON report at {report} ({why})"]
+        assert want == got
 
 
-def test_a_listing_of_the_wrong_shape(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The list itself, an entry, and its file."""
-    rows = (
+def test_a_report_the_runner_never_wrote_is_red(leg: Leg) -> None:
+    """A green vitest that wrote no report: red, named under the finding."""
+    done = leg(GATE, GATE_FILES, env={"STUB_NO_REPORT": "1"})
+    assert done.returncode == 1
+    said = re.sub(r"at \S+/report\.json", "at REPORT", done.stderr)
+    assert said == (
+        "test:typescript-properties: not every property file ran:\n"
+        "  no vitest JSON report at REPORT (FileNotFoundError)\n"
+    )
+    assert "every property file held" not in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("listing", "why"),
+    [
         ("{}", "the listing is not a list"),
         ("[3]", "listing[0] is not an object"),
         ("[{}]", "listing[0].file is not a string"),
+        (None, "FileNotFoundError"),
+    ],
+    ids=["not a list", "not an object", "no file", "none written"],
+)
+def test_a_listing_the_leg_cannot_read_is_red(
+    listing: str | None, why: str, leg: Leg
+) -> None:
+    """The list itself, an entry, its file, and no list: each by name."""
+    env = {"STUB_UNLISTED": "1"} if listing is None else {"STUB_LISTING": listing}
+    done = leg(GATE, GATE_FILES, env=env)
+    assert done.returncode == 1
+    said = re.sub(r"at \S+/collected\.json", "at LIST", done.stderr)
+    assert said == (
+        f"test:typescript-properties: no readable vitest file list at LIST ({why})\n"
     )
-    for text, why in rows:
-        argv = document(tmp_path, "collected", text)
-        assert tp.main(argv) == 1
-        said = capfd.readouterr().out.replace(argv[1], "DOC")
-        assert said == f"no readable vitest file list at DOC ({why})\n"
+    assert done.argv is None, "nothing may run before the refusal"
 
 
 FILES = ("c.prop.test.ts", "a.prop.test.ts", "b.prop.test.mts")
@@ -1038,33 +982,26 @@ def sharded(monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], None]:
     return hand
 
 
-def kept(out: str) -> list[str]:
-    """Read the files `share` printed, NUL-separated.
-
-    Returns:
-        The files it keeps.
-
-    """
-    return [f for f in out.split("\0") if f]
-
-
 def test_two_shards_hold_every_file_once(
     sharded: Callable[[str, str], None], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """1/2 and 2/2: sorted, every second file, the union whole."""
     with tempfile.TemporaryDirectory() as reports:
-        got_shares: list[list[str]] = []
+        got_shares: list[list[str] | None] = []
+        said: list[str] = []
         for spec in ("1/2", "2/2"):
             sharded(spec, reports)
-            status = tp.main(["share", *FILES])
-            out, err = capfd.readouterr()
-            assert status == 0, err
-            got_shares.append(kept(out))
-        want: list[list[str]] = [
+            got_shares.append(tp.share("x", list(FILES)))
+            said.append(capfd.readouterr().out)
+        want: list[list[str] | None] = [
             ["a.prop.test.ts", "c.prop.test.ts"],
             ["b.prop.test.mts"],
         ]
         assert want == got_shares
+        assert said == [
+            "x: shard 1/2, 2 of 3 file(s)\n",
+            "x: shard 2/2, 1 of 3 file(s)\n",
+        ]
         none: list[str] = []
         got = shard.union(shard.load(Path(reports)), {"test:typescript-properties": 2})
         assert none == got
@@ -1073,45 +1010,81 @@ def test_two_shards_hold_every_file_once(
 def test_no_shard_is_every_file(
     sharded: Callable[[str, str], None], capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Unset or 1/1: every file, as given, and no report."""
+    """Unset or 1/1: every file, as given, said nowhere, and no report."""
     with tempfile.TemporaryDirectory() as reports:
         for spec in ("", "1/1"):
             sharded(spec, reports)
-            status = tp.main(["share", *FILES])
-            out, err = capfd.readouterr()
-            assert status == 0, err
-            every: list[str] = list(FILES)
-            assert every == kept(out)
+            every: list[str] | None = list(FILES)
+            assert every == tp.share("x", list(FILES))
+            assert not capfd.readouterr().out
         written: list[Path] = list(Path(reports).iterdir())
         nothing: list[Path] = []
         assert nothing == written
 
 
-# The lockfile reader: what the lockfiles carry, one name a line.
+def test_a_shard_holding_no_file_skips_clean_by_name(leg: Leg, tmp_path: Path) -> None:
+    """3/3 of two files: nothing to run, said, exit 0, no runner."""
+    reports = tmp_path / "reports"
+    done = leg(
+        GATE,
+        GATE_FILES,
+        env={"ORG_SHARD": "3/3", "ORG_SHARD_REPORTS": str(reports)},
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == (
+        "test:typescript-properties: shard 3/3 holds none of the 2 file(s), skipped\n"
+    )
+    assert done.argv is None
+
+
+def test_a_shard_runs_only_its_files(leg: Leg, tmp_path: Path) -> None:
+    """2/2 of two files: the second file only, said, then held."""
+    reports = tmp_path / "reports"
+    done = leg(
+        GATE,
+        GATE_FILES,
+        env={"ORG_SHARD": "2/2", "ORG_SHARD_REPORTS": str(reports)},
+    )
+    assert done.returncode == 0, done.stderr
+    only: list[str] = ["src/b.prop.test.tsx"]
+    assert args_after_config(done.handed()) == only
+    assert done.stdout.startswith(
+        "test:typescript-properties: shard 2/2, 1 of 2 file(s)\n"
+    ), done.stdout
+
+
+def test_a_malformed_shard_is_the_usage_exit(leg: Leg) -> None:
+    """ORG_SHARD=0/2 is refused by name, exit 2, nothing run."""
+    done = leg(GATE, GATE_FILES, env={"ORG_SHARD": "0/2"})
+    assert done.returncode == tp.EXIT_USAGE
+    assert done.stderr == (
+        "test:typescript-properties: ORG_SHARD='0/2' is not a shard"
+        " (k/n, 1 <= k <= n)\n"
+    )
+    assert done.argv is None
+
+
+# The lockfile reader: what the lockfiles carry, each name once.
 @pytest.mark.parametrize(
     ("locks", "want"),
     [
-        ([LOCK_BOTH], "fast-check\nvitest\n"),
-        ([LOCK_VITEST], "vitest\n"),
-        ([LOCK_FC_ONLY, LOCK_VITEST], "fast-check\nvitest\n"),
-        (["packages:\n"], ""),
+        ([LOCK_BOTH], {"fast-check", "vitest"}),
+        ([LOCK_VITEST], {"vitest"}),
+        ([LOCK_FC_ONLY, LOCK_VITEST], {"fast-check", "vitest"}),
+        (["packages:\n"], set()),
     ],
     ids=["both", "vitest alone", "two lockfiles read together", "neither"],
 )
 def test_the_lockfiles_name_what_they_carry(
-    locks: list[str],
-    want: str,
-    tmp_path: Path,
-    capfd: pytest.CaptureFixture[str],
+    locks: list[str], want: set[str], tmp_path: Path
 ) -> None:
-    """Every lockfile is read together; each package named once."""
+    """Every lockfile is read together."""
     paths = []
     for at, text in enumerate(locks):
         path = tmp_path / f"lock{at}.yaml"
         path.write_text(text, encoding="utf-8")
         paths.append(str(path))
-    assert tp.main(["locked", *paths]) == 0
-    assert capfd.readouterr().out == want
+    assert want == tp.carried(paths)
 
 
 @pytest.mark.parametrize(
@@ -1124,14 +1097,13 @@ def test_a_file_the_lint_cannot_read_is_named(
     reason: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A source it cannot read is a finding, never a pass."""
     monkeypatch.chdir(tmp_path)
     if planted is not None:
         (tmp_path / "a.ts").write_bytes(planted)
-    assert tp.main(["lint", "a.ts"]) == 1
-    assert capfd.readouterr().out == f"a.ts: cannot be read ({reason})\n"
+    want: list[str] = [f"a.ts: cannot be read ({reason})"]
+    assert want == tp.lint_findings(["a.ts"])
 
 
 def test_a_curried_test_with_no_second_call_is_read_as_one() -> None:
@@ -1167,13 +1139,12 @@ def test_the_stage_writes_the_wrapper_and_the_setup(
 ) -> None:
     """The wrapper imports the repository's config, or none, and lists the files."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(sys, "stdin", io.StringIO("a.prop.test.ts\0b.prop.test.ts\0"))
-    argv = ["stage", str(tmp_path), *([config] if config else [])]
-    assert tp.main(argv) == 0
-    wrapper = (tmp_path / "org-property.config.mts").read_text(encoding="utf-8")
+    staged: list[str] = ["a.prop.test.ts", "b.prop.test.ts"]
+    written = tp.stage(tmp_path, config, staged)
+    assert written == tmp_path / "org-property.config.mts"
+    wrapper = written.read_text(encoding="utf-8")
     assert imports in wrapper
     assert expression in wrapper
-    staged: list[str] = ["a.prop.test.ts", "b.prop.test.ts"]
     assert json.dumps(staged) in wrapper
     assert json.dumps(str(tmp_path / "org-property-setup.mts")) in wrapper
     setup = (tmp_path / "org-property-setup.mts").read_text(encoding="utf-8")
@@ -1188,84 +1159,91 @@ REPORT = '{"testResults": [{"name": "a.prop.test.ts", "assertionResults": [1]}]}
 @pytest.mark.parametrize(
     ("report", "seeded", "want"),
     [
-        (REPORT, "a.prop.test.ts\n\n", ""),
-        (REPORT, "", "a.prop.test.ts: ran without the belt's seed\n"),
+        (REPORT, "a.prop.test.ts\n\n", []),
+        (REPORT, "", ["a.prop.test.ts: ran without the belt's seed"]),
         (
             '{"testResults": [{"name": "a.prop.test.ts"}]}',
             "a.prop.test.ts\n",
-            "a.prop.test.ts: did not run, or ran no test\n",
+            ["a.prop.test.ts: did not run, or ran no test"],
         ),
-        ("{}", "a.prop.test.ts\n", "a.prop.test.ts: did not run, or ran no test\n"),
+        ("{}", "a.prop.test.ts\n", ["a.prop.test.ts: did not run, or ran no test"]),
     ],
     ids=["ran seeded", "ran unseeded", "ran no test", "no results"],
 )
-def test_verify_holds_every_file_to_a_seeded_run(
+def test_unproven_holds_every_file_to_a_seeded_run(
     report: str,
     seeded: str,
-    want: str,
+    want: list[str],
     tmp_path: Path,
-    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Each property file ran a test, under the seed; a blank line is no file."""
+    monkeypatch.chdir(tmp_path)
     (tmp_path / "report.json").write_text(report, encoding="utf-8")
     (tmp_path / "seeded").write_text(seeded, encoding="utf-8")
-    argv = [str(tmp_path / "report.json"), str(tmp_path / "seeded")]
-    status = tp.main(["verify", *argv, "a.prop.test.ts"])
-    assert (status, capfd.readouterr().out) == (1 if want else 0, want)
+    got = tp.unproven(tmp_path / "report.json", tmp_path / "seeded", ["a.prop.test.ts"])
+    assert want == got
 
 
-def test_verify_with_no_report_is_red(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_unproven_with_no_report_is_red(tmp_path: Path) -> None:
     """No report written: red, named, before the seeded list is read."""
-    monkeypatch.chdir(tmp_path)
-    assert tp.main(["verify", "gone.json", "seeded", "a.prop.test.ts"]) == 1
-    assert capfd.readouterr().out == (
-        "no vitest JSON report at gone.json (FileNotFoundError)\n"
-    )
+    gone = tmp_path / "gone.json"
+    want: list[str] = [f"no vitest JSON report at {gone} (FileNotFoundError)"]
+    assert want == tp.unproven(gone, tmp_path / "seeded", ["a.prop.test.ts"])
 
 
 @pytest.mark.parametrize(
     ("listing", "want"),
     [
-        ('[{"file": "a.prop.test.ts"}, {"file": "src/x.test.ts"}]', "a.prop.test.ts\n"),
-        ('[{"file": "src/x.test.ts"}]', ""),
+        ('[{"file": "a.prop.test.ts"}, {"file": "src/x.test.ts"}]', ["a.prop.test.ts"]),
+        ('[{"file": "src/x.test.ts"}]', []),
     ],
     ids=["one collected", "none collected"],
 )
-def test_collected_names_each_property_file_the_repository_runs(
+def test_leaked_names_each_property_file_the_repository_runs(
     listing: str,
-    want: str,
+    want: list[str],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A property file the repository's own vitest collects is named, exit 1."""
+    """A property file the repository's own vitest collects is named."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "list.json").write_text(listing, encoding="utf-8")
-    status = tp.main(["collected", "list.json", "a.prop.test.ts", "b.prop.test.ts"])
-    assert (status, capfd.readouterr().out) == (1 if want else 0, want)
+    got = tp.leaked(Path("list.json"), ["a.prop.test.ts", "b.prop.test.ts"])
+    assert want == got
 
 
-def test_collected_with_no_listing_is_red(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No listing written: red, named."""
-    monkeypatch.chdir(tmp_path)
-    assert tp.main(["collected", "gone.json", "a.prop.test.ts"]) == 1
-    assert capfd.readouterr().out == (
-        "no readable vitest file list at gone.json (FileNotFoundError)\n"
+def test_a_vitest_killed_by_a_signal_keeps_the_shell_s_status(leg: Leg) -> None:
+    """A vitest dead by SIGTERM: 143, as the shell's `exit "${status}"` gave."""
+    done = leg(GATE, GATE_FILES, env={"STUB_SIGNAL": "1"})
+    assert done.returncode == TERMINATED
+    assert "every property file held" not in done.stdout
+
+
+def test_the_task_is_named_where_mise_named_none(leg: Leg) -> None:
+    """Run outside mise, a finding still carries the task's name (#1934)."""
+    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "-1"})
+    assert done.stderr == (
+        "audit:typescript-properties: ORG_PROPERTY_SEED must be a"
+        " non-negative integer, got '-1'\n"
     )
 
 
-def test_a_malformed_shard_is_the_usage_exit(
-    sharded: Callable[[str, str], None],
-    tmp_path: Path,
+def test_a_given_task_name_wins(leg: Leg) -> None:
+    """A MISE_TASK_NAME mise gave is the finding's, never replaced."""
+    done = leg(
+        AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "x", "MISE_TASK_NAME": "mine"}
+    )
+    assert done.stderr == (
+        "mine: ORG_PROPERTY_SEED must be a non-negative integer, got 'x'\n"
+    )
+
+
+def test_an_unknown_profile_is_a_usage_error(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """ORG_SHARD=0/2 is refused by name, exit 2, no file printed."""
-    sharded("0/2", str(tmp_path))
-    assert tp.main(["share", *FILES]) == tp.EXIT_USAGE
-    out, err = capfd.readouterr()
-    assert not out
-    assert "ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)" in err
+    """Anything but gate, audit or lint: argparse's 2, the choices named."""
+    with pytest.raises(SystemExit) as exited:
+        tp.main(["deep"])
+    assert exited.value.code == tp.EXIT_USAGE
+    assert "argument profile: invalid choice: 'deep'" in capfd.readouterr().err
