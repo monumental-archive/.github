@@ -1,0 +1,229 @@
+"""Run `belt derive-release`, publish.yml's facts and VEX steps (#2191).
+
+WHAT RUNS. The helper's `main`, called in this process from a scratch
+workspace, with a stub `stele` first on PATH that records its argv, one
+argument per line and a blank line after, and prints what STUB_OUT
+holds and exits STUB_STATUS. GITHUB_OUTPUT is a real file the helper
+writes and the row reads back.
+"""
+
+import os
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import workflow_yaml
+from belt.release import derive_release
+from belt.testing.typed_pytest import fixture
+from tests import support
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+CANON = support.CANON
+WORKFLOW = CANON / ".github" / "workflows" / "publish.yml"
+
+# A failing stele's status, passed on as the step's.
+STELE_FAILED = 3
+
+STELE_STUB = """#!/usr/bin/env bash
+{ printf '%s\\n' "$@"; echo; } >> "${STUB_LOG}"
+printf '%b' "${STUB_OUT}"
+exit "${STUB_STATUS}"
+"""
+
+FACTS_ENV = {
+    "VERSION": "1.2.3",
+    "IMAGE_TITLE": "Repo",
+    "IMAGE_DESCRIPTION": "an image",
+    "GITHUB_REPOSITORY": "org/repo",
+    "GITHUB_SERVER_URL": "https://github.com",
+}
+
+
+def vex_env(basename: str) -> dict[str, str]:
+    """Name the VEX step's inputs.
+
+    Returns:
+        The variables.
+
+    """
+    return {
+        "VERSION": "1.2.3",
+        "SBOM_BASENAME": basename,
+        "SBOM_CREATED": "2026-11-22T00:00:00Z",
+        "GITHUB_REPOSITORY": "org/.repo",
+    }
+
+
+@dataclass
+class Stele:
+    """The stub stele's world: its log, and the step's output file."""
+
+    log: Path
+    output: Path
+    monkeypatch: pytest.MonkeyPatch
+
+    def says(self, out: str, status: int) -> None:
+        """Make the stub print `out` (printf %b) and exit `status`."""
+        self.monkeypatch.setenv("STUB_OUT", out)
+        self.monkeypatch.setenv("STUB_STATUS", str(status))
+
+    def calls(self) -> list[list[str]]:
+        """Read each recorded call's argv.
+
+        Returns:
+            One list of arguments per call, in order.
+
+        """
+        text = self.log.read_text("utf-8")
+        return [c.split("\n") for c in text.split("\n\n") if c]
+
+
+@fixture
+def stele(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stele:
+    """Put the stub stele first on PATH and work in a scratch directory.
+
+    The stub prints nothing and exits 0 until a row says otherwise.
+
+    Returns:
+        The stub's world.
+
+    """
+    stubs, work = tmp_path / "bin", tmp_path / "work"
+    stubs.mkdir()
+    work.mkdir()
+    (stubs / "stele").write_text(STELE_STUB, "utf-8")
+    (stubs / "stele").chmod(0o755)
+    world = Stele(tmp_path / "stele.log", tmp_path / "github_output", monkeypatch)
+    world.output.write_text("", "utf-8")
+    world.says("", 0)
+    monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("STUB_LOG", str(world.log))
+    monkeypatch.chdir(work)
+    return world
+
+
+def facts(world: Stele) -> int:
+    """Run the facts mode with the step's inputs.
+
+    Returns:
+        The helper's status.
+
+    """
+    return derive_release.main(
+        ["facts"], env={**FACTS_ENV, "GITHUB_OUTPUT": str(world.output)}
+    )
+
+
+@pytest.mark.parametrize(
+    ("job", "mode"), [("facts", "facts"), ("sbom", "vex")], ids=["facts", "vex"]
+)
+def test_the_shipped_step_calls_the_helper(job: str, mode: str) -> None:
+    """Each step's run: is the helper call alone, under the belt's Python."""
+    document = workflow_yaml.document(WORKFLOW)
+    runs = [
+        s.get("run")
+        for s in workflow_yaml.steps(workflow_yaml.jobs(document)[job])
+        if "derive-release" in str(s.get("run"))
+    ]
+    assert runs == [f'"${{ORG_PYTHON}}" -I .org-canon/belt derive-release {mode}']
+
+
+def test_the_facts_are_derived_and_split(
+    capfd: pytest.CaptureFixture[str], stele: Stele
+) -> None:
+    """Stele's facts and epoch are outputs; its other lines print."""
+    stele.says("facts=planted\\nepoch=1\\nlicence: MIT\\n", 0)
+    assert facts(stele) == 0
+    assert capfd.readouterr().out == "licence: MIT\n"
+    assert stele.output.read_text("utf-8") == "facts=planted\nepoch=1\n"
+    assert stele.calls() == [
+        [
+            "derive",
+            "facts",
+            "--archetype",
+            "versioned",
+            "--version",
+            "1.2.3",
+            "--repo",
+            "org/repo",
+            "--server-url",
+            "https://github.com",
+            "--git-dir",
+            ".",
+            "--title",
+            "Repo",
+            "--description",
+            "an image",
+        ]
+    ]
+
+
+def test_a_failing_facts_derivation_writes_nothing(
+    capfd: pytest.CaptureFixture[str], stele: Stele
+) -> None:
+    """stele refuses the facts: its status, and no output or line."""
+    stele.says("facts=partial\\n", STELE_FAILED)
+    assert facts(stele) == STELE_FAILED
+    assert capfd.readouterr().out == ""
+    assert not stele.output.read_text("utf-8")
+
+
+def test_the_policies_and_the_release_view_are_named(stele: Stele) -> None:
+    """No basename: the repository's name, its leading dot dropped."""
+    assert derive_release.main(["vex"], env=vex_env("")) == 0
+    canon = str(CANON.absolute())
+    assert stele.calls() == [
+        [
+            "derive",
+            "vex",
+            "--policy",
+            f"{canon}/slsa/assert-policy.json",
+            "--verify-policy",
+            f"{canon}/slsa/verify-policy.json",
+            "--inventories",
+            "dist",
+            "--release-view",
+            "dist/repo-1.2.3.spdx.json",
+            "--vex",
+            f"{canon}/security/vex",
+            "--repo",
+            "org/.repo",
+            "--version",
+            "1.2.3",
+            "--released",
+            "2026-11-22T00:00:00Z",
+            "--out",
+            "dist/repo-1.2.3.vex.openvex.json",
+        ]
+    ]
+
+
+@pytest.mark.parametrize("basename", ["edtf", ".edtf"])
+def test_a_basename_names_the_documents(stele: Stele, basename: str) -> None:
+    """A declared basename is the documents' name, a leading dot dropped."""
+    assert derive_release.main(["vex"], env=vex_env(basename)) == 0
+    (argv,) = stele.calls()
+    assert "dist/edtf-1.2.3.spdx.json" in argv
+    assert "dist/edtf-1.2.3.vex.openvex.json" in argv
+
+
+def test_an_undecided_advisory_fails_the_step(stele: Stele) -> None:
+    """stele refuses the VEX: its status is the step's."""
+    stele.says("", STELE_FAILED)
+    assert derive_release.main(["vex"], env=vex_env("")) == STELE_FAILED
+    assert len(stele.calls()) == 1
+
+
+def test_an_unknown_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """A mode other than facts or vex: argparse's usage error."""
+    with pytest.raises(SystemExit) as stopped:
+        derive_release.main(["sbom"], env={})
+    assert stopped.value.code == 2
+    assert capfd.readouterr().err == (
+        "usage: belt derive-release [-h] {facts,vex}\n"
+        "belt derive-release: error: argument mode: invalid choice: 'sbom'"
+        " (choose from 'facts', 'vex')\n"
+    )

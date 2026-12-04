@@ -420,7 +420,7 @@ jobs:
           VERSION: ${{ needs.guard.outputs.version }}
           IMAGE_TITLE: ${{ inputs.image-title }}
           IMAGE_DESCRIPTION: ${{ inputs.image-description }}
-        run: .org-canon/release/derive-facts.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt derive-release facts'
   # The release SBOM, class-shaped: binary-derived for go-binary (read
   # out of the shipped bytes by stele, docs in stele's binary-sbom.md),
   # lock-derived where a Cargo.lock or go.mod is tracked, GitHub's
@@ -614,7 +614,7 @@ jobs:
           SBOM_BASENAME: ${{ inputs.sbom-basename }}
         # The ecosystems, the document id and the release view's product
         # are the policies' (stele#397, #1372); the helper has the rest.
-        run: .org-canon/release/derive-vex.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt derive-release vex'
       - name: Triage the tagged lock against the advisory feed
         # Dependency L2's own wording — triage all known vulnerabilities
         # BEFORE release — enforced against the release rather than the
