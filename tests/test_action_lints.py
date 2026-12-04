@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import action_files, decoded, gate_tools
+from belt import action_files, decoded, gate_tools, zizmor_ignores
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -275,7 +275,11 @@ def test_action_pins_no_workflow_and_no_action_skips_clean(planted: Planted) -> 
 
 
 class Zizmor(Planted):
-    """lint:zizmor, with zizmor stubbed to record its arguments."""
+    """lint:zizmor, with zizmor stubbed to record its arguments.
+
+    The stub prints an empty JSON report, which the dead-ignore run
+    (belt/zizmor_ignores.py, #2370) reads as no finding.
+    """
 
     def __init__(
         self, tmp_path: Path, *, env: support.Env, task_run: support.TaskRunner
@@ -284,7 +288,9 @@ class Zizmor(Planted):
         super().__init__(tmp_path, env=env, task_run=task_run)
         self.args = self.bin / "args"
         stub = self.bin / "zizmor"
-        stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{self.args}"\n', "utf-8")
+        stub.write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{self.args}"\necho "[]"\n', "utf-8"
+        )
         stub.chmod(0o755)
         self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
 
@@ -301,7 +307,11 @@ def zizmor(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Zi
 
 
 def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
-    """Workflows and action definitions wherever they live, offline."""
+    """Workflows and action definitions wherever they live, offline.
+
+    zizmor runs twice over the same files: the audit, then the
+    dead-ignore run with every ignore off (#2370).
+    """
     zizmor.plant({
         "actions/x/action.yml": action(),
         ".github/actions/y/action.yaml": action(),
@@ -310,13 +320,18 @@ def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
     })
     done = zizmor.run_task("lint:zizmor")
     assert done.returncode == 0, done.stderr
-    expected = [
-        "--offline",
-        "--persona=auditor",
+    files = [
         ".github/actions/y/action.yaml",
         ".github/workflows/ci.yml",
         "action.yml",
         "actions/x/action.yml",
+    ]
+    expected = [
+        "--offline",
+        "--persona=auditor",
+        *files,
+        *zizmor_ignores.COMMAND,
+        *files,
     ]
     assert zizmor.args.read_text("utf-8").splitlines() == expected
 

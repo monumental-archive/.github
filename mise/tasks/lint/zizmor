@@ -8,3 +8,5 @@ files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CA
   exit 0
 }
 printf '%s\0' "${files[@]}" | xargs -0 zizmor --offline --persona=auditor
+# Every `# zizmor: ignore[...]` must still suppress a finding (#2370).
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" zizmor-ignores "${files[@]}"
