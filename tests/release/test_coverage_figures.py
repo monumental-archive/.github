@@ -206,7 +206,7 @@ def test_judge_refusals_say_why(
     assert said in str(raised.value)
 
 
-# The file holds coverage-measure.sh's leg lines and nothing else.
+# The file holds `belt coverage-measure`'s leg lines and nothing else.
 def test_the_lines_come_back_as_written() -> None:
     """Read out of the zip, newline-terminated."""
     assert figures.figures(figures.unpack(zipped(LEGS))) == LEGS
@@ -441,41 +441,44 @@ echo "gh: Not Found (HTTP 404)" >&2
 exit 1
 """
 
-# The measurement script, as the step calls it directly: `probe` names
+# The measurement command, as the step calls it directly: `probe` names
 # the python leg, `pgrx-majors` the planted majors, and `pgrx` prints
 # the extension's planted legs, or fails loudly where the row says
 # nothing may be measured. The gate's own legs are never asked of it
 # outside mise (#1667): outside a run the python leg reads nothing, so
 # the step measures them through `mise run coverage:check`, and a direct
-# call for them here is red by name.
+# call for them here is red by name. A module in the planted canon's
+# package, which the step's `belt coverage-measure` start runs.
 MEASURE = """\
-#!/usr/bin/env bash
-case "$2" in
-  probe)
-    echo python
-    exit 0
-    ;;
-  pgrx-majors)
-    [[ -z ${STUB_MAJORS:-} ]] || printf '%s\\n' ${STUB_MAJORS}
-    exit 0
-    ;;
-  pgrx) ;;
-  *)
-    echo "coverage-measure.sh measured outside mise: no run to read" >&2
-    exit 98
-    ;;
-esac
-echo pgrx >> "${STUB_DIR}/measured.log"
-if [[ -n ${STUB_NO_MEASURE:-} ]]; then
-  echo "the stub measurement (pgrx) was called" >&2
-  exit 97
-fi
-printf '%s' "${STUB_PGRX_LEGS}"
+import os
+import sys
+from pathlib import Path
+
+
+def main(argv):
+    selector = argv[1]
+    if selector == "probe":
+        print("python")
+        return 0
+    if selector == "pgrx-majors":
+        for major in os.environ.get("STUB_MAJORS", "").split():
+            print(major)
+        return 0
+    if selector != "pgrx":
+        print("coverage-measure measured outside mise: no run to read", file=sys.stderr)
+        return 98
+    with (Path(os.environ["STUB_DIR"]) / "measured.log").open("a") as log:
+        log.write("pgrx\\n")
+    if os.environ.get("STUB_NO_MEASURE"):
+        print("the stub measurement (pgrx) was called", file=sys.stderr)
+        return 97
+    sys.stdout.write(os.environ["STUB_PGRX_LEGS"])
+    return 0
 """
 
 # `mise run coverage:check`, the step's own measurement of the gate's
 # legs (#1667): logged as `all`, they land in coverage-figures.txt
-# under ORG_COVERAGE_REPORTS, where coverage-measure.sh's `reports`
+# under ORG_COVERAGE_REPORTS, where `belt coverage-measure`'s `reports`
 # path writes them; or it fails loudly where the row says nothing may
 # be measured.
 MISE = """\
@@ -516,9 +519,8 @@ class Derive:
         # to import another belt module finds it, and only the
         # measurement is a stub.
         canon_dir = self.plant_canon(
-            self.base / "canon", stubs={"mise/coverage-measure.sh": MEASURE}
+            self.base / "canon", stubs={"belt/coverage_measure.py": MEASURE}
         )
-        (canon_dir / "mise" / "coverage-measure.sh").chmod(0o755)
         self.stubs = self.base / "stubs"
         self.stubs.mkdir()
         for path, text in ((self.stubs / "gh", GH), (self.stubs / "mise", MISE)):

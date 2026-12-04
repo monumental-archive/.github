@@ -68,7 +68,7 @@ belt="$(cd "$(dirname "${BASH_SOURCE[0]}")/../mise" && pwd)"
 # when every fact about it is this commit's — coverage_figures.py
 # decides each one and starts nothing — and names the run it read;
 # otherwise it says why, and measures the way the gate does. Either way
-# the figure is coverage-measure.sh's own, and coverage_floor.py judges
+# the figure is `belt coverage-measure`'s own, and coverage_floor.py judges
 # it below by one law.
 figures=(-I "$(dirname "${BASH_SOURCE[0]}")/../belt" coverage-figures)
 sha=$(git rev-parse HEAD)
@@ -130,7 +130,7 @@ fi
 # measured. Any one missing or refused, the step names it and measures
 # the extension at every major, as before: never a floor from some
 # majors read and others measured. Nothing where there is no extension.
-majors=$("${belt}/coverage-measure.sh" "release:coverage-floor" pgrx-majors)
+majors=$("${ORG_PYTHON}" -I "${belt%/*}/belt" coverage-measure "release:coverage-floor" pgrx-majors)
 if [[ -n ${majors} ]]; then
   pgrx_legs=""
   unread=""
@@ -144,7 +144,7 @@ if [[ -n ${majors} ]]; then
   done <<< "${majors}"
   if [[ -n ${unread} ]]; then
     echo "release:coverage-floor: no figure read for the extension at${unread}; measuring every major" >&2
-    pgrx_legs=$("${belt}/coverage-measure.sh" "release:coverage-floor" pgrx)
+    pgrx_legs=$("${ORG_PYTHON}" -I "${belt%/*}/belt" coverage-measure "release:coverage-floor" pgrx)
   fi
   legs+=$'\n'${pgrx_legs}
 fi

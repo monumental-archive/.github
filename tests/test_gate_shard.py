@@ -17,10 +17,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_shard, shard
+from belt import coverage_measure, decoded, gate_shard, shard
 from belt.testing.typed_pytest import fixture
 from belt.tracked import tracked
-from belt.tree import MISE
 from tests import support
 
 if TYPE_CHECKING:
@@ -776,6 +775,11 @@ here=$(dirname "$0")
 case "$1 $2" in
   "tasks ls") cat "${here}/tasks.json" ;;
   "tasks info") cat "${here}/info/$3.json" 2>/dev/null || exit 1 ;;
+  "env --json")
+    printf '%s|%s\\n' "${ORG_SHARD:-}" "$*" >> "${here}/calls"
+    [[ ! -f ${here}/env-status ]] || exit "$(cat "${here}/env-status")"
+    [[ ! -f ${here}/env-text ]] || { cat "${here}/env-text"; exit 0; }
+    printf '{"ORG_COVERAGE_RUN": "%s", "PLANT_MISE_ENV": "set"}\\n' "${here}/run" ;;
   *) printf '%s|%s\\n' "${ORG_SHARD:-}" "$*" >> "${here}/calls"
      exit "$(cat "${here}/status" 2>/dev/null || echo 0)" ;;
 esac
@@ -1143,18 +1147,80 @@ run = "echo b"
     assert gate.calls() == ["1/1|run prop:a"]
 
 
-def test_a_measured_rust_row_exports_its_profiles(
-    gate: Gate, track: support.Track
-) -> None:
-    """A test row in a Rust tree with a floor renders its report after."""
+def plant_export(gate: Gate, track: support.Track) -> list[tuple[list[str], str, str]]:
+    """Plant a Rust tree with a floor, and record the export's calls.
+
+    Returns:
+        Each call's argv, and the run directory and planted variable it
+        saw; filled as the command runs.
+
+    """
     gate.plant(
         {"mise.toml": THREE, "Cargo.toml": "[package]\n", ".coverage-floor": "90\n"},
         track,
     )
     gate.monkeypatch.setenv("ORG_GATE_COVERAGE_RUN", str(gate.tree / "run"))
+    gate.monkeypatch.delenv("PLANT_MISE_ENV", raising=False)
+    seen: list[tuple[list[str], str, str]] = []
+
+    def export(argv: list[str]) -> int:
+        seen.append((
+            argv,
+            os.environ.get("ORG_COVERAGE_RUN", ""),
+            os.environ.get("PLANT_MISE_ENV", ""),
+        ))
+        return int((gate.bin / "export-status").read_text("utf-8"))
+
+    (gate.bin / "export-status").write_text("0\n", encoding="utf-8")
+    gate.monkeypatch.setattr(coverage_measure, "main", export)
+    return seen
+
+
+def test_a_measured_rust_row_exports_its_profiles(
+    gate: Gate, track: support.Track
+) -> None:
+    """A test row in a Rust tree with a floor renders its report after.
+
+    In this process, under mise's environment for the tree, put back
+    after it.
+    """
+    seen = plant_export(gate, track)
     assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == 0
-    export = f"|exec -- bash {MISE / 'coverage-measure.sh'} test:ts rust-export"
-    assert gate.calls() == ["1/1|run test:ts", export]
+    assert gate.calls() == ["1/1|run test:ts", "|env --json"]
+    assert seen == [(["test:ts", "rust-export"], str(gate.bin / "run"), "set")]
+    assert "PLANT_MISE_ENV" not in os.environ
+
+
+def test_a_failed_export_is_the_rows_status(gate: Gate, track: support.Track) -> None:
+    """The export's red is the row's."""
+    seen = plant_export(gate, track)
+    (gate.bin / "export-status").write_text("1\n", encoding="utf-8")
+    assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == 1
+    assert len(seen) == 1
+    assert "PLANT_MISE_ENV" not in os.environ
+
+
+def test_a_mise_that_gives_no_environment_exports_nothing(
+    gate: Gate, track: support.Track
+) -> None:
+    """`mise env` failing is the row's status, and nothing is measured."""
+    seen = plant_export(gate, track)
+    failed = 3
+    (gate.bin / "env-status").write_text(f"{failed}\n", encoding="utf-8")
+    assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == failed
+    assert not seen
+
+
+def test_an_environment_that_is_no_object_is_red_by_name(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`mise env --json` answering a list: refused, nothing measured."""
+    seen = plant_export(gate, track)
+    (gate.bin / "env-text").write_text("[]\n", encoding="utf-8")
+    gate.monkeypatch.setenv("MISE_TASK_NAME", "test:ts")
+    assert gate_shard.main(["run", "test", "test:ts", "1", "1"]) == 1
+    assert not seen
+    assert "test:ts: mise env --json is not an object" in capfd.readouterr().err
 
 
 @pytest.mark.parametrize(

@@ -47,17 +47,17 @@ case "${1:-}" in
     [[ -f .coverage-floor ]] || : > .coverage-floor
     ;;
   write)
-    applies=$(ORG_COVERAGE_DISCOVER=1 "${belt}/coverage-measure.sh" "${label}" probe)
+    applies=$(ORG_COVERAGE_DISCOVER=1 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-measure "${label}" probe)
     if [[ -z ${applies} ]]; then
       echo "${label}: no measurable language (go.mod, Cargo.toml, tracked *.py with a test" \
         "task, package.json with vitest, or a floor recording its legs), nothing to measure"
       exit 0
     fi
-    legs=$(ORG_COVERAGE_DISCOVER=1 "${belt}/coverage-measure.sh" "${label}")
-    pgrx=$("${belt}/coverage-measure.sh" "${label}" pgrx)
+    legs=$(ORG_COVERAGE_DISCOVER=1 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-measure "${label}")
+    pgrx=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-measure "${label}" pgrx)
     [[ -z ${pgrx} ]] || legs+=$'\n'${pgrx}
     if org_tracked_has Cargo.toml && [[ -n ${FUZZ_TOOLCHAIN:-} ]]; then
-      legs+=$'\n'$("${belt}/coverage-measure.sh" "${label}" rust-branches)
+      legs+=$'\n'$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-measure "${label}" rust-branches)
     elif org_tracked_has Cargo.toml; then
       echo "${label}: no FUZZ_TOOLCHAIN declared, so no rust-branches line" \
         "(branch coverage needs the dated nightly)"

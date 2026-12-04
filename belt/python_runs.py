@@ -14,12 +14,17 @@ say so, and only those shapes are read.
   runs nothing.
 - A TOOL is called when its command is a literal tool lookup
   (`shutil.which("x")`, `typed_std.on_path("x")`, the one way a helper
-  starts a tool, `support.tool("x")`, or a module function
-  that hands its parameter to `shutil.which`), or the literal first
+  starts a tool, `support.tool("x")`, a module function that hands its
+  parameter to `shutil.which`, or the belt's venv check
+  `tool_python.check(label, "x")`, which finds `x` and runs the venv
+  beside it, #1788), or the literal first
   element (one word) of a list or tuple, wherever it stands: an argv,
   a module constant splatted later (`[*SHFMT, "-"]`), a list a
   wrapper runs (`rust_task.run([cargo, ...])`). A module name bound
-  to a string constant reads as that string.
+  to a string constant reads as that string. A list headed `cargo`
+  whose second element is a literal word also calls `cargo-<word>`:
+  `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov plugin, as
+  gate_tools.py reads `cargo llvm-cov` in shell.
 - A TASK runs when it is a string inside a subprocess call's
   arguments (`mise run audit:deny`, #1903).
 - An IMPORT is every `import` and `from ... import`, at any depth.
@@ -34,6 +39,7 @@ Stdlib plus belt/call_names.py.
 """
 
 import ast
+import re
 from typing import NamedTuple
 
 from belt import call_names
@@ -50,6 +56,15 @@ LOOKUPS = frozenset({
     "tests.support.tool",
     "tests.support.optional_tool",
 })
+
+# The belt's venv check (belt/tool_python.py), and the argument that is
+# the command it finds on PATH.
+VENV_CHECKS = {"belt.tool_python.check": 1}
+
+# The command whose literal second word names a plugin it runs, and
+# the shape of that word.
+CARGO = "cargo"
+SUBCOMMAND = re.compile(r"[a-z][a-z0-9-]*")
 
 # The one way a helper names a script it runs (belt/belt_scripts.py).
 LOCATOR = "belt.belt_scripts.script"
@@ -162,9 +177,15 @@ def calls(tree: ast.Module) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
             head = literal(node.elts[0], names)
+            sub = literal(node.elts[1], names) if len(node.elts) > 1 else None
+            if head == CARGO and sub and SUBCOMMAND.fullmatch(sub):
+                out.add(f"{CARGO}-{sub}")
         elif isinstance(node, ast.Call) and node.args:
             called = qualify(node.func)
             head = literal(node.args[0], names) if called in found else None
+            at = VENV_CHECKS.get(called or "")
+            if at is not None and len(node.args) > at:
+                head = literal(node.args[at], names)
             if called in SUBPROCESS and head is None:
                 words = (literal(node.args[0], {}) or "").split()
                 head = words[0] if words else None

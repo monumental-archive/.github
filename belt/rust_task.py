@@ -191,8 +191,11 @@ def at_major(major: str, argv: Sequence[str], prepared: Mapping[str, str]) -> in
     return run(argv, env)
 
 
-def installed_components() -> list[str]:
-    """List the rustup components the repository's own pin installed.
+def installed_components(toolchain: str = "") -> list[str]:
+    """List the rustup components a toolchain installed.
+
+    Empty: the repository's own pin; else the toolchain named (the
+    declared nightly, say).
 
     Returns:
         One line per component; none when rustup is absent or fails.
@@ -201,8 +204,9 @@ def installed_components() -> list[str]:
     rustup = shutil.which("rustup")
     if rustup is None:
         return []
+    named: list[str] = ["--toolchain", toolchain] if toolchain else []
     done = subprocess.run(
-        [rustup, "component", "list", "--installed"],
+        [rustup, "component", "list", "--installed", *named],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,

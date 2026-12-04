@@ -3,7 +3,7 @@
 #
 # Go's own `go test -cover` counts statements, and an `if` with no
 # `else` has no block for the path not taken, so the statement figure
-# coverage-measure.sh's `go` leg prints cannot see it. gobco counts each
+# `belt coverage-measure`'s `go` leg prints cannot see it. gobco counts each
 # condition, every operand of `&&` and `||` included, taken both ways.
 #
 # Prints `go-branches <percent>` on stdout and nothing else; every
@@ -15,7 +15,7 @@
 # instrumented, one package at a time, at 6.15 times `go test`
 # (measured on stele).
 #
-# A helper of its own, not a selector of coverage-measure.sh, so that
+# A helper of its own, not a selector of `belt coverage-measure`, so that
 # the gate's tool derivation (#1410), which reads every call in the
 # scripts a gate task runs, sees gobco called by the audit task alone
 # (#1546's ruling).

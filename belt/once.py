@@ -3,7 +3,7 @@
 `once(marker, action)` takes an exclusive `fcntl.flock` on
 `<marker>.lock`, blocking. With `<marker>` present it returns 0 at
 once; otherwise it calls the action and creates `<marker>`, a directory
-(the form coverage-measure.sh reads), only when the action returns 0.
+(the form coverage_measure.py reads), only when the action returns 0.
 A non-zero result is what `once` returns and writes no marker, so the
 next caller runs the action again. Every caller proceeds only after the
 one that ran it has finished: the lock is held while the action runs.

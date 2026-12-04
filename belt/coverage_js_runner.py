@@ -1,6 +1,6 @@
 """Name a JavaScript tree's test runner and its coverage provider.
 
-Org canon (#1357). The `typescript` leg of `coverage-measure.sh` runs the
+Org canon (#1357). The `typescript` leg of `belt coverage-measure` runs the
 repository's own runner under that runner's own coverage provider, and
 both are READ, never chosen: the runner and the provider are whatever
 the repository's lockfile pins, and the belt pins neither. A second

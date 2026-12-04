@@ -10,7 +10,7 @@ if [[ -z ${floor} ]] || { ! org_tracked_has Cargo.toml && ! org_tracked_has go.m
   fi
   exit 0
 fi
-legs=$("${ORG_BELT_DIR:?}/coverage-measure.sh" coverage:check reports) || exit 1
+legs=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-measure coverage:check reports) || exit 1
 upload=${legs##*$'\n'} legs=${legs%$'\n'*}
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" coverage-floor hold --label coverage:check --job gate <<< "${legs}" || exit 1
 echo "${upload}"

@@ -1831,6 +1831,32 @@ def test_every_import_form_is_read() -> None:
     assert expected == python_runs.calls(ast.parse(helper))
 
 
+@pytest.mark.parametrize(
+    ("helper", "expected"),
+    [
+        ('X = ["cargo", "llvm-cov", "report"]\n', {"cargo", "cargo-llvm-cov"}),
+        ('X = ("cargo", "--locked")\n', {"cargo"}),
+        ('X = ["cargo", "Two words"]\n', {"cargo"}),
+        ('X = ["git", "status"]\n', {"git"}),
+    ],
+    ids=["plugin", "a flag", "prose", "not cargo"],
+)
+def test_a_cargo_subcommand_is_its_plugin(helper: str, expected: set[str]) -> None:
+    """`["cargo", "llvm-cov", …]` calls cargo-llvm-cov, as shell's form does."""
+    assert expected == python_runs.calls(ast.parse(helper))
+
+
+def test_the_venv_check_calls_its_command() -> None:
+    """`tool_python.check(label, "pytest")` finds pytest: a call (#1788)."""
+    helper = (
+        "from belt import tool_python\n"
+        'tool_python.check("label", "pytest")\n'
+        'tool_python.check("label")\n'
+    )
+    expected: set[str] = {"pytest"}
+    assert expected == python_runs.calls(ast.parse(helper))
+
+
 # belt/release/caller_pins.py is the canon's one reader of a caller's pins.
 def test_no_other_reader_in_release_or_the_workflows() -> None:
     """Every script under release/ and every workflow, read whole."""

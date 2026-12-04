@@ -33,7 +33,7 @@
 # status gates the figure, and a run that passed and wrote no profile is
 # refused by name, never read as covered.
 #
-# `measure` (the first argument) is the same run for coverage-measure.sh's
+# `measure` (the first argument) is the same run for `belt coverage-measure`'s
 # `pgrx` selector, which `coverage:adopt` and the release path's floor
 # derivation call: instrumented with or without a floor, every declared
 # major, and no floor held, because those callers derive the floor.

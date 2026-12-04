@@ -14,7 +14,7 @@ is, and the negative rows matter as much as the positive ones — a skip
 that cannot be told from a pass is the defect.
 
 WHAT IS NOT HERE, deliberately. `derive-coverage-floor.sh`'s measuring
-branch shells into the belt's `coverage-measure.sh`; `rust-build.sh`
+branch starts the belt's `belt coverage-measure`; `rust-build.sh`
 past its input validation runs a real `cargo auditable build`.
 Neither is a pure input-to-decision mapping, and #772 kept the
 container integration legs with release-lab on exactly that line.

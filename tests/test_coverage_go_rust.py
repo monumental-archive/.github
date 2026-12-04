@@ -14,19 +14,23 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import TypedDict, Unpack
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from belt import gate_cache_key
 from belt.testing.typed_pytest import fixture
 from tests import support
 from tests.test_coverage_tasks import (
-    BASH,
     BELT,
     GIT,
     GO,
+    Measured,
     floor_of,
     init_tree,
+    measure_in,
 )
+
+if TYPE_CHECKING:
+    import pytest
 
 # The counter files one go run writes: one per test binary.
 TEST_BINARIES = 2
@@ -138,35 +142,55 @@ def plant_rust_run(tree: Path, run: Path) -> None:
     (profiles / "tree-1-1.profraw").write_text("", encoding="utf-8")
 
 
-# Every selector the script accepts measures its leg.
-def test_the_rust_selector_measures_the_rust_leg(
-    env: support.Env, rustc: support.Rustc
+class Fixtures(TypedDict):
+    """The fixtures an in-process row hands its helper."""
+
+    env: support.Env
+    rustc: support.Rustc
+    monkeypatch: pytest.MonkeyPatch
+    capfd: pytest.CaptureFixture[str]
+
+
+def test_a_rust_tree_measures_the_rust_leg(
+    env: support.Env,
+    rustc: support.Rustc,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """`rust` is accepted, so it must not measure nothing and pass."""
-    assert_rust_leg_measured(RUSTUP, env=env, rustc=rustc)
+    """A tree tracking Cargo.toml alone: its one line, and its report."""
+    assert_rust_leg_measured(
+        RUSTUP, env=env, rustc=rustc, monkeypatch=monkeypatch, capfd=capfd
+    )
 
 
 def test_llvm_tools_ahead_of_a_long_listing_is_found(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env,
+    rustc: support.Rustc,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """`llvm-tools…` first, then 200 kB: the leg measures (#1637).
 
     On main the probe stopped at the first line and the leg reported
     the component missing.
     """
-    assert_rust_leg_measured(RUSTUP_LONG, env=env, rustc=rustc)
+    assert_rust_leg_measured(
+        RUSTUP_LONG, env=env, rustc=rustc, monkeypatch=monkeypatch, capfd=capfd
+    )
 
 
-def assert_rust_leg_measured(
-    rustup: str, *, env: support.Env, rustc: support.Rustc
-) -> None:
-    """Run the `rust` selector with this rustup and require its number."""
+def assert_rust_leg_measured(rustup: str, **fixtures: Unpack[Fixtures]) -> None:
+    """Measure a Rust tree with this rustup and require its number."""
+    env, rustc = fixtures["env"], fixtures["rustc"]
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "tree"
         stubs = Path(tmp) / "stubs"
         tree.mkdir()
         stubs.mkdir()
-        for name, text in (("rustup", rustup), ("cargo", CARGO)):
+        for name, text in (
+            ("rustup", rustup),
+            ("cargo", CARGO),
+        ):
             (stubs / name).write_text(text, encoding="utf-8")
             (stubs / name).chmod(0o755)
         rustc(stubs)
@@ -183,13 +207,12 @@ def assert_rust_leg_measured(
         }
         init_tree(tree, environ, ["Cargo.toml"], commit=False)
         environ["ORG_COVERAGE_REPORTS"] = str(Path(tmp) / "reports")
-        done = subprocess.run(
-            [BASH, str(BELT / "coverage-measure.sh"), "coverage:test", "rust"],
-            cwd=tree,
-            env=environ,
-            capture_output=True,
-            text=True,
-            check=False,
+        done = measure_in(
+            tree,
+            environ,
+            ["coverage:test", "all"],
+            monkeypatch=fixtures["monkeypatch"],
+            capfd=fixtures["capfd"],
         )
         written = (Path(tmp) / "reports" / "lcov.info").is_file()
     assert done.returncode == 0, done.stderr
@@ -199,7 +222,10 @@ def assert_rust_leg_measured(
 
 
 def test_a_go_and_rust_tree_measures_both_legs(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env,
+    rustc: support.Rustc,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Every tracked language runs its leg, not the first one (#471).
 
@@ -211,7 +237,11 @@ def test_a_go_and_rust_tree_measures_both_legs(
         stubs = Path(tmp) / "stubs"
         tree.mkdir()
         stubs.mkdir()
-        for name, text in (("rustup", RUSTUP), ("cargo", CARGO), ("go", GO)):
+        for name, text in (
+            ("rustup", RUSTUP),
+            ("cargo", CARGO),
+            ("go", GO),
+        ):
             (stubs / name).write_text(text, encoding="utf-8")
             (stubs / name).chmod(0o755)
         rustc(stubs)
@@ -229,13 +259,12 @@ def test_a_go_and_rust_tree_measures_both_legs(
             "STUB_GO": "93.0",
         }
         init_tree(tree, environ, ["Cargo.toml", "go.mod"], commit=False)
-        done = subprocess.run(
-            [BASH, str(BELT / "coverage-measure.sh"), "coverage:test", "all"],
-            cwd=tree,
-            env=environ,
-            capture_output=True,
-            text=True,
-            check=False,
+        done = measure_in(
+            tree,
+            environ,
+            ["coverage:test", "all"],
+            monkeypatch=monkeypatch,
+            capfd=capfd,
         )
     assert done.returncode == 0, done.stderr
     assert done.stdout == "go 93.0\nrust 61.5\n"
@@ -259,13 +288,9 @@ class Leg(TypedDict, total=False):
 
 
 def leg(
-    tmp: str,
-    *,
-    env: support.Env,
-    rustc: support.Rustc,
-    **options: Unpack[Leg],
-) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Run the `rust` selector over a planted run and stand-in cargo.
+    tmp: str, fixtures: Fixtures, **options: Unpack[Leg]
+) -> tuple[Measured, list[str]]:
+    """Measure a Rust tree over a planted run and stand-in cargo.
 
     `marker` leaves this run's `measured` marker, `profile` one
     profile in the measurement's directory; `metadata` the packages
@@ -275,6 +300,7 @@ def leg(
         The finished process and the stand-in cargo's calls.
 
     """
+    env, rustc = fixtures["env"], fixtures["rustc"]
     marker = options.get("marker", True)
     profile = options.get("profile", True)
     metadata = options.get("metadata")
@@ -282,7 +308,10 @@ def leg(
     tree, stubs, run = base / "tree", base / "stubs", base / "run"
     tree.mkdir()
     stubs.mkdir()
-    for name, text in (("rustup", RUSTUP), ("cargo", CARGO)):
+    for name, text in (
+        ("rustup", RUSTUP),
+        ("cargo", CARGO),
+    ):
         (stubs / name).write_text(text, encoding="utf-8")
         (stubs / name).chmod(0o755)
     rustc(stubs)
@@ -307,24 +336,30 @@ def leg(
     if metadata is not None:
         (base / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
         environ["STUB_METADATA"] = str(base / "metadata.json")
-    done = subprocess.run(
-        [BASH, str(BELT / "coverage-measure.sh"), "coverage:check", "rust"],
-        cwd=tree,
-        env=environ,
-        capture_output=True,
-        text=True,
-        check=False,
+    done = measure_in(
+        tree,
+        environ,
+        ["coverage:check", "all"],
+        monkeypatch=fixtures["monkeypatch"],
+        capfd=fixtures["capfd"],
     )
     log = base / "cargo.log"
     return done, log.read_text("utf-8").splitlines() if log.exists() else []
 
 
 def test_an_earlier_runs_profiles_without_this_runs_marker_are_refused(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env,
+    rustc: support.Rustc,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Profiles on disk, but `measured` made no marker in this run."""
     with tempfile.TemporaryDirectory() as tmp:
-        done, calls = leg(tmp, marker=False, env=env, rustc=rustc)
+        done, calls = leg(
+            tmp,
+            Fixtures(env=env, rustc=rustc, monkeypatch=monkeypatch, capfd=capfd),
+            marker=False,
+        )
         assert done.returncode == 1, done.stderr
         assert not done.stdout
         assert NO_RUN in done.stderr
@@ -333,11 +368,18 @@ def test_an_earlier_runs_profiles_without_this_runs_marker_are_refused(
 
 
 def test_this_runs_marker_without_a_profile_is_refused(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env,
+    rustc: support.Rustc,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """`measured` ran, the suite wrote nothing: the same refusal."""
     with tempfile.TemporaryDirectory() as tmp:
-        done, calls = leg(tmp, profile=False, env=env, rustc=rustc)
+        done, calls = leg(
+            tmp,
+            Fixtures(env=env, rustc=rustc, monkeypatch=monkeypatch, capfd=capfd),
+            profile=False,
+        )
         assert done.returncode == 1, done.stderr
         assert not done.stdout
         assert NO_RUN in done.stderr
@@ -346,7 +388,10 @@ def test_this_runs_marker_without_a_profile_is_refused(
 
 
 def test_a_root_package_extension_leaves_its_own_targets(
-    env: support.Env, rustc: support.Rustc
+    env: support.Env,
+    rustc: support.Rustc,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The extension at the workspace root: its targets go, a member stays."""
     root_ext = {
@@ -365,7 +410,11 @@ def test_a_root_package_extension_leaves_its_own_targets(
         "workspace_members": ["path+file://<root>#ext@1.0.0"],
     }
     with tempfile.TemporaryDirectory() as tmp:
-        done, calls = leg(tmp, metadata=root_ext, env=env, rustc=rustc)
+        done, calls = leg(
+            tmp,
+            Fixtures(env=env, rustc=rustc, monkeypatch=monkeypatch, capfd=capfd),
+            metadata=root_ext,
+        )
         assert done.returncode == 0, done.stderr
         # crates/core's 9 of 10; the root's src/lib.rs (none hit) left out.
         assert done.stdout == "rust 90\n"
@@ -630,7 +679,10 @@ class RustOneRun:
         tree.mkdir()
         stubs = base / "stubs"
         stubs.mkdir()
-        for name, text in (("cargo", CARGO), ("rustup", RUSTUP)):
+        for name, text in (
+            ("cargo", CARGO),
+            ("rustup", RUSTUP),
+        ):
             (stubs / name).write_text(text, encoding="utf-8")
             (stubs / name).chmod(0o755)
         self.plant_rustc(stubs)

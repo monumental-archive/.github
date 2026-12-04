@@ -17,7 +17,7 @@ In CI the directory is under the runner's temp, which the runner
 discards. Liveness is coverage_owner.py's rule, in one place.
 
 `rust-env <label>` (#1653): the Rust measurement's environment, which
-`measured` and coverage-measure.sh's rust leg share, so the directory
+`measured` and coverage_measure.py's rust leg share, so the directory
 the suite is instrumented into and the one the leg reports from are
 the same derivation, worked out once. It prints the exports for a
 shell caller to evaluate; `measured` takes them in process.

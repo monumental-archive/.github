@@ -156,7 +156,7 @@ Phase-1 rules, all proven in iiif-server:
 `.coverage-floor` is derived state, like the version and the changelog
 beside it (#652). [`release/derive-coverage-floor.sh`](../release/derive-coverage-floor.sh)
 measures the tree being released — through
-[`mise/coverage-measure.sh`](../mise/coverage-measure.sh), the same
+[`belt coverage-measure`](../belt/coverage_measure.py), the same
 measurement `coverage:check` enforces, so the gate and the derivation
 can never come from different flags — and writes, for each leg,
 `floor = min(90, measured - band)`, band 2 points. The file rides the
