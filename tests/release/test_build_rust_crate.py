@@ -392,7 +392,9 @@ def subject_lines(stdout: str) -> list[str]:
 def test_the_shipped_step_calls_the_helper() -> None:
     """Nothing but the call is left in the workflow."""
     # Under the belt's Python (#1543).
-    assert f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}/belt" {COMMAND}' == step_body("Package")
+    assert step_body("Package") == (
+        f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}/belt" {COMMAND}'
+    )
 
 
 # One row per branch of the Package step (#1273).

@@ -1221,7 +1221,9 @@ def test_the_release_job_reads_with_a_token_that_can() -> None:
     """The floor step has a token, and its job may read artifacts."""
     job = load("release.yml")["release-pr"]
     floor = step(job, "Re-derive the coverage floor")
-    assert floor["run"] == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" derive-coverage-floor'
+    assert floor["run"] == (
+        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" derive-coverage-floor'
+    )
     assert table(floor, "env")["GH_TOKEN"] == JOBS_OWN
     assert table(job, "permissions").get("actions") == "read"
 
@@ -2095,7 +2097,8 @@ def test_the_runners_python3_is_named(env: support.Env) -> None:
     text = PLANTED_JOB + (
         "      - name: Push the image\n"
         "        run: |\n"
-        '          python3 -I "${ORG_CANON_DIR:?}/belt" registry push --image "${IMAGE}"\n'
+        '          python3 -I "${ORG_CANON_DIR:?}/belt" registry push'
+        ' --image "${IMAGE}"\n'
     )
     assert strings(
         ".github/workflows/x.yml build: step 'Push the image' starts"
