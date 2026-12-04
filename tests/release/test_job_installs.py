@@ -2181,7 +2181,7 @@ def test_an_argument_an_untracked_file_and_inline_code_are_not_starts(
         "          python3 -c 'print(1)'\n"
         '          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-tools'
         " --helper registry.py\n"
-        "          # python3 -I \"${ORG_CANON_DIR:?}/belt\" registry tag\n"
+        '          # python3 -I "${ORG_CANON_DIR:?}/belt" registry tag\n'
     )
     assert strings() == interpreter_findings(
         {".github/workflows/x.yml": text}, {"registry.py", "gate_tools.py"}, env=env

@@ -204,9 +204,7 @@ def test_the_canon_tree_is_exported_beside_the_interpreter(
     done = install_the_belts_python.install()
     assert done.returncode == 0, done.stdout + done.stderr
     exported = install_the_belts_python.env_file.read_text("utf-8").splitlines()
-    assert (
-        f"ORG_CANON_DIR={install_the_belts_python.workspace}/.org-canon" in exported
-    )
+    assert f"ORG_CANON_DIR={install_the_belts_python.workspace}/.org-canon" in exported
 
 
 def test_no_workspace_exports_nothing(
