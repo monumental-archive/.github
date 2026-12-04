@@ -8,7 +8,9 @@ decides is here, so a test calls it in process.
 packages in the order PACKAGES names them; a name is one module's in
 the whole package (tests/test_launcher.py holds them to that). The
 module's `main(argv)` is called with the arguments after the command,
-and its status is the process's. `sys.argv[0]` becomes the command, so
+and its status is the process's, but for one rule: a `main` that
+returns 0 after a finding was written in this process exits 1, so a
+finding is always red (#2280). `sys.argv[0]` becomes the command, so
 a helper that names itself (the finding writer's fallback task name)
 names what was typed. An unknown command, or none, exits 2 with the
 usage line, by argparse.
@@ -21,6 +23,8 @@ import importlib
 import importlib.util
 import sys
 from typing import Protocol, runtime_checkable
+
+from belt import findings
 
 PACKAGES = (
     "belt",
@@ -53,7 +57,8 @@ def launch(argv: list[str]) -> int:
     handed to the command's own parser as typed, `--` included.
 
     Returns:
-        The command's status; argparse's 2 when there is no such command.
+        The command's status, 1 for a 0 after a finding was written;
+        argparse's 2 when there is no such command.
 
     """
     parser = argparse.ArgumentParser(
@@ -65,7 +70,10 @@ def launch(argv: list[str]) -> int:
     if module is None:
         parser.error(f"unknown command {command!r}")
     sys.argv = [command, *rest]
-    return module.main(rest)
+    status = module.main(rest)
+    if status == 0 and findings.written():
+        return 1
+    return status
 
 
 def found(command: str) -> Command | None:

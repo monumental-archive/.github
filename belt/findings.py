@@ -31,7 +31,12 @@ and the append cannot fail on an encoding (#1984).
 
 A record that cannot be appended is said in one more stderr line and
 raises nothing: the finding was printed, and the report falls back to
-the step's output. The task's status is the task's.
+the step's output.
+
+Each finding is also counted, apart from the records file: `written()`
+is how many this process has written, and the launcher reads it, so a
+command that wrote a finding never exits 0 (#2280). A message that is
+not a defect, with nothing to fix, is printed, not a finding.
 
 Every belt module reaches it the one way, `from belt import findings`
 (#2177).
@@ -54,6 +59,20 @@ VERSION = 1
 # This process's suffix of the job's findings file, drawn on its first
 # record: two processes of one job never share a file (#1976).
 _drawn: list[str] = []
+
+# How many findings this process has written, whether or not each was
+# recorded: the launcher's red (#2280).
+_count: list[int] = [0]
+
+
+def written() -> int:
+    """Count the findings this process has written.
+
+    Returns:
+        How many times `finding` has been called in this process.
+
+    """
+    return _count[0]
 
 
 def task_name() -> str:
@@ -165,7 +184,8 @@ def finding(
     *,
     annotate: bool = False,
 ) -> None:
-    """Print one finding and record it."""
+    """Print one finding, record it, and count it."""
+    _count[0] += 1
     task = _text(task_name())
     subject = _text(subject)
     message = _text(message)
