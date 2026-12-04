@@ -38,7 +38,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from belt import decoded, typed_std, workflow_yaml
 from belt import findings as writer
-from belt.tree import MISE, ROOT
+from belt.shell import ORG_RCFILE, SHFMT
+from belt.tree import ROOT
 from belt.typed_std import group
 
 # How each value is linted (#1396, #1846), by the style yq reports. A
@@ -59,16 +60,6 @@ FOLDED_NOTE = (
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 
-SHFMT = ["shfmt", "-i", "2", "-bn", "-ci", "-sr", "-s"]
-
-# The org's shellcheck settings, read from the belt directory this file is
-# itself delivered in (#696) — one definition for every surface that can
-# reach it, rather than a second copy of `--enable=all` living here and
-# drifting from the one lint:shell uses. It also closes a smaller hole:
-# these blocks are linted as temporary files, and until this file was
-# passed, shellcheck was free to discover $HOME/.shellcheckrc and lower
-# the level on a developer's machine while CI stayed strict.
-ORG_RCFILE = MISE / "shellcheckrc"
 
 # The exclusion list is actionlint's, verbatim from its rule_shellcheck.go,
 # because this runs the same code through the same tool and must agree with

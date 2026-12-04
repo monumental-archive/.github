@@ -254,6 +254,7 @@ tasks = [
   "lint:rust",
   "lint:rust-properties",
   "lint:scaffold-assembly",
+  "lint:shell",
   "lint:shell-embedded",
   "lint:signer-pin",
   "lint:source-attest",

@@ -1,31 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-tracked=() && org_tracked_read tracked ':!vendor/**'
-# shfmt --find keeps the list's shell files, one name per line; it runs
-# only on a list, because given none it walks the directory.
-found=$([[ -z ${tracked[0]+set} ]] || printf '%s\0' "${tracked[@]}" | xargs -0 shfmt --find)
-[[ -n ${found} ]] || {
-  echo "lint:shell: no shell tracked, skipped"
-  exit 0
-}
-detail=() && org_tracked_read detail ".shellcheckrc" "*/.shellcheckrc"
-if [[ -n ${detail[0]+set} ]]; then
-  org_finding "" "the belt delivers the org's shellcheck settings; a repo must not track its own" "${detail[@]/#/tracked: }" \
-    "git rm --cached it: --rcfile beats discovery, so it changes nothing and reads as if it did" \
-    "a check genuinely wrong for one site takes a # shellcheck disable=SCxxxx there, with a reason"
-  exit 1
-fi
-rc="${ORG_BELT_DIR:?}/shellcheckrc"
-[[ -r ${rc} ]] || {
-  org_finding "" "the org shellcheck config is not readable at ${rc}" \
-    "shellcheck only WARNS on an unreadable --rcfile and lints on at its defaults, so a" \
-    "belt that did not arrive would produce a clean run instead of a red one. Checked here."
-  exit 1
-}
-tr '\n' '\0' <<< "${found}" | xargs -0 shfmt -i 2 -bn -ci -sr -s -d || {
-  org_finding "" "formatting differs from the org's — run fix:shell"
-  exit 1
-}
-tr '\n' '\0' <<< "${found}" | xargs -0 shellcheck --rcfile="${rc}"
-count=$(grep -c . <<< "${found}")
-echo "lint:shell: ${count} script(s) formatted and linted"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" shell lint
