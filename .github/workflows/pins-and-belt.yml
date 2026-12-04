@@ -5,11 +5,9 @@
 #
 # Split out of the workflow once named `audit` by subject (#1884); which
 # legs belong on the canon's side rather than in a repo-*.yml subject
-# workflow is stated once, in slsa.yml.
-#
-# audit:canon-pins is the one deliberate exception to that rule: it IS
-# tree-local, and audit:org-pins performs the same check for every repo
-# from this side, which is where someone looks (#310 finding 1).
+# workflow is stated once, in slsa.yml. audit:org-pins checks every
+# repository's canon pins from this side, the canon's own included,
+# which is where someone looks (#310 finding 1, #2191).
 ---
 name: pins-and-belt
 
@@ -62,46 +60,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
-  canon-pins:
-    name: this repository's canon pins are current
-    runs-on: ubuntu-26.04
-    env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise/config.toml
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: 2026.12.2
-          cache: false
-
-      - name: Check every canon reference against the latest canon tag
-        # The alarm on the Renovate mechanism (#133): a paused or
-        # misconfigured Renovate goes red here within a week instead of
-        # silently costing a release its evidence (the v0.16.1 VSA).
-        # The token is for the staleness-age lookup — a public read, but
-        # `gh api` refuses to run tokenless in CI, and an unperformable
-        # read once rendered as "over 24h" (#349 finding 11).
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: mise run audit:canon-pins
-
-      # This job's findings records, for the report job (#1933).
-      - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
-
   org-pins:
     name: every repository's canon pins are current
     runs-on: ubuntu-26.04
@@ -143,10 +101,9 @@ jobs:
           # already carries for reads the public view cannot serve, and
           # is set to All repositories (#749).
           #
-          # Red means a consumer's canon references have been catchable
-          # for over a day and Renovate has not caught them — the alarm
-          # audit:canon-pins can only raise inside the lagging repo
-          # itself, raised here where someone looks (#310 finding 1).
+          # Red means a repository's canon references have been
+          # catchable for over a day and Renovate has not caught them,
+          # raised here where someone looks (#310 finding 1).
           GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}
         run: mise run audit:org-pins
 
@@ -206,7 +163,6 @@ jobs:
     name: Report red jobs
     needs:
       - template-pins
-      - canon-pins
       - org-pins
       - biome-rules
     if: ${{ always() }}
