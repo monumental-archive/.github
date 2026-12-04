@@ -1,12 +1,13 @@
 """check_go_stamps.py, the go-binary stamp check, on any build info.
 
 The properties of `test_check_go_stamps.py`'s fixed rows (#1556), over
-generated `go version -m` output. `go` is replaced in-process by the
-row's text, so each example costs no subprocess:
+generated `go version -m -json` output. The one reader's run of `go`
+(belt/go_toolchain.py, #2332) is replaced in-process by the row's text,
+so each example costs no subprocess:
 
 - V: a stamp is accepted exactly when its `vcs.revision` setting is
   the released commit, its `vcs.modified` setting is `false`, and the
-  main module's `mod` line is present — whatever other build settings
+  main module is stamped — whatever other build settings
   the binary carries, including an `-ldflags` value that spells a
   `vcs.` setting of its own, and whatever dependencies it lists.
 - R: on any text at all, the check accepts or refuses by name
@@ -16,11 +17,15 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import json
+import subprocess
 from pathlib import Path
+from unittest import mock
 
 from hypothesis import example
 from hypothesis import strategies as st
 
+from belt import go_toolchain
 from belt.release import check_go_stamps as stamps
 from belt.testing.typed_hypothesis import given
 
@@ -94,23 +99,27 @@ def render(
     deps: list[str],
     settings: list[tuple[str, str]],
 ) -> str:
-    """Render the build info `go version -m` prints for one binary.
+    """Render the build info `go version -m -json` prints for one binary.
 
     Returns:
-        The text, in go's order: path, main module, deps, settings, then
-        the VCS settings; an absent one is left out.
+        The object, in go's order: path, main module, deps, settings,
+        then the VCS settings; an absent one is left out.
 
     """
-    lines = ["staged/tool: go1.26.6", "\tpath\texample.com/m/cmd/tool"]
-    if module is not None:
-        lines.append(f"\tmod\t{module}\tv1.0.0\t")
-    lines += [f"\tdep\t{d}\tv0.1.0\th1:x=" for d in deps]
-    lines += [f"\tbuild\t{k}={v}" for k, v in settings]
+    stamped = list(settings)
     if rev is not None:
-        lines += ["\tbuild\tvcs=git", f"\tbuild\tvcs.revision={rev}"]
+        stamped += [("vcs", "git"), ("vcs.revision", rev)]
     if modified is not None:
-        lines.append(f"\tbuild\tvcs.modified={modified}")
-    return "\n".join(lines) + "\n"
+        stamped.append(("vcs.modified", modified))
+    main = {} if module is None else {"Path": module, "Version": "v1.0.0"}
+    document: dict[str, object] = {
+        "GoVersion": "go1.26.6",
+        "Path": "example.com/m/cmd/tool",
+        "Main": main,
+        "Deps": [{"Path": d, "Version": "v0.1.0", "Sum": "h1:x="} for d in deps],
+        "Settings": [{"Key": k, "Value": v} for k, v in stamped],
+    }
+    return json.dumps(document, indent="\t")
 
 
 def verdict(info: str, head: str) -> str | None:
@@ -120,11 +129,18 @@ def verdict(info: str, head: str) -> str | None:
         None when accepted, else the refusal's message.
 
     """
-    stamps.go = lambda *_: info
-    try:
-        stamps.check(BINARY, head)
-    except stamps.RefusedError as refused:
-        return str(refused)
+
+    def answered(
+        argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        del env, cwd
+        return subprocess.CompletedProcess(argv, 0, info)
+
+    with mock.patch.object(go_toolchain, "run_tool", answered):
+        try:
+            stamps.check(BINARY, head)
+        except stamps.RefusedError as refused:
+            return str(refused)
     return None
 
 

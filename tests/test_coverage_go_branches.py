@@ -81,8 +81,8 @@ case "$1 $2" in
   "env GOROOT") echo "${STUB_GOROOT}" ;;
   "env GOVERSION") echo "${STUB_RUNNING}" ;;
   "version -m")
-    [[ -z ${STUB_BUILT} ]] || printf '%s: %s\\n' "$3" "${STUB_BUILT}"
-    printf '\\tpath\\tgithub.com/rillig/gobco\\n'
+    printf '{"GoVersion": "%s", "Path": "github.com/rillig/gobco"}\\n' \\
+      "${STUB_BUILT}"
     ;;
   "list -f")
     [[ -z ${STUB_LIST_FAIL:-} ]] || exit 3
@@ -651,23 +651,29 @@ def test_gobco_missing_reds_with_the_install_line(
     assert (done["status"], done["out"], done["err"]) == (1, "", want)
 
 
-@pytest.mark.parametrize(
-    ("built", "spelled"),
-    [
-        ("go1.24.13", "go1.24.13"),
-        ("go1.27.3", "go1.27.3"),
-        ("", "an unreadable Go"),
-    ],
-)
-def test_a_build_go_older_than_the_running_go_is_refused(
-    run: Run, built: str, spelled: str
-) -> None:
-    """An older minor or patch release, or none readable, is red, unrun."""
+@pytest.mark.parametrize("built", ["go1.24.13", "go1.27.3"])
+def test_a_build_go_older_than_the_running_go_is_refused(run: Run, built: str) -> None:
+    """An older minor or patch release is red, unrun."""
     done = run(built=built)
     want = (
-        f"{TASK}: {done['tmp']}/stubs/gobco was built with {spelled}, older"
+        f"{TASK}: {done['tmp']}/stubs/gobco was built with {built}, older"
         " than the go1.27.4 it runs under —\n"
         "  rebuild it with the repository's go:\n" + REMEDY
+    )
+    assert (done["status"], done["out"], done["err"], done["calls"]) == (
+        1,
+        "",
+        want,
+        EMPTY,
+    )
+
+
+def test_a_build_with_no_readable_go_is_refused(run: Run) -> None:
+    """A `GoVersion` that is no Go release is no build information, unrun."""
+    done = run(built="")
+    want = (
+        f"{TASK}: {done['tmp']}/stubs/gobco carries no Go build information —"
+        " rebuild it with the repository's go:\n" + REMEDY
     )
     assert (done["status"], done["out"], done["err"], done["calls"]) == (
         1,
