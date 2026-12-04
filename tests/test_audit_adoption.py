@@ -148,7 +148,8 @@ class Planted:
                 "slsa/assert-policy.json": "{}\n",
             },
         )
-        self.env = tools.env(
+        self.make_env = tools.env
+        self.env = self.make_env(
             tmp_path,
             ORG_CANON_DIR=str(self.tree),
             GITHUB_REPOSITORY_OWNER=OWNER,
