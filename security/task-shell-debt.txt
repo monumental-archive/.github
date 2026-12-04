@@ -18,7 +18,6 @@
 # (belt/embedded_shell.py), never typed.
 mise/config.toml	lint:toml	26	# #1544 unassigned
 mise/config.toml	lint:yaml	20	# #1544 unassigned
-mise/config.toml	lint:biome-domains	77	# #1544 unassigned
 mise/config.toml	lint:shell	27	# #1544 unassigned
 mise/config.toml	lint:belt-tree	63	# #1544 unassigned
 mise/config.toml	audit:source-vsa	22	# #1544 unassigned

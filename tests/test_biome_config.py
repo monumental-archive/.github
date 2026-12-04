@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import biome_config, decoded
+from belt import biome_config, biome_domains, decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -826,7 +826,7 @@ def test_the_table_maps_nothing_the_org_does_not_enforce() -> None:
 
 def test_no_domain_is_stated_rather_than_left_blank() -> None:
     """`-` is a statement; an empty column is a field someone forgot."""
-    assert biome_config.NO_DOMAIN == "-"
+    assert biome_domains.NO_DOMAIN == "-"
     assert "" not in NURSERY.values()
     assert "-" in NURSERY.values()
 
@@ -836,7 +836,7 @@ def test_no_domain_is_stated_rather_than_left_blank() -> None:
 )
 def test_every_stated_domain_is_a_domain_the_org_knows(domain: str) -> None:
     """A row naming a domain outside the table could never be claimed."""
-    known = {*DELIVERED.identity, *DELIVERED.org, biome_config.NO_DOMAIN}
+    known = {*DELIVERED.identity, *DELIVERED.org, biome_domains.NO_DOMAIN}
     assert domain in known
 
 
@@ -1310,63 +1310,3 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
     expected: list[str] = ["apps/b/src/probe.ts"]
     posix: list[str] = [Path(f).as_posix() for f in found]
     assert posix == expected
-
-
-BIOME_STUB = """#!/bin/sh
-# lint:biome-domains asks only for the version once the table is empty.
-[ "$1" = --version ] && echo "Version: 9.9.9" && exit 0
-exit 1
-"""
-
-
-# The org config's one nursery rule, as biome-org.json writes it.
-ORG_NAMES_NO_Z = '{"linter": {"rules": {"nursery": {"noZ": "error"}}}}\n'
-
-
-# lint:biome-domains, the nursery table against the org config.
-def test_both_directions_of_drift_are_named_grouped(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """Each side's rule is named, every enforced one before every mapped one.
-
-    `noA` sorts before `noZ`, so `comm -3` lists the table's rule
-    first: the finding still groups the config's rule ahead of it.
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        stubs = root / "stubs"
-        stubs.mkdir()
-        (stubs / "biome").write_text(BIOME_STUB, encoding="utf-8")
-        (stubs / "biome").chmod(0o755)
-        tree = root / "tree"
-        (tree / "mise").mkdir(parents=True)
-        planted = {
-            "mise/biome-domains.tsv": "# no domain rows\n",
-            "mise/biome-nursery-domains.tsv": "noA\tnext\n",
-            "mise/biome-org.json": ORG_NAMES_NO_Z,
-        }
-        for name, text in planted.items():
-            (tree / name).write_text(text, encoding="utf-8")
-        jq = Path(support.tool("jq")).parent
-        environ = env(PATH=f"{stubs}:{jq}:{env().get('PATH', '')}")
-        git = support.tool("git")
-        subprocess.run([git, "init", "-q"], cwd=tree, env=environ, check=True)
-        subprocess.run([git, "add", "."], cwd=tree, env=environ, check=True)
-        as_mise = task_run("lint:biome-domains")
-        done = subprocess.run(
-            as_mise.argv,
-            cwd=tree,
-            env=environ | as_mise.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    assert done.returncode == 1, done.stderr
-    assert done.stderr == (
-        "lint:biome-domains: the nursery table and the org config name"
-        " different rules\n"
-        "  enforced but unmapped: noZ\n"
-        "  mapped but not enforced: noA\n"
-        "  an unmapped rule escapes its domain and runs in every repo"
-        " whatever the repo is\n"
-    )
