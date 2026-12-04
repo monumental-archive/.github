@@ -380,13 +380,31 @@ def test_an_untracked_config_is_not_read(plan_state: Plan) -> None:
 
 @pytest.mark.usefixtures("plan_state")
 def test_the_canon_shards_its_tests() -> None:
-    """The canon's own file shards its `test` on four runners."""
+    """The canon's own file shards its `test` on eight runners."""
     rows = legs(
         gate_shard.plan(gate_shard.load(), tracked(root=HERE.parent), HERE.parent)
     )
-    want: list[tuple[object, ...]] = [("test", "test", k, 4) for k in range(1, 5)]
+    want: list[tuple[object, ...]] = [("test", "test", k, 8) for k in range(1, 9)]
     got: list[tuple[object, ...]] = [r for r in rows if r[0] == "test"]
     assert want == got
+
+
+@pytest.mark.parametrize(
+    ("row", "want"),
+    [
+        (("lint", "ci:lint", 2, 4), "lint 2/4"),
+        (("test", "ci:test", 1, 1), "test"),
+        (("test", "test", 1, 1), "test"),
+        (("test", "test", 3, 8), "test 3/8"),
+        (("test", "test:unit", 1, 1), "test test:unit"),
+        (("test", "test:unit", 3, 4), "test test:unit 3/4"),
+        (("properties", "test", 1, 1), "properties test"),
+    ],
+)
+def test_a_row_is_named_for_its_job(row: tuple[str, str, int, int], want: str) -> None:
+    """The leg, its task where that says more, its shard where sharded."""
+    leg, task, at, of = row
+    assert want == gate_shard.label({"leg": leg, "task": task, "shard": at, "of": of})
 
 
 def test_per_language_counts(plan_state: Plan) -> None:

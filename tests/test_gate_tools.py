@@ -296,6 +296,9 @@ def python_code(name: str) -> python_runs.Runs:
     return _CODE[name]
 
 
+_IMPORTS: dict[str, list[str]] = {}
+
+
 def belt_imports(name: str) -> list[str]:
     """Name a Python helper and every belt module it imports, transitively.
 
@@ -307,15 +310,17 @@ def belt_imports(name: str) -> list[str]:
         File names in the belt, the helper's own first.
 
     """
-    out = [name]
-    todo = [name]
-    while todo:
-        for path in support.belt_modules(_source(todo.pop()), PACKAGE):
-            imported = path.relative_to(PACKAGE).as_posix()
-            if imported not in out:
-                out.append(imported)
-                todo.append(imported)
-    return out
+    if name not in _IMPORTS:
+        out = [name]
+        todo = [name]
+        while todo:
+            for path in support.belt_modules(_source(todo.pop()), PACKAGE):
+                imported = path.relative_to(PACKAGE).as_posix()
+                if imported not in out:
+                    out.append(imported)
+                    todo.append(imported)
+        _IMPORTS[name] = out
+    return _IMPORTS[name]
 
 
 # The belt's venv check (#1788): `belt tool-python LABEL COMMAND` finds

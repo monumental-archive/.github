@@ -5,11 +5,10 @@
 # mise/gate-shards.toml: one runner per task, four lint shards.
 #
 # The canon's `test` runs pytest through `measured`, which hands each
-# runner its share of the test files (ORG_SHARD=k/n, #2177): four
-# runners, the count the canon-wide `shards.test` used to set for every
-# repository.
+# runner its share of the test files (ORG_SHARD=k/n, #2177): every
+# eighth file by name, on eight runners.
 [test]
-test = 4
+test = 8
 
 # The Python mutation leg (#2248): sixteen shards, the canon's own
 # count. Every shard pays mutmut's baseline before it judges a mutant,
