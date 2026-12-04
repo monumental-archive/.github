@@ -23,15 +23,18 @@ or an `-args` tail, which reach the test as they were given.
 unchanged, so a program that parses its own flags is never handed a
 test flag. Built with `-cover`, it writes its counters into GOCOVERDIR
 itself.
+
+It ends in `os.execve` (#2313): this process becomes the binary, so the
+exit status and the signals are the binary's, as go reads them.
 """
 
 from __future__ import annotations
 
 import argparse
+import errno
 import os
+import shutil
 import sys
-
-from belt import passthrough
 
 
 def handed(binary: str, arguments: list[str], run: str) -> list[str]:
@@ -62,8 +65,7 @@ def main(argv: list[str]) -> int:
     Returns:
         2 with no binary, 1 with no run directory for a test binary,
         127 or 126 as a shell's `exec` when the binary cannot be run;
-        otherwise the binary's own status, or its signal
-        (passthrough.py).
+        otherwise it does not return: this process becomes the binary.
 
     """
     parser = argparse.ArgumentParser(
@@ -87,8 +89,14 @@ def main(argv: list[str]) -> int:
             )
             return 1
         command = handed(args.binary, args.arguments, run)
+    path = shutil.which(command[0])
+    if path is None:
+        sys.stderr.write(f"go-test-exec: {command[0]}: {os.strerror(errno.ENOENT)}\n")
+        return 127
+    sys.stdout.flush()
+    sys.stderr.flush()
     try:
-        return passthrough.run(command)
+        os.execve(path, command, os.environ)
     except OSError as err:
         sys.stderr.write(f"go-test-exec: {command[0]}: {err.strerror}\n")
         return 127 if isinstance(err, FileNotFoundError) else 126

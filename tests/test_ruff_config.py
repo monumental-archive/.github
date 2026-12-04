@@ -1,9 +1,11 @@
 """Planted rows for the delivered ruff config's subprocess rules (#1838).
 
-The config turns off S404 and S603: both are bandit's audit prompts, and
-neither can be passed by code that hands a process an argument it was
-given, so each was a suppression comment at every site. What stays on
-is what code CAN pass: `shell=True` and a partial executable path.
+The config turns off S404, S603 and S606: all three are bandit's audit
+prompts, and none can be passed by code that hands a process an argument
+it was given, or that becomes another program with `os.exec*` (#2313),
+so each was a suppression comment at every site, or a design bent around
+the rule. What stays on is what code CAN pass: `shell=True` and a
+partial executable path.
 
 Each row runs the pinned ruff on a planted file with the DELIVERED
 config, and a red row asserts the rule's NAME in the output, not only
@@ -45,6 +47,16 @@ def run(cmd: str) -> None:
     subprocess.run(cmd, shell=True, check=True)
 '''
 
+EXEC = '''"""A planted helper."""
+
+import os
+
+
+def become(path: str) -> None:
+    """Become the program at a path it was given."""
+    os.execve("/bin/sh", ["sh", "-c", path], os.environ)
+'''
+
 PARTIAL = '''"""A planted helper."""
 
 import subprocess
@@ -78,7 +90,7 @@ def check(source: str, *, env: support.Env) -> subprocess.CompletedProcess[str]:
         )
 
 
-# The rules code can pass stay on; the two it cannot are off.
+# The rules code can pass stay on; the three it cannot are off.
 def test_shell_true_is_red_by_name(env: support.Env) -> None:
     """S602: a command line through a shell is a finding."""
     done = check(SHELL, env=env)
@@ -99,3 +111,10 @@ def test_a_given_argument_needs_no_comment(env: support.Env) -> None:
     assert done.returncode == 0, done.stdout + done.stderr
     assert "suspicious-subprocess-import" not in done.stdout
     assert "subprocess-without-shell-equals-true" not in done.stdout
+
+
+def test_exec_with_an_absolute_path_needs_no_comment(env: support.Env) -> None:
+    """S606 is off: `os.execve` with an absolute path is clean (#2313)."""
+    done = check(EXEC, env=env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "start-process-with-no-shell" not in done.stdout

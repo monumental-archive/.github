@@ -68,17 +68,23 @@ ignore = [
   # T201 exists to catch strays in library code; the belt's Python is a
   # CLI check that emits its findings on stdout and stderr by design.
   "T201",
-  # Two ports of bandit's audit prompts (B404, B603): "a process starts
-  # here, have someone look". Neither is a finding code can fix. S404
-  # fires on `import subprocess` itself; S603 on any process call whose
-  # argv is not all string literals, and ruff does not trace where an
-  # argument came from, so it cannot tell a trusted one from an
+  # Three ports of bandit's audit prompts (B404, B603, B606): "a process
+  # starts here, have someone look". None is a finding code can fix.
+  # S404 fires on `import subprocess` itself; S603 on any process call
+  # whose argv is not all string literals, and ruff does not trace where
+  # an argument came from, so it cannot tell a trusted one from an
   # untrusted one: a module constant or a path is enough to fire it.
   # Every site answered with a comment, 460 of the tree's 534 (#1838).
-  # The rules code CAN pass stay on: shell=True (S602, S604, S605) and
-  # the partial-path pair (S606, S607).
+  # S606 fires on every `os.exec*`, `os.spawn*` and `os.startfile`, an
+  # absolute path included (probed 2026-12-04): a command wrapper that
+  # must become its command cannot pass it, and imitating exec with a
+  # child and signal handlers dropped signals, red in the merge queue
+  # three times and 21 of 400 local runs (#2313). The rules code CAN
+  # pass stay on: shell=True (S602, S604, S605) and the partial path
+  # (S607).
   "S404",
   "S603",
+  "S606",
 ]
 
 [lint.per-file-ignores]

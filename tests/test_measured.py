@@ -1,11 +1,12 @@
 """Rows for `measured`, the belt command a test task runs through (#1667).
 
 Each row calls `measured.main` in this process, in a planted tree, with
-`passthrough.run` replaced by a recorder: the row reads the command and
-the environment the command would have been run with. What exec
-itself guarantees (the status and the signal are the command's, and a
-call beside another in one run) is read from the launcher run in a
-child, the one way a task starts it.
+`os.execve` replaced by a recorder and every name found as itself: the
+row reads the command and the environment the command would have been
+run with. What exec itself guarantees (the launched process is the
+command, its status and its signal, and a call beside another in one
+run) is read from the launcher run in a child, the one way a task
+starts it.
 """
 
 from __future__ import annotations
@@ -25,7 +26,6 @@ from belt import (
     coverage_owner,
     gate_cache_key,
     measured,
-    passthrough,
     shard_runner,
     tool_python,
 )
@@ -39,6 +39,8 @@ if TYPE_CHECKING:
 CHILD_STATUS = 7
 # A pytest run makes this many calls; each asks for the venv.
 CALLS = 2
+# A shell's status for a command it cannot find.
+NOT_FOUND = 127
 
 GIT = support.tool("git")
 SH = support.tool("sh")
@@ -68,14 +70,25 @@ class ExecdError(Exception):
         self.env = dict(env)
 
 
-def recorded(args: list[str], env: Mapping[str, str] | None = None) -> NoReturn:
-    """Stand in for `passthrough.run`: raise what it was handed.
+def recorded(_path: str, args: list[str], env: Mapping[str, str]) -> NoReturn:
+    """Stand in for `os.execve`: raise what it was handed.
 
     Raises:
         ExecdError: always.
 
     """
-    raise ExecdError(args, env or {})
+    raise ExecdError(args, env)
+
+
+def found(name: str, path: str | None = None) -> str:
+    """Stand in for `shutil.which`: every name is found as itself.
+
+    Returns:
+        The name.
+
+    """
+    assert path is None or path == os.environ.get("PATH")
+    return name
 
 
 class Measured:
@@ -88,7 +101,8 @@ class Measured:
         self.tree = tmp_path / "tree"
         self.run_dir = tmp_path / "run"
         self.checked: list[tuple[str, str]] = []
-        monkeypatch.setattr(passthrough, "run", recorded)
+        monkeypatch.setattr(os, "execve", recorded)
+        monkeypatch.setattr(shutil, "which", found)
 
     def plant(
         self, tracked: Mapping[str, str] | None = None, *, floor: bool = True
@@ -192,6 +206,16 @@ def test_no_command_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
     assert measured.USAGE.startswith("measured: no command — usage: ")
 
 
+def test_a_command_not_found_is_a_shells_127(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No such command on PATH: 127, as a shell's `exec`, with the reason."""
+    assert measured.main(["no-such-command"]) == NOT_FOUND
+    assert capsys.readouterr().err == (
+        "measured: no-such-command: No such file or directory\n"
+    )
+
+
 @pytest.mark.parametrize(
     ("error", "status"),
     [
@@ -200,7 +224,7 @@ def test_no_command_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
     ],
     ids=["missing", "not executable"],
 )
-def test_a_command_that_cannot_start_is_a_shells_status(
+def test_a_command_exec_refuses_is_a_shells_status(
     error: OSError,
     status: int,
     monkeypatch: pytest.MonkeyPatch,
@@ -211,9 +235,10 @@ def test_a_command_that_cannot_start_is_a_shells_status(
     def refused(*_args: object) -> NoReturn:
         raise error
 
-    monkeypatch.setattr(passthrough, "run", refused)
-    assert measured.main(["no-such-command"]) == status
-    assert capsys.readouterr().err == f"measured: no-such-command: {error.strerror}\n"
+    monkeypatch.setattr(shutil, "which", found)
+    monkeypatch.setattr(os, "execve", refused)
+    assert measured.main(["/gone/command"]) == status
+    assert capsys.readouterr().err == f"measured: /gone/command: {error.strerror}\n"
 
 
 def launched(
@@ -250,34 +275,19 @@ def test_a_signal_is_the_commands(row: Measured) -> None:
     assert done.returncode == -signal.SIGTERM, done.stderr
 
 
-@pytest.mark.parametrize(
-    "number", passthrough.FORWARDED, ids=[n.name for n in passthrough.FORWARDED]
-)
-def test_a_signal_to_measured_reaches_the_command(
-    row: Measured, number: signal.Signals
-) -> None:
-    """A signal to measured's own pid: the command dies of it, then measured."""
+def test_the_launched_process_is_the_command(row: Measured) -> None:
+    """Exec, not a child: the pid the command prints is the launcher's."""
     tree = row.plant(floor=False)
-    up = row.tmp / "up"
     call = subprocess.Popen(
-        [*LAUNCHER, SH, "-c", f'echo $$ > "{up}"; exec sleep 30'],
+        [*LAUNCHER, SH, "-c", "echo $$"],
         cwd=tree,
         env=support.environment(),
+        stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
     )
-    for _ in range(600):
-        if up.exists() and up.read_text().strip():
-            break
-        call.poll()
-        assert call.returncode is None, "measured ended before the command started"
-        subprocess.run([SH, "-c", "sleep 0.05"], check=True)
-    command = int(up.read_text())
-    call.send_signal(number)
-    _, err = call.communicate(timeout=60)
-    assert call.wait() == -number, err
-    alive = subprocess.run([SH, "-c", f"kill -0 {command}"], check=False)
-    assert alive.returncode != 0, "the command outlived measured"
+    out, err = call.communicate(timeout=60)
+    assert (call.returncode, out) == (0, f"{call.pid}\n"), err
 
 
 def test_it_starts_from_an_sh_line(row: Measured) -> None:
