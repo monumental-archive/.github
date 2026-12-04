@@ -35,11 +35,13 @@ CARGO_TAG = (
     "# This file is a cache directory tag created by cargo.\n"
     "# For information about cache directory tags see https://bford.info/cachedir/\n"
 )
+# The build directory a `clean` row names; cargo is handed it.
+TARGET = "/work/target/llvm-cov-target-0123"
 # A stand-in cargo answering `llvm-cov clean` as cargo-llvm-cov 0.9.1
 # does over a directory cargo refuses (edtf run 45197553295): the
 # failed cargo as a warning, its own status 0. STUB_CLEAN says how.
 CARGO = """#!/usr/bin/env bash
-echo "$*" >> "${STUB_LOG}"
+echo "$* | CARGO_TARGET_DIR=${CARGO_TARGET_DIR}" >> "${STUB_LOG}"
 dir=${CARGO_TARGET_DIR}
 case "${STUB_CLEAN}" in
   refused)
@@ -368,7 +370,6 @@ def cargo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Pa
         "MISE_TASK_NAME": "test",
         "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
         "STUB_LOG": str(log),
-        "CARGO_TARGET_DIR": "/work/target/llvm-cov-target-0123",
     }.items():
         monkeypatch.setenv(name, value)
 
@@ -389,18 +390,22 @@ def logged(log: Path) -> list[str]:
     return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
 
-# `clean` is red when cargo-llvm-cov did not clean (#2070).
+# `clean` is red when cargo-llvm-cov did not clean (#2070), and cleans
+# the directory it is named, whatever the environment says (#2191).
 def test_a_clean_that_ran_is_green(
-    cargo: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
+    cargo: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Nothing reported: 0, and the workspace clean was the call."""
     log = cargo("ok")
-    status = coverage_owner.main(["clean"])
+    monkeypatch.setenv("CARGO_TARGET_DIR", "/elsewhere")
+    status = coverage_owner.main(["clean", TARGET])
     _out, err = capfd.readouterr()
     calls = logged(log)
     assert status == 0, err
     assert not err
-    expected: list[str] = ["llvm-cov clean --workspace"]
+    expected: list[str] = [f"llvm-cov clean --workspace | CARGO_TARGET_DIR={TARGET}"]
     assert expected == calls
 
 
@@ -409,7 +414,7 @@ def test_a_refused_clean_is_red_by_name(
 ) -> None:
     """The planted row: cargo-llvm-cov exits 0 over a refused clean."""
     cargo("refused")
-    status = coverage_owner.main(["clean"])
+    status = coverage_owner.main(["clean", TARGET])
     _out, err = capfd.readouterr()
     assert status == 1
     assert "missing or invalid `CACHEDIR.TAG` file\n" in err
@@ -426,7 +431,7 @@ def test_a_failed_cargo_llvm_cov_is_its_status(
 ) -> None:
     """cargo-llvm-cov's own failure is passed through unchanged."""
     cargo("failed")
-    status = coverage_owner.main(["clean"])
+    status = coverage_owner.main(["clean", TARGET])
     _out, _err = capfd.readouterr()
     assert status == LLVM_COV_FAILED
 

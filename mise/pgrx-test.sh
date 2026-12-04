@@ -239,7 +239,8 @@ measure_one() { # usage: measure_one <dir> <crate> <major>
     # zero hits. Dependencies stay built. One caller per directory per run,
     # so no lock: the majors never share one. A clean cargo refused is red
     # by name: cargo-llvm-cov reports it as a warning (#2070).
-    "${ORG_PYTHON}" -I "${belt%/*}/belt" coverage-owner clean >&2 || exit 1
+    "${ORG_PYTHON}" -I "${belt%/*}/belt" coverage-owner clean "${CARGO_TARGET_DIR}" >&2 \
+      || exit 1
     if ! (cd "${dir}" && cargo pgrx test "pg${one}") >&2; then
       org_finding "" "${dir} at pg${one} failed — a suite that does not pass measures nothing"
       exit 1
