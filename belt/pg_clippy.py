@@ -12,7 +12,7 @@ The crate this lints is the one the gate never compiled (#813): the
 task's comment carries that history. The plumbing it shares with
 lint:rust and fix:rust — the compile surface, the clippy ladder, the
 pgrx provisioning and the per-major subshell — is belt/rust_task.py's,
-which calls mise/clippy-ladder.sh and mise/pgrx-env.sh rather than
+which calls mise/clippy-ladder.sh and belt/pgrx_env.py rather than
 restating them, so all three tasks build an extension the same way.
 
 It runs once per workspace the tree tracks (#2004), the roots named by
@@ -42,7 +42,7 @@ def derive(cargo: str, where: Sequence[str]) -> tuple[int, list[list[str]], str]
     One step per derivation: a failed one is never read as a workspace
     with no extension, which would skip clean having checked nothing.
     Each extension's major, and the majors to register, come from
-    pgrx-env.sh, written once for every task that builds one (#1795).
+    belt/pgrx_env.py, written once for every task that builds one (#1795).
 
     Returns:
         The status, `[spec, major]` per extension, and the majors.

@@ -2,9 +2,10 @@
 
 Every row calls the command in process against legs that only say
 they ran: a planted belt's `mise/mutants-<language>.sh` for a shell
-leg, and `mutants_python.main` replaced for the leg the package runs
-in process. MUTANTS_LEG selects one leg; unset, every leg runs; a red
-leg is named, by language, after every leg ran.
+leg, and `mutants_python.main` and `mutants_typescript.main` replaced
+for the legs the package runs in process. MUTANTS_LEG selects one
+leg; unset, every leg runs; a red leg is named, by language, after
+every leg ran.
 """
 
 from __future__ import annotations
@@ -14,17 +15,20 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import mutants, mutants_python
+from belt import mutants, mutants_python, mutants_typescript
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 TASK = "audit:mutants"
 
 # The legs the belt still runs as shell, each by its delivered file.
-SHELL = ("go", "rust", "typescript")
+SHELL = ("go", "rust")
+# The legs the package runs in process, each by its module.
+IN_PROCESS = ("python", "typescript")
 
 # A shell leg's stand-in: says it ran, red when the row plants one.
 STUB_SHELL_LEG = """\
@@ -33,16 +37,20 @@ echo "ran {lang}"
 """
 
 
-def stub_python(argv: list[str]) -> int:
-    """Stand in for the Python leg: say it ran, red when the row plants one.
+def stub(lang: str) -> Callable[[list[str]], int]:
+    """Stand in for an in-process leg's `main`.
 
     Returns:
-        1 when PLANT_RED names python, else 0.
+        A `main` that says it ran, and is red when the row plants it.
 
     """
-    assert argv == []
-    print("ran python", flush=True)
-    return 1 if "python" in os.environ.get("PLANT_RED", "").split() else 0
+
+    def main(argv: list[str]) -> int:
+        assert argv == []
+        print(f"ran {lang}", flush=True)
+        return 1 if lang in os.environ.get("PLANT_RED", "").split() else 0
+
+    return main
 
 
 @fixture
@@ -57,7 +65,8 @@ def planted(
     """
     stubs = {f"mutants-{lang}.sh": STUB_SHELL_LEG.format(lang=lang) for lang in SHELL}
     mise = belt(tmp_path / "canon", stubs=stubs)
-    monkeypatch.setattr(mutants_python, "main", stub_python)
+    monkeypatch.setattr(mutants_python, "main", stub("python"))
+    monkeypatch.setattr(mutants_typescript, "main", stub("typescript"))
     monkeypatch.setenv("ORG_BELT_DIR", str(mise))
     monkeypatch.setenv("MISE_TASK_NAME", TASK)
     monkeypatch.delenv("MUTANTS_LEG", raising=False)
@@ -68,8 +77,8 @@ def planted(
 
 
 def test_every_leg_is_shell_or_in_process() -> None:
-    """The table is the stubs': the Python leg in process, the rest shell."""
-    assert sorted(mutants.LEGS) == sorted((*SHELL, "python"))
+    """The table is the stubs': two legs in process, the rest shell."""
+    assert sorted(mutants.LEGS) == sorted((*SHELL, *IN_PROCESS))
     for lang in SHELL:
         assert (support.MISE / f"mutants-{lang}.sh").is_file()
 

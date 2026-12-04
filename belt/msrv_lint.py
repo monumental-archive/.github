@@ -118,7 +118,7 @@ def planned(root: str, toolchains: Path) -> tuple[int, str, str, str]:
 
     Returns:
         The status: the first failure's, else 0; the plan, and the
-        extensions and majors pgrx-env.sh derived.
+        extensions and majors belt/pgrx_env.py derived.
 
     """
     at = ["--manifest-path", root]
@@ -134,7 +134,7 @@ def planned(root: str, toolchains: Path) -> tuple[int, str, str, str]:
     status, surface = call(gate_surface.main, ["--exclude", exclude], metadata)
     if status != 0:
         return status, "", "", ""
-    # pgrx-env.sh says, once, which major each extension is built at:
+    # belt/pgrx_env.py says, once, which major each extension is built at:
     # its highest, the same major lint:pg-clippy and fix:rust build it
     # at (#813, #1795). A pgrx crate cannot be compiled with
     # --all-features, so its own flags ride the plan rather than this

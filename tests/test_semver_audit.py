@@ -11,10 +11,9 @@ else.
 
 gate_surface.py is the real one: the command's population
 (belt/rust_api.py) is its derivation and nothing here re-states it.
-The Postgres provisioning is the one thing replaced — the belt
-directory the command reads holds a `pgrx-env.sh` whose
-`org_pgrx_provision` only logs — because provisioning is pgrx-env.sh's
-to prove and needs a Postgres; what is asserted here is that it runs
+The Postgres provisioning is the one thing replaced — belt/pgrx_env.py's
+`provision` only logs — because provisioning is pgrx_env.py's to prove
+and needs a Postgres; what is asserted here is that it runs
 once, before the first pgrx judgment, and that a failed one reds the
 majors without stopping the crates after it.
 
@@ -28,16 +27,17 @@ caller's index when this suite runs from the pre-push hook.
 
 import json
 import os
-import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import semver_audit
+from belt import pgrx_env, semver_audit
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     import pytest
 
 BELT = support.MISE
@@ -67,41 +67,66 @@ printf '%s|%s|%s\\n' "${6:-}" "${BINDGEN_EXTRA_CLANG_ARGS:-}" "${CFLAGS:-}" \\
   >> "${PLANT_LOG}.icu"
 [[ " ${PLANT_RED:-} " != *" $3 "* ]] || exit 1
 """
-# The real org_pgrx_major, read out of pgrx-env.sh rather than
-# written again here: its subshell is the property the rows rely on.
-WITH_MAJOR = re.search(
-    r"^org_pgrx_major\(\) \{.*?^\}\n",
-    (BELT / "pgrx-env.sh").read_text(encoding="utf-8"),
-    re.MULTILINE | re.DOTALL,
-)
-if WITH_MAJOR is None:
-    msg = "org_pgrx_major is gone from pgrx-env.sh"
-    raise LookupError(msg)
-PGRX_ENV_STUB = """
-org_pgrx_provision() {
-  local into=$1
-  shift
-  {
-    printf 'provision'
-    (($# == 0)) || printf ' [%s]' "$@"
-    printf '\\n'
-  } >> "${PLANT_LOG}"
-  printf -v "$into" '%s' "${PLANT_DEFAULT:-}"
-  return "${PLANT_PROVISION:-0}"
-}
-# The per-major ICU headers (#1774), as the real ones behave on a Mac:
-# the check logs what it was asked and answers PLANT_ICU_CHECK; each
-# major adds its own marker to both flags, so a compile that saw another
-# major's would show it.
-org_pgrx_darwin_icu_check() {
-  printf 'icu-check [%s]\\n' "$1" >> "${PLANT_LOG}.icu"
-  return "${PLANT_ICU_CHECK:-0}"
-}
-org_pgrx_major_env() {
-  export BINDGEN_EXTRA_CLANG_ARGS="-Iicu-pg$1 ${BINDGEN_EXTRA_CLANG_ARGS:-}"
-  export CFLAGS="-Iicu-pg$1 ${CFLAGS:-}"
-}
-""" + WITH_MAJOR.group(0)
+
+
+def log(path: str, line: str) -> None:
+    """Append one line to a stub's log."""
+    with Path(path).open("a", encoding="utf-8") as out:
+        out.write(f"{line}\n")
+
+
+def provisioned(_env: object) -> str:
+    """Stand in for pgrx_env.provision: log, name PLANT_DEFAULT.
+
+    Returns:
+        The planted default major.
+
+    Raises:
+        pgrx_env.RefusedError: PLANT_PROVISION is set.
+
+    """
+    log(os.environ["PLANT_LOG"], "provision")
+    if os.environ.get("PLANT_PROVISION", "0") != "0":
+        raise pgrx_env.RefusedError
+    return os.environ.get("PLANT_DEFAULT", "")
+
+
+def corrected(_env: object) -> dict[str, str]:
+    """Stand in for pgrx_env.sdk: nothing to correct off a Mac.
+
+    Returns:
+        No correction.
+
+    """
+    return {}
+
+
+def checked(majors: str, _env: object) -> None:
+    """Stand in for pgrx_env.icu_check (#1774): log, answer PLANT_ICU_CHECK.
+
+    Raises:
+        pgrx_env.RefusedError: PLANT_ICU_CHECK is set.
+
+    """
+    log(os.environ["PLANT_LOG"] + ".icu", f"icu-check [{majors}]")
+    if os.environ.get("PLANT_ICU_CHECK", "0") != "0":
+        raise pgrx_env.RefusedError
+
+
+def marked(major: str, env: Mapping[str, str]) -> dict[str, str]:
+    """Stand in for pgrx_env.major_env: each major its own marker.
+
+    A compile that saw another major's would show it.
+
+    Returns:
+        Both flags with the major's marker first.
+
+    """
+    return {
+        name: f"-Iicu-pg{major} {env.get(name, '')}"
+        for name in ("BINDGEN_EXTRA_CLANG_ARGS", "CFLAGS")
+    }
+
 
 MAJORS = [14, 15, 16, 17, 18]
 # The one major the red-at-one-major row plants red.
@@ -207,9 +232,7 @@ class Planted:
             stub = bins / name
             stub.write_text(body, encoding="utf-8")
             stub.chmod(0o755)
-        belt_dir = self.plant_belt(
-            self.tmp / "belt", stubs={"pgrx-env.sh": PGRX_ENV_STUB}
-        )
+        belt_dir = self.plant_belt(self.tmp / "belt")
         self.index = self.tmp / "index"
         self.index.mkdir()
         self.log = self.tmp / "log"
@@ -263,6 +286,10 @@ class Planted:
             self.monkeypatch.delenv(name)
         for name, value in (self.env | env).items():
             self.monkeypatch.setenv(name, value)
+        self.monkeypatch.setattr(pgrx_env, "provision", provisioned)
+        self.monkeypatch.setattr(pgrx_env, "sdk", corrected)
+        self.monkeypatch.setattr(pgrx_env, "icu_check", checked)
+        self.monkeypatch.setattr(pgrx_env, "major_env", marked)
         self.capfd.readouterr()
         status = semver_audit.main([])
         out, err = self.capfd.readouterr()

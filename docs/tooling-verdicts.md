@@ -68,7 +68,7 @@ honestly blocked on.
 | rustfmt (rustup component of the repo's own pin) | Rust format check in the gate (`lint:rust`, same task): the canon's `mise/rustfmt.toml` at rustfmt's **stable** maximum, `style_edition` pinned, over every workspace the tree tracks (#2004) — plus `fix:rust` |
 | a second pinned `rust` toolchain (`core:rust`, repo-side) | The declared minimum compiled in the gate (`lint:msrv`): every crate declaring `rust-version` is built at a pin of exactly that version, and `belt/msrv_plan.py` holds `Cargo.toml` and `mise.toml` in agreement about which version that is |
 | `aqua:theseus-rs/postgresql-binaries` (repo-side, one pin per major) | A real Postgres for the gate: the pgrx extension compiles (`lint:pg-clippy`) and its suite runs at every declared major (`test:pgrx`), with `belt/pgrx_postgres.py` holding the crate's `pgNN` features and the repository's pins in agreement |
-| `github:unicode-org/icu` (repo-side, macOS only, TOFU checksum) | ICU's headers for building a pgrx extension on a Mac: the prebuilt Postgres is configured `--with-icu` and ships the dylibs without the headers, and pgrx binds every Postgres header from 0.19.3. `mise/pgrx-env.sh` adds them per Postgres major, and holds one release per ICU major the pinned Postgres builds name: the single-table form for one, the array form for more (#1774) |
+| `github:unicode-org/icu` (repo-side, macOS only, TOFU checksum) | ICU's headers for building a pgrx extension on a Mac: the prebuilt Postgres is configured `--with-icu` and ships the dylibs without the headers, and pgrx binds every Postgres header from 0.19.3. `belt/pgrx_env.py` adds them per Postgres major, and holds one release per ICU major the pinned Postgres builds name: the single-table form for one, the array form for more (#1774) |
 | a canon-written check, no tool (`mise/vendored.sh`, bash) | Every tracked file under any `vendor/` directory pinned byte for byte to an upstream commit (`lint:vendored`), against the `PINNED.toml` beside it — the other half of every `:!vendor/**` in the belt |
 
 **clippy, and the three things standing it up settled** (#445). The
@@ -523,7 +523,7 @@ test`.
 *The one correction the belt supplies.* The prebuilt macOS `pg_config`
 reports its BUILD machine's flags — an `-isysroot` into an Xcode that does
 not exist here and an `-I` into a Homebrew that does not either — and
-pgrx hands them to clang, so bindgen dies on `inttypes.h`. `pgrx-env.sh`
+pgrx hands them to clang, so bindgen dies on `inttypes.h`. `pgrx_env.py`
 prepends the machine's real SDK to both `BINDGEN_EXTRA_CLANG_ARGS` and
 `CFLAGS`; both are needed, because the cshim is compiled by cc-rs, which
 never reads a bindgen variable. Linux needs no correction.
@@ -554,7 +554,7 @@ repository that. Nothing is compiled: bindgen and the cshim read two
 header directories, and the extension links against nothing of ICU's —
 the server that loads it carries its own.
 
-Which ICU is derived, not declared. `pgrx-env.sh` reads the major out of
+Which ICU is derived, not declared. `pgrx_env.py` reads the major out of
 each pinned Postgres's own `pg_config --cppflags` and reds if no pin of
 that major exists, naming the line to add, or if the pin is not the
 source archive; headers from another major would bind declarations the
@@ -2796,8 +2796,8 @@ it cannot do the job those directives credited it with: it reports
 the call and never reads the callee, so a function whose
 `base64 -d` is unchecked and one that checks every step get the same
 words; it is silent in any file that does not itself `set -e`, which
-is every sourced library (`mise/pgrx-env.sh` calls functions in
-conditions some 25 times, unseen); and bash has no conforming form
+is every sourced library (`mise/pgrx-env.sh`, until #2191, called
+functions in conditions some 25 times, unseen); and bash has no conforming form
 for record-and-carry-on — a `try "$@"` helper hides the call and
 leaves `set -e` off inside, and `( set -e; f )` restores it and loses
 every variable the callee sets for its caller. It fired at the two
