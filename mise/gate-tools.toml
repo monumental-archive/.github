@@ -108,7 +108,6 @@ tasks = [
   "lint:release-stub",
   "lint:reuse",
   "lint:scaffold-assembly",
-  "lint:source-attest",
   "lint:version-mirrors",
   "lint:workspace-inherit",
 ]
@@ -279,7 +278,6 @@ tasks = [
   "lint:shell",
   "lint:shell-embedded",
   "lint:signer-pin",
-  "lint:source-attest",
   "lint:sql",
   "lint:task-shell",
   "lint:template-pins",
@@ -315,7 +313,6 @@ tasks = [
   "lint:caller-permissions",
   "lint:policy-load",
   "lint:scaffold-assembly",
-  "lint:source-attest",
   "lint:version-mirrors",
 ]
 

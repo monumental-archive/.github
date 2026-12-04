@@ -13,13 +13,13 @@
 # `coverage exemplary` until #347: it rendered a codecov shield that
 # permanently read "unknown", because no bash coverage tool meets the
 # belt's priors (tooling-verdicts.md). The shield told a reader
-# nothing true — worse, it implied the canon is untested, when
-# lint:source-attest drives the real emitter scripts end-to-end
-# against recorded fixtures on every commit. What is missing is
-# measurement, not tests. The coverage shield now renders iff
-# `.coverage-floor` exists, so a repo that cannot measure has no
-# shield; the reason lives in tooling-verdicts.md with its reopen
-# trigger, which is where it survives the shield's removal.
+# nothing true — worse, it implied the canon is untested, when what
+# was missing was measurement, not tests. The derivation that bash
+# carried is stele's now, tested and measured there (#392, #2340).
+# The coverage shield now renders iff `.coverage-floor` exists, so a
+# repo that cannot measure has no shield; the reason lives in
+# tooling-verdicts.md with its reopen trigger, which is where it
+# survives the shield's removal.
 bestpractices 14058
 reuse registered
 licence 0BSD
