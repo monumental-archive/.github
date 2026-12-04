@@ -2196,18 +2196,21 @@ ORG_FLAG = re.compile(r"(?<![\w-])--org\b")
 # A commented block header hides no body from these laws (#1837).
 #
 # Each header form is read by workflow_yaml, whose own rows hold them;
-# these hold the tree's commented header and a start beneath one.
-def test_the_commented_header_in_the_tree_is_read() -> None:
-    """source-attest's `run: | # zizmor: ...` step is read whole."""
-    action = workflow_yaml.document(CANON / ".github/actions/source-attest/action.yml")
-    runs = decoded.as_object(action["runs"], "runs")
-    found = [
-        s
-        for s in workflow_yaml.steps(runs)
-        if field(s, "name") == "Install the belt's cosign and stele"
-    ]
+# these hold a commented header of their own and a start beneath one.
+def test_a_commented_header_is_read(tmp_path: Path) -> None:
+    """A `run: | # zizmor: ...` step is read whole."""
+    path = tmp_path / "action.yml"
+    path.write_text(
+        "name: x\nruns:\n  using: composite\n  steps:\n"
+        "    - name: Install\n      shell: bash\n"
+        "      run: | # zizmor: ignore[github-env]\n"
+        "        set -euo pipefail\n"
+        "        echo ok\n"
+    )
+    runs = decoded.as_object(workflow_yaml.document(path)["runs"], "runs")
+    found = [s for s in workflow_yaml.steps(runs) if field(s, "name") == "Install"]
     assert len(found) == 1
-    assert "set -euo pipefail" in field(found[0], "run")
+    assert field(found[0], "run") == "set -euo pipefail\necho ok\n"
 
 
 def test_a_start_under_a_commented_header_is_named(env: support.Env) -> None:

@@ -9,12 +9,15 @@ response moved the block into a canon script the step runs:
 
 Each row runs the script itself, by its path, in a scratch tree. The
 attest step's chain.sh (#1934) is one command again (#2191), so its
-rows lift the step's `run:` from action.yml and run that.
+rows lift the step's `run:` from action.yml and run that, with mise
+stubbed to answer where the belt's stele and cosign are (#2367).
 """
 
 import os
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from belt import decoded, workflow_yaml
 from belt.testing.typed_pytest import fixture
@@ -198,6 +201,15 @@ def test_a_tree_without_the_policy_is_refused(
 RECORDER = """#!/usr/bin/env bash
 { printf '%s\\n' "$(basename "$0")" "$@"; echo; } >> "${STUB_LOG}"
 """
+# A stub mise whose `which <tool>` names $STUB_TOOLS/<tool>/<tool>, or
+# refuses as mise does when the belt has no such tool installed.
+MISE = """#!/usr/bin/env bash
+[[ $1 == which && -x ${STUB_TOOLS}/$2/$2 ]] || {
+  echo "mise ERROR $2 is not a mise bin" >&2
+  exit 1
+}
+echo "${STUB_TOOLS}/$2/$2"
+"""
 EMIT = "Emit the chain links and push the ledger"
 
 
@@ -220,23 +232,39 @@ def emit_step() -> str:
 
 
 class SourceAttestChain:
-    """The attest step's emit command, run with stele stubbed."""
+    """The attest step's emit command, run with mise and stele stubbed."""
 
     def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Make the work directory, the stub bin and the log."""
+        """Make the work directory, the stub bin, the tools and the log."""
         self.make_env = env
         self.tmp = Path(os.path.realpath(str(tmp_path)))
         self.work = self.tmp / "work"
         self.work.mkdir()
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
+        self.tools = self.tmp / "tools"
         self.log = self.tmp / "stub.log"
         self.log.write_text("", "utf-8")
-        (self.bin / "stele").write_text(RECORDER, "utf-8")
-        (self.bin / "stele").chmod(0o755)
+        (self.bin / "mise").write_text(MISE, "utf-8")
+        (self.bin / "mise").chmod(0o755)
+        for name in ("stele", "cosign"):
+            self.tool(name, RECORDER)
+
+    def tool(self, name: str, text: str) -> Path:
+        """Install a stub as the belt's tool, where mise names it.
+
+        Returns:
+            The stub's path.
+
+        """
+        path = self.tools / name / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, "utf-8")
+        path.chmod(0o755)
+        return path
 
     def chain(self, genesis: str) -> subprocess.CompletedProcess[str]:
-        """Run the lifted step, the stub bin first on PATH.
+        """Run the lifted step, the stub mise first on PATH.
 
         Returns:
             The finished process.
@@ -249,6 +277,7 @@ class SourceAttestChain:
                 self.tmp / "home",
                 PATH=f"{self.bin}:/usr/bin:/bin",
                 STUB_LOG=str(self.log),
+                STUB_TOOLS=str(self.tools),
                 SA_ACTOR="someone",
                 SA_ACTOR_ID="42",
                 SA_GENESIS=genesis,
@@ -334,8 +363,33 @@ def test_genesis_founds_a_chain(source_attest_chain: SourceAttestChain) -> None:
 
 def test_a_failing_emit_fails_the_step(source_attest_chain: SourceAttestChain) -> None:
     """Stele's refusal is the step's: its status, nothing after it."""
-    (source_attest_chain.bin / "stele").write_text(
-        "#!/usr/bin/env bash\necho refused >&2\nexit 3\n", "utf-8"
-    )
+    source_attest_chain.tool("stele", "#!/usr/bin/env bash\necho refused >&2\nexit 3\n")
     done = source_attest_chain.chain("false")
     assert (done.returncode, done.stderr) == (3, "refused\n")
+
+
+def test_stele_runs_with_the_belt_cosign_first(
+    source_attest_chain: SourceAttestChain,
+) -> None:
+    """The cosign stele finds is the one mise names, not the runner's."""
+    source_attest_chain.tool(
+        "stele", '#!/usr/bin/env bash\ncommand -v cosign >> "${STUB_LOG}"\n'
+    )
+    done = source_attest_chain.chain("false")
+    assert (done.returncode, done.stderr) == (0, "")
+    cosign = source_attest_chain.tools / "cosign" / "cosign"
+    assert source_attest_chain.log.read_text("utf-8") == f"{cosign}\n"
+
+
+@pytest.mark.parametrize("name", ["stele", "cosign"])
+def test_a_tool_mise_cannot_name_fails_the_step(
+    source_attest_chain: SourceAttestChain, name: str
+) -> None:
+    """Planted: a belt tool mise cannot name ends the step before stele runs."""
+    (source_attest_chain.tools / name / name).unlink()
+    done = source_attest_chain.chain("false")
+    assert (done.returncode, done.stderr) == (
+        1,
+        f"mise ERROR {name} is not a mise bin\n",
+    )
+    assert source_attest_chain.calls() == []
