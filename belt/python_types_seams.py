@@ -20,17 +20,17 @@ bare, is a finding here, and the code is typed instead.
 Comments are read with `tokenize` and names with `ast`, so a marker
 inside a string is not a finding. A file that cannot be decoded,
 tokenized or parsed is named as unreadable; mypy names its syntax.
-
-    belt python-types-seams FILE...
-        prints `path:line: reason` per finding; exits 1 if any.
+belt python-types names each as `path:line: reason`, in one finding.
 """
 
-import argparse
 import ast
 import io
 import re
 import tokenize
-from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 INLINE = re.compile(r"#\s*mypy\s*:")
 IGNORE = re.compile(r"#\s*type\s*:\s*ignore\b")
@@ -91,29 +91,3 @@ def findings(path: Path) -> list[tuple[int, str]]:
         return sorted(comment_findings(text) + name_findings(text))
     except (OSError, UnicodeDecodeError, SyntaxError, tokenize.TokenError) as e:
         return [(0, f"cannot be read: {type(e).__name__}")]
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    files: list[str]
-
-
-def main(argv: list[str]) -> int:
-    """Name every seam in the files given.
-
-    Returns:
-        1 when any file has one, else 0.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt python-types-seams", description="Name every seam in the files given"
-    )
-    parser.add_argument("files", nargs="*", metavar="FILE")
-    args = parser.parse_args(argv, namespace=Args())
-    found = False
-    for arg in args.files:
-        for line, reason in findings(Path(arg)):
-            print(f"{arg}:{line}: {reason}")
-            found = True
-    return 1 if found else 0
