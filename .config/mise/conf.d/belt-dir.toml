@@ -9,7 +9,10 @@
 # `mise/config.toml`, so the statement exists when the belt's `[env]`
 # derives ORG_CANON_DIR, ORG_PYTHON and BASH_ENV from it, under
 # `mise env`, `mise exec` and an activated shell as under a task. Its
-# `config_root` is the repository's top from any directory in it. A
-# config file CI names wins, as it does over every carrier.
+# `config_root` is the repository's top from any directory in it.
+#
+# Unconditional (#2236): the canon's tree answers for itself under every
+# carrier, CI's included, so a MISE_GLOBAL_CONFIG_FILE naming another
+# tree's belt cannot answer a task in this one.
 [env]
-ORG_BELT_DIR = "{{ get_env(name='MISE_GLOBAL_CONFIG_FILE', default=config_root ~ '/mise/config.toml') | dirname }}"
+ORG_BELT_DIR = "{{ config_root }}/mise"

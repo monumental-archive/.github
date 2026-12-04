@@ -51,8 +51,8 @@ the one producer of the tracked-file list (`mise/tracked.sh`, #1986),
 and `org_tracked_has`, which asks it whether one path is tracked
 (#2013). It holds wherever `ORG_BELT_DIR` is stated (#2190): locally
 by the clone's `belt-dir.toml` beside its belt link, in the canon's
-checkout by its tracked file of that name, and in CI by
-`MISE_GLOBAL_CONFIG_FILE`. With no belt,
+checkout by its tracked file of that name under every carrier, and in
+a clone's CI by `MISE_GLOBAL_CONFIG_FILE`. With no belt,
 `BASH_ENV` is empty and nothing is sourced. A `sh` script never reads
 it.
 
