@@ -12,8 +12,8 @@ is logged; each row asserts the exact calls and the exact messages, so
 a row cannot pass by stopping somewhere else.
 
 gate_surface.py and jq are the real ones. Postgres provisioning is the
-one thing replaced: `org_pgrx_provision` only logs, because
-provisioning is pgrx-env.sh's to prove and needs a Postgres.
+one thing replaced: `belt pgrx-env provision` only logs, because
+provisioning is pgrx_env.py's to prove and needs a Postgres.
 
 GIT ENVIRONMENT IS SCRUBBED (#857): git exports GIT_DIR to hooks run in
 a linked worktree, and a fixture that inherited it would write into the
@@ -98,36 +98,30 @@ case "$*" in
 esac
 """
 CARGO_MUTANTS_STUB = "#!/usr/bin/env bash\nexit 99\n"
-# The real org_pgrx_major, read out of pgrx-env.sh rather than
-# written again here: its subshell is the property the rows rely on.
-WITH_MAJOR = re.search(
-    r"^org_pgrx_major\(\) \{.*?^\}\n",
-    (BELT / "pgrx-env.sh").read_text(encoding="utf-8"),
-    re.MULTILINE | re.DOTALL,
-)
-if WITH_MAJOR is None:
-    msg = "org_pgrx_major is gone from pgrx-env.sh"
-    raise LookupError(msg)
-PGRX_ENV_STUB = """
-org_pgrx_provision() {
-  local into=$1
-  shift
-  {
-    printf 'provision'
-    (($# == 0)) || printf ' [%s]' "$@"
-    printf '\\n'
-  } >> "${PLANT_LOG}"
-  printf -v "$into" '%s' "${PLANT_DEFAULT:-}"
-  return "${PLANT_PROVISION:-0}"
-}
-# The per-major ICU headers (#1774): the check answers PLANT_ICU_CHECK,
-# and the headers are a mark the stub cargo could show.
-org_pgrx_darwin_icu_check() { return "${PLANT_ICU_CHECK:-0}"; }
-org_pgrx_major_env() {
-  printf 'major %s\\n' "$1" >> "${PLANT_LOG}"
-  export BINDGEN_EXTRA_CLANG_ARGS="-Iicu-pg$1"
-}
-""" + WITH_MAJOR.group(0)
+# The belt's pgrx-env command (#1774, #1940): `provision` logs and names
+# PLANT_DEFAULT, answering PLANT_PROVISION; `check` answers
+# PLANT_ICU_CHECK; `env` logs its major and gives a mark the stub cargo
+# could show.
+PGRX_ENV_STUB = """import os
+
+
+def log(line):
+    with open(os.environ["PLANT_LOG"], "a", encoding="utf-8") as out:
+        out.write(line + "\\n")
+
+
+def main(argv):
+    if argv[0] == "provision":
+        log("provision")
+        print(os.environ.get("PLANT_DEFAULT", ""))
+        return int(os.environ.get("PLANT_PROVISION", "0"))
+    if argv[0] == "check":
+        return int(os.environ.get("PLANT_ICU_CHECK", "0"))
+    if argv[1]:
+        log(f"major {argv[1]}")
+        print(f"export BINDGEN_EXTRA_CLANG_ARGS=-Iicu-pg{argv[1]}")
+    return 0
+"""
 
 SURVIVOR = "src/lib.rs:12:5: replace answer -> u32 with 0"
 NAMES = [
@@ -245,7 +239,7 @@ class Planted:
             stub.write_text(body, encoding="utf-8")
             stub.chmod(0o755)
         belt_dir = self.plant_belt(
-            self.tmp / "belt", stubs={"pgrx-env.sh": PGRX_ENV_STUB}
+            self.tmp / "belt", stubs={"belt/pgrx_env.py": PGRX_ENV_STUB}
         )
         self.log = self.tmp / "log"
         self.log.touch()
