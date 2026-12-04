@@ -3360,9 +3360,8 @@ dir = "{{cwd}}"
 # gained the same barrier for the same reason, and a rule that covered
 # only publish.yml would have made the second one convention while
 # calling the first structural — the exact split #349 finding 1 was.
-# Each file is parsed on its own: the awk carries per-file state, and
-# one invocation over both would let one archetype's guard satisfy the
-# other's.
+# Each file is judged on its own (belt/release_phases.py, #2191): one
+# graph over both would let one archetype's guard satisfy the other's.
 #
 # Enforced, from the `# phase:` markers in each orchestrator:
 #   1. every job carries exactly one marker, from the closed vocabulary
