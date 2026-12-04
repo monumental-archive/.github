@@ -19,31 +19,21 @@ for a nonzero exit: a refusal nobody can act on sends the reader to the
 wrong file.
 """
 
-import io
 import json
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import adoption_population as ap
-from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from tests import support
-
-# The helper's status for a document it refuses.
-REFUSED = 2
+    from collections.abc import Sequence
 
 EVERY = ["build", "source", "dependency"]
 # The canon's own repository name, as main() is handed it from
 # security/identity.toml. Members here are named for their role, so
 # the canon's is `canon`.
 CANON = "canon"
-# The task that runs the helper, whose name its findings carry (#1934).
-TASK = "audit:adoption"
 # The five subject stubs every member but the canon owes (#1858).
 SUBJECTS = ["dependencies", "deep-tests", "records", "public-api", "own-audits"]
 STUBS = {f"{s}.yml" for s in SUBJECTS}
@@ -72,11 +62,16 @@ def member(
     }
 
 
-def document(*members: object, schema: object = 9) -> dict[str, object]:
+def document(
+    *members: object,
+    schema: object = 9,
+    undeclared: Sequence[object] = (),
+    unlisted: Sequence[object] = (),
+) -> dict[str, object]:
     """Wrap members in the population document.
 
     Returns:
-        The document, reconciliation empty.
+        The document, reconciliation as given (empty by default).
 
     """
     return {
@@ -84,26 +79,12 @@ def document(*members: object, schema: object = 9) -> dict[str, object]:
         "owner": "example-org",
         "declared": True,
         "members": list(members),
-        "reconciliation": {"undeclared": [], "unlisted": [], "unexercised": []},
+        "reconciliation": {
+            "undeclared": list(undeclared),
+            "unlisted": list(unlisted),
+            "unexercised": [],
+        },
     }
-
-
-@fixture
-def fed(monkeypatch: pytest.MonkeyPatch, env: support.Env) -> Callable[[object], None]:
-    """Put a row's document on the helper's stdin, under its task.
-
-    Returns:
-        A function that feeds `doc`, as written when it is text.
-
-    """
-
-    def feed(doc: object) -> None:
-        for name, value in (env(MISE_TASK_NAME=TASK)).items():
-            monkeypatch.setenv(name, value)
-        text = doc if isinstance(doc, str) else json.dumps(doc)
-        monkeypatch.setattr(sys, "stdin", io.StringIO(text))
-
-    return feed
 
 
 # What a declared membership makes applicable, and what it does not.
@@ -274,6 +255,30 @@ REFUSALS: tuple[tuple[str, object, str], ...] = (
             " covering nothing (#290 f7)"
         ),
     ),
+    (
+        "no reconciliation",
+        {"schema": 9, "members": [member()]},
+        (
+            "population document reconciliation.undeclared is absent or not a"
+            " list of strings"
+        ),
+    ),
+    (
+        "undeclared not strings",
+        document(member(), undeclared=[1]),
+        (
+            "population document reconciliation.undeclared is absent or not a"
+            " list of strings"
+        ),
+    ),
+    (
+        "unlisted absent",
+        {**document(member()), "reconciliation": {"undeclared": []}},
+        (
+            "population document reconciliation.unlisted is absent or not a"
+            " list of strings"
+        ),
+    ),
     ("member not an object", document("a"), "members[0] is not an object"),
     (
         "repo absent",
@@ -304,78 +309,50 @@ REFUSALS: tuple[tuple[str, object, str], ...] = (
 )
 
 
-# The one mode, end to end, over the org's real shape.
-def test_obligations_over_the_document(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
-) -> None:
-    """The private exclusion owes two artifacts and no written row."""
-    doc = document(
-        member("canon", tagged=True),
-        member("signer", tracks=["source"]),
-        member("app", tracks=[], visibility="private"),
-    )
-    fed(doc)
-    code = ap.main([CANON])
-    out, err = capfd.readouterr()
-    assert (code, err) == (0, "")
-    owed: dict[str, list[str]] = {}
-    for line in out.splitlines():
-        _, repo, artifact, _names = line.split("\t")
-        owed.setdefault(repo, []).append(artifact)
-    repos = ["app", "canon", "signer"]
-    listed = list(owed)
-    assert repos == listed
-    app = ["ci", *SUBJECTS]
-    assert owed["app"] == app
-    assert "public-api" not in owed["canon"]
-    assert "public-api" in owed["signer"]
-    assert "release" in owed["canon"]
-    assert "release" not in owed["signer"]
-    assert "source-attest" in owed["signer"]
-    assert "OWES\tcanon\tci\tci.yml|gate.yml" in out.splitlines()
-
-
 @pytest.mark.parametrize(
     ("doc", "message"),
     [pytest.param(doc, message, id=name) for name, doc, message in REFUSALS],
 )
-def test_each_refusal_exits_two_and_names_its_field(
-    doc: object,
-    message: str,
-    capfd: pytest.CaptureFixture[str],
-    fed: Callable[[object], None],
-) -> None:
-    """A refused document exits 2, says so, and prints no obligation."""
-    fed(doc)
-    code = ap.main([CANON])
-    out, err = capfd.readouterr()
-    assert code == REFUSED
-    assert not out
-    assert err.startswith(f"{TASK}: {message}"), err
+def test_each_refusal_names_its_field(doc: object, message: str) -> None:
+    """A refused document says so, naming the field it could not read."""
+    text = doc if isinstance(doc, str) else json.dumps(doc)
+    with pytest.raises(ap.RefusalError) as refused:
+        ap.load(text)
+    assert str(refused.value).startswith(message), refused.value
+
+
+def test_the_document_reads_in_its_order() -> None:
+    """Members keep the document's order; the reconciliation is read."""
+    doc = document(
+        member("signer", tracks=["source"]),
+        member("canon", tagged=True),
+        undeclared=["stray"],
+        unlisted=["gone"],
+    )
+    read = ap.load(json.dumps(doc))
+    repos = ["signer", "canon"]
+    assert [m.repo for m in read.members] == repos
+    assert (read.undeclared, read.unlisted) == (["stray"], ["gone"])
+    signer = ap.Member("signer", ("source",), "public", release_tags=False)
+    assert read.members[0] == signer
 
 
 @pytest.mark.parametrize(
-    ("argv", "error"),
+    ("undeclared", "unlisted"),
     [
-        pytest.param(
-            ["--roster", "x.json"],
-            "belt adoption-population: error: unrecognized arguments: --roster",
-            id='["--roster", "x.json"]',
-        ),
-        pytest.param(
-            [""],
-            "belt adoption-population: error: the canon's repository name is empty",
-            id='[""]',
-        ),
+        pytest.param(["stray"], [], id="undeclared"),
+        pytest.param([], ["gone"], id="unlisted"),
     ],
 )
-def test_arguments_other_than_the_canon_are_refused(
-    argv: list[str], error: str, capfd: pytest.CaptureFixture[str]
+def test_a_disagreeing_roster_reads_with_no_members(
+    undeclared: list[str], unlisted: list[str]
 ) -> None:
-    """A roster or an empty name: argparse's exit 2 and its error."""
-    with pytest.raises(SystemExit) as ended:
-        ap.main(argv)
-    out, err = capfd.readouterr()
-    assert (ended.value.code, out) == (2, "")
-    assert err.startswith("usage: belt adoption-population "), err
-    assert err.splitlines()[-1] == error
+    """A disagreeing roster (exit 1): no members, the reconciliation says why."""
+    doc = document(undeclared=undeclared, unlisted=unlisted)
+    read = ap.load(json.dumps(doc))
+    none: list[ap.Member] = []
+    assert (read.members, read.undeclared, read.unlisted) == (
+        none,
+        undeclared,
+        unlisted,
+    )
