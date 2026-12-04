@@ -1276,13 +1276,17 @@ def test_a_tree_with_nothing_to_fuzz_is_skipped(search_case: SearchCase) -> None
 
 
 def test_a_go_tree_with_no_fuzz_target_is_skipped(search_case: SearchCase) -> None:
-    """A module whose packages hold no Fuzz test is skipped, green."""
+    """A module whose packages hold no Fuzz test is skipped, green.
+
+    Nothing ran and nothing failed `go list`, so the skip stands (#2279).
+    """
     search_case.write("go.mod", "module example.com/x\n")
     search_case.env["STUB_GO_FAIL"] = "test -list"
     result = search_case.run_task("audit:go-fuzz")
-    assert (result.returncode, result.stdout) == (
+    assert (result.returncode, result.stdout, result.stderr) == (
         0,
         "audit:go-fuzz: no Go fuzz targets, skipped\n",
+        "",
     )
 
 
@@ -1356,17 +1360,20 @@ def test_a_go_step_that_fails_is_named(
 
 
 def test_a_package_go_cannot_place_is_not_searched(search_case: SearchCase) -> None:
-    """`go list -f {{.Dir}}` failing: the target is not run, as the shell had it.
+    """`go list -f {{.Dir}}` failing: the target is not run, and is red (#2279).
 
-    With no other target run, the run reads as having none.
+    With no other target run, the run is judged, not skipped: the
+    closing finding names the target go could not place.
     """
     search_case.go()
     search_case.env["STUB_GO_FAIL"] = "list -f"
     result = search_case.run_task("audit:go-fuzz")
-    assert (result.returncode, result.stdout) == (
-        0,
-        "audit:go-fuzz: no Go fuzz targets, skipped\n",
-    )
+    assert result.returncode == 1, result.stdout
+    assert "no Go fuzz targets, skipped" not in result.stdout
+    assert (
+        "audit:go-fuzz: failing target(s):"
+        " example.com/x/internal/policy.FuzzLoad(list)\n"
+    ) in result.stderr
     assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
 
 
