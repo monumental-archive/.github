@@ -595,7 +595,6 @@ class Verdict(NamedTuple):
     findings: list[str]  # red
     lowered: dict[int, int]  # debt line number -> the block's new count
     stale: set[int]  # debt line numbers naming no block over the ceiling
-    notices: list[str]  # printed, not red: a stale task entry (#2191)
 
 
 def measure(files: list[str]) -> list[tuple[str, Run, int]]:
@@ -691,7 +690,7 @@ def judge(files: list[str], debt: Path) -> Verdict:
             )
         else:
             findings.append(f"{at} names no run: block — remove the entry ({SETTLE})")
-    return Verdict(findings, lowered, stale, [])
+    return Verdict(findings, lowered, stale)
 
 
 def settled(text: str, verdict: Verdict) -> str:
@@ -770,11 +769,10 @@ TASK_HEADER = """\
 # ceiling that lint:task-shell holds, as the tree had it when the ceiling
 # landed. The list only shrinks. lint:task-shell is red on a body over
 # the ceiling that is not listed, on a listed body that grew past its
-# number. An entry whose body is gone or now fits is a notice, not a
-# red, until #2191 deletes this file. fix:task-shell lowers a number
-# that shrank and removes a stale entry. It writes entries only when
-# this file does not exist: new logic goes to a helper
-# (CONTRIBUTING.md, "Workflow shell").
+# number, and on an entry whose body is gone or now fits;
+# fix:task-shell lowers a number that shrank and removes a stale entry.
+# It writes entries only when this file does not exist: new logic goes
+# to a helper (CONTRIBUTING.md, "Workflow shell").
 #
 # One entry per line, four tab-separated fields: the config file that
 # declares the task (or the task file, for one no config declares), the
@@ -1213,10 +1211,6 @@ def judge_tasks(bodies: list[TaskBody], debt: Path) -> tuple[Verdict, list[Entry
             )
     lowered: dict[int, int] = {}
     stale: set[int] = set()
-    # A stale entry is a notice until #2191 deletes the debt file: box
-    # PRs deleting adjacent entries conflicted in the merge queue. The
-    # PR that deletes the file restores the red (#2191 item 7).
-    notices: list[str] = []
     for e in entries:
         at = f"{debt}:{e.lineno}: task '{e.step}' in {e.file}"
         n = weighed.get((e.file, e.step))
@@ -1226,15 +1220,15 @@ def judge_tasks(bodies: list[TaskBody], debt: Path) -> tuple[Verdict, list[Entry
             continue
         stale.add(e.lineno)
         if n is None:
-            notices.append(
+            findings.append(
                 f"{at} names no task body — remove the entry ({TASK_SETTLE})"
             )
         else:
-            notices.append(
+            findings.append(
                 f"{at} now fits the ceiling ({n} lines) — remove the entry "
                 f"({TASK_SETTLE})"
             )
-    return Verdict(findings, lowered, stale, notices), over
+    return Verdict(findings, lowered, stale), over
 
 
 def generated(over: list[Entry]) -> str:
@@ -1296,8 +1290,6 @@ def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
             f"{debt}:{n}: the body now holds {count} lines — {TASK_SETTLE} "
             "lowers the entry"
         )
-    for line in verdict.notices:
-        print(f"notice: {line}; a stale entry is not red until #2191 deletes {debt}")
     found = [*shaped, *nested(bodies), *verdict.findings]
     for line in found:
         writer.finding("", line)
