@@ -210,7 +210,7 @@ def main(argv: list[str]) -> int:
         usage or read error.
 
     """
-    # identity.sh names a missing field on stderr and prints nothing, so
+    # `belt identity` names a missing field on stderr and prints nothing, so
     # an empty owner or repository arrives here as "/x" or "x/".
     parser = argparse.ArgumentParser(
         prog="belt signer-pin",

@@ -41,8 +41,7 @@ FLOOR = ".coverage-floor"
 MUTATION = "tracking it adopts the leg; docs/tooling-verdicts.md says what it holds"
 ADOPT = "mise run coverage:adopt writes it"
 SKIPPED = f"{TASK}: ships none of Rust, Go, Python, TypeScript, skipped\n"
-GUARD = re.compile(r'^if ! org_tracked_has "\$\{(\w+)\}"', re.MULTILINE)
-# A leg that is a belt command names its adoption file in a constant.
+# Every leg is a belt command, naming its adoption file in a constant.
 SETUP = re.compile(r'^(?:SETUP|ADOPTION) = "([^"]+)"$', re.MULTILINE)
 
 
@@ -110,18 +109,12 @@ def guarded(text: str) -> str | None:
     """Read the file a mutation leg's guard skips without.
 
     Returns:
-        The value of the variable the leg's first `org_tracked_has`
-        guard reads, or None when the leg has no guard.
+        The value of the leg's `SETUP` or `ADOPTION` constant, or None
+        when the leg has none.
 
     """
     setup = SETUP.search(text)
-    if setup is not None:
-        return setup.group(1)
-    found = GUARD.search(text)
-    if found is None:
-        return None
-    assigned = re.search(rf'^{found.group(1)}="?([^"\s]+)"?$', text, re.MULTILINE)
-    return assigned.group(1) if assigned else None
+    return setup.group(1) if setup is not None else None
 
 
 def legs() -> dict[str, str]:
@@ -132,9 +125,7 @@ def legs() -> dict[str, str]:
 
     """
     return {
-        language.leg: (
-            (support.PACKAGE if language.leg.endswith(".py") else BELT) / language.leg
-        ).read_text(encoding="utf-8")
+        language.leg: (support.PACKAGE / language.leg).read_text(encoding="utf-8")
         for language in testing_adoption.LANGUAGES
     }
 
@@ -283,12 +274,12 @@ def test_the_table_matches_the_legs() -> None:
 def test_a_renamed_leg_file_is_red_by_name() -> None:
     """A planted copy whose Go leg guards on another file drifts, named."""
     texts = legs()
-    text = texts["mutants-go.sh"]
-    planted = text.replace('adoption=".gomuignore"', 'adoption=".gomutants"')
+    text = texts["mutants_go.py"]
+    planted = text.replace('ADOPTION = ".gomuignore"', 'ADOPTION = ".gomutants"')
     assert text != planted
-    texts["mutants-go.sh"] = planted
+    texts["mutants_go.py"] = planted
     expected: list[str] = [
-        "Go: the table names .gomuignore, mutants-go.sh guards on .gomutants"
+        "Go: the table names .gomuignore, mutants_go.py guards on .gomutants"
     ]
     assert expected == drift(texts)
 
@@ -296,10 +287,10 @@ def test_a_renamed_leg_file_is_red_by_name() -> None:
 def test_a_leg_without_a_guard_is_red() -> None:
     """A leg that lost its guard reads as no file, not as agreement."""
     texts = legs()
-    text = texts["mutants-rust.sh"]
-    unguarded = text.replace("org_tracked_has", "org_tracked")
+    text = texts["mutants_rust.py"]
+    unguarded = text.replace('ADOPTION = ".cargo/mutants.toml"', "")
     assert text != unguarded
-    texts["mutants-rust.sh"] = unguarded
-    line = "Rust: the table names .cargo/mutants.toml, mutants-rust.sh guards on None"
+    texts["mutants_rust.py"] = unguarded
+    line = "Rust: the table names .cargo/mutants.toml, mutants_rust.py guards on None"
     expected: list[str] = [line]
     assert expected == drift(texts)

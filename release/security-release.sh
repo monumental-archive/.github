@@ -44,7 +44,7 @@
 # said in an issue, once, rather than in a log nobody opens.
 #
 # Inputs (environment):
-#   PLAN               path to the release plan prepare-release.sh wrote
+#   PLAN               path to the release plan belt prepare-release wrote
 #   GITHUB_REPOSITORY  owner/name
 #   GH_TOKEN           read access to this repository; issues: write
 #                      when FILE_ISSUE is true
@@ -133,7 +133,7 @@ EOF
   no "${why}"
 }
 
-plan="${PLAN:?security-release: PLAN is unset — prepare-release.sh writes it}"
+plan="${PLAN:?security-release: PLAN is unset — belt prepare-release writes it}"
 repo="${GITHUB_REPOSITORY:?security-release: GITHUB_REPOSITORY is unset}"
 name="${repo#*/}"
 canon="${ORG_CANON_DIR:-.org-canon}"

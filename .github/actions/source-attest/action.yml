@@ -110,8 +110,8 @@ runs:
         . "${GITHUB_ACTION_PATH}/../../../mise/findings.sh"
         # Retried with backoff: the GitHub release download behind this
         # died twice on 2026-08-12 alone (#265). The retry shortens the
-        # window; the auto-heal in chain.sh is what makes losing it
-        # recoverable.
+        # window; the heal walk in `stele emit chain` is what makes
+        # losing it recoverable.
         for attempt in 1 2 3 4 5; do
           mise install "aqua:sigstore/cosign" "github:monumental-archive/stele" jq && break
           if [[ ${attempt} == 5 ]]; then
@@ -128,9 +128,9 @@ runs:
         # `dirname "${bin}"` of `mise which` — mise's own install tree,
         # derived from the locked toolbelt, with no input reaching it;
         # zizmor rates its own confidence Low for exactly that reason.
-        # Removing the write means teaching chain.sh and emit.sh to
-        # resolve cosign themselves, which is a larger change than the
-        # scope widening that surfaced this (#82).
+        # Removing the write means teaching every step that runs cosign
+        # or stele to resolve it through mise itself, which is a larger
+        # change than the scope widening that surfaced this (#82).
         for tool in cosign stele; do
           bin=$(mise which "${tool}")
           dirname "${bin}" >> "${GITHUB_PATH}"
@@ -212,6 +212,10 @@ runs:
     # one through TUF from the anchor pinned in the binary (stele#85,
     # #516) — the SIGPIPE-prone `gh attestation trusted-root | head -1`
     # dance and its head-is-the-root guess are retired.
+    #
+    # The step is one command, inline again (#2191): the genesis input
+    # goes to stele's own boolean flag, and the engine refuses every
+    # empty or missing input itself, so nothing here judges.
     - name: Emit the chain links and push the ledger
       if: ${{ inputs.stage == 'attest' }}
       shell: bash
@@ -220,5 +224,18 @@ runs:
         SA_ACTOR_ID: ${{ github.actor_id }}
         SA_GENESIS: ${{ inputs.genesis }}
         GH_TOKEN: ${{ github.token }}
-      run: '"${GITHUB_ACTION_PATH}/chain.sh"'
+      run: |
+        set -euo pipefail
+        stele emit chain \
+          --policy "${SA_CANON_ROOT}/slsa/verify-policy.json" \
+          --repo "${GITHUB_REPOSITORY}" \
+          --clone "${SA_REMOTE_URL:-https://github.com/${GITHUB_REPOSITORY}.git}" \
+          --committer "source-attest <source-attest@monumental-archive.github.io>" \
+          --rev "${GITHUB_SHA}" \
+          --claims "${SA_WORK}/claims.json" \
+          --actor "${SA_ACTOR}" \
+          --actor-id "${SA_ACTOR_ID}" \
+          --machinery-digest "${SA_CANON_REF}" \
+          --policy-uri "https://github.com/monumental-archive/.github/blob/${SA_CANON_REF}/slsa/verify-policy.json" \
+          --genesis="${SA_GENESIS}"
 ...

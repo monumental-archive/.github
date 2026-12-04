@@ -519,7 +519,7 @@ python = "3.15.2"
   "cargo-mutants",
 ] }
 # Mutation testing for Go (#1356): `audit:mutants`' Go leg,
-# mise/mutants-go.sh. Chosen over gremlins and go-mutesting on a
+# belt/mutants_go.py. Chosen over gremlins and go-mutesting on a
 # measured comparison (docs/tooling-verdicts.md): eleven kinds of mutant
 # gremlins cannot produce, and a compile check that keeps a mutant that
 # does not build out of the killed count.
@@ -2859,9 +2859,9 @@ description = "Every README shield re-checked against its source of truth (netwo
 dir = "{{cwd}}"
 # A badge is a fact computed by somebody else's service, earned once and
 # then trusted forever — exactly the claim shape this org refuses
-# everywhere else (#215). The walk lives in the delivered helper
-# (#1633); its header says what it checks and why. The guard stays here
-# so a repository that is not the canon skips by name.
+# everywhere else (#215). The walk is the belt's `audit-badges` command
+# (#1633, #2191); its docstring says what it checks and why. The guard
+# stays here so a repository that is not the canon skips by name.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/badges"
 
 [tasks."audit:bestpractices"]
@@ -3240,7 +3240,7 @@ dir = "{{cwd}}"
 # a temporary branch and waits for the required check to report THERE;
 # a stub without `merge_group` never runs on it, so every queued pull
 # request sits until the queue times it out. The ruleset that turns the
-# queue on is applied from settings/repo-baseline.sh, a different lever
+# queue on is applied by `belt repo-baseline`, a different lever
 # on a different day, so the trigger is required everywhere and ahead of
 # it — inert where no queue exists, and already in place where one
 # arrives.
@@ -3422,7 +3422,7 @@ dir = "{{cwd}}"
 # command, and the lab's literal sat frozen at the signer's FIRST commit
 # while its uses: line was bumped twice — every dispatch a guaranteed
 # identity mismatch, silently.
-# identity.sh fails closed on a missing field, so the helper is never
+# `belt identity` fails closed on a missing field, so the helper is never
 # handed an empty signer. The logic is belt/signer_pin.py (#1911).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/signer-pin"
 
@@ -3842,9 +3842,10 @@ dir = "{{cwd}}"
 # files (links followed) are copied to a scratch directory and only that
 # directory is handed to cargo fuzz run, so the lint never writes into
 # the tree's corpus and never replays an untracked local find. The
-# replay reuses the `-s none` build above, so nothing is rebuilt. That
-# half lives in fuzz-corpus.sh, the body being over lint:task-shell's
-# ceiling already.
+# replay reuses the `-s none` build above, so nothing is rebuilt. The
+# targets are `cargo fuzz list`'s, the same list counted and replayed.
+# The logic is `belt fuzz-corpus` (belt/fuzz_corpus.py, #2191), whose
+# copy the nightly search starts from too.
 # cargo-fuzz is asserted with a remedy, never installed mid-run — the
 # coverage:check/llvm-tools pattern.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/fuzz-build"
@@ -4278,10 +4279,9 @@ dir = "{{cwd}}"
 # Would the suite fail if the code were wrong? (#1336, property 1.)
 # Coverage counts a line as covered when a test runs it, whether or not
 # any test would notice a change to it; a mutation run changes it and
-# asks. One task, one leg per language, each leg its own delivered file
-# (mise/mutants-<language>.sh) or belt command (`mutants-<language>`),
-# so a language is ONE added name in the LEGS of `belt mutants`, the
-# task's command (#2191).
+# asks. One task, one leg per language, each leg its own belt command
+# (`mutants-<language>`), so a language is ONE added name in the LEGS of
+# `belt mutants`, the task's command (#2191).
 #
 # NEVER IN `ci` AND NEVER ON A PULL REQUEST: a mutation run repeats the
 # suite once per mutant. repo-mutants.yml runs it weekly: per language a
@@ -4364,7 +4364,7 @@ dir = "{{cwd}}"
 # and every field of CITATION.cff except two is a fact read from it or a
 # constant. The two human fields — title, and the concept-DOI identifier
 # recorded after the first mint — are preserved on regeneration, as are
-# version and date-released, which release/prepare-release.sh stamps.
+# version and date-released, which `belt prepare-release` stamps.
 # mint-doi.yml reads the rendered file for licence and creators, so the
 # permanent record can no longer contradict the tree that produced it
 # (the v0.22.1 sandbox record said MIT for a 0BSD repo, credited to a
@@ -4384,7 +4384,7 @@ dir = "{{cwd}}"
 # The enforcement half of the derivation (#316 finding 6): "citable" was
 # an unenforced adjective — release-lab passed mint-doi: true with no
 # CITATION.cff and every layer degraded quietly (the stub lint never
-# looked, prepare-release.sh skipped its stamping, mint-doi fell back to
+# looked, the prepare step skipped its stamping, mint-doi fell back to
 # crediting the machine account). Three silent skips and a published
 # record wrong twice over. This lint is the audit-claims contract
 # applied here: a repo whose release stub requests DOI minting MUST

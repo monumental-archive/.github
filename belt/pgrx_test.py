@@ -348,7 +348,7 @@ def measured_env(run: Run, root: str, env: Mapping[str, str]) -> dict[str, str]:
     # earlier build left (a version bump renames them all) joins the
     # figure with zero hits. Dependencies stay built. One caller per
     # directory per run, so no lock: the majors never share one.
-    if coverage_owner.clean(out) != 0:
+    if coverage_owner.clean(Path(target), out) != 0:
         raise RefusedError
     return out
 

@@ -1,11 +1,10 @@
 """Table tests for belt/rust_task.py, the Rust task helpers' shared steps.
 
-One row per branch, in this process. The belt is a directory of this
-file's own scripts, named by ORG_BELT_DIR: a `clippy-ladder.sh` whose
-functions answer from the row's variables. belt/pgrx_env.py's check and
-per-major provisioning are stand-ins that log and answer from them too,
-so a row says what each call was given and what it returned without a
-Mac or a Postgres; its derivation of the majors is the real one.
+One row per branch, in this process. The belt is an empty directory
+named by ORG_BELT_DIR. belt/pgrx_env.py's check and per-major
+provisioning are stand-ins that log and answer from the row's
+variables, so a row says what each call was given and what it
+returned without a Mac or a Postgres; its derivation of the majors is the real one.
 `mise` is a stub on PATH and ORG_PYTHON a stub interpreter; both log
 what they were asked.
 
@@ -21,7 +20,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import (
-    belt_scripts,
     gate_surface,
     pgrx_env,
     pgrx_postgres,
@@ -35,10 +33,9 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# Statuses the planted commands exit with, each its own: a command's,
-# the contradiction count's, and a compile under at_major's.
+# Statuses the planted commands exit with, each its own: a command's
+# and a compile under at_major's.
 FAILED = 3
-COUNT_FAILED = 4
 FAILED_AT_MAJOR = 7
 
 ALL: list[str] = ["--all-features"]
@@ -49,18 +46,6 @@ MISE_STUB = r"""#!/usr/bin/env bash
 printf 'mise %s\n' "$*" >> "${PLANT_DIR}/log"
 echo '[installed]'
 exit "${PLANT_MISE_STATUS:-0}"
-"""
-LADDER = r"""
-org_plant_stdin() {
-  cat > "${PLANT_DIR}/stdin"
-  printf '%s\n' "${PLANT_STDOUT:-}"
-  return "${PLANT_STDIN_STATUS:-0}"
-}
-org_clippy_ladder() { echo "-D warnings  -W x"; return "${PLANT_LADDER_STATUS:-0}"; }
-org_clippy_contradiction_count() {
-  echo " 2 "
-  return "${PLANT_COUNT_STATUS:-0}"
-}
 """
 RUSTUP_STUB = r"""#!/usr/bin/env bash
 [[ $* == "component list --installed" ]] || exit 99
@@ -151,7 +136,6 @@ class Planted:
         self.tmp = tmp_path
         self.belt = self.tmp / "belt"
         self.belt.mkdir()
-        (self.belt / "clippy-ladder.sh").write_text(LADDER, encoding="utf-8")
         bins = self.tmp / "bin"
         bins.mkdir()
         stubs = {
@@ -266,34 +250,6 @@ def test_a_component_is_had_when_a_line_starts_with_its_name() -> None:
     assert rust_task.has(listing, "rustfmt")
     assert not rust_task.has(listing, "host")
     assert not rust_task.has([], "clippy")
-
-
-def test_a_belt_call_sources_the_script_and_calls_the_function(
-    planted: Planted,
-) -> None:
-    """The function's status and output; stdin reaches it."""
-    os.environ |= {"PLANT_STDOUT": "16,17", "PLANT_STDIN_STATUS": "2"}
-    ladder = belt_scripts.script(planted.belt, "clippy-ladder.sh")
-    got = rust_task.belt_call(ladder, "org_plant_stdin", stdin="lines")
-    assert got == (2, "16,17\n")
-    assert (planted.tmp / "stdin").read_text(encoding="utf-8") == "lines"
-
-
-@pytest.mark.usefixtures("planted")
-def test_the_ladder_is_its_flags_and_its_count() -> None:
-    """The flags split into words, the count stripped."""
-    flags: list[str] = ["-D", "warnings", "-W", "x"]
-    assert (0, flags, "2") == rust_task.ladder()
-
-
-@pytest.mark.usefixtures("planted")
-def test_a_failed_ladder_stops_before_the_count() -> None:
-    """The ladder's status, no flags; a failed count is its status."""
-    os.environ["PLANT_LADDER_STATUS"] = "3"
-    assert rust_task.ladder() == (3, NOTHING, "")
-    os.environ |= {"PLANT_LADDER_STATUS": "0", "PLANT_COUNT_STATUS": str(COUNT_FAILED)}
-    status, _, _ = rust_task.ladder()
-    assert status == COUNT_FAILED
 
 
 def test_the_surface_is_gate_surfaces_reading_of_cargos_metadata(

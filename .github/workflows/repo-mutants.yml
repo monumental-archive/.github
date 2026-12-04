@@ -23,8 +23,8 @@
 # `stryker.config.json` for TypeScript),
 # and a repository that
 # adopts nothing has every leg skip clean by name. The belt's
-# `audit:mutants` task runs one leg per language (mise/mutants-*.sh;
-# Python's is `belt mutants-python`, #2177).
+# `audit:mutants` task runs one leg per language, each a belt command
+# (`belt mutants-<language>`, #2191).
 #
 # EACH LANGUAGE HAS ITS OWN JOBS (owner's ruling): a shard matrix and a
 # totals job per language, each running only its language's leg

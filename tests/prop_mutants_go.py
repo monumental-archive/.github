@@ -1,12 +1,12 @@
 """mutants_go.py's readers and survivor classes, on inputs nobody wrote.
 
 The properties of `test_mutants_go.py`'s fixed rows (#1555), over
-generated `git grep` hits, coverage profiles and gomu results:
+generated Go files, coverage profiles and gomu results:
 
-- Round trip (T): a `//mutants:equivalent` comment `git grep -n`
-  reports reads back as its path, line, mutator and reason, and names
-  its own line as the site when code precedes it, the next line when
-  it stands alone.
+- Round trip (T): a `//mutants:equivalent` comment in a file's text
+  reads back as its path, line, mutator and reason, and names its own
+  line as the site when code precedes it, the next line when it stands
+  alone; a line without one reads as nothing.
 - Round trip (T): a `set`-mode profile's executed blocks read back as
   line ranges under the file's path from the root; a block never
   executed, or in a package outside the shard, is dropped.
@@ -20,9 +20,6 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import tempfile
-from pathlib import Path
-
 from hypothesis import strategies as st
 
 from belt import mutants_go as mg
@@ -34,25 +31,24 @@ PATH = st.lists(SEGMENT, min_size=1, max_size=3).map(lambda p: "/".join(p) + ".g
 KIND = st.from_regex(r"[A-Z][A-Za-z]{2,10}", fullmatch=True)
 REASON = st.from_regex(r"[a-z][a-z ,.]{0,30}", fullmatch=True).map(str.strip)
 CODE = st.sampled_from(["", "\t", "\tx := a + b ", "\treturn n "])
-Hit = tuple[str, int, str, str, str]
+Line = tuple[str, str, str] | None
 Profile = tuple[str, dict[str, str], dict[str, list[range]]]
 
 
-# A grep hit reads back as the comment it found.
-@given(st.lists(st.tuples(PATH, st.integers(1, 9999), CODE, KIND, REASON), max_size=5))
-def test_hits_read_back(hits: list[Hit]) -> None:
-    """Path, line, site, mutator and reason."""
+# A record in a file reads back as the comment written.
+@given(PATH, st.lists(st.one_of(st.none(), st.tuples(CODE, KIND, REASON)), max_size=8))
+def test_records_read_back(path: str, lines: list[Line]) -> None:
+    """Path, line, site, mutator and reason; a plain line is no record."""
     text = "".join(
-        f"{p}:{n}:{code}{mg.MARK} {kind} {reason}\n"
-        for p, n, code, kind, reason in hits
+        "\tx++\n" if line is None else f"{line[0]}{mg.MARK} {line[1]} {line[2]}\n"
+        for line in lines
     )
-    with tempfile.TemporaryDirectory() as scratch:
-        (Path(scratch) / "records.txt").write_text(text, encoding="utf-8")
-        got = mg.read_records(Path(scratch))
+    got = mg.records_in(path, text)
     read = [(r.path, r.line, r.site, r.kind, r.reason) for r in got]
     written = [
-        (p, n, n if code.strip() else n + 1, kind, reason)
-        for p, n, code, kind, reason in hits
+        (path, n, n if line[0].strip() else n + 1, line[1], line[2])
+        for n, line in enumerate(lines, 1)
+        if line is not None
     ]
     assert read == written
 
@@ -102,9 +98,7 @@ profile = st.composite(draw_profile)
 def test_profile_reads_back(drawn: Profile) -> None:
     """Count-zero and foreign blocks dropped; the rest as ranges."""
     text, packages, expected = drawn
-    with tempfile.TemporaryDirectory() as scratch:
-        (Path(scratch) / "cover.out").write_text(text, encoding="utf-8")
-        assert mg.read_coverage(Path(scratch), packages) == expected
+    assert mg.read_coverage(text, packages) == expected
 
 
 # A path from the root, either way the root is spelt.

@@ -2,17 +2,14 @@
 
 lint:msrv's body (belt/msrv_lint.py) and lint:rust's and fix:rust's
 (belt/rust_lint.py) run the same steps around their own: the belt and
-its Python for its other helpers, a command with this process's streams
-or read, a function of a belt shell script called through bash, the
-gate's features and compile surface, the installed components, the
-clippy ladder, and the pgrx derivation and provisioning. Written once
-here, so the helpers cannot drift apart on any of them. The tree's
-workspaces are belt/rust_workspaces.py's `resolved()` (#2004, #2011).
+its Python for its other helpers, a command with this process's
+streams or read, the gate's features and compile surface, the installed
+components, and the pgrx derivation and provisioning. Written once
+here, so the helpers cannot drift apart on any of them. The tree's workspaces are
+belt/rust_workspaces.py's `resolved()` (#2004, #2011), and the clippy
+ladder is belt/clippy_ladder.py's.
 
-The ladder stays in mise/clippy-ladder.sh, written once for every task
-that needs it, shell and Python alike; this module calls its functions
-through bash rather than restating them. The pgrx steps are
-belt/pgrx_env.py's, called in process (#2191).
+The pgrx steps are belt/pgrx_env.py's, called in process (#2191).
 
 Imported, never run; stdlib only.
 """
@@ -29,18 +26,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import gate_surface, pgrx_env, pgrx_postgres
-from belt.belt_scripts import script
 from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-BASH = shutil.which("bash") or "bash"
-# The flags every task file opens with (`set -euo pipefail`, #2189), for
-# the belt functions this module calls: they ran under them in the tasks.
-SHELL = [BASH, "--norc", "-euo", "pipefail", "-c"]
-# Source a belt script, then call one of its functions with the rest.
-CALL = '. "$1" && shift && "$@"'
 POSTGRES = "aqua:theseus-rs/postgresql-binaries"
 PIN = 'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }'
 NO_CARGO = "Cargo.toml present but cargo missing — pin rust in mise.toml"
@@ -121,16 +111,6 @@ def call(
     finally:
         sys.stdin = saved
     return status, out.getvalue()
-
-
-def belt_call(path: Path, *call: str, stdin: str = "") -> tuple[int, str]:
-    """Call a function of a belt shell script, named by `script()` (#2037).
-
-    Returns:
-        Its exit status and its standard output.
-
-    """
-    return output([*SHELL, CALL, "belt", str(path), *call], stdin)
 
 
 def features() -> list[str]:
@@ -239,29 +219,6 @@ def has(components: list[str], name: str) -> bool:
 
     """
     return any(line.startswith(name) for line in components)
-
-
-def ladder() -> tuple[int, list[str], str]:
-    """Read the org's one clippy ladder, from mise/clippy-ladder.sh.
-
-    THE LADDER LIVES IN THE BELT'S clippy-ladder.sh (#813). It moved the
-    day a SECOND task acquired the same obligation: `lint:pg-clippy`
-    sets this exact level on the pgrx crate the gate never compiled, and
-    a second copy of a ten-name list is the drift #752 recorded — the
-    list said ten and the prose above it said nine.
-
-    Returns:
-        The status, the flags that ride clippy's `--`, and the count of
-        named contradictions.
-
-    """
-    status, flags = belt_call(script(belt(), "clippy-ladder.sh"), "org_clippy_ladder")
-    if status != 0:
-        return status, [], ""
-    status, count = belt_call(
-        script(belt(), "clippy-ladder.sh"), "org_clippy_contradiction_count"
-    )
-    return status, flags.split(), count.strip()
 
 
 def surface(cargo: str, where: Sequence[str] = ()) -> tuple[int, str]:

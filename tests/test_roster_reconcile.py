@@ -1,6 +1,6 @@
 """Table tests for roster-reconcile.sh, the population guard's comparison.
 
-#680: repo-baseline.sh and audit:org-pins each asserted the org's size
+#680: the repository baseline and audit:org-pins each asserted the org's size
 as a hand-written count beside the roster that already names every
 member. Both now reconcile the token's listing against the roster BY
 NAME through this one helper, so a row here covers both guards.

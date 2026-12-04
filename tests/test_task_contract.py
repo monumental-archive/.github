@@ -8,10 +8,10 @@ collects it — each `depends` entry, a `*` matching within one colon
 group — over the tasks the belt defines, and no task it reaches may be
 an `audit:*` task or run a mutation leg.
 
-The `audit:mutants` half: every delivered leg, `mise/mutants-*.sh` or
-the belt's `mutants-<language>`, is named exactly once in the LEGS of
-the task's command, `belt mutants` (#2191), so a leg file nobody runs
-cannot exist and a language is one added name (#1336's shared shape);
+The `audit:mutants` half: every delivered leg, the belt's
+`mutants-<language>`, is named exactly once in the LEGS of the task's
+command, `belt mutants` (#2191), so a leg module nobody runs cannot
+exist and a language is one added name (#1336's shared shape);
 tests/test_mutants.py holds MUTANTS_LEG's selection.
 
 `test` once per gate (#1667): `ci` depends on the repository's `test`
@@ -336,20 +336,16 @@ def test_a_missing_leg_is_named() -> None:
 
 
 def leg_files() -> list[str]:
-    """Name the delivered legs: mise/mutants-<language>.sh, belt mutants-<language>.
+    """Name the delivered legs: belt mutants-<language>.
 
     Returns:
         The languages, sorted.
 
     """
-    # A shell leg may keep its own helper in the package (mutants_go.py
-    # beside mutants-go.sh); a language with no shell leg is a command.
-    shell = {path.stem.removeprefix("mutants-") for path in BELT.glob("mutants-*.sh")}
-    package = {
+    return sorted(
         path.stem.removeprefix("mutants_")
         for path in support.PACKAGE.glob("mutants_*.py")
-    }
-    return sorted(shell | package)
+    )
 
 
 # Every delivered leg is one name of `audit:mutants`, run on its own.

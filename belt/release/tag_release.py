@@ -94,17 +94,9 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, findings, typed_std
+from belt.release.notes import GROUPS, ORDER
 from belt.release.pgrx import previous_release
 
-GROUPS = (
-    "feat=Added,fix=Fixed,perf=Performance,refactor=Changed"
-    ",docs=Documentation,test=Testing,build=Build,ci=CI"
-    ",chore(deps)=Dependencies,revert=Reverted"
-)
-ORDER = (
-    "Breaking,Added,Changed,Fixed,Performance,Documentation"
-    ",Testing,Build,CI,Dependencies,Reverted"
-)
 WORKFLOW_REFUSAL = "refusing to allow a GitHub App to create or update workflow"
 
 
