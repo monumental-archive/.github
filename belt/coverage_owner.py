@@ -37,15 +37,18 @@ directory before cargo first builds there, so without the tag every
 later clean of it was refused. A restored cache that holds such an
 untagged directory is tagged at its next claim.
 
-    belt coverage-owner clean
+    belt coverage-owner clean <target-dir>
 
-runs `cargo llvm-cov clean --workspace` in the claimed directory
-(`CARGO_TARGET_DIR`) and is red when the clean did not happen.
+runs `cargo llvm-cov clean --workspace` in the claimed directory, as
+`CARGO_TARGET_DIR`, and is red when the clean did not happen; `clean`
+is the same in process, for `measured` (#2191).
 cargo-llvm-cov reports a `cargo clean` that failed only as a warning
 and exits 0, so the stale workspace executables the clean exists to
 remove (#2061) stayed and joined the figure with zero hits: edtf's
 release measured 72% on a suite that holds its 90% floor.
 """
+
+from __future__ import annotations
 
 import argparse
 import fcntl
@@ -54,8 +57,12 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import findings
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 OWNER = ".org-coverage-owner"
 LOCK = ".org-coverage-owner.lock"
@@ -129,23 +136,30 @@ def claim(target: Path, run: str) -> str | None:
     return None
 
 
-def clean() -> int:
-    """Run the workspace clean, red when cargo refused or failed it.
+def clean(target: Path, env: Mapping[str, str]) -> int:
+    """Clean the workspace out of `target`, red when cargo refused or failed it.
+
+    `env` is cargo's environment, `target` its CARGO_TARGET_DIR.
 
     Returns:
         0 when the clean ran; else 1, or cargo-llvm-cov's own status.
 
     """
-    done = subprocess.run(CLEAN, stderr=subprocess.PIPE, text=True, check=False)
+    done = subprocess.run(
+        CLEAN,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+        env={**env, "CARGO_TARGET_DIR": str(target)},
+    )
     sys.stderr.write(done.stderr)
     if done.returncode != 0:
         return done.returncode
     refused = [ln for ln in done.stderr.splitlines() if ln.startswith(FAILED)]
     if refused:
-        target = os.environ.get("CARGO_TARGET_DIR", "")
         findings.finding(
             "",
-            f"the workspace clean of {target or 'the build directory'} did not"
+            f"the workspace clean of {target} did not"
             " happen — its old executables would join the figure with zero"
             " hits (#2061): cargo-llvm-cov reported the failure above as a"
             " warning",
@@ -176,7 +190,8 @@ def parse(argv: list[str] | None) -> Args:
     one = sub.add_parser("claim", help="claim a build directory for a run")
     one.add_argument("target", type=Path, help="the build directory measured into")
     one.add_argument("run", help="this run's directory (ORG_COVERAGE_RUN)")
-    sub.add_parser("clean", help="clean the workspace out of CARGO_TARGET_DIR")
+    out = sub.add_parser("clean", help="clean the workspace out of a build directory")
+    out.add_argument("target", type=Path, help="the build directory measured into")
     return parser.parse_args(argv, namespace=Args())
 
 
@@ -190,7 +205,7 @@ def main(argv: list[str]) -> int:
     """
     args = parse(argv)
     if args.command == "clean":
-        return clean()
+        return clean(args.target, os.environ)
     try:
         held = claim(args.target, args.run)
     except OSError as err:

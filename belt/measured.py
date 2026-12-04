@@ -378,11 +378,11 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
     executable in the directory, so one an earlier build left and this
     run did not overwrite (a version bump renames them all) joins the
     figure with zero hits, and a restored cache or an earlier run cannot
-    add its profiles. Dependencies stay built. once.py runs the clean
-    under a lock on the run's marker, so a second call in the same run
-    keeps the first one's work, and a call starting beside the first
-    waits for its clean to finish rather than building into a directory
-    the clean is emptying. A clean cargo refused is red by name:
+    add its profiles. Dependencies stay built. once.py runs the clean,
+    in this process, under a lock on the run's marker, so a second call
+    in the same run keeps the first one's work, and a call starting
+    beside the first waits for its clean to finish rather than building
+    into a directory the clean is emptying. A clean cargo refused is red by name:
     cargo-llvm-cov reports it as a warning (#2070).
 
     Raises:
@@ -412,8 +412,7 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
     target = env["CARGO_TARGET_DIR"]
     if coverage_owner.main(["claim", target, str(run)]) != 0:
         raise RefusedError
-    clean = [sys.executable, "-I", str(BELT), "coverage-owner", "clean"]
-    if once.once(run / "rust", clean, env=env) != 0:
+    if once.once(run / "rust", lambda: coverage_owner.clean(Path(target), env)) != 0:
         raise RefusedError
 
 
