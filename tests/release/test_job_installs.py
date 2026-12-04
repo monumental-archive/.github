@@ -190,11 +190,13 @@ CALLER_COMMANDS = {
     "postgresql-binaries": "postgresql-binaries",
 }
 
-# Calls a tool's name never appears in: the Postgres a pgrx task runs is
-# located by `belt pgrx-postgres` from `mise ls` and handed to pgrx as a
-# clone's pg_config (#1940), both by path.
-PROVISIONS = {
-    r"belt[\"']?\s+pgrx-postgres\b": ["postgresql-binaries"],
+# Calls a tool's name never appears in, keyed by the belt module that
+# makes them: the Postgres a pgrx task runs is located by
+# belt/pgrx_postgres.py from `mise ls`, called in process (#2191), and
+# handed to pgrx as a clone's pg_config (#1940), both by path. A job
+# that follows the module needs the install.
+MODULE_PROVISIONS = {
+    "belt/pgrx_postgres.py": ["postgresql-binaries"],
 }
 
 # What stele execs, read from its source (internal/cargo, internal/osv,
@@ -651,7 +653,8 @@ def followed(module: Path, seen: set[str], *, env: support.Env) -> str:
     (#1499), and the `;` keeps CARGO_SUB from pairing two. Only the
     scripts it hands `script()` and the strings its subprocess calls run
     are followed (#2037), and the modules it imports, whose code it runs
-    in its own process (#2177).
+    in its own process (#2177). A module that provisions a tool by path
+    (MODULE_PROVISIONS) adds that tool's name.
 
     Returns:
         The commands and followed code of the module and its imports,
@@ -665,6 +668,7 @@ def followed(module: Path, seen: set[str], *, env: support.Env) -> str:
     source = module.read_text("utf-8")
     runs = python_code(source, rel)
     out = [f"{c};" for c in sorted(runs.commands)]
+    out += [f"{c};" for c in MODULE_PROVISIONS.get(rel, [])]
     out.append(scripts("\n".join(runs.scripts + runs.tasks), seen, env=env))
     out += [
         followed(imported, seen, env=env)
@@ -790,7 +794,7 @@ def calls(job: Job, *, carries: bool, env: support.Env) -> tuple[set[str], set[s
     body += "\n" + scripts(body, set(), env=env)
     commands = {m.group(1) for m in CARGO_SUB.finditer(body)}
     commands = {f"cargo-{c}" for c in commands}
-    for pattern, execs in [*STELE_EXECS.items(), *PROVISIONS.items()]:
+    for pattern, execs in STELE_EXECS.items():
         if re.search(pattern, body):
             commands.update(execs)
     names = set(belt_tools()) | set(CALLER_COMMANDS)
