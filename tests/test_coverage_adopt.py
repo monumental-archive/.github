@@ -1,0 +1,404 @@
+"""Table tests for `belt coverage-adopt`, coverage:adopt's two steps (#1667, #2191).
+
+Each row plants a git tree and a belt whose measuring scripts
+(`coverage-measure.sh`, `coverage-go-branches.sh`) are stubs that log
+how they were called and print the row's planted lines, then calls the
+command's `main` in this process from the tree and asserts its status,
+stdout and stderr. The floor itself is written by coverage_floor's
+writer, for real: `start`'s refusal and its empty floor, `write`'s
+nothing-to-measure, each leg it adds by what the tree tracks, a
+measuring script's failure, a git that cannot answer, and the step a
+caller must name.
+
+The whole measurement, through the real scripts, is held by the
+coverage:adopt rows of tests/test_coverage_tasks.py,
+tests/test_coverage_branches.py and tests/test_coverage_go_branches.py,
+which run the task's file.
+"""
+
+import os
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import coverage_adopt
+from belt.testing.typed_pytest import fixture
+from tests import support
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+# A measuring script: logs its arguments, ORG_COVERAGE_DISCOVER and the
+# task it reports for, prints the lines planted for its selector, and
+# exits with STUB_FAIL's status where the row names its selector there.
+MEASURE = """\
+#!/usr/bin/env bash
+selector=${2:-all}
+echo "${0##*/} $* discover=${ORG_COVERAGE_DISCOVER:-} task=${MISE_TASK_NAME:-}" \\
+  >> "${STUB_LOG}"
+[[ ${STUB_FAIL:-} != "${selector}" ]] || exit 3
+case "${selector}" in
+  probe) printf '%s' "${STUB_PROBE:-}" ;;
+  all) printf '%s\\n\\n' "${STUB_LEGS:-}" ;;
+  pgrx) printf '%s' "${STUB_PGRX:-}" ;;
+  rust-branches) echo "rust-branches 77.0" ;;
+  *) exit 99 ;;
+esac
+"""
+GO_BRANCHES = """\
+#!/usr/bin/env bash
+echo "${0##*/} $* discover=${ORG_COVERAGE_DISCOVER:-} task=${MISE_TASK_NAME:-}" \\
+  >> "${STUB_LOG}"
+[[ ${STUB_FAIL:-} != go-branches ]] || exit 4
+echo "go-branches 80.0"
+"""
+# `mise tasks info test --json`: the planted test task, where there is one.
+MISE = f"""\
+#!{sys.executable}
+import os, sys
+if sys.argv[1:] == ["tasks", "info", "test", "--json"] and os.environ.get("STUB_TEST"):
+    print('{{"name": "test", "run": ["pytest"]}}')
+    sys.exit(0)
+print("mise ERROR no task test found", file=sys.stderr)
+sys.exit(1)
+"""
+
+
+class Planted:
+    """A git tree, a belt with stub measuring scripts, and a stub mise."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        belt: support.Belt,
+        track: support.Track,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Plant the tree and the belt, and run from the tree under no task."""
+        self.tree = tmp_path / "tree"
+        self.tree.mkdir()
+        self.log = tmp_path / "calls.log"
+        self.monkeypatch = monkeypatch
+        self.track = track
+        belt_dir = belt(
+            tmp_path / "canon",
+            stubs={
+                "coverage-measure.sh": MEASURE,
+                "coverage-go-branches.sh": GO_BRANCHES,
+            },
+        )
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "mise").write_text(MISE, encoding="utf-8")
+        (bin_dir / "mise").chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("ORG_BELT_DIR", str(belt_dir))
+        monkeypatch.setenv("STUB_LOG", str(self.log))
+        monkeypatch.setenv("ORG_FINDINGS", "")
+        # Recorded first, so the name `main` defaults is undone.
+        monkeypatch.setenv("MISE_TASK_NAME", "")
+        monkeypatch.delenv("MISE_TASK_NAME")
+        monkeypatch.chdir(self.tree)
+
+    def files(self, *names: str) -> None:
+        """Plant and track `names` in the tree."""
+        for name in names:
+            (self.tree / name).write_text("planted\n", encoding="utf-8")
+        self.track(self.tree)
+
+    def calls(self) -> list[str]:
+        """Read the measuring scripts' log.
+
+        Returns:
+            One line per call, in order.
+
+        """
+        if not self.log.exists():
+            return []
+        return self.log.read_text(encoding="utf-8").splitlines()
+
+    def floor(self) -> str | None:
+        """Read the tree's floor file.
+
+        Returns:
+            Its text, or None when there is none.
+
+        """
+        path = self.tree / ".coverage-floor"
+        return path.read_text(encoding="utf-8") if path.exists() else None
+
+
+@fixture
+def planted(
+    tmp_path: Path,
+    belt: support.Belt,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Planted:
+    """Give each row its own Planted.
+
+    Returns:
+        The row's Planted.
+
+    """
+    return Planted(tmp_path, belt, track, monkeypatch)
+
+
+def said(capfd: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
+    """Run the command and read what it printed.
+
+    Returns:
+        The status, stdout and stderr.
+
+    """
+    status = coverage_adopt.main(list(argv))
+    out, err = capfd.readouterr()
+    return status, out, err
+
+
+def call(script: str, *args: str, discover: bool = False) -> str:
+    """Render one log line the stubs write.
+
+    Returns:
+        The line, the step's label first, as the scripts are called.
+
+    """
+    named = " ".join(["coverage:adopt", *args])
+    return f"{script} {named} discover={'1' if discover else ''} task=coverage:adopt"
+
+
+USAGE = 2  # argparse's status for a command line it refuses
+WRONG: list[list[str]] = [[], ["adopt"]]
+PROBED = call("coverage-measure.sh", "probe", discover=True)
+ALL = call("coverage-measure.sh", discover=True)
+PGRX = call("coverage-measure.sh", "pgrx")
+
+
+def test_start_without_a_test_task_is_red_and_creates_nothing(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No `test` task: refused by name, with the command that measures."""
+    planted.files("helper.py")
+    want = (
+        1,
+        "",
+        (
+            "coverage:adopt: no test task — adoption measures the repository's own"
+            " test run;\n"
+            '  define one whose test command runs through "${ORG_PYTHON:?'
+            '${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured\n'
+        ),
+    )
+    assert (want, None) == (said(capfd, "start"), planted.floor())
+
+
+def test_start_without_mise_is_red_as_no_test_task(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A mise that cannot be asked answers no `test` task, as the shell's did."""
+    monkeypatch.setenv("STUB_TEST", "1")
+    monkeypatch.setenv("PATH", "")
+    status, out, err = said(capfd, "start")
+    assert (status, out, planted.floor()) == (1, "", None)
+    assert err.startswith("coverage:adopt: no test task"), err
+
+
+def test_start_leaves_an_empty_floor_to_measure(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tree with a `test` task and no floor gets an empty one (#1667)."""
+    monkeypatch.setenv("STUB_TEST", "1")
+    assert (said(capfd, "start"), planted.floor()) == ((0, "", ""), "")
+
+
+def test_start_keeps_a_floor_the_tree_has(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An existing floor is left as it stands; `write` re-derives it."""
+    monkeypatch.setenv("STUB_TEST", "1")
+    (planted.tree / ".coverage-floor").write_text("kept\n", encoding="utf-8")
+    assert (said(capfd, "start"), planted.floor()) == ((0, "", ""), "kept\n")
+
+
+def test_write_with_nothing_measurable_says_so_and_writes_nothing(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The probe names no leg: nothing to measure, and only the probe ran."""
+    planted.files("README.md")
+    want = (
+        0,
+        (
+            "coverage:adopt: no measurable language (go.mod, Cargo.toml, tracked"
+            " *.py with a test task, package.json with vitest, or a floor recording"
+            " its legs), nothing to measure\n"
+        ),
+        "",
+    )
+    assert (said(capfd, "write"), planted.calls(), planted.floor()) == (
+        want,
+        [PROBED],
+        None,
+    )
+
+
+def test_write_derives_the_floor_from_every_leg(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Python tree: the legs, measured with discovery, written as the floor."""
+    planted.files("helper.py")
+    monkeypatch.setenv("STUB_PROBE", "python")
+    monkeypatch.setenv("STUB_LEGS", "python 90.0\npython-branches 85.0")
+    want = (
+        0,
+        (
+            "coverage-floor: adopted .coverage-floor: python 88.0 (measured 90.0),"
+            " python-branches 83.0 (measured 85.0)\n"
+        ),
+        "",
+    )
+    assert (said(capfd, "write"), planted.calls()) == (want, [PROBED, ALL, PGRX])
+    assert "python 88.0\n" in (planted.floor() or "")
+
+
+def test_write_adds_each_pgrx_major(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pgrx selector's lines join the legs (#1656)."""
+    planted.files("helper.py")
+    monkeypatch.setenv("STUB_PROBE", "python")
+    monkeypatch.setenv("STUB_LEGS", "python 90.0")
+    monkeypatch.setenv("STUB_PGRX", "pgrx-pg17 95.0\n")
+    status, out, _ = said(capfd, "write")
+    assert (status, out) == (
+        0,
+        (
+            "coverage-floor: adopted .coverage-floor: python 88.0 (measured 90.0),"
+            " pgrx-pg17 90 (measured 95.0)\n"
+        ),
+    )
+
+
+def test_write_without_the_nightly_writes_no_rust_branches_line(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cargo.toml with no FUZZ_TOOLCHAIN: said, and the selector never runs."""
+    planted.files("Cargo.toml")
+    monkeypatch.setenv("STUB_PROBE", "rust")
+    monkeypatch.setenv("STUB_LEGS", "rust 90.0")
+    status, out, _ = said(capfd, "write")
+    assert (status, out, planted.calls()) == (
+        0,
+        (
+            "coverage:adopt: no FUZZ_TOOLCHAIN declared, so no rust-branches line"
+            " (branch coverage needs the dated nightly)\n"
+            "coverage-floor: adopted .coverage-floor: rust 88.0 (measured 90.0)\n"
+        ),
+        [PROBED, ALL, PGRX],
+    )
+
+
+def test_write_with_the_nightly_adds_the_rust_branches_line(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cargo.toml and FUZZ_TOOLCHAIN: the rust-branches line is measured (#1359)."""
+    planted.files("Cargo.toml")
+    monkeypatch.setenv("STUB_PROBE", "rust")
+    monkeypatch.setenv("STUB_LEGS", "rust 90.0")
+    monkeypatch.setenv("FUZZ_TOOLCHAIN", "nightly-2026-11-01")
+    status, out, _ = said(capfd, "write")
+    assert (status, out, planted.calls()) == (
+        0,
+        (
+            "coverage-floor: adopted .coverage-floor: rust 88.0 (measured 90.0),"
+            " rust-branches 75.0 (measured 77.0)\n"
+        ),
+        [PROBED, ALL, PGRX, call("coverage-measure.sh", "rust-branches")],
+    )
+
+
+def test_write_adds_the_go_branches_line_where_go_mod_is(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Go tree: gobco's line is measured beside the legs (#1546)."""
+    planted.files("go.mod")
+    monkeypatch.setenv("STUB_PROBE", "go")
+    monkeypatch.setenv("STUB_LEGS", "go 95.0")
+    status, out, _ = said(capfd, "write")
+    assert (status, out, planted.calls()) == (
+        0,
+        (
+            "coverage-floor: adopted .coverage-floor: go 90 (measured 95.0),"
+            " go-branches 78.0 (measured 80.0)\n"
+        ),
+        [PROBED, ALL, PGRX, call("coverage-go-branches.sh")],
+    )
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ("probe", 3, [PROBED]),
+        ("all", 3, [PROBED, ALL]),
+        ("pgrx", 3, [PROBED, ALL, PGRX]),
+        ("go-branches", 4, [PROBED, ALL, PGRX, call("coverage-go-branches.sh")]),
+    ],
+)
+def test_a_failing_measurement_is_the_steps_status_and_writes_nothing(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: tuple[str, int, list[str]],
+) -> None:
+    """A measuring script that fails ends the step with its own status."""
+    failing, status, ran = failure
+    planted.files("go.mod")
+    monkeypatch.setenv("STUB_PROBE", "go")
+    monkeypatch.setenv("STUB_LEGS", "go 95.0")
+    monkeypatch.setenv("STUB_FAIL", failing)
+    assert (said(capfd, "write"), planted.calls(), planted.floor()) == (
+        (status, "", ""),
+        ran,
+        None,
+    )
+
+
+def test_a_git_that_cannot_answer_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether Cargo.toml is tracked is never read as absent (#2013)."""
+    planted.files("helper.py")
+    monkeypatch.setenv("STUB_PROBE", "python")
+    monkeypatch.setenv("STUB_LEGS", "python 90.0")
+    monkeypatch.setenv("GIT_DIR", str(planted.tree / "nowhere"))
+    want = (
+        1,
+        "",
+        (
+            "coverage:adopt: git could not say whether Cargo.toml is tracked"
+            f" (exit {support.GIT_FATAL})\n"
+        ),
+    )
+    assert (said(capfd, "write"), planted.floor()) == (want, None)
+
+
+def test_the_task_mise_named_is_kept(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under mise the step reports as its own task, and its scripts inherit it."""
+    planted.files("README.md")
+    monkeypatch.setenv("MISE_TASK_NAME", "coverage:adopt:write")
+    said(capfd, "write")
+    assert planted.calls() == [
+        PROBED.replace("=coverage:adopt", "=coverage:adopt:write")
+    ]
+
+
+def test_a_step_must_be_named(capfd: pytest.CaptureFixture[str]) -> None:
+    """No step, or another word: argparse's usage, status 2."""
+    for argv in WRONG:
+        with pytest.raises(SystemExit) as stopped:
+            coverage_adopt.main(argv)
+        assert stopped.value.code == USAGE
+    _, err = capfd.readouterr()
+    assert err.count("usage: belt coverage-adopt [-h] {start,write}") == len(WRONG)
