@@ -121,7 +121,7 @@ iiif-server arrived with `protect-main`, whose five required contexts
 named the pipeline its import was deleting, and its first PR sat blocked
 with every org rule satisfied (#671). Rulesets are a different API
 object from classic branch protection and both survive a transfer, so
-`settings/repo-baseline.sh check` reports each of them per repo and
+`belt repo-baseline check` reports each of them per repo and
 deletes neither: quietly changing a repository's merge rules from a
 script is the wrong kind of helpful (#761, #876).
 
@@ -148,7 +148,7 @@ touching them. The queue's squash commit passes `lint:commits` and
 "Require merge queue" to an organisation ruleset, so the org-wide
 statement is made the way the other per-repo settings are:
 [`settings/merge-queue.json`](../settings/merge-queue.json) is the
-ruleset, `settings/repo-baseline.sh apply` creates or corrects it in
+ruleset, `belt repo-baseline apply` creates or corrects it in
 every repository the queue is available to, and `check` reports a
 repository that lacks it or has changed it. Squash, groups of one to
 five, a 15-minute check timeout: the gate's slowest run anywhere in the

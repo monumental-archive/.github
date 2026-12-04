@@ -82,7 +82,7 @@ written for two moments: wiring a repository in, and a release going wrong.
    SBOM and signing questions from what the release publishes, never
    from a description of the repository.
 
-4. Run `settings/repo-baseline.sh apply` — settings baseline, immutable
+4. Run `belt repo-baseline apply` — settings baseline, immutable
    OIDC sub claim, and the `publish` **environment** (a repository object
    that cannot be shared; apply creates it automatically wherever the
    canonical entry `publish.yml` exists). Then `check` and fix any

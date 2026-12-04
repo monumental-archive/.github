@@ -3240,7 +3240,7 @@ dir = "{{cwd}}"
 # a temporary branch and waits for the required check to report THERE;
 # a stub without `merge_group` never runs on it, so every queued pull
 # request sits until the queue times it out. The ruleset that turns the
-# queue on is applied from settings/repo-baseline.sh, a different lever
+# queue on is applied by `belt repo-baseline`, a different lever
 # on a different day, so the trigger is required everywhere and ahead of
 # it — inert where no queue exists, and already in place where one
 # arrives.
