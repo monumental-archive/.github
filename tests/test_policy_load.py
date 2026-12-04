@@ -123,6 +123,7 @@ def planted(
 
 
 LOADS = f"{TASK}: 2 policy document(s) load against the pinned stele"
+LOADS_ONE = f"{TASK}: 1 policy document(s) load against the pinned stele"
 
 
 def test_every_tracked_document_loads(
@@ -187,7 +188,7 @@ def test_an_untracked_document_is_not_loaded(
     planted.plant(VERIFY)
     same(policy_load.main([]), 0)
     out, _ = capfd.readouterr()
-    same(out.splitlines(), [f"{TASK}: 1 policy document(s) load against the pinned stele"])
+    same(out.splitlines(), [LOADS_ONE])
     same(planted.logged(), [f"verify policy --verify-policy {VERIFY}"])
 
 
@@ -215,7 +216,9 @@ def test_an_argument_is_a_usage_error(
     assert "unrecognized arguments: slsa" in err
 
 
-def run_task(planted: Planted, task_run: support.TaskRunner) -> subprocess.CompletedProcess[str]:
+def run_task(
+    planted: Planted, task_run: support.TaskRunner
+) -> subprocess.CompletedProcess[str]:
     """Run the task's file in the planted tree.
 
     Returns:
@@ -253,8 +256,5 @@ def test_the_task_loads_through_the_belt(
     planted.plant(ASSERT)
     done = run_task(planted, task_run)
     same(done.returncode, 0)
-    same(
-        done.stdout.splitlines(),
-        [f"{TASK}: 1 policy document(s) load against the pinned stele"],
-    )
+    same(done.stdout.splitlines(), [LOADS_ONE])
     same(planted.logged(), [f"verify policy --assert-policy {ASSERT}"])
