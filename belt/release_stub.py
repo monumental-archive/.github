@@ -1,0 +1,131 @@
+"""lint:release-stub: a versioned repo carries its release stubs and changelog.
+
+The task's comment in mise/config.toml has the reasons; this is its
+logic (#2191). The task keeps its skip, no tracked
+.github/workflows/release.yml, so the gate-tools table reads it
+(mise/gate-tools.toml, #1410). After it, each of the archetype's two
+stubs is judged:
+
+  not tracked: `(missing)`;
+  declaring `workflow_call` (belt/release_phases.py's reading): in the
+  canon these two files ARE the reusable implementations, not caller
+  stubs, and the canon's wiring is self-release.yml's local `uses:`,
+  exercised on every push to main; not judged;
+  otherwise some job must call the canon's workflow of the stub's own
+  name, pinned to a full commit SHA
+  (`uses: <canon>/.github/workflows/<stub>.yml@<40 hex>`), or it is
+  `(no pinned org uses)`.
+
+Each stub is read through belt/workflow_yaml.py, yq: a job's `uses`
+as the document holds it, so a commented-out line is no call. The
+canon's coordinates are `identity.field` (#579).
+
+A root CHANGELOG.md must be tracked, not merely present: the release
+runs from a checkout of the ref, so an untracked file on somebody's
+disk is not the file the deriver will read.
+
+Usage:
+  belt release-stub          (in the repository, from its root)
+
+Exit 0 with one line; 1 with a finding for broken stubs and one for a
+missing changelog, or when the identity cannot be read; 2 when git
+cannot answer or a stub cannot be read. Stdlib plus yq.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+
+from belt import findings, identity, tracked, workflow_yaml
+from belt.release_phases import calls_workflow
+
+EXIT_RED = 1
+EXIT_ERROR = 2
+STUBS = (".github/workflows/release.yml", ".github/workflows/publish.yml")
+CHANGELOG = "CHANGELOG.md"
+
+
+def called(document: dict[str, object], canon: str, stub: str) -> bool:
+    """Say whether some job calls the canon's workflow of the stub's name.
+
+    Returns:
+        True when a job's `uses` is that workflow at a full commit SHA.
+
+    """
+    name = stub.rsplit("/", 1)[-1]
+    pinned = re.compile(
+        rf"{re.escape(canon)}/\.github/workflows/{re.escape(name)}@[0-9a-f]{{40}}"
+    )
+    return any(
+        isinstance(uses := job.get("uses"), str) and pinned.fullmatch(uses)
+        for job in workflow_yaml.jobs(document).values()
+    )
+
+
+def broken(canon: str) -> list[str]:
+    """Judge the archetype's two stubs.
+
+    A git that cannot say whether a stub is tracked, and a tracked stub
+    yq cannot read, are the errors `tracked.has` and
+    `workflow_yaml.document` raise.
+
+    Returns:
+        One `<stub>(<fault>)` per broken stub, in STUBS's order.
+
+    """
+    bad = []
+    for stub in STUBS:
+        if not tracked.has(stub):
+            bad.append(f"{stub}(missing)")
+            continue
+        document = workflow_yaml.document(stub)
+        if calls_workflow(document):
+            continue
+        if not called(document, canon, stub):
+            bad.append(f"{stub}(no pinned org uses)")
+    return bad
+
+
+def main(argv: list[str]) -> int:
+    """Hold a versioned repo to its release stubs and changelog.
+
+    Returns:
+        0 when both are in place; EXIT_RED with a finding for each
+        fault, or when the identity cannot be read; EXIT_ERROR when git
+        cannot answer or a stub cannot be read.
+
+    """
+    argparse.ArgumentParser(
+        prog="belt release-stub", description=__doc__.splitlines()[0]
+    ).parse_args(argv)
+    try:
+        canon = f"{identity.field('owner')}/{identity.field('repo')}"
+    except identity.IdentityError as err:
+        findings.finding("", str(err))
+        return EXIT_RED
+    try:
+        bad = broken(canon)
+        changelog = tracked.has(CHANGELOG)
+    except (tracked.GitUnanswerableError, ValueError) as err:
+        findings.finding("", str(err))
+        return EXIT_ERROR
+    if bad:
+        remedy = (
+            f"copy scaffold/ from {canon}; the publish.yml filename is load-bearing"
+        )
+        findings.finding(
+            "", f"versioned repo with broken release stubs: {' '.join(bad)}", [remedy]
+        )
+    if not changelog:
+        remedy = (
+            f"copy scaffold/{CHANGELOG} from {canon};"
+            " the release path derives its notes into it"
+        )
+        findings.finding(
+            "", f"versioned repo with no tracked root {CHANGELOG}", [remedy]
+        )
+    if bad or not changelog:
+        return EXIT_RED
+    print("lint:release-stub: ok")
+    return 0
