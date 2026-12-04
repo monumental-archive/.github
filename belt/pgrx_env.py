@@ -10,8 +10,8 @@ Postgres recorded on somebody else's machine. Written in each they
 would drift; written here they cannot. It was `mise/pgrx-env.sh`, a
 library the tasks sourced, until #2191 moved it here.
 
-Python callers (belt/rust_task.py, belt/semver_audit.py) call the
-functions in process. A
+Python callers (belt/rust_task.py, belt/semver_audit.py,
+belt/mutants_rust.py) call the functions in process. A
 shell caller runs one of three commands:
 
     belt pgrx-env check <majors>   the SDK, and every major's ICU headers,
@@ -22,10 +22,10 @@ shell caller runs one of three commands:
                                    major, evaluated in the subshell that
                                    runs it; nothing for an empty major
 
-`env` prints rather than runs, so the command it serves may be a shell
-function (mutants-rust.sh's `mutate`) or several commands (test:pgrx's
-measured run), and its subshell ends the variables with it, so the next
-major starts from the caller's environment.
+`env` prints rather than runs, so the command it serves may be several
+commands (test:pgrx's measured run), and its subshell ends the variables
+with it, so the next major starts from the caller's environment. A
+Python caller takes the same variables from `compile_env`.
 
 The coverage measurement is no longer among the callers (#1656). It
 compiled the extension under `cargo llvm-cov --workspace` (#917), but
@@ -50,11 +50,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, gate_cache_key, gate_surface, mutants_rust, pgrx_postgres
+from belt import decoded, gate_cache_key, gate_surface, pgrx_postgres
 from belt import findings as writer
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
 
 POSTGRES = pgrx_postgres.PACKAGE
 ICU = "github:unicode-org/icu"
@@ -64,6 +64,8 @@ CFLAGS = "CFLAGS"
 # with it never reads as changed (#1940).
 OLD = 946684800
 MAJOR = re.compile(r"[1-9][0-9]*", re.ASCII)
+# A feature that selects a Postgres major: `pg17`.
+FEATURE = re.compile(r"^pg[0-9]+$")
 ICU_FLAG = re.compile(r"icu4c@([0-9]+)", re.ASCII)
 KEYS = (
     'version_prefix = "release-", asset_pattern = "icu4c-*-sources.tgz", os = ["macos"]'
@@ -735,6 +737,85 @@ def major_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
     return out
 
 
+def compile_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
+    """Take what one compile at `major` runs with, the SDK correction first.
+
+    What `env <major>` exports, for a caller that runs the compile
+    itself.
+
+    Returns:
+        Each variable that differs from `env`; nothing for no major.
+
+    """
+    if not major:
+        return {}
+    out = sdk(env)
+    out |= major_env(major, {**env, **out})
+    return out
+
+
+@dataclass(frozen=True)
+class Package:
+    """A package of `cargo metadata`, as far as its default major goes."""
+
+    name: str
+    # The features its `default` feature names.
+    default: tuple[str, ...]
+
+
+def read_package(item: object, where: str) -> Package:
+    """Decode one entry of `cargo metadata`'s `packages`.
+
+    Returns:
+        The package; no `features`, or no `default` in them, is none.
+
+    """
+    package = decoded.as_object(item, where)
+    features = package.get("features")
+    table = decoded.as_object(features, f"{where}.features") if features else {}
+    default = table.get("default")
+    named = decoded.as_array(default, f"{where}.features.default") if default else []
+    return Package(
+        name=decoded.as_str(package.get("name"), f"{where}.name"),
+        default=tuple(
+            decoded.as_str(feature, f"{where}.features.default[{index}]")
+            for index, feature in enumerate(named)
+        ),
+    )
+
+
+def read_metadata(value: object) -> tuple[Package, ...]:
+    """Decode `cargo metadata --format-version 1` for the packages' defaults.
+
+    A field of another shape is refused by name, through `decoded`'s
+    readers.
+
+    Returns:
+        Every package, in cargo's order; none when `packages` is absent.
+
+    """
+    packages = decoded.as_object(value, "the metadata").get("packages", [])
+    return tuple(
+        read_package(item, f"packages[{index}]")
+        for index, item in enumerate(decoded.as_array(packages, "packages"))
+    )
+
+
+def default_major(packages: Sequence[Package], name: str) -> str:
+    """Name the one Postgres major a crate's `default` feature selects.
+
+    Returns:
+        The `pgNN` feature, or "" when the default names none or several.
+
+    """
+    for package in packages:
+        if package.name != name:
+            continue
+        majors = [f for f in package.default if FEATURE.match(f)]
+        return majors[0] if len(majors) == 1 else ""
+    return ""
+
+
 def provision(env: Mapping[str, str]) -> str:
     """Name the major a workspace-wide build compiles the extensions at.
 
@@ -747,13 +828,12 @@ def provision(env: Mapping[str, str]) -> str:
     nothing had a pg_config for it at all.
 
     Such a run builds each extension at its DEFAULT major, the one `pgNN`
-    its `default` feature names, derived as mutants_rust.py's
-    default_major does. So this checks the SDK and every declared
-    major's pin, and names that major for the caller to run its
-    workspace command at (`env`). Two extensions defaulting to different
-    majors are red: cargo unifies their features in one build, and pgrx
-    compiles one major. The extension is DERIVED here as everywhere
-    else, so a repository declares nothing.
+    its `default` feature names, derived as `default_major` does. So this
+    checks the SDK and every declared major's pin, and names that major for
+    the caller to run its workspace command at (`env`). Two extensions
+    defaulting to different majors are red: cargo unifies their features in
+    one build, and pgrx compiles one major. The extension is DERIVED here as
+    everywhere else, so a repository declares nothing.
 
     Returns:
         The default major's digits; nothing for a workspace with no
@@ -771,7 +851,7 @@ def provision(env: Mapping[str, str]) -> str:
         raise RefusedError
     try:
         document = decoded.load_json(text)
-        packages = mutants_rust.read_metadata(document)
+        packages = read_metadata(document)
     except decoded.UndecodableError as bad:
         writer.finding("", f"cargo metadata: {bad}")
         raise RefusedError from bad
@@ -783,7 +863,7 @@ def provision(env: Mapping[str, str]) -> str:
         if not declared:
             continue
         majors += declared
-        default = mutants_rust.default_major(packages, package.name).removeprefix("pg")
+        default = default_major(packages, package.name).removeprefix("pg")
         if default and default not in defaults:
             defaults.append(default)
     if not majors:
@@ -839,8 +919,6 @@ def step(args: Args, env: Mapping[str, str]) -> None:
         check(args.majors, env)
     elif args.command == "provision":
         print(provision(env))
-    elif args.major:
-        out = sdk(env)
-        out |= major_env(args.major, {**env, **out})
-        for name, value in out.items():
+    else:
+        for name, value in compile_env(args.major, env).items():
             print(f"export {name}={shlex.quote(value)}")
