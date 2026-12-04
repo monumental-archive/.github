@@ -4,34 +4,9 @@ message=$(git log -1 --format=%B HEAD 2> /dev/null) || {
   echo "lint:release-planned: no HEAD commit, skipped"
   exit 0
 }
-trailers=$(grep -E '^Planned-At:' <<< "${message}" || true)
-if [[ -z ${trailers} ]]; then
+grep -qE '^Planned-At:' <<< "${message}" || {
   echo "lint:release-planned: HEAD carries no Planned-At trailer, not a release commit, skipped"
   exit 0
-fi
-count=$(wc -l <<< "${trailers}")
-if [[ ${count} -ne 1 || ! ${trailers} =~ ^Planned-At:\ [0-9a-f]{40}$ ]]; then
-  IFS=$'\n' read -r -d '' -a detail <<< "${trailers}" || true
-  org_finding "" "HEAD's Planned-At trailer is not one full commit sha:" ${detail[@]+"${detail[@]}"}
-  exit 1
-fi
-planned=${trailers#Planned-At: }
-if ! parent=$(git rev-parse --verify -q 'HEAD^'); then
-  org_finding "" "HEAD has no parent in this checkout; it was planned at ${planned}"
-  exit 1
-fi
-if [[ ${parent} == "${planned}" ]]; then
-  echo "lint:release-planned: the release lands on ${planned}, where it was planned"
-  exit 0
-fi
-if git cat-file -e "${planned}^{commit}" 2> /dev/null; then
-  count=$(git rev-list --count "${planned}..${parent}")
-  between="${count} commits"
-  [[ ${count} -ne 1 ]] || between="1 commit"
-else
-  between="commits (${planned} is not in this checkout)"
-fi
-org_finding "" "the release was planned at ${planned} but lands on ${parent}:" \
-  "${between} would ship without release notes;" \
-  "the Release PR is regenerated on the next push (#1472)"
-exit 1
+}
+# The trailer's judgment is belt/release_planned.py (#2191).
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" release-planned
