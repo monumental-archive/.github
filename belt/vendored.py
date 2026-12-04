@@ -27,13 +27,15 @@ The rules, each red with its own message:
      full 40-character SHA. A branch, a tag or a short SHA moves.
   3. Every tracked file a manifest covers, other than the manifest, is
      listed under [files] with its sha256. Unlisted is red, listed and
-     untracked is red, listed and different is red, and a [files] line
-     that is not a `"<path>" = "<sha256>"` entry is red by its line.
+     untracked is red, listed and different is red, and a [files]
+     value that is not a sha256 is red.
 
 [omitted] is a record of files deliberately not taken. It is parsed
 past and never checked: whether upstream still has them is a question
-about upstream. The manifest is read line by line, as the format's
-first reader did, so a red names the line it is on.
+about upstream. The manifest is read by `decoded.load_toml`, the
+belt's one TOML reader: a manifest it refuses (a line that is not
+TOML, a path listed twice) is red with tomllib's line and fault, and
+nothing it covers is verified.
 
 OFFLINE BY CONSTRUCTION. Nothing here fetches upstream, so nothing here
 proves the pinned commit really holds these bytes: that is review's
@@ -59,16 +61,13 @@ import posixpath
 import re
 from pathlib import Path
 
-from belt import findings, tracked
+from belt import decoded, findings, tracked
 
 EXIT_RED = 1
 MANIFEST = "PINNED.toml"
 VENDORED = ":(glob)**/vendor/**"
 KEYS = ("repo", "upstream_path")
-KEY = re.compile(r'(repo|commit|upstream_path)\s*=\s*"([^"]*)"\s*', re.ASCII)
-SECTION = re.compile(r"\[([^]]*)\]\s*", re.ASCII)
-ENTRY = re.compile(r'"([^"]+)"\s*=\s*"([0-9a-f]{64})"\s*', re.ASCII)
-SKIPPED = re.compile(r"\s*(#|$)", re.ASCII)
+SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 COMMIT = re.compile(r"[0-9a-f]{40}", re.ASCII)
 
 
@@ -86,6 +85,17 @@ def vendor_root(path: str) -> str:
     if path.startswith("vendor/"):
         return "vendor"
     return path.split("/vendor/", 1)[0] + "/vendor"
+
+
+def text(table: dict[str, object], key: str) -> str | None:
+    """Read one string key of a manifest's head.
+
+    Returns:
+        Its value, or None when it is absent or not a string.
+
+    """
+    value = table.get(key)
+    return value if isinstance(value, str) else None
 
 
 class Lint:
@@ -127,8 +137,14 @@ class Lint:
     def check(self, manifest: str, covered: list[str]) -> None:
         """Hold one manifest's keys and [files] to the tree it covers."""
         mdir = posixpath.dirname(manifest)
-        head, entries = self.read(manifest)
+        try:
+            head = decoded.load_toml(Path(manifest).read_bytes())
+            files = decoded.as_object(head.get("files", {}), "[files]")
+        except (OSError, decoded.UndecodableError) as err:
+            self.red(f"{manifest} cannot be read: {err}")
+            return
         self.keys(manifest, head)
+        entries = self.entries(manifest, files)
         for path, want in entries.items():
             if path in covered:
                 self.verify(manifest, f"{mdir}/{path}", want)
@@ -137,69 +153,43 @@ class Lint:
                     f"{mdir}/{path} is listed in {manifest} but not tracked under it"
                 )
         for rel in covered:
-            if rel not in entries:
+            if rel not in files:
                 self.red(f"{mdir}/{rel} is tracked but not listed in {manifest}")
 
-    def read(self, manifest: str) -> tuple[dict[str, str], dict[str, str]]:
-        """Read a manifest line by line, reporting each bad [files] line.
-
-        A head key read twice keeps its last value; a line in the head
-        that is not one of the three keys, and every table but [files],
-        is parsed past.
+    def entries(self, manifest: str, files: dict[str, object]) -> dict[str, str]:
+        """Read [files], reporting each value that is not a sha256.
 
         Returns:
-            The head's keys, then [files]' entries, path to sha256.
+            Each well-formed entry, path to sha256.
 
         """
-        head: dict[str, str] = {}
-        entries: dict[str, str] = {}
-        section = ""
-        text = Path(manifest).read_bytes().decode("utf-8", "surrogateescape")
-        lines = text.split("\n")
-        if not lines[-1]:
-            lines.pop()
-        for lineno, line in enumerate(lines, start=1):
-            if SKIPPED.match(line):
-                continue
-            if found := SECTION.fullmatch(line):
-                section = found[1]
-            elif not section:
-                if found := KEY.fullmatch(line):
-                    head[found[1]] = found[2]
-            elif section == "files":
-                self.entry(manifest, lineno, line, entries)
-        return head, entries
+        good: dict[str, str] = {}
+        for path, want in files.items():
+            if isinstance(want, str) and SHA256.fullmatch(want):
+                good[path] = want
+            else:
+                self.red(
+                    f'{manifest} lists "{path}", which is not a "<path>" = '
+                    '"<sha256>" entry (64 lowercase hex characters)'
+                )
+        return good
 
-    def keys(self, manifest: str, head: dict[str, str]) -> None:
-        """Report each required key missing, then a commit that moves."""
+    def keys(self, manifest: str, head: dict[str, object]) -> None:
+        """Report each required key missing, then a commit that moves.
+
+        A key whose value is not a string is missing, as an empty one is.
+        """
         for key in KEYS:
-            if not head.get(key):
+            if not text(head, key):
                 self.red(f"{manifest} is missing required key '{key}'")
-        if "commit" not in head:
+        commit = text(head, "commit")
+        if commit is None:
             self.red(f"{manifest} is missing required key 'commit'")
-        elif not COMMIT.fullmatch(head["commit"]):
+        elif not COMMIT.fullmatch(commit):
             self.red(
-                f"{manifest} pins commit '{head['commit']}' — a full 40-character "
+                f"{manifest} pins commit '{commit}' — a full 40-character "
                 "commit SHA is required; a branch, a tag or a short SHA moves"
             )
-
-    def entry(
-        self, manifest: str, lineno: int, line: str, entries: dict[str, str]
-    ) -> None:
-        """Read one [files] line into `entries`, or report why it is not one."""
-        found = ENTRY.fullmatch(line)
-        if not found:
-            self.red(
-                f'{manifest}:{lineno} is not a "<path>" = "<sha256>" entry '
-                "(64 lowercase hex characters)"
-            )
-            return
-        path = found[1]
-        if path in entries:
-            mdir = posixpath.dirname(manifest)
-            self.red(f"{mdir}/{path} is listed twice in {manifest}")
-            return
-        entries[path] = found[2]
 
     def verify(self, manifest: str, path: str, want: str) -> None:
         """Hash one listed, tracked file against its manifest's sha256."""

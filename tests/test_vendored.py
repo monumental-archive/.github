@@ -308,7 +308,7 @@ def test_an_empty_head_reds_on_every_key_in_order(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Empty values are missing; each key is its own red, repo first."""
-    text = 'repo = ""\nupstream_path = ""\n[files]\n'
+    text = 'repo = ""\nupstream_path = ""\n'
     tree.plant({MANIFEST: text})
     same(
         lint(capfd),
@@ -345,10 +345,10 @@ def test_a_missing_manifest_reds(tree: Tree, capfd: pytest.CaptureFixture[str]) 
     )
 
 
-def test_a_malformed_files_entry_reds_by_its_line(
+def test_a_files_value_that_is_not_a_sha256_reds(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A [files] line that does not parse is never silently skipped."""
+    """A [files] value that is not a sha256 is never silently skipped."""
     bad = manifest(PINNED).replace(
         f'"SKILL.md" = "{sha(SKILL)}"', '"SKILL.md" = "not-a-sha"'
     )
@@ -359,29 +359,72 @@ def test_a_malformed_files_entry_reds_by_its_line(
             1,
             [],
             red(
-                f'{MANIFEST}:8 is not a "<path>" = "<sha256>" entry '
-                "(64 lowercase hex characters)",
-                f"vendor/atlas/SKILL.md is tracked but not listed in {MANIFEST}",
+                f'{MANIFEST} lists "SKILL.md", which is not a "<path>" = '
+                '"<sha256>" entry (64 lowercase hex characters)'
             ),
         ),
     )
 
 
-def test_a_path_listed_twice_reds(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+REFUSED = [
+    pytest.param(
+        manifest(PINNED).replace("[files]\n", "[files]\nnot toml here\n"),
+        "Expected '=' after a key in a key/value pair (at line 8, column 5)",
+        id="not-toml",
+    ),
+    pytest.param(
+        manifest(PINNED).replace(
+            "[files]\n", f'[files]\n"SKILL.md" = "{sha(SKILL)}"\n'
+        ),
+        "Cannot overwrite a value (at line 9, column 80)",
+        id="listed-twice",
+    ),
+    pytest.param(
+        manifest(PINNED).replace("[files]\n", "files = 1\n[omit]\n"),
+        "[files] is not an object",
+        id="files-not-a-table",
+    ),
+    pytest.param(
+        b"repo = '\xff'\n",
+        "not UTF-8: byte 8 cannot be decoded",
+        id="not-utf-8",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "fault"), REFUSED)
+def test_a_manifest_decoded_refuses_reds_with_its_fault(
+    tree: Tree, capfd: pytest.CaptureFixture[str], text: str | bytes, fault: str
 ) -> None:
-    """The second listing is red; the first still verifies."""
-    twice = manifest(PINNED).replace(
-        "[files]\n", f'[files]\n"SKILL.md" = "{sha(SKILL)}"\n'
-    )
-    tree.plant(skill_tree({MANIFEST: twice}))
+    """The one TOML reader's refusal, named by the manifest; nothing verified."""
+    tree.plant(skill_tree({MANIFEST: text}))
     same(
         lint(capfd),
-        (
-            1,
-            [],
-            red(f"vendor/atlas/SKILL.md is listed twice in {MANIFEST}", verified=2),
-        ),
+        (1, [], red(f"{MANIFEST} cannot be read: {fault}", verified=0)),
+    )
+
+
+def test_a_manifest_absent_from_the_working_tree_reds(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Tracked, then deleted: the manifest cannot be opened."""
+    tree.plant(skill_tree())
+    (tree.root / MANIFEST).unlink()
+    status, out, err = lint(capfd)
+    same((status, out, err[1:]), (1, [], red("", verified=0)[1:]))
+    assert err[0].startswith(f"{TASK}: {MANIFEST} cannot be read: "), err
+
+
+@pytest.mark.parametrize("key", ["repo", "commit", "upstream_path"])
+def test_a_key_that_is_not_a_string_is_missing(
+    tree: Tree, capfd: pytest.CaptureFixture[str], key: str
+) -> None:
+    """A number where a string belongs is no value at all."""
+    text = manifest(PINNED, drop=key).replace("[files]", f"{key} = 1\n[files]")
+    tree.plant(skill_tree({MANIFEST: text}))
+    same(
+        lint(capfd),
+        (1, [], red(f"{MANIFEST} is missing required key '{key}'", verified=2)),
     )
 
 
