@@ -4364,7 +4364,7 @@ dir = "{{cwd}}"
 # and every field of CITATION.cff except two is a fact read from it or a
 # constant. The two human fields — title, and the concept-DOI identifier
 # recorded after the first mint — are preserved on regeneration, as are
-# version and date-released, which release/prepare-release.sh stamps.
+# version and date-released, which `belt prepare-release` stamps.
 # mint-doi.yml reads the rendered file for licence and creators, so the
 # permanent record can no longer contradict the tree that produced it
 # (the v0.22.1 sandbox record said MIT for a 0BSD repo, credited to a
@@ -4384,7 +4384,7 @@ dir = "{{cwd}}"
 # The enforcement half of the derivation (#316 finding 6): "citable" was
 # an unenforced adjective — release-lab passed mint-doi: true with no
 # CITATION.cff and every layer degraded quietly (the stub lint never
-# looked, prepare-release.sh skipped its stamping, mint-doi fell back to
+# looked, the prepare step skipped its stamping, mint-doi fell back to
 # crediting the machine account). Three silent skips and a published
 # record wrong twice over. This lint is the audit-claims contract
 # applied here: a repo whose release stub requests DOI minting MUST

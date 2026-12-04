@@ -1,9 +1,10 @@
-"""Table tests for `release/prepare-release.sh`'s tree decisions (#772).
+"""Table tests for `belt prepare-release`'s tree decisions (#772, #2191).
 
 Phase 1 step 1 decides nothing itself — every release decision is
 `stele derive release-plan`'s (stele#155) — so what is testable here is
-the INPUT CONTRACT the script hands the engine, and the two refusals the
-script still owns: a plan that refuses, and a leftover `--next.sql` stub.
+the INPUT CONTRACT the command hands the engine, what it does with the
+plan's answer, and the one refusal the command still owns: a leftover
+`--next.sql` stub.
 
 WHY THE CHANGELOG ROWS EXIST. The edtf import (#669) died twice on this
 contract, both times on `main` after a merge:
@@ -38,36 +39,37 @@ The third failure of that morning, the imported-tag-scheme misread
 (#762/#766), IS a canon defect and is proven red on its pre-fix commit
 in `test_generate_pgrx_upgrade.py`.
 
-WHAT IS ASSERTED. The real script, run in a throwaway repository, with
-the real `stele` from the belt. Nothing is stubbed: every input is a
-tree, and the outputs asserted are the plan document, the step outputs
-and the refusal text — the three things a caller reads.
+WHAT IS ASSERTED. The command's `main`, run in process in a throwaway
+repository, with the real `stele` from the belt and the real `cargo`.
+Every input is a tree, and the outputs asserted are the plan document,
+the step outputs and what the step prints — the three things a caller
+reads. The two rows about cargo's offline-then-online refresh put a
+stand-in cargo first on PATH: no hermetic tree makes a real offline
+update fail.
 
-WHAT IT MAY NOT TOUCH. Every subprocess here takes `hermetic_env()`:
-this harness shells out to `git`, and the script it drives shells out to
-`git` and `stele` again under whatever it is handed. #857 records what
-inheriting the caller's git environment cost three lanes in one batch.
-
-Run through the gate as `mise run test`, which `ci` collects.
+WHAT IT MAY NOT TOUCH. The suite's hooks clear the process to
+tests/support.py's environment; a row's HOME is its own, so neither
+git nor stele reads the machine's configuration (#857).
 """
+
+from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from typing import NamedTuple, Protocol
 
 import pytest
 
 from belt import decoded
+from belt.release import prepare_release
 from belt.testing.typed_pytest import fixture
 from tests import support
 
+COMMAND = "prepare-release"
 CANON = support.CANON
-SCRIPT = CANON / "release" / "prepare-release.sh"
-# Absolute, resolved once: a partial path lets PATH decide which binary a
-# test ran, which is not a thing a test should leave open.
-BASH = support.tool("bash")
 GIT = support.tool("git")
 CARGO = support.optional_tool("cargo")
 STELE = support.optional_tool("stele")
@@ -101,124 +103,131 @@ REAL_SECTION = """\
 - something that already shipped
 """
 
+# A stand-in cargo for the refresh's two paths: it logs each call to
+# ${STUB_CARGO_LOG}, refuses every --offline call as a missing index
+# does, and answers an online call with ${STUB_CARGO_ONLINE} (0 unset).
+CARGO_STUB = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${STUB_CARGO_LOG}"
+for word; do
+  if [[ ${word} == --offline ]]; then
+    echo "error: no matching package named demo found (offline)" >&2
+    exit 101
+  fi
+done
+exit "${STUB_CARGO_ONLINE:-0}"
+"""
 
-# The one place every subprocess in this file gets its environment, and
-# the same contract `test_generate_pgrx_upgrade.py` states for #857: drop
-# every `GIT_*` but the editor, redirect HOME, and supply an identity.
-#
-# `cwd=` is no defence — `GIT_DIR` is an absolute override git obeys
-# wherever it is standing — and git EXPORTS it to hooks in a linked
-# worktree, so a `git push` from a session worktree ran a fixture's
-# `git add -A` against the real index. This file needs it twice over: it
-# shells out to git, and `prepare-release.sh` shells out to git and to
-# `stele` for itself, under whatever environment it is handed.
-#
-# CARGO_HOME and RUSTUP_HOME are carried across the HOME redirect
-# deliberately. The hazard is git config, not cargo's registry, and a
-# fixture that had to re-fetch a toolchain under a fresh HOME would be
-# neither hermetic nor offline.
-IDENTITY_NAME = "prepare-release harness"
-IDENTITY_EMAIL = "harness@example.invalid"
+# The status the stand-in's online update fails with, so the row can
+# tell cargo's status from any of the step's own.
+ONLINE_FAILS = 7
 
-
-# A row that asserts an input is REQUIRED only means something in an
-# environment where the input is genuinely absent, and a GitHub runner
-# supplies several of them ambiently — `GITHUB_REPOSITORY`, `GITHUB_SHA`,
-# `RUNNER_TEMP` — as the release job supplies its step inputs
-# (`VERSION`, `PLAN`, `APP_SLUG`). So nothing reaches a fixture by
-# inheritance except what tests/support.py names; every input a row wants is
-# supplied explicitly through `overrides`.
+STUB_REFUSAL = (
+    f"{COMMAND}: --next.sql stubs are retired; upgrade scripts are derived by\n"
+    "  belt generate-pgrx-upgrade. Delete: sql/demo--next.sql\n"
+    "  (A data migration for this cycle belongs in sql/next-data.sql.)\n"
+)
 
 
-def hermetic_env(home: Path, *, env: support.Env, **overrides: str) -> dict[str, str]:
-    """Build a fixture's environment through tests/support.py (#1508, #1514).
+class Step(NamedTuple):
+    """What a row's step runs under: its environment and its captured output."""
 
-    Returns:
-        support.env for `home`, with this harness's git identity, and
-        any overrides applied last.
-
-    """
-    stated = {
-        "GIT_AUTHOR_NAME": IDENTITY_NAME,
-        "GIT_AUTHOR_EMAIL": IDENTITY_EMAIL,
-        "GIT_COMMITTER_NAME": IDENTITY_NAME,
-        "GIT_COMMITTER_EMAIL": IDENTITY_EMAIL,
-    }
-    # cargo and rustup keep their installs under the real home; a fixture
-    # HOME would hide them, so their homes are stated unless the suite set them.
-    real_home = Path(os.environ.get("HOME", "~")).expanduser()
-    stated |= {
-        "CARGO_HOME": os.environ.get("CARGO_HOME", str(real_home / ".cargo")),
-        "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(real_home / ".rustup")),
-    }
-    return env(home, **(stated | overrides))
+    monkeypatch: pytest.MonkeyPatch
+    capfd: pytest.CaptureFixture[str]
 
 
 class Tree:
     """A throwaway releasable repository with a chosen shape."""
 
     def __init__(
-        self, root: str, changelog: str | None = SCAFFOLD, *, env: support.Env
+        self,
+        tmp_path: Path,
+        step: Step,
+        env: support.Env,
+        changelog: str | None = SCAFFOLD,
+        *,
+        crate: bool = True,
     ) -> None:
-        """Lay out a crate at 1.2.3, tag it, and add one releasable commit."""
-        self.make_env = env
+        """Lay out the tree; a crate at 1.2.3, tagged, plus one feature.
+
+        Without a crate the tree is a first release: one feature commit,
+        no tag and no cargo workspace.
+        """
+        if not STELE:
+            pytest.skip("stele is the belt's release engine and derives the plan")
+        if crate and not CARGO:
+            pytest.skip("cargo refreshes the lockfiles the plan declares")
+        self.monkeypatch = step.monkeypatch
+        self.capfd = step.capfd
         # The repository and the HOME its git runs under are siblings,
         # never nested: anything git writes for this fixture would
         # otherwise land inside the very tree it is about to stage.
-        self.home = Path(root) / "home"
-        self.home.mkdir()
-        self.root = Path(root) / "repo"
+        home = tmp_path / "home"
+        home.mkdir()
+        # cargo and rustup keep their installs under the real home; a
+        # fixture HOME would hide them, so their homes are stated unless
+        # the suite set them.
+        real_home = Path(os.environ.get("HOME", "~")).expanduser()
+        self.env = env(
+            home,
+            CARGO_HOME=os.environ.get("CARGO_HOME", str(real_home / ".cargo")),
+            RUSTUP_HOME=os.environ.get("RUSTUP_HOME", str(real_home / ".rustup")),
+        )
+        self.root = tmp_path / "repo"
         self.root.mkdir()
-        (self.root / "src").mkdir(parents=True)
-        (self.root / "src" / "main.rs").write_text("fn main() {}\n")
-        (self.root / "Cargo.toml").write_text(
+        self.stubs = tmp_path / "stubs"
+        self.stubs.mkdir()
+        self.runner_temp = tmp_path / "rt"
+        self.runner_temp.mkdir()
+        self.outputs = tmp_path / "outputs"
+        self.outputs.write_text("")
+        if changelog is not None:
+            self.write("CHANGELOG.md", changelog)
+        self.git("init", "-q", ".")
+        # A fixture answers for itself, not for whatever signing policy
+        # or hook path the machine running the suite happens to carry: a
+        # global `core.hooksPath` would run the org's own lefthook
+        # against these commits.
+        self.git("config", "commit.gpgSign", "false")
+        self.git("config", "tag.gpgSign", "false")
+        self.git("config", "core.hooksPath", str(self.root / ".githooks-none"))
+        if not crate:
+            self.write("notes.txt", "x\n")
+            self.commit("feat: initial")
+            return
+        self.write("src/main.rs", "fn main() {}\n")
+        self.write(
+            "Cargo.toml",
             textwrap.dedent("""\
                 [package]
                 name = "demo"
                 version = "1.2.3"
                 edition = "2021"
-                """)
+                """),
         )
-        if changelog is not None:
-            (self.root / "CHANGELOG.md").write_text(changelog)
-        self.git("init", "-q", ".")
-        # A fixture answers for itself, not for whatever identity, signing
-        # policy or hook path the machine running the suite happens to
-        # carry: a global `core.hooksPath` would run the org's own
-        # lefthook against these commits.
-        self.git("config", "user.email", "fixture@example.invalid")
-        self.git("config", "user.name", "Fixture")
-        self.git("config", "commit.gpgSign", "false")
-        self.git("config", "tag.gpgSign", "false")
-        self.git("config", "core.hooksPath", str(self.root / ".githooks-none"))
-        self.cargo("generate-lockfile", "--offline")
+        self.cargo(self.root, "generate-lockfile", "--offline")
         self.commit("feat: initial")
         self.git("tag", "-a", "v1.2.3", "-m", "v1.2.3")
-        (self.root / "src" / "lib.rs").write_text("pub fn helper() {}\n")
+        self.write("src/lib.rs", "pub fn helper() {}\n")
         self.commit("feat: add a helper")
 
     def git(self, *args: str) -> None:
         """Run one git command in the fixture, failing the test if it does."""
         subprocess.run(
-            [GIT, *args],
-            cwd=self.root,
-            env=hermetic_env(self.home, env=self.make_env),
-            check=True,
-            capture_output=True,
+            [GIT, *args], cwd=self.root, env=self.env, check=True, capture_output=True
         )
 
-    def cargo(self, *args: str) -> None:
+    def cargo(self, cwd: Path, *args: str) -> None:
         """Run one cargo command in the fixture."""
         subprocess.run(
             [support.tool("cargo"), *args],
-            cwd=self.root,
-            env=hermetic_env(self.home, env=self.make_env),
+            cwd=cwd,
+            env=self.env,
             check=True,
             capture_output=True,
         )
 
     def write(self, path: str, text: str) -> None:
-        """Write one tracked file, creating its parents."""
+        """Write one file, creating its parents."""
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
@@ -227,6 +236,12 @@ class Tree:
         """Stage everything and commit it under the fixture's identity."""
         self.git("add", "-A")
         self.git("commit", "-q", "-m", subject)
+
+    def silence(self) -> None:
+        """Release 1.3.0, then add only a commit that releases nothing."""
+        self.git("tag", "-a", "v1.3.0", "-m", "v1.3.0")
+        self.write("docs/notes.md", "notes\n")
+        self.commit("docs: write some notes")
 
     def add_fuzz_workspace(self) -> None:
         """Add the second cargo workspace `cargo-fuzz` convention creates."""
@@ -247,47 +262,50 @@ class Tree:
                 path = "fuzz_targets/t.rs"
                 """),
         )
-        subprocess.run(
-            [support.tool("cargo"), "generate-lockfile", "--offline"],
-            cwd=self.root / "fuzz",
-            env=hermetic_env(self.home, env=self.make_env),
-            check=True,
-            capture_output=True,
-        )
+        self.cargo(self.root / "fuzz", "generate-lockfile", "--offline")
         self.commit("feat: add the fuzz workspace")
 
-    def prepare(self) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
-        """Run the real phase-1 step and read back what a caller would.
+    def stub_cargo(self, online: int = 0) -> Path:
+        """Put the stand-in cargo first on PATH for `prepare`.
 
         Returns:
-            The completed process and the parsed step outputs. The plan
-            document is left on disk at `.rt/release-plan.json` for rows
-            that assert the contract handed to the executor.
+            The file each call it takes is logged to.
 
         """
-        runner_temp = self.root / ".rt"
-        runner_temp.mkdir(exist_ok=True)
-        outputs = self.root / ".outputs"
-        outputs.write_text("")
-        result = subprocess.run(
-            [BASH, str(SCRIPT)],
-            cwd=self.root,
-            env=hermetic_env(
-                self.home,
-                GITHUB_REPOSITORY="monumental-archive/under-test",
-                RUNNER_TEMP=str(runner_temp),
-                GITHUB_OUTPUT=str(outputs),
-                env=self.make_env,
-            ),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        stub = self.stubs / "cargo"
+        stub.write_text(CARGO_STUB)
+        stub.chmod(0o755)
+        log = self.stubs / "cargo.log"
+        self.env["PATH"] = f"{self.stubs}{os.pathsep}{self.env['PATH']}"
+        self.env["STUB_CARGO_LOG"] = str(log)
+        self.env["STUB_CARGO_ONLINE"] = str(online)
+        return log
+
+    def prepare(self) -> tuple[int, str, str, dict[str, str]]:
+        """Run the command in the tree and read back what a caller would.
+
+        Returns:
+            The status, stdout, stderr and the parsed step outputs. The
+            plan document is left on disk for rows that assert the
+            contract handed to the executor.
+
+        """
+        for name, value in self.env.items():
+            self.monkeypatch.setenv(name, value)
+        self.monkeypatch.setenv("GITHUB_REPOSITORY", "monumental-archive/under-test")
+        self.monkeypatch.setenv("RUNNER_TEMP", str(self.runner_temp))
+        self.monkeypatch.setenv("GITHUB_OUTPUT", str(self.outputs))
+        self.monkeypatch.setenv("ORG_FINDINGS", "")
+        self.monkeypatch.setattr(sys, "argv", [COMMAND])
+        self.monkeypatch.chdir(self.root)
+        self.capfd.readouterr()
+        status = prepare_release.main([])
+        out, err = self.capfd.readouterr()
         emitted = {}
-        for line in outputs.read_text().splitlines():
+        for line in self.outputs.read_text().splitlines():
             key, _, value = line.partition("=")
             emitted[key] = value
-        return result, emitted
+        return status, out, err, emitted
 
     def plan(self) -> dict[str, object]:
         """Read the plan document the step handed its executor.
@@ -297,16 +315,53 @@ class Tree:
             the release commit will carry.
 
         """
-        text = (self.root / ".rt" / "release-plan.json").read_text()
+        text = (self.runner_temp / "release-plan.json").read_text()
         return decoded.as_object(decoded.load_json(text), "the plan")
 
 
-def require_engine() -> None:
-    """Skip a row when a tool the prepare step runs is not installed."""
-    if not STELE:
-        pytest.skip("stele is the belt's release engine and derives the plan")
-    if not CARGO:
-        pytest.skip("cargo refreshes the lockfiles the plan declares")
+class MakeTree(Protocol):
+    """The `make_tree` fixture: a maker of a row's one tree."""
+
+    def __call__(self, changelog: str | None = SCAFFOLD, *, crate: bool = True) -> Tree:
+        """Lay out the row's tree; see Tree."""
+        ...
+
+
+@fixture
+def make_tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+) -> MakeTree:
+    """Give each row a maker of its one tree.
+
+    Returns:
+        A maker taking Tree's changelog and crate.
+
+    """
+
+    def make(changelog: str | None = SCAFFOLD, *, crate: bool = True) -> Tree:
+        return Tree(tmp_path, Step(monkeypatch, capfd), env, changelog, crate=crate)
+
+    return make
+
+
+# The step's inputs are the runner's: each is named when it is missing,
+# before anything runs.
+@pytest.mark.parametrize("name", prepare_release.INPUTS)
+def test_each_runner_input_is_required(
+    name: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No repository, no scratch or no outputs file: named, nothing run."""
+    for each in prepare_release.INPUTS:
+        monkeypatch.setenv(each, "set")
+    monkeypatch.delenv(name)
+    monkeypatch.setenv("ORG_FINDINGS", "")
+    monkeypatch.setattr(sys, "argv", [COMMAND])
+    status = prepare_release.main([])
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (1, "", f"{COMMAND}: {name} must be set\n")
 
 
 # Decide, from a changelog's text, whether a version has a section.
@@ -314,27 +369,15 @@ def require_engine() -> None:
 # The four rows are the whole decision: the file is absent, the file
 # names the version in an h2 two different ways, or it names no
 # version at all.
-@fixture
-def _set_up_test_the_changelog_contract() -> None:
-    """Skip unless stele and cargo are installed."""
-    require_engine()
-
-
-@pytest.mark.usefixtures("_set_up_test_the_changelog_contract")
-def test_a_missing_changelog_refuses_and_names_the_file(env: support.Env) -> None:
+def test_a_missing_changelog_refuses_and_names_the_file(make_tree: MakeTree) -> None:
     """#742's first data point: edtf carried no root CHANGELOG.md."""
-    with TemporaryDirectory() as d:
-        result, emitted = Tree(d, changelog=None, env=env).prepare()
-    assert result.returncode == 1, result.stdout
-    assert (
-        "reading CHANGELOG.md: open CHANGELOG.md: no such file or directory"
-        in result.stderr
-    )
-    assert "release" not in emitted
+    status, out, err, emitted = make_tree(changelog=None).prepare()
+    assert status == 1, out
+    assert "reading CHANGELOG.md: open CHANGELOG.md: no such file or directory" in err
+    assert emitted == {}
 
 
-@pytest.mark.usefixtures("_set_up_test_the_changelog_contract")
-def test_a_version_inside_any_h2_is_that_versions_section(env: support.Env) -> None:
+def test_a_version_inside_any_h2_is_that_versions_section(make_tree: MakeTree) -> None:
     """#742's second data point, and the deriver is RIGHT.
 
     The heading was meant as prose. It carries 1.3.0, the version
@@ -342,25 +385,21 @@ def test_a_version_inside_any_h2_is_that_versions_section(env: support.Env) -> N
     convention. The message reads as the opposite of the truth only
     because the author did not intend a section.
     """
-    with TemporaryDirectory() as d:
-        result, _ = Tree(d, changelog=PROSE_H2_CARRYING_A_VERSION, env=env).prepare()
-    assert result.returncode == 1, result.stdout
-    assert "CHANGELOG.md already carries a section for 1.3.0" in result.stderr
+    status, out, err, _ = make_tree(changelog=PROSE_H2_CARRYING_A_VERSION).prepare()
+    assert status == 1, out
+    assert "CHANGELOG.md already carries a section for 1.3.0" in err
 
 
-@pytest.mark.usefixtures("_set_up_test_the_changelog_contract")
 def test_a_conventional_section_for_the_version_refuses_identically(
-    env: support.Env,
+    make_tree: MakeTree,
 ) -> None:
     """One rule, not a quirk: `## [1.3.0]` gets the same refusal."""
-    with TemporaryDirectory() as d:
-        result, _ = Tree(d, changelog=REAL_SECTION, env=env).prepare()
-    assert result.returncode == 1, result.stdout
-    assert "CHANGELOG.md already carries a section for 1.3.0" in result.stderr
+    status, out, err, _ = make_tree(changelog=REAL_SECTION).prepare()
+    assert status == 1, out
+    assert "CHANGELOG.md already carries a section for 1.3.0" in err
 
 
-@pytest.mark.usefixtures("_set_up_test_the_changelog_contract")
-def test_the_scaffold_reports_no_section_for_any_version(env: support.Env) -> None:
+def test_the_scaffold_reports_no_section_for_any_version(make_tree: MakeTree) -> None:
     """Measure #742's own "done when" on the real scaffold file.
 
     The file the org hands every new repository must feed the
@@ -370,72 +409,113 @@ def test_the_scaffold_reports_no_section_for_any_version(env: support.Env) -> No
     refusals above mean something, and it reds if the scaffold ever
     grows a version-shaped heading.
     """
-    with TemporaryDirectory() as d:
-        tree = Tree(d, changelog=SCAFFOLD, env=env)
-        result, emitted = tree.prepare()
-        written = (tree.root / "CHANGELOG.md").read_text()
-    assert result.returncode == 0, result.stderr
-    assert emitted["release"] == "true"
-    assert emitted["version"] == "1.3.0"
-    assert emitted["current"] == "1.2.3"
+    tree = make_tree()
+    status, out, err, emitted = tree.prepare()
+    written = (tree.root / "CHANGELOG.md").read_text()
+    assert status == 0, err
+    assert emitted == {
+        "branch": "release/next",
+        "release": "true",
+        "version": "1.3.0",
+        "current": "1.2.3",
+        "plan": str(tree.runner_temp / "release-plan.json"),
+    }
+    assert "current: 1.2.3\nnext:    1.3.0\n" in out
+    assert out.endswith("prepared 1.3.0 (CHANGELOG.md Cargo.lock Cargo.toml)\n")
     assert "1.3.0" in written
     assert "add a helper" in written
 
 
+def test_a_first_release_names_no_tag_and_refreshes_no_lockfile(
+    make_tree: MakeTree,
+) -> None:
+    """No tag yet: nothing is current. No crate: cargo is never called.
+
+    The plan of a first release carries no base, so `current` is
+    emitted empty, and a tree that tracks no Cargo.lock has no lockfile
+    to refresh — a cargo update there would fail the release.
+    """
+    tree = make_tree(crate=False)
+    log = tree.stub_cargo(online=1)
+    status, out, err, emitted = tree.prepare()
+    assert status == 0, err
+    assert emitted["release"] == "true"
+    assert emitted["version"] == "0.1.0"
+    assert not emitted["current"]
+    assert "current: <no tag yet>\nnext:    0.1.0\n" in out
+    assert out.endswith("prepared 0.1.0 (CHANGELOG.md)\n")
+    assert not log.exists()
+
+
 # The decisions phase 1 step 1 still owns after stele took the rest.
-@fixture
-def _set_up_test_the_tree_decisions() -> None:
-    """Skip unless stele and cargo are installed."""
-    require_engine()
-
-
-@pytest.mark.usefixtures("_set_up_test_the_tree_decisions")
-def test_the_lockfiles_are_declared_to_the_plan_not_appended_after(
-    env: support.Env,
+def test_the_lockfiles_are_declared_to_the_plan_and_refreshed(
+    make_tree: MakeTree,
 ) -> None:
     """`--also` carries both cargo workspaces into the plan's file list.
 
     The commit's contents are one list with one author. A lockfile
     refreshed after the plan was made would be a second author, which
-    is the shape #374 found four releases of drift in.
+    is the shape #374 found four releases of drift in. Both lockfiles
+    then name the released version: cargo refreshed each.
     """
-    with TemporaryDirectory() as d:
-        tree = Tree(d, env=env)
-        tree.add_fuzz_workspace()
-        result, _ = tree.prepare()
-        commit = decoded.as_object(tree.plan()["commit"], "the plan's commit")
-        additions = sorted(
-            decoded.as_str(a, "an addition")
-            for a in decoded.as_array(commit["additions"], "commit.additions")
-        )
-    assert result.returncode == 0, result.stderr
-    want: list[str] = [
-        "CHANGELOG.md",
-        "Cargo.lock",
-        "Cargo.toml",
-        "fuzz/Cargo.lock",
+    tree = make_tree()
+    tree.add_fuzz_workspace()
+    status, _, err, _ = tree.prepare()
+    commit = decoded.as_object(tree.plan()["commit"], "the plan's commit")
+    additions = sorted(
+        decoded.as_str(a, "an addition")
+        for a in decoded.as_array(commit["additions"], "commit.additions")
+    )
+    assert status == 0, err
+    assert additions == ["CHANGELOG.md", "Cargo.lock", "Cargo.toml", "fuzz/Cargo.lock"]
+    released = 'name = "demo"\nversion = "1.3.0"\n'
+    assert released in (tree.root / "Cargo.lock").read_text()
+    assert released in (tree.root / "fuzz" / "Cargo.lock").read_text()
+
+
+def test_an_offline_refresh_that_fails_is_retried_online(make_tree: MakeTree) -> None:
+    """Offline first, quietly; online when it fails, for each workspace."""
+    tree = make_tree()
+    tree.add_fuzz_workspace()
+    log = tree.stub_cargo()
+    status, _, err, emitted = tree.prepare()
+    assert status == 0, err
+    assert "(offline)" not in err
+    assert log.read_text().splitlines() == [
+        "update --workspace --offline",
+        "update --workspace",
+        "update --workspace --manifest-path fuzz/Cargo.toml --offline",
+        "update --workspace --manifest-path fuzz/Cargo.toml",
     ]
-    assert want == additions
+    assert emitted["release"] == "true"
 
 
-@pytest.mark.usefixtures("_set_up_test_the_tree_decisions")
-def test_a_silent_range_releases_nothing_and_says_so(env: support.Env) -> None:
+def test_an_online_refresh_that_fails_fails_the_step(make_tree: MakeTree) -> None:
+    """Cargo's status is the step's, and nothing is stated as released."""
+    tree = make_tree()
+    tree.add_fuzz_workspace()
+    log = tree.stub_cargo(online=ONLINE_FAILS)
+    status, _, _, emitted = tree.prepare()
+    assert status == ONLINE_FAILS
+    assert log.read_text().splitlines() == [
+        "update --workspace --offline",
+        "update --workspace",
+    ]
+    assert emitted == {"branch": "release/next"}
+
+
+def test_a_silent_range_releases_nothing_and_says_so(make_tree: MakeTree) -> None:
     """chore/ci/docs/style/test release nothing; the step is not a failure."""
-    with TemporaryDirectory() as d:
-        tree = Tree(d, env=env)
-        tree.git("tag", "-a", "v1.3.0", "-m", "v1.3.0")
-        tree.write("docs/notes.md", "notes\n")
-        tree.commit("docs: write some notes")
-        result, emitted = tree.prepare()
-    assert result.returncode == 0, result.stderr
-    assert "nothing to release" in result.stdout
-    assert emitted["release"] == "false"
-    assert "version" not in emitted
+    tree = make_tree()
+    tree.silence()
+    status, out, err, emitted = tree.prepare()
+    assert status == 0, err
+    assert out.endswith("nothing to release\n")
+    assert emitted == {"branch": "release/next", "release": "false"}
 
 
-@pytest.mark.usefixtures("_set_up_test_the_tree_decisions")
 def test_the_release_branch_is_emitted_on_both_paths_and_agrees(
-    env: support.Env,
+    make_tree: MakeTree,
 ) -> None:
     """One spelling of the release branch, on both paths (#1260).
 
@@ -444,58 +524,48 @@ def test_the_release_branch_is_emitted_on_both_paths_and_agrees(
     the plan's own `.branch.name` must be that same value, or the
     open and close legs would maintain different branches.
     """
-    with TemporaryDirectory() as d:
-        tree = Tree(d, env=env)
-        result, releasing = tree.prepare()
-        branch = decoded.as_object(tree.plan()["branch"], "the plan's branch")
-        planned = decoded.as_str(branch["name"], "branch.name")
-    assert result.returncode == 0, result.stderr
+    tree = make_tree()
+    status, _, err, releasing = tree.prepare()
+    branch = decoded.as_object(tree.plan()["branch"], "the plan's branch")
+    planned = decoded.as_str(branch["name"], "branch.name")
+    assert status == 0, err
     assert releasing["release"] == "true"
-    assert planned
     assert planned == releasing["branch"]
-    with TemporaryDirectory() as d:
-        tree = Tree(d, env=env)
-        tree.git("tag", "-a", "v1.3.0", "-m", "v1.3.0")
-        tree.write("docs/notes.md", "notes\n")
-        tree.commit("docs: write some notes")
-        result, quiet = tree.prepare()
-    assert result.returncode == 0, result.stderr
+    tree.git("reset", "-q", "--hard")
+    tree.silence()
+    tree.outputs.write_text("")
+    status, _, err, quiet = tree.prepare()
+    assert status == 0, err
     assert quiet["release"] == "false"
     assert releasing["branch"] == quiet["branch"]
 
 
-@pytest.mark.usefixtures("_set_up_test_the_tree_decisions")
-def test_a_leftover_next_sql_stub_refuses_with_the_remedy(env: support.Env) -> None:
+def test_a_leftover_next_sql_stub_refuses_with_the_remedy(make_tree: MakeTree) -> None:
     """Derived state written by hand is a refusal, never a rename (#132).
 
     The stub is checked AFTER the plan is derived, so this row also
     pins that a refusal at this point spends no version: the step
-    fails before anything is emitted.
+    fails before the release is stated.
     """
-    with TemporaryDirectory() as d:
-        tree = Tree(d, env=env)
-        tree.write("sql/demo--next.sql", "-- hand-authored\n")
-        tree.commit("feat: leave a stub behind")
-        result, emitted = tree.prepare()
-    assert result.returncode == 1, result.stdout
-    assert "--next.sql stubs are retired" in result.stderr
-    assert "sql/demo--next.sql" in result.stderr
-    assert "sql/next-data.sql" in result.stderr
-    assert "release" not in emitted
+    tree = make_tree()
+    tree.write("sql/demo--next.sql", "-- hand-authored\n")
+    tree.commit("feat: leave a stub behind")
+    status, out, err, emitted = tree.prepare()
+    assert status == 1, out
+    assert err.endswith(STUB_REFUSAL)
+    assert emitted == {"branch": "release/next"}
 
 
-@pytest.mark.usefixtures("_set_up_test_the_tree_decisions")
-def test_an_untracked_next_sql_stub_is_not_a_refusal(env: support.Env) -> None:
+def test_an_untracked_next_sql_stub_is_not_a_refusal(make_tree: MakeTree) -> None:
     """`git ls-files`, never a walker: an untracked file is not the tree.
 
     The belt's own convention, and the difference matters here — a
     scratch file in a maintainer's working copy must not be able to
     refuse a release.
     """
-    with TemporaryDirectory() as d:
-        tree = Tree(d, env=env)
-        tree.write("sql/demo--next.sql", "-- never staged\n")
-        result, emitted = tree.prepare()
-    assert result.returncode == 0, result.stderr
-    assert "--next.sql stubs are retired" not in result.stderr
+    tree = make_tree()
+    tree.write("sql/demo--next.sql", "-- never staged\n")
+    status, _, err, emitted = tree.prepare()
+    assert status == 0, err
+    assert "--next.sql stubs are retired" not in err
     assert emitted["release"] == "true"

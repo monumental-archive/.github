@@ -8,9 +8,9 @@ session. The list is stated in the delivered mise/committed.toml.
 
 Each row runs the belt's own mise/committed.sh, with the belt directory
 as ORG_BELT_DIR, on a one-line commit message, and committed runs for
-real. The types are read from the `groups` convention in
-release/prepare-release.sh, the one statement of what the notes map, so
-a type added there and not here goes red by name.
+real. The types are read from GROUPS in belt/release/notes.py, the
+one statement of what the notes map, so a type added there and not
+here goes red by name.
 """
 
 import re
@@ -20,10 +20,10 @@ from pathlib import Path
 
 import pytest
 
+from belt.release import notes
 from tests import support
 
 BELT = support.MISE
-PREPARE = BELT.parent / "release" / "prepare-release.sh"
 BASH = support.tool("bash")
 
 
@@ -35,13 +35,8 @@ def mapped_types() -> list[str]:
         states them.
 
     """
-    pairs = ""
-    for line in PREPARE.read_text(encoding="utf-8").splitlines():
-        found = re.fullmatch(r'groups\+?="([^"]*)"', line)
-        if found:
-            pairs += found.group(1)
     types: list[str] = []
-    for pair in pairs.split(","):
+    for pair in notes.GROUPS.split(","):
         kind = re.sub(r"\(.*\)", "", pair.split("=")[0])
         if kind and kind not in types:
             types.append(kind)

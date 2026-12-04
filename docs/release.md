@@ -41,7 +41,7 @@ for this repo, not a licence to improvise.
 The version is derived from conventional commits by **stele derive
 version** — never typed by a human. The notes convention (groups, order,
 URLs) lives once, in
-[`release/prepare-release.sh`](../release/prepare-release.sh); the
+[`belt/release/notes.py`](../belt/release/notes.py); the
 load-bearing bump rules (pre-1.0 breaking changes bump the minor,
 housekeeping commits produce no release) are stele derive's own
 defaults, specified in its docs and tests, and are not repo-tunable.
@@ -54,7 +54,7 @@ all, and dist must own the binary build, which collides with hardened
 runners and with publishing binaries extracted from the container
 image. Meanwhile the tags-only job a release tool would do — bump,
 changelog, release PR, tag, draft release — is exactly what the three
-small scripts do around `stele derive` (the flow git-cliff carried
+small belt commands do around `stele derive` (the flow git-cliff carried
 from iiif-server until stele's derive port replaced it, .github#505).
 One flow, no structural bugs, no tool that wants to own the pipeline.
 

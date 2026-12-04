@@ -102,11 +102,11 @@ jobs:
             ${{ steps.pins.outputs.install }}
 
       - name: Prepare the release
-        # No token. The same script the Release PR is built from, so the
+        # No token. The same step the Release PR is built from, so the
         # tree judged below is the tree that would be tagged — version
         # mirrors and refreshed lockfiles included.
         id: prepare
-        run: .org-canon/release/prepare-release.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt prepare-release'
 
       - name: Decide
         id: decide
