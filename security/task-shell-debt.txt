@@ -15,7 +15,6 @@
 #
 # Generated from the tree by the lint's own counter
 # (belt/embedded_shell.py), never typed.
-mise/config.toml	audit	19	# #1544 unassigned
 mise/config.toml	lint:toml	26	# #1544 unassigned
 mise/config.toml	lint:yaml	20	# #1544 unassigned
 mise/config.toml	lint:biome-domains	77	# #1544 unassigned
@@ -25,14 +24,11 @@ mise/config.toml	lint:tsc-flags	24	# #1544 unassigned
 mise/config.toml	audit:go-vulns	43	# #1544 unassigned
 mise/config.toml	audit:source-vsa	22	# #1544 unassigned
 mise/config.toml	audit:canon-pins	83	# #1544 unassigned
-mise/config.toml	audit:org-pins	127	# #1544 unassigned
 mise/config.toml	lint:release-phases	112	# #1544 unassigned
 mise/config.toml	lint:source-attest	74	# #1544 unassigned
 mise/config.toml	audit:security-config	25	# #1544 unassigned
-mise/config.toml	lint:fuzz-build	40	# #1544 unassigned
 mise/config.toml	audit:spec-drift	65	# #1544 unassigned
 mise/config.toml	audit:release-tags	22	# #1544 unassigned
-mise/config.toml	audit:adoption	110	# #1544 unassigned
 mise/config.toml	audit:signer-surface	65	# #1544 unassigned
 mise/config.toml	audit:coverage-branches	20	# #1544 unassigned
 mise/config.toml	lint:bestpractices	54	# #1544 unassigned

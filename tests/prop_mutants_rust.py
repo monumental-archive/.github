@@ -1,16 +1,13 @@
-"""mutants_rust.py's reason rule and default major, on inputs nobody wrote.
+"""mutants_rust.py's reason rule, on inputs nobody wrote.
 
 The properties of `test_mutants_rust.py`'s fixed rows (#1555), over
-generated `.cargo/mutants.toml` files and cargo metadata:
+generated `.cargo/mutants.toml` files:
 
 - Invariance (V): an exclusion entry is unexplained exactly when no
   `#` reason line stands above it (blank lines between allowed), named
   at its own line under its own key, however many entries and keys the
   file holds; adding the reason clears it, removing it reds.
 - Refusal (R): `unexplained` reads any text and never raises.
-- Invariance (V): a crate's default major is its one `pgNN` default
-  feature, in any order among the others, and nothing when it names
-  none or several.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -70,25 +67,3 @@ def test_exactly_the_unexplained_entries(drawn: Drawn) -> None:
 def test_any_text_is_read(text: str) -> None:
     """A list of findings, never a traceback."""
     assert isinstance(mr.unexplained(text), list)
-
-
-# One pgNN in default, or nothing.
-@given(
-    st.data(),
-    st.lists(st.integers(10, 30).map("pg{}".format), unique=True, max_size=3),
-    st.lists(st.sampled_from(["cshim", "pg_test", "serde"]), unique=True, max_size=3),
-)
-def test_the_one_major(
-    data: st.DataObject, majors: list[str], others: list[str]
-) -> None:
-    """The feature when there is exactly one, else empty."""
-    default = data.draw(st.permutations(majors + others))
-    metadata = {
-        "packages": [
-            {"name": "other", "features": {"default": ["pg99"]}},
-            {"name": "ext", "features": {"default": default}},
-        ]
-    }
-    assert mr.default_major(mr.read_metadata(metadata), "ext") == (
-        majors[0] if len(majors) == 1 else ""
-    )

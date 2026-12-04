@@ -1,11 +1,9 @@
 """`belt mutants`, the body of audit:mutants (#1336, #2191).
 
 Every row calls the command in process against legs that only say
-they ran: a planted belt's `mise/mutants-<language>.sh` for a shell
-leg, and each in-process leg's `main` replaced (`mutants_go`,
-`mutants_python`, `mutants_typescript`). MUTANTS_LEG selects one leg;
-unset, every leg runs; a red leg is named, by language, after every
-leg ran.
+they ran: each leg's `main` replaced in its own module. MUTANTS_LEG
+selects one leg; unset, every leg runs; a red leg is named, by
+language, after every leg ran.
 """
 
 from __future__ import annotations
@@ -15,34 +13,26 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import mutants, mutants_go, mutants_python, mutants_typescript
+from belt import mutants, mutants_go, mutants_python, mutants_rust, mutants_typescript
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 TASK = "audit:mutants"
 
-# The legs the belt still runs as shell, each by its delivered file.
-SHELL = ("rust",)
-# The legs the package runs in process, each by its module's `main`.
-IN_PROCESS = {
+# The legs, each by its module's `main`.
+MODULES = {
     "go": mutants_go,
     "python": mutants_python,
+    "rust": mutants_rust,
     "typescript": mutants_typescript,
 }
 
-# A shell leg's stand-in: says it ran, red when the row plants one.
-STUB_SHELL_LEG = """\
-echo "ran {lang}"
-[[ " ${{PLANT_RED:-}} " != *" {lang} "* ]]
-"""
-
 
 def stub(lang: str) -> Callable[[list[str]], int]:
-    """Make an in-process leg's stand-in.
+    """Make a leg's stand-in.
 
     Returns:
         A `main` that says it ran, red when PLANT_RED names `lang`.
@@ -58,33 +48,20 @@ def stub(lang: str) -> Callable[[list[str]], int]:
 
 
 @fixture
-def planted(
-    tmp_path: Path, belt: support.Belt, monkeypatch: pytest.MonkeyPatch
-) -> Path:
-    """Plant a belt of stub legs and state it as the task's environment.
-
-    Returns:
-        The planted belt directory (ORG_BELT_DIR).
-
-    """
-    stubs = {f"mutants-{lang}.sh": STUB_SHELL_LEG.format(lang=lang) for lang in SHELL}
-    mise = belt(tmp_path / "canon", stubs=stubs)
-    for lang, module in IN_PROCESS.items():
+def planted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace every leg with its stand-in, and name the task."""
+    for lang, module in MODULES.items():
         monkeypatch.setattr(module, "main", stub(lang))
-    monkeypatch.setenv("ORG_BELT_DIR", str(mise))
     monkeypatch.setenv("MISE_TASK_NAME", TASK)
     monkeypatch.delenv("MUTANTS_LEG", raising=False)
     monkeypatch.delenv("PLANT_RED", raising=False)
     monkeypatch.delenv("ORG_FINDINGS", raising=False)
     monkeypatch.delenv("RUNNER_TEMP", raising=False)
-    return mise
 
 
-def test_every_leg_is_shell_or_in_process() -> None:
-    """The table is the stubs': Rust shell, the rest in process."""
-    assert sorted(mutants.LEGS) == sorted((*SHELL, *IN_PROCESS))
-    for lang in SHELL:
-        assert (support.MISE / f"mutants-{lang}.sh").is_file()
+def test_every_leg_is_its_module() -> None:
+    """The table is the stubs': each leg's command module, in process."""
+    assert mutants.LEGS == MODULES
 
 
 @pytest.mark.usefixtures("planted")
@@ -101,7 +78,7 @@ def test_unset_runs_every_leg(capfd: pytest.CaptureFixture[str]) -> None:
 def test_named_leg_runs_alone(
     lang: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A language's job runs only its own leg, shell or command."""
+    """A language's job runs only its own leg."""
     monkeypatch.setenv("MUTANTS_LEG", lang)
     assert mutants.main([]) == 0
     assert capfd.readouterr().out.splitlines() == [f"ran {lang}"]
@@ -112,7 +89,7 @@ def test_named_leg_runs_alone(
 def test_red_leg_is_named(
     lang: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A red leg reds the task, by language, shell or command."""
+    """A red leg reds the task, by language."""
     monkeypatch.setenv("MUTANTS_LEG", lang)
     monkeypatch.setenv("PLANT_RED", lang)
     assert mutants.main([]) == 1
@@ -141,23 +118,8 @@ def test_unknown_leg_is_red_by_name(
     said = capfd.readouterr()
     assert not said.out
     assert said.err.splitlines() == [
-        (
-            f"{TASK}: MUTANTS_LEG='cobol' names no leg"
-            " (mise/mutants-<language>.sh or belt mutants-<language>)"
-        ),
+        (f"{TASK}: MUTANTS_LEG='cobol' names no leg (belt mutants-<language>)"),
     ]
-
-
-@pytest.mark.usefixtures("planted")
-def test_an_unstated_belt_is_red_by_name(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No belt stated runs no leg, and says the variable is unset."""
-    monkeypatch.delenv("ORG_BELT_DIR")
-    assert mutants.main([]) == 1
-    said = capfd.readouterr()
-    assert not said.out
-    assert said.err.splitlines() == [f"{TASK}: ORG_BELT_DIR: unset — no belt"]
 
 
 def test_an_argument_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:

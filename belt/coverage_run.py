@@ -33,7 +33,7 @@ run; set after, the profiles go to the repository's own `target/` and
 A directory of its own, never the plain build's: the instrumentation
 rides RUSTC_WRAPPER, which cargo's fingerprint does not see, so in a
 directory a plain `cargo test` built the run reuses uninstrumented
-binaries and writes no profile (probed the same day; pgrx-test.sh's
+binaries and writes no profile (probed the same day; pgrx_test.py's
 measured runs rest on the same fact, #1652).
 
 And a directory of its own compiler (#1877): `<digest>` is
