@@ -831,7 +831,7 @@ def test_inputs_follow_the_named_compiler(
 def test_inputs_follow_clang_path(
     toolchain: Cargo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`$CLANG_PATH` is the driver pgrx runs, as pgrx-env.sh leaves it."""
+    """`$CLANG_PATH` is the driver pgrx runs, as pgrx_env.py names it."""
     monkeypatch.setenv("CLANG_PATH", str(toolchain.stub("clang-21", f"echo '{CLANG}'")))
     first = gate_cache_key.main(CARGO)
     before = toolchain.written()

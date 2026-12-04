@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The consumer proof's first recipe, run as root inside the image the
-# `copy` Dockerfile builds (release/pgrx-image-proof.sh, #1381): CREATE
+# `copy` Dockerfile builds (`belt pgrx-images prove`, #1381): CREATE
 # EXTENSION, as postgres, from the files COPY --from put in the stock
 # postgres's own directories.
 #

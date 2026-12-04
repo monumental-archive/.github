@@ -5,8 +5,8 @@
 `mise/coverage-measure.sh`'s `rust-branches` leg on the repository's
 dated nightly; `coverage:adopt` writes that line. The bodies under test
 are the tasks' own files (#2189), run by bash in a planted git tree,
-and they call the real measurement script, the real `coverage_floor.py` and the real
-`pgrx-env.sh`. Only `cargo` and `rustup` are stubs: cargo answers
+and they call the real measurement script and the real
+`coverage_floor.py`. Only `cargo` and `rustup` are stubs: cargo answers
 `metadata` with a workspace holding no extension and `llvm-cov` with
 the numbers the row planted, and logs every `llvm-cov` call with the
 toolchain it ran under, so a row can assert which flags reached it.

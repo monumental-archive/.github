@@ -65,7 +65,7 @@ a link, with only what it stubs replaced (`track` makes a planted tree a
 repository, `plant` links any tracked names, `rustc` writes the stand-in
 compiler; each typed here):
 
-    belt_dir = belt(tmp / "tree", stubs={"pgrx-env.sh": STUB})
+    belt_dir = belt(tmp / "tree", stubs={"clippy-ladder.sh": STUB})
     canon(work / ".org-canon")
 
 A belt is planted as the tree it is delivered in: `mise/` and the

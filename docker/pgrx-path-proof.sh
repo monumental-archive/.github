@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The consumer proof's second recipe, run as postgres inside the image
-# the `path` Dockerfile builds (release/pgrx-image-proof.sh, #1381), on
+# the `path` Dockerfile builds (`belt pgrx-images prove`, #1381), on
 # 18 and above:
 # the extension loads through PostgreSQL's own two path settings with
 # nothing under the system directories — our half of CloudNativePG's

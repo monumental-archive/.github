@@ -16,7 +16,7 @@ use (1 to 6); a seventh strategy is "no overload variant", red until an
 overload is added here.
 
 `belt python-properties` puts the canon's tree on pytest's path for
-the run and `mise/python-types.sh` hands mypy the same, so a
+the run and `belt/python_types.py` hands mypy the same, so a
 repository's property file needs one line,
 `from belt.testing.typed_hypothesis import given`; `test:python-properties`
 refuses `given` taken from `hypothesis`.
