@@ -90,7 +90,6 @@ when = []
 # (findings.sh) encodes each record with it, so every task whose belt
 # script reports a finding calls it too (#1934).
 tasks = [
-  "commits:check",
   "coverage:check",
   "lint:actions-allowed",
   "lint:audit-scheduled",
@@ -98,7 +97,6 @@ tasks = [
   "lint:bestpractices",
   "lint:biome-domains",
   "lint:canon-pins",
-  "lint:commits",
   "lint:fuzz-build",
   "lint:gate-stub",
   "lint:pg-schema",
@@ -223,6 +221,7 @@ when = []
 # Every belt helper; lint:test-adoption runs one with no guard.
 tasks = [
   "break:check",
+  "commits:check",
   "coverage:check",
   "lint:action-pins",
   "lint:actions",
@@ -237,6 +236,7 @@ tasks = [
   "lint:caller-permissions",
   "lint:capability-boundary",
   "lint:citation",
+  "lint:commits",
   "lint:cold-attested",
   "lint:coverage-exclusions",
   "lint:dco",

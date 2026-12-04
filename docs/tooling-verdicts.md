@@ -766,13 +766,14 @@ repo-local `committed.toml` rather than merging with it, so the typos
 stay beside the delivered file; and a partial `committed.toml` left in
 a repo would silently become the WHOLE config for any bare `committed`,
 which is a de-enforcement, not a compromise. So the belt COMPOSES:
-`mise/committed.sh` concatenates the delivered rules with the scopes a
-repo declares as `ORG_COMMIT_SCOPES` in its `mise.toml` `[env]` — the
-`FUZZ_TOOLCHAIN` pattern, a repo-declared belt input — and passes the
-result to committed. A token that is not a scope fails the task rather
-than corrupting the TOML. The old objection, that the commit-msg hook
-runs outside mise's env, was answered by routing the hook through mise
-like every other lefthook job (`commits:check`).
+`belt commits` (once `mise/committed.sh`, #2191) concatenates the
+delivered rules with the scopes a repo declares as `ORG_COMMIT_SCOPES`
+in its `mise.toml` `[env]` — the `FUZZ_TOOLCHAIN` pattern, a
+repo-declared belt input — and passes the result to committed. A
+token that is not a scope fails the task rather than corrupting the
+TOML. The old objection, that the commit-msg hook runs outside mise's
+env, was answered by routing the hook through mise like every other
+lefthook job (`commits:check`).
 
 One more thing the delivery bought: `lint:commits` and the
 squash-subject step both guarded on `[[ -f committed.toml ]]` and
