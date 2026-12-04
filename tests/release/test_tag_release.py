@@ -73,7 +73,7 @@ while (($#)); do
 done
 if [[ -z ${STUB_PLAN:-} ]]; then
   echo "stele: refused: tag-taken: v1.1.0 already exists" >&2
-  exit 3
+  exit 1
 fi
 printf '%s' "${STUB_PLAN}" > "${out}"
 """
@@ -272,42 +272,28 @@ def test_a_refused_plan_is_reported_as_one(mint: Mint) -> None:
         "  refusal means the namespace already carries this version:\n"
         "  the release is done, or the tag was minted outside this job.\n"
     )
+    assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
+    assert not mint.draft.exists()
 
 
 @pytest.mark.parametrize(
-    ("plan", "said"),
+    "plan",
     [
-        pytest.param(
-            '{"release": false, "refusals": [{"cause": "empty",'
-            ' "detail": "nothing\\nto release"}]}',
-            "the plan names no tag to mint",
-            id="no-tag",
-        ),
-        pytest.param(
-            '{"version": "1.1.0", "refusals": [{"cause": "empty",'
-            ' "detail": "nothing\\nto release"}]}',
-            "the plan names no tag to mint",
-            id="no-tag-with-version",
-        ),
-        pytest.param(
-            '{"version": "1.1.0", "tag": "v1.1.0", "refusals": [{"cause":'
-            ' "empty", "detail": "nothing\\nto release"}]}',
-            "the release plan refuses:",
-            id="refusals",
-        ),
+        pytest.param('{"release": false}', id="no-tag"),
+        pytest.param('{"version": "1.1.0"}', id="no-tag-with-version"),
     ],
 )
-def test_a_plan_that_mints_nothing_names_each_refusal(
-    mint: Mint, monkeypatch: pytest.MonkeyPatch, plan: str, said: str
+def test_a_plan_that_names_no_tag_mints_nothing(
+    mint: Mint, monkeypatch: pytest.MonkeyPatch, plan: str
 ) -> None:
-    """Each refusal is one annotation, its newline kept inside it (#1660)."""
+    """A plan with no tag or no version is refused by name."""
     mint.stub("stele", STELE_STUB)
     monkeypatch.setenv("STUB_PLAN", plan)
     mint.history("chore: release v1.1.0")
     status, out, err = mint.run()
     assert (status, out) == (1, "")
-    annotation = f"::error::{COMMAND}: empty: nothing%0Ato release\n"
-    assert err == f"{COMMAND}: {said}\n{annotation}"
+    assert err == f"{COMMAND}: the plan names no tag to mint\n"
+    assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
 
 
 def test_the_workflow_refusal_is_named_and_mints_nothing(mint: Mint) -> None:

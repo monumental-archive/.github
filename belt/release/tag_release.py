@@ -31,8 +31,9 @@ deterministically.
 
 A REFUSED PLAN is reported as one (#864): the job went red carrying
 stele's message and nothing of this step's, so a refused plan could not
-be told from a crashed binary. Each refusal the plan names is one
-annotated finding (#1660).
+be told from a crashed binary. stele's exit status is the one signal:
+it refuses with a non-zero exit, and a refused plan is never read
+(#2310).
 
 ONLY A RELEASE COMMIT IS TAGGED. A workflow_dispatch on an ordinary
 commit would otherwise mint a tag for a version whose manifests and
@@ -161,7 +162,7 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
 
     Raises:
         StoppedError: stele refused the plan; its refusal is printed
-            above, and no plan file is written when it refuses.
+            above. A plan file may exist after a refusal; it is not read.
 
     """
     url = f"https://github.com/{repo}"
@@ -218,31 +219,14 @@ def field(document: dict[str, object], *path: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def refusals(plan: dict[str, object]) -> list[str]:
-    """Read each refusal the plan names as `<cause>: <detail>`.
-
-    Returns:
-        The refusals, in the plan's order.
-
-    """
-    listed = decoded.as_array(plan.get("refusals") or [], "the plan's refusals")
-    out = []
-    for each in listed:
-        refusal = decoded.as_object(each, "a refusal")
-        out.append(f"{field(refusal, 'cause')}: {field(refusal, 'detail')}")
-    return out
-
-
-def refuse(message: str, plan: dict[str, object]) -> None:
-    """Say why nothing is minted, then each refusal the plan names.
+def refuse(message: str) -> None:
+    """Say why nothing is minted.
 
     Raises:
         StoppedError: always, with status 1.
 
     """
     findings.finding("", message)
-    for refusal in refusals(plan):
-        findings.finding("", refusal, annotate=True)
     raise StoppedError(1)
 
 
@@ -359,9 +343,7 @@ def tag_release(plan_path: Path) -> None:
     plan = derive(plan_path, repo)
     version, tag = field(plan, "version"), field(plan, "tag")
     if not tag or not version:
-        refuse("the plan names no tag to mint", plan)
-    if refusals(plan):
-        refuse("the release plan refuses:", plan)
+        refuse("the plan names no tag to mint")
     subject = field(plan, "commit", "subject")
     head_subject = git("log", "-1", "--pretty=%s")
     if not head_subject.startswith(subject):
