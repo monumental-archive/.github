@@ -2859,9 +2859,9 @@ description = "Every README shield re-checked against its source of truth (netwo
 dir = "{{cwd}}"
 # A badge is a fact computed by somebody else's service, earned once and
 # then trusted forever — exactly the claim shape this org refuses
-# everywhere else (#215). The walk lives in the delivered helper
-# (#1633); its header says what it checks and why. The guard stays here
-# so a repository that is not the canon skips by name.
+# everywhere else (#215). The walk is the belt's `audit-badges` command
+# (#1633, #2191); its docstring says what it checks and why. The guard
+# stays here so a repository that is not the canon skips by name.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/badges"
 
 [tasks."audit:bestpractices"]
@@ -3422,7 +3422,7 @@ dir = "{{cwd}}"
 # command, and the lab's literal sat frozen at the signer's FIRST commit
 # while its uses: line was bumped twice — every dispatch a guaranteed
 # identity mismatch, silently.
-# identity.sh fails closed on a missing field, so the helper is never
+# `belt identity` fails closed on a missing field, so the helper is never
 # handed an empty signer. The logic is belt/signer_pin.py (#1911).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/signer-pin"
 

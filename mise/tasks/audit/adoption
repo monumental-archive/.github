@@ -43,9 +43,7 @@ fi
 unlisted=$(jq -r '.reconciliation.undeclared[]' <<< "${population}")
 absent=$(jq -r '.reconciliation.unlisted[]' <<< "${population}")
 repos=$(jq -r '.members[].repo' <<< "${population}")
-# shellcheck source=mise/identity.sh
-. "${ORG_BELT_DIR:?}/identity.sh"
-canon=$(org_identity repo)
+canon=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity repo)
 optout="security/adoption-optout.txt"
 fail="" blind=""
 checked=0

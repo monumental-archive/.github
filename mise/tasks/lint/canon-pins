@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# shellcheck source=mise/identity.sh
-. "${ORG_BELT_DIR:?}/identity.sh"
-canon_owner=$(org_identity owner)
-canon_repo=$(org_identity repo)
+canon_owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
+canon_repo=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity repo)
 yml=() && org_tracked_read yml ':!vendor/**' "*.yml" "*.yaml"
 hooks=() && org_tracked_read hooks ':!vendor/**' "lefthook.yml" "*/lefthook.yml"
 presets=() && org_tracked_read presets ':!vendor/**' "renovate.json" "*/renovate.json" ".github/renovate.json"
