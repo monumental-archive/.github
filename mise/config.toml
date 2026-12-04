@@ -3842,9 +3842,10 @@ dir = "{{cwd}}"
 # files (links followed) are copied to a scratch directory and only that
 # directory is handed to cargo fuzz run, so the lint never writes into
 # the tree's corpus and never replays an untracked local find. The
-# replay reuses the `-s none` build above, so nothing is rebuilt. That
-# half lives in fuzz-corpus.sh, the body being over lint:task-shell's
-# ceiling already.
+# replay reuses the `-s none` build above, so nothing is rebuilt. The
+# targets are `cargo fuzz list`'s, the same list counted and replayed.
+# The logic is `belt fuzz-corpus` (belt/fuzz_corpus.py, #2191), whose
+# copy the nightly search starts from too.
 # cargo-fuzz is asserted with a remedy, never installed mid-run — the
 # coverage:check/llvm-tools pattern.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/fuzz-build"

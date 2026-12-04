@@ -94,7 +94,6 @@ tasks = [
   "lint:audit-scheduled",
   "lint:badges",
   "lint:biome-domains",
-  "lint:fuzz-build",
   "lint:pg-schema",
   "lint:rust-properties",
   "lint:scaffold-assembly",
