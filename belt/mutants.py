@@ -23,7 +23,13 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import belt_scripts, findings, mutants_go, mutants_python
+from belt import (
+    belt_scripts,
+    findings,
+    mutants_go,
+    mutants_python,
+    mutants_typescript,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -86,14 +92,14 @@ def rust(belt: Path) -> int:
     return shell(belt_scripts.script(belt, "mutants-rust.sh"))
 
 
-def typescript(belt: Path) -> int:
-    """Run the TypeScript leg, mise/mutants-typescript.sh.
+def typescript(_belt: Path) -> int:
+    """Run the TypeScript leg, `belt mutants-typescript`, in process.
 
     Returns:
         The leg's status.
 
     """
-    return shell(belt_scripts.script(belt, "mutants-typescript.sh"))
+    return mutants_typescript.main([])
 
 
 # The languages, in the order a local run runs them, and how each runs.

@@ -27,8 +27,8 @@ opened), from the names the belt already keys on:
 
 Each row of `LANGUAGES` names the mutation leg whose guard it mirrors,
 and tests/test_testing_adoption.py reads that guard out of the leg (the
-Python leg's `SETUP`), so the rule and the leg cannot name different
-files.
+Python leg's `SETUP`, the TypeScript leg's `ADOPTION`), so the rule and
+the leg cannot name different files.
 
 Usage: `org_tracked | belt testing-adoption`, from the repository's root.
 Exits 0 when every shipped language is adopted (or none is shipped),
@@ -141,7 +141,7 @@ LANGUAGES = (
     Language("Rust", _rust, ".cargo/mutants.toml", "mutants-rust.sh"),
     Language("Go", _go, ".gomuignore", "mutants_go.py"),
     Language("Python", _python, "setup.cfg", "mutants_python.py"),
-    Language("TypeScript", _typescript, "stryker.config.json", "mutants-typescript.sh"),
+    Language("TypeScript", _typescript, "stryker.config.json", "mutants_typescript.py"),
 )
 
 
