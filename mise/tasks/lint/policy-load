@@ -1,50 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-pending=""
-for pair in "slsa/assert-policy.json --assert-policy" "slsa/verify-policy.json --verify-policy"; do
-  path="${pair% *}"
-  if org_tracked_has "${path}"; then
-    pending="${pending}${pair}
-"
-  fi
-done
-
-[[ -n ${pending} ]] || {
+org_tracked_has slsa/assert-policy.json || org_tracked_has slsa/verify-policy.json || {
   echo "lint:policy-load: no committed policy documents, skipped"
   exit 0
 }
-command -v stele > /dev/null || {
-  org_finding "" "stele missing from the belt"
-  exit 1
-}
-
-checked=0
-bad=0
-while IFS= read -r pair; do
-  [[ -n ${pair} ]] || continue
-  path="${pair% *}"
-  flag="${pair#* }"
-  code=0
-  stele verify policy "${flag}" "${path}" || code=$?
-  case "${code}" in
-    0)
-      checked=$((checked + 1))
-      ;;
-    1)
-      bad=$((bad + 1))
-      org_finding "" "${path} does not load against the pinned stele." \
-        "The refusal above is the engine's own. Bring the document to the" \
-        "shape this pin implements; never restate its epoch here (#617)."
-      ;;
-    *)
-      bad=$((bad + 1))
-      org_finding "" "the load-check could not read ${path} (exit ${code})." \
-        "That is this task's own input, not the document's verdict."
-      ;;
-  esac
-done << EOF
-${pending}
-EOF
-
-[[ ${bad} -eq 0 ]] || exit 1
-echo "lint:policy-load: ${checked} policy document(s) load against the pinned stele"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" policy-load

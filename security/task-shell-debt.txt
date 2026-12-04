@@ -30,5 +30,4 @@ mise/config.toml	audit:coverage-branches	20	# #1544 unassigned
 mise/config.toml	lint:release-stub	33	# #1544 unassigned
 mise/config.toml	lint:toolbelt-lock	35	# #1544 unassigned
 mise/config.toml	audit:lock-idempotent	100	# #1544 unassigned
-mise/config.toml	lint:policy-load	45	# #1544 unassigned
 mise/config.toml	lint:release-planned	35	# #1544 unassigned

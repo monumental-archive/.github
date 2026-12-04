@@ -284,7 +284,6 @@ tasks = []
 when = []
 
 [tools."github:monumental-archive/stele"]
-# lint:policy-load reads its guard from a loop the table cannot read.
 tasks = [
   "lint:caller-permissions",
   "lint:policy-load",
