@@ -876,14 +876,11 @@ workflows; the belt simply invoked it on `.github/workflows/` alone, so
 `.github/actions/source-attest/action.yml` carried a live third-party
 reference no check in the org could see. Widening the scope is one line —
 and it surfaced a pre-existing `github-env` finding on the
-`dirname "$(mise which cosign)" >> "${GITHUB_PATH}"` line. That is a
-written exception now rather than a silent one: the audit is right in
-general (a GITHUB_PATH write can shadow a later command) and wrong here,
-because the value comes from mise's own locked install tree with no input
-reaching it — zizmor rates its own confidence Low for that reason.
-Removing the write means teaching every step that runs cosign or stele
-to resolve it through mise itself, which is larger than the scope change
-that found it.
+`dirname "$(mise which cosign)" >> "${GITHUB_PATH}"` line. It stood as
+a written `ignore[github-env]` exception until #2367 removed the write:
+each step that runs stele resolves it and cosign with `mise which`, and
+runs stele with cosign's directory on its own PATH alone, so no step
+changes what a later step finds and the audit runs unsuppressed there.
 
 **zizmor runs at the auditor persona in the gate** (#1719). The gate
 ran `pedantic` and the weekly audit `auditor`, though

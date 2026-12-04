@@ -103,7 +103,7 @@ runs:
         MISE_GLOBAL_CONFIG_FILE: ${{ env.SA_CANON_ROOT }}/mise/config.toml
         MISE_TRUSTED_CONFIG_PATHS: ${{ env.SA_CANON_ROOT }}
         MISE_LOCKED: "1"
-      run: | # zizmor: ignore[github-env]
+      run: |
         set -euo pipefail
         # The canon's finding writer (#1934), and its workflow commands
         # (#1660), in this tree.
@@ -121,20 +121,6 @@ runs:
           org_warning "cosign install failed (attempt ${attempt}), retrying"
           sleep $((attempt * 10))
         done
-        # The audit is right in general and wrong here, so this is a
-        # written exception rather than a silent one. github-env fires
-        # because a GITHUB_PATH write can let an attacker prepend a
-        # directory and shadow a later command. The value here is
-        # `dirname "${bin}"` of `mise which` — mise's own install tree,
-        # derived from the locked toolbelt, with no input reaching it;
-        # zizmor rates its own confidence Low for exactly that reason.
-        # Removing the write means teaching every step that runs cosign
-        # or stele to resolve it through mise itself, which is a larger
-        # change than the scope widening that surfaced this (#82).
-        for tool in cosign stele; do
-          bin=$(mise which "${tool}")
-          dirname "${bin}" >> "${GITHUB_PATH}"
-        done
     # Claims stage: `stele derive claims` reads the enforcement state
     # against the control table the POLICY declares (stele#40) — the
     # frozen mapping lives in slsa/verify-policy.json's source.claims,
@@ -145,20 +131,29 @@ runs:
     # construction: a claim is only constructible from a read that
     # succeeded and saw something, so failure, blindness and lapse
     # stay three different outcomes (#240).
+    #
+    # stele and cosign are resolved through the belt in the step that
+    # runs them, never put on later steps' PATH (#2367): `mise which`
+    # installs nothing, and cosign's directory reaches stele's PATH
+    # alone, for the engine's signing and verifying.
     - name: Read enforcement and derive the claims
       if: ${{ inputs.stage == 'claims' }}
       id: claims
       shell: bash
+      env:
+        MISE_GLOBAL_CONFIG_FILE: ${{ env.SA_CANON_ROOT }}/mise/config.toml
+        MISE_TRUSTED_CONFIG_PATHS: ${{ env.SA_CANON_ROOT }}
+        MISE_LOCKED: "1"
       run: |
         set -euo pipefail
         # The canon's finding writer (#1934), and its workflow commands
         # (#1660), in this tree.
         . "${GITHUB_ACTION_PATH}/../../../mise/findings.sh"
-        command -v stele > /dev/null || {
+        if ! stele=$(mise which stele) || ! cosign=$(mise which cosign); then
           org_finding_annotated "" "stele is not on the runner — it is a belt tool"
           exit 1
-        }
-        stele derive claims \
+        fi
+        PATH="${cosign%/*}:${PATH}" "${stele}" derive claims \
           --policy "${SA_CANON_ROOT}/slsa/verify-policy.json" \
           --repo "${GITHUB_REPOSITORY}" \
           --branch main \
@@ -215,7 +210,10 @@ runs:
     #
     # The step is one command, inline again (#2191): the genesis input
     # goes to stele's own boolean flag, and the engine refuses every
-    # empty or missing input itself, so nothing here judges.
+    # empty or missing input itself, so nothing here judges. The two
+    # lookups before it resolve the belt's stele and cosign, as in the
+    # claims step (#2367); under `set -e` a lookup mise cannot answer
+    # ends the step with mise's own error.
     - name: Emit the chain links and push the ledger
       if: ${{ inputs.stage == 'attest' }}
       shell: bash
@@ -224,9 +222,14 @@ runs:
         SA_ACTOR_ID: ${{ github.actor_id }}
         SA_GENESIS: ${{ inputs.genesis }}
         GH_TOKEN: ${{ github.token }}
+        MISE_GLOBAL_CONFIG_FILE: ${{ env.SA_CANON_ROOT }}/mise/config.toml
+        MISE_TRUSTED_CONFIG_PATHS: ${{ env.SA_CANON_ROOT }}
+        MISE_LOCKED: "1"
       run: |
         set -euo pipefail
-        stele emit chain \
+        stele=$(mise which stele)
+        cosign=$(mise which cosign)
+        PATH="${cosign%/*}:${PATH}" "${stele}" emit chain \
           --policy "${SA_CANON_ROOT}/slsa/verify-policy.json" \
           --repo "${GITHUB_REPOSITORY}" \
           --clone "${SA_REMOTE_URL:-https://github.com/${GITHUB_REPOSITORY}.git}" \
