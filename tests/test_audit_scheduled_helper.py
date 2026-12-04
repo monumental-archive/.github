@@ -369,8 +369,8 @@ def test_unenumerable_own_tasks_are_red(
         err.splitlines(),
         [
             (
-                "lint:audit-scheduled: 'mise tasks ls --json' failed — refusing"
-                " to report an empty"
+                "lint:audit-scheduled: 'mise tasks ls --hidden --json' failed"
+                " (exit 1) — refusing to report an empty"
             ),
             "  audit set, which would read as 'this repository defines none'",
         ],

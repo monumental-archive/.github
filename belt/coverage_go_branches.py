@@ -28,14 +28,12 @@ Exit 0 with the figure on stdout, 1 with a finding.
 """
 
 import argparse
-import os
 import re
-import shutil
 import sys
 from pathlib import Path
 
-from belt import findings, mutants_go
-from belt.mutants_go import RefusedError, run_tool
+from belt import findings, go_toolchain
+from belt.go_toolchain import RefusedError, run_tool
 
 GOBCO = "go:github.com/rillig/gobco"
 # The third word of gobco's `Condition coverage:` line.
@@ -43,7 +41,7 @@ COUNT = re.compile(r"([0-9]+)/([0-9]+)")
 NOTHING_READ = "measurement that reads nothing must not become a floor"
 
 
-def toolchain() -> tuple[str, str, dict[str, str]]:
+def toolchain() -> go_toolchain.Toolchain:
     """Find gobco and the real go, and refuse a gobco go cannot feed.
 
     The real Go directory goes first on PATH. gobco copies the module,
@@ -58,49 +56,16 @@ def toolchain() -> tuple[str, str, dict[str, str]]:
     built with an older Go than the toolchain it runs under may not read
     this toolchain's syntax. The belt builds it with the repository's
     own go; a stale local binary or a cache restored across a Go bump is
-    refused by name, as gomu's is (#1356). An unreadable version is
-    older.
+    refused by name, as gomu's is (#1356), and so is a gobco carrying no
+    readable build information: belt/go_toolchain.py is the one reader
+    of both (#2332).
 
     Returns:
         The real go, the gobco binary, and the environment every child
         is given.
 
-    Raises:
-        RefusedError: go or gobco is missing, go resolves to anything
-            but the toolchain's own, or gobco was built with an older Go.
-
     """
-    first = shutil.which("go")
-    if first is None:
-        msg = "go.mod present but go missing — pin go in mise.toml"
-        raise RefusedError(msg)
-    found = shutil.which("gobco")
-    if found is None:
-        msg = "gobco missing — the belt pins it lazy; install it by name:"
-        raise RefusedError(msg, [f"  mise install {GOBCO}"])
-    gobco = mutants_go.binary(found, "gobco")
-    goroot = run_tool([first, "env", "GOROOT"]).stdout.strip()
-    go = f"{goroot}/bin/go"
-    path = f"{goroot}/bin{os.pathsep}{os.environ.get('PATH', '')}"
-    env = os.environ | {"PATH": path}
-    resolved = shutil.which("go", path=path)
-    if resolved != go:
-        msg = f"go resolves to {resolved}, not {go}"
-        raise RefusedError(msg)
-    report = run_tool([go, "version", "-m", gobco], env).stdout.splitlines()
-    words = report[0].split() if report else []
-    built = words[1] if len(words) > 1 else ""
-    running = run_tool([go, "env", "GOVERSION"], env).stdout.strip()
-    if mutants_go.older(built, running):
-        spelled = built if mutants_go.release(built) else "an unreadable Go"
-        msg = (
-            f"{gobco} was built with {spelled}, older than"
-            f" the {running} it runs under —"
-        )
-        raise RefusedError(
-            msg, ["rebuild it with the repository's go:", f"  mise install {GOBCO}"]
-        )
-    return go, gobco, env
+    return go_toolchain.toolchain("gobco", GOBCO, "go.mod present")
 
 
 def count(where: str, report: str) -> tuple[int, int]:
@@ -141,7 +106,8 @@ def measure() -> str:
             package's suite fails under gobco, or nothing was counted.
 
     """
-    go, gobco, env = toolchain()
+    tools = toolchain()
+    go, gobco, env = tools.go, tools.binary, tools.env
     listed = run_tool([go, "list", "-f", "{{.Dir}}", "./..."], env)
     if listed.returncode:
         msg = f"go list exited {listed.returncode}"

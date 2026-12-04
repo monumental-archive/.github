@@ -73,8 +73,8 @@ printf 'go %s\\n' "$*" >> "${PLANT_LOG}"
 case "$*" in
   "env GOROOT") printf '%s\\n' "${PLANT_GOROOT}" ;;
   "env GOVERSION") printf '%s\\n' "${PLANT_GO:-go1.27.4}" ;;
-  "version -m "*)
-    printf '%s: %s\\n' "$3" "${PLANT_GOMU_GO:-go1.27.4}"
+  "version -m -json "*)
+    printf '{"GoVersion": "%s"}\\n' "${PLANT_GOMU_GO:-go1.27.4}"
     [[ -z ${PLANT_GOMU_TAIL:-} ]] \\
       || head -c "${PLANT_GOMU_TAIL}" /dev/zero | tr '\\0' '\\n'
     ;;
@@ -803,8 +803,7 @@ def test_a_gomu_built_with_an_older_go_is_refused(planted: Planted) -> None:
     assert got.stderr == (
         f"{LABEL}: {planted.shims}/gomu was built with go1.24.13, older than the"
         " go1.27.4 it runs under —\n"
-        "  it cannot read this toolchain's export data; rebuild it with the"
-        " repository's go:\n"
+        "  rebuild it with the repository's go:\n"
         "    mise install go:github.com/sivchari/gomu/cmd/gomu\n"
     )
     none: list[str] = []
@@ -821,11 +820,11 @@ def test_a_gomu_built_with_the_same_go_runs(planted: Planted) -> None:
 
 
 def test_a_long_build_report_is_read_to_the_end(planted: Planted) -> None:
-    """A `version -m` past a pipe buffer cannot kill the leg (#1637).
+    """A `version -m -json` past a pipe buffer cannot kill the leg (#1637).
 
-    The check reads only the first line; a reader that stopped
-    there closed the pipe on a go still writing its dependency
-    list, and pipefail turned the SIGPIPE into a silent 141.
+    A reader that stopped at the first line closed the pipe on a go
+    still writing its dependency list, and pipefail turned the
+    SIGPIPE into a silent 141; the object is read whole.
     """
     planted.adopt()
     planted.clean_reports()
@@ -914,30 +913,6 @@ def test_a_malformed_shard_is_red(planted: Planted, bad: str) -> None:
     assert not planted.calls("gomu")
 
 
-# The build check: a gomu built by an older or unreadable Go is refused.
-def test_an_older_build_is_refused() -> None:
-    """The v0.3.0 release binary under Go 1.27; a patch behind too."""
-    assert mutants_go.older("go1.24.13", "go1.27.4")
-    assert mutants_go.older("go1.27.3", "go1.27.4")
-
-
-def test_an_equal_build_runs() -> None:
-    """The go: backend builds with the running go: equal."""
-    assert not mutants_go.older("go1.27.4", "go1.27.4")
-    assert not mutants_go.older("go1.27", "go1.27.0")
-
-
-def test_a_newer_build_runs() -> None:
-    """A newer importer reads older export data."""
-    assert not mutants_go.older("go1.28.0", "go1.27.4")
-
-
-def test_an_unreadable_build_is_refused() -> None:
-    """No version, or one `go version` would not print, is not trusted."""
-    assert mutants_go.older("", "go1.27.4")
-    assert mutants_go.older("devel +abc123", "go1.27.4")
-
-
 def test_a_failing_go_list_is_red_before_any_mutant(planted: Planted) -> None:
     """A tree go cannot list (no go.mod, say) is named, go's own words above."""
     planted.adopt()
@@ -971,7 +946,7 @@ def test_a_missing_go_is_red_by_name(planted: Planted) -> None:
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
-        f"{LABEL}: .gomuignore is tracked but go is missing — pin go in mise.toml\n"
+        f"{LABEL}: .gomuignore is tracked but go missing — pin go in mise.toml\n"
     )
 
 
@@ -1016,15 +991,16 @@ def test_a_go_outside_the_goroot_is_refused(planted: Planted) -> None:
 
 
 def test_an_unreadable_gomu_build_is_refused_by_name(planted: Planted) -> None:
-    """`go version -m` naming no release reads as an unreadable Go."""
+    """A `GoVersion` that is no Go release is no build information."""
     planted.adopt()
     # A blank, not an empty value: the stub defaults an empty one.
     planted.env["PLANT_GOMU_GO"] = " "
     got = planted.run_leg()
     assert got.returncode == 1
-    assert got.stderr.startswith(
-        f"{LABEL}: {planted.shims}/gomu was built with an unreadable Go, older"
-        " than the go1.27.4 it runs under —\n"
+    assert got.stderr == (
+        f"{LABEL}: {planted.shims}/gomu carries no Go build information —"
+        " rebuild it with the repository's go:\n"
+        "    mise install go:github.com/sivchari/gomu/cmd/gomu\n"
     )
 
 

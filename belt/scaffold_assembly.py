@@ -44,7 +44,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, tracked
+from belt import findings, mise_tasks, tracked
 
 EXIT_RED = 1
 SCAFFOLD = "scaffold/"
@@ -231,25 +231,10 @@ class Inner:
         """List the tasks the belt names inside the assembled repository.
 
         Returns:
-            Every task name, sorted; none when mise cannot list them.
+            Every task name, hidden ones included, sorted.
 
         """
-        done = subprocess.run(
-            [self.mise, "tasks", "ls", "--json"],
-            cwd=self.tree,
-            env=self.env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            check=False,
-        )
-        if done.returncode:
-            return []
-        listed = decoded.as_array(decoded.load_json(done.stdout), "mise tasks ls")
-        return sorted(
-            decoded.as_str(decoded.as_object(entry, "a task")["name"], "a task's name")
-            for entry in listed
-        )
+        return sorted(mise_tasks.tasks(self.mise, cwd=self.tree, env=self.env))
 
     def run(self, task: str) -> bool:
         """Run one task in the assembled repository.
@@ -356,7 +341,11 @@ def main(argv: list[str]) -> int:
             return EXIT_RED
         report(count)
         inner = Inner(tree, canon / BELT)
-        names = inner.tasks()
+        try:
+            names = inner.tasks()
+        except mise_tasks.MiseUnanswerableError as err:
+            findings.finding("", str(err))
+            return EXIT_RED
         fixers = sum(name.startswith("fix:") for name in names)
         gates = gate(inner, names)
         if gates is None:

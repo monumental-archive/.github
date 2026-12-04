@@ -168,12 +168,9 @@ esac
 
 MISE = """\
 #!/usr/bin/env bash
-# `tasks info test --json`: the planted test task.
-if [[ "$1 $2 $3" == "tasks info test" && -f ${STUB_TASK} ]]; then
-  cat "${STUB_TASK}"
-  exit 0
-fi
-exit 1
+# `tasks ls --hidden --json`: the test task, where one is planted.
+[[ $* == "tasks ls --hidden --json" ]] || exit 1
+if [[ -f ${STUB_TASK} ]]; then echo '[{"name": "test"}]'; else echo '[]'; fi
 """
 
 # The repository's own vitest, installed in node_modules: writes the

@@ -219,16 +219,21 @@ def gate_tasks(tasks: Tasks | None = None) -> list[str]:
 def expand(text: str, seen: set[str]) -> list[tuple[str, str]]:
     """Inline every belt script a body runs, at the line that runs it.
 
+    A function BASH_ENV delivers (`delivered`) is inlined the same way,
+    once, where the command calling it ends (#2391).
+
     Returns:
         (kind, line) pairs in run order: kind "sh" for shell, or "py:<file>"
         for a line standing for a Python helper run there.
 
     """
     out: list[tuple[str, str]] = []
+    pending: list[str] = []
     for line in text.splitlines():
         if re.match(r"\s*#", line):
             continue
         out.append(("sh", line))
+        pending.append(line)
         names = [
             name
             for name in found(SCRIPT, gate_tools.strip_literals(line) + " " + line)
@@ -243,7 +248,64 @@ def expand(text: str, seen: set[str]) -> list[tuple[str, str]]:
                 continue
             seen.add(name)
             out += ran(name, seen)
+        # A delivered function runs where its call's whole command ends,
+        # never inside a `\`-continued one, whose words would split.
+        if line.endswith("\\"):
+            continue
+        for function in delivered_calls(" ".join(c.rstrip("\\") for c in pending)):
+            if f"{function}()" in seen:
+                continue
+            seen.add(f"{function}()")
+            out += expand(delivered()[function], seen)
+        pending = []
     return out
+
+
+# A function defined at the start of a line, its body to the `}` that
+# closes it at the start of a line, or on one line: `name() { …; }`.
+DEFINITION = re.compile(r"(?ms)^(\w+)\(\) \{\n(.*?)^\}|^(\w+)\(\) \{ (.*?); \}$")
+SOURCED = re.compile(r"(?m)^\s*\.\s+\S*?([\w-]+\.sh)\b")
+
+_DELIVERED: dict[str, str] = {}
+
+
+def delivered() -> dict[str, str]:
+    """Read the shell functions BASH_ENV delivers into every task's bash.
+
+    The file `[env].BASH_ENV` names in mise/config.toml, and each belt
+    script it sources with `.`, transitively: their `name() { … }`
+    definitions, read rather than listed (#2391).
+
+    Returns:
+        Function name to its body.
+
+    """
+    if not _DELIVERED:
+        line = support.config_lines(BELT / "config.toml", "env", "BASH_ENV")
+        todo = found(r"\{\{ env\.ORG_BELT_DIR \}\}/([\w-]+\.sh)", line["BASH_ENV"])
+        read: set[str] = set()
+        while todo:
+            script = todo.pop()
+            if script in read or not (BELT / script).is_file():
+                continue
+            read.add(script)
+            text = _source(script)
+            todo += found(SOURCED, text)
+            for m in DEFINITION.finditer(text):
+                name = typed_std.group(m, 1) or typed_std.group(m, 3) or ""
+                code = typed_std.group(m, 2) or typed_std.group(m, 4) or ""
+                _DELIVERED[name] = code
+    return _DELIVERED
+
+
+def delivered_calls(line: str) -> list[str]:
+    """Name the delivered functions a shell line calls as a command.
+
+    Returns:
+        Function names, in definition order.
+
+    """
+    return [n for n in delivered() if gate_tools.shell_calls(line, [n]) is not None]
 
 
 def ran(name: str, seen: set[str]) -> list[tuple[str, str]]:
@@ -758,6 +820,31 @@ def test_an_uncalled_function_is_dropped_and_a_nested_one_kept() -> None:
 def test_xargs_and_cargo_subcommands_are_calls(text: str, cmd: str) -> None:
     """`xargs -0 tool` and `cargo deny` are calls."""
     assert first_call(expand(text, set()), [cmd]) == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "reaches"),
+    [
+        ('org_finding "" "a finding"', True),
+        ("org_tracked_has deny.toml || exit 0", True),
+        ('org_finding_annotated "" \\\n  "a finding"', True),
+        ('org_say "no record"', False),
+        ('# org_finding "" "commented out"', False),
+        ("echo 'org_finding \"\" quoted'", False),
+        ("declare -F org_finding > /dev/null", False),
+    ],
+)
+def test_a_delivered_function_is_inlined_where_called(
+    text: str, *, reaches: bool
+) -> None:
+    """A function BASH_ENV delivers runs its body at the call (#2391).
+
+    org_finding reaches jq through org__finding_record, and
+    org_tracked_has through org_finding; org_say records nothing, and a
+    name in a comment, a single-quoted literal or as an argument is no
+    call.
+    """
+    assert (first_call(expand(text, set()), ["jq"]) is not None) == reaches
 
 
 def test_a_helper_calls_what_its_belt_import_spawns() -> None:

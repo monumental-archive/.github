@@ -80,10 +80,11 @@ NOT_VIABLE (measured, #1356).
 A GOMU BUILT WITH AN OLDER GO IS REFUSED: gomu reads export data with
 the importer of the Go it was built with, so an older build cannot read
 the newer toolchain's (the v0.3.0 release binary, built with Go
-1.24.13, panicked on every import against Go 1.27). An unreadable build
-version is refused the same way. The belt builds it with the
-repository's own go; a stale local binary or a cache restored across a
-Go bump is refused here, by name.
+1.24.13, panicked on every import against Go 1.27). A gomu carrying no
+readable build information is refused by name too. The belt builds it
+with the repository's own go; a stale local binary or a cache restored
+across a Go bump is refused here, by name. belt/go_toolchain.py is the
+one reader of both, shared with the coverage leg's gobco (#2332).
 
 GENERATED FILES ARE NOT MUTATED (gomu's own default; a survivor there
 is fixed by the generator): Go's marker, before the package clause,
@@ -105,14 +106,14 @@ it judged everything it was given.
 import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from belt import decoded, findings, shard, typed_std
+from belt import decoded, findings, go_toolchain, shard
+from belt.go_toolchain import RefusedError, Toolchain, run_tool
 from belt.tracked import has, tracked
 
 # The leg's language: the subject of its findings, as its label names it.
@@ -126,8 +127,6 @@ EXIT_RED = 1
 MARK = "//mutants:equivalent"
 KILLED = frozenset({"KILLED", "TIMED_OUT"})
 SKIPPED = ("(error:", "(execution error:")
-# A Go release as `go version` spells it: go1.27, go1.27.4, go1.28rc1.
-GO_RELEASE = re.compile(r"go(\d+)\.(\d+)(?:\.(\d+))?")
 # A compiler error names its place: `file.go:LINE:COL: message`.
 COMPILER = re.compile(r"\.go:\d+:\d+: ")
 # Go's generated-code marker, which must precede the package clause.
@@ -143,16 +142,6 @@ FLOOR = 30
 FACTOR = 10
 # The lines of a failed gomu run's output shown once.
 SHOWN = 40
-
-
-class RefusedError(Exception):
-    """The leg cannot run: its finding's message and detail."""
-
-    def __init__(self, message: str, detail: list[str] | None = None) -> None:
-        """Hold the finding."""
-        super().__init__(message)
-        self.message = message
-        self.detail = detail or []
 
 
 @dataclass
@@ -244,15 +233,6 @@ class Report:
 
     counted: int
     results: tuple[Result, ...]
-
-
-@dataclass(frozen=True)
-class Toolchain:
-    """The real go, the gomu binary, and the environment every child is given."""
-
-    go: str
-    gomu: str
-    env: dict[str, str]
 
 
 @dataclass
@@ -409,119 +389,15 @@ def patterns(root: Path) -> list[str]:
     return found
 
 
-def run_tool(
-    argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None
-) -> subprocess.CompletedProcess[str]:
-    """Run a tool, its output read whole and its errors passed through.
-
-    Returns:
-        The finished process.
-
-    """
-    return subprocess.run(
-        argv, stdout=subprocess.PIPE, text=True, check=False, env=env, cwd=cwd
-    )
-
-
-def release(spelled: str) -> tuple[int, int, int] | None:
-    """Read a Go release from `go version`'s spelling.
-
-    Returns:
-        (major, minor, patch), a missing patch as 0; None when unreadable.
-
-    """
-    found = GO_RELEASE.fullmatch(spelled) or GO_RELEASE.match(spelled)
-    if not found:
-        return None
-    major, minor = typed_std.group(found, 1), typed_std.group(found, 2)
-    patch = typed_std.group(found, 3)
-    return int(major or 0), int(minor or 0), int(patch or 0)
-
-
-def older(built: str, running: str) -> bool:
-    """Whether gomu's build Go cannot read the running Go's export data.
-
-    Returns:
-        True when `built` is unreadable or an earlier release than
-        `running`; False when equal or later.
-
-    """
-    have, need = release(built), release(running)
-    return have is None or (need is not None and have < need)
-
-
-def binary(found: str, name: str) -> str:
-    """Resolve a Go tool to its binary where it is mise's shim.
-
-    Returns:
-        The binary's path.
-
-    Raises:
-        RefusedError: it is a shim, and mise names no binary.
-
-    """
-    try:
-        target = Path(found).readlink()
-    except OSError:
-        return found
-    if target.name != "mise":
-        return found
-    done = run_tool([str(Path(found).parent / target), "which", name])
-    named = done.stdout.strip()
-    if done.returncode != 0 or not named:
-        msg = f"{name} resolves to a mise shim and `mise which {name}` names no binary"
-        raise RefusedError(msg)
-    return named
-
-
 def toolchain() -> Toolchain:
     """Find gomu and the real go, and refuse a gomu go cannot feed.
 
     Returns:
-        The gomu binary, and the environment with the toolchain first.
-
-    Raises:
-        RefusedError: go or gomu is missing, go resolves to anything but
-            the toolchain's own, or gomu was built with an older Go.
+        The real go, the gomu binary, and the environment with the
+        toolchain first.
 
     """
-    first = shutil.which("go")
-    if first is None:
-        msg = f"{ADOPTION} is tracked but go is missing — pin go in mise.toml"
-        raise RefusedError(msg)
-    found = shutil.which("gomu")
-    if found is None:
-        msg = "gomu missing — the belt pins it lazy; install it by name:"
-        raise RefusedError(msg, [f"  mise install {GOMU}"])
-    gomu = binary(found, "gomu")
-    goroot = run_tool([first, "env", "GOROOT"]).stdout.strip()
-    go = f"{goroot}/bin/go"
-    path = f"{goroot}/bin{os.pathsep}{os.environ.get('PATH', '')}"
-    env = os.environ | {"PATH": path}
-    resolved = shutil.which("go", path=path)
-    if resolved != go:
-        msg = f"go resolves to {resolved}, not {go}"
-        raise RefusedError(msg)
-    report = run_tool([go, "version", "-m", gomu], env).stdout.splitlines()
-    words = report[0].split() if report else []
-    built = words[1] if len(words) > 1 else ""
-    running = run_tool([go, "env", "GOVERSION"], env).stdout.strip()
-    if older(built, running):
-        msg = (
-            f"{gomu} was built with {built or 'an unreadable Go'}, older than"
-            f" the {running} it runs under —"
-        )
-        raise RefusedError(
-            msg,
-            [
-                (
-                    "it cannot read this toolchain's export data; rebuild it"
-                    " with the repository's go:"
-                ),
-                f"  mise install {GOMU}",
-            ],
-        )
-    return Toolchain(go, gomu, env)
+    return go_toolchain.toolchain("gomu", GOMU, f"{ADOPTION} is tracked")
 
 
 def listing(root: Path, tools: Toolchain) -> list[Package]:
@@ -622,7 +498,7 @@ def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, s
     run.mkdir()
     done = subprocess.run(
         [
-            tools.gomu,
+            tools.binary,
             "run",
             file,
             "--workers",
@@ -858,7 +734,7 @@ def mutate_shard(
             if owner == package.path:
                 run = scratch / f"run-{len(runs.log) + 1}"
                 done = mutate(tools, run, file, seconds)
-                gather(runs, tools.gomu, run, relative(file, top), done)
+                gather(runs, tools.binary, run, relative(file, top), done)
     return runs
 
 
