@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, roster, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -1021,26 +1021,14 @@ def reconcile(names: list[str]) -> int:
     times and exits 0 with no output, a clean check indistinguishable
     from no check. The roster is slsa/assert-policy.json's, so a
     narrowed AUDIT_TOKEN selection is red with the unseen names, and an
-    import edits the roster and nothing here. Asked from the canon's
-    top, by the path git tracks it under (#2013).
+    import edits the roster and nothing here. Asked of the canon's
+    tree, by the path git tracks it under (#2013).
 
     Returns:
-        mise/roster-reconcile.sh's status: 0 when the sets are equal.
+        belt/roster.py's status: 0 when the sets are equal.
 
     """
-    sys.stdout.flush()
-    sys.stderr.flush()
-    return subprocess.run(
-        [
-            str(CANON / "mise" / "roster-reconcile.sh"),
-            "repo-baseline",
-            "slsa/assert-policy.json",
-        ],
-        input="".join(f"{name}\n" for name in names),
-        cwd=CANON,
-        text=True,
-        check=False,
-    ).returncode
+    return roster.reconcile(names, CANON)
 
 
 def covered(baseline: Check, repos: int) -> str:

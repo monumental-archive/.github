@@ -2361,7 +2361,7 @@ dir = "{{cwd}}"
 # ONE MAJOR PER RUN, and the majors side by side (#1148). Serially the
 # five took the gate from about one minute to 8m14s on release-lab and
 # 8m48s on edtf, paid twice per merge because the merge queue runs the
-# gate again. The body is `pgrx-test.sh` so that three callers run the
+# gate again. The body is `belt pgrx-test` so that three callers run the
 # same code: this task with nothing set (every major, concurrently —
 # the local form), one leg of ci.yml's fan-out with ORG_PGRX_MAJOR set
 # (one major, one runner), and ci.yml's main job with ORG_PGRX_FANNED
@@ -3045,7 +3045,8 @@ dir = "{{cwd}}"
 # command line or in a clone URL — the token never reaches argv, a
 # config file, or the cloned repo's remote. The token must carry
 # Contents: read across the org; without it this walk can only report
-# that it could not look.
+# that it could not look. The walk is belt/org_pins.py, the roster
+# comparison belt/roster.py, shared with `belt repo-baseline` (#2191).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/org-pins"
 
 [tasks."audit:biome-rules"]

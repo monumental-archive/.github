@@ -1,0 +1,747 @@
+"""The Postgres extension's own suite, one major per run (#1148).
+
+The body of `test:pgrx`, so the task and the gate's fan-out legs run
+the same code. It was `mise/pgrx-test.sh` until #2191 moved it here.
+
+    belt pgrx-test [test|measure]
+
+THE UNIT IS ONE MAJOR. Run with `ORG_PGRX_MAJOR` set, it tests that
+major and nothing else: that is what one leg of the gate's fan-out
+does. Run with nothing set, it tests every major the crate declares,
+side by side: the local form of the same thing. The list is the
+crate's own `[features]` either way, read through gate_surface.py, so
+the workflow and the laptop cannot name different majors.
+
+`ORG_PGRX_FANNED` is the third form, for the gate's main job when the
+legs exist: it carries the list the workflow planned (`belt
+pgrx-plan`'s JSON array, decoded by coverage_floor.py's one reader of
+it, #1880), this compares it with the list derived here from the
+pinned toolchain, and runs nothing. The plan is made early and
+cheaply, before any toolchain is installed; this is where it is held
+to the truth. A plan that missed a major is a red here, not a major
+quietly untested.
+
+THE SUITE IS ALSO THE MEASUREMENT (#1656). An extension's functions run
+inside the Postgres backend, which no `cargo llvm-cov --workspace` run
+collects from, so the rust leg scored every line of one as uncovered
+(#917, measured on #1652: 0 of 18 on release-lab, 0 of 143 on edtf).
+This suite is the only thing that executes that code. Where the
+repository holds a `.coverage-floor`, each major's run is built
+instrumented, renders the extension crate's own report as
+`lcov-pgrx-pgNN.info` (outside the tree, #1628), prints `pgrx-pgNN
+<percent>` and holds that major to the floor by itself, through
+coverage_floor.py as the job owning that leg (#1875): a major's figure
+is over the lines its own build compiled, so per-major code counts in
+exactly the majors that build it. No floor: the plain run, untouched.
+The suite's exit status gates the figure, and a run that passed and
+wrote no profile is refused by name, never read as covered.
+
+`measure` is the same run for coverage-measure.sh's `pgrx` selector,
+which `coverage:adopt` and the release path's floor derivation call:
+instrumented with or without a floor, every declared major, and no
+floor held, because those callers derive the floor.
+
+EVERY COMPILE HAS ITS OWN MAJOR'S ENVIRONMENT. Each run's variables are
+a dict of its own, handed to its own cargo processes, so no major's
+ICU headers or Postgres reach another's (#1774, #1940); pgrx_env.py
+names them, in process.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from belt import (
+    coverage_floor,
+    coverage_owner,
+    coverage_run,
+    decoded,
+    gate_cache_key,
+    gate_surface,
+    pgrx_env,
+)
+from belt import findings as writer
+from belt.rust_task import (
+    NO_CARGO,
+    call,
+    has,
+    installed_components,
+    name_of,
+    output,
+    register,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+LABEL = "test:pgrx"
+EXIT_RED = 1
+# gate_surface.py's record: its head, spec, kind, majors and directory.
+FIELDS = 5
+FANNED = "ORG_PGRX_FANNED"
+LLVM_TOOLS = (
+    "the extension is measured here and llvm-tools is missing — declare it with the",
+    'rust pin in mise.toml: rust = { version = "1.xx.x", components = "llvm-tools" }',
+)
+NO_RUN = (
+    "ORG_COVERAGE_RUN is empty — the run a measured build directory is",
+    "claimed for; the belt's [env] names it, so run this through mise",
+)
+PLAN_DETAIL = (
+    "the legs are planned before the toolchain exists and checked here, where it",
+    "does — a major with no leg is a major nothing tested (#1148)",
+)
+RELATIVE = "the backends write it inside the data directory pgrx deletes on shutdown"
+FIGURES = "coverage-figures.txt"
+# The process's own standard error, as the shell's `>&2` named it: a
+# measured suite's output goes there, so stdout carries only leg lines.
+STDERR = 2
+
+
+class RefusedError(Exception):
+    """A step refused; its finding is written, and `status` is the exit."""
+
+    def __init__(self, status: int = EXIT_RED) -> None:
+        """Carry the status the run exits with."""
+        super().__init__(status)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class Crate:
+    """One pgrx extension: its directory, its name, its majors."""
+
+    dir: str
+    name: str
+    majors: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class Run:
+    """One suite this invocation owes: a crate at one major."""
+
+    dir: str
+    crate: str
+    major: int
+
+    @property
+    def leg(self) -> str:
+        """Name the coverage leg this run measures."""
+        return f"pgrx-pg{self.major}"
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What the derivation found: the extensions, their majors, cargo's target."""
+
+    crates: tuple[Crate, ...]
+    declared: tuple[int, ...]
+    root: str
+
+
+def listed(majors: tuple[int, ...] | list[int]) -> str:
+    """Spell majors as one sorted, de-duplicated, comma-separated list.
+
+    Returns:
+        The list, so two lists naming the same majors compare equal.
+
+    """
+    return ",".join(str(m) for m in sorted(set(majors)))
+
+
+def derive(cargo: str) -> Plan:
+    """Derive the extensions and their majors from cargo's own account.
+
+    Each step is its own: a failed derivation must never read as a
+    workspace with no extension, the exact failure #813 exists to end.
+
+    Returns:
+        The plan.
+
+    Raises:
+        RefusedError: cargo, the surface or the metadata refused, named.
+
+    """
+    status, meta = output([
+        cargo,
+        "metadata",
+        "--no-deps",
+        "--format-version",
+        "1",
+        "--locked",
+    ])
+    if status != 0:
+        raise RefusedError(status)
+    exclude = os.environ.get("CLIPPY_EXCLUDE", "")
+    status, surface = call(gate_surface.main, ["--exclude", exclude], meta)
+    if status != 0:
+        raise RefusedError(status)
+    crates: list[Crate] = []
+    for line in surface.splitlines():
+        fields = line.split("\t")
+        if len(fields) != FIELDS or fields[0] != "crate" or fields[2] != "pgrx":
+            continue
+        _, spec, _, majors, directory = fields
+        if directory == "-":
+            writer.finding(
+                "", f"{spec} is a pgrx extension cargo reports no directory for"
+            )
+            raise RefusedError
+        numbers = tuple(int(m) for m in majors.split(","))
+        crates.append(Crate(dir=directory, name=name_of(spec), majors=numbers))
+    try:
+        document = decoded.as_object(decoded.load_json(meta), "cargo metadata")
+        root = decoded.as_str(document.get("target_directory"), "target_directory")
+    except decoded.UndecodableError as bad:
+        writer.finding("", f"cargo metadata: {bad}")
+        raise RefusedError from bad
+    declared = tuple(sorted({m for crate in crates for m in crate.majors}))
+    return Plan(crates=tuple(crates), declared=declared, root=root)
+
+
+def fanned(value: str, declared: str) -> bool:
+    """Hold the gate's planned legs to the crate's declared majors.
+
+    Returns:
+        True when the plan names majors and they are the declared ones:
+        the legs run them, and this runs nothing.
+
+    Raises:
+        RefusedError: the value is not the plan's shape, or the plan and
+            the declaration differ.
+
+    """
+    try:
+        planned = listed([int(m) for m in coverage_floor.planned_majors(value)])
+    except decoded.UndecodableError as bad:
+        writer.finding(
+            "",
+            f"{FANNED} '{value}' is not a JSON array of canonical major strings",
+        )
+        raise RefusedError from bad
+    if planned != declared:
+        writer.finding(
+            "",
+            f"the gate planned legs for majors [{planned}]; the crate declares"
+            f" [{declared}]",
+            PLAN_DETAIL,
+        )
+        raise RefusedError
+    if not declared:
+        return False
+    print(f"{LABEL}: run by the gate's fan-out, one leg per major: {declared}")
+    return True
+
+
+def held_floor() -> bool:
+    """Say whether this run holds a floor, read by coverage_floor.py.
+
+    The one reader, so a floor that disagrees with its own record is the
+    same refusal here as in coverage:check (#2143).
+
+    Returns:
+        True when the committed floor names a leg.
+
+    Raises:
+        RefusedError: the floor does not hold to the derived-state law.
+
+    """
+    record, status = coverage_floor.load(coverage_floor.DEFAULT_PATH)
+    if status != 0:
+        raise RefusedError(status)
+    return record is not None and bool(record.legs)
+
+
+def ready_to_measure(env: Mapping[str, str]) -> None:
+    """Refuse a measured run with no llvm-tools or no run to claim for.
+
+    Raises:
+        RefusedError: either is missing, named.
+
+    """
+    if not has(installed_components(), "llvm-tools"):
+        writer.finding("", LLVM_TOOLS[0], [LLVM_TOOLS[1]])
+        raise RefusedError
+    # The run each major's build directory is claimed for (#2062). The
+    # belt's `[env]` always names it, so empty means outside the belt.
+    if not env.get("ORG_COVERAGE_RUN"):
+        writer.finding("", NO_RUN[0], [NO_RUN[1]])
+        raise RefusedError
+
+
+def runs_of(crates: tuple[Crate, ...], only: str) -> list[Run]:
+    """List the suites this invocation owes, every crate at each major.
+
+    Returns:
+        One Run per crate and major, `only` alone where it is named.
+
+    """
+    return [
+        Run(dir=crate.dir, crate=crate.name, major=major)
+        for crate in crates
+        for major in crate.majors
+        if not only or str(major) == only
+    ]
+
+
+def measured_env(run: Run, root: str, env: Mapping[str, str]) -> dict[str, str]:
+    """Prepare one major's instrumented build, claimed and cleaned.
+
+    A target directory of its own (#1652, measured): the instrumentation
+    rides RUSTC_WRAPPER, which cargo's fingerprint does not see, so in a
+    directory a plain build used it reuses uninstrumented binaries and
+    writes no profile at all. And of its own compiler (#1877,
+    coverage_run.py says why). Its clang driver (#2022), its major's ICU
+    headers and Postgres come after the target directory the Postgres
+    clone is chosen by (#1940).
+
+    Returns:
+        The environment the major's suite and report run with.
+
+    Raises:
+        RefusedError: a step refused, named.
+
+    """
+    try:
+        compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
+    except (OSError, ValueError) as err:
+        writer.finding("", str(err))
+        raise RefusedError from err
+    target = f"{root}/llvm-cov-{run.leg}-{compiler}"
+    out = {**env, "CARGO_TARGET_DIR": target}
+    try:
+        out |= pgrx_env.major_env(str(run.major), out)
+    except pgrx_env.RefusedError as err:
+        raise RefusedError from err
+    shown = subprocess.run(
+        coverage_run.SHOW_ENV, stdout=subprocess.PIPE, text=True, check=False, env=out
+    )
+    if shown.returncode != 0:
+        raise RefusedError(shown.returncode)
+    out |= coverage_run.exports(shown.stdout)
+    # pgrx deletes the data directory on shutdown, and that is every
+    # backend's working directory: a relative profile path is written
+    # there and goes with it.
+    profile = out.get("LLVM_PROFILE_FILE", "")
+    if not Path(profile).is_absolute():
+        writer.finding(
+            "",
+            f"pg{run.major}: the profile path '{profile}' is not absolute —",
+            [RELATIVE],
+        )
+        raise RefusedError
+    # Claimed for this run before it is cleaned (#2062): a second run
+    # measuring in this checkout is refused by name, never mixed in.
+    if coverage_owner.main(["claim", target, out["ORG_COVERAGE_RUN"]]) != 0:
+        raise RefusedError
+    # The workspace's own artifacts and old profiles go (#2061): `report`
+    # reads every workspace executable in the directory, and one an
+    # earlier build left (a version bump renames them all) joins the
+    # figure with zero hits. Dependencies stay built. One caller per
+    # directory per run, so no lock: the majors never share one.
+    if coverage_owner.clean(Path(target), out) != 0:
+        raise RefusedError
+    return out
+
+
+def plain_env(
+    run: Run, root: str, env: Mapping[str, str], *, apart: bool
+) -> dict[str, str]:
+    """Prepare one major's plain build.
+
+    Side by side, each run gets its own target directory, because cargo
+    locks a target directory for the length of a build and five builds
+    sharing one would simply queue; alone, the workspace's own, so a
+    fan-out leg's cargo cache is the ordinary one.
+
+    Returns:
+        The environment the major's suite runs with.
+
+    Raises:
+        RefusedError: the major could not be provisioned.
+
+    """
+    out = dict(env)
+    if apart:
+        out["CARGO_TARGET_DIR"] = f"{root}/pgrx-pg{run.major}"
+    try:
+        out |= pgrx_env.major_env(str(run.major), out)
+    except pgrx_env.RefusedError as err:
+        raise RefusedError from err
+    return out
+
+
+def pgrx() -> list[str]:
+    """Name cargo-pgrx as `cargo pgrx` runs it: the plugin, then `pgrx`.
+
+    Returns:
+        The argv's head.
+
+    """
+    return [shutil.which("cargo-pgrx") or "cargo-pgrx", "pgrx"]
+
+
+def llvm_cov() -> list[str]:
+    """Name cargo-llvm-cov as `cargo llvm-cov` runs it: the plugin, then `llvm-cov`.
+
+    Returns:
+        The argv's head.
+
+    """
+    return [shutil.which("cargo-llvm-cov") or "cargo-llvm-cov", "llvm-cov"]
+
+
+def suite(run: Run) -> list[str]:
+    """Spell one major's suite.
+
+    Returns:
+        The argv, run in the crate's own directory.
+
+    """
+    return [*pgrx(), "test", f"pg{run.major}"]
+
+
+def total(report: Path) -> str:
+    """Total a report's lines found and hit, as the shell's awk did.
+
+    Returns:
+        The percentage, to 16 significant digits; nothing when the
+        report is unreadable or counts no line.
+
+    """
+    found = hit = 0
+    try:
+        for line in report.read_text(encoding="utf-8").splitlines():
+            record, _, value = line.partition(":")
+            if record == "LF":
+                found += int(value)
+            elif record == "LH":
+                hit += int(value)
+    except OSError, ValueError:
+        return ""
+    return f"{hit * 100 / found:.16g}" if found > 0 else ""
+
+
+def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
+    """Report one measured major, after its suite passed.
+
+    Returns:
+        Its leg line, `pgrx-pgNN <percent>`.
+
+    Raises:
+        RefusedError: no profile, no report or no total, named.
+
+    """
+    profiles = Path(env["LLVM_PROFILE_FILE"]).parent
+    if not any(profiles.glob("*.profraw")):
+        writer.finding(
+            "",
+            f"{run.leg}: the suite passed and wrote no coverage profile — an extension",
+            ["that measured nothing must not read as held (#1656)"],
+        )
+        raise RefusedError
+    report = reports / f"lcov-{run.leg}.info"
+    done = subprocess.run(
+        [
+            *llvm_cov(),
+            "report",
+            "-p",
+            run.crate,
+            "--lcov",
+            "--output-path",
+            str(report),
+        ],
+        stdout=STDERR,
+        env=env,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise RefusedError(done.returncode)
+    pct = total(report)
+    if not pct:
+        writer.finding(
+            "",
+            f"{run.leg}: could not read a total from the report — a",
+            ["measurement that reads nothing must not become a floor"],
+        )
+        raise RefusedError
+    return f"{run.leg} {pct}"
+
+
+def hold(lines: list[str], runs: list[Run], *, floor: bool) -> None:
+    """Print the leg lines, and in the gate hold them to the floor.
+
+    Through coverage_floor.py, the one holder (#1875), as the job that
+    owns each major this run measured: a leg below the floor is red, and
+    so is a major the floor records and this run did not report. Its
+    hold lines go to stderr, so stdout stays the leg lines the `pgrx`
+    selector reads.
+
+    Raises:
+        RefusedError: a leg did not hold.
+
+    """
+    text = "\n".join(lines)
+    print(text, flush=True)
+    if not floor:
+        return
+    jobs = frozenset(f"pgrx:{r.major}" for r in runs)
+    with contextlib.redirect_stdout(sys.stderr):
+        status = coverage_floor.hold(coverage_floor.DEFAULT_PATH, LABEL, text, jobs)
+    if status != 0:
+        raise RefusedError(status)
+
+
+def keep(lines: list[str], reports: Path) -> None:
+    """Keep the leg lines this run held, beside its reports (#1692).
+
+    The gate's pgrx job keeps them for the release job, which derives the
+    floor from them instead of measuring the extension again. Written
+    after the hold, so a leg below the floor keeps nothing.
+    """
+    (reports / FIGURES).write_text("".join(f"{ln}\n" for ln in lines), "utf-8")
+
+
+def alone(run: Run, env: Mapping[str, str], *, measured: bool) -> None:
+    """Run the one suite in the foreground.
+
+    Measured, the suite's own output goes to stderr, so stdout carries
+    only the leg line.
+
+    Raises:
+        RefusedError: the suite failed.
+
+    """
+    print(f"{LABEL}: {run.dir} at pg{run.major}", flush=True)
+    done = subprocess.run(
+        suite(run),
+        cwd=run.dir,
+        env=env,
+        stdout=STDERR if measured else None,
+        check=False,
+    )
+    if done.returncode == 0:
+        return
+    if measured:
+        writer.finding(
+            "",
+            f"{run.dir} at pg{run.major} failed — a suite that does not pass"
+            " measures nothing",
+        )
+        raise RefusedError
+    raise RefusedError(done.returncode)
+
+
+def side_by_side(
+    runs: list[Run],
+    envs: list[dict[str, str]],
+    logs: Path,
+    *,
+    measured: bool,
+) -> None:
+    """Run every suite at once, each with its own log.
+
+    Their Postgres is already separate: a data directory and a port per
+    major.
+
+    Raises:
+        RefusedError: any suite failed; each failed one's log is printed.
+
+    """
+    started: list[tuple[Run, subprocess.Popen[bytes]]] = []
+    with contextlib.ExitStack() as stack:
+        for run, env in zip(runs, envs, strict=True):
+            print(f"{LABEL}: {run.dir} at pg{run.major} (concurrent)", flush=True)
+            log = stack.enter_context((logs / f"pg{run.major}.log").open("wb"))
+            child = subprocess.Popen(
+                suite(run), cwd=run.dir, env=env, stdout=log, stderr=log
+            )
+            started.append((run, child))
+        failed = [run for run, child in started if child.wait() != 0]
+    for run in failed:
+        sys.stderr.write(
+            f"---- {LABEL}: pg{run.major} failed; its output follows ----\n"
+        )
+        sys.stderr.write((logs / f"pg{run.major}.log").read_text("utf-8", "replace"))
+        if measured:
+            writer.finding(
+                "",
+                f"{run.dir} at pg{run.major} failed — a suite that does not pass"
+                " measures nothing",
+            )
+    if failed:
+        writer.finding("", "failed at:" + "".join(f" pg{run.major}" for run in failed))
+        raise RefusedError
+
+
+def reports_dir(stack: contextlib.ExitStack, env: Mapping[str, str]) -> Path:
+    """Say where a measured run's reports go: never the working tree (#1628).
+
+    A report in the tree is one `git add -A` from a commit.
+    ORG_COVERAGE_REPORTS where the gate names it, whose artifact step
+    keeps that directory; otherwise a scratch directory removed on exit,
+    after the figure is read.
+
+    Returns:
+        The directory, made.
+
+    """
+    named = env.get("ORG_COVERAGE_REPORTS", "")
+    if not named:
+        return Path(stack.enter_context(tempfile.TemporaryDirectory()))
+    Path(named).mkdir(parents=True, exist_ok=True)
+    return Path(named)
+
+
+@dataclass(frozen=True)
+class Owed:
+    """What this invocation owes: its suites, and whether they are measured."""
+
+    cargo: str
+    plan: Plan
+    runs: tuple[Run, ...]
+    majors: str
+    floor: bool
+    measured: bool
+
+
+def owed(mode: str, env: Mapping[str, str]) -> Owed | None:
+    """Derive the suites this invocation owes.
+
+    Returns:
+        What it owes; None when it owes nothing (no extension, or the
+        gate's fan-out runs the majors), said. A tree with no tracked
+        Cargo.toml is the task file's skip, before this starts.
+
+    Raises:
+        RefusedError: a step refused, named.
+
+    """
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        writer.finding("", NO_CARGO)
+        raise RefusedError
+    plan = derive(cargo)
+    declared = listed(plan.declared)
+    if mode == "test" and FANNED in env and fanned(env[FANNED], declared):
+        return None
+    if not plan.crates:
+        print(f"{LABEL}: no pgrx extension tracked, skipped")
+        return None
+    floor = mode == "test" and held_floor()
+    measured = mode == "measure" or floor
+    if measured:
+        ready_to_measure(env)
+    only = env.get("ORG_PGRX_MAJOR", "")
+    if only and only not in declared.split(","):
+        writer.finding("", f"asked for pg{only}; the crate declares [{declared}]")
+        raise RefusedError
+    return Owed(
+        cargo=cargo,
+        plan=plan,
+        runs=tuple(runs_of(plan.crates, only)),
+        majors=only or declared,
+        floor=floor,
+        measured=measured,
+    )
+
+
+def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
+    """Fetch once, and check every major before anything compiles.
+
+    Returns:
+        The environment every run starts from: the caller's, with the
+        SDK correction.
+
+    Raises:
+        RefusedError: the fetch, the check or a pin refused; its status.
+
+    """
+    fetched = subprocess.run([job.cargo, "fetch", "--locked"], env=env, check=False)
+    if fetched.returncode != 0:
+        raise RefusedError(fetched.returncode)
+    # The SDK, every major's ICU headers (#1774) and every major's
+    # Postgres pin (#1940), checked before anything compiles, as every
+    # pgrx task does it (rust_task.py); each run adds its own major's
+    # headers and a clone of its pin.
+    status, prepared = register(job.majors)
+    if status != 0:
+        raise RefusedError(status)
+    return {**env, **prepared}
+
+
+def execute(job: Owed, base: Mapping[str, str], env: Mapping[str, str]) -> None:
+    """Run every suite owed, alone or side by side, and hold its figures.
+
+    A step that refuses raises RefusedError, named, through this.
+    """
+    runs = list(job.runs)
+    root = job.plan.root
+    with contextlib.ExitStack() as stack:
+        reports = reports_dir(stack, env) if job.measured else Path()
+        if job.measured:
+            envs = [measured_env(run, root, base) for run in runs]
+        else:
+            envs = [plain_env(r, root, base, apart=len(runs) > 1) for r in runs]
+        if len(runs) == 1:
+            alone(runs[0], envs[0], measured=job.measured)
+        else:
+            logs = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            side_by_side(runs, envs, logs, measured=job.measured)
+        if job.measured:
+            lines = [
+                figure(run, one, reports) for run, one in zip(runs, envs, strict=True)
+            ]
+            hold(lines, runs, floor=job.floor)
+            keep(lines, reports)
+    if len(runs) == 1:
+        print(f"{LABEL}: 1 suite run: {runs[0].dir}(pg{runs[0].major})")
+        return
+    tested = "".join(f" {run.dir}(pg{run.major})" for run in runs)
+    print(f"{LABEL}: {len(runs)} suite run(s):{tested}")
+
+
+def test(mode: str, env: Mapping[str, str]) -> None:
+    """Run the suites this invocation owes, measured where it must.
+
+    A step that refuses raises RefusedError, named, through this.
+    """
+    job = owed(mode, env)
+    if job is not None:
+        execute(job, provisioned(job, env), env)
+
+
+class Args(argparse.Namespace):
+    """The parsed command line, typed."""
+
+    mode: str
+
+
+def main(argv: list[str]) -> int:
+    """Run test:pgrx, or measure every declared major for coverage.
+
+    Returns:
+        0; 1, or the refusing command's own status, on a red.
+
+    """
+    parser = argparse.ArgumentParser(
+        prog="belt pgrx-test", description="the pgrx extension's own suite"
+    )
+    parser.add_argument("mode", nargs="?", default="test", choices=("test", "measure"))
+    args = parser.parse_args(argv, namespace=Args())
+    # The task this reports for, where mise named none (#1934).
+    os.environ.setdefault("MISE_TASK_NAME", LABEL)
+    try:
+        test(args.mode, dict(os.environ))
+    except RefusedError as refused:
+        return refused.status
+    return 0
