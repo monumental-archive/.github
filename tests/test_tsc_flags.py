@@ -10,13 +10,12 @@ import re
 import sys
 from typing import TYPE_CHECKING
 
-import pytest
-
 from belt import tsc_flags
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
+    import pytest
     from collections.abc import Callable
     from pathlib import Path
 
@@ -62,7 +61,10 @@ RULINGS = """\
 --argumentDial false
 # adjudicated: ruledDial — implied by something
 """
-REMEDY = "  pass it in mise/tsc-flags.txt, or add an '# adjudicated:' line saying why not\n"
+REMEDY = (
+    "  pass it in mise/tsc-flags.txt, or add an '# adjudicated:' line saying"
+    " why not\n"
+)
 
 
 @fixture

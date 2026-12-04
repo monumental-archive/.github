@@ -21,7 +21,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import findings, tsconfig, types_lint
+from belt import findings, tsconfig, typed_std, types_lint
 
 TASK = "lint:tsc-flags"
 SECTION = "### Type Checking"
@@ -43,7 +43,8 @@ def ruled(path: Path) -> set[str]:
     """
     passed = {word for word in types_lint.flag_words(path) if word.startswith("--")}
     text = path.read_text(encoding="utf-8")
-    return passed | {f"--{name}" for name in ADJUDICATED.findall(text)}
+    names = (typed_std.group(found, 1) for found in ADJUDICATED.finditer(text))
+    return passed | {f"--{name}" for name in names if name is not None}
 
 
 def booleans(help_text: str) -> set[str]:
