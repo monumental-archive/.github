@@ -977,6 +977,21 @@ def test_no_previous_schema_is_refused_by_name(rig: Rig) -> None:
     assert result.returncode == 1
 
 
+@pytest.mark.usefixtures("_set_up_test_needs_jq")
+def test_an_unreadable_archive_is_refused_by_name(rig: Rig) -> None:
+    """Bytes tarfile cannot open stop the run before any container."""
+    with TemporaryDirectory() as d:
+        archive = Path(d) / "prev.tar.gz"
+        archive.write_bytes(b"not a tarball")
+        repo = Repo(d, LAB, "0.29.0", [("0.27.0", "0.28.1")], rig=rig)
+        fixture = "release-lab-releases.json"
+        forge = Forge(prev_tarball=archive)
+        result = repo.derive("0.29.0", "0.28.1", fixture, forge)
+    assert "prev.tar.gz: file could not be opened successfully:\n" in result.stderr
+    assert "docker stub" not in result.stderr
+    assert result.returncode == 1
+
+
 # Every branch past selection, with a `docker` that plays both
 # containers (#2191): the build places the candidate schema, the proof
 # exits as the row says. The schemas are the real lab_pg captures
