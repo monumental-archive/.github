@@ -2749,7 +2749,8 @@ Two consequences worth recording. First, the `brackets` rule's
 flow-to-block rewrite broke `lint:release-phases`, whose awk parser
 read only flow-style `needs:` lists — the parser learned block
 sequences rather than the tree keeping flow style, because the org
-conforms to the tool, not the tool to a parser. Second, yamllint lints
+conforms to the tool, not the tool to a parser. (The lint now reads
+the graph through yq, where every `needs:` form is one, #2191.) Second, yamllint lints
 its own config, which therefore also carries `---`/`...`.
 
 `lint:yaml` passes `-c mise/yamllint.yaml` from `ORG_BELT_DIR`, so the

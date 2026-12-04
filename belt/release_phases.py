@@ -1,0 +1,338 @@
+"""lint:release-phases: the release graph's commitment barrier (#349).
+
+The task's comment in mise/config.toml has the reasons and the eight
+rules; this is its logic (#2191). Each orchestrator named is read
+through belt/workflow_yaml.py, yq: its jobs as the document holds them,
+and each job's `# phase:` marker from the comments yq keeps on the
+job's id. A marker is the last line of the comment above a job id; one
+anywhere else among a job's comments is a stray, itself a defect.
+
+An orchestrator is a workflow that declares `workflow_call`: a
+repository's caller stub of the same name declares none and is not
+judged (#858). Each is judged on its own, so one archetype's guard
+cannot satisfy the other's (#717).
+
+Usage:
+  belt release-phases WORKFLOW...
+
+Exit 0 with a line per orchestrator (or the skip line when none is
+one), 1 with one finding per broken orchestrator, 2 when a workflow
+cannot be read. Stdlib plus yq.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+from dataclasses import dataclass
+
+from belt import decoded, findings, workflow_yaml
+
+EXIT_RED = 1
+EXIT_ERROR = 2
+PHASES = ("admit", "build", "prove", "commit-point", "publish", "attest", "record")
+PRE_BARRIER = ("admit", "build", "prove")
+MARKER = "phase: "
+COMMIT_POINT = "commit-point"
+TESTS_COMMIT_POINT = re.compile(r"needs\.commit-point\.result == .success.")
+TAGGER = "./.github/workflows/tag-images.yml"
+SIGNER = "monumental-archive/signer/.github/workflows/sign.yml@"
+REMEDY = [
+    "every publish/attest job must reach commit-point (#349 finding 1);",
+    "see the PHASES header in the orchestrator named above",
+]
+
+
+@dataclass(frozen=True)
+class Job:
+    """One job, as the barrier's rules read it."""
+
+    name: str
+    phase: str
+    needs: list[str]
+    uses: str
+    tests_commit_point: bool
+    id_token: bool
+    contents_write: bool
+
+
+@dataclass(frozen=True)
+class Graph:
+    """One orchestrator's jobs in file order, and its misplaced markers."""
+
+    jobs: list[Job]
+    missing: list[str]
+    strays: list[str]
+
+
+def marked(line: str) -> str | None:
+    """Read a phase marker from one comment line.
+
+    Returns:
+        The marker's last word, or None when the line is no marker.
+
+    """
+    return line.rsplit(maxsplit=1)[-1] if line.startswith(MARKER) else None
+
+
+def needs_of(job: dict[str, object], where: str) -> list[str]:
+    """Read a job's `needs`, one id or a list of them.
+
+    Returns:
+        The ids it needs, in the order written; none when absent.
+
+    """
+    value = job.get("needs")
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    found = decoded.as_array(value, where)
+    return [decoded.as_str(v, f"{where}[{i}]") for i, v in enumerate(found)]
+
+
+def granted(job: dict[str, object], scope: str) -> bool:
+    """Say whether a job's permissions grant one scope `write`.
+
+    Returns:
+        True when they do.
+
+    """
+    held = job.get("permissions")
+    return decoded.is_object(held) and held.get(scope) == "write"
+
+
+def text(value: object) -> str:
+    """Read an optional string a job holds.
+
+    Returns:
+        The string, empty when absent or not a string.
+
+    """
+    return value if isinstance(value, str) else ""
+
+
+def calls_workflow(document: dict[str, object]) -> bool:
+    """Say whether a workflow declares `workflow_call`.
+
+    Returns:
+        True when its `on` names the trigger.
+
+    """
+    on = document.get("on")
+    if isinstance(on, str):
+        return on == "workflow_call"
+    return (decoded.is_object(on) or decoded.is_strings(on)) and "workflow_call" in on
+
+
+def graph(document: dict[str, object], comments: list[workflow_yaml.Comments]) -> Graph:
+    """Read one orchestrator's jobs and markers.
+
+    Returns:
+        The graph the rules judge.
+
+    """
+    phases: dict[str, str] = {}
+    missing: list[str] = []
+    strays: list[str] = []
+    for said in comments:
+        head = said.head
+        phase = marked(head[-1]) if head else None
+        if phase is None:
+            missing.append(said.job)
+        phases[said.job] = phase or ""
+        above = head[:-1] if phase is not None else head
+        strays += [m for m in map(marked, [*above, *said.foot]) if m is not None]
+    jobs = [
+        Job(
+            name=name,
+            phase=phases.get(name, ""),
+            needs=needs_of(job, f"jobs.{name}.needs"),
+            uses=text(job.get("uses")),
+            tests_commit_point=bool(TESTS_COMMIT_POINT.search(text(job.get("if")))),
+            id_token=granted(job, "id-token"),
+            contents_write=granted(job, "contents"),
+        )
+        for name, job in workflow_yaml.jobs(document).items()
+    ]
+    return Graph(jobs=jobs, missing=missing, strays=strays)
+
+
+def reaches_commit_point(start: Job, needs: dict[str, list[str]]) -> bool:
+    """Say whether a job reaches commit-point through transitive needs.
+
+    Returns:
+        True when some chain of needs from it names commit-point.
+
+    """
+    seen: set[str] = set()
+    queue = [start.name]
+    while queue:
+        for edge in needs.get(queue.pop(0), []):
+            if edge == COMMIT_POINT:
+                return True
+            if edge not in seen:
+                seen.add(edge)
+                queue.append(edge)
+    return False
+
+
+def barrier(found: Graph) -> list[str]:
+    """Judge the barrier: rules 1 to 3 of the task's comment.
+
+    Returns:
+        Each problem, in the order the rules run.
+
+    """
+    bad = []
+    point = ""
+    for job in found.jobs:
+        if job.phase not in PHASES:
+            bad.append(f'{job.name}: unknown phase "{job.phase}"')
+        if job.phase == COMMIT_POINT:
+            if point:
+                bad.append(f"{job.name}: second commit-point ({point} already is)")
+            point = job.name
+    if found.missing:
+        bad.append("jobs with no # phase: marker: " + " ".join(found.missing))
+    if found.strays:
+        bad.append("markers not directly above a job id: " + " ".join(found.strays))
+    if not point:
+        return [*bad, "no commit-point job"]
+    if point != COMMIT_POINT:
+        bad.append(f"the commit-point job must be named commit-point, got {point}")
+    want = ["guard", *(j.name for j in found.jobs if j.phase == "prove")]
+    have = next(j.needs for j in found.jobs if j.name == point)
+    bad += [f"commit-point needs is missing {w}" for w in want if w not in have]
+    bad += [
+        f"commit-point needs {g}, which is neither guard nor a prove job"
+        for g in have
+        if g not in want
+    ]
+    return bad
+
+
+def tag_order(job: Job, found: Graph) -> list[str]:
+    """Judge one tag job against rule 8 (#1280).
+
+    Returns:
+        Its problem, or none.
+
+    """
+    if not job.uses.startswith(TAGGER):
+        return []
+    if any(j.name == "attach" for j in found.jobs):
+        if "attach" in job.needs:
+            return []
+        late = (
+            "without needing attach — a registry tag is the last thing a release does"
+        )
+        return [f"tag job {job.name} calls tag-images.yml {late} (#1280)"]
+    signers = {j.name for j in found.jobs if j.uses.startswith(SIGNER)}
+    if signers.intersection(job.needs):
+        return []
+    unsigned = (
+        "without needing a sign.yml job — with no attach, a tag names only signed bytes"
+    )
+    return [f"tag job {job.name} calls tag-images.yml {unsigned} (#1280)"]
+
+
+def consequence(job: Job, found: Graph) -> list[str]:
+    """Judge one job against rules 4 to 8.
+
+    Returns:
+        Its problems, in the order the rules run.
+
+    """
+    bad = []
+    needs = {j.name: j.needs for j in found.jobs}
+    if job.phase == "publish":
+        if COMMIT_POINT not in job.needs:
+            bad.append(f"publish job {job.name} does not need commit-point directly")
+        if not job.tests_commit_point:
+            bad.append(f"publish job {job.name} never tests needs.commit-point.result")
+    if job.phase in {"publish", "attest"} and not reaches_commit_point(job, needs):
+        bad.append(
+            f"{job.phase} job {job.name} cannot reach commit-point through needs"
+        )
+    if job.phase in PRE_BARRIER and (job.id_token or job.contents_write):
+        bad.append(
+            f"{job.phase} job {job.name} holds id-token or contents write"
+            " — pre-barrier jobs sign and publish nothing"
+        )
+    bad += tag_order(job, found)
+    if job.phase == "record":
+        if job.id_token:
+            bad.append(
+                f"record job {job.name} holds id-token"
+                " — a record writes down what happened, it signs nothing"
+            )
+        bad += [
+            f"{other.name} needs record job {job.name}"
+            " — a record is terminal and cannot gate anything"
+            for other in found.jobs
+            if job.name in other.needs
+        ]
+    return bad
+
+
+def problems(found: Graph) -> list[str]:
+    """Judge one orchestrator against every rule.
+
+    Returns:
+        Each problem; none when the barrier is intact.
+
+    """
+    bad = barrier(found)
+    for job in found.jobs:
+        bad += consequence(job, found)
+    return bad
+
+
+class Args(argparse.Namespace):
+    """The command's arguments, typed as parsed."""
+
+    workflows: list[str]
+
+
+def main(argv: list[str]) -> int:
+    """Judge every orchestrator among the workflows named.
+
+    Returns:
+        0 when every barrier is intact, EXIT_RED when one is not,
+        EXIT_ERROR when a workflow cannot be read.
+
+    """
+    parser = argparse.ArgumentParser(
+        prog="belt release-phases",
+        description="Judge each release orchestrator's commitment barrier",
+    )
+    parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
+    args = parser.parse_args(argv, namespace=Args())
+    judged = False
+    red = False
+    for name in args.workflows:
+        try:
+            document = workflow_yaml.document(name)
+            if not calls_workflow(document):
+                continue
+            found = graph(document, workflow_yaml.comments(name))
+        except ValueError as err:
+            findings.finding("", str(err))
+            return EXIT_ERROR
+        judged = True
+        bad = problems(found)
+        if bad:
+            findings.finding(
+                name, "the commitment barrier is unwired:", [*bad, *REMEDY]
+            )
+            red = True
+        else:
+            print(
+                f"lint:release-phases: {name}: {len(found.jobs)} jobs, barrier intact"
+            )
+    if not judged:
+        print(
+            "lint:release-phases: no workflow_call release orchestrator here, skipped"
+        )
+    return EXIT_RED if red else 0
