@@ -15,7 +15,10 @@ say so, and only those shapes are read.
 - A TOOL is called when its command is a literal tool lookup
   (`shutil.which("x")`, `typed_std.on_path("x")`, the one way a helper
   starts a tool, `support.tool("x")`, or a module function
-  that hands its parameter to `shutil.which`), or the literal first
+  that hands its parameter to `shutil.which`), the literal COMMAND
+  handed to the belt's venv check (`tool_python.check(label, "x")`,
+  which finds x on PATH and runs the venv beside it, #1788, #2191),
+  or the literal first
   element (one word) of a list or tuple, wherever it stands: an argv,
   a module constant splatted later (`[*SHFMT, "-"]`), a list a
   wrapper runs (`rust_task.run([cargo, ...])`). A module name bound
@@ -50,6 +53,11 @@ LOOKUPS = frozenset({
     "tests.support.tool",
     "tests.support.optional_tool",
 })
+
+# The belt's venv check: its second argument is the COMMAND it finds on
+# PATH (belt/tool_python.py).
+VENV_CHECK = "belt.tool_python.check"
+VENV_CHECK_COMMAND = 1
 
 # The one way a helper names a script it runs (belt/belt_scripts.py).
 LOCATOR = "belt.belt_scripts.script"
@@ -165,6 +173,8 @@ def calls(tree: ast.Module) -> set[str]:
         elif isinstance(node, ast.Call) and node.args:
             called = qualify(node.func)
             head = literal(node.args[0], names) if called in found else None
+            if called == VENV_CHECK and len(node.args) > VENV_CHECK_COMMAND:
+                head = literal(node.args[VENV_CHECK_COMMAND], names)
             if called in SUBPROCESS and head is None:
                 words = (literal(node.args[0], {}) or "").split()
                 head = words[0] if words else None

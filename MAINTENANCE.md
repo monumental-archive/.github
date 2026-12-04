@@ -88,15 +88,15 @@ During a release burst a consumer can lawfully read several releases
 behind for under an hour — measured live on 2026-08-13, when three
 releases in 73 minutes left the signer "three behind" and the grouped
 bump PR landed 60 minutes after the last tag. That is why the pin
-audits (`audit:canon-pins`, `audit:template-pins`, `audit:org-pins`)
-grace on **staleness duration, not releases-behind**: the clock starts
-at the earliest tag newer than the stale reference, and only past 24
-hours is the state red (Renovate paused or dead, the v0.16.1 failure
-class). The window never reaches zero and no configuration can make
-it — treat a brief stale reading after a release as the steady state,
-not drift. `audit:org-pins` watches every org repo from the canon's
-own Monday audit, so a genuinely stuck consumer reddens where someone
-looks rather than only inside itself.
+audits (`audit:template-pins`, `audit:org-pins`) grace on **staleness
+duration, not releases-behind**: the clock starts at the earliest tag
+newer than the stale reference, and only past 24 hours is the state
+red (Renovate paused or dead, the v0.16.1 failure class). The window
+never reaches zero and no configuration can make it — treat a brief
+stale reading after a release as the steady state, not drift.
+`audit:org-pins` watches every org repo from the canon's own Monday
+audit, so a genuinely stuck consumer reddens where someone looks
+rather than only inside itself.
 
 ## Releases that need a hand-made bump (#1180)
 

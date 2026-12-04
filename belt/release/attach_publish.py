@@ -30,8 +30,8 @@ has no answer to give, so the whole-set comparison stands for it.
 A REHEARSAL STAYS A DRAFT and says so (#597): to anyone reading the
 releases page a kept draft is indistinguishable from a burn, which is
 how the org accumulated thirty-two drafts nobody could classify. The
-reason is known here and nowhere later, so `record-draft.sh` writes it
-down here.
+reason is known here and nowhere later, so `belt record-draft`'s writer
+puts it down here, in process.
 
 stdlib only.
 """
@@ -46,8 +46,7 @@ import pathlib
 import subprocess
 
 from belt import decoded, findings, typed_std, workflow_command
-from belt.belt_scripts import script
-from belt.tree import RELEASE
+from belt.release import record_draft
 
 DIST = pathlib.Path("dist")
 PUBLISHED_CHECKSUMS = "published-checksums.txt"
@@ -213,25 +212,24 @@ def publish(tag: str, repo: str, *, dry_run: bool) -> None:
     """Upload the assets to the draft, then publish it or keep it.
 
     Raises:
-        SystemExit: `record-draft.sh` failed, with its exit status.
+        SystemExit: the rehearsal's record could not be written, with
+            the recorder's exit status.
 
     """
     assets = sorted(str(p) for p in DIST.iterdir() if not p.name.startswith("."))
     gh("release", "upload", tag, *assets, "--clobber", "--repo", repo)
     if dry_run:
         server, run_id = os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_RUN_ID"]
-        env = {
-            **os.environ,
-            "REPO": repo,
-            "TAG": tag,
-            "KIND": "rehearsal",
-            "RUN_URL": f"{server}/{repo}/actions/runs/{run_id}",
-        }
-        recorded = subprocess.run(
-            [str(script(RELEASE, "record-draft.sh"))], env=env, check=False
+        status = record_draft.record(
+            record_draft.Draft(
+                repo=repo,
+                tag=tag,
+                kind="rehearsal",
+                run_url=f"{server}/{repo}/actions/runs/{run_id}",
+            )
         )
-        if recorded.returncode != 0:
-            raise SystemExit(recorded.returncode)
+        if status != 0:
+            raise SystemExit(status)
         workflow_command.warning(f"rehearsal: {tag} left as a draft, nothing published")
         return
     # Publishing is the commitment point. Immutable releases apply at

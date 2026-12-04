@@ -341,7 +341,7 @@ jobs:
         # that will not parse cannot be judged. trivy stamps the
         # document name with the reference it was given, so the product
         # id IS the digest a consumer pulls — derived, never composed.
-        run: .org-canon/release/inventory-digests.sh
+        run: '"${ORG_PYTHON}" -I .org-canon/belt inventory-digests'
       - name: Derive this publish's VEX and gate on undecided advisories
         id: vex
         # The release path's leg, unchanged in policy and in tool

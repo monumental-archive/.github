@@ -1,4 +1,4 @@
-"""belt.testing.python_properties and its plugin, as properties (#1696, #2177).
+"""belt.testing.property_runner and its plugin, as properties (#1696, #2177).
 
 The example rows over the runner, its stand-in pytest and the real
 plugin are `test_python_properties.py`'s; these are the properties.
@@ -25,7 +25,7 @@ from hypothesis import settings
 from hypothesis import strategies as st
 
 from belt import findings
-from belt.testing import property_profiles, python_properties
+from belt.testing import property_profiles, property_runner
 from belt.testing.typed_hypothesis import given
 from tests import support
 
@@ -115,14 +115,14 @@ def sharded(spec: str) -> bool:
 def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) -> None:
     """`-c` the delivered config, the plugin, the profile; workers capped."""
     names = [Path(f"prop_{i}.py") for i in range(files)]
-    argv = python_properties.arguments("gate", names, None, count)
+    argv = property_runner.arguments("gate", names, None, count)
     assert argv[:4] == [
         "-c",
-        str(python_properties.CONFIG),
+        str(property_runner.CONFIG),
         "--rootdir",
         str(Path.cwd()),
     ]
-    assert argv[4:6] == ["-p", python_properties.PLUGIN]
+    assert argv[4:6] == ["-p", property_runner.PLUGIN]
     assert "--hypothesis-profile=gate" in argv
     assert argv[-files:] == [str(n) for n in names]
     if count > 1:
@@ -134,11 +134,11 @@ def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) 
 @given(st.text(max_size=4))
 def test_workers_are_a_positive_number_or_the_cores(named: str) -> None:
     """ORG_TEST_WORKERS when positive digits, else the cores, at most eight."""
-    got = python_properties.workers({python_properties.WORKERS: named})
+    got = property_runner.workers({property_runner.WORKERS: named})
     if named.isdigit() and int(named) > 0:
         assert got == int(named)
     else:
-        assert got == min(os.cpu_count() or 1, python_properties.MAX_WORKERS)
+        assert got == min(os.cpu_count() or 1, property_runner.MAX_WORKERS)
 
 
 def unlabelled(word: str) -> bool:
@@ -148,7 +148,7 @@ def unlabelled(word: str) -> bool:
         True when it is none.
 
     """
-    return word not in python_properties.LABELS
+    return word not in property_runner.LABELS
 
 
 # Arguments and shards, the run itself a stand-in.
@@ -166,11 +166,11 @@ def test_a_usage_error_is_two(argv: list[str]) -> None:
     """R: argparse's exit 2 with its usage, and nothing run."""
     err = io.StringIO()
     with pytest.MonkeyPatch.context() as patched, contextlib.redirect_stderr(err):
-        patched.setattr(python_properties, "run", nothing_run)
+        patched.setattr(property_runner, "run", nothing_run)
         with pytest.raises(SystemExit) as ended:
-            python_properties.main(argv)
+            property_runner.main(argv)
     assert ended.value.code == support.USAGE
-    assert err.getvalue().startswith("usage: belt python-properties ")
+    assert err.getvalue().startswith("usage: belt property-runner ")
 
 
 @given(
@@ -188,17 +188,17 @@ def test_the_shards_partition_the_files(files: list[str], n: int) -> None:
     for k in range(1, n + 1):
         seen: list[tuple[list[Path], dict[str, str]]] = []
         with pytest.MonkeyPatch.context() as patched:
-            patched.setattr(python_properties, "run", recorder(seen))
+            patched.setattr(property_runner, "run", recorder(seen))
             patched.setenv("ORG_SHARD", f"{k}/{n}")
             patched.setenv("ORG_SHARD_REPORTS", "")
             patched.setenv("ORG_FINDINGS", "")
-            status = python_properties.main(["gate", *reversed(files)])
+            status = property_runner.main(["gate", *reversed(files)])
         assert status == 0
         if seen:
             mine, environ = seen[0]
             chosen += [str(f) for f in mine]
             if n > 1:
-                assert environ[python_properties.WORKERS] == "1"
+                assert environ[property_runner.WORKERS] == "1"
     assert sorted(chosen) == sorted(files)
 
 
@@ -211,13 +211,13 @@ def test_the_shards_partition_the_files(files: list[str], n: int) -> None:
 def test_a_malformed_shard_is_refused_by_name(spec: str) -> None:
     """R: a value that is not k/n is exit 2, the value named; k/n is read."""
     with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(python_properties, "run", nothing_run)
+        patched.setattr(property_runner, "run", nothing_run)
         patched.setenv("ORG_SHARD", spec)
         patched.setenv("ORG_SHARD_REPORTS", "")
         patched.setenv("ORG_FINDINGS", "")
         lines = said(patched)
-        status = python_properties.main(["gate", "prop_x.py"])
-    if status == python_properties.EXIT_USAGE:
+        status = property_runner.main(["gate", "prop_x.py"])
+    if status == property_runner.EXIT_USAGE:
         assert lines == [f"ORG_SHARD={spec!r} is not a shard (k/n, 1 <= k <= n)"]
     else:
         assert (status, lines) == (0, [])

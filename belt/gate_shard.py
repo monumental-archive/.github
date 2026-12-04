@@ -81,7 +81,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import arguments, decoded, embedded_shell, findings, shard
+from belt import (
+    arguments,
+    decoded,
+    embedded_shell,
+    findings,
+    shard,
+    typescript_properties,
+)
 from belt.gate_tools import matches
 from belt.tracked import tracked
 from belt.tree import MISE
@@ -103,18 +110,14 @@ STARTS = {"test": ("test", True), "properties": ("ci:properties", False)}
 # What each belt task the plan may leave out runs over (#2160, the
 # owner's ruling): a tracked file whose NAME matches one of the patterns,
 # outside vendor/, exactly the population the task's own guard lists
-# (python-properties.sh: `prop_*.py` at any depth; typescript-
-# properties.sh: `*.prop.test.{ts,tsx,mts,cts}`). The plan gives the
-# task no row where the tree tracks none: it would skip clean there.
-# tests/test_gate_shard.py holds each row to its task's guard.
+# (test:python-properties: `prop_*.py` at any depth; the TypeScript
+# leg's own PROPERTY_FILES, `*.prop.test.{ts,tsx,mts,cts}`). The plan
+# gives the task no row where the tree tracks none: it would skip clean
+# there. tests/test_gate_shard.py holds the Python row to its task's
+# guard.
 APPLIES = {
     "test:python-properties": ("prop_*.py",),
-    "test:typescript-properties": (
-        "*.prop.test.ts",
-        "*.prop.test.tsx",
-        "*.prop.test.mts",
-        "*.prop.test.cts",
-    ),
+    "test:typescript-properties": typescript_properties.PROPERTY_FILES,
 }
 # GitHub refuses a matrix of more than 256 jobs.
 MATRIX_LIMIT = 256
@@ -472,8 +475,14 @@ ADAPTERS: tuple[tuple[str, Callable[[str], bool]], ...] = (
         "pytest",
         lambda line: "measured" in line and re.search(r"\bpytest\b", line) is not None,
     ),
-    ("python-properties", lambda line: "python-properties.sh" in line),
-    ("typescript-properties", lambda line: "typescript-properties.sh" in line),
+    (
+        "python-properties",
+        lambda line: re.search(r'\bbelt"? python-properties\b', line) is not None,
+    ),
+    (
+        "typescript-properties",
+        lambda line: re.search(r'/belt"\s+typescript-properties\b', line) is not None,
+    ),
     (
         "vitest",
         lambda line: "measured" in line and re.search(r"\bvitest\b", line) is not None,

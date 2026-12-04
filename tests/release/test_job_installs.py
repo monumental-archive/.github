@@ -1221,7 +1221,7 @@ def test_the_release_job_reads_with_a_token_that_can() -> None:
     """The floor step has a token, and its job may read artifacts."""
     job = load("release.yml")["release-pr"]
     floor = step(job, "Re-derive the coverage floor")
-    assert floor["run"] == ".org-canon/release/derive-coverage-floor.sh"
+    assert floor["run"] == '"${ORG_PYTHON}" -I .org-canon/belt derive-coverage-floor'
     assert table(floor, "env")["GH_TOKEN"] == JOBS_OWN
     assert table(job, "permissions").get("actions") == "read"
 
@@ -1674,11 +1674,14 @@ def test_a_remedy_line_names_nothing(
 def test_the_jq_calls_on_assignment_lines_are_read(env: support.Env) -> None:
     """The two `jq` calls the line regex dropped are seen.
 
-    One stands in release/inventory-digests.sh; the other stood in
-    mise/roster-reconcile.sh, a quoted assignment, gone to the belt
-    (#2191), and is planted as it was.
+    One stood in release/inventory-digests.sh, a substitution inside a
+    word; the other in mise/roster-reconcile.sh, a quoted assignment.
+    Both are gone to the belt (#2191), and each is planted as it was.
     """
-    text = (CANON / "release/inventory-digests.sh").read_text("utf-8")
+    text = (
+        'subjects="${subjects}${subjects:+,}$(jq -r \'.name\' "dist/${arch}.spdx.json")'
+        '=dist/${arch}.spdx.json"\n'
+    )
     assert word("jq", code(text, env=env))
     quoted = """named="$(jq -r '.population.repositories[].repo' "${roster}")" || {
   exit 2

@@ -154,7 +154,8 @@ Phase-1 rules, all proven in iiif-server:
 ### The coverage floor is derived here too
 
 `.coverage-floor` is derived state, like the version and the changelog
-beside it (#652). [`release/derive-coverage-floor.sh`](../release/derive-coverage-floor.sh)
+beside it (#652).
+[`belt derive-coverage-floor`](../belt/release/derive_coverage_floor.py)
 measures the tree being released — through
 [`mise/coverage-measure.sh`](../mise/coverage-measure.sh), the same
 measurement `coverage:check` enforces, so the gate and the derivation
@@ -406,12 +407,13 @@ the silence costs something real. At thirty-two accumulated drafts,
 
 **So the draft becomes the record.** Both paths that leave one write a
 `<!-- draft-record: -->` marker at the moment their reason is known, through
-one writer, [`release/record-draft.sh`](../release/record-draft.sh):
+one writer, `belt record-draft`
+([`belt/release/record_draft.py`](../belt/release/record_draft.py)):
 
 | Path | Written by | Says |
 | --- | --- | --- |
 | the publish failed | `publish.yml`'s `burn-record` job | burned version, the run that burned it, what became public |
-| `dry-run: true` | `attach-release.yml` | rehearsal, deliberately unpublished |
+| `dry-run: true` | `attach-release.yml` (`belt attach-publish`) | rehearsal, deliberately unpublished |
 
 **A burn record says what got out** (#1280). The registry uploads run
 side by side after the commit point and none can be taken back, so a
@@ -888,7 +890,7 @@ A Dockerfile that compiles is the failure mode, not a style choice.
 
 **The caller declares the crate, it does not write the recipe**
 (#775). `binary-crate: crates/<name>` names the crate whose binary the
-image ships, and the class builds it through `release/rust-build.sh` —
+image ships, and the class builds it through `belt rust-build` —
 the same definition `build-rust-binary.yml` runs, so the pinned
 toolchain, `SOURCE_DATE_EPOCH`, `CARGO_INCREMENTAL=0`, the path remap,
 the preserved `cargo-auditable` section, `CARGO_PROFILE_RELEASE_LTO=fat`
@@ -1004,12 +1006,13 @@ answers.
 `.crate` for a `publish = false` member too, and the class once hashed,
 planned and uploaded that crate as a release subject, which the
 verifier then fetches from `static.crates.io` and cannot find, after
-the release's other crates are public. `release/crates-io-members.sh`
-is now the one answer to "which crates does this release ship": the
-workspace members whose `publish` key names crates.io (unset means any
-registry). The Package step removes every packaged crate it does not
-name, one log line each, before anything hashes it, and fails by name
-on one it names that cargo did not write; the publisher uploads the
+the release's other crates are public.
+`belt/release/crates_io_members.py` is now the one answer to "which
+crates does this release ship": the workspace members whose `publish`
+key names crates.io (unset means any registry). The Package step
+removes every packaged crate it does not name, one log line each,
+before anything hashes it, and fails by name on one it names that
+cargo did not write; the publisher uploads the
 same set. A member that does not publish is still tested and still
 verified by `cargo package`; only its `.crate` leaves the subject set.
 The verifier is not taught to skip a crate crates.io does not serve:
@@ -1205,7 +1208,7 @@ members, zeroed ownership, clamped mtimes, `gzip -n`.
 `lto = false`, which is not "no LTO": it performs thin *local* LTO
 across the profile's sixteen codegen units, and that path does not
 reproduce. Measured on x86_64, four independently allocated runners per
-candidate, cold, through `release/rust-build.sh` itself: the default
+candidate, cold, through the release compile itself: the default
 produced four distinct binaries out of four legs, and so did
 `codegen-units = 1` and `lto = "off"` — while `lto = "fat"` produced
 one digest across all four. The obvious remedy was the falsified one:

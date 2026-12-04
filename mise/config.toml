@@ -316,10 +316,10 @@ shfmt = "3.14.1"
 # npm-backed — keeps Node out of the belt. Revisit if a JS suite lands.
 rumdl = "0.3.7"
 lychee = "0.24.2"
-# JSON on the command line, used by eleven belt tasks — nine audit tasks
-# parsing GitHub API responses, fix:tracks, and lint:bestpractices in the
-# gate. It was a hard dependency of the gate and was never pinned, which
-# is not bad luck: nothing checks. See docs/tooling-verdicts.md for the
+# JSON on the command line: audit tasks parsing GitHub API responses,
+# fix:tracks, and the finding writer in the gate. It was a hard
+# dependency of the gate and was never pinned, which is not bad luck:
+# nothing checks. See docs/tooling-verdicts.md for the
 # check that was attempted for that class and why it was abandoned (#82).
 jq = "1.8.2"
 # YAML as JSON, for the laws that read a workflow or an action (#1840).
@@ -539,7 +539,7 @@ python = "3.15.2"
 "go:github.com/sivchari/gomu/cmd/gomu" = { version = "0.3.0", lazy = true, lazy_bins = [
   "gomu",
 ] }
-# Go condition coverage (#1546): mise/coverage-go-branches.sh, the
+# Go condition coverage (#1546): belt/coverage_go_branches.py, the
 # `go-branches` leg, held by audit:coverage-go-branches on the Monday cron, never the
 # gate (6.15 times `go test` on stele, measured per package). Chosen
 # over gocoverageplus on a measured comparison (docs/tooling-verdicts.md):
@@ -2377,7 +2377,7 @@ dir = "{{cwd}}"
 # each test's examples from the test itself, `max_examples` is bounded,
 # and there is no example database and no deadline — two runs execute
 # the same examples and print the same bytes. The profile is the belt's
-# (python_properties.py); a test restating a bound is refused.
+# (property_profiles.py); a test restating a bound is refused.
 #
 # `prop_*.py`, never `test_*.py`: a repository's own `test` task does
 # not collect them, so its ordinary suites run without Hypothesis
@@ -2983,50 +2983,36 @@ dir = "{{cwd}}"
 # passing on main, not of the diff under review.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/template-pins"
 
-[tasks."audit:canon-pins"]
-description = "Warn when any canon reference lags the canon's latest tag (scheduled, not the gate)"
+[tasks."audit:org-pins"]
+description = "Every org repo's canon references, checked from the canon (network, canon only)"
 dir = "{{cwd}}"
 # The alarm on the mechanism: Renovate bumps canon references (#133), and
 # when Renovate is paused, misconfigured or dead, nothing else goes red —
 # the v0.16.1 release shipped without its VSA off a three-merge-stale pin
 # with every board green. lint:canon-pins proves the references are
 # bumpable (shape, offline); this compares each claimed version against
-# the canon's latest tag. Network-bound and time-dependent, so audit:*,
-# never the gate.
+# the canon's latest tag, in every org repository, the canon included.
+# A tree-local audit once did this for the canon alone, and a lagging
+# consumer reddened nothing the canon ran — the signer sat three
+# releases behind with the canon's Monday audit green (#310 finding 1);
+# it was deleted once this walk covered the canon too (#2191).
 #
 # THE POST-RELEASE WINDOW IS EXPECTED, NOT MALFUNCTION (#290 finding 4).
 # A commit cannot contain its own release SHA (#227), so every canon
 # release vN structurally ships self-references at vN-1, and consumers
-# sit at vN-1 until Renovate's chore(canon) bump lands — which the notes
-# deliberately skips, so the bump never triggers a release of its own.
+# sit at vN-1 until Renovate's chore(canon) bump lands.
 #
 # THE GRACE IS STALENESS DURATION, NOT RELEASES-BEHIND (#310 finding 1).
-# Releases-behind is a proxy, the same mistake audit:template-pins names
-# for days-behind: three canon releases cut in 73 minutes made a healthy
-# consumer "three behind" for under an hour — hosted Renovate polls
-# roughly hourly, and no reference can move faster than the next poll —
-# while a pin one release behind for a week is the real v0.16.1 failure.
-# So the alarm is on TIME SPENT CATCHABLE: the clock starts at the
-# EARLIEST tag newer than the stale reference, and only past 24 hours is
-# the state red. The 24-hour ceiling is generous by design — with
-# prPriority, no limits and the first-party group (default.json, #2162)
-# the bump lands in one bot cycle plus CI, measured 10-30 minutes — and
-# exists so a Monday cron landing just after a Sunday release does not
-# cry wolf. Red means Renovate paused, misconfigured or dead.
-file = "{{ env.ORG_BELT_DIR }}/tasks/audit/canon-pins"
-
-[tasks."audit:org-pins"]
-description = "Every org repo's canon references, checked from the canon (network, canon only)"
-dir = "{{cwd}}"
-# The vantage half of #310 finding 1: audit:canon-pins checks the repo
-# it runs in, so a lagging consumer only reddens an audit inside that
-# consumer — the signer sat three releases behind with the canon's own
-# Monday audit green, because the canon checked only itself. This is
-# the org-wide alarm, run where someone looks: enumerate the POPULATION
-# (the #266 / repo-baseline pattern — a token that sees fewer repos
-# than the org holds is a red run, not a quieter one), shallow-clone
-# each repo, extract its canon references with exactly audit:canon-pins'
-# patterns, and apply the same staleness-duration grace. A repo with no
+# Three canon releases cut in 73 minutes made a healthy consumer "three
+# behind" for under an hour, while a pin one release behind for a week
+# is the real v0.16.1 failure. So the clock starts at the EARLIEST tag
+# newer than the stale reference, and only past 24 hours is the state
+# red. The extraction and the grace are belt/canon_lag.py.
+#
+# The walk: enumerate the POPULATION (the #266 / repo-baseline pattern —
+# a token that sees fewer repos than the org holds is a red run, not a
+# quieter one), shallow-clone each repo, extract its canon references,
+# and apply the staleness-duration grace. A repo with no
 # canon references at all is a finding too: every org repo pins the
 # canon by construction (scaffold/), so zero references means the
 # extraction — or the repo — is broken.
@@ -3699,7 +3685,7 @@ depends = [{ task = "test", optional = true }]
 # separate non-blocking job, which uploads the reports THIS run wrote.
 #
 # The measurement is mise/coverage-measure.sh, shared with
-# release/derive-coverage-floor.sh, so the number enforced here, the
+# `belt derive-coverage-floor`, so the number enforced here, the
 # number the floor is derived from and the reports the badge uploads
 # cannot come from different flags (#707) —
 # the #316 shape, where a second hardcoded --workspace drifted from the
@@ -4172,7 +4158,7 @@ description = "Hold the Go condition-coverage floor (.coverage-floor's go-branch
 dir = "{{cwd}}"
 # The Go half of #1336's property 2 (#1546), beside the Rust half above.
 # Go's own coverage counts statements, so the figure is gobco's condition
-# coverage: mise/coverage-go-branches.sh, one package per
+# coverage: `belt coverage-go-branches`, one package per
 # call. Held here, on the Monday cron, because it costs 6.15 times
 # `go test` (measured on stele) where the gate's budget is a fifth. The
 # floor is the `go-branches` line coverage:adopt derived, read through
@@ -4440,23 +4426,20 @@ dir = "{{cwd}}"
 # with no error and the metal series fills normally. Both of this org's
 # files shipped that way.
 #
-# Deterministic and offline, so gate-legal: it greps for the display-ID
-# key form and checks the size cap. It deliberately does NOT validate
-# JSON syntax, status enums or the 8192-char justification limit — that
-# needs a JSON parser, and jq is not a pinned belt tool (it appears only
-# in network-bound tasks that run on a runner). Those limits are
-# documented in docs/best-practices.md; this guards the one failure that
-# is silent.
+# Deterministic and offline, so gate-legal: belt/bestpractices_lint.py
+# reads each file as JSON, reds a display-ID key and checks the size
+# cap; a file that is not a JSON object is refused by name. It does NOT
+# check status enums or the 8192-char justification limit. Those limits
+# are documented in docs/best-practices.md; this guards the one failure
+# that is silent.
 #
 # The stub a new repository copies, scaffold/.bestpractices.json, gets
 # one more check (#1288): every answer that is not `?` cites, by URL
 # under the canon repository, the org-level control that makes it true
 # of every repository. The stub answered for the canon on every copier
 # — its licence, its lockfile, its documents — and the site publishes
-# what it proposes. Still no parser: the file is one key per line, so
-# each `_status` line names its criterion and value, and the matching
-# `_justification` line is found by key. A file not laid out that way
-# is red by name, rather than read wrongly.
+# what it proposes. The canon's URL is read from the identity
+# declaration in process (belt/identity.py).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/bestpractices"
 
 [tasks."lint:badges"]
@@ -4823,7 +4806,7 @@ dir = "{{cwd}}"
 # comment is what Renovate's github-actions manager reads and rewrites
 # with the SHA; a lefthook branch ref or an untagged preset reference can
 # be bumped by nothing, so it silently rots — the v0.16.1 failure class.
-# Shape is the gate's business; freshness is audit:canon-pins (network).
+# Shape is the gate's business; freshness is audit:org-pins (network).
 # Comment lines are excluded: workflow headers quote the pin shape as
 # documentation.
 #
