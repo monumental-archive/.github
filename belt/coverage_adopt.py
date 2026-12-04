@@ -21,16 +21,24 @@ created.
 tree measures, the pgrx majors, the rust-branches line where the
 repository declares its nightly (#1359) and the go-branches line where
 go.mod is (#1546), then coverage_floor's writer, in this process,
-writes it. `belt coverage-measure` is called in this process; the Go
-branch script runs as a child. Either's failure is the step's status.
+writes it. `belt coverage-measure` is called in this process, and its
+failure is the step's status; the go-branches line is
+belt/coverage_go_branches.py's, in this process, and its finding is a
+red step.
 """
 
 import argparse
 import os
 import shutil
-import subprocess
 
-from belt import coverage_floor, coverage_measure, gate_shard, rust_task, tracked
+from belt import (
+    coverage_floor,
+    coverage_go_branches,
+    coverage_measure,
+    gate_shard,
+    rust_task,
+    tracked,
+)
 from belt import findings as writer
 
 LABEL = "coverage:adopt"
@@ -57,7 +65,7 @@ class Args(argparse.Namespace):
 
 
 class ChildError(Exception):
-    """A measuring script failed; its status is the step's."""
+    """A measurement failed; its status is the step's."""
 
     def __init__(self, status: int) -> None:
         """Keep the child's status."""
@@ -80,27 +88,6 @@ def start() -> int:
     if not floor.is_file():
         floor.write_text("", encoding="utf-8")
     return 0
-
-
-def measured(script: str) -> str:
-    """Run a measuring script of the belt's and read what it printed.
-
-    Returns:
-        Its stdout, trailing newlines dropped, as `$(…)` reads it.
-
-    Raises:
-        ChildError: the script failed.
-
-    """
-    done = subprocess.run(
-        [str(rust_task.belt() / script), LABEL],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if done.returncode:
-        raise ChildError(done.returncode)
-    return done.stdout.rstrip("\n")
 
 
 def measuring(*args: str, discover: bool = False) -> str:
@@ -130,6 +117,10 @@ def legs() -> list[str] | None:
         The `<leg> <percent>` blocks, in the order the floor takes them;
         None when the tree has no measurable language, after saying so.
 
+    Raises:
+        ChildError: the go-branches measurement was refused, after its
+            finding.
+
     """
     if not measuring("probe", discover=True):
         print(NOTHING)
@@ -144,7 +135,10 @@ def legs() -> list[str] | None:
         else:
             print(NO_NIGHTLY)
     if tracked.has("go.mod"):
-        out.append(measured("coverage-go-branches.sh"))
+        go_branches = coverage_go_branches.measured()
+        if go_branches is None:
+            raise ChildError(1)
+        out.append(go_branches)
     return out
 
 

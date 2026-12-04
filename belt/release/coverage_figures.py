@@ -8,14 +8,15 @@ The gate now keeps the `<leg> <percent>` lines coverage:check judged as
 an artifact named for its commit, `coverage-figures-<sha>`, on the
 merge-group and default-branch push runs.
 
-    gh api .../artifacts?name=...  | belt coverage-figures choose <sha>
-    gh api .../runs/<run>          | belt coverage-figures judge <sha>
-    gh api .../artifacts/<id>/zip  | belt coverage-figures figures <sha>
+    gh api .../artifacts?name=...  -> choose(parse(...), sha)
+    gh api .../runs/<run>          -> judge(parse(...), sha)
+    gh api .../artifacts/<id>/zip  -> figures(unpack(...))
 
-`choose` prints `<artifact id> <run id>`, `judge` the run's address,
-and `figures` the leg lines, for `belt coverage-floor write`. The forge
-is read by the caller, derive-coverage-floor.sh, with its GH_TOKEN:
-this file decides and starts nothing. The figure is taken only when everything
+`choose` names the artifact and the run that kept it, `judge` the
+run's address, and `figures` the leg lines, for coverage_floor's
+writer. The forge is read by the caller, `belt derive-coverage-floor`
+(belt/release/derive_coverage_floor.py), with its GH_TOKEN: this file
+decides and starts nothing. The figure is taken only when everything
 about it is this commit's: an unexpired artifact of that name, kept by
 a run of THIS commit (`head_sha`), on a merge-group or push event (a
 pull request's run judges a commit that never lands), that completed
@@ -28,10 +29,8 @@ whichever way it arrived.
 stdlib and the belt's decoded.py only.
 """
 
-import argparse
 import io
 import re
-import sys
 import zipfile
 from dataclasses import dataclass
 
@@ -41,10 +40,6 @@ LABEL = "release:coverage-floor"
 FILE = "coverage-figures.txt"
 # The runs that judge the tree that lands.
 EVENTS = frozenset({"merge_group", "push"})
-# A leg a pgrx job keeps alone (#1692).
-ONE_LEG = re.compile(r"pgrx-pg[0-9]+")
-# What the forge answered, piped in by the caller.
-STDIN = 0
 # One leg line as `belt coverage-measure` prints it: a percentage, or
 # `not-held` for a leg the run cannot measure exactly (#2163).
 LEG = re.compile(r"[a-z][a-z0-9-]*\s+([0-9]+(\.[0-9]+)?|not-held)")
@@ -227,90 +222,3 @@ def parse(data: bytes) -> object:
     except decoded.UndecodableError as error:
         msg = f"the forge answered with something that is not JSON ({error})"
         raise RefusedError(msg) from None
-
-
-def answer(command: str, sha: str, data: bytes, leg: str = "") -> str:
-    """Answer one subcommand over what the forge returned.
-
-    Returns:
-        `choose`: `<artifact id> <run id>`; `judge`: the run's address;
-        `figures`: the leg lines. A leg, when named, is one pgrx job's
-        (#1692). A refusal raises RefusedError from the check that made
-        it.
-
-    """
-    if command == "choose":
-        choice = choose(parse(data), sha, leg)
-        return f"{choice.artifact} {choice.run}\n"
-    if command == "judge":
-        return judge(parse(data), sha) + "\n"
-    return figures(unpack(data), leg)
-
-
-def sha(text: str) -> str:
-    """Read a full commit sha.
-
-    Returns:
-        The sha.
-
-    Raises:
-        ArgumentTypeError: it is not 40 lowercase hex digits.
-
-    """
-    if not re.fullmatch(r"[0-9a-f]{40}", text):
-        msg = f"{text!r} is not a 40-hex sha"
-        raise argparse.ArgumentTypeError(msg)
-    return text
-
-
-def one_leg(text: str) -> str:
-    """Read one pgrx leg's name.
-
-    Returns:
-        The name.
-
-    Raises:
-        ArgumentTypeError: it is not `pgrx-pg<major>`.
-
-    """
-    if not ONE_LEG.fullmatch(text):
-        msg = f"{text!r} is not pgrx-pg<major>"
-        raise argparse.ArgumentTypeError(msg)
-    return text
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    mode: str
-    sha: str
-    leg: str | None
-
-
-def main(argv: list[str]) -> int:
-    """Answer one subcommand over stdin, or say why the figure is refused.
-
-    Returns:
-        0 with the answer on stdout, 1 when the caller must measure, 2
-        on a usage error.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt coverage-figures", description="Read the gate's coverage figures"
-    )
-    modes = parser.add_subparsers(dest="mode", required=True)
-    for mode in ("choose", "judge", "figures"):
-        moded = modes.add_parser(mode)
-        moded.add_argument("sha", type=sha, metavar="SHA", help="40 hex digits")
-        moded.add_argument("leg", nargs="?", type=one_leg, metavar="pgrx-pg<major>")
-    args = parser.parse_args(argv, namespace=Args())
-    leg = args.leg or ""
-    try:
-        with open(STDIN, "rb", closefd=False) as stdin:
-            data = stdin.read()
-        said = answer(args.mode, args.sha, data, leg)
-    except RefusedError as refused:
-        print(f"{LABEL}: not reading the gate's figures: {refused}", file=sys.stderr)
-        return 1
-    sys.stdout.write(said)
-    return 0

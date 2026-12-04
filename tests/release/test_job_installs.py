@@ -1221,7 +1221,7 @@ def test_the_release_job_reads_with_a_token_that_can() -> None:
     """The floor step has a token, and its job may read artifacts."""
     job = load("release.yml")["release-pr"]
     floor = step(job, "Re-derive the coverage floor")
-    assert floor["run"] == ".org-canon/release/derive-coverage-floor.sh"
+    assert floor["run"] == '"${ORG_PYTHON}" -I .org-canon/belt derive-coverage-floor'
     assert table(floor, "env")["GH_TOKEN"] == JOBS_OWN
     assert table(job, "permissions").get("actions") == "read"
 

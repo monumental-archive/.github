@@ -1,8 +1,8 @@
 """Table tests for `belt coverage-adopt`, coverage:adopt's two steps (#1667, #2191).
 
 Each row plants a git tree, a stand-in for `belt coverage-measure`'s
-`main` (called in this process) and a belt whose Go branch script
-(`coverage-go-branches.sh`) is a stub; both log how they were called and
+`main` (called in this process) and one for
+`coverage_go_branches.measured`; both log how they were called and
 print the row's planted lines. The row calls the command's `main` in
 this process from the tree and asserts its status, stdout and stderr.
 The floor itself is written by coverage_floor's writer, for real:
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import coverage_adopt, coverage_measure
+from belt import coverage_adopt, coverage_go_branches, coverage_measure
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -60,13 +60,21 @@ def measure(argv: list[str]) -> int:
     return 0
 
 
-GO_BRANCHES = """\
-#!/usr/bin/env bash
-echo "${0##*/} $* discover=${ORG_COVERAGE_DISCOVER:-} task=${MISE_TASK_NAME:-}" \\
-  >> "${STUB_LOG}"
-[[ ${STUB_FAIL:-} != go-branches ]] || exit 4
-echo "go-branches 80.0"
-"""
+def go_branches() -> str | None:
+    """Stand in for `coverage_go_branches.measured`, logging its call.
+
+    Returns:
+        The planted line; None, as after a finding, where the row
+        names go-branches in STUB_FAIL.
+
+    """
+    with Path(os.environ["STUB_LOG"]).open("a", encoding="utf-8") as log:
+        log.write(f"measured task={os.environ.get('MISE_TASK_NAME', '')}\n")
+    if os.environ.get("STUB_FAIL") == "go-branches":
+        return None
+    return "go-branches 80.0"
+
+
 # `mise tasks info test --json`: the planted test task, where there is one.
 MISE = f"""\
 #!{sys.executable}
@@ -80,7 +88,7 @@ sys.exit(1)
 
 
 class Planted:
-    """A git tree, a belt with stub measuring scripts, and a stub mise."""
+    """A git tree, a belt with a stub measuring script, and a stub mise."""
 
     def __init__(
         self,
@@ -97,8 +105,8 @@ class Planted:
         self.track = track
         belt_dir = belt(
             tmp_path / "canon",
-            stubs={"coverage-go-branches.sh": GO_BRANCHES},
         )
+        monkeypatch.setattr(coverage_go_branches, "measured", go_branches)
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
         (bin_dir / "mise").write_text(MISE, encoding="utf-8")
@@ -120,7 +128,7 @@ class Planted:
         self.track(self.tree)
 
     def calls(self) -> list[str]:
-        """Read the measuring scripts' log.
+        """Read the measurements' log.
 
         Returns:
             One line per call, in order.
@@ -185,6 +193,7 @@ WRONG: list[list[str]] = [[], ["adopt"]]
 PROBED = call("coverage-measure", "probe", discover=True)
 ALL = call("coverage-measure", discover=True)
 PGRX = call("coverage-measure", "pgrx")
+GO_BRANCHES = "measured task=coverage:adopt"
 
 
 def test_start_without_a_test_task_is_red_and_creates_nothing(
@@ -343,7 +352,7 @@ def test_write_adds_the_go_branches_line_where_go_mod_is(
             "coverage-floor: adopted .coverage-floor: go 90 (measured 95.0),"
             " go-branches 78.0 (measured 80.0)\n"
         ),
-        [PROBED, ALL, PGRX, call("coverage-go-branches.sh")],
+        [PROBED, ALL, PGRX, GO_BRANCHES],
     )
 
 
@@ -353,7 +362,7 @@ def test_write_adds_the_go_branches_line_where_go_mod_is(
         ("probe", 3, [PROBED]),
         ("all", 3, [PROBED, ALL]),
         ("pgrx", 3, [PROBED, ALL, PGRX]),
-        ("go-branches", 4, [PROBED, ALL, PGRX, call("coverage-go-branches.sh")]),
+        ("go-branches", 1, [PROBED, ALL, PGRX, GO_BRANCHES]),
     ],
 )
 def test_a_failing_measurement_is_the_steps_status_and_writes_nothing(
@@ -362,7 +371,7 @@ def test_a_failing_measurement_is_the_steps_status_and_writes_nothing(
     monkeypatch: pytest.MonkeyPatch,
     failure: tuple[str, int, list[str]],
 ) -> None:
-    """A measuring script that fails ends the step with its own status."""
+    """A failed measurement ends the step, a script with its own status."""
     failing, status, ran = failure
     planted.files("go.mod")
     monkeypatch.setenv("STUB_PROBE", "go")

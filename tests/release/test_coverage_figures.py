@@ -1,9 +1,9 @@
 """The release job derives the floor from the gate's figure (#1622).
 
 Two halves. `coverage_figures.py`'s decisions, row by row, each refusal
-asserted by its message. Then `derive-coverage-floor.sh` end to end, in
-a planted tree with a stubbed forge (`gh`) and a stubbed measurement
-that FAILS if it is called: an artifact for the commit is read and
+asserted by its message. Then `belt derive-coverage-floor` end to end,
+in process, in a planted tree with a stubbed forge (`gh`) and a stubbed
+measurement that FAILS if it is called: an artifact for the commit is read and
 nothing is measured; one for another commit, or none, is refused by
 name and the step measures; and the floor written is the same either
 way on one recorded figure. On main before #1622 the first row fails:
@@ -15,35 +15,27 @@ a merge-group run read from monumental-archive/.github on 2026-11-20
 the ids, commits and outcomes each row needs.
 """
 
-import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
-import tempfile
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_floor
+from belt import coverage_floor, coverage_measure
 from belt.release import coverage_figures as figures
+from belt.release import derive_coverage_floor
 from belt.testing.typed_pytest import fixture
 from tests import support
 
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
-
-HERE = support.RELEASE
-BASH = support.tool("bash")
 GIT = support.tool("git")
 
 SHA = "977d99f0ee27ca9d8a3c9c4cf5911105c88241bf"
 OTHER = "2980f36dba6e88b75ecd97536850263c140a4103"
 LEGS = "python 95.23\npython-branches 91.45\n"
-# The launcher's command, which a finding names when no task does.
-COMMAND = "coverage-figures"
 
 
 def artifact(
@@ -292,128 +284,10 @@ def test_exactly_the_leg(text: str, said: str) -> None:
     assert said in str(raised.value)
 
 
-# main(), in process: each subcommand over what is piped to it.
-@fixture
-def pipe(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[bytes], None]]:
-    """Pipe bytes to the command's standard input, as the step does.
-
-    Yields:
-        A function that puts `data` on the command's stdin.
-
-    """
-    with contextlib.ExitStack() as opened:
-
-        def feed(data: bytes) -> None:
-            piped = opened.enter_context(tempfile.TemporaryFile())
-            piped.write(data)
-            piped.seek(0)
-            monkeypatch.setattr(figures, "STDIN", piped.fileno())
-            monkeypatch.setattr(sys, "argv", [COMMAND])
-
-        yield feed
-
-
-def test_each_subcommand_answers(
-    capfd: pytest.CaptureFixture[str], pipe: Callable[[bytes], None]
-) -> None:
-    """choose, judge and figures print what the script reads."""
-    listed = json.dumps(listing(artifact(SHA, SHA))).encode()
-    ran = json.dumps(run_record(SHA)).encode()
-    for argv, data, said in (
-        (["choose", SHA], listed, "14582536594 44631546473\n"),
-        (
-            ["judge", SHA],
-            ran,
-            "https://github.com/monumental-archive/.github/actions/runs/44631546473\n",
-        ),
-        (["figures", SHA], zipped(LEGS), LEGS),
-        (
-            ["figures", SHA, "pgrx-pg17"],
-            zipped("pgrx-pg17 96.5\n"),
-            "pgrx-pg17 96.5\n",
-        ),
-    ):
-        pipe(data)
-        status = figures.main(argv)
-        assert (0, said, "") == (status, *capfd.readouterr())
-
-
-def test_a_refusal_is_one_line_and_status_one(
-    capfd: pytest.CaptureFixture[str], pipe: Callable[[bytes], None]
-) -> None:
-    """The reason, labelled, on stderr; nothing on stdout."""
-    pipe(json.dumps(run_record(OTHER)).encode())
-    status = figures.main(["judge", SHA])
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert (
-        f"release:coverage-floor: not reading the gate's figures:"
-        f" run 44631546473 is for {OTHER}, not {SHA}\n"
-    ) == err
-
-
-def test_a_forge_answer_that_is_not_json_is_refused(
-    capfd: pytest.CaptureFixture[str], pipe: Callable[[bytes], None]
-) -> None:
-    """decoded.py's refusal becomes the step's."""
-    pipe(b"<html>rate limited</html>")
-    status = figures.main(["choose", SHA])
-    err = capfd.readouterr().err
-    assert status == 1
-    assert "the forge answered with something that is not JSON" in err
-
-
-@pytest.mark.parametrize(
-    ("argv", "error"),
-    [
-        pytest.param(
-            ["choose"],
-            (
-                "belt coverage-figures choose: error: the following arguments are "
-                "required: SHA"
-            ),
-            id='["choose"]',
-        ),
-        pytest.param(
-            ["choose", "abc"],
-            (
-                "belt coverage-figures choose: error: argument SHA: 'abc' is not a "
-                "40-hex sha"
-            ),
-            id='["choose", "abc"]',
-        ),
-        pytest.param(
-            ["measure", SHA],
-            (
-                "belt coverage-figures: error: argument mode: invalid choice: "
-                "'measure' (choose from 'choose', 'judge', 'figures')"
-            ),
-            id='["measure", SHA]',
-        ),
-        pytest.param(
-            ["figures", SHA, "python"],
-            (
-                "belt coverage-figures figures: error: argument pgrx-pg<major>: "
-                "'python' is not pgrx-pg<major>"
-            ),
-            id='["figures", SHA, "python"]',
-        ),
-    ],
-)
-def test_usage_errors_are_status_two(
-    argv: list[str], error: str, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A usage error: argparse's exit 2 and its error.
-
-    No sha, a short sha, an unknown command, a leg that is not pgrx.
-    """
-    with pytest.raises(SystemExit) as ended:
-        figures.main(argv)
-    out, err = capfd.readouterr()
-    assert (ended.value.code, out) == (2, "")
-    assert err.startswith("usage: belt coverage-figures "), err
-    assert err.splitlines()[-1] == error
-
+# `belt derive-coverage-floor`, in process: the forge (`gh`), the gate's
+# measurement (`mise run coverage:check`) and the extension's
+# (`belt coverage-measure`'s `main`) are stubs; the floor is written by
+# coverage_floor's writer, for real.
 
 # The forge: answers from files the row planted beside it, keyed by the
 # artifact's name, the run's id and the artifact's id, and records every
@@ -441,46 +315,51 @@ echo "gh: Not Found (HTTP 404)" >&2
 exit 1
 """
 
-# The measurement command, as the step calls it directly: `probe` names
-# the python leg, `pgrx-majors` the planted majors, and `pgrx` prints
-# the extension's planted legs, or fails loudly where the row says
-# nothing may be measured. The gate's own legs are never asked of it
-# outside mise (#1667): outside a run the python leg reads nothing, so
-# the step measures them through `mise run coverage:check`, and a direct
-# call for them here is red by name. A module in the planted canon's
-# package, which the step's `belt coverage-measure` start runs.
-MEASURE = """\
-import os
-import sys
-from pathlib import Path
+# `belt coverage-measure`, as the command calls it in process:
+# `pgrx-majors` names the planted majors (or fails with 5 where
+# STUB_MAJORS_FAIL is set), and `pgrx` prints the extension's planted
+# legs, or fails loudly where the row says nothing may be measured. The
+# gate's own legs are never asked of it outside mise (#1667): the
+# command measures them through `mise run coverage:check`, and a direct
+# call for them here is red by name.
+# The statuses the stand-in fails with: `pgrx-majors` refused, a leg
+# asked for outside mise, a measurement the row forbids.
+MAJORS_FAILED = 5
+OUTSIDE_MISE = 98
+MEASURED_WHEN_FORBIDDEN = 97
 
 
-def main(argv):
+def measure(argv: list[str]) -> int:
+    """Stand in for `belt coverage-measure`'s `main`.
+
+    Returns:
+        Its status.
+
+    """
     selector = argv[1]
-    if selector == "probe":
-        print("python")
-        return 0
     if selector == "pgrx-majors":
+        if os.environ.get("STUB_MAJORS_FAIL"):
+            return MAJORS_FAILED
         for major in os.environ.get("STUB_MAJORS", "").split():
             print(major)
         return 0
     if selector != "pgrx":
         print("coverage-measure measured outside mise: no run to read", file=sys.stderr)
-        return 98
+        return OUTSIDE_MISE
     with (Path(os.environ["STUB_DIR"]) / "measured.log").open("a") as log:
-        log.write("pgrx\\n")
+        log.write("pgrx\n")
     if os.environ.get("STUB_NO_MEASURE"):
         print("the stub measurement (pgrx) was called", file=sys.stderr)
-        return 97
+        return MEASURED_WHEN_FORBIDDEN
     sys.stdout.write(os.environ["STUB_PGRX_LEGS"])
     return 0
-"""
 
-# `mise run coverage:check`, the step's own measurement of the gate's
+
+# `mise run coverage:check`, the command's own measurement of the gate's
 # legs (#1667): logged as `all`, they land in coverage-figures.txt
 # under ORG_COVERAGE_REPORTS, where `belt coverage-measure`'s `reports`
 # path writes them; or it fails loudly where the row says nothing may
-# be measured.
+# be measured, or as coverage:check does where STUB_CHECK_FAIL is set.
 MISE = """\
 #!/usr/bin/env bash
 [[ "$1 $2" == "run coverage:check" ]] || exit 2
@@ -489,6 +368,7 @@ if [[ -n ${STUB_NO_MEASURE:-} ]]; then
   echo "the stub measurement (all) was called" >&2
   exit 97
 fi
+[[ -z ${STUB_CHECK_FAIL:-} ]] || exit 1
 printf '%s' "${STUB_LEGS}" > "${ORG_COVERAGE_REPORTS}/coverage-figures.txt"
 """
 
@@ -500,7 +380,7 @@ MEASURED_PGRX: list[str] = ["pgrx"]
 
 
 class Derive:
-    """derive-coverage-floor.sh, read or measured, in a planted tree."""
+    """`belt derive-coverage-floor`, read or measured, in a planted tree."""
 
     def __init__(
         self,
@@ -508,35 +388,31 @@ class Derive:
         capfd: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
         *,
-        canon: support.Canon,
+        belt: support.Belt,
         env: support.Env,
     ) -> None:
-        """Plant the canon's two scripts, the stubs, and a tree with a floor."""
-        self.plant_canon = canon
-        self.make_env = env
+        """Plant the stubs and a committed tree with a floor; run from it."""
+        self.capfd = capfd
+        self.monkeypatch = monkeypatch
         self.base = Path(str(tmp_path))
-        # The canon whole, as the release job has it: a helper that comes
-        # to import another belt module finds it, and only the
-        # measurement is a stub.
-        canon_dir = self.plant_canon(
-            self.base / "canon", stubs={"belt/coverage_measure.py": MEASURE}
-        )
+        belt_dir = belt(self.base / "canon")
+        monkeypatch.setattr(coverage_measure, "main", measure)
         self.stubs = self.base / "stubs"
         self.stubs.mkdir()
         for path, text in ((self.stubs / "gh", GH), (self.stubs / "mise", MISE)):
             path.write_text(text, encoding="utf-8")
             path.chmod(0o755)
-        self.script = canon_dir / "release" / "derive-coverage-floor.sh"
         self.tree = self.base / "tree"
         self.tree.mkdir()
         (self.tree / "a.py").write_text("", encoding="utf-8")
-        environ = self.make_env(self.base / "home")
+        self.outputs = self.base / "outputs"
         monkeypatch.setattr(sys, "stdin", io.StringIO(LEGS))
         assert not coverage_floor.main([
             *("--path", str(self.tree / ".coverage-floor")),
             *("write", "--adopt", "--provenance", "v1.0.0"),
         ])
         capfd.readouterr()
+        environ = env(self.base / "home")
         for argv in (
             [GIT, "init", "-q"],
             [GIT, "add", "-A"],
@@ -552,6 +428,27 @@ class Derive:
             text=True,
         ).stdout.strip()
         self.next_id = 100
+        for name, value in {
+            "VERSION": "1.1.0",
+            "GITHUB_REPOSITORY": "monumental-archive/.github",
+            # Any token: the stub forge reads none. Not a literal, so no
+            # credential is written in the source.
+            "GH_TOKEN": self.base.name,
+            "GITHUB_OUTPUT": str(self.outputs),
+            "STUB_DIR": str(self.base),
+            "STUB_LEGS": LEGS,
+            "STUB_PGRX_LEGS": PGRX_LEGS,
+            "STUB_MAJORS": "",
+            "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
+            "ORG_BELT_DIR": str(belt_dir),
+            "ORG_FINDINGS": "",
+            # Recorded first, so the name `main` defaults is undone.
+            "MISE_TASK_NAME": "",
+        }.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.delenv("MISE_TASK_NAME")
+        monkeypatch.delenv("STUB_NO_MEASURE", raising=False)
+        monkeypatch.chdir(self.tree)
 
     def offer(self, leg: str, text: str, *, kept_by: str = "") -> int:
         """Plant one artifact: its listing, the run that kept it, its zip.
@@ -587,38 +484,20 @@ class Derive:
             json.dumps(listing()), encoding="utf-8"
         )
 
-    def derive(
-        self, *, measure: bool, majors: str = ""
-    ) -> subprocess.CompletedProcess[str]:
-        """Run the step as the release job does.
+    def derive(self, *, measure: bool, majors: str = "") -> tuple[int, str, str]:
+        """Run the command as the release job's step does.
 
         Returns:
-            The finished step.
+            Its status, stdout and stderr.
 
         """
-        env = self.make_env(
-            self.base / "home",
-            VERSION="1.1.0",
-            GITHUB_REPOSITORY="monumental-archive/.github",
-            STUB_DIR=str(self.base),
-            STUB_LEGS=LEGS,
-            STUB_PGRX_LEGS=PGRX_LEGS,
-            STUB_MAJORS=majors,
-        )
-        # Any token: the stub forge reads none. Not a literal, so no
-        # credential is written in the source.
-        env["GH_TOKEN"] = self.base.name
-        env["PATH"] = f"{self.stubs}:{env['PATH']}"
-        if not measure:
-            env["STUB_NO_MEASURE"] = "1"
-        return subprocess.run(
-            [BASH, str(self.script)],
-            cwd=self.tree,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        self.monkeypatch.setenv("STUB_MAJORS", majors)
+        if measure:
+            self.monkeypatch.delenv("STUB_NO_MEASURE", raising=False)
+        else:
+            self.monkeypatch.setenv("STUB_NO_MEASURE", "1")
+        status = derive_coverage_floor.main([])
+        return (status, *self.capfd.readouterr())
 
     def measured(self) -> list[str]:
         """Read which measurements the stub was asked for.
@@ -630,13 +509,27 @@ class Derive:
         log = self.base / "measured.log"
         return log.read_text(encoding="utf-8").split() if log.exists() else []
 
+    def emitted(self) -> str | None:
+        """Read the `files` output the step stated.
+
+        Returns:
+            Its value; None when the step stated none.
+
+        """
+        if not self.outputs.exists():
+            return None
+        lines = self.outputs.read_text(encoding="utf-8").splitlines()
+        values = [line.removeprefix("files=") for line in lines]
+        assert len(values) == 1, lines
+        return values[0]
+
 
 @fixture
 def derive_state(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
-    canon: support.Canon,
+    belt: support.Belt,
     env: support.Env,
 ) -> Derive:
     """Give each row its own Derive.
@@ -645,7 +538,43 @@ def derive_state(
         The row's Derive.
 
     """
-    return Derive(tmp_path, capfd, monkeypatch, canon=canon, env=env)
+    return Derive(tmp_path, capfd, monkeypatch, belt=belt, env=env)
+
+
+def test_the_version_is_required(
+    derive_state: Derive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The floor records the release it was measured for."""
+    monkeypatch.delenv("VERSION")
+    status, out, err = derive_state.derive(measure=False)
+    assert (status, out) == (1, "")
+    assert err == (
+        "release:coverage-floor: VERSION must be set (the version being released)\n"
+    )
+    assert derive_state.emitted() is None
+
+
+def test_no_floor_file_is_an_adoption_decision_not_a_failure(
+    derive_state: Derive,
+) -> None:
+    """The belt offers the mechanism; the committed file is the adoption."""
+    (derive_state.tree / ".coverage-floor").unlink()
+    status, out, err = derive_state.derive(measure=False)
+    assert (status, out, err) == (0, "no .coverage-floor, skipped\n", "")
+    assert derive_state.emitted() is not None
+    assert not derive_state.emitted()
+    assert not derive_state.measured()
+
+
+def test_usage_errors_are_status_two(capfd: pytest.CaptureFixture[str]) -> None:
+    """The command takes no argument: argparse's exit 2 and its error."""
+    with pytest.raises(SystemExit) as ended:
+        derive_coverage_floor.main(["--version", "1.1.0"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
+        "belt derive-coverage-floor: error: unrecognized arguments: --version 1.1.0"
+    )
 
 
 def test_the_commits_artifact_is_read_and_nothing_measured(
@@ -653,14 +582,14 @@ def test_the_commits_artifact_is_read_and_nothing_measured(
 ) -> None:
     """The figure the gate kept becomes the floor; the step measures nothing."""
     run = derive_state.offer("", LEGS)
-    done = derive_state.derive(measure=False)
-    assert done.returncode == 0, done.stderr
-    assert not derive_state.measured(), done.stderr
+    status, _, err = derive_state.derive(measure=False)
+    assert status == 0, err
+    assert not derive_state.measured(), err
     assert (
         f"release:coverage-floor: read coverage-figures-{derive_state.sha} from"
-        f" https://example.invalid/runs/{run}"
-    ) in done.stderr
-    assert "measuring" not in done.stderr
+        f" https://example.invalid/runs/{run}\n"
+    ) == err
+    assert derive_state.emitted() == ".coverage-floor"
 
 
 def test_another_commits_artifact_is_refused_and_the_step_measures(
@@ -668,24 +597,103 @@ def test_another_commits_artifact_is_refused_and_the_step_measures(
 ) -> None:
     """Never a floor from another commit's figure."""
     derive_state.offer("", LEGS, kept_by=OTHER)
-    done = derive_state.derive(measure=True)
-    assert done.returncode == 0, done.stderr
+    status, _, err = derive_state.derive(measure=True)
+    assert status == 0, err
     assert derive_state.measured() == MEASURED_ALL
-    assert f"was kept by a run of {OTHER}, not {derive_state.sha}" in done.stderr
-    assert f"release:coverage-floor: measuring {derive_state.sha}" in done.stderr
+    assert f"was kept by a run of {OTHER}, not {derive_state.sha}" in err
+    assert f"release:coverage-floor: measuring {derive_state.sha}" in err
 
 
 def test_no_artifact_measures_saying_so(derive_state: Derive) -> None:
     """A repository with no queue, or a run that kept nothing."""
     derive_state.none_for()
-    done = derive_state.derive(measure=True)
-    assert done.returncode == 0, done.stderr
+    status, _, err = derive_state.derive(measure=True)
+    assert status == 0, err
     assert derive_state.measured() == MEASURED_ALL
     assert (
-        f"not reading the gate's figures: no unexpired gate artifact"
-        f" coverage-figures-{derive_state.sha}"
-    ) in done.stderr
-    assert f"release:coverage-floor: measuring {derive_state.sha}" in done.stderr
+        f"release:coverage-floor: not reading the gate's figures: no unexpired"
+        f" gate artifact coverage-figures-{derive_state.sha}\n"
+        f"release:coverage-floor: measuring {derive_state.sha}\n"
+    ) == err
+    assert derive_state.emitted() == ".coverage-floor"
+
+
+@pytest.mark.parametrize("unset", ["GH_TOKEN", "GITHUB_REPOSITORY"])
+def test_no_forge_measures_saying_so(
+    derive_state: Derive, monkeypatch: pytest.MonkeyPatch, unset: str
+) -> None:
+    """No token or no repository: nothing is asked of the forge."""
+    derive_state.offer("", LEGS)
+    monkeypatch.delenv(unset)
+    status, _, err = derive_state.derive(measure=True)
+    assert status == 0, err
+    assert derive_state.measured() == MEASURED_ALL
+    assert not (derive_state.base / "gh.log").exists()
+    assert (
+        "release:coverage-floor: not reading the gate's figures:"
+        " no GH_TOKEN or GITHUB_REPOSITORY\n"
+    ) in err
+
+
+def test_a_forge_call_that_fails_measures_naming_it(derive_state: Derive) -> None:
+    """The forge refused the listing (none planted): the call and its status."""
+    status, _, err = derive_state.derive(measure=True)
+    assert status == 0, err
+    assert derive_state.measured() == MEASURED_ALL
+    assert (
+        "release:coverage-floor: not reading the gate's figures: gh api"
+        " repos/monumental-archive/.github/actions/artifacts?name="
+        f"coverage-figures-{derive_state.sha}&per_page=100 exited 1\n"
+    ) in err
+
+
+def test_a_forge_answer_that_is_not_json_measures(derive_state: Derive) -> None:
+    """decoded.py's refusal becomes the step's."""
+    (derive_state.base / f"listing-{figures.name(derive_state.sha)}.json").write_text(
+        "<html>rate limited</html>", encoding="utf-8"
+    )
+    status, _, err = derive_state.derive(measure=True)
+    assert status == 0, err
+    assert derive_state.measured() == MEASURED_ALL
+    assert (
+        "release:coverage-floor: not reading the gate's figures: the forge"
+        " answered with something that is not JSON"
+    ) in err
+
+
+def test_a_failed_measurement_fails_the_step(
+    derive_state: Derive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """coverage:check red: a finding, and no floor carried."""
+    derive_state.none_for()
+    monkeypatch.setenv("STUB_CHECK_FAIL", "1")
+    status, _, err = derive_state.derive(measure=True)
+    assert status == 1
+    assert err.endswith(
+        f"release:coverage-floor: coverage:check failed measuring"
+        f" {derive_state.sha} (above)\n"
+    )
+    assert derive_state.emitted() is None
+
+
+def test_a_failed_majors_listing_is_the_steps_status(
+    derive_state: Derive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The measurement's own status is the step's."""
+    derive_state.offer("", LEGS)
+    monkeypatch.setenv("STUB_MAJORS_FAIL", "1")
+    status, _, err = derive_state.derive(measure=False)
+    assert status == MAJORS_FAILED, err
+    assert derive_state.emitted() is None
+
+
+def test_a_floor_the_writer_refuses_carries_nothing(derive_state: Derive) -> None:
+    """A leg measured below its floor: the writer's refusal, no file stated."""
+    derive_state.offer("", "python 50.0\npython-branches 50.0\n")
+    status, _, err = derive_state.derive(measure=False)
+    assert status == 1
+    assert "python" in err
+    assert derive_state.emitted() is None
 
 
 def test_the_floor_is_the_same_either_way(derive_state: Derive) -> None:
@@ -698,8 +706,8 @@ def test_the_floor_is_the_same_either_way(derive_state: Derive) -> None:
             derive_state.offer("", LEGS)
         else:
             derive_state.none_for()
-        done = derive_state.derive(measure=not read)
-        assert done.returncode == 0, done.stderr
+        status, _, err = derive_state.derive(measure=not read)
+        assert status == 0, err
         written[read] = (derive_state.tree / ".coverage-floor").read_text(
             encoding="utf-8"
         )
@@ -714,17 +722,18 @@ def test_every_majors_figure_is_read_and_nothing_measured(derive_state: Derive) 
         major: derive_state.offer(f"pgrx-pg{major}", line + "\n")
         for major, line in (("17", "pgrx-pg17 96.5"), ("18", "pgrx-pg18 96.25"))
     }
-    done = derive_state.derive(measure=False, majors="17 18")
-    assert done.returncode == 0, done.stderr
-    assert not derive_state.measured(), done.stderr
+    status, _, err = derive_state.derive(measure=False, majors="17 18")
+    assert status == 0, err
+    assert not derive_state.measured(), err
     for major, run in runs.items():
         assert (
             "release:coverage-floor: read"
             f" coverage-figures-pgrx-pg{major}-{derive_state.sha}"
             f" from https://example.invalid/runs/{run}"
-        ) in done.stderr
+        ) in err
     floor = (derive_state.tree / ".coverage-floor").read_text(encoding="utf-8")
     assert "v1.1.0" in floor
+    assert "pgrx-pg18" in floor
 
 
 def test_a_missing_major_measures_the_extension_naming_it(derive_state: Derive) -> None:
@@ -732,13 +741,24 @@ def test_a_missing_major_measures_the_extension_naming_it(derive_state: Derive) 
     derive_state.offer("", LEGS)
     derive_state.offer("pgrx-pg17", "pgrx-pg17 96.5\n")
     derive_state.none_for("pgrx-pg18")
-    done = derive_state.derive(measure=True, majors="17 18")
-    assert done.returncode == 0, done.stderr
+    status, _, err = derive_state.derive(measure=True, majors="17 18")
+    assert status == 0, err
     assert derive_state.measured() == MEASURED_PGRX
     assert (
         "release:coverage-floor: no figure read for the extension at pg18;"
-        " measuring every major"
-    ) in done.stderr
+        " measuring every major\n"
+    ) in err
+
+
+def test_every_missing_major_is_named(derive_state: Derive) -> None:
+    """Both majors kept nothing: both named, in order."""
+    derive_state.offer("", LEGS)
+    derive_state.none_for("pgrx-pg17")
+    derive_state.none_for("pgrx-pg18")
+    status, _, err = derive_state.derive(measure=True, majors="17 18")
+    assert status == 0, err
+    assert derive_state.measured() == MEASURED_PGRX
+    assert "no figure read for the extension at pg17 pg18;" in err
 
 
 def test_a_figure_for_another_major_is_refused(derive_state: Derive) -> None:
@@ -746,11 +766,11 @@ def test_a_figure_for_another_major_is_refused(derive_state: Derive) -> None:
     derive_state.offer("", LEGS)
     derive_state.offer("pgrx-pg17", "pgrx-pg17 96.5\n")
     derive_state.offer("pgrx-pg18", "pgrx-pg17 96.5\n")
-    done = derive_state.derive(measure=True, majors="17 18")
-    assert done.returncode == 0, done.stderr
+    status, _, err = derive_state.derive(measure=True, majors="17 18")
+    assert status == 0, err
     assert derive_state.measured() == MEASURED_PGRX
-    assert "coverage-figures.txt holds pgrx-pg17, not exactly pgrx-pg18" in done.stderr
-    assert "no figure read for the extension at pg18" in done.stderr
+    assert "coverage-figures.txt holds pgrx-pg17, not exactly pgrx-pg18" in err
+    assert "no figure read for the extension at pg18" in err
 
 
 def test_another_commits_major_is_refused(derive_state: Derive) -> None:
@@ -758,11 +778,11 @@ def test_another_commits_major_is_refused(derive_state: Derive) -> None:
     derive_state.offer("", LEGS)
     derive_state.offer("pgrx-pg17", "pgrx-pg17 96.5\n", kept_by=OTHER)
     derive_state.offer("pgrx-pg18", "pgrx-pg18 96.25\n")
-    done = derive_state.derive(measure=True, majors="17 18")
-    assert done.returncode == 0, done.stderr
+    status, _, err = derive_state.derive(measure=True, majors="17 18")
+    assert status == 0, err
     assert derive_state.measured() == MEASURED_PGRX
     assert (
         f"coverage-figures-pgrx-pg17-{derive_state.sha} was kept by a run of {OTHER}"
-        in done.stderr
+        in err
     )
-    assert "no figure read for the extension at pg17" in done.stderr
+    assert "no figure read for the extension at pg17" in err

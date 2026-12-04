@@ -154,7 +154,8 @@ Phase-1 rules, all proven in iiif-server:
 ### The coverage floor is derived here too
 
 `.coverage-floor` is derived state, like the version and the changelog
-beside it (#652). [`release/derive-coverage-floor.sh`](../release/derive-coverage-floor.sh)
+beside it (#652).
+[`belt derive-coverage-floor`](../belt/release/derive_coverage_floor.py)
 measures the tree being released — through
 [`belt coverage-measure`](../belt/coverage_measure.py), the same
 measurement `coverage:check` enforces, so the gate and the derivation

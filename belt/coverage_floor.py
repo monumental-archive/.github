@@ -32,7 +32,7 @@ Two entry points, one definition:
          derivation it claims is refused as DRIFT, never repaired, on the
          reasoning that a floor found wrong is evidence the machinery was
          bypassed.
-  write  the release path (`release/derive-coverage-floor.sh`) and its
+  write  the release path (`belt derive-coverage-floor`) and its
          write-mode sibling `coverage:adopt` hand over a fresh
          measurement, one `<leg> <percent>` line per leg on stdin — the
          belt convention, where the task enumerates and the helper

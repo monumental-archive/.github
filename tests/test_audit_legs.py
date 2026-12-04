@@ -30,7 +30,9 @@ the same name on every step that runs `mise run`. A secret added to the
 gate and not to them is named here.
 """
 
+import ast
 import copy
+import itertools
 import re
 import subprocess
 import sys
@@ -41,7 +43,14 @@ from pathlib import Path
 
 import pytest
 
-from belt import audit_legs, coverage_floor, decoded, gate_tools, workflow_yaml
+from belt import (
+    audit_legs,
+    coverage_floor,
+    decoded,
+    gate_tools,
+    python_runs,
+    workflow_yaml,
+)
 from belt.testing.typed_pytest import fixture
 from tests import support
 from tests import test_gate_tools as reading
@@ -58,6 +67,34 @@ STRUCTURAL = ("applies", "report")
 EXEMPT = ("repo-mutants",)
 TASK = re.compile(r"mise run (audit:[\w:-]+)")
 FLOOR_LEG = re.compile(r"belt\"? coverage-floor read --leg ([\w-]+)")
+# The same read made in process by a belt module the task starts
+# (#2191): `coverage_floor.main` handed `["read", "--leg", <leg>]`, its
+# words literals or module names bound to them.
+READ, LEG_FLAG = "read", "--leg"
+
+
+def module_floor_legs(source: str) -> frozenset[str]:
+    """Read the floor legs a belt module asks coverage_floor for.
+
+    Returns:
+        Each leg named after `--leg` in a list or tuple that also holds
+        `read`.
+
+    """
+    tree = ast.parse(source)
+    names = python_runs.constants(tree)
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.List | ast.Tuple):
+            continue
+        words = [python_runs.literal(e, names) for e in node.elts]
+        if READ not in words:
+            continue
+        out |= {
+            leg for flag, leg in itertools.pairwise(words) if flag == LEG_FLAG and leg
+        }
+    return frozenset(out)
+
 
 Document = dict[str, object]
 Table = dict[str, dict[str, audit_legs.Row]]
@@ -109,7 +146,13 @@ def task_guard(name: str, tasks: reading.Tasks) -> Guard:
     """
     lines = reading.expand(reading.body(tasks[name]), set())
     text = "\n".join(t for _, t in lines)
-    floors = frozenset(reading.found(FLOOR_LEG, text))
+    floors = frozenset(reading.found(FLOOR_LEG, text)).union(
+        *(
+            module_floor_legs((support.PACKAGE / kind[3:]).read_text("utf-8"))
+            for kind, _ in lines
+            if kind.startswith("py:")
+        )
+    )
     skip = reading.first_skip(lines)
     paths = reading.guard_paths(lines[: skip + 1]) if skip is not None else set()
     if not paths or "*" in paths:
@@ -385,6 +428,22 @@ def test_a_floor_no_task_reads_is_named() -> None:
         "repo-public-api.semver: its floor rust-branches is no leg its tasks read"
         in drift(table)
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "legs"),
+    [
+        ('X = ["read", "--leg", "rust-branches"]\n', {"rust-branches"}),
+        ('LEG = "go-branches"\nX = ("read", "--leg", LEG)\n', {"go-branches"}),
+        ('X = ["write", "--leg", "rust-branches"]\n', set()),
+        ('X = ["read", "--leg"]\n', set()),
+        ('X = ["read", "--leg", name]\n', set()),
+    ],
+    ids=["literal", "module name", "not a read", "no leg", "computed"],
+)
+def test_a_module_names_the_floor_it_reads(source: str, legs: set[str]) -> None:
+    """A belt module's in-process `read --leg <leg>` is a leg its task reads."""
+    assert set(module_floor_legs(source)) == legs
 
 
 def test_rows_and_jobs_match_one_for_one() -> None:
