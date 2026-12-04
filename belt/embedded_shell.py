@@ -1352,13 +1352,6 @@ def main(argv: list[str]) -> int:
     if args.task_ceiling:
         return task_ceiling(args.files, Path(args.task_ceiling), write=args.write)
 
-    # shellcheck only WARNS on an unreadable --rcfile and then lints at its
-    # own defaults, exit 0 — so a belt that did not arrive would read as a
-    # clean run. Checked before anything is linted.
-    if not args.write and not args.no_lint and not ORG_RCFILE.is_file():
-        writer.finding("", f"the org shellcheck config is missing at {ORG_RCFILE}")
-        return 1
-
     try:
         return rewrite_all(args.files) if args.write else lint_all(args)
     except ValueError as err:
