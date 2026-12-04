@@ -530,6 +530,38 @@ def test_literal_headers_get_both_passes(folded_state: Folded, header: str) -> N
     assert any("SC2086" in f for f in found), found
 
 
+# A `disable=` directive in a `run:` value is red on its own line
+# (#2365): above a command, and trailing a keyword.
+A_DISABLE_DIRECTIVE_IN_A_RUN_IS_REFUSED_ROWS = [
+    ("|", "echo ok\n# shellcheck disable=SC2086\necho ${X}", 9),
+    ("|", "if true; then # shellcheck disable=SC2086\n  echo ${X}\nfi", 8),
+]
+
+
+@pytest.mark.parametrize(
+    ("header", "body", "line"), A_DISABLE_DIRECTIVE_IN_A_RUN_IS_REFUSED_ROWS
+)
+def test_a_disable_directive_in_a_run_is_refused(
+    folded_state: Folded, header: str, body: str, line: int
+) -> None:
+    """Planted: the directive is red by file and line, and only it."""
+    path, found = folded_state.check(action(header, body), fmt=False)
+    assert found == [
+        (
+            f"{path}:{line}: a disable= directive to shellcheck cannot go stale"
+            " loudly: rewrite the site so the check passes (#2365)"
+        )
+    ]
+
+
+def test_a_source_directive_in_a_run_is_clean(folded_state: Folded) -> None:
+    """`source=` stays legal."""
+    _, found = folded_state.check(
+        action("|", '# shellcheck source=x.sh\necho "${X}"'), fmt=False
+    )
+    assert found == NOTHING
+
+
 def test_commented_header_finding_lands_on_its_line(folded_state: Folded) -> None:
     """A literal block under `run: | # ...` reports on the finding's own line."""
     path, found = folded_state.check(

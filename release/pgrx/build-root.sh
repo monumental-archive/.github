@@ -62,10 +62,9 @@ export FLOOR_NUM=$((${FLOOR_XY%%.*} * 10000 + ${FLOOR_XY#*.}))
 # the out dir, and the extension install dirs pgrx test installs into.
 mkdir -p /build
 cp -a /src/. /build/
-# shellcheck disable=SC2312  # pg_config of the image's own server
-chown -R postgres:postgres /build /out \
-  "$(/usr/bin/pg_config --pkglibdir)" \
-  "$(/usr/bin/pg_config --sharedir)/extension"
+pkglibdir=$(/usr/bin/pg_config --pkglibdir)
+sharedir=$(/usr/bin/pg_config --sharedir)
+chown -R postgres:postgres /build /out "${pkglibdir}" "${sharedir}/extension"
 keep=PG,VERSION,CRATE_DIR,RUST_VERSION,PGRX_VERSION,AUDITABLE_VERSION,SOURCE_DATE_EPOCH
 keep+=,FLOOR_XY,FLOOR_NUM,ORG_FINDINGS_WRITER
 exec su -w "${keep}" postgres -s /bin/bash "${half}"

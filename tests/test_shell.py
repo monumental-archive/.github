@@ -5,12 +5,15 @@ process with the belt's own shfmt and shellcheck, asserting the status
 and every line said: the skip with no shell tracked, the list
 `shfmt --find` keeps, a format finding, a shellcheck finding at the
 delivered config, a tracked `.shellcheckrc` refused, a clean run
-counted, and the fixer's rewrite.
+counted, the fixer's rewrite, and each shellcheck `disable=` directive
+refused by file and line (#2365).
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+
+import pytest
 
 from belt import shell
 from belt.testing.typed_pytest import fixture
@@ -18,8 +21,6 @@ from belt.testing.typed_pytest import fixture
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-    import pytest
 
     from tests import support
 
@@ -189,8 +190,6 @@ def test_a_tracked_shellcheckrc_is_refused(
             "  tracked: sub/.shellcheckrc\n"
             "  git rm --cached it: --rcfile beats discovery, so it changes nothing"
             " and reads as if it did\n"
-            "  a check genuinely wrong for one site takes a # shellcheck"
-            " disable=SCxxxx there, with a reason\n"
         ),
     )
 
@@ -221,3 +220,83 @@ def test_fix_does_not_refuse_a_shellcheckrc(
     tree = planted({"bad.sh": UNFORMATTED, ".shellcheckrc": "disable=SC2250\n"})
     assert (shell.main(["fix"]), *capfd.readouterr()) == (0, "", "")
     assert (tree / "bad.sh").read_text(encoding="utf-8") == FORMATTED
+
+
+# Each place shellcheck honours a `disable=` directive (#2365): its own
+# line, trailing a keyword, indented in a body, and beside another key.
+# The planted line is the directive's, named with the file.
+A_DISABLE_DIRECTIVE_IS_REFUSED_ROWS = [
+    ("#!/usr/bin/env bash\n# shellcheck disable=SC2086\necho ${1:-}\n", 2),
+    (
+        (
+            "#!/usr/bin/env bash\nif true; then # shellcheck disable=SC2086\n"
+            "  echo ${1:-}\nfi\n"
+        ),
+        2,
+    ),
+    (
+        (
+            "#!/usr/bin/env bash\nf() {\n  # shellcheck disable=SC2086\n"
+            '  echo ${1:-}\n}\nf "${1:-}"\n'
+        ),
+        3,
+    ),
+    (
+        ("#!/usr/bin/env bash\n# shellcheck source=x.sh disable=SC2086\necho ${1:-}\n"),
+        2,
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "line"), A_DISABLE_DIRECTIVE_IS_REFUSED_ROWS)
+def test_a_disable_directive_is_refused(
+    planted: Callable[[dict[str, str]], Path],
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    text: str,
+    line: int,
+) -> None:
+    """Planted: the directive is red by file and line; nothing counted."""
+    as_task(LINT)
+    planted({"ok.sh": CLEAN, "sub/d.sh": text})
+    assert (shell.main(["lint"]), *capfd.readouterr()) == (
+        1,
+        "",
+        (
+            f"{LINT}: sub/d.sh:{line}: a disable= directive to shellcheck cannot"
+            " go stale loudly: rewrite the site so the check passes (#2365)\n"
+        ),
+    )
+
+
+# Comments and text that are not a `disable=` directive: the legal
+# directive keys, and a directive's text quoted in a string or written
+# in a heredoc body.
+NOT_A_DISABLE_DIRECTIVE_ROWS = [
+    '#!/usr/bin/env bash\n# shellcheck source=x.sh\necho "${1:-}"\n',
+    '#!/usr/bin/env bash\n# shellcheck shell=bash\necho "${1:-}"\n',
+    '#!/usr/bin/env bash\necho "# shellcheck disable=SC2086"\n',
+    "#!/usr/bin/env bash\ncat << 'EOF'\n# shellcheck disable=SC2086\nEOF\n",
+]
+
+
+@pytest.mark.parametrize("text", NOT_A_DISABLE_DIRECTIVE_ROWS)
+def test_not_a_disable_directive_is_clean(
+    planted: Callable[[dict[str, str]], Path],
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    text: str,
+) -> None:
+    """Only a comment that is a `disable=` directive is refused."""
+    as_task(LINT)
+    planted({"ok.sh": text})
+    assert (shell.main(["lint"]), *capfd.readouterr()) == (
+        0,
+        f"{LINT}: 1 script(s) formatted and linted\n",
+        "",
+    )
+
+
+def test_a_script_shfmt_cannot_parse_names_no_directive() -> None:
+    """The parse error is the format diff's and shellcheck's to report."""
+    assert shell.disables("# shellcheck disable=SC2086\nif then\n", "x.sh") == []

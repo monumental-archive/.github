@@ -21,8 +21,10 @@ pkgroot=$1
 debugroot=$2
 mkdir -p "${debugroot}"
 libs=0
-# shellcheck disable=SC2312  # process substitution: a find that fails
-# finds nothing, and libs == 0 below refuses that
+# The list is written first, so a find that fails ends the run with its
+# own status rather than reading as no library (#2365).
+found=$(mktemp)
+find "${pkgroot}" -type f -name "*.so" -print0 > "${found}"
 while IFS= read -r -d "" so; do
   libs=$((libs + 1))
   rel="${so#"${pkgroot}"/}"
@@ -47,7 +49,8 @@ while IFS= read -r -d "" so; do
     exit 1
   fi
   org_notice "${rel}: split and stripped, ${after} dynamic functions, .dep-v0 kept"
-done < <(find "${pkgroot}" -type f -name "*.so" -print0)
+done < "${found}"
+rm -f "${found}"
 if ((libs == 0)); then
   org_finding_annotated "" "no shared library under ${pkgroot} to split"
   exit 1

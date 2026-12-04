@@ -13,9 +13,9 @@ set -euo pipefail
 : "${FLOOR_XY:?}"
 : "${FLOOR_NUM:?}"
 export HOME=/var/lib/postgresql
-# shellcheck disable=SC2312  # uname -m cannot meaningfully fail
+machine=$(uname -m)
 curl --proto "=https" --tlsv1.2 -sSf -o /tmp/rustup-init \
-  "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init"
+  "https://static.rust-lang.org/rustup/dist/${machine}-unknown-linux-gnu/rustup-init"
 chmod +x /tmp/rustup-init
 /tmp/rustup-init -y --profile minimal \
   --default-toolchain "${RUST_VERSION}" --no-modify-path

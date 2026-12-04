@@ -7,8 +7,10 @@ shell shebang that an extension glob would miss. shfmt is handed the
 list and never walks the directory itself.
 
 - `lint`: a tracked `.shellcheckrc` refused, then shfmt at the org's
-  flags, as a diff, then shellcheck at the delivered org config
-  (`mise/shellcheckrc`). `lint:shell-embedded` reads both from here.
+  flags, as a diff, then every shellcheck `disable=` directive refused
+  (#2365), then shellcheck at the delivered org config
+  (`mise/shellcheckrc`). `lint:shell-embedded` reads all three from
+  here.
 - `fix`: shfmt at the same flags, writing in place.
 
 No shell tracked is a clean skip.
@@ -19,11 +21,17 @@ Usage: belt shell {lint,fix}
 from __future__ import annotations
 
 import argparse
+import json
+import re
 import subprocess
-from typing import Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
 from belt import findings, tracked, typed_std
 from belt.tree import MISE
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 SHFMT = ["shfmt", "-i", "2", "-bn", "-ci", "-sr", "-s"]
 
@@ -35,6 +43,17 @@ SHFMT = ["shfmt", "-i", "2", "-bn", "-ci", "-sr", "-s"]
 # to discover $HOME/.shellcheckrc and lower the level on a developer's
 # machine while CI stayed strict.
 ORG_RCFILE = MISE / "shellcheckrc"
+
+# A shellcheck directive that turns a check off (#2365): a comment whose
+# text is `shellcheck` and its key=value pairs, one of them `disable=`.
+# shellcheck honours one anywhere a comment is, trailing a command too,
+# and says nothing of one that suppresses nothing, so a directive cannot
+# go stale loudly. `source=` and `shell=` stay legal.
+DISABLE_RE = re.compile(r"\s*shellcheck\s+(?:[a-z-]+=\S*\s+)*disable=")
+DISABLE = (
+    "a disable= directive to shellcheck cannot go stale loudly: rewrite the"
+    " site so the check passes (#2365)"
+)
 
 
 class Args(argparse.Namespace):
@@ -63,6 +82,53 @@ def shell_files() -> list[str]:
     return found.stdout.splitlines()
 
 
+def _comments(node: object) -> Iterator[tuple[int, str]]:
+    """Walk shfmt's syntax tree for its comments.
+
+    Yields:
+        Each comment's 1-based line and its text after the `#`.
+
+    """
+    if isinstance(node, dict):
+        at = node.get("Hash")
+        text = node.get("Text")
+        if isinstance(at, dict) and isinstance(text, str):
+            line = at.get("Line")
+            if isinstance(line, int):
+                yield line, text
+        for value in node.values():
+            yield from _comments(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _comments(value)
+
+
+def disables(text: str, name: str) -> list[int]:
+    """Find the shellcheck `disable=` directives in one script (#2365).
+
+    The comments are shfmt's, from its own parse, so a directive quoted
+    in a string or written in a heredoc's body is not one. `name` picks
+    the dialect, as shfmt picks it for a file. A script shfmt cannot
+    parse is answered by the checks that read the same text: the format
+    diff, and shellcheck's parse error.
+
+    Returns:
+        The 1-based line of each directive, in order.
+
+    """
+    parsed = subprocess.run(
+        [typed_std.on_path("shfmt"), "--to-json", f"--filename={name}"],
+        input=text,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if parsed.returncode != 0:
+        return []
+    tree: object = json.loads(parsed.stdout)
+    return sorted(line for line, said in _comments(tree) if DISABLE_RE.match(said))
+
+
 def lint(task: str, files: list[str]) -> int:
     """Hold the files to the org's format, then to shellcheck.
 
@@ -86,15 +152,20 @@ def lint(task: str, files: list[str]) -> int:
                     "git rm --cached it: --rcfile beats discovery, so it changes"
                     " nothing and reads as if it did"
                 ),
-                (
-                    "a check genuinely wrong for one site takes a # shellcheck"
-                    " disable=SCxxxx there, with a reason"
-                ),
             ],
         )
         return 1
     if subprocess.run([*SHFMT, "-d", *files], check=False).returncode != 0:
         findings.finding("", "formatting differs from the org's — run fix:shell")
+        return 1
+    directives = [
+        f"{path}:{line}"
+        for path in files
+        for line in disables(Path(path).read_text(encoding="utf-8"), path)
+    ]
+    for at in directives:
+        findings.finding(at, DISABLE)
+    if directives:
         return 1
     shellcheck = [
         typed_std.on_path("shellcheck"),

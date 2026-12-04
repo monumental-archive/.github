@@ -36,10 +36,13 @@
 #
 # Note the upstream caveat, taken deliberately: optional checks are
 # "more subjective rather than more comprehensive, and may conflict with
-# each other". Where one is genuinely wrong for a script, the answer is a
-# `# shellcheck disable=SCxxxx` directive at the site with a reason —
-# visible in review — never a quiet removal from this file, and never a
-# repo-local config.
+# each other". Where one is wrong for a single site, the answer is to
+# rewrite the site so the check passes; where one is wrong as a class,
+# it is held off in this file with its measurement, as SC2310 is below.
+# Never a site directive: shellcheck says nothing of one that suppresses
+# nothing, so it cannot go stale loudly, and lint:shell and
+# lint:shell-embedded red every `disable=` directive (#2365). Never a
+# repo-local config either.
 enable=all
 
 # check-set-e-suppressed (SC2310) is held off, and the level says so here
@@ -98,9 +101,9 @@ extended-analysis=true
 #   disable= holds only a check measured wrong as a CLASS: one that
 #   cannot separate its true findings from its false ones, and that every
 #   site suppresses. Such an entry carries that measurement beside it, as
-#   SC2310's does above. A check wrong at ONE site still gets a site
-#   directive with a reason; an org-wide `disable` without the
-#   measurement is a waiver with no site and no reason attached.
+#   SC2310's does above. A check wrong at ONE site is fixed by rewriting
+#   the site (#2365); an org-wide `disable` without the measurement is a
+#   waiver with no site and no reason attached.
 #
 # And one trap for anyone editing this file: shellcheck accepts an
 # UNKNOWN rc key in silence — no warning, no diagnostic, exit unchanged.

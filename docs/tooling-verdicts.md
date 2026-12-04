@@ -2830,8 +2830,11 @@ exclusion as `--exclude=SC2310`, since it runs under `--norc`.
 The rule this leaves in `mise/shellcheckrc`: a check leaves that file
 only when it is measured wrong as a class — it cannot separate its
 true findings from its false ones, and every site suppresses it — and
-the entry carries that measurement; a check wrong at one site still
-gets a site directive with a reason. The law SC2310 stood in for, and
+the entry carries that measurement; a check wrong at one site is
+fixed by rewriting the site. Since #2365 there is no site directive at
+all: shellcheck is silent about one that suppresses nothing, so
+`lint:shell` and `lint:shell-embedded` red every `disable=` directive,
+and `source=` and `shell=` stay legal. The law SC2310 stood in for, and
 that no linter reads: **a function whose status is read checks each
 of its own steps and returns a status for each failure**, because
 bash suspends `set -e` inside it. Tests are what reach that property —
