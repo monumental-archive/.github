@@ -80,7 +80,6 @@ STALE_STUB = (
     "  cancel-in-progress: true\n"
     "jobs:\n  ci:\n    uses: ./.github/workflows/ci.yml\n"
 )
-OWN_AUDIT_STUB = "own_audit_tasks() { echo audit:custom; }\n"
 
 
 def task_table(task: str) -> dict[str, object]:
@@ -276,13 +275,14 @@ def test_audit_template_pins_skips(planted: Planted) -> None:
     assert done.stdout.splitlines() == skipped
 
 
-def test_audit_scheduled_has_no_workflows(planted: Planted, belt: support.Belt) -> None:
+def test_audit_scheduled_has_no_workflows(planted: Planted) -> None:
     """Own audit tasks and only an untracked runner: the no-workflows branch."""
     runner = "jobs:\n  a:\n    steps:\n      - run: mise run audit:custom\n"
     planted.plant(STRAY, runner, track=False)
-    stubs = {"own-audits.sh": OWN_AUDIT_STUB}
-    belt_dir = belt(planted.tmp / "belt", stubs=stubs)
-    done = planted.task("lint:audit-scheduled", ORG_BELT_DIR=str(belt_dir))
+    listing = support.listing("audit:fuzz", "audit:custom")
+    bin_dir = support.mise_stub(planted.tmp / "bin", listing)
+    path = f"{bin_dir}:{planted.env['PATH']}"
+    done = planted.task("lint:audit-scheduled", PATH=path)
     assert done.returncode == 1, done.stdout + done.stderr
     expected = [
         "lint:audit-scheduled: repo-defined audit task(s) and NO workflows at all:",
