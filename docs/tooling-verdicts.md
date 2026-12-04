@@ -878,8 +878,9 @@ written exception now rather than a silent one: the audit is right in
 general (a GITHUB_PATH write can shadow a later command) and wrong here,
 because the value comes from mise's own locked install tree with no input
 reaching it — zizmor rates its own confidence Low for that reason.
-Removing the write means teaching `chain.sh` and `emit.sh` to resolve
-cosign themselves, which is larger than the scope change that found it.
+Removing the write means teaching every step that runs cosign or stele
+to resolve it through mise itself, which is larger than the scope change
+that found it.
 
 **zizmor runs at the auditor persona in the gate** (#1719). The gate
 ran `pedantic` and the weekly audit `auditor`, though

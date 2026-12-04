@@ -7,13 +7,16 @@ response moved the block into a canon script the step runs:
 - .github/actions/source-attest/resolve.sh: the stage guard, the canon
   tree and its ref, and the environment the later steps read.
 
-Each row runs the script itself, by its path, in a scratch tree.
+Each row runs the script itself, by its path, in a scratch tree. The
+attest step's chain.sh (#1934) is one command again (#2191), so its
+rows lift the step's `run:` from action.yml and run that.
 """
 
 import os
 import subprocess
 from pathlib import Path
 
+from belt import decoded, workflow_yaml
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -195,17 +198,32 @@ def test_a_tree_without_the_policy_is_refused(
 RECORDER = """#!/usr/bin/env bash
 { printf '%s\\n' "$(basename "$0")" "$@"; echo; } >> "${STUB_LOG}"
 """
-NO_STELE = "::error::{}: stele is not on the runner — it is a belt tool\n"
+EMIT = "Emit the chain links and push the ledger"
 
 
-class Stubbed:
-    """A scratch work directory, a stub bin, and a script run in it."""
+def emit_step() -> str:
+    """Read the attest stage's emit step from the action.
 
-    def __init__(
-        self, tmp_path: Path, *, canon: support.Canon, env: support.Env
-    ) -> None:
+    Returns:
+        The step's `run:` value, as the runner's bash receives it.
+
+    """
+    action = workflow_yaml.document(
+        CANON / ".github" / "actions" / "source-attest" / "action.yml"
+    )
+    (run,) = [
+        s["run"]
+        for s in workflow_yaml.steps(decoded.as_object(action["runs"], "runs"))
+        if s.get("name") == EMIT
+    ]
+    return decoded.as_str(run, "run")
+
+
+class SourceAttestChain:
+    """The attest step's emit command, run with stele stubbed."""
+
+    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
         """Make the work directory, the stub bin and the log."""
-        self.plant_canon = canon
         self.make_env = env
         self.tmp = Path(os.path.realpath(str(tmp_path)))
         self.work = self.tmp / "work"
@@ -214,29 +232,32 @@ class Stubbed:
         self.bin.mkdir()
         self.log = self.tmp / "stub.log"
         self.log.write_text("", "utf-8")
+        (self.bin / "stele").write_text(RECORDER, "utf-8")
+        (self.bin / "stele").chmod(0o755)
 
-    def stub(self, name: str) -> None:
-        """Put a recording stub first on PATH."""
-        (self.bin / name).write_text(RECORDER, "utf-8")
-        (self.bin / name).chmod(0o755)
-
-    def run_in(
-        self, script: Path, path: str, **env: str
-    ) -> subprocess.CompletedProcess[str]:
-        """Run a script in the work directory, the stub bin first on PATH.
+    def chain(self, genesis: str) -> subprocess.CompletedProcess[str]:
+        """Run the lifted step, the stub bin first on PATH.
 
         Returns:
             The finished process.
 
         """
         return subprocess.run(
-            [BASH, str(script)],
+            [BASH, "-c", emit_step()],
             cwd=self.work,
             env=self.make_env(
                 self.tmp / "home",
-                PATH=f"{self.bin}:{path}",
+                PATH=f"{self.bin}:/usr/bin:/bin",
                 STUB_LOG=str(self.log),
-                **env,
+                SA_ACTOR="someone",
+                SA_ACTOR_ID="42",
+                SA_GENESIS=genesis,
+                SA_CANON_ROOT=str(self.tmp / "canon"),
+                SA_CANON_REF="v1.2.3",
+                SA_WORK=str(self.tmp / "sa"),
+                SA_REMOTE_URL="file:///remote",
+                GITHUB_REPOSITORY="someone/consumer",
+                GITHUB_SHA="c" * 40,
             ),
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -246,7 +267,7 @@ class Stubbed:
         )
 
     def calls(self) -> list[list[str]]:
-        """Read the stubs' recorded calls.
+        """Read the stub's recorded calls.
 
         Returns:
             One argv per call, the tool's name first.
@@ -257,83 +278,64 @@ class Stubbed:
 
 
 @fixture
-def stubbed(tmp_path: Path, canon: support.Canon, env: support.Env) -> Stubbed:
-    """Give each row its own Stubbed.
-
-    Returns:
-        The row's Stubbed.
-
-    """
-    return Stubbed(tmp_path, canon=canon, env=env)
-
-
-class SourceAttestChain(Stubbed):
-    """.github/actions/source-attest/chain.sh: the attest step (#1934)."""
-
-    def chain(self, genesis: str, path: str) -> subprocess.CompletedProcess[str]:
-        """Emit the chain from a planted canon tree.
-
-        Returns:
-            The finished process.
-
-        """
-        root = self.tmp / "canon"
-        self.plant_canon(root, ".github/actions/source-attest")
-        return self.run_in(
-            root / ".github" / "actions" / "source-attest" / "chain.sh",
-            path,
-            SA_ACTOR="someone",
-            SA_ACTOR_ID="42",
-            SA_GENESIS=genesis,
-            SA_CANON_ROOT=str(root),
-            SA_CANON_REF="v1.2.3",
-            SA_WORK=str(self.tmp / "sa"),
-            SA_REMOTE_URL="file:///remote",
-            GITHUB_REPOSITORY="someone/consumer",
-            GITHUB_SHA="c" * 40,
-        )
-
-
-@fixture
-def source_attest_chain(
-    tmp_path: Path, canon: support.Canon, env: support.Env
-) -> SourceAttestChain:
+def source_attest_chain(tmp_path: Path, env: support.Env) -> SourceAttestChain:
     """Give each row its own SourceAttestChain.
 
     Returns:
         The row's SourceAttestChain.
 
     """
-    return SourceAttestChain(tmp_path, canon=canon, env=env)
+    return SourceAttestChain(tmp_path, env=env)
 
 
 def test_the_chain_is_emitted_against_the_canon_policy(
     source_attest_chain: SourceAttestChain,
 ) -> None:
     """Stele emit chain, with the tree's policy and the seam's remote."""
-    source_attest_chain.stub("stele")
-    done = source_attest_chain.chain("false", "/usr/bin:/bin")
-    assert done.returncode == 0, done.stderr
-    argv = source_attest_chain.calls()[0]
-    expected: list[str] = ["stele", "emit", "chain"]
-    assert argv[:3] == expected
-    assert f"{source_attest_chain.tmp}/canon/slsa/verify-policy.json" in argv
-    assert "file:///remote" in argv
-    assert f"{source_attest_chain.tmp}/sa/claims.json" in argv
-    assert "--genesis" not in argv
+    done = source_attest_chain.chain("false")
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    tmp = source_attest_chain.tmp
+    policy = "monumental-archive/.github/blob/v1.2.3/slsa/verify-policy.json"
+    expected = [
+        "stele",
+        "emit",
+        "chain",
+        "--policy",
+        f"{tmp}/canon/slsa/verify-policy.json",
+        "--repo",
+        "someone/consumer",
+        "--clone",
+        "file:///remote",
+        "--committer",
+        "source-attest <source-attest@monumental-archive.github.io>",
+        "--rev",
+        "c" * 40,
+        "--claims",
+        f"{tmp}/sa/claims.json",
+        "--actor",
+        "someone",
+        "--actor-id",
+        "42",
+        "--machinery-digest",
+        "v1.2.3",
+        "--policy-uri",
+        f"https://github.com/{policy}",
+        "--genesis=false",
+    ]
+    assert source_attest_chain.calls() == [expected]
 
 
 def test_genesis_founds_a_chain(source_attest_chain: SourceAttestChain) -> None:
-    """SA_GENESIS=true is the one flag that founds one."""
-    source_attest_chain.stub("stele")
-    done = source_attest_chain.chain("true", "/usr/bin:/bin")
+    """SA_GENESIS=true is handed to stele's own flag, which founds one."""
+    done = source_attest_chain.chain("true")
     assert done.returncode == 0, done.stderr
-    assert source_attest_chain.calls()[0][-1] == "--genesis"
+    assert source_attest_chain.calls()[0][-1] == "--genesis=true"
 
 
-def test_no_stele_is_refused_by_name(source_attest_chain: SourceAttestChain) -> None:
-    """No stele on the runner: one finding, nothing emitted."""
-    done = source_attest_chain.chain("false", "/usr/bin:/bin")
-    assert (done.returncode, done.stdout) == (1, ""), done.stderr
-    assert done.stderr == NO_STELE.format("chain.sh")
-    assert not source_attest_chain.calls()
+def test_a_failing_emit_fails_the_step(source_attest_chain: SourceAttestChain) -> None:
+    """Stele's refusal is the step's: its status, nothing after it."""
+    (source_attest_chain.bin / "stele").write_text(
+        "#!/usr/bin/env bash\necho refused >&2\nexit 3\n", "utf-8"
+    )
+    done = source_attest_chain.chain("false")
+    assert (done.returncode, done.stderr) == (3, "refused\n")
