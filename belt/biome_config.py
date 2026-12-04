@@ -58,6 +58,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import findings, tsconfig
+from belt.biome_domains import NO_DOMAIN, rows
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -79,11 +80,6 @@ MANIFESTS = (":!vendor/**", "package.json", "*/package.json")
 # The only value a repository may write. "none" is the belt's to write and
 # "recommended" would be a repo lowering a domain it did claim.
 CLAIM = "all"
-
-# What `mise/biome-nursery-domains.tsv` writes where biome reports no
-# domain for a rule. An explicit marker rather than an empty column: "no
-# domain" is a statement the file makes.
-NO_DOMAIN = "-"
 
 # The value written for a nursery rule whose domain this repository did
 # not claim. `preset: "all"` does not reach nursery, so the org names each
@@ -136,11 +132,7 @@ def read_domains(path: Path) -> Domains:
     """
     identity: dict[str, list[str]] = {}
     org: list[str] = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
-        domain, kind, _rule, *rest = line.split("\t")
+    for domain, kind, _rule, *rest in rows(path):
         if kind == "identity":
             triggers = rest[0] if rest else ""
             identity[domain] = [p for p in triggers.split(",") if p]
@@ -156,14 +148,7 @@ def read_nursery(path: Path) -> dict[str, str]:
         Rule name mapped to its domain, or to NO_DOMAIN when it has none.
 
     """
-    table: dict[str, str] = {}
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
-        rule, domain = line.split("\t")
-        table[rule] = domain
-    return table
+    return dict(rows(path))
 
 
 def declaration(
