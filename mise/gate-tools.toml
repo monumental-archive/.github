@@ -261,6 +261,7 @@ tasks = [
   "lint:template-pins",
   "lint:test-adoption",
   "lint:tracks",
+  "lint:tsc-flags",
   "lint:tsconfig-dials",
   "lint:types",
   "lint:typescript-properties",

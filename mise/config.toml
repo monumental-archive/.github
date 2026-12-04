@@ -2522,7 +2522,8 @@ dir = "{{cwd}}"
 # the binary it is running. Unconditional, because it checks the ORG's
 # config rather than a repo's code: the canon tracks no TypeScript, and
 # a check that only runs where TypeScript exists would never run here,
-# which is how three biome defects survived three days (#445).
+# which is how three biome defects survived three days (#445). The
+# logic is `belt tsc-flags` (belt/tsc_flags.py, #2191).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/tsc-flags"
 
 [tasks."lint:types"]
