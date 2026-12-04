@@ -2,13 +2,15 @@
 
 The go-binary class's stamp check (#1371 moved it here from the
 workflow's shell, refusals unchanged). Go embeds the module list and the
-VCS facts in every binary, and `go version -m` reads them back out of
-the built bytes — the artifact-carries-its-inventory property this class
-rests on (stele#7). Asserted, not hoped: the stamped revision must equal
-the commit being released and the tree must be clean, which binds the
-bytes to the commit more strongly than any manifest-version comparison
-could; and the bytes must carry a module stamp, or they carry no
-inventory at all.
+VCS facts in every binary, and `go version -m -json` reads them back
+out of the built bytes — the artifact-carries-its-inventory property
+this class rests on (stele#7) — decoded by belt/go_toolchain.py, the
+one reader of a binary's build information (#2332), so a setting is
+read by its key and never matched in another's value (#1556).
+Asserted, not hoped: the stamped revision must equal the commit being
+released and the tree must be clean, which binds the bytes to the
+commit more strongly than any manifest-version comparison could; and
+the bytes must carry a module stamp, or they carry no inventory at all.
 
 Run from the module root after the build step, the caller's pinned go
 on PATH: every file in staged/ is checked against `git rev-parse HEAD`.
@@ -19,22 +21,10 @@ Exit status: 0 every stamp holds, 1 refused, else go's or git's own.
 """
 
 import argparse
-import re
 import subprocess
 from pathlib import Path
 
-from belt import findings, typed_std
-
-# A VCS setting's own line, `\tbuild\tvcs.revision=<sha>`, and nothing
-# else: anchored at the line's `build` field, because another setting's
-# VALUE is the builder's text and may spell `vcs.revision=` itself —
-# `-ldflags=-X=main.v=vcs.revision=<HEAD>` printed before the real
-# setting passed a binary built from any commit (#1556).
-REVISION = re.compile(r"^[ \t]*build[ \t]+vcs\.revision=(?P<value>.*)$", re.MULTILINE)
-MODIFIED = re.compile(r"^[ \t]*build[ \t]+vcs\.modified=(?P<value>.*)$", re.MULTILINE)
-# The main module's own line: `go version -m` prints it indented, as
-# `\tmod\t<path>\t<version>`.
-MODULE = re.compile(r"^\s+mod\s", re.MULTILINE)
+from belt import findings, go_toolchain, typed_std
 
 
 class RefusedError(Exception):
@@ -65,23 +55,6 @@ def finished(done: subprocess.CompletedProcess[str]) -> str:
     return done.stdout
 
 
-def go(*args: str) -> str:
-    """Run the caller's pinned go, on PATH.
-
-    Returns:
-        Its standard output.
-
-    """
-    return finished(
-        subprocess.run(
-            [typed_std.on_path("go"), *args],
-            stdout=subprocess.PIPE,
-            text=True,
-            check=False,
-        )
-    )
-
-
 def git(*args: str) -> str:
     """Run the runner's git.
 
@@ -99,30 +72,25 @@ def git(*args: str) -> str:
     )
 
 
-def stamp(info: str, pattern: re.Pattern[str]) -> str:
-    """Read one stamped setting, or "" when the binary carries none.
-
-    Returns:
-        The setting's value.
-
-    """
-    found = pattern.search(info)
-    value = typed_std.group(found, "value") if found else None
-    return value.strip() if value is not None else ""
-
-
 def check(binary: Path, head: str) -> None:
     """Hold one binary's stamp to the released commit.
 
     Raises:
-        RefusedError: another revision or none, a modified tree, or no
-            module stamp.
+        RefusedError: no build information, another revision or none, a
+            modified tree, or no module stamp.
+        ToolFailedError: go could not read the binary.
 
     """
-    info = go("version", "-m", str(binary))
-    rev = stamp(info, REVISION)
-    modified = stamp(info, MODIFIED)
     name = binary.name
+    try:
+        info = go_toolchain.build_info(typed_std.on_path("go"), str(binary))
+    except go_toolchain.NoBuildInfoError as e:
+        if e.status:
+            raise ToolFailedError(e.status) from None
+        msg = f"{name}: carries no Go build information"
+        raise RefusedError(msg) from None
+    rev = info.settings.get("vcs.revision", "")
+    modified = info.settings.get("vcs.modified", "")
     if rev != head:
         stamped = rev or "<none>"
         msg = f"{name}: stamped revision {stamped} is not the released commit {head}"
@@ -131,7 +99,7 @@ def check(binary: Path, head: str) -> None:
         state = modified or "<none>"
         msg = f"{name}: vcs.modified={state} — a release builds a clean tree"
         raise RefusedError(msg)
-    if not MODULE.search(info):
+    if not info.main:
         msg = f"{name}: no module stamp — the shipped bytes must carry their inventory"
         raise RefusedError(msg)
 

@@ -7,12 +7,13 @@ tree the pins step recorded, like the build step beside it.
 
 WHAT RUNS. The helper's `main`, called in this process (#1698), in a
 real git repository (its HEAD is the released commit), with a stub
-`go` first on PATH. The stub answers `version -m FILE` with FILE's own
-contents, so a row plants the build info each binary reports by
-writing it as the binary; STUB_FAIL makes go fail instead.
+`go` first on PATH. The stub answers `version -m -json FILE` with
+FILE's own contents, so a row plants the build info each binary
+reports by writing it as the binary; STUB_FAIL makes go fail instead.
 """
 
 import itertools
+import json
 import os
 import subprocess
 import sys
@@ -34,11 +35,11 @@ WORKFLOW = CANON / ".github" / "workflows" / "build-go-binary.yml"
 COMMAND = "check-go-stamps"
 
 GO_STUB = """#!/usr/bin/env bash
-# Stub `go`: `version -m FILE` prints FILE; STUB_FAIL fails it.
+# Stub `go`: `version -m -json FILE` prints FILE; STUB_FAIL fails it.
 set -euo pipefail
 if [[ -n ${STUB_FAIL:-} ]]; then echo "go: not a Go binary" >&2; exit 1; fi
-case $1 in
-  version) cat "$3" ;;
+case "$1 $2 $3" in
+  "version -m -json") cat "$4" ;;
   *) echo "go stub: refusing $*" >&2; exit 2 ;;
 esac
 """
@@ -60,24 +61,40 @@ def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
 pytestmark = pytest.mark.usefixtures("_outside_mise")
 
 
+def report(main: dict[str, str], settings: list[tuple[str, str]]) -> str:
+    """Render what `go version -m -json` prints for one binary.
+
+    Returns:
+        The build info object, as go indents it.
+
+    """
+    deps = [{"Path": "golang.org/x/mod", "Version": "v0.38.0", "Sum": "h1:x="}]
+    document: dict[str, object] = {
+        "GoVersion": "go1.26.6",
+        "Path": "example.com/m/cmd/tool",
+        "Main": main,
+        "Deps": deps,
+        "Settings": [{"Key": k, "Value": v} for k, v in settings],
+    }
+    return json.dumps(document, indent="\t")
+
+
 def info(
     rev: str | None, modified: str | None = "false", *, module: bool = True
 ) -> str:
-    """Render what `go version -m` prints for one binary.
+    """Render one binary's build info, each absent setting left out.
 
     Returns:
-        The build info, each absent setting left out.
+        The build info object.
 
     """
-    lines = ["staged/tool: go1.26.6", "\tpath\texample.com/m/cmd/tool"]
-    if module:
-        lines.append("\tmod\texample.com/m\tv1.0.0\t")
-    lines.append("\tdep\tgolang.org/x/mod\tv0.38.0\th1:x=")
+    main = {"Path": "example.com/m", "Version": "v1.0.0"} if module else {}
+    settings = [("-compiler", "gc")]
     if rev is not None:
-        lines.append(f"\tbuild\tvcs.revision={rev}")
+        settings.append(("vcs.revision", rev))
     if modified is not None:
-        lines.append(f"\tbuild\tvcs.modified={modified}")
-    return "\n".join(lines) + "\n"
+        settings.append(("vcs.modified", modified))
+    return report(main, settings)
 
 
 def clean_env(*, env: support.Env) -> dict[str, str]:
@@ -312,12 +329,12 @@ def test_a_setting_value_that_spells_the_stamp_is_not_the_stamp(
     The setting read was the first `vcs.revision=` anywhere in the
     text, so this binary, with no VCS stamp at all, passed.
     """
-    spelled = (
-        "staged/tool: go1.26.6\n"
-        "\tpath\texample.com/m/cmd/tool\n"
-        "\tmod\texample.com/m\tv1.0.0\t\n"
-        "\tbuild\t-ldflags=-X=main.v=vcs.revision={head}\n"
-        "\tbuild\t-ldflags=-X=main.m=vcs.modified=false\n"
+    spelled = report(
+        {"Path": "example.com/m", "Version": "v1.0.0"},
+        [
+            ("-ldflags", "-X=main.v=vcs.revision={head}"),
+            ("-gcflags", "-X=main.m=vcs.modified=false"),
+        ],
     )
     stamping = stamp({"tool": spelled})
     status = check_go_stamps.main([])
@@ -349,6 +366,16 @@ def test_an_empty_staged_directory_is_refused(
         run,
         "staged/ holds no binary — nothing was built to check",
     )
+
+
+def test_a_report_that_does_not_decode_is_refused(
+    capfd: pytest.CaptureFixture[str], stamp: Stamp
+) -> None:
+    """Go exits 0 with what is not its object: no build information."""
+    stamping = stamp({"tool": "staged/tool: go1.26.6\n"})
+    status = check_go_stamps.main([])
+    run = stamping.ran(status, capfd.readouterr())
+    assert_refused(run, "tool: carries no Go build information")
 
 
 # go's or git's own failure fails the step with its status.
