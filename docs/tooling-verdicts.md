@@ -3453,9 +3453,9 @@ only for small files; with no limit, nothing is skipped by size.
 asserts nothing: the config is delivered with `--config` from
 `ORG_BELT_DIR` (#455), so no repo tracks a `.sqlfluff` and the missing-
 config case cannot arise — and would fail loud rather than green if it
-did. `fix:sql` is the write-mode
-sibling; `--force` is its non-interactive flag, not an unsafe-fix
-mode. **No belt escape, by design (#708, #694)** — sqlfluff's own two
+did. `fix:sql` is the write-mode sibling, non-interactive by
+sqlfluff's own default since 3.0 and so handed no `--force` (#2284).
+**No belt escape, by design (#708, #694)** — sqlfluff's own two
 are repo content and work under the delivered `--config`, measured on
 the pinned 4.3.0: `.sqlfluffignore` is honoured even on the explicit
 paths this task passes (the escape for GENERATED files, a reason per
