@@ -632,7 +632,7 @@ def test_the_step_runs_on_merge_group_only_as_one_line() -> None:
     found = [
         (i, s)
         for i, s in enumerate(workflow_yaml.steps(gate))
-        if "belt queue-head" in str(s.get("run", ""))
+        if "queue-head" in support.launched(str(s.get("run", "")))
     ]
     assert len(found) == 1, found
     ((at, step),) = found
@@ -643,7 +643,7 @@ def test_the_step_runs_on_merge_group_only_as_one_line() -> None:
     )
     # Under the belt's Python (#1543), written on one line.
     (run,) = [r for r in workflow_yaml.runs(CI) if r.path == f"jobs/gate/steps/{at}"]
-    assert run.text == '"${ORG_PYTHON}" -I .org-canon/belt queue-head'
+    assert run.text == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" queue-head'
     assert run.style == "single"
     env = decoded.as_object(step["env"], "env")
     for key, value in (

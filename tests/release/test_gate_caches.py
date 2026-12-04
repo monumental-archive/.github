@@ -597,7 +597,7 @@ def compiler_findings(text: str, where: str = "ci.yml") -> list[str]:
         name = f"{where}: {job_id}"
         installs = [i for i, s in enumerate(steps) if s in job_installs.mise_steps(job)]
         named = [(i, s) for i, s in enumerate(steps) if field(s, "id") == "rustc"]
-        if not named or "belt gate-cache-key cargo" not in field(named[0][1], "run"):
+        if not named or 'belt" gate-cache-key cargo' not in field(named[0][1], "run"):
             out.append(f"{name}: no `belt gate-cache-key cargo` step with id rustc")
             continue
         at, digest_step = named[0]
@@ -633,7 +633,7 @@ FALLBACK_INPUTS = FALLBACK_END.replace(
     "format('{0}-{1}', steps.rustc.outputs.digest, steps.rustc.outputs.inputs))",
 )
 CARGO_RUN = (
-    '\'"${ORG_PYTHON}" -I .org-canon/belt gate-cache-key cargo'
+    '\'"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-cache-key cargo'
     ' --canon-ref "${ORG_CANON_REF}"\''
 )
 HANDED = (

@@ -37,7 +37,7 @@ BUILDS = 2
 CANON = support.CANON
 WORKFLOW = CANON / ".github" / "workflows" / "build-source-archive.yml"
 # The job runs the command from its `.org-canon` link to this tree.
-STEP = '"${ORG_PYTHON}" -I .org-canon/belt source-archive'
+STEP = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" source-archive'
 COMMAND = "source-archive"
 VERSION = "1.3.4"
 
