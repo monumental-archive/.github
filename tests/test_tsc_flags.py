@@ -15,9 +15,10 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    import pytest
     from collections.abc import Callable
     from pathlib import Path
+
+    import pytest
 
 TASK = "lint:tsc-flags"
 FLAGS = support.MISE / "tsc-flags.txt"
@@ -62,8 +63,7 @@ RULINGS = """\
 # adjudicated: ruledDial — implied by something
 """
 REMEDY = (
-    "  pass it in mise/tsc-flags.txt, or add an '# adjudicated:' line saying"
-    " why not\n"
+    "  pass it in mise/tsc-flags.txt, or add an '# adjudicated:' line saying why not\n"
 )
 
 
