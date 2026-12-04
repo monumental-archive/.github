@@ -98,7 +98,7 @@ normalise() {
 declared=$(normalise "${declared}")
 
 if [[ ${mode} == test && -n ${ORG_PGRX_FANNED+set} ]]; then
-  # The plan's output as pgrx-plan.sh wrote it, a JSON array of major
+  # The plan's output as `belt pgrx-plan` wrote it, a JSON array of major
   # strings, decoded by jq, the tool that wrote it: normalise takes the
   # comma list, never the JSON (#1880). Slurped, so exactly one document.
   planned=$(jq -sr 'if length == 1 and (.[0] | type == "array" and all(.[];

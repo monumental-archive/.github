@@ -748,7 +748,7 @@ def test_the_pgrx_selector_holds_no_floor(coverage_tasks: CoverageTasks) -> None
 class FannedPlan(Planted):
     """`ORG_PGRX_FANNED` is the plan's JSON, decoded, never parsed in shell (#1880).
 
-    The value is pgrx-plan.sh's stdout as the workflow hands it on: a
+    The value is `belt pgrx-plan`'s stdout as the workflow hands it on: a
     JSON array of major strings. The rows feed the producer's own
     output in, and refuse what is not that shape by name.
     """
@@ -772,9 +772,11 @@ def fanned_plan(
 def test_the_producers_stdout_holds_against_the_declaration(
     fanned_plan: FannedPlan,
 ) -> None:
-    """pgrx-plan.sh's literal stdout for pg15 to pg18 is the planned list."""
+    """`belt pgrx-plan`'s literal stdout for pg15 to pg18 is the planned list."""
     plan, _ = fanned_plan.run_bash([
-        str(BELT / "pgrx-plan.sh"),
+        "-c",
+        '"${ORG_PYTHON:?}" -I "$1/belt" pgrx-plan',
+        "pgrx-plan",
         str(BELT.parent),
     ])
     assert plan.returncode == 0, plan.stderr
