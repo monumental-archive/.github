@@ -1,0 +1,159 @@
+"""A repository's TypeScript projects, and what tsc says each one states.
+
+Org canon (#2133, moved from shell with #2191). `lint:types`,
+`lint:tsconfig-dials` and the biome generator (`lint:biome`,
+`fix:biome`) all read this module, so they cannot disagree about which
+projects a repository has: a config one checks and another does not is
+a program checked at a level nobody stated.
+
+`projects()` is the one selection. A project is a tracked file named
+`tsconfig.json`, wherever it lives. Tracked files only (#1986), never a
+walker, and vendor/ is not ours to check. The pathspecs are git's
+default meaning, where `*` crosses `/`: `tsconfig.json` is the root's
+and `*/tsconfig.json` every other, at any depth, which no
+`xtsconfig.json` matches.
+
+`resolve(tsc, cfg)` is the one place a belt task asks tsc what a
+tsconfig says. `--showConfig`'s exit status says nothing. Measured on
+tsc 7.0.2: `tsc -p <config> --showConfig` exits 0 on a tsconfig it
+cannot parse (`{`, an unknown option, a bad enum value, a value of the
+wrong type), prints whatever keys it could read and no diagnostic. A
+config with `"strict": true` beside an unknown option resolves to
+`strict` alone, so a reader of the document sees a valid project. Two
+causes, measured side by side with typescript@6.0.3 on 2026-11-26:
+
+- An option error (an unknown option, a bad enum value, a wrong type,
+  a missing `extends` target) is new in 7: 6.0.3 prints the error and
+  exits 1, while tsgo returns success after printing without looking
+  at the parse's errors (microsoft/typescript-go
+  internal/execute/tsc.go, at 7.0.2 and at main).
+- A JSON syntax error (`{`) exits 0 in both, so the second run below
+  is needed whatever tsc a future pin brings.
+
+So the config is asked twice:
+
+1. `--showConfig` prints the resolved document. Its one refusal,
+   TS5058 (the path does not exist), is printed on STDOUT, so both
+   streams go into the finding.
+2. A second run asks whether the config PARSES, and nothing else. It
+   loads a scratch tsconfig that `extends` the real one over a program
+   of one empty declaration file, so the diagnostics tsc can raise are
+   the config's own, through every `extends` above it. What is left
+   out on purpose, because `lint:types` owns it and each is a fact
+   about the tree rather than the config:
+     - the project's sources (a syntax error in one is not a bad
+       config, and `include` matching nothing is TS18003);
+     - its type packages (`--types ''`: a project naming `node` with
+       no node_modules installed is TS2688, and a fixer run before an
+       install must still resolve);
+     - its imports (`--noResolve`).
+   `--listFilesOnly` stops before checking, so the run costs the
+   parse: 40ms a config measured, against 10ms for `--showConfig`.
+
+The verdict is that run's exit status, never a reading of its text.
+The text is only shown: its `error TS` lines, without the file list
+the flag prints beside them. A refused config is one finding,
+`<tsconfig> does not resolve`, reported under the caller's task.
+
+`lint:types` does not resolve: `tsc -p` itself refuses each of those
+configs with the same diagnostic (measured, tsc 7.0.2), so the program
+it builds is the answer there.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from belt import findings, tracked
+
+# The one selection's pathspecs, git's default meaning.
+PATHSPECS = (":!vendor/**", "tsconfig.json", "*/tsconfig.json")
+
+# A line of tsc's that is a diagnostic, not the file list beside it.
+DIAGNOSTIC = re.compile(r"error TS[0-9]+:")
+
+
+def projects() -> list[str]:
+    """List the repository's TypeScript projects.
+
+    Returns:
+        Every tracked `tsconfig.json` outside vendor/, in git's order.
+
+    """
+    return tracked.tracked(*PATHSPECS)
+
+
+def compiler() -> str | None:
+    """Find the belt's tsc, or say it is missing.
+
+    Returns:
+        tsc's path; None after the finding.
+
+    """
+    found = shutil.which("tsc")
+    if found is None:
+        findings.finding("", "tsc missing from the belt")
+    return found
+
+
+def said(text: str) -> list[str]:
+    """Pick what to show of tsc's output.
+
+    Returns:
+        Its `error TS` lines; where it printed none, every line. Blank
+        lines are dropped.
+
+    """
+    lines = text.split("\n")
+    errors = [line for line in lines if DIAGNOSTIC.search(line)]
+    return [line for line in errors or lines if line]
+
+
+def refuse(cfg: str, text: str) -> None:
+    """Report a tsconfig tsc refuses, with the compiler's own message."""
+    findings.finding("", f"{cfg} does not resolve", said(text))
+
+
+def resolve(tsc: str, cfg: str) -> str | None:
+    """Resolve one tsconfig with tsc, or refuse it.
+
+    Returns:
+        `--showConfig`'s document, as tsc printed it; None after the
+        finding, when tsc cannot read the config or cannot parse it.
+
+    """
+    shown = subprocess.run(
+        [tsc, "-p", cfg, "--showConfig"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if shown.returncode != 0:
+        refuse(cfg, shown.stdout + shown.stderr)
+        return None
+    with tempfile.TemporaryDirectory() as work:
+        scratch = Path(work)
+        (scratch / "stub.d.ts").write_text("", encoding="utf-8")
+        stub = {
+            "extends": str(Path.cwd() / cfg),
+            "files": ["./stub.d.ts"],
+            "include": [],
+        }
+        config = scratch / "tsconfig.json"
+        config.write_text(json.dumps(stub), encoding="utf-8")
+        parsed = subprocess.run(
+            [tsc, "-p", str(config), "--listFilesOnly", "--noResolve", "--types", ""],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+    if parsed.returncode != 0:
+        refuse(cfg, parsed.stdout)
+        return None
+    return shown.stdout
