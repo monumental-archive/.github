@@ -126,6 +126,8 @@ when = [
   "*mise/config.toml",
   "*mise/tasks/*",
   ".github/workflows/*.y*ml",
+  ".github/workflows/continuous.yml",
+  ".github/workflows/publish.yml",
   "action.yaml",
   "action.yml",
   "scaffold/",
