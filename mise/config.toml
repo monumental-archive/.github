@@ -2792,12 +2792,13 @@ dir = "{{cwd}}"
 # exit 0), so the verdict is computed from the findings. The scanner's
 # exit code is still checked, because a scan that FAILED to build exits
 # nonzero having emitted a partial stream, and that is not a clean scan.
-# Hence the explicit status capture rather than a pipe: under pipefail a
-# broken scan would reach the judge as a truncated stream first.
+# Hence the scan is written whole and its status read before the judge
+# sees it: a broken scan never reaches the judge as a truncated stream.
 #
-# The subject is the module PATH, read from the go.mod being scanned —
-# a report names what it judged, and the directory is a fact about this
-# checkout's layout, not about the module.
+# The subject is the module PATH, as `go mod edit -json` reads it from
+# the go.mod being scanned — a report names what it judged, and the
+# directory is a fact about this checkout's layout, not about the
+# module. The loop is belt/go_vulns.py's (#2191).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/go-vulns"
 
 [tasks."audit:blast-radius"]
