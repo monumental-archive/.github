@@ -5,55 +5,5 @@ files=() && org_tracked_read files ':!vendor/**' ".bestpractices.json" "*/.bestp
   echo "lint:bestpractices: no .bestpractices.json, skipped"
   exit 0
 }
-
-rc=0
-for f in "${files[@]}"; do
-  bad=$(grep -o '"OSPS-[A-Z][A-Z]-[0-9][0-9]\.[0-9][0-9]_[a-z]*"' "${f}" | sort -u || true)
-  if [[ -n ${bad} ]]; then
-    # shellcheck disable=SC2001  # an anchored per-line indent; ${x//from/to} has no line anchor
-    IFS=$'\n' read -r -d '' -a detail <<< "${bad}" || true
-    org_finding "${f}" "display-ID keys the badge app silently drops:" ${detail[@]+"${detail[@]}"} \
-      "use the criteria YAML key form instead: osps_ac_01_01_status"
-    rc=1
-  fi
-  size=$(wc -c < "${f}")
-  if ((size > 100000)); then
-    org_finding "${f}" "${size} bytes exceeds MAX_FILE_SIZE (100000);" \
-      "the app checks the size before downloading and skips the file entirely"
-    rc=1
-  fi
-  [[ ${f} == scaffold/.bestpractices.json ]] || continue
-  canon_owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
-  canon_repo=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity repo)
-  canon_url="https://github.com/${canon_owner}/${canon_repo}/"
-  # Mixed case is real: require_2FA, secure_2FA.
-  status_re='^  "[A-Za-z0-9_]+_status": "[^"]*",?$'
-  keys=$(grep -oE '"[A-Za-z0-9_]+_status":' "${f}" | wc -l | tr -d " ")
-  lines=$(grep -cE "${status_re}" "${f}" || true)
-  if [[ ${keys} != "${lines}" ]]; then
-    org_finding "${f}" "${keys} status keys, ${lines} on lines of their own;" \
-      "the stub is read one key per line, as json.dumps(indent=2) writes it"
-    rc=1
-    continue
-  fi
-  unsourced=""
-  while IFS= read -r line; do
-    [[ -n ${line} ]] || continue
-    criterion=$(sed -E 's/^  "([A-Za-z0-9_]+)_status".*/\1/' <<< "${line}")
-    value=$(sed -E 's/^[^:]*: "([^"]*)".*/\1/' <<< "${line}")
-    [[ ${value} != "?" ]] || continue
-    justification=$(grep -F "\"${criterion}_justification\": " "${f}" || true)
-    grep -qF "${canon_url}" <<< "${justification}" || unsourced="${unsourced} ${criterion}"
-  done <<< "$(grep -E "${status_re}" "${f}" || true)"
-  if [[ -n ${unsourced} ]]; then
-    read -r -a detail <<< "${unsourced}"
-    org_finding "${f}" "pre-set answers that cite no URL under ${canon_url}:" "${detail[@]}" \
-      "the stub answers only what an org-level control makes true of every" \
-      'repository, and cites that control; answer the rest "?" (#1288)'
-    rc=1
-  fi
-done
-
-count=$(printf '%s\0' "${files[@]}" | tr -cd '\0' | wc -c | tr -d " ")
-((rc == 0)) && echo "lint:bestpractices: ${count} file(s) clean"
-exit "${rc}"
+# The key form, size and stub checks are belt/bestpractices_lint.py (#2191).
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" bestpractices-lint "${files[@]}"

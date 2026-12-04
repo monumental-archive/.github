@@ -358,7 +358,7 @@ def test_a_named_properties_task_is_sharded(plan_state: Plan) -> None:
 def test_the_applies_table_is_each_tasks_guard() -> None:
     """Each pattern is in the task's own script, which lists that population."""
     scripts = {
-        "test:python-properties": "python-properties.sh",
+        "test:python-properties": "tasks/test/python-properties",
         "test:typescript-properties": "typescript-properties.sh",
     }
     names: list[str] = sorted(scripts)
@@ -517,7 +517,14 @@ def test_the_matrix_stays_under_githubs_limit(planted_state: Planted) -> None:
             "pytest",
         ),
         ("pytest tests", None),
-        ('"${ORG_BELT_DIR}/python-properties.sh" gate', "python-properties"),
+        (
+            (
+                '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+                ' "${ORG_CANON_DIR:?}/belt" python-properties gate'
+            ),
+            "python-properties",
+        ),
+        ('echo "test:python-properties: no prop_*.py tracked, skipped"', None),
         (
             '"${ORG_BELT_DIR}/typescript-properties.sh" gate',
             "typescript-properties",

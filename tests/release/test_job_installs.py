@@ -1857,17 +1857,6 @@ def test_a_cargo_subcommand_is_its_plugin(helper: str, expected: set[str]) -> No
     assert expected == python_runs.calls(ast.parse(helper))
 
 
-def test_the_venv_check_calls_its_command() -> None:
-    """`tool_python.check(label, "pytest")` finds pytest: a call (#1788)."""
-    helper = (
-        "from belt import tool_python\n"
-        'tool_python.check("label", "pytest")\n'
-        'tool_python.check("label")\n'
-    )
-    expected: set[str] = {"pytest"}
-    assert expected == python_runs.calls(ast.parse(helper))
-
-
 # belt/release/caller_pins.py is the canon's one reader of a caller's pins.
 def test_no_other_reader_in_release_or_the_workflows() -> None:
     """Every script under release/ and every workflow, read whole."""

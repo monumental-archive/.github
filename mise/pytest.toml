@@ -2,7 +2,7 @@
 # configuration, DELIVERED and never copied, like ruff.toml. Every pytest
 # run the belt makes passes it with `-c` (the canon's own suite, and a
 # repository's through `measured`, the properties through
-# python_properties.py), so pytest reads no other config file and a
+# property_runner.py), so pytest reads no other config file and a
 # repository's own one weakens nothing. A repository's paths are
 # arguments in its `test` command, never keys here.
 #

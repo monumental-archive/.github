@@ -94,7 +94,6 @@ tasks = [
   "lint:scaffold-assembly",
   "lint:source-attest",
   "lint:typescript-properties",
-  "test:python-properties",
   "test:typescript-properties",
 ]
 

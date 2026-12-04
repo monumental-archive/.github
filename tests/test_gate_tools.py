@@ -1266,6 +1266,19 @@ def test_a_well_formed_row_decodes() -> None:
     assert a == gate_tools.commands("a", got["a"])
 
 
+def test_the_venv_checks_command_is_a_call() -> None:
+    """`tool_python.check(label, "x")` finds x on PATH: it reads as x (#2191)."""
+    text = (
+        "from belt import tool_python\n"
+        'tool_python.check("t", "pytest", "hypothesis")\n'
+        'tool_python.check("t")\n'
+        "print(tool_python.check)\n"
+    )
+    runs = python_runs.python_code(text)
+    want: set[str] = {"pytest"}
+    assert runs.commands - runs.imports == want
+
+
 def test_a_tool_started_by_its_path_on_path_is_a_call() -> None:
     """`typed_std.on_path("x")`, the one way a helper starts a tool, reads as x."""
     text = (
