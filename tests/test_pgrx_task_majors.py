@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
+    clippy_ladder,
     gate_surface,
     msrv_lint,
     msrv_plan,
@@ -111,12 +112,6 @@ def stand_in(command: str) -> Callable[[list[str]], int]:
     return main
 
 
-LADDER_STUB = """
-org_clippy_ladder() { echo "-D warnings"; }
-org_clippy_contradiction_count() { echo 0; }
-"""
-
-
 def checked(majors: str, _env: object) -> dict[str, str]:
     """Stand in for pgrx_env.check: log the majors, correct nothing.
 
@@ -180,10 +175,7 @@ class TwoExtensions:
             stub = bins / name
             stub.write_text(text, encoding="utf-8")
             stub.chmod(0o755)
-        self.belt = self.plant_belt(
-            self.tmp / "belt",
-            stubs={"clippy-ladder.sh": LADDER_STUB},
-        )
+        self.belt = self.plant_belt(self.tmp / "belt")
         self.log = self.tmp / "log"
         self.log.touch()
         surface = self.tmp / "surface"
@@ -224,6 +216,9 @@ class TwoExtensions:
             (msrv_plan, "msrv-plan"),
         ):
             monkeypatch.setattr(module, "main", stand_in(command))
+        # The org's ladder, one flag and no contradiction for the log.
+        monkeypatch.setattr(clippy_ladder, "GROUPS", ("-D", "warnings"))
+        monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
         monkeypatch.setattr(pgrx_env, "check", checked)
         monkeypatch.setattr(pgrx_env, "major_env", at)
         # The tools the helpers resolved at import, before PATH had the stubs.

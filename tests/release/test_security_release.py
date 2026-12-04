@@ -220,7 +220,7 @@ class Repo:
         (self.tree / "go.mod").write_text("module example.invalid/stele\n")
 
     def plan(self, doc: dict[str, object]) -> None:
-        """Write the release plan prepare-release.sh would have."""
+        """Write the release plan belt prepare-release would have."""
         (self.root / "plan.json").write_text(dumps(doc))
 
     def pr(self, doc: dict[str, object] | None) -> None:

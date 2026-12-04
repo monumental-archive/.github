@@ -50,6 +50,7 @@ from belt import (
     fuzz_search_rust,
     workflow_yaml,
 )
+from belt.release import propose_fuzz_corpus
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -2109,13 +2110,19 @@ UPLOAD_SUMMARY = "Upload what the search says it kept"
 class Handover:
     """What a fuzz runner hands the propose job, and when (items 3, 4; #1899)."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
         """Give the row's scratch directories one home, removed after it."""
-        self.make_env = env
         self.tmp = tmp_path
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
 
     def handover(self, files: dict[str, str]) -> tuple[str, str, str]:
-        """Run the hand-over step's own script over a planted stage.
+        """Run the hand-over step's own command over a planted stage.
 
         Returns:
             What it wrote to GITHUB_OUTPUT, to the step summary, and to
@@ -2132,36 +2139,38 @@ class Handover:
         output = tmp / "output"
         page = tmp / "step-summary"
         command = decoded.as_str(step(KEPT)["run"], "run")
-        assert command.strip() == ".org-canon/release/propose-fuzz-corpus.sh handover"
-        run = subprocess.run(
-            [BASH, str(CANON / "release" / "propose-fuzz-corpus.sh"), "handover"],
-            env=self.make_env()
-            | {
-                "CANDIDATES": str(stage),
-                "SUMMARY": str(tmp / "summary.md"),
-                "GITHUB_OUTPUT": str(output),
-                "GITHUB_STEP_SUMMARY": str(page),
-            },
-            capture_output=True,
-            text=True,
-            check=True,
+        assert command.strip() == (
+            '"${ORG_PYTHON}" -I .org-canon/belt propose-fuzz-corpus handover'
         )
+        for name, value in {
+            "CANDIDATES": str(stage),
+            "SUMMARY": str(tmp / "summary.md"),
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_STEP_SUMMARY": str(page),
+        }.items():
+            self.monkeypatch.setenv(name, value)
+        self.capfd.readouterr()
+        assert propose_fuzz_corpus.main(["handover"]) == 0
         return (
             output.read_text(encoding="utf-8"),
             page.read_text(encoding="utf-8"),
-            run.stdout,
+            self.capfd.readouterr().out,
         )
 
 
 @fixture
-def handover_state(tmp_path: Path, env: support.Env) -> Handover:
+def handover_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Handover:
     """Give each row its own Handover.
 
     Returns:
         The row's Handover.
 
     """
-    return Handover(tmp_path, env=env)
+    return Handover(tmp_path, monkeypatch, capfd)
 
 
 @pytest.mark.usefixtures("handover_state")
@@ -2313,9 +2322,9 @@ def test_propose_runs_only_the_canon_and_never_repository_code() -> None:
             continue
         run = decoded.as_str(s["run"], "run")
         assert re.search(r"\b(mise|cargo|go)\b", run) is None, run
-        assert run.split()[0] == ".org-canon/release/propose-fuzz-corpus.sh", (
-            "a propose step runs a canon script, nothing else"
-        )
+        assert run.startswith(
+            '"${ORG_PYTHON}" -I .org-canon/belt propose-fuzz-corpus '
+        ), "a propose step runs the canon's belt command, nothing else"
     # The token is minted only after the paths are checked.
     names = [s.get("name") for s in steps]
     assert names.index("Refuse any path outside the two corpus shapes") < names.index(
@@ -2334,7 +2343,7 @@ def test_with_nothing_staged_there_is_no_mint_and_no_proposal() -> None:
     reader = names.index("Read whether any runner staged anything")
     assert (
         decoded.as_str(steps[reader]["run"], "run").strip()
-        == ".org-canon/release/propose-fuzz-corpus.sh staged"
+        == '"${ORG_PYTHON}" -I .org-canon/belt propose-fuzz-corpus staged'
     )
     assert steps[reader]["id"] == "staged"
     gated: list[str] = [

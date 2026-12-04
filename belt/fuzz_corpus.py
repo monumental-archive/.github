@@ -76,7 +76,7 @@ ROOT = (
 )
 REFRESH = (
     "fuzz/ is its own workspace: its lock names the parent crate's version and",
-    "the release script refreshes it (release/prepare-release.sh)",
+    "the release step refreshes it (belt prepare-release)",
     f"fix locally with: cargo update --workspace --manifest-path {MANIFEST}",
 )
 SEED = (

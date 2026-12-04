@@ -11,7 +11,7 @@ an EXIT trap and then dies on an unset variable exits 0.
 Inside the trap `$?` is already 0, so saving it first does not help.
 Runners carry bash 5, where all four are non-zero: CI is right and the
 local run is wrong, which is the direction that lets a script reach a
-release untested. It bit `settings/repo-baseline.sh check`, which
+release untested. It bit the repository baseline check (then a script), which
 reported success locally while dying half-way through.
 
 The remedy is that a script with an EXIT trap marks its own completion

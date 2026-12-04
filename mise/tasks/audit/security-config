@@ -21,9 +21,7 @@ command -v gh > /dev/null || {
     "permission Metadata: read (#1213)."
   exit 1
 }
-# shellcheck source=mise/identity.sh
-. "${ORG_BELT_DIR:?}/identity.sh"
-owner=$(org_identity owner)
+owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" security-config --owner "${owner}" \
   --record security/org-default.json --private-record security/org-private.json \
   --roster slsa/assert-policy.json

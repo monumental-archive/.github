@@ -4,10 +4,8 @@ org_tracked_has .github/workflows/release.yml || {
   echo "lint:release-stub: no release.yml, not a versioned repo, skipped"
   exit 0
 }
-# shellcheck source=mise/identity.sh
-. "${ORG_BELT_DIR:?}/identity.sh"
-canon_owner=$(org_identity owner)
-canon_repo=$(org_identity repo)
+canon_owner=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity owner)
+canon_repo=$("${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" identity repo)
 canon="${canon_owner}/${canon_repo}"
 canon_re="${canon//./\\.}"
 bad=""
