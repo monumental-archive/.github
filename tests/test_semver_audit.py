@@ -625,10 +625,14 @@ def test_index_path_lowercases(planted: Planted) -> None:
 def test_no_cargo_toml_is_skipped_by_the_task(
     env: support.Env, task_run: support.TaskRunner, tmp_path: Path
 ) -> None:
-    """No tracked Cargo.toml: the task's skip line, green, and no command."""
+    """No tracked Cargo.toml: the task's skip line, green, and no command.
+
+    The selection is the belt's (`belt selections`, #2295), so the belt
+    starts; the command it guards never does.
+    """
     subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
     as_mise = task_run(LABEL)
-    overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": "/nonexistent"}
+    overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": str(support.tool("python3"))}
     done = subprocess.run(
         as_mise.argv,
         cwd=tmp_path,

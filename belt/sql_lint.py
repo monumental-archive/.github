@@ -27,11 +27,10 @@ from __future__ import annotations
 import argparse
 import subprocess
 
-from belt import findings, pg_snapshots, tracked, typed_std
+from belt import findings, pg_snapshots, selections, typed_std
 from belt.rust_task import belt
 
 EXIT_RED = 1
-SQL = (":!vendor/**", "*.sql")
 # The tool's arguments, per mode, before the config and the files.
 MODES = {"lint": ["lint"], "fix": ["fix"]}
 
@@ -52,7 +51,7 @@ def selected(mode: str) -> tuple[int, list[str] | None, int]:
         how many snapshots were left out.
 
     """
-    files = tracked.tracked(*SQL)
+    files = selections.selected("sql")
     status, owned = pg_snapshots.derive()
     if status != 0:
         return status, None, 0

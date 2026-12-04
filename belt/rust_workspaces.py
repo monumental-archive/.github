@@ -6,9 +6,10 @@ tracked crate that is its own workspace (a cargo-fuzz crate) was never
 formatted or linted. This is the one answer to "which workspaces are in
 this tree", and every task that runs cargo loops over it.
 
-- `roots()`: each tracked manifest outside `vendor/` (`tracked.tracked`,
-  #1986), resolved with `cargo locate-project --workspace`, as the
-  distinct workspace roots relative to `git rev-parse --show-toplevel`.
+- `roots()`: each tracked manifest outside `vendor/` (belt/selections.py's
+  `cargo-manifests`, #1986, #2295), resolved with
+  `cargo locate-project --workspace`, as the distinct workspace roots
+  relative to `git rev-parse --show-toplevel`.
   Both sides are resolved physically, so `/tmp` and `/private/tmp`
   agree. The root `Cargo.toml` comes first when there is one, the rest
   sorted.
@@ -40,7 +41,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, tracked
+from belt import decoded, selections
 from belt import findings as writer
 
 if TYPE_CHECKING:
@@ -52,7 +53,6 @@ GIT = shutil.which("git") or "git"
 # The tracked manifests a workspace can be rooted at: every Cargo.toml
 # outside a vendored tree, which is upstream's code (config.toml's
 # enumerating-walk rule).
-PATHSPECS = (":!vendor/**", "Cargo.toml", "*/Cargo.toml")
 
 TOP_MANIFEST = "Cargo.toml"
 
@@ -139,7 +139,7 @@ def roots() -> list[str]:
 
     """
     top = toplevel()
-    manifests = tracked.tracked(*PATHSPECS)
+    manifests = selections.selected("cargo-manifests")
     known = {Path(m).resolve(): m for m in manifests}
     found: set[str] = set()
     unresolved = False

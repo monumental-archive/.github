@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" action-files workflows
+files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections workflows
 "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" citation-check ${files[@]+"${files[@]}"}

@@ -37,14 +37,13 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import findings, hypothesis_imports, tool_python, tracked
+from belt import findings, hypothesis_imports, selections, tool_python, tracked
 
 LABELS = {"gate": "test:python-properties", "audit": "audit:python-properties"}
 # git's default pathspec lets `*` cross a slash, so this lists every
 # `*prop_*.py` at any depth; `properties` keeps the ones whose NAME
 # starts prop_.
 PROPERTIES = (":!vendor/**", "*prop_*.py")
-PYTHON = (":!vendor/**", "*.py")
 # The belt's own files that import Hypothesis and are no property file:
 # the runner's plugin and the typed `given`.
 EXEMPT = frozenset({
@@ -82,7 +81,9 @@ def leaks() -> list[str]:
 
     """
     ordinary = [
-        f for f in tracked.tracked(*PYTHON) if not is_property(f) and f not in EXEMPT
+        f
+        for f in selections.selected("python")
+        if f.endswith(".py") and not is_property(f) and f not in EXEMPT
     ]
     return hypothesis_imports.importers(ordinary)
 

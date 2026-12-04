@@ -115,7 +115,7 @@ tasks = [
 [tools.yq]
 # belt/embedded_shell.py reads every run: value through
 # belt/workflow_yaml.py (#1846), one yq call per selected file: the
-# action lints' selection (belt/action_files.py) and, for the ceiling,
+# action lints' selection (belt/selections.py) and, for the ceiling,
 # the workflow templates. lint:task-shell runs the same helper over mise
 # configs and task files (#2189), so the derivation, which reads a
 # helper whole, counts it too. lint:release-phases reads the release
@@ -257,9 +257,12 @@ tasks = [
   "lint:go",
   "lint:go-fuzz-seeds",
   "lint:go-tidy",
+  "lint:hadolint",
   "lint:installer-pinned",
   "lint:input-forwarding",
   "lint:lock-platforms",
+  "lint:machete",
+  "lint:markdown",
   "lint:msrv",
   "lint:nested-permissions",
   "lint:pg-clippy",
@@ -267,6 +270,7 @@ tasks = [
   "lint:pg-upgrade-path",
   "lint:plan-producers",
   "lint:policy-load",
+  "lint:python",
   "lint:python-types",
   "lint:release-phases",
   "lint:release-planned",
@@ -318,7 +322,7 @@ tasks = [
 
 [tools."aqua:golangci/golangci-lint"]
 tasks = ["lint:go", "lint:scaffold-assembly"]
-when = ["*/*/go.mod", "*/go.mod", "go.mod", "scaffold/"]
+when = ["*/go.mod", "go.mod", "scaffold/"]
 
 [tools."pipx:sqlfluff"]
 tasks = ["lint:scaffold-assembly", "lint:sql"]

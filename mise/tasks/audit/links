@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-names=() && org_tracked_read names ":!vendor/**" "*.md" "*.markdown"
+names=() && org_nul_read names "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections markdown
 if [[ -z ${names[0]+set} ]]; then
   echo "audit:links: no markdown tracked, skipped"
 else

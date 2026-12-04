@@ -400,13 +400,16 @@ def test_a_clean_tree_that_changes_says_clean(
 def test_no_lock_prints_the_skip_line(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> None:
-    """No tracked mise.lock: the task's own guard skips, and the belt never starts."""
+    """No tracked mise.lock: the task's own guard skips, the check never runs.
+
+    The selection is the belt's (`belt selections mise-locks`, #2295).
+    """
     subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
     as_mise = task_run(TASK)
     done = subprocess.run(
         as_mise.argv,
         cwd=tmp_path,
-        env=env() | {"ORG_PYTHON": "/nonexistent"} | as_mise.env,
+        env=env() | {"ORG_PYTHON": str(support.tool("python3"))} | as_mise.env,
         capture_output=True,
         text=True,
         check=False,

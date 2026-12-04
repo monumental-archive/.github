@@ -15,7 +15,7 @@ Every shield is a fact about the tree. What each is, and the
 fix:badges in mise/config.toml. The facts are read where they are
 stated once: the licence from belt/project_licence.py (#1589), the
 concept DOI as belt/citation.py reads it, the workflows from
-belt/action_files.py (#2007), the org's shield endpoints from
+belt/selections.py (#2007), the org's shield endpoints from
 belt/identity.py (#579), the continuous publisher's stub from
 `slsa/assert-policy.json` (#1303). A file counts when git tracks it
 (#2013).
@@ -35,7 +35,7 @@ import re
 import sys
 from pathlib import Path
 
-from belt import action_files, citation, decoded, findings, identity, project_licence
+from belt import citation, decoded, findings, identity, project_licence, selections
 from belt import tracked as git_tracked
 
 EXIT_RED = 1
@@ -730,7 +730,7 @@ def block(config: dict[str, object]) -> list[str]:
     tree = Tree(
         org_path(config),
         States.load(),
-        action_files.selected("workflows", root=Path.cwd()),
+        selections.selected("workflows", root=Path.cwd()),
     )
     lines = gate(tree) + scorecard(tree) + levels(tree)
     lines += bestpractices(tree) + reuse_shield(tree) + licence(config)

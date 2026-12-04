@@ -3,7 +3,7 @@
 A glob over `.github/workflows/` matches an untracked file as readily as
 a tracked one, so a task that chose its files that way linted, rewrote
 or skipped on a file CI never sees. Every such task now takes its list
-from belt/action_files.py (`belt action-files workflows`, `templates`).
+from belt/selections.py (`belt selections workflows`, `templates`).
 
 Each row runs a task's own file through the `task_run` fixture in a
 planted git repository, and was red on the

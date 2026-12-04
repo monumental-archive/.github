@@ -422,9 +422,13 @@ def test_the_task_file_skips_or_starts_the_belt(
     env: support.Env,
     task_run: support.TaskRunner,
 ) -> None:
-    """No lock tracked: the file's own skip, no Python; else the belt's."""
+    """No lock tracked: the file's own skip; else the belt's.
+
+    The locks are the belt's selection (`belt selections cargo-locks`,
+    #2295), so the belt starts either way.
+    """
     root = tree(files).root
-    python = support.tool("python3") if "Cargo.lock" in files else "/nonexistent"
+    python = support.tool("python3")
     as_mise = task_run(task)
     done = subprocess.run(
         as_mise.argv,

@@ -35,7 +35,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, selections, tracked
 
 TASK = "audit:lock-idempotent"
 CONFIGS = ("mise.toml", ".mise.toml", "config.toml")
@@ -156,7 +156,7 @@ def main(argv: list[str]) -> int:
 
     """
     argparse.ArgumentParser(prog=TASK, description=__doc__).parse_args(argv)
-    locks = tracked.tracked(":!vendor/**", "mise.lock", "*/mise.lock")
+    locks = selections.selected("mise-locks")
     belt_dir = os.environ.get("ORG_BELT_DIR", "")
     if not belt_dir or not (Path(belt_dir) / "config.toml").is_file():
         findings.finding(

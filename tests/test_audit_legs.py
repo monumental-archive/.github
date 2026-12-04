@@ -364,12 +364,12 @@ def test_the_table_holds_the_workflows() -> None:
 
 
 def test_a_narrow_row_is_named() -> None:
-    """Planted: go-vulns's row forgets the nested go.mod forms."""
+    """Planted: go-vulns's row forgets the nested go.mod form."""
     table = audit_legs.load_table()
     table["repo-dependencies"]["go-vulns"] = audit_legs.Row(when=("go.mod",))
     assert (
         "repo-dependencies.yml: go-vulns runs audit:go-vulns on a tree"
-        " tracking */*/go.mod */go.mod; its row's `when` does not run it there"
+        " tracking */go.mod; its row's `when` does not run it there"
     ) in drift(table)
 
 

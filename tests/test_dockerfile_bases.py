@@ -235,6 +235,30 @@ def test_an_unpinned_base_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) 
     )
 
 
+def test_a_nested_dockerfile_variant_is_read(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`sub/Dockerfile.x` is a Dockerfile, as lint:hadolint reads it (#2295).
+
+    The lint once spelled its own list without `*/Dockerfile.*`, so an
+    unpinned base there was green.
+    """
+    tree.plant({"sub/Dockerfile.x": "FROM debian:trixie\n"})
+    status = from_digests.main([])
+    out, err = capfd.readouterr()
+    same(status, from_digests.EXIT_RED)
+    same(
+        (out, err.splitlines()),
+        (
+            "",
+            [
+                f"{TASK}: FROM without a digest pin: sub/Dockerfile.x(debian:trixie)",
+                HINT,
+            ],
+        ),
+    )
+
+
 def test_a_refused_dockerfile_is_the_status(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:

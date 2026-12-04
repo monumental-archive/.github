@@ -151,7 +151,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, tracked, typed_std
+from belt import findings, selections, tracked, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -343,13 +343,13 @@ def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
 
 
 # The cargo inputs a tracked file can carry (#2045): the manifests and
-# lockfiles at the root and below it, cargo's own config, the toolchain
-# files. git's pathspec `*` crosses `/`, so a nested member is named.
+# lockfiles at the root and below it (belt/selections.py's patterns,
+# #2295, vendored ones kept: a vendored crate is a cargo input), cargo's
+# own config, the toolchain files. git's pathspec `*` crosses `/`, so a
+# nested member is named.
 CARGO_FILES = (
-    "Cargo.lock",
-    "*/Cargo.lock",
-    "Cargo.toml",
-    "*/Cargo.toml",
+    *selections.SELECTIONS["cargo-locks"],
+    *selections.SELECTIONS["cargo-manifests"],
     ".cargo/config.toml",
     "rust-toolchain",
     "rust-toolchain.toml",

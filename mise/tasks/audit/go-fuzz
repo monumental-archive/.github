@@ -2,7 +2,7 @@
 set -euo pipefail
 # A tree with nothing to fuzz is skipped, unless FUZZ_TARGET names a
 # target there: the search reds that, naming it.
-mods=() && org_tracked_read mods ':!vendor/**' ':!*/vendor/*' "go.mod" "*/go.mod"
+mods=() && org_nul_read mods "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" selections go-modules
 [[ -n ${mods[0]+set} || -n ${FUZZ_TARGET:-} ]] || {
   echo "audit:go-fuzz: no go.mod tracked, skipped"
   exit 0

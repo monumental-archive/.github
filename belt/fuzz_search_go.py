@@ -34,7 +34,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import audit_legs, findings, fuzz_measure, fuzz_search, tracked
+from belt import audit_legs, findings, fuzz_measure, fuzz_search, selections, tracked
 
 TASK = "audit:go-fuzz"
 GO = "go"
@@ -386,7 +386,7 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     # The task skips a tree with no go.mod unless FUZZ_TARGET names a
     # target there, which is red.
-    modules = tracked.tracked(":!vendor/**", ":!*/vendor/*", "go.mod", "*/go.mod")
+    modules = selections.selected("go-modules")
     if not modules:
         fuzz_search.unknown(
             os.environ.get("FUZZ_TARGET", ""), "of this tree (no go.mod tracked)"

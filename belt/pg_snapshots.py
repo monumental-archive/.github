@@ -33,8 +33,7 @@ import argparse
 import shutil
 from dataclasses import dataclass
 
-from belt import findings, gate_surface, tracked
-from belt.rust_lint import MANIFESTS
+from belt import findings, gate_surface, selections
 from belt.rust_task import NO_CARGO, call, name_of, output
 
 EXIT_RED = 1
@@ -73,7 +72,7 @@ def derive() -> tuple[int, list[Snapshot]]:
         The status, and one Snapshot per extension; none on a red.
 
     """
-    if not tracked.tracked(*MANIFESTS):
+    if not selections.selected("cargo-manifests"):
         return 0, []
     cargo = shutil.which("cargo")
     if cargo is None:
