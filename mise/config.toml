@@ -2982,50 +2982,36 @@ dir = "{{cwd}}"
 # passing on main, not of the diff under review.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/template-pins"
 
-[tasks."audit:canon-pins"]
-description = "Warn when any canon reference lags the canon's latest tag (scheduled, not the gate)"
+[tasks."audit:org-pins"]
+description = "Every org repo's canon references, checked from the canon (network, canon only)"
 dir = "{{cwd}}"
 # The alarm on the mechanism: Renovate bumps canon references (#133), and
 # when Renovate is paused, misconfigured or dead, nothing else goes red —
 # the v0.16.1 release shipped without its VSA off a three-merge-stale pin
 # with every board green. lint:canon-pins proves the references are
 # bumpable (shape, offline); this compares each claimed version against
-# the canon's latest tag. Network-bound and time-dependent, so audit:*,
-# never the gate.
+# the canon's latest tag, in every org repository, the canon included.
+# A tree-local audit once did this for the canon alone, and a lagging
+# consumer reddened nothing the canon ran — the signer sat three
+# releases behind with the canon's Monday audit green (#310 finding 1);
+# it was deleted once this walk covered the canon too (#2191).
 #
 # THE POST-RELEASE WINDOW IS EXPECTED, NOT MALFUNCTION (#290 finding 4).
 # A commit cannot contain its own release SHA (#227), so every canon
 # release vN structurally ships self-references at vN-1, and consumers
-# sit at vN-1 until Renovate's chore(canon) bump lands — which the notes
-# deliberately skips, so the bump never triggers a release of its own.
+# sit at vN-1 until Renovate's chore(canon) bump lands.
 #
 # THE GRACE IS STALENESS DURATION, NOT RELEASES-BEHIND (#310 finding 1).
-# Releases-behind is a proxy, the same mistake audit:template-pins names
-# for days-behind: three canon releases cut in 73 minutes made a healthy
-# consumer "three behind" for under an hour — hosted Renovate polls
-# roughly hourly, and no reference can move faster than the next poll —
-# while a pin one release behind for a week is the real v0.16.1 failure.
-# So the alarm is on TIME SPENT CATCHABLE: the clock starts at the
-# EARLIEST tag newer than the stale reference, and only past 24 hours is
-# the state red. The 24-hour ceiling is generous by design — with
-# prPriority, no limits and the first-party group (default.json, #2162)
-# the bump lands in one bot cycle plus CI, measured 10-30 minutes — and
-# exists so a Monday cron landing just after a Sunday release does not
-# cry wolf. Red means Renovate paused, misconfigured or dead.
-file = "{{ env.ORG_BELT_DIR }}/tasks/audit/canon-pins"
-
-[tasks."audit:org-pins"]
-description = "Every org repo's canon references, checked from the canon (network, canon only)"
-dir = "{{cwd}}"
-# The vantage half of #310 finding 1: audit:canon-pins checks the repo
-# it runs in, so a lagging consumer only reddens an audit inside that
-# consumer — the signer sat three releases behind with the canon's own
-# Monday audit green, because the canon checked only itself. This is
-# the org-wide alarm, run where someone looks: enumerate the POPULATION
-# (the #266 / repo-baseline pattern — a token that sees fewer repos
-# than the org holds is a red run, not a quieter one), shallow-clone
-# each repo, extract its canon references with exactly audit:canon-pins'
-# patterns, and apply the same staleness-duration grace. A repo with no
+# Three canon releases cut in 73 minutes made a healthy consumer "three
+# behind" for under an hour, while a pin one release behind for a week
+# is the real v0.16.1 failure. So the clock starts at the EARLIEST tag
+# newer than the stale reference, and only past 24 hours is the state
+# red. The extraction and the grace are belt/canon_lag.py.
+#
+# The walk: enumerate the POPULATION (the #266 / repo-baseline pattern —
+# a token that sees fewer repos than the org holds is a red run, not a
+# quieter one), shallow-clone each repo, extract its canon references,
+# and apply the staleness-duration grace. A repo with no
 # canon references at all is a finding too: every org repo pins the
 # canon by construction (scaffold/), so zero references means the
 # extraction — or the repo — is broken.
@@ -4821,7 +4807,7 @@ dir = "{{cwd}}"
 # comment is what Renovate's github-actions manager reads and rewrites
 # with the SHA; a lefthook branch ref or an untagged preset reference can
 # be bumped by nothing, so it silently rots — the v0.16.1 failure class.
-# Shape is the gate's business; freshness is audit:canon-pins (network).
+# Shape is the gate's business; freshness is audit:org-pins (network).
 # Comment lines are excluded: workflow headers quote the pin shape as
 # documentation.
 #

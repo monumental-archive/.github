@@ -423,10 +423,10 @@ def test_a_repository_with_no_reference_is_red(org: Org) -> None:
         ),
     ],
 )
-def test_the_references_are_audit_canon_pins_patterns(
+def test_the_references_are_canon_lags_patterns(
     files: dict[str, str], count: int, org: Org
 ) -> None:
-    """Only what audit:canon-pins counts is counted; all at the latest is clean."""
+    """Only what canon_lag counts is counted; all at the latest is clean."""
     org.repo("alpha", references() | files)
     status, out, _ = org.run()
     assert (status, out) == (

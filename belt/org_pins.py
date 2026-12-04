@@ -12,12 +12,12 @@ and repo. The walk:
    (belt/roster.py, #680), so a token that sees fewer repositories than
    exist is red, never a quieter run;
 3. each repository cloned shallow, and its canon references extracted
-   by audit:canon-pins' own extraction (belt/canon_lag.py);
+   by belt/canon_lag.py;
 4. a clone that fails is CANNOT_JUDGE about the token (#692), a clone
    with no reference a finding about the repository, a reference
    behind the latest tag red only once the earliest newer tag is over
-   24 hours old, measured by audit:canon-pins' own grace (#310 finding
-   1); an age that cannot be measured is red too.
+   24 hours old, measured by belt/canon_lag.py (#310 finding 1); an
+   age that cannot be measured is red too.
 
 Every git read carries GH_TOKEN as an `http.extraheader` in the
 ENVIRONMENT (git's GIT_CONFIG_COUNT channel): the token never reaches
@@ -112,7 +112,7 @@ class Walk:
     def graced(self, repos: int) -> int:
         """Judge the stale references by the age of the tag that left them behind.
 
-        audit:canon-pins' measurement (#310 finding 1): red only past
+        belt/canon_lag.py's measurement (#310 finding 1): red only past
         24h. Unknown age fails closed.
 
         Returns:

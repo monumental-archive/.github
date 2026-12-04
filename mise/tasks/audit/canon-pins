@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-# The tags, the references, the grace and the messages: belt/canon_lag.py.
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" canon-lag

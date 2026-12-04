@@ -1,13 +1,11 @@
-"""Table tests for audit:canon-pins, `belt canon-lag` (#2191).
+"""Table tests for belt/canon_lag.py, audit:org-pins' judgment (#2191).
 
-Each row calls `main` in this process with `canon_lag.run` replaced by
-`Forge`, a stand-in for GitHub: it answers the canon's tag listing and
-each commit read from what the row lays out, and records every call.
-The row's tree is a real git tree of the files it plants, so the
-references are read from tracked files as on the runner. The canon is
+Each row calls one function in this process. `canon_lag.run` is
+replaced by `Forge`, a stand-in for GitHub that answers the canon's tag
+listing and each commit read from what the row lays out, and records
+every call. A row reading references plants a real git tree, so they
+are read from tracked files as on the runner. The canon is
 `acme/.github` (a dot, so an unescaped pattern would over-match).
-
-Every row asserts the command's own words.
 """
 
 from __future__ import annotations
@@ -19,41 +17,21 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_lag, identity
+from belt import canon_lag
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
-TASK = "audit:canon-pins"
 CANON = "acme/.github"
 SHA = "0" * 40
 TAGS = ["v1.0.0", "v1.1.0", "v1.2.0"]
 LATEST = TAGS[-1]
 HOUR = 3600
 DAY = 24 * HOUR
-USAGE = 2
-
-
-def references(version: str = LATEST) -> dict[str, str]:
-    """Lay out a tree holding one reference on each surface.
-
-    Returns:
-        Its files: a workflow pin, a lefthook ref, a Renovate preset.
-
-    """
-    return {
-        ".github/workflows/ci.yml": (
-            "jobs:\n  gate:\n"
-            f"    uses: {CANON}/.github/workflows/ci.yml@{SHA} # {version}\n"
-        ),
-        "lefthook.yml": (
-            f"remotes:\n  - git_url: https://github.com/{CANON}\n    ref: {version}\n"
-        ),
-        "renovate.json": f'{{"extends": ["github>{CANON}#{version}"]}}\n',
-    }
+ENV = {"PATH": "/nowhere"}
 
 
 def commit(seconds_ago: int) -> str:
@@ -78,7 +56,7 @@ class Forge:
         self.tags = "".join(f"{SHA}\trefs/tags/{t}\n" for t in TAGS)
         self.tags_status = 0
         self.commits: dict[str, str] = {}
-        self.calls: list[list[str]] = []
+        self.calls: list[tuple[list[str], Mapping[str, str] | None]] = []
 
     def __call__(
         self, argv: Sequence[str], env: Mapping[str, str] | None = None
@@ -89,8 +67,7 @@ class Forge:
             What GitHub would give.
 
         """
-        assert env is None, env
-        self.calls.append(list(argv))
+        self.calls.append((list(argv), env))
         if argv[:2] == ["git", "ls-remote"]:
             return canon_lag.Done(self.tags_status, self.tags)
         tag = argv[2].removeprefix(f"repos/{CANON}/commits/")
@@ -103,287 +80,178 @@ class Forge:
         self.commits[tag] = commit(seconds_ago)
 
 
-class Tree:
-    """A row's tree, and how it runs the command in it."""
-
-    def __init__(
-        self,
-        forge: Forge,
-        root: Path,
-        track: support.Track,
-        capfd: pytest.CaptureFixture[str],
-    ) -> None:
-        """Hold the forge and the tree the command runs in."""
-        self.forge = forge
-        self.root = root
-        self.track = track
-        self.capfd = capfd
-
-    def plant(self, files: dict[str, str]) -> None:
-        """Write and track the row's files."""
-        for rel, text in files.items():
-            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / rel).write_text(text, encoding="utf-8")
-
-    def run(self, argv: Sequence[str] = ()) -> tuple[int, str, str]:
-        """Run `belt canon-lag` in the tree.
-
-        Returns:
-            Its status, stdout and stderr.
-
-        """
-        self.track(self.root)
-        status = canon_lag.main(list(argv))
-        out, err = self.capfd.readouterr()
-        return status, out, err
-
-
 @fixture
-def tree(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    track: support.Track,
-    as_task: Callable[[str], None],
-) -> Tree:
-    """Give each row a canon identity, a tree and a stand-in forge.
+def forge(monkeypatch: pytest.MonkeyPatch) -> Forge:
+    """Put the stand-in for GitHub in place of `run`.
 
     Returns:
-        The row's tree.
+        The row's forge.
 
     """
-    as_task(TASK)
-    canon = tmp_path / "canon"
-    (canon / "security").mkdir(parents=True)
-    (canon / "security" / "identity.toml").write_text(
-        'owner = "acme"\nrepo = ".github"\n', encoding="utf-8"
-    )
-    root = tmp_path / "tree"
-    root.mkdir()
-    monkeypatch.setenv("ORG_CANON_DIR", str(canon))
-    monkeypatch.chdir(root)
-    forge = Forge()
-    monkeypatch.setattr(canon_lag, "run", forge)
-    return Tree(forge, root, track, capfd)
+    stand_in = Forge()
+    monkeypatch.setattr(canon_lag, "run", stand_in)
+    return stand_in
 
 
-def red(said: str, *detail: str) -> str:
-    """Render one finding as the writer prints it.
-
-    Returns:
-        Its lines.
-
-    """
-    return "".join([f"{TASK}: {said}\n", *(f"  {line}\n" for line in detail)])
+# The tags.
 
 
-MEASURED = (
-    "Outside the post-release grace — Renovate should have bumped",
-    "these within one bot cycle. Check the Renovate dashboard and",
-    "default.json's first-party rules before bumping by hand",
-    "(#133, #290, #310).",
-)
-UNKNOWN = (
-    "Unknown staleness is not fresh (fail closed), but it is not",
-    "'over 24h' either — fix the read (GH_TOKEN present? API up?)",
-    "and re-run before concluding anything about Renovate (#349 f11).",
-)
-STALE = " .github/workflows/ci.yml:v1.1.0 lefthook.yml:v1.1.0 renovate.json:v1.1.0"
+def test_tags_are_listed_with_the_env_given(forge: Forge) -> None:
+    """The listing names the canon and carries the caller's environment."""
+    assert canon_lag.canon_tags(CANON, ENV) == TAGS
+    assert forge.calls == [
+        (
+            ["git", "ls-remote", "--tags", f"https://github.com/{CANON}", "v[0-9]*"],
+            ENV,
+        )
+    ]
 
 
-def window(hours: int, stale: str = STALE) -> str:
-    """Render the post-release window's four lines.
-
-    Returns:
-        Its text.
-
-    """
-    return (
-        f"{TASK}: post-release window — canon at {LATEST}, references stale"
-        f" for {hours}h:{stale}\n"
-        "  the lag is structural (#227): a commit cannot contain its own\n"
-        "  release SHA, and Renovate's chore(canon) bump closes it in one\n"
-        "  bot cycle. Red only past the 24h grace (#290, #310).\n"
-    )
-
-
-# The clean tree, the skips and what is counted.
-
-
-def test_every_reference_at_the_latest_tag_is_one_line(tree: Tree) -> None:
-    """Three surfaces, all current: no age is read."""
-    tree.plant(references())
-    assert tree.run() == (0, f"{TASK}: 3 canon references, all at {LATEST}\n", "")
-    assert [argv[1] for argv in tree.forge.calls] == ["ls-remote"]
-
-
-def test_tags_sort_as_versions(tree: Tree) -> None:
+def test_tags_sort_as_versions(forge: Forge) -> None:
     """v1.10.0 is newer than v1.9.0; an annotated tag's peel is no tag."""
-    tree.forge.tags = (
+    forge.tags = (
         f"{SHA}\trefs/tags/v1.10.0\n{SHA}\trefs/tags/v1.10.0^{{}}\n"
         f"{SHA}\trefs/tags/v1.9.0\n{SHA}\trefs/tags/release\n"
     )
-    tree.plant(references("v1.10.0"))
-    assert tree.run() == (0, f"{TASK}: 3 canon references, all at v1.10.0\n", "")
+    assert canon_lag.canon_tags(CANON) == ["v1.9.0", "v1.10.0"]
 
 
-def test_no_tags_is_skipped(tree: Tree) -> None:
-    """A canon that has never released has nothing to be behind."""
-    tree.forge.tags = ""
-    tree.plant(references())
-    assert tree.run() == (0, f"{TASK}: canon has no tags, skipped\n", "")
+def test_no_tags_is_an_empty_list(forge: Forge) -> None:
+    """A canon that has never released lists nothing."""
+    forge.tags = ""
+    assert canon_lag.canon_tags(CANON) == []
 
 
-def test_unlistable_tags_are_red(tree: Tree) -> None:
+def test_unlistable_tags_are_none(forge: Forge) -> None:
     """A tag listing git cannot make is not an empty one."""
-    tree.forge.tags_status = 128
-    tree.plant(references())
-    assert tree.run() == (
-        1,
-        "",
-        red(f"could not list the tags of https://github.com/{CANON}"),
-    )
+    forge.tags_status = 128
+    assert canon_lag.canon_tags(CANON) is None
 
 
-def test_no_reference_is_skipped(tree: Tree) -> None:
-    """A tree that names no canon has nothing to compare."""
-    tree.plant({"ci.yml": "uses: other/.github/x.yml@v1 # v1.0.0\n"})
-    assert tree.run() == (0, f"{TASK}: no canon references, skipped\n", "")
+# The references.
 
 
-def test_an_unset_identity_is_red(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No belt, no canon to compare against: the identity's own words."""
-    monkeypatch.delenv("ORG_CANON_DIR")
-    assert tree.run() == (1, "", red(identity.NO_BELT))
-    assert not tree.forge.calls
+def plant(
+    tree: Path, files: dict[str, str], track: support.Track
+) -> list[tuple[str, str]]:
+    """Write and track the row's files, then read their references.
+
+    Returns:
+        The references, as `references` gives them.
+
+    """
+    for rel, text in files.items():
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / rel).write_text(text, encoding="utf-8")
+    track(tree)
+    return canon_lag.references(CANON, tree)
 
 
-def test_an_argument_is_refused(tree: Tree) -> None:
-    """The command takes none."""
-    with pytest.raises(SystemExit) as raised:
-        tree.run(["x"])
-    assert raised.value.code == USAGE
+def test_every_surface_is_read(tmp_path: Path, track: support.Track) -> None:
+    """A pin, a lefthook ref and a preset, file by file in git's order."""
+    files = {
+        ".github/workflows/ci.yml": (
+            f"jobs:\n  gate:\n    uses: {CANON}/.github/workflows/ci.yml@{SHA}"
+            " # v1.1.0\n"
+        ),
+        "lefthook.yml": (
+            f"remotes:\n  - git_url: https://github.com/{CANON}\n    ref: v1.0.0\n"
+        ),
+        "renovate.json": f'{{"extends": ["github>{CANON}#v1.2.0"]}}\n',
+    }
+    assert plant(tmp_path, files, track) == [
+        (".github/workflows/ci.yml", "v1.1.0"),
+        ("lefthook.yml", "v1.0.0"),
+        ("renovate.json", "v1.2.0"),
+    ]
+
+
+def test_the_tree_defaults_to_the_working_directory(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No root: the tree the task runs in."""
+    (tmp_path / "a.yml").write_text(f"uses: {CANON}/x@{SHA} # v1.0.0\n", "utf-8")
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert canon_lag.references(CANON) == [("a.yml", "v1.0.0")]
 
 
 @pytest.mark.parametrize(
-    ("files", "count"),
+    ("files", "found"),
     [
         pytest.param(
             {"a.yml": f"  # uses: {CANON}/x.yml@{SHA} # v1.0.0\n"},
-            0,
+            [],
             id="a commented uses is no reference",
         ),
         pytest.param(
             {"a.yml": f"  uses: acme/Xgithub/x.yml@{SHA} # v1.0.0\n"},
-            0,
+            [],
             id="the dot is literal",
         ),
         pytest.param(
-            {"a.yml": f"  ref: {LATEST}\n"},
-            0,
+            {"a.yml": "  ref: v1.0.0\n"},
+            [],
             id="a ref in a file not naming the canon is no reference",
         ),
         pytest.param(
-            {"vendor/a.yml": f"  uses: {CANON}/x.yml@{SHA} # {LATEST}\n"},
-            0,
+            {"vendor/a.yml": f"  uses: {CANON}/x.yml@{SHA} # v1.0.0\n"},
+            [],
             id="vendor is aside",
         ),
         pytest.param(
-            {"a/renovate.json": f'["github>{CANON}#{LATEST}"]\n'},
-            1,
+            {"a/renovate.json": f'["github>{CANON}#v1.0.0"]\n'},
+            [("a/renovate.json", "v1.0.0")],
             id="a nested renovate config counts",
         ),
         pytest.param(
-            {"renovate.json5": f'["github>{CANON}#{LATEST}"]\n'},
-            0,
+            {"renovate.json5": f'["github>{CANON}#v1.0.0"]\n'},
+            [],
             id="only renovate.json is a renovate config",
         ),
         pytest.param(
-            {"a.yaml": f"uses: {CANON}/x@{SHA} # {LATEST} # {LATEST}\n"},
-            2,
+            {"a.yaml": f"uses: {CANON}/x@{SHA} # v1.0.0 # v1.1.0\n"},
+            [("a.yaml", "v1.0.0"), ("a.yaml", "v1.1.0")],
             id="every version comment on a pin line counts",
+        ),
+        pytest.param(
+            {"a.yml": f"uses: {CANON}/x@{SHA}\n"},
+            [],
+            id="a pin with no version comment carries no version",
+        ),
+        pytest.param(
+            {"a.yml": f"git_url: https://github.com/{CANON}\nref: main\n"},
+            [],
+            id="a branch ref is no version",
         ),
     ],
 )
 def test_what_counts_as_a_reference(
-    tree: Tree, files: dict[str, str], count: int
+    tmp_path: Path,
+    track: support.Track,
+    files: dict[str, str],
+    found: list[tuple[str, str]],
 ) -> None:
-    """Only the patterns' references are counted."""
-    tree.plant(files)
-    said = (
-        f"{TASK}: {count} canon references, all at {LATEST}\n"
-        if count
-        else f"{TASK}: no canon references, skipped\n"
-    )
-    assert tree.run() == (0, said, "")
+    """Only the patterns' references are read."""
+    assert plant(tmp_path, files, track) == found
 
 
-# The grace.
+# The age.
 
 
-def test_inside_the_grace_is_the_window(tree: Tree) -> None:
-    """The clock starts at the EARLIEST newer tag, not the latest."""
-    tree.plant(references("v1.1.0"))
-    tree.forge.dated("v1.2.0", 3 * HOUR)
-    assert tree.run() == (0, window(3), "")
-    assert tree.forge.calls[1] == ["gh", "api", f"repos/{CANON}/commits/v1.2.0"]
-
-
-def test_the_oldest_distinct_version_is_reported(tree: Tree) -> None:
-    """Each distinct stale version is measured once; the oldest age is said."""
-    tree.plant({
-        "a.yml": f"uses: {CANON}/x@{SHA} # v1.0.0\n",
-        "b.yml": f"uses: {CANON}/x@{SHA} # v1.0.0\n",
-        "c.yml": f"uses: {CANON}/x@{SHA} # v1.1.0\n",
-    })
-    tree.forge.dated("v1.1.0", 5 * HOUR)
-    tree.forge.dated("v1.2.0", 2 * HOUR)
-    stale = " a.yml:v1.0.0 b.yml:v1.0.0 c.yml:v1.1.0"
-    assert tree.run() == (0, window(5, stale), "")
-    assert len(tree.forge.calls) == 1 + 2
-
-
-def test_past_the_grace_is_measured_red(tree: Tree) -> None:
-    """A newer tag a day old: Renovate has not caught it."""
-    tree.plant(references("v1.1.0"))
-    tree.forge.dated("v1.2.0", DAY + HOUR)
-    assert tree.run() == (
-        1,
-        "",
-        red(
-            f"references behind canon {LATEST}, MEASURED over the 24h grace"
-            f" (oldest 25h):{STALE}",
-            *MEASURED,
-        ),
-    )
-
-
-def test_exactly_the_grace_is_red(tree: Tree) -> None:
-    """24h itself is past the grace."""
-    tree.plant(references("v1.1.0"))
-    tree.forge.dated("v1.2.0", DAY)
-    status, _, err = tree.run()
-    assert status == 1
-    assert "MEASURED over the 24h grace (oldest 24h)" in err
-
-
-def test_a_failed_age_is_unknown_never_over_24h(tree: Tree) -> None:
-    """#349 f11: the message asserts only a measurement that happened."""
-    tree.plant(references("v1.1.0"))
-    assert tree.run() == (
-        1,
-        "",
-        red(
-            "staleness age UNKNOWN — the lookup failed, no duration was measured:"
-            f" v1.1.0(age lookup failed: repos/{CANON}/commits/v1.2.0)",
-            *UNKNOWN,
-        ),
-    )
+def test_an_age_is_read_with_the_env_given(forge: Forge) -> None:
+    """The commit the tag names, how long ago, in whole seconds."""
+    forge.dated("v1.2.0", 3 * HOUR)
+    seconds = canon_lag.age(CANON, "v1.2.0", ENV)
+    assert seconds is not None
+    assert 3 * HOUR <= seconds <= 3 * HOUR + 60
+    assert forge.calls == [(["gh", "api", f"repos/{CANON}/commits/v1.2.0"], ENV)]
 
 
 @pytest.mark.parametrize(
     "answer",
     [
+        pytest.param(None, id="the read fails"),
         pytest.param("not json", id="not JSON"),
         pytest.param('{"commit": {}}', id="no committer"),
         pytest.param(
@@ -392,69 +260,84 @@ def test_a_failed_age_is_unknown_never_over_24h(tree: Tree) -> None:
         pytest.param(commit(-HOUR), id="a date in the future"),
     ],
 )
-def test_an_unreadable_age_is_unknown(tree: Tree, answer: str) -> None:
-    """An answer that gives no age is a lookup that failed."""
-    tree.plant(references("v1.1.0"))
-    tree.forge.commits["v1.2.0"] = answer
-    status, _, err = tree.run()
-    assert status == 1
-    assert err.startswith(f"{TASK}: staleness age UNKNOWN"), err
+def test_an_unreadable_age_is_none(forge: Forge, answer: str | None) -> None:
+    """An answer that gives no age is no age."""
+    if answer is not None:
+        forge.commits["v1.2.0"] = answer
+    assert canon_lag.age(CANON, "v1.2.0") is None
 
 
-def test_a_version_with_no_successor_is_unknown(tree: Tree) -> None:
-    """A reference to a version the canon never tagged has no clock."""
-    tree.plant({"a.yml": f"uses: {CANON}/x@{SHA} # v0.9.0\n"})
-    assert tree.run() == (
-        1,
-        "",
-        red(
-            "staleness age UNKNOWN — the lookup failed, no duration was measured:"
-            " v0.9.0(no successor tag resolved)",
-            *UNKNOWN,
-        ),
+# The grace.
+
+
+def test_inside_the_grace_is_not_past(forge: Forge) -> None:
+    """The clock starts at the EARLIEST newer tag, not the latest."""
+    forge.dated("v1.1.0", 30 * HOUR)
+    forge.dated("v1.2.0", 3 * HOUR)
+    measured = canon_lag.measure(CANON, TAGS, {"v1.1.0"}, ENV)
+    assert (measured.oldest // HOUR, measured.past, measured.unmeasured) == (
+        3,
+        False,
+        [],
     )
-    assert [argv[1] for argv in tree.forge.calls] == ["ls-remote"]
+    assert forge.calls == [(["gh", "api", f"repos/{CANON}/commits/v1.2.0"], ENV)]
 
 
-def test_measured_and_unknown_are_both_said(tree: Tree) -> None:
-    """Two different reds, each with its own evidence."""
-    tree.plant({
-        "a.yml": f"uses: {CANON}/x@{SHA} # v1.0.0\n",
-        "b.yml": f"uses: {CANON}/x@{SHA} # v1.1.0\n",
-    })
-    tree.forge.dated("v1.1.0", 2 * DAY)
-    assert tree.run() == (
-        1,
-        "",
-        red(
-            f"references behind canon {LATEST}, MEASURED over the 24h grace"
-            " (oldest 48h): a.yml:v1.0.0 b.yml:v1.1.0",
-            *MEASURED,
-        )
-        + red(
-            "staleness age UNKNOWN — the lookup failed, no duration was measured:"
-            f" v1.1.0(age lookup failed: repos/{CANON}/commits/v1.2.0)",
-            *UNKNOWN,
-        ),
+def test_the_oldest_distinct_version_is_kept(forge: Forge) -> None:
+    """Each distinct version is measured once, oldest first; the oldest age kept."""
+    forge.dated("v1.1.0", 5 * HOUR)
+    forge.dated("v1.2.0", 2 * HOUR)
+    measured = canon_lag.measure(CANON, TAGS, {"v1.1.0", "v1.0.0"})
+    assert (measured.oldest // HOUR, measured.past) == (5, False)
+    assert [argv[2] for argv, _ in forge.calls] == [
+        f"repos/{CANON}/commits/v1.1.0",
+        f"repos/{CANON}/commits/v1.2.0",
+    ]
+
+
+def test_past_the_grace_is_past(forge: Forge) -> None:
+    """A newer tag a day and an hour old."""
+    forge.dated("v1.2.0", DAY + HOUR)
+    measured = canon_lag.measure(CANON, TAGS, {"v1.1.0"})
+    assert (measured.oldest // HOUR, measured.past) == (25, True)
+
+
+def test_exactly_the_grace_is_past(forge: Forge) -> None:
+    """24h itself is past the grace."""
+    forge.dated("v1.2.0", DAY)
+    assert canon_lag.measure(CANON, TAGS, {"v1.1.0"}).past
+
+
+def test_a_failed_age_is_unmeasured_never_past(forge: Forge) -> None:
+    """#349 f11: an age that was not read is said, never counted."""
+    measured = canon_lag.measure(CANON, TAGS, {"v1.1.0"})
+    assert (measured.oldest, measured.past, measured.unmeasured) == (
+        0,
+        False,
+        [f"v1.1.0(age lookup failed: repos/{CANON}/commits/v1.2.0)"],
     )
+    assert len(forge.calls) == 1
 
 
-def test_inside_the_grace_but_unknown_is_red(tree: Tree) -> None:
+def test_a_version_with_no_successor_is_unmeasured(forge: Forge) -> None:
+    """A version the canon never tagged has no clock, and nothing is read."""
+    measured = canon_lag.measure(CANON, TAGS, {"v0.9.0"})
+    assert measured.unmeasured == ["v0.9.0(no successor tag resolved)"]
+    assert not forge.calls
+
+
+def test_measured_and_unmeasured_are_both_kept(forge: Forge) -> None:
     """A fresh measured version does not quiet an unmeasured one."""
-    tree.plant({
-        "a.yml": f"uses: {CANON}/x@{SHA} # v1.0.0\n",
-        "b.yml": f"uses: {CANON}/x@{SHA} # v1.1.0\n",
-    })
-    tree.forge.dated("v1.1.0", HOUR)
-    assert tree.run() == (
-        1,
-        "",
-        red(
-            "staleness age UNKNOWN — the lookup failed, no duration was measured:"
-            f" v1.1.0(age lookup failed: repos/{CANON}/commits/v1.2.0)",
-            *UNKNOWN,
-        ),
+    forge.dated("v1.1.0", 2 * DAY)
+    measured = canon_lag.measure(CANON, TAGS, {"v1.0.0", "v1.1.0"})
+    assert (measured.oldest // HOUR, measured.past, measured.unmeasured) == (
+        48,
+        True,
+        [f"v1.1.0(age lookup failed: repos/{CANON}/commits/v1.2.0)"],
     )
+
+
+# The one start.
 
 
 def test_run_gives_the_status_and_output(tmp_path: Path) -> None:

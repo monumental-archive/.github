@@ -1,35 +1,24 @@
-r"""audit:canon-pins: every canon reference against the canon's latest tag.
+r"""How far a tree's canon references lag the canon's latest tag.
 
-    belt canon-lag
+audit:org-pins' judgment (belt/org_pins.py), for each repository it
+clones (#310 finding 1). A library, not a command:
 
-The alarm on the Renovate mechanism (#133); the task's comment in
-mise/config.toml has the history. The canon is `belt identity`'s owner
-and repo. The walk:
+- `canon_tags`: the canon's `v*` tags, in `sort -V` order;
+- `references`: a tree's canon references. In each tracked YAML file
+  (vendor/ aside), the `# vX.Y.Z` on a `uses: <canon>/` line not
+  commented before the `uses:`, and, in a file naming
+  `github.com/<canon>`, each version on a `ref: v…` line; in each
+  tracked Renovate config, the `#vX.Y.Z` of a `github><canon>#` preset;
+- `measure`: each distinct stale version aged by the EARLIEST tag newer
+  than it, past the grace once that tag is 24 hours old. An age that
+  cannot be read is unmeasured, said with why, never an age.
 
-1. the canon's `v*` tags, in `sort -V` order; none is a skip, by name;
-2. the tree's canon references: in each tracked YAML file (vendor/
-   aside), the `# vX.Y.Z` on a `uses: <canon>/` line not commented
-   before the `uses:`, and, in a file naming `github.com/<canon>`,
-   each version on a `ref: v…` line; in each tracked Renovate config,
-   the `#vX.Y.Z` of a `github><canon>#` preset; none is a skip, by
-   name;
-3. a reference behind the latest tag is red only once the EARLIEST tag
-   newer than it is over 24 hours old (#310 finding 1). An age that
-   could not be read is its own red, staleness UNKNOWN, never "over
-   24h" (#349 finding 11): a finding's evidence is the read that
-   produced it.
-
-The tag listing, the extraction, the age read and the grace's
-measurement are audit:org-pins' too (belt/org_pins.py): one judgment,
-from two vantages.
-
-Exit 0 with one line, or the post-release window's four; 1 with the
-finding.
+Every `git` and `gh` call goes through `run`, the one place a row
+replaces with its stand-in for GitHub.
 """
 
 from __future__ import annotations
 
-import argparse
 import re
 import subprocess
 import sys
@@ -39,20 +28,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import (
-    belt_current,
-    canon_pins,
-    decoded,
-    findings,
-    identity,
-    tracked,
-    typed_std,
-)
+from belt import belt_current, canon_pins, decoded, tracked, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-TASK = "audit:canon-pins"
 GRACE = 86400
 HOUR = 3600
 VERSION = r"v[0-9][0-9.]*"
@@ -63,10 +43,6 @@ REF = re.compile(rf"^{canon_pins.SPACE}*ref:{canon_pins.SPACE}*v[0-9]")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 YAML = (":!vendor/**", "*.yml", "*.yaml")
 RENOVATE = (":!vendor/**", "renovate.json", "*/renovate.json", ".github/renovate.json")
-
-
-class Args(argparse.Namespace):
-    """The command takes no argument."""
 
 
 @dataclass(frozen=True)
@@ -211,88 +187,3 @@ def measure(
         measured.past = measured.past or seconds >= GRACE
         measured.oldest = max(measured.oldest, seconds)
     return measured
-
-
-def judge(canon: str, tags: list[str], stale: list[tuple[str, str]]) -> int:
-    """Say what the measurement of the stale references found.
-
-    Measured and unknown are both red, but different reds: a message
-    never asserts a measurement that did not happen (#349 finding 11).
-
-    Returns:
-        0 inside the post-release window; 1 past it, or unmeasured.
-
-    """
-    said = "".join(f" {name}:{v}" for name, v in stale)
-    measured = measure(canon, tags, {v for _, v in stale})
-    latest = tags[-1]
-    hours = measured.oldest // HOUR
-    if not measured.past and not measured.unmeasured:
-        print(
-            f"{TASK}: post-release window — canon at {latest}, references"
-            f" stale for {hours}h:{said}"
-        )
-        print("  the lag is structural (#227): a commit cannot contain its own")
-        print("  release SHA, and Renovate's chore(canon) bump closes it in one")
-        print("  bot cycle. Red only past the 24h grace (#290, #310).")
-        return 0
-    if measured.past:
-        findings.finding(
-            "",
-            f"references behind canon {latest}, MEASURED over the 24h grace"
-            f" (oldest {hours}h):{said}",
-            [
-                "Outside the post-release grace — Renovate should have bumped",
-                "these within one bot cycle. Check the Renovate dashboard and",
-                "default.json's first-party rules before bumping by hand",
-                "(#133, #290, #310).",
-            ],
-        )
-    if measured.unmeasured:
-        findings.finding(
-            "",
-            "staleness age UNKNOWN — the lookup failed, no duration was measured:"
-            + "".join(f" {u}" for u in measured.unmeasured),
-            [
-                "Unknown staleness is not fresh (fail closed), but it is not",
-                "'over 24h' either — fix the read (GH_TOKEN present? API up?)",
-                "and re-run before concluding anything about Renovate (#349 f11).",
-            ],
-        )
-    return 1
-
-
-def main(argv: list[str]) -> int:
-    """Compare this tree's canon references with the canon's latest tag.
-
-    Returns:
-        0 when every reference is current, inside the grace, or there is
-        nothing to compare; 1 on a finding.
-
-    """
-    argparse.ArgumentParser(
-        prog="belt canon-lag",
-        description="Compare this tree's canon references with the canon's latest tag",
-    ).parse_args(argv, namespace=Args())
-    try:
-        canon = f"{identity.field('owner')}/{identity.field('repo')}"
-    except identity.IdentityError as err:
-        findings.finding("", str(err))
-        return 1
-    tags = canon_tags(canon)
-    if tags is None:
-        findings.finding("", f"could not list the tags of https://github.com/{canon}")
-        return 1
-    if not tags:
-        print(f"{TASK}: canon has no tags, skipped")
-        return 0
-    claims = references(canon)
-    if not claims:
-        print(f"{TASK}: no canon references, skipped")
-        return 0
-    latest = tags[-1]
-    stale = [(name, v) for name, v in claims if v != latest]
-    if stale:
-        return judge(canon, tags, stale)
-    print(f"{TASK}: {len(claims)} canon references, all at {latest}")
-    return 0
