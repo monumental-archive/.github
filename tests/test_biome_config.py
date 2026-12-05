@@ -858,11 +858,11 @@ def build(claimed: set[str], table_: dict[str, str]) -> tuple[dict[str, object],
         The resulting block and the count reported.
 
     """
-    config: dict[str, object] = {
-        "linter": {"rules": {"nursery": dict.fromkeys(table_, "on")}}
+    linter: dict[str, object] = {
+        "rules": {"nursery": dict.fromkeys(table_, "on")}
     }
-    silenced = biome_config.silence_nursery(config, claimed, DELIVERED, table_)
-    return table(config, "linter", "rules", "nursery"), silenced
+    silenced = biome_config.silence_nursery(linter, claimed, DELIVERED, table_)
+    return table(linter, "rules", "nursery"), silenced
 
 
 def test_an_unclaimed_framework_rule_is_switched_off() -> None:
@@ -1296,44 +1296,32 @@ def test_a_claimed_domain_does_not_end_the_search() -> None:
 
 
 @pytest.mark.parametrize(
-    "config",
+    "linter",
     [
-        pytest.param({}, id="no linter"),
-        pytest.param({"linter": {}}, id="no rules"),
-        pytest.param({"linter": {"rules": {}}}, id="no nursery"),
+        pytest.param({}, id="no rules"),
+        pytest.param({"rules": {}}, id="no nursery"),
     ],
 )
-def test_a_config_without_a_nursery_block_silences_nothing(
-    config: dict[str, object],
+def test_a_linter_without_a_nursery_block_silences_nothing(
+    linter: dict[str, object],
 ) -> None:
-    """Absent at any depth is empty, not a refusal."""
-    assert biome_config.silence_nursery(config, set(), DELIVERED, {}) == 0
+    """Absent at either depth is empty, not a refusal."""
+    assert biome_config.silence_nursery(linter, set(), DELIVERED, {}) == 0
 
 
-@pytest.mark.parametrize(
-    ("config", "said"),
-    [
-        pytest.param({"linter": []}, "linter is not an object", id="linter"),
-        pytest.param(
-            {"linter": {"rules": []}}, "linter.rules is not an object", id="rules"
-        ),
-    ],
-)
-def test_a_nursery_path_that_is_not_an_object_is_refused_by_name(
-    config: dict[str, object], said: str
-) -> None:
-    """Which level is the wrong shape is named."""
+def test_rules_that_are_not_an_object_are_refused_by_name() -> None:
+    """The level that is the wrong shape is named."""
     with pytest.raises(decoded.UndecodableError) as raised:
-        biome_config.silence_nursery(config, set(), DELIVERED, {})
-    assert str(raised.value) == said
+        biome_config.silence_nursery({"rules": []}, set(), DELIVERED, {})
+    assert str(raised.value) == "linter.rules is not an object"
 
 
 def test_an_enforced_rule_the_table_does_not_map_stays_on() -> None:
     """A rule in the block but not in the table has no domain to silence."""
-    config: dict[str, object] = {"linter": {"rules": {"nursery": {"aRule": "on"}}}}
-    silenced = biome_config.silence_nursery(config, set(), DELIVERED, {})
+    linter: dict[str, object] = {"rules": {"nursery": {"aRule": "on"}}}
+    silenced = biome_config.silence_nursery(linter, set(), DELIVERED, {})
     assert silenced == 0
-    assert table(config, "linter", "rules", "nursery") == {"aRule": "on"}
+    assert table(linter, "rules", "nursery") == {"aRule": "on"}
 
 
 def test_a_node_project_after_another_still_gets_its_override() -> None:
@@ -1474,3 +1462,14 @@ def test_the_config_is_written_indented_and_the_claims_listed(
     text = args.out.read_text(encoding="utf-8")
     assert text.startswith('{\n  "')
     assert text.endswith("\n}\n")
+
+
+def test_the_summary_is_flushed_as_it_is_printed(
+    tmp_path: Path, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The one line a generation prints is out before the task goes on."""
+    out = flushed()
+    status = biome_config.run(arguments(tmp_path, tmp_path / "generated.json"), [])
+    assert status == 0
+    assert out.at[-1] == out.getvalue()
+    assert out.getvalue().startswith("biome-config: domains claimed: none;")

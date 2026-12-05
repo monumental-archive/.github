@@ -548,3 +548,21 @@ def test_the_help_names_the_three_files(capfd: pytest.CaptureFixture[str]) -> No
     lines = out.splitlines()
     assert lines[0] == "usage: belt biome-domains [-h] DOMAINS NURSERY CONFIG"
     assert lines[2] == "Hold the org's biome domain tables against the pinned biome"
+
+
+@pytest.mark.parametrize("table", [True, False], ids=["nursery", "no nursery"])
+@pytest.mark.usefixtures("planted")
+def test_the_count_is_flushed_as_it_is_printed(
+    *, table: bool, flushed: Callable[[], support.Flushed]
+) -> None:
+    """Either pass line is out before the task goes on."""
+    if not table:
+        subprocess.run(
+            [support.tool("git"), "rm", "-q", "--cached", NURSERY],
+            env=support.environment(),
+            check=True,
+        )
+    out = flushed()
+    assert biome_domains.main(ARGV) == 0
+    assert out.at[-1] == out.getvalue()
+    assert out.getvalue().startswith(f"{TASK}: 2 domains ")

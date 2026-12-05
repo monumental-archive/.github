@@ -453,3 +453,53 @@ def test_the_help_names_the_two_files(capfd: pytest.CaptureFixture[str]) -> None
     lines = out.splitlines()
     same(lines[0], "usage: belt biome-rules [-h] CONFIG TABLE")
     same(lines[2], "Hold the org's biome config against biome's published schema")
+
+
+def flushed_line(planted: Planted, out: support.Flushed) -> str:
+    """Run the command, expecting a pass whose one line is flushed.
+
+    Returns:
+        The line.
+
+    """
+    same(biome_rules.main(planted.argv()), 0)
+    same(out.at[-1], out.getvalue())
+    return out.getvalue()
+
+
+def test_a_skip_with_no_config_is_flushed(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The skip line is out before the task goes on."""
+    planted.config.unlink()
+    out = flushed()
+    same(flushed_line(planted, out), f"{TASK}: no belt biome config, skipped\n")
+
+
+def test_a_skip_on_an_unreadable_version_is_flushed(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The skip line is out before the task goes on."""
+    planted.says("nightly\n", 0)
+    out = flushed()
+    said = f"{TASK}: cannot read a version from `biome --version`, skipped\n"
+    same(flushed_line(planted, out), said)
+
+
+def test_a_skip_on_an_unreachable_schema_is_flushed(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The skip line is out before the task goes on."""
+    out = flushed()
+    said = f"{TASK}: schema for {VERSION} unreachable, skipped\n"
+    same(flushed_line(planted, out), said)
+
+
+def test_the_count_is_flushed(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The pass line is out before the task goes on."""
+    planted.publish(schema(["useA"], []))
+    out = flushed()
+    said = f"{TASK}: all 1 nursery rules of {VERSION} are named\n"
+    same(flushed_line(planted, out), said)

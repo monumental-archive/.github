@@ -243,7 +243,7 @@ def omissions(
 
 
 def silence_nursery(
-    config: dict[str, object],
+    linter: dict[str, object],
     claimed: set[str],
     domains: Domains,
     nursery: dict[str, str],
@@ -254,15 +254,14 @@ def silence_nursery(
     NOT stop a nursery rule the org named "on" — biome offers no bulk
     switch for nursery, so every one of the 87 is named, and a named rule
     wins. This closes that in the one place the org can: the generated
-    config, where the repository's identity is already known.
+    config, where the repository's identity is already known. `linter`
+    is the generated config's `linter` object, switched in place.
 
     Returns:
-        How many rules were switched off. A `linter`, `rules` or
-        `nursery` that is not an object is refused by `decoded`, naming
-        which.
+        How many rules were switched off. A `rules` or `nursery` that
+        is not an object is refused by `decoded`, naming which.
 
     """
-    linter = as_object(config.get("linter", {}), "linter")
     rules = as_object(linter.get("rules", {}), "linter.rules")
     block = as_object(rules.get("nursery", {}), "linter.rules.nursery")
     silenced = 0
@@ -343,7 +342,7 @@ def generate(
     linter = as_object(config.get("linter", {}), "linter")
     linter["domains"] = written
     config["linter"] = linter
-    silenced = silence_nursery(config, claimed, domains, nursery)
+    silenced = silence_nursery(linter, claimed, domains, nursery)
     entries = node_overrides(resolved or {})
     if entries:
         overrides = as_array(config.get("overrides", []), "overrides")
