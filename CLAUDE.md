@@ -189,7 +189,10 @@ shared lives here and nowhere else. Five layers:
   (typos runs locale `en`, which accepts both).
 - New tools enter the belt only after a docs-first standup, at maximum
   defensible enforcement, verified against this repo before any other.
-  Prefer aqua-backed tools (checksums, attestations, no install scripts).
+  Prefer aqua-backed tools (checksums, attestations, no install scripts);
+  a tool whose release tags carry a prefix is pinned through `github:`
+  with `version_prefix`, because Renovate reads the prefix only there
+  (#2491).
 
 ## The path wart
 

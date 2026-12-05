@@ -163,7 +163,7 @@ when = [
 tasks = ["lint:python", "lint:scaffold-assembly"]
 when = ["*.py", "*.pyi", "scaffold/"]
 
-[tools."aqua:biomejs/biome"]
+[tools."github:biomejs/biome"]
 # Every repository: lint:biome's guard is belt/biome.py's (#2191), and
 # it selects JSON and CSS too, which every repository tracks
 # (renovate.json), so a `when` would name every repository anyway.
