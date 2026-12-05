@@ -84,11 +84,7 @@ def run(*argv: str, quiet: bool = False) -> int:
 
     """
     sink = subprocess.DEVNULL if quiet else None
-    return subprocess.run(
-        list(argv),
-        stdout=sink,
-        stderr=sink,
-    ).returncode
+    return subprocess.run(list(argv), stdout=sink, stderr=sink).returncode
 
 
 def deny() -> tuple[str, str]:

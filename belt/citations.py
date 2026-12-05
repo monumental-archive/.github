@@ -115,8 +115,7 @@ class Network:
         """
         endpoint = f"repos/{owner}/{repo}/actions/runs/{run_id}"
         done = subprocess.run(
-            [self.gh, "api", endpoint, "--jq", ".id"],
-            capture_output=True,
+            [self.gh, "api", endpoint, "--jq", ".id"], capture_output=True
         )
         return done.returncode == 0
 
@@ -271,12 +270,7 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
             ["broken, not the docs, and nothing was resolved"],
         )
         return EXIT_RED
-    texts = [
-        (top / d).read_text(
-            errors="replace",
-        )
-        for d in docs
-    ]
+    texts = [(top / d).read_text(errors="replace") for d in docs]
     fail, releases, runs = unresolved(net, owner, repos, texts)
     if fail:
         findings.finding(

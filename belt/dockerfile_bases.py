@@ -78,9 +78,7 @@ def bases(path: str) -> list[str]:
 
     """
     try:
-        text = Path(path).read_text(
-            errors="surrogateescape",
-        )
+        text = Path(path).read_text(errors="surrogateescape")
     except OSError:
         msg = (
             f"{path} is not readable — a missing Dockerfile is a refusal,"

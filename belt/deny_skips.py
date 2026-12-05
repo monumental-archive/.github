@@ -123,8 +123,6 @@ def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]] |
             findings.finding("", f"cannot isolate {key} '{spec}'")
             return None
         path = out / f"without-{index}.toml"
-        path.write_text(
-            "".join(kept),
-        )
+        path.write_text("".join(kept))
         written.append((spec, path))
     return written

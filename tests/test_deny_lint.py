@@ -453,7 +453,7 @@ def test_a_failed_fetch_reds_the_root_and_the_next_is_still_run(
         stub.read_text().replace(
             "  fetch) ;;",
             '  fetch) [[ $* != *"--manifest-path Cargo.toml" ]] || exit 101 ;;',
-        ),
+        )
     )
     for task in ("lint:deny", "audit:deny"):
         planted.log.unlink(missing_ok=True)

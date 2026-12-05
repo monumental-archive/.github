@@ -110,16 +110,11 @@ def compare() -> int:
     if render is None:
         return EXIT_RED
     handle, name = tempfile.mkstemp()
-    with os.fdopen(
-        handle,
-        "w",
-    ) as out:
+    with os.fdopen(handle, "w") as out:
         out.write(render.text)
     try:
         sys.stdout.flush()
-        if subprocess.run(
-            ["diff", "-u", "CITATION.cff", name],
-        ).returncode:
+        if subprocess.run(["diff", "-u", "CITATION.cff", name]).returncode:
             findings.finding(
                 "",
                 "CITATION.cff drifted from its sources — edit REUSE.toml (or the"

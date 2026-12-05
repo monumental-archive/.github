@@ -80,10 +80,7 @@ def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> Done:
     sys.stdout.flush()
     sys.stderr.flush()
     done = subprocess.run(
-        argv,
-        stdout=subprocess.PIPE,
-        text=True,
-        env=None if env is None else dict(env),
+        argv, stdout=subprocess.PIPE, text=True, env=None if env is None else dict(env)
     )
     return Done(done.returncode, done.stdout)
 
