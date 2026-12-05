@@ -1252,8 +1252,10 @@ Three settings are not preferences:
   no state between "rules on" and "comments gone". The shell rules
   stay on — `shell=True` (`S602`, `S604`, `S605`) is a finding code
   can pass — and `tests/test_ruff_config.py` plants a red row for
-  `S602` by rule name, and a clean one for a helper passing a
-  constant and a given path. `S606`, the third audit
+  `S602` by rule name, and a clean row for each rule the config
+  turns off: a helper passing a constant and a given path, an
+  `os.execve`, and a tool started by its bare name (`S607`, below).
+  `S606`, the third audit
   prompt (bandit's B606), went off with #2313: it fires on every
   `os.exec*`, an absolute path included, so a belt command that wraps
   another could not become it, and the child-and-handlers stand-in
