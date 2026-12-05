@@ -328,7 +328,7 @@ def check(names: list[str]) -> int:
     for name in names:
         path = Path(name)
         try:
-            text = path.read_bytes().decode("utf-8")  # pragma: no mutate -- case-blind
+            text = path.read_bytes().decode()
         except FileNotFoundError:
             continue
         except UnicodeDecodeError:
