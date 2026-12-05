@@ -1461,6 +1461,21 @@ dir = "{{cwd}}"
 # `tsc-flags.txt` still names the dial, so the pair cannot silently
 # disagree again.
 #
+# `security/noSecrets` IS OFF because `lint:gitleaks` is the org's one
+# secret scanner (#2456). The rule arrived with `preset: "all"`, its
+# `entropyThreshold` never chosen, at biome's default of 41. Measured
+# 2026-12-05 (biome 2.5.7, gitleaks 8.30.1) on ten literals: biome
+# reported four of five prose ones — a Getty AAT label, two hash
+# preimages, the Noid alphabet — and gitleaks none; gitleaks reported
+# the named `apiKey`, the GitHub token and the AWS key, and passed only
+# AWS's published example and a random string with no telling name and
+# no known format. biome's own text says the rule "is not intended to
+# handle all" cases and points at secret scanning in the pipeline,
+# which `lint:gitleaks` is: every file type, the whole history, where
+# the rule reads JS/TS at the tip. No threshold is set: a threshold is
+# a guessed number, and each wrong guess is a `biome-ignore` in a
+# consumer.
+#
 # THE DOMAINS REACH NURSERY TOO, and did not at first (#720). biome's
 # `preset: "all"` excludes nursery, so the org names all 87 rules one by
 # one, and a NAMED rule beats its own domain being "none" — measured,
