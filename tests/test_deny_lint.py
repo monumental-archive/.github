@@ -190,7 +190,7 @@ class Planted:
         stubs = {"cargo": CARGO_STUB, "cargo-deny": DENY_STUB, "stele": STELE_STUB}
         for name, body in stubs.items():
             stub = self.bin / name
-            stub.write_text(body.replace("{bash}", BASH), encoding="utf-8")
+            stub.write_text(body.replace("{bash}", BASH))
             stub.chmod(0o755)
         for tool in TOOLS:
             (self.bin / tool).symlink_to(support.tool(tool))
@@ -201,7 +201,7 @@ class Planted:
         env = self.make_env()
         for name, text in files.items():
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / name).write_text(text, encoding="utf-8")
+            (self.root / name).write_text(text)
         subprocess.run([GIT, "init", "-q"], cwd=self.root, env=env, check=True)
         subprocess.run([GIT, "add", "--", *files], cwd=self.root, env=env, check=True)
 
@@ -255,11 +255,7 @@ class Planted:
             MISE_TASK_NAME=task,
         )
         done = self.in_process(task, env)
-        calls = (
-            self.log.read_text(encoding="utf-8").splitlines()
-            if self.log.exists()
-            else []
-        )
+        calls = self.log.read_text().splitlines() if self.log.exists() else []
         return done, calls
 
 
@@ -454,11 +450,10 @@ def test_a_failed_fetch_reds_the_root_and_the_next_is_still_run(
     """Cargo fetch refused for the top: no check there; fuzz still checked."""
     stub = planted.bin / "cargo"
     stub.write_text(
-        stub.read_text(encoding="utf-8").replace(
+        stub.read_text().replace(
             "  fetch) ;;",
             '  fetch) [[ $* != *"--manifest-path Cargo.toml" ]] || exit 101 ;;',
         ),
-        encoding="utf-8",
     )
     for task in ("lint:deny", "audit:deny"):
         planted.log.unlink(missing_ok=True)

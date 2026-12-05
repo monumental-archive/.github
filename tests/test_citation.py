@@ -110,7 +110,7 @@ class Repo:
     def plant(self, files: dict[str, str], *, commit: bool = True) -> None:
         """Write and track the files; commit them on DATE unless told not."""
         for name, text in files.items():
-            (self.root / name).write_text(text, encoding="utf-8")
+            (self.root / name).write_text(text)
         self.git("add", "--", *files)
         if commit:
             when = f"{DATE}T12:00:00Z"
@@ -123,7 +123,7 @@ class Repo:
             Its lines.
 
         """
-        return (self.root / "CITATION.cff").read_text(encoding="utf-8").splitlines()
+        return (self.root / "CITATION.cff").read_text().splitlines()
 
 
 @fixture
@@ -176,7 +176,7 @@ def test_an_untracked_reuse_is_no_source(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """REUSE.toml on disk and not in git: the tree has none (#2013)."""
-    (repo.root / "REUSE.toml").write_text(SOURCES, encoding="utf-8")
+    (repo.root / "REUSE.toml").write_text(SOURCES)
     assert run(capfd) == (0, [f"{TASK}: no REUSE.toml, nothing to derive from"], [])
 
 
@@ -329,7 +329,7 @@ def test_an_untracked_citation_keeps_nothing(
 ) -> None:
     """CITATION.cff on disk and not in git is not the tree's (#2013)."""
     repo.plant({"REUSE.toml": SOURCES})
-    (repo.root / "CITATION.cff").write_text("title: Loose\n", encoding="utf-8")
+    (repo.root / "CITATION.cff").write_text("title: Loose\n")
     assert run(capfd) == (0, ok_line(), [])
     assert repo.cff() == rendered()
 
@@ -427,14 +427,12 @@ def test_the_canons_stamped_citation_renders_unchanged(
     line beside it.
     """
     names = ("REUSE.toml", ".badge-states", "CITATION.cff")
-    files = {name: (support.CANON / name).read_text(encoding="utf-8") for name in names}
+    files = {name: (support.CANON / name).read_text() for name in names}
     repo.plant(files)
     status, out, err = run(capfd)
     assert (status, err) == (0, []), err
     assert len(out) == 1
-    assert (repo.root / "CITATION.cff").read_text(encoding="utf-8") == files[
-        "CITATION.cff"
-    ]
+    assert (repo.root / "CITATION.cff").read_text() == files["CITATION.cff"]
 
 
 # The leg's survivors, killed in this process (#1872).

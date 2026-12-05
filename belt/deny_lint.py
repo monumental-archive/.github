@@ -53,7 +53,6 @@ from belt import (
     findings,
     rust_workspaces,
     tracked,
-    typed_std,
 )
 
 NO_CARGO = "Cargo.lock present but cargo missing — pin rust in mise.toml"
@@ -89,7 +88,6 @@ def run(*argv: str, quiet: bool = False) -> int:
         list(argv),
         stdout=sink,
         stderr=sink,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     ).returncode
 
 
@@ -100,7 +98,7 @@ def deny() -> tuple[str, str]:
         The argv's head.
 
     """
-    return typed_std.on_path("cargo-deny"), "deny"
+    return "cargo-deny", "deny"
 
 
 def lint_root(cargo_path: str, manifest: str) -> bool:

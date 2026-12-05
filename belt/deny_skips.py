@@ -125,7 +125,6 @@ def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]] |
         path = out / f"without-{index}.toml"
         path.write_text(
             "".join(kept),
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default, any case
         )
         written.append((spec, path))
     return written

@@ -82,7 +82,7 @@ def test_bases_prints_each_external_reference(
 ) -> None:
     """Each external base, one per line, in file order; nothing else."""
     dockerfile = tmp_path / "Dockerfile"
-    dockerfile.write_text(text, encoding="utf-8")
+    dockerfile.write_text(text)
     status = dockerfile_bases.main([str(dockerfile)])
     out, err = capfd.readouterr()
     same(status, 0, err)
@@ -101,7 +101,7 @@ def test_a_from_line_naming_no_image_is_refused(
 ) -> None:
     """A FROM line with no reference refuses, never prints nothing."""
     dockerfile = tmp_path / "Dockerfile"
-    dockerfile.write_text(f"FROM {PINNED}\n{line}\n", encoding="utf-8")
+    dockerfile.write_text(f"FROM {PINNED}\n{line}\n")
     status = dockerfile_bases.main([str(dockerfile)])
     out, err = capfd.readouterr()
     same(status, dockerfile_bases.EXIT_REFUSED)
@@ -174,7 +174,7 @@ def test_each_reference_is_flushed_as_it_is_printed(
 ) -> None:
     """Each line reaches the reader before the next is printed."""
     dockerfile = tmp_path / "Dockerfile"
-    dockerfile.write_text(f"FROM {PINNED}\nFROM {BASE}\n", encoding="utf-8")
+    dockerfile.write_text(f"FROM {PINNED}\nFROM {BASE}\n")
     out = flushed()
     same(dockerfile_bases.main([str(dockerfile)]), 0)
     same(out.at, [f"{PINNED}\n", f"{PINNED}\n{BASE}\n"])
@@ -193,7 +193,7 @@ class Tree:
         for rel, text in files.items():
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         self.track(self.root)
 
 
@@ -359,7 +359,6 @@ def test_the_task_file_runs_the_lint(
         env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(done.returncode, status, done.stderr)
     same((done.stdout.splitlines(), done.stderr.splitlines()), (out, err))

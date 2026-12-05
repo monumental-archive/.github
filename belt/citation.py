@@ -36,7 +36,6 @@ import dataclasses
 import datetime as dt
 import itertools
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -46,7 +45,6 @@ EXIT_RED = 1
 CALLER = "fix:citation"
 OUT = "CITATION.cff"
 PLACEHOLDER = "<SPDX expression>"
-GIT = shutil.which("git") or "git"
 # The stamped date, quoted or not: `belt prepare-release` writes it
 # bare, a hand edit may quote it.
 RELEASED = re.compile(r'date-released: "?([0-9-]*)"?')
@@ -100,10 +98,9 @@ def last_commit_date() -> str:
 
     """
     done = subprocess.run(
-        [GIT, "log", "-1", "--format=%cs"],
+        ["git", "log", "-1", "--format=%cs"],
         capture_output=True,
         text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     if done.returncode == 0:
         return done.stdout.strip()
@@ -236,9 +233,7 @@ def derive() -> Render | None:
     )
     if tracked.has(OUT, root=Path.cwd()):
         kept = keep(
-            Path(OUT).read_text(
-                encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-            ),
+            Path(OUT).read_text(),
             kept,
         )
     return Render(render(licence, person, repo_url, kept), licence, person)
@@ -266,7 +261,6 @@ def main(argv: list[str]) -> int:
         return EXIT_RED
     Path(OUT).write_text(
         done.text,
-        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
     )
     print(f"{CALLER}: rendered {OUT} (licence {done.licence}, author {done.person})")
     return 0

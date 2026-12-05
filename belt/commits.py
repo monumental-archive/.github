@@ -48,7 +48,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, queue_head, typed_std
+from belt import findings, queue_head
 from belt.tree import MISE
 
 RULES = MISE / "committed.toml"
@@ -107,10 +107,9 @@ def git(*args: str) -> subprocess.CompletedProcess[str]:
 
     """
     return subprocess.run(
-        [typed_std.on_path("git"), *args],
+        ["git", *args],
         capture_output=True,
         text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
 
 
@@ -122,10 +121,9 @@ def run(config: Path, *args: str, message: str | None = None) -> int:
 
     """
     return subprocess.run(
-        [typed_std.on_path("committed"), "--config", str(config), *args],
+        ["committed", "--config", str(config), *args],
         input=message,
         text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     ).returncode
 
 
@@ -203,9 +201,7 @@ def main(argv: list[str]) -> int:
     )
     try:
         config = composed(
-            RULES.read_text(
-                encoding="utf-8",  # pragma: no mutate -- UTF-8 mode; codecs case-blind
-            ),
+            RULES.read_text(),
             os.environ.get("ORG_COMMIT_SCOPES"),
         )
     except NotAScopeError as err:
@@ -219,7 +215,6 @@ def main(argv: list[str]) -> int:
         path = Path(tmp) / "committed.toml"  # pragma: no mutate -- a name nothing reads
         path.write_text(
             config,
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 mode; codecs case-blind
         )
         if args.commit_file is not None:
             return run(path, "--commit-file", args.commit_file)
