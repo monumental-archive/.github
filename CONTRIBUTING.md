@@ -186,26 +186,63 @@ red on any identifier a `REUSE.toml` names without its
 [#1589]: https://github.com/monumental-archive/.github/issues/1589
 [#1981]: https://github.com/monumental-archive/.github/issues/1981
 [#1987]: https://github.com/monumental-archive/.github/issues/1987
+[#2478]: https://github.com/monumental-archive/.github/issues/2478
 
 ### No number can be bought
 
 - The mutation measure is "no unexplained surviving mutant", never a
-  score. A survivor has three outcomes, taken in this order ([#1981]):
-  1. **The code is redundant: delete it.** Another path already
-     decides the result, so no input can tell the mutant from the
-     original. The deletion is the fix, and nothing is recorded.
+  score. A survivor is a reviewer pointing at a line, and it is read
+  first as a question about the code: could the line be written so
+  this mutant does not exist ([#2478])? A survivor has three outcomes,
+  taken in this order ([#1981]):
+  1. **The code is redundant or roundabout: delete it, or write the
+     better form.** Another path already decides the result, or the
+     line holds a value nothing reads, a condition, argument or step
+     that changes nothing, or a longer form of a simpler one
+     (`reasons.get(job, "").startswith(...)` for
+     `job in reasons and reasons[job].startswith(...)`). The deletion
+     or the better form is the fix, and nothing is recorded. It keeps
+     behaviour, so every test of behaviour passes unchanged, and the
+     new form's own mutants are cleared like any other.
   2. **A test can tell: write the assertion.**
   3. **The code must stay and no input can tell: record it** as
      equivalent, with a reason, at its site in the repository: a
      comment that moves with the code (Rust:
      `// mutants:equivalent <mutation>: <reason>`, [#1987]; Go:
-     `//mutants:equivalent <type> <reason>`), never a line and column
-     in a separate file.
-     This is the last resort, and its reason says why the code cannot
-     be deleted. There are no org-level exclusions.
-- Never change shipped code only to make a mutant disappear. Rewriting
-  an operator into a form the tool does not mutate hides the question;
-  deleting code the mutant proved redundant answers it.
+     `//mutants:equivalent <type> <reason>`; Python:
+     `# pragma: no mutate -- <reason>` on the mutant's line, [#2177];
+     TypeScript: `// Stryker disable next-line <Mutator>: <reason>`,
+     [#1358]), never a line and column in a separate file.
+     This is the last resort, for a site already in its best form,
+     and its reason says why no input can tell the two apart. There
+     are no org-level exclusions. Where a formatter would rewrap a
+     Python statement and move the pragma off the mutant's line, the
+     mutated argument goes on its own line with a trailing comma; no
+     `# fmt: skip` and no other hand layout.
+- A rewrite is the code a reviewer would choose with no tool in the
+  room ([#2478]). Moving a value into a constant, adding an
+  indirection or rewriting an operator into a form the tool does not
+  mutate, only to hide it from the mutator, hides the question and is
+  refused at review. The same test judges code written to quiet a
+  linter or a formatter: a spelling that changes nothing is removed,
+  and a rule that demands one is turned off with its reason in
+  `docs/tooling-verdicts.md`.
+- A survivor that only a change of behaviour can clear is a bug the
+  survivor found. Where code or a document the repository answers to
+  already settles the right behaviour, the fix matches that source,
+  with a test that fails before it. Where nothing settles it, the
+  survivor is filed for triage, never decided in the pull request.
+- A test that no longer checks behaviour a caller sees (it pins a
+  value or step a rewrite removed, or repeats what another test
+  asserts) is deleted, and the pull request body names each one and
+  why. The mutation run is the guard: a test that was needed leaves
+  its mutants alive when it goes. What a test of behaviour asserts is
+  never weakened to make a change pass.
+- An issue's list names the sites that were measured, not the edge of
+  the work. A sibling of a listed site, in the files the pull request
+  holds, is fixed with it. A site is left only when it is already the
+  code a reviewer would choose, and the pull request body names each
+  one left and why.
 - No `#[coverage(off)]`, `# pragma: no cover` or equivalent.
 - No deleting fail-closed guards to shrink the denominator.
 - No test that calls code without asserting on its result.
