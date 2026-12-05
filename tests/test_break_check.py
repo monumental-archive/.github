@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import break_check, decoded, workflow_yaml
+from belt import break_check, cargo_workspace, decoded, workflow_yaml
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -609,26 +609,28 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     assert_lines(log, [])
 
 
-def test_a_head_cargo_cannot_read_ends_with_its_status(planted: Planted) -> None:
+def test_a_head_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
     """Cargo's own refusal is the status, and nothing is measured."""
     planted.crates([package("core")], [package("core")])
     planted.git("rm", "-q", "metadata.json")
     planted.git("commit", "-q", "--amend", "--no-edit")
-    done, log = planted.run_check()
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert not done.stdout
-    assert_lines(measurements(log), [])
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        planted.run_check()
+    assert failed.value.status == 1
+    assert not planted.capfd.readouterr().out
+    assert_lines(measurements(planted.log.read_text("utf-8").splitlines()), [])
 
 
-def test_a_base_cargo_cannot_read_ends_with_its_status(planted: Planted) -> None:
+def test_a_base_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
     """The base's refusal too: an unread base is never a new workspace."""
     planted.merge(
         {"Cargo.toml": "[workspace]\n"}, {"metadata.json": metadata(package("core"))}
     )
-    done, log = planted.run_check()
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert not done.stdout
-    assert_lines(measurements(log), [])
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        planted.run_check()
+    assert failed.value.status == 1
+    assert not planted.capfd.readouterr().out
+    assert_lines(measurements(planted.log.read_text("utf-8").splitlines()), [])
 
 
 def test_an_unset_body_declares_nothing(planted: Planted) -> None:

@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pg_snapshots, sql_lint
+from belt import cargo_workspace, pg_snapshots, sql_lint
 from belt.rust_task import NO_CARGO
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -431,7 +431,7 @@ def test_only_belt_owned_sql_skips_without_sqlfluff(
 
 @pytest.mark.parametrize("mode", ["lint", "fix"])
 def test_a_red_derivation_reds_before_sqlfluff(
-    mode: str, planted: Planted, run: Run
+    mode: str, planted: Planted, run: Run, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A broken cargo must not read as "the belt owns nothing"."""
     planted.member("crates/ext", pgrx=True)
@@ -439,8 +439,9 @@ def test_a_red_derivation_reds_before_sqlfluff(
     planted.sql("db/up.sql", CLEAN_SQL)
     # No metadata document: the shim exits 101.
     planted.packages.clear()
-    status, out, _ = run(mode)
-    same((status, out), (support.CARGO_FAILED, ""))
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        run(mode)
+    same((failed.value.status, capfd.readouterr().out), (support.CARGO_FAILED, ""))
     same(planted.handed(), [])
 
 
@@ -651,22 +652,28 @@ def test_no_cargo_is_red(planted: Planted, snapshots: Snapshots) -> None:
     same(err.splitlines(), [f"lint:pg-schema: {NO_CARGO}"])
 
 
-def test_a_failed_cargo_is_its_status(planted: Planted, snapshots: Snapshots) -> None:
+def test_a_failed_cargo_is_its_status(
+    planted: Planted, snapshots: Snapshots, capfd: pytest.CaptureFixture[str]
+) -> None:
     """Cargo metadata fails: its status, never an empty answer."""
     planted.member("crates/ext", pgrx=True)
     planted.packages.clear()
-    same(snapshots([]), (support.CARGO_FAILED, "", ""))
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        snapshots([])
+    same((failed.value.status, *capfd.readouterr()), (support.CARGO_FAILED, "", ""))
 
 
 def test_unreadable_metadata_is_the_reads_red(
-    planted: Planted, snapshots: Snapshots
+    planted: Planted, snapshots: Snapshots, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A document that is not JSON: cargo_workspace.py's finding, status 1."""
     planted.member("crates/ext", pgrx=True)
     planted.packages.clear()
     planted.metadata.write_text("not json\n", encoding="utf-8")
-    status, out, err = snapshots([])
-    same((status, out), (1, ""))
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        snapshots([])
+    out, err = capfd.readouterr()
+    same((failed.value.status, out), (1, ""))
     same(err.splitlines()[0], "lint:pg-schema: cargo metadata did not give JSON")
 
 

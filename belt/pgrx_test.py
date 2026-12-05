@@ -151,20 +151,14 @@ def derive(cargo: str) -> Plan:
         The plan.
 
     Raises:
-        RefusedError: cargo, the surface or the metadata refused, named.
+        RefusedError: an extension with no directory, or metadata with no
+            target directory, named. A read of cargo's account that fails
+            ends the command at the launcher (#2444).
 
     """
-    try:
-        document = cargo_workspace.workspace(cargo)
-    except cargo_workspace.WorkspaceError as failed:
-        raise RefusedError(failed.status) from failed
-    try:
-        surface = gate_surface.surface(document, rust_task.held())
-    except gate_surface.NotAWorkspaceError as bad:
-        writer.finding("", str(bad))
-        raise RefusedError from bad
+    document = cargo_workspace.workspace(cargo)
     crates: list[gate_surface.Crate] = []
-    for crate in surface:
+    for crate in gate_surface.surface(document, rust_task.held()):
         if crate.excluded or crate.kind != "pgrx":
             continue
         if not crate.dir:

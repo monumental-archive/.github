@@ -419,22 +419,19 @@ def pgrx_surface() -> Surface:
         The extensions' crate names, majors (sorted, once each) and
         directories relative to the workspace root, and cargo's roots.
 
+    A read of cargo's account that fails ends the command at the
+    launcher (#2444).
+
     Raises:
-        RedError: cargo is missing or failed, or named no workspace.
+        RedError: cargo is missing.
 
     """
     cargo = shutil.which("cargo")
     if cargo is None:
         finding(rust_task.NO_CARGO)
         raise RedError
-    try:
-        document = cargo_workspace.workspace(cargo)
-        crates = gate_surface.surface(document, set())
-    except cargo_workspace.WorkspaceError as failed:
-        raise RedError from failed
-    except gate_surface.NotAWorkspaceError as bad:
-        finding(str(bad))
-        raise RedError from bad
+    document = cargo_workspace.workspace(cargo)
+    crates = gate_surface.surface(document, set())
     surface = Surface(
         workspace_root=str(at(document, "workspace_root") or ""),
         target_directory=str(at(document, "target_directory") or ""),

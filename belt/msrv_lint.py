@@ -142,11 +142,7 @@ def planned(root: str, toolchains: Path) -> tuple[int, str, str, list[int]]:
     except decoded.UndecodableError as bad:
         findings.finding("", "cargo metadata did not give JSON", [str(bad)])
         return 1, "", "", []
-    try:
-        surface = gate_surface.surface(document, rust_task.held())
-    except gate_surface.NotAWorkspaceError as bad:
-        findings.finding("", str(bad))
-        return 1, "", "", []
+    surface = gate_surface.surface(document, rust_task.held())
     # belt/pgrx_env.py says, once, which major each extension is built at:
     # its highest, the same major lint:pg-clippy and fix:rust build it
     # at (#813, #1795). A pgrx crate cannot be compiled with

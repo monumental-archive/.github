@@ -199,18 +199,13 @@ def build(argv: list[str], env: dict[str, str]) -> None:
 def packages() -> list[dict[str, object]]:
     """Read the workspace's packages from cargo's metadata.
 
+    A read that fails ends the step at the launcher (#2444).
+
     Returns:
         Each package's object, as cargo lists them.
 
-    Raises:
-        ToolFailedError: cargo's account could not be read.
-
     """
-    try:
-        found = cargo_workspace.workspace("cargo")
-    except cargo_workspace.WorkspaceError as failed:
-        raise ToolFailedError(failed.status) from failed
-    document = decoded.as_object(found, "cargo metadata")
+    document = decoded.as_object(cargo_workspace.workspace("cargo"), "cargo metadata")
     return [
         decoded.as_object(p, f"packages[{i}]")
         for i, p in enumerate(decoded.as_array(document.get("packages"), "packages"))

@@ -39,6 +39,7 @@ from typing import ClassVar
 import pytest
 
 from belt import (
+    cargo_workspace,
     coverage_floor,
     gate_cache_key,
     pgrx_env,
@@ -864,9 +865,10 @@ def test_an_extension_with_no_directory_is_refused(planted: Planted) -> None:
 
 def test_a_failed_metadata_is_cargos_status(planted: Planted) -> None:
     """A failed derivation never reads as a workspace with no extension (#813)."""
-    done = planted.run_pgrx(PLANT_METADATA_FAIL="1")
-    assert done.returncode == METADATA_FAILED
-    assert "skipped" not in done.stdout
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        planted.run_pgrx(PLANT_METADATA_FAIL="1")
+    assert failed.value.status == METADATA_FAILED
+    assert "skipped" not in planted.capfd.readouterr().out
 
 
 def test_metadata_naming_no_target_is_refused(planted: Planted) -> None:
@@ -880,9 +882,11 @@ def test_metadata_naming_no_target_is_refused(planted: Planted) -> None:
 def test_metadata_that_is_not_json_is_the_reads_refusal(planted: Planted) -> None:
     """The read's own decoder refuses it, before anything else reads it."""
     planted.metadata.write_text("not json", encoding="utf-8")
-    done = planted.run_pgrx()
-    assert done.returncode == 1
-    assert done.stderr.startswith(f"{LABEL}: cargo metadata did not give JSON\n")
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        planted.run_pgrx()
+    assert failed.value.status == 1
+    err = planted.capfd.readouterr().err
+    assert err.startswith(f"{LABEL}: cargo metadata did not give JSON\n")
 
 
 def test_a_failed_fetch_is_its_status(planted: Planted) -> None:

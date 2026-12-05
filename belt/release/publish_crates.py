@@ -329,16 +329,14 @@ def workspace(env: Mapping[str, str], cwd: Path) -> tuple[Path, list[tuple[str, 
     Returns:
         The target directory, and each member crates.io receives.
 
+    A read that fails ends the step at the launcher (#2444).
+
     Raises:
-        CommandError: cargo's account could not be read; its status.
         RefusalError: cargo metadata is not its shape, naming the field.
 
     """
     # cargo is the caller's pinned toolchain, resolved on PATH.
-    try:
-        metadata = cargo_workspace.workspace("cargo", cwd=cwd, env=env)
-    except cargo_workspace.WorkspaceError as failed:
-        raise CommandError(["cargo", "metadata"], failed.status) from failed
+    metadata = cargo_workspace.workspace("cargo", cwd=cwd, env=env)
     try:
         named = decoded.as_object(metadata, "cargo metadata").get("target_directory")
         target = decoded.as_str(named, "cargo metadata's target_directory")

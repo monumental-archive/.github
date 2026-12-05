@@ -29,19 +29,14 @@ from belt import cargo_workspace, gate_surface, tracked
 from belt import findings as writer
 
 
-def planned(document: object) -> list[str] | None:
+def planned(document: object) -> list[str]:
     """Collect the majors every pgrx member of a workspace declares.
 
     Returns:
-        The majors, each once, ascending, as strings; None when cargo's
-        account is not a JSON object, after writing the finding.
+        The majors, each once, ascending, as strings.
 
     """
-    try:
-        crates = gate_surface.surface(document, set())
-    except gate_surface.NotAWorkspaceError as bad:
-        writer.finding("", str(bad))
-        return None
+    crates = gate_surface.surface(document, set())
     found = {major for crate in crates for major in crate.majors}
     return [str(major) for major in sorted(found)]
 
@@ -49,8 +44,11 @@ def planned(document: object) -> list[str] | None:
 def main(argv: list[str]) -> int:
     """Print the majors the fan-out plans, as a JSON array.
 
+    A workspace cargo cannot read ends the command at the launcher,
+    with cargo's own status (#2444).
+
     Returns:
-        A process exit status: cargo's own when it fails.
+        A process exit status.
 
     """
     parser = argparse.ArgumentParser(
@@ -67,12 +65,6 @@ def main(argv: list[str]) -> int:
             "", "cargo is not on this runner, so the fan-out cannot be planned"
         )
         return 1
-    try:
-        document = cargo_workspace.workspace(cargo)
-    except cargo_workspace.WorkspaceError as failed:
-        return failed.status
-    majors = planned(document)
-    if majors is None:
-        return 1
+    majors = planned(cargo_workspace.workspace(cargo))
     print(json.dumps(majors, separators=(",", ":")))
     return 0

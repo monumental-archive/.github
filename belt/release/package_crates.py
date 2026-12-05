@@ -99,18 +99,13 @@ def changed_unverified(verified: dict[Path, str]) -> list[str]:
 def published() -> list[tuple[str, str]]:
     """Read the members crates.io receives, as the publisher does.
 
+    A read that fails ends the step at the launcher (#2444).
+
     Returns:
         (name, version) per member, in cargo metadata's order.
 
-    Raises:
-        CargoFailedError: cargo metadata failed; it said why.
-
     """
-    try:
-        document = cargo_workspace.workspace("cargo")
-    except cargo_workspace.WorkspaceError as failed:
-        raise CargoFailedError(failed.status) from failed
-    return crates_io_members.members(document)
+    return crates_io_members.members(cargo_workspace.workspace("cargo"))
 
 
 def package(flags: str) -> list[str]:

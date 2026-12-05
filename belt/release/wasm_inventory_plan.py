@@ -34,23 +34,20 @@ class RefusedError(Exception):
     """The plan is refused; the message says why."""
 
 
-def packages(crate_dir: str) -> list[str] | int:
+def packages(crate_dir: str) -> list[str]:
     """Name the packages whose manifest is the crate directory's.
 
+    A read that fails ends the step at the launcher (#2444).
+
     Returns:
-        Their names, from `cargo metadata`, or cargo's failing status.
+        Their names, from `cargo metadata`.
 
     Raises:
         RefusedError: cargo's metadata is not the shape it documents.
 
     """
     manifest = Path(crate_dir) / "Cargo.toml"
-    try:
-        document = cargo_workspace.workspace(
-            "cargo", ("--manifest-path", str(manifest))
-        )
-    except cargo_workspace.WorkspaceError as failed:
-        return failed.status
+    document = cargo_workspace.workspace("cargo", ("--manifest-path", str(manifest)))
     want = str(manifest.resolve())
     try:
         meta = decoded.as_object(document, "cargo metadata")
@@ -101,8 +98,6 @@ def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
         return 1
     try:
         names = packages(env["UNTRUSTED_CRATE_DIR"])
-        if isinstance(names, int):
-            return names
         name = the_package(names)
     except RefusedError as e:
         findings.finding("", str(e))

@@ -517,6 +517,18 @@ def test_no_mise_is_red(
     assert planted.logged() == NONE
 
 
+def test_a_graph_that_names_no_workspace_is_raised(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal rides to the launcher (#2444); nothing is planned."""
+    planted.env["PLANT_FAIL"] = "gate-surface"
+    planted.enter(monkeypatch)
+    with pytest.raises(gate_surface.NotAWorkspaceError):
+        msrv_lint.main([])
+    assert not capfd.readouterr().out
+    assert planned()[:4] == planted.logged()
+
+
 def test_each_step_that_fails_stops_the_run_with_its_status(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -525,7 +537,6 @@ def test_each_step_that_fails_stops_the_run_with_its_status(
         "mise-rust": (3, 1),
         "cargo-fetch": (101, 2),
         "cargo-metadata": (101, 3),
-        "gate-surface": (1, 4),
         "msrv-plan": (1, 5),
     }
     for step, (code, calls) in rows.items():

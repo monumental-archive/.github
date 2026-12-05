@@ -14,14 +14,14 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import gate_surface_lint
+import pytest
+
+from belt import cargo_workspace, gate_surface_lint
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    import pytest
 
 GIT = support.tool("git")
 SH = support.tool("sh")
@@ -199,7 +199,10 @@ def test_cargo_failing_is_red_with_cargos_status(
 ) -> None:
     """No metadata on a red cargo: cargo's own status, cargo's words alone."""
     tree.cargo("", status=101)
-    assert judged(capfd) == (support.CARGO_FAILED, "", "")
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        judged(capfd)
+    assert failed.value.status == support.CARGO_FAILED
+    assert capfd.readouterr() == ("", "")
 
 
 def test_cargo_red_after_good_metadata_keeps_cargos_status(
@@ -207,7 +210,10 @@ def test_cargo_red_after_good_metadata_keeps_cargos_status(
 ) -> None:
     """The check passing does not hide cargo's own failure."""
     tree.cargo(metadata("a"), status=101)
-    assert judged(capfd) == (support.CARGO_FAILED, "", "")
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        judged(capfd)
+    assert failed.value.status == support.CARGO_FAILED
+    assert capfd.readouterr() == ("", "")
 
 
 def test_no_cargo_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:

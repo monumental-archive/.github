@@ -245,9 +245,11 @@ def verdicts_of(member: rust_api.Member, postgres: Postgres) -> list[tuple[str, 
 def main(argv: list[str]) -> int:
     """Judge every published crate's API against its latest release.
 
+    A workspace cargo cannot read ends the command at the launcher,
+    with cargo's own status (#2444).
+
     Returns:
-        0 when every judged crate is clean, else 1; cargo's own status
-        when it cannot read the workspace.
+        0 when every judged crate is clean, else 1.
 
     """
     argparse.ArgumentParser(
@@ -258,10 +260,7 @@ def main(argv: list[str]) -> int:
     if cargo is None:
         findings.finding("", NO_CARGO)
         return 1
-    try:
-        members = rust_api.population(cargo_workspace.workspace(cargo))
-    except cargo_workspace.WorkspaceError as failed:
-        return failed.status
+    members = rust_api.population(cargo_workspace.workspace(cargo))
     postgres = Postgres(members)
     verdicts = [v for m in members for v in verdicts_of(m, postgres)]
     if not verdicts:

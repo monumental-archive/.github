@@ -76,13 +76,10 @@ def derive() -> tuple[int, list[Snapshot]]:
     if cargo is None:
         findings.finding("", NO_CARGO)
         return EXIT_RED, []
-    # A failed cargo is its own status, never an empty document read as
-    # a workspace with no extension.
-    status, surface = rust_task.surface(cargo)
-    if status != 0:
-        return status, []
+    # A failed read ends the command at the launcher (#2444), never an
+    # empty document read as a workspace with no extension.
     owned: list[Snapshot] = []
-    for crate in surface:
+    for crate in rust_task.surface(cargo):
         if crate.kind != "pgrx":
             continue
         if not crate.dir:

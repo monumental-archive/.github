@@ -45,9 +45,7 @@ def main(argv: list[str]) -> int:
     if cargo is None:
         findings.finding("", NO_CARGO)
         return 1
-    status, surface = rust_task.surface(cargo)
-    if status != 0:
-        return status
+    surface = rust_task.surface(cargo)
     found = gate_surface.invariant(Path(STUB), surface, rust_task.held())
     if found:
         findings.finding("", "the publish path is not what the gate checks", found)

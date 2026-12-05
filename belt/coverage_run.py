@@ -117,8 +117,6 @@ def rust_env(label: str) -> dict[str, str]:
     except OSError as err:
         sys.stderr.write(f"cargo: {err}\n")
         raise RustEnvError from err
-    except cargo_workspace.WorkspaceError as failed:
-        raise RustEnvError from failed
     try:
         answer = decoded.as_object(document, "cargo metadata")
     except decoded.UndecodableError as err:

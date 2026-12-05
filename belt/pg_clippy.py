@@ -31,7 +31,13 @@ import os
 import shutil
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import clippy_ladder, findings, rust_task, rust_workspaces
+from belt import (
+    cargo_workspace,
+    clippy_ladder,
+    findings,
+    rust_task,
+    rust_workspaces,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -56,9 +62,12 @@ def derive(
     status = rust_task.run([cargo, "fetch", "--locked", *where])
     if status != 0:
         return status, [], []
-    status, found = rust_task.surface(cargo, where)
-    if status != 0:
-        return status, [], []
+    # Every workspace is linted past a red one, a workspace cargo cannot
+    # read among them: its status, and the next.
+    try:
+        found = rust_task.surface(cargo, where)
+    except cargo_workspace.WorkspaceError as failed:
+        return failed.status, [], []
     pairs, majors = rust_task.pgrx_pairs(found)
     return 0, pairs, majors
 

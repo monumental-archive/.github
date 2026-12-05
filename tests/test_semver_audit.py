@@ -31,14 +31,14 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import pgrx_env, semver_audit
+import pytest
+
+from belt import cargo_workspace, pgrx_env, semver_audit
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-
-    import pytest
 
 BELT = support.MISE
 GIT = support.tool("git")
@@ -665,10 +665,12 @@ def test_unread_metadata_ends_with_cargos_status(planted: Planted) -> None:
     """Cargo's own refusal is the status: never a workspace with no crate."""
     planted.plant(package("alpha", str(planted.tree)))
     planted.metadata.unlink()
-    done, log = planted.run_helper()
-    assert done.returncode == 1
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        planted.run_helper()
+    assert failed.value.status == 1
+    log = planted.log.read_text(encoding="utf-8").splitlines()
     assert log == ["cargo metadata --no-deps --format-version 1 --locked"]
-    assert not done.stdout
+    assert not planted.capfd.readouterr().out
 
 
 def test_no_member_skips_clean(planted: Planted) -> None:

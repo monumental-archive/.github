@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from belt import (
+    cargo_workspace,
     gate_surface,
     pgrx_env,
     pgrx_postgres,
@@ -256,8 +257,7 @@ def test_the_surface_is_gate_surfaces_reading_of_cargos_metadata(
     """Cargo's one read, its crates typed, CLIPPY_EXCLUDE's held out."""
     os.environ["CLIPPY_EXCLUDE"] = "held"
     os.environ["PLANT_CARGO_OUT"] = MEMBERS
-    status, crates = rust_task.surface(str(planted.tmp / "bin" / "cargo"))
-    assert status == 0
+    crates = rust_task.surface(str(planted.tmp / "bin" / "cargo"))
     assert [(c.spec, c.kind, c.majors, c.dir, c.excluded) for c in crates] == [
         ("a@1.0.0", "plain", (), "a", False),
         ("ext@2.0.0", "pgrx", (16, 17), "ext", False),
@@ -267,21 +267,21 @@ def test_the_surface_is_gate_surfaces_reading_of_cargos_metadata(
     assert want == planted.logged()
 
 
-def test_a_failed_cargo_is_the_surfaces_status(planted: Planted) -> None:
-    """Cargo's own status, and no crate."""
+def test_a_failed_cargo_is_raised_with_its_status(planted: Planted) -> None:
+    """Cargo's own status rides the read's error to the launcher (#2444)."""
     os.environ["PLANT_CARGO_STATUS"] = str(FAILED)
-    none: list[gate_surface.Crate] = []
-    assert rust_task.surface(str(planted.tmp / "bin" / "cargo")) == (FAILED, none)
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        rust_task.surface(str(planted.tmp / "bin" / "cargo"))
+    assert failed.value.status == FAILED
 
 
-def test_a_document_that_names_no_workspace_is_red(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Not an object: 1 after the finding, never an empty workspace."""
+def test_a_document_that_names_no_workspace_is_raised(planted: Planted) -> None:
+    """Not an object: refused by name, never an empty workspace."""
     os.environ["PLANT_CARGO_OUT"] = "[]"
-    none: list[gate_surface.Crate] = []
-    assert rust_task.surface(str(planted.tmp / "bin" / "cargo")) == (1, none)
-    assert capfd.readouterr().err.endswith(": cargo metadata is not a JSON object\n")
+    with pytest.raises(
+        gate_surface.NotAWorkspaceError, match=r"^cargo metadata is not a JSON object$"
+    ):
+        rust_task.surface(str(planted.tmp / "bin" / "cargo"))
 
 
 def crate(spec: str, majors: tuple[int, ...], *, excluded: bool) -> gate_surface.Crate:

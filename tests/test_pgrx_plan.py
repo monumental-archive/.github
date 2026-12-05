@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pgrx_plan, tracked
+from belt import cargo_workspace, gate_surface, pgrx_plan, tracked
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -214,8 +214,10 @@ def test_cargos_failure_is_its_status(
     """Cargo's own words and status, and no plan printed."""
     planted.answer("{}", support.CARGO_FAILED)
     planted.enter(monkeypatch)
-    want = (support.CARGO_FAILED, "", "stub cargo: reading the workspace\n")
-    assert want == said(capfd)
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        said(capfd)
+    assert failed.value.status == support.CARGO_FAILED
+    assert capfd.readouterr() == ("", "stub cargo: reading the workspace\n")
 
 
 def test_an_account_that_is_not_json_is_red(
@@ -224,9 +226,11 @@ def test_an_account_that_is_not_json_is_red(
     """Not JSON: the finding, and the decoder's reason under it."""
     planted.answer("not json")
     planted.enter(monkeypatch)
-    status, out, err = said(capfd)
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        said(capfd)
+    out, err = capfd.readouterr()
     lines = err.splitlines()
-    assert (status, out, lines[:2]) == (
+    assert (failed.value.status, out, lines[:2]) == (
         1,
         "",
         [
@@ -244,15 +248,11 @@ def test_an_account_that_is_not_an_object_is_red(
     """An array names no workspace, and is not read as one with no crates."""
     planted.answer("[]")
     planted.enter(monkeypatch)
-    want = (
-        1,
-        "",
-        (
-            "stub cargo: reading the workspace\n"
-            "pgrx-plan: cargo metadata is not a JSON object\n"
-        ),
-    )
-    assert want == said(capfd)
+    with pytest.raises(
+        gate_surface.NotAWorkspaceError, match=r"^cargo metadata is not a JSON object$"
+    ):
+        said(capfd)
+    assert capfd.readouterr() == ("", "stub cargo: reading the workspace\n")
 
 
 def test_an_argument_is_a_usage_error(

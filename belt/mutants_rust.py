@@ -852,15 +852,10 @@ def mutated(leg: Leg, document: object) -> None:
     leg still runs the rest.
 
     Raises:
-        StoppedError: no crate, a document that names no workspace, or a
-            step that cannot go on, as said.
+        StoppedError: no crate, or a step that cannot go on, as said.
 
     """
-    try:
-        crates = gate_surface.surface(document, set())
-    except gate_surface.NotAWorkspaceError as bad:
-        findings.finding("", str(bad))
-        raise StoppedError from bad
+    crates = gate_surface.surface(document, set())
     plain = [crate.name for crate in crates if crate.kind == "plain"]
     pgrx = [crate.name for crate in crates if crate.kind == "pgrx"]
     if not plain and not pgrx:
@@ -920,16 +915,10 @@ def mutate_all(named: tuple[int, int], found: Sequence[Record]) -> Verdict:
     Returns:
         The verdict, judged while the runs' outputs still exist.
 
-    Raises:
-        StoppedError: cargo's account of the workspace could not be read.
-
     """
     cargo = tools()
     sys.stdout.flush()
-    try:
-        document = cargo_workspace.workspace(cargo)
-    except cargo_workspace.WorkspaceError as failed:
-        raise StoppedError from failed
+    document = cargo_workspace.workspace(cargo)
     excludes = [flag for r in found for flag in ("--exclude-re", r.pattern)]
     with tempfile.TemporaryDirectory() as scratch:
         leg = Leg(cargo, named, excludes, Path(scratch))

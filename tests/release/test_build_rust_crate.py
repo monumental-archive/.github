@@ -62,7 +62,7 @@ from typing import Protocol
 
 import pytest
 
-from belt import decoded, workflow_yaml
+from belt import cargo_workspace, decoded, workflow_yaml
 from belt.release import package_crates
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -632,7 +632,7 @@ def test_a_failing_cargo_metadata_fails_with_its_status(
     )
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    with pytest.raises(package_crates.CargoFailedError) as failed:
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
         package_crates.published()
     assert failed.value.status == support.CARGO_FAILED
     assert capfd.readouterr() == ("", "error: lock file needs updating\n")

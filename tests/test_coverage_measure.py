@@ -1196,12 +1196,13 @@ def test_the_surface_reads_cargos_account(
 
 
 def test_a_document_that_names_no_workspace_is_red(row: Row) -> None:
-    """Not an object: red after the finding, never no extension."""
+    """Not an object: refused by name for the launcher, never no extension."""
     row.tracks("Cargo.toml")
     row.stub("cargo", "echo '[]'\n")
-    status, out, err = row.main("pgrx-majors")
-    assert (status, out) == (1, "")
-    assert err == f"{LABEL}: cargo metadata is not a JSON object\n"
+    with pytest.raises(
+        gate_surface.NotAWorkspaceError, match=r"^cargo metadata is not a JSON object$"
+    ):
+        row.main("pgrx-majors")
 
 
 def test_a_workspace_with_no_crates_has_no_extensions(row: Row) -> None:

@@ -22,7 +22,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import cargo_workspace, findings, gate_surface, pgrx_env, pgrx_postgres
+from belt import cargo_workspace, gate_surface, pgrx_env, pgrx_postgres
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -192,7 +192,7 @@ def held() -> set[str]:
     return set(os.environ.get("CLIPPY_EXCLUDE", "").split())
 
 
-def surface(cargo: str, where: Sequence[str] = ()) -> tuple[int, list[Crate]]:
+def surface(cargo: str, where: Sequence[str] = ()) -> list[Crate]:
     """Derive the workspace's compile surface, the belt's one derivation (#813).
 
     gate_surface.py reads cargo's own account — `workspace_members`, not
@@ -200,19 +200,11 @@ def surface(cargo: str, where: Sequence[str] = ()) -> tuple[int, list[Crate]]:
     lint:rust, fix:rust, lint:pg-clippy, test:pgrx and lint:msrv cannot
     disagree about which crates exist or what kind each one is. `where`
     is cargo's `--manifest-path` naming the workspace; empty, cargo
-    finds the one at the working directory.
+    finds the one at the working directory. A read that fails ends the
+    command at the launcher (#2444).
 
     Returns:
-        The status (cargo's, or 1 after the finding when the document
-        names no workspace) and the crates; none on a failure.
+        The crates.
 
     """
-    try:
-        document = cargo_workspace.workspace(cargo, where)
-    except cargo_workspace.WorkspaceError as failed:
-        return failed.status, []
-    try:
-        return 0, gate_surface.surface(document, held())
-    except gate_surface.NotAWorkspaceError as bad:
-        findings.finding("", str(bad))
-        return 1, []
+    return gate_surface.surface(cargo_workspace.workspace(cargo, where), held())
