@@ -83,10 +83,7 @@ def audit_root(cargo: str, manifest: str, vex: Path, scan: Path) -> bool:
         findings.finding(directory, NO_POLICY)
         return False
     on = ("--manifest-path", manifest)
-    fetched = subprocess.run(
-        [cargo, "fetch", "--locked", "--quiet", *on],
-        check=False,  # pragma: no mutate -- a None or absent check is False too
-    ).returncode
+    fetched = subprocess.run([cargo, "fetch", "--locked", "--quiet", *on]).returncode
     if fetched != 0:
         return False
     # The status is 1 for a finding and a failure alike, so it is no
@@ -95,7 +92,6 @@ def audit_root(cargo: str, manifest: str, vex: Path, scan: Path) -> bool:
         subprocess.run(
             [*deny(), *on, "--config", config, *SCAN],
             stderr=err,
-            check=False,  # pragma: no mutate -- a None or absent check is False too
         )
     lock = f"{directory}/Cargo.lock" if directory else "Cargo.lock"
     return (

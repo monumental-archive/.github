@@ -88,11 +88,11 @@ class Measured:
         self.base = Path(str(tmp_path))
         self.tree = self.base / "tree"
         self.tree.mkdir()
-        (self.tree / "code_under_test.py").write_text(CODE, encoding="utf-8")
+        (self.tree / "code_under_test.py").write_text(CODE)
         for task, files in TASKS.items():
             (self.tree / task).mkdir()
             for name, body in files.items():
-                (self.tree / task / name).write_text(body, encoding="utf-8")
+                (self.tree / task / name).write_text(body)
         self.run_dir = self.base / "run"
 
     def rc(self) -> Path:
@@ -107,8 +107,7 @@ class Measured:
         path.write_text(
             "[run]\nbranch = true\nparallel = true\n"
             f"source = {self.tree}\ndata_file = {self.run_dir}/python/.coverage\n"
-            "relative_files = true\nomit = */test_*.py\n",
-            encoding="utf-8",
+            "relative_files = true\nomit = */test_*.py\n"
         )
         return path
 
@@ -134,7 +133,6 @@ class Measured:
             env=self.make_env(PYTHONPATH=str(self.tree), PYTHONDONTWRITEBYTECODE="1"),
             capture_output=True,
             text=True,
-            check=False,
         )
         assert done.returncode == 0, done.stderr
 
@@ -156,7 +154,6 @@ class Measured:
                 env=self.make_env(),
                 capture_output=True,
                 text=True,
-                check=False,
             )
             assert done.returncode == 0, done.stderr
         doc = decoded.as_object(decoded.load_json((run / "c.json").read_bytes()), "c")
@@ -288,18 +285,18 @@ def test_rows_are_merged_by_leg() -> None:
         for index, text in enumerate((ONE, TWO)):
             row = base / "rows" / f"r{index}"
             (row / "typescript" / "test").mkdir(parents=True)
-            (row / "typescript" / "test" / "lcov.info").write_text(text, "utf-8")
-            (row / "rust-lcov.info").write_text(text, "utf-8")
+            (row / "typescript" / "test" / "lcov.info").write_text(text)
+            (row / "rust-lcov.info").write_text(text)
             (row / "go").mkdir()
-            (row / "go" / f"covcounters.x.{index}").write_text("c", "utf-8")
-            (row / "go" / "covmeta.x").write_text("m", "utf-8")
+            (row / "go" / f"covcounters.x.{index}").write_text("c")
+            (row / "go" / "covmeta.x").write_text("m")
             (row / "python").mkdir()
-            (row / "python" / f".coverage.host.{index}").write_text("d", "utf-8")
+            (row / "python" / f".coverage.host.{index}").write_text("d")
         run = base / "run"
         none: list[str] = []
         assert none == coverage_merge.merge(sorted((base / "rows").iterdir()), run)
         assert ts_lines(run / "typescript" / "test") == THREE_OF_FOUR
-        assert "LH:3" in (run / "rust-lcov.info").read_text("utf-8")
+        assert "LH:3" in (run / "rust-lcov.info").read_text()
         assert (run / "rust").is_dir()
         got = sorted(p.name for p in (run / "go").iterdir())
         want: list[str] = ["covcounters.x.0", "covcounters.x.1", "covmeta.x"]
@@ -330,9 +327,7 @@ def test_each_vitest_task_merges_into_its_own_directory() -> None:
         planted = (("r0", "test%3Aa", ONE), ("r1", "test%3Aa", TWO))
         for row, task, text in (*planted, ("r1", "test%3Ab", TWO)):
             (base / "rows" / row / "typescript" / task).mkdir(parents=True)
-            (base / "rows" / row / "typescript" / task / "lcov.info").write_text(
-                text, "utf-8"
-            )
+            (base / "rows" / row / "typescript" / task / "lcov.info").write_text(text)
         run = base / "run"
         none: list[str] = []
         assert none == coverage_merge.merge(sorted((base / "rows").iterdir()), run)
@@ -349,9 +344,7 @@ def test_a_clash_is_red() -> None:
         base = Path(scratch)
         for index in range(2):
             (base / "rows" / f"r{index}" / "go").mkdir(parents=True)
-            (base / "rows" / f"r{index}" / "go" / "covmeta.x").write_text(
-                str(index), "utf-8"
-            )
+            (base / "rows" / f"r{index}" / "go" / "covmeta.x").write_text(str(index))
         got = coverage_merge.merge(sorted((base / "rows").iterdir()), base / "run")
         want: list[str] = ["covmeta.x: rows r0 and r1 wrote it with different contents"]
         assert want == got
@@ -362,11 +355,9 @@ def test_two_rows_plpgsql_reports_reach_one_directory() -> None:
     with tempfile.TemporaryDirectory() as scratch:
         base = Path(scratch)
         (base / "rows" / "r0" / "plpgsql-coverage").mkdir(parents=True)
-        (base / "rows" / "r0" / "plpgsql-coverage" / "db-a.json").write_text(
-            "{}", "utf-8"
-        )
+        (base / "rows" / "r0" / "plpgsql-coverage" / "db-a.json").write_text("{}")
         (base / "rows" / "r1").mkdir(parents=True)
-        (base / "rows" / "r1" / "plpgsql-coverage.json").write_text("[]", "utf-8")
+        (base / "rows" / "r1" / "plpgsql-coverage.json").write_text("[]")
         run = base / "run"
         none: list[str] = []
         got = coverage_merge.merge(sorted((base / "rows").iterdir()), run)
@@ -382,12 +373,12 @@ def test_one_single_report_is_kept_as_the_file() -> None:
     with tempfile.TemporaryDirectory() as scratch:
         base = Path(scratch)
         (base / "rows" / "r0").mkdir(parents=True)
-        (base / "rows" / "r0" / "plpgsql-coverage.json").write_text("{}", "utf-8")
+        (base / "rows" / "r0" / "plpgsql-coverage.json").write_text("{}")
         (base / "rows" / "r1").mkdir(parents=True)
         run = base / "run"
         none: list[str] = []
         assert none == coverage_merge.merge(sorted((base / "rows").iterdir()), run)
-        assert (run / "plpgsql-coverage.json").read_text("utf-8") == "{}"
+        assert (run / "plpgsql-coverage.json").read_text() == "{}"
         assert (run / "plpgsql-coverage" / "r0.json").is_file()
 
 
@@ -464,7 +455,7 @@ def plant(base: Path, files: dict[str, str]) -> list[Path]:
     """
     for name, text in files.items():
         (base / "rows" / name).parent.mkdir(parents=True, exist_ok=True)
-        (base / "rows" / name).write_text(text, "utf-8")
+        (base / "rows" / name).write_text(text)
     return sorted((base / "rows").iterdir())
 
 
@@ -479,12 +470,12 @@ def test_the_typescript_merge_is_written_whole() -> None:
         none: list[str] = []
         assert none == coverage_merge.merge(rows, base / "run")
         task = base / "run" / "typescript" / "t"
-        assert (task / "lcov.info").read_text("utf-8") == (
+        assert (task / "lcov.info").read_text() == (
             "SF:a.ts\nBRDA:1,0,0,1\nBRDA:1,0,1,2\nBRF:2\nBRH:2\n"
             "DA:1,2\nDA:2,1\nDA:3,1\nLF:3\nLH:3\nend_of_record\n"
             "SF:b.ts\nBRF:0\nBRH:0\nDA:1,0\nLF:1\nLH:0\nend_of_record\n"
         )
-        assert (task / "coverage-summary.json").read_text("utf-8") == (
+        assert (task / "coverage-summary.json").read_text() == (
             '{"total": {"branches": {"covered": 2, "pct": 100.0, "total": 2},'
             ' "lines": {"covered": 3, "pct": 75.0, "total": 4}}}'
         )
@@ -575,7 +566,7 @@ def test_a_single_report_never_overwrites_the_run() -> None:
         base = Path(scratch)
         rows = plant(base, {"r0/plpgsql-coverage.json": "{}"})
         (base / "run").mkdir()
-        (base / "run" / "plpgsql-coverage.json").write_text("[]", "utf-8")
+        (base / "run" / "plpgsql-coverage.json").write_text("[]")
         got = coverage_merge.merge(rows, base / "run")
         want: list[str] = [
             (
@@ -593,7 +584,7 @@ def test_a_clash_is_found_by_content_not_by_size_and_time() -> None:
         rows = plant(base, {"r0/go/covmeta.x": "a"})
         held = base / "run" / "go" / "covmeta.x"
         held.parent.mkdir(parents=True)
-        held.write_text("b", "utf-8")
+        held.write_text("b")
         for path in (rows[0] / "go" / "covmeta.x", held):
             os.utime(path, (0, 0))
         got = coverage_merge.merge(rows, base / "run")

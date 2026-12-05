@@ -126,7 +126,7 @@ def judge(root: Path) -> list[str]:
     for path in support.tracked(root, "*.py"):
         if path == LOADER:
             continue
-        lines = parses((root / path).read_text(encoding="utf-8"))
+        lines = parses((root / path).read_text())
         out.extend(f"{path}:{line}: parses outside {LOADER}" for line in lines)
     return out
 
@@ -358,7 +358,7 @@ def test_writing_is_not_parsing() -> None:
 
 def test_the_loader_is_the_one_exception() -> None:
     """decoded.py parses, and it is the file the law excepts."""
-    assert parses((CANON / LOADER).read_text(encoding="utf-8"))
+    assert parses((CANON / LOADER).read_text())
 
 
 def test_a_document_round_trips_through_the_loader() -> None:

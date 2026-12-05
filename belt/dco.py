@@ -22,12 +22,10 @@ Exit 0 with one line, 1 with the finding naming each unsigned commit.
 """
 
 import argparse
-import shutil
 import subprocess
 
 from belt import findings
 
-GIT = shutil.which("git") or "git"
 BASE = "origin/main"
 NAME = "lint:dco"
 TRAILER = "signed-off-by:"
@@ -44,7 +42,7 @@ def git(*args: str) -> str:
 
     """
     return subprocess.run(
-        [GIT, *args], capture_output=True, text=True, check=True
+        ["git", *args], capture_output=True, text=True, check=True
     ).stdout
 
 
@@ -84,9 +82,8 @@ def main(argv: list[str]) -> int:
         prog="belt dco", description=__doc__.splitlines()[0]
     ).parse_args(argv)
     known = subprocess.run(
-        [GIT, "rev-parse", "--verify", BASE],
+        ["git", "rev-parse", "--verify", BASE],
         capture_output=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     if known.returncode != 0:
         print(f"{NAME}: no {BASE}, skipped")
