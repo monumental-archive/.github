@@ -32,4 +32,7 @@ def extract(archive: Path | bytes, into: Path) -> None:
         (None, io.BytesIO(archive)) if isinstance(archive, bytes) else (archive, None)
     )
     with tarfile.open(name, fileobj=fileobj) as tar:
-        tar.extractall(into, filter="data")
+        tar.extractall(
+            into,
+            filter="data",  # pragma: no mutate -- since Python 3.14 the default filter is "data"
+        )

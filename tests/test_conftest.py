@@ -3,15 +3,22 @@
 Each row plants a test with pytester and runs it in this process, with
 a planted conftest that takes the two hooks from tests/conftest.py,
 so the row sees each do its work: the environment cleared, the working
-directory held.
+directory held. The `flushed` fixture's rows run in this process: a
+line printed with `flush=True` is kept, one printed bare is not, and
+the stand-in is standard output only while the row runs.
 """
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import pytest
+
+    from tests import support
 
 # What a hook in a linked worktree inherits, and any other job variable.
 PLANTED = ("GIT_DIR", "GIT_INDEX_FILE", "ORG_PLANTED_BY_THE_JOB")
@@ -89,3 +96,25 @@ def test_a_test_that_leaves_the_directory_moved_fails_by_name(
             f" (the suite runs from {start}); take monkeypatch.chdir*"
         ),
     ])
+
+
+def test_flushed_keeps_what_each_flush_saw(
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """A flushed line is kept at its flush; a bare one is only written."""
+    out = flushed()
+    print("kept", flush=True)
+    print("bare")
+    assert sys.stdout is out
+    assert out.at == ["kept\n"]
+    assert out.getvalue() == "kept\nbare\n"
+
+
+def test_flushed_is_installed_by_the_row(
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """Until the row calls it, standard output is the capture's own."""
+    before = sys.stdout
+    out = flushed()
+    assert before is not out
+    assert sys.stdout is out

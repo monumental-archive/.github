@@ -270,7 +270,10 @@ def main(argv: list[str]) -> int:
     linting.add_argument("files", nargs="+", metavar="FILE")
     auditing = readers.add_parser("audit", help="compare with the live org setting")
     auditing.add_argument("--owner", required=True, help="the canon owner")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
     if args.reader == "lint":
         return lint(args.owner, args.files)
     return audit(args.owner)

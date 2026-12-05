@@ -99,9 +99,18 @@ gets a stand-in mise (#2191), first on the child's PATH:
 prints the listing as given (and exits `status`);
 `run <task>` writes the task's name to `<bin_dir>/ran`, one per line,
 and fails a task `red` names.
+
+A row that holds a line to being flushed as it is printed stands a
+`Flushed` in for standard output, through the conftest fixture
+`flushed` (#1872): no capture tells `print(..., flush=True)` from a
+bare `print`, since pytest's captures write through.
+
+    out = flushed()                               # sys.stdout, until teardown
+    same(out.at[-1], out.getvalue())              # all of it flushed
 """
 
 import ast
+import io
 import json
 import os
 import re
@@ -110,7 +119,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, override
 
 from belt import decoded, launcher
 
@@ -578,6 +587,25 @@ class Env(Protocol):
     ) -> dict[str, str]:
         """Build an environment; see `environment`."""
         ...
+
+
+class Flushed(io.StringIO):
+    """Standard output that keeps what had been written at each flush.
+
+    A line printed with `flush=True` is in the last entry of `at`; the
+    same line printed bare is written and never flushed.
+    """
+
+    def __init__(self) -> None:
+        """Start empty, with no flush seen."""
+        super().__init__()
+        self.at: list[str] = []
+
+    @override
+    def flush(self) -> None:
+        """Keep everything written so far, then flush."""
+        self.at.append(self.getvalue())
+        super().flush()
 
 
 def answers_none(*_args: object, **_kwargs: object) -> None:

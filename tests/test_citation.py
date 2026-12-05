@@ -12,6 +12,7 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 
 import datetime as dt
 import subprocess
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -434,3 +435,84 @@ def test_the_canons_stamped_citation_renders_unchanged(
     assert (repo.root / "CITATION.cff").read_text(encoding="utf-8") == files[
         "CITATION.cff"
     ]
+
+
+# The leg's survivors, killed in this process (#1872).
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog and its description."""
+    with pytest.raises(SystemExit) as exit_info:
+        citation.main(["--help"])
+    assert exit_info.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said.startswith(
+        "usage: belt citation [-h] Render CITATION.cff from REUSE.toml "
+    ), said
+
+
+@pytest.mark.usefixtures("repo")
+@pytest.mark.parametrize("zone", ["Etc/GMT-14", "Etc/GMT+12"])
+def test_today_is_utcs_whatever_the_local_zone(
+    zone: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """26 hours apart, so one zone's date is not UTC's at any hour."""
+    with monkeypatch.context() as local:
+        local.setenv("TZ", zone)
+        time.tzset()
+        try:
+            got = citation.last_commit_date()
+            today = dt.datetime.now(dt.UTC).date().isoformat()
+        finally:
+            local.undo()
+            time.tzset()
+    assert got == today
+
+
+def test_a_committed_file_without_the_human_fields_keeps_the_defaults(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """No `title:` or `version:` line: the defaults, nothing invented."""
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": "license: MIT\n"})
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == rendered()
+
+
+def test_a_concept_doi_opening_its_list_item_is_kept(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """`  - value: …`: the value is the line's last word, not its second."""
+    committed = "identifiers:\n  - value: 10.5281/zenodo.1\n    type: doi\n"
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": committed})
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == [
+        *rendered(),
+        "identifiers:",
+        "  - type: doi",
+        "    value: 10.5281/zenodo.1",
+        "    description: The concept DOI of the software.",
+    ]
+
+
+def test_the_author_ends_at_the_first_address(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A supplier naming two addresses is still the name before both."""
+    two = SUPPLIER.replace(">", "> <b@example.invalid>")
+    repo.plant({"REUSE.toml": "version = 1\n" + two + LOCATION + LICENCE})
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == rendered()
+
+
+def test_a_git_dir_naming_another_repository_moves_nothing(
+    capfd: pytest.CaptureFixture[str],
+    repo: Repo,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hook's GIT_DIR naming another repository moves nothing (#2013)."""
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": "title: Kept\n"})
+    other = tmp_path_factory.mktemp("other")
+    subprocess.run([GIT, "init", "-q"], cwd=other, env=repo.env, check=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    today = dt.datetime.now(dt.UTC).date().isoformat()
+    assert run(capfd) == (0, ok_line(), [])
+    assert repo.cff() == rendered(title="Kept", released=today)
