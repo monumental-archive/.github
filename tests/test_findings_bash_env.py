@@ -142,7 +142,6 @@ class BashEnvRows:
             [bash, *as_mise.argv[1:]],
             capture_output=True,
             text=True,
-            encoding="utf-8",
             env=self.make_env(PYTHONUTF8="1", **env) | given,
             cwd=self.root,
         )
@@ -271,7 +270,6 @@ def run_planted(
             ],
             capture_output=True,
             text=True,
-            encoding="utf-8",
             env=given,
             cwd=root,
         )

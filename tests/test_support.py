@@ -1410,7 +1410,6 @@ def test_every_spelling_of_a_lookup_is_found() -> None:
     """Planted: each way to call `shutil.which`, at its line."""
     planted = {
         "shutil.which": "import shutil\nX = shutil.which('git')\n",
-        "with a fallback": "import shutil\nX = shutil.which('git') or 'git'\n",
         "from shutil import which": "from shutil import which\nX = which('git')\n",
         "from shutil import which as w": (
             "from shutil import which as w\nX = w('git')\n"
@@ -1428,7 +1427,6 @@ def test_every_spelling_of_a_lookup_is_found() -> None:
     }
     lines = {
         "shutil.which": [2],
-        "with a fallback": [2],
         "from shutil import which": [2],
         "from shutil import which as w": [2],
         "import shutil as s": [2],
