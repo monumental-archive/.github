@@ -22,6 +22,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import copy
 import json
+import posixpath
 
 from hypothesis import example
 from hypothesis import strategies as st
@@ -176,11 +177,12 @@ def spelled(tsconfig: str, path: str) -> str:
     """Spell a root path as tsc does, relative to the tsconfig's directory.
 
     Returns:
-        The entry `files` would hold, `./` or `../` as tsc writes it.
+        The entry `files` would hold: `../` first when the path leaves
+        the directory, `./` first when it stays inside.
 
     """
-    depth = tsconfig.count("/")
-    return "./" + "../" * depth + path if depth else f"./{path}"
+    relative = posixpath.relpath(path, posixpath.dirname(tsconfig) or ".")
+    return relative if relative.startswith("../") else f"./{relative}"
 
 
 @given(st.dictionaries(TSCONFIG, st.tuples(st.booleans(), st.sets(FILE)), max_size=3))

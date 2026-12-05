@@ -1160,14 +1160,16 @@ def test_node_projects_with_no_files_write_no_entry() -> None:
 
 
 @pytest.mark.parametrize("files", ["./a.ts", [1], ["./a.ts", None], {"a": "b"}])
-def test_a_files_value_that_is_not_strings_is_refused(files: object) -> None:
+@pytest.mark.parametrize("types", [["node"], []])
+def test_a_files_value_that_is_not_strings_is_refused(
+    files: object, types: list[str]
+) -> None:
     """The tsconfig is named, whichever project the shape is in."""
-    for types in (["node"], []):
-        document = {"compilerOptions": {"types": types}, "files": files}
-        with pytest.raises(decoded.UndecodableError) as raised:
-            biome_config.node_files({"apps/a/tsconfig.json": document})
-        expected = "apps/a/tsconfig.json files is not a list of strings"
-        assert str(raised.value) == expected
+    document = {"compilerOptions": {"types": types}, "files": files}
+    with pytest.raises(decoded.UndecodableError) as raised:
+        biome_config.node_files({"apps/a/tsconfig.json": document})
+    expected = "apps/a/tsconfig.json files is not a list of strings"
+    assert str(raised.value) == expected
 
 
 def test_the_projects_are_counted_beside_the_files() -> None:
@@ -1299,8 +1301,8 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
         (tree / "tsconfig.json").write_text(
             node_tsconfig(["node"], "vitest.config.ts"), encoding="utf-8"
         )
-        for unlisted in ("vitest.config.ts", "apps/a/outside.ts"):
-            (tree / unlisted).write_text(NODE_IMPORT, encoding="utf-8")
+        for beside in ("vitest.config.ts", "apps/a/outside.ts"):
+            (tree / beside).write_text(NODE_IMPORT, encoding="utf-8")
         environ = env()
         track(tree)
         monkeypatch.chdir(tree)
