@@ -57,6 +57,13 @@ lockfile = true
 # lowercase names, comma-separated: anything else fails the task rather
 # than corrupting the config it is spliced into.
 # ORG_COMMIT_SCOPES = "derive,assert,emit,verify,cli,deps,canon"
+# The columns this repo's SQL names for keywords, if any. The sqlfluff
+# config is delivered and the only one read, and no `-- noqa` is
+# honoured (#2415): a column legitimately named `year` or `zone` is
+# repo identity, declared here, and the belt composes it onto the
+# delivered config as RF04's ignore_words. Bare words, comma-separated:
+# anything else fails the task.
+# ORG_SQL_KEYWORD_COLUMNS = "year,zone"
 # Which nightly audit:fuzz runs the sanitized targets under. Declared,
 # never discovered: a task that used ASan wherever a nightly happened to
 # exist would enforce differently on different machines. Must match the

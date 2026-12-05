@@ -3,7 +3,7 @@
 In CI the shared workflows check the canon out INTO the workspace, and
 trivy walks directories rather than tracked files, so every repository's
 gate scanned the belt's own Dockerfiles and failed on findings whose
-`.trivyignore` lives in the canon. The task now copies the tracked set
+`.trivyignore` then lived in the canon. The task now copies the tracked set
 into a scratch tree and points trivy there.
 
 The row runs the task's own file, in a

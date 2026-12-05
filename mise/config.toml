@@ -841,31 +841,31 @@ dir = "{{cwd}}"
 # Subject-named like lint:python — sqlfluff covers one language. The
 # config is DELIVERED, never copied: mise/sqlfluff.cfg is passed
 # explicitly as --config from ORG_BELT_DIR (it joined the delivered set
-# in dd5eea7, #455), so a repo tracks no .sqlfluff and there is nothing
-# here to assert — the task file goes from the tracked-file guard
-# straight to the lint. The dialect reasoning is why that delivered
+# in dd5eea7, #455), with --ignore-local-config (#2415): sqlfluff
+# otherwise reads a repository's own .sqlfluff over it, and one line
+# there excludes any rule. The dialect reasoning is why that delivered
 # file states `dialect = postgres`: sqlfluff refuses to guess a
 # dialect, so a run without one is a loud error, never a weak green —
 # the reverse of the ruff/biome trap, where a missing config is a
 # silent fallback to something weaker. Tracked files only, on the
 # standing rule.
 #
-# THE BELT SHIPS NO ESCAPE, and does not need to (#708, #694). sqlfluff
-# has two of its own, both repo content, both live under the delivered
-# config — measured on the belt's pin, 4.3.0:
-#   .sqlfluffignore is honoured even though this task gives explicit
-#   paths (a named file leaves the run with a WARNING, exit 0). It is
-#   for GENERATED files — a transcript of what a tool emits, which
-#   conforming would stop being a transcript — with a written reason per
-#   entry, on the _typos.toml footing: repo-shaped, never a silent
-#   lowering. Whether to ignore or rewrite is the repository's call,
-#   decided inside the repository; nothing is declared to the belt.
-#   -- noqa: CODE suppresses one finding, and TRAPS: everything after
-#   `noqa:` is parsed as a comma-separated CODE LIST, so a reason on the
-#   same line is read as further codes and the suppression is discarded
-#   in silence — 1 finding with `-- noqa: RF04 real column`, 0 with
-#   `-- noqa: RF04`, and no warning either way. The reason goes on the
-#   line ABOVE; the noqa carries codes and nothing else.
+# NO IGNORE COMMENT IS HONOURED (#2415). The delivered config sets
+# disable_noqa: a `-- noqa` silences every rule on its line, and one
+# with a code is the same escape a line at a time. A column named for a
+# keyword is a legitimate name, and repo identity, the ORG_COMMIT_SCOPES
+# class: a repository states its names once as ORG_SQL_KEYWORD_COLUMNS
+# in its mise.toml [env], comma-separated bare words, and
+# belt/sql_lint.py composes them onto the delivered file as RF04's
+# ignore_words, in a temporary directory. Unset, the delivered file is
+# handed over as it is. The ICU root locale PostgreSQL spells
+# `und-x-icu` is RF05's ignore_words in the delivered file itself.
+# .sqlfluffignore is still honoured (#708, #694), on the explicit paths
+# this task gives (a named file leaves the run with a WARNING, exit 0).
+# It is for GENERATED files — a transcript of what a tool emits, which
+# conforming would stop being a transcript — with a written reason per
+# entry, on the _typos.toml footing: repo-shaped, never a silent
+# lowering.
 #
 # THE BELT SKIPS THE FILES IT OWNS (#1240). `fix:pg-schema` writes each
 # pgrx extension's `schema.snapshot.sql` as pgrx emits it, normalised
@@ -949,7 +949,10 @@ dir = "{{cwd}}"
 # No .hadolint.yaml: like gitleaks, hadolint's default rule set is its
 # maximum, so a config exists only to weaken (ignores) or to add label
 # schema — neither is wanted, and an unexplained config is a review
-# finding. Tracked files only; same glob family as lint:from-digests.
+# finding. --disable-ignore-pragma: a `# hadolint ignore=` comment in a
+# Dockerfile is the same weakening a line at a time, and is not
+# honoured (#2415). Tracked files only; same glob family as
+# lint:from-digests.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/hadolint"
 
 [tasks."lint:gitleaks"]
@@ -3001,6 +3004,10 @@ dir = "{{cwd}}"
 # declarative. One winner per rule family, so the family already has two
 # and does not need a third.
 # --exit-code 1: trivy exits 0 on findings by default.
+# --ignorefile "": trivy otherwise reads a `.trivyignore` from where it
+# runs and drops every finding it names; with an empty name it loads
+# none (#2415). A finding that is not one is said in the tool's own
+# form — a FROM scratch image states `HEALTHCHECK NONE`.
 # Tracked files only, like every belt linter — but trivy has no file-list
 # mode, so the tracked set is materialised into a scratch tree and the
 # walker runs there. Walking the working tree directly broke twice: the
