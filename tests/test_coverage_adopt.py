@@ -1,7 +1,7 @@
 """Table tests for `belt coverage-adopt`, coverage:adopt's two steps (#1667, #2191).
 
-Each row plants a git tree, a stand-in for `belt coverage-measure`'s
-`main` (called in this process) and one for
+Each row plants a git tree, a stand-in for `coverage_measure.lines`
+(called in this process, #2444) and one for
 `coverage_go_branches.measured`; both log how they were called and
 print the row's planted lines. The row calls the command's `main` in
 this process from the tree and asserts its status, stdout and stderr.
@@ -26,38 +26,39 @@ from belt import coverage_adopt, coverage_go_branches, coverage_measure
 from belt.testing.typed_pytest import fixture
 from tests import support
 
-# The OUTPUT for each selector `belt coverage-measure` is asked for, as
-# the planted variable names it; `all` ends in a blank line.
+# The lines each selector `coverage_measure.lines` is asked for answers,
+# as the planted variable names them.
 PLANTED_OUTPUT = {"probe": "STUB_PROBE", "all": "STUB_LEGS", "pgrx": "STUB_PGRX"}
 MEASURE_FAILED = 3
 
 
-def measure(argv: list[str]) -> int:
-    """Stand in for `belt coverage-measure`'s `main`.
+def measure(label: str, selector: str = "all") -> list[str]:
+    """Stand in for `coverage_measure.lines`.
 
     Logs its arguments, ORG_COVERAGE_DISCOVER and the task it reports
-    for, prints the lines planted for its selector, and fails where the
+    for, answers the lines planted for its selector, and fails where the
     row names its selector in STUB_FAIL.
 
     Returns:
-        0, or MEASURE_FAILED.
+        The planted lines.
+
+    Raises:
+        coverage_measure.RedError: STUB_FAIL names the selector, with
+            MEASURE_FAILED.
 
     """
-    selector = argv[1] if len(argv) > 1 else "all"
+    named = label if selector == "all" else f"{label} {selector}"
     with Path(os.environ["STUB_LOG"]).open("a", encoding="utf-8") as log:
         log.write(
-            f"coverage-measure {' '.join(argv)}"
+            f"coverage-measure {named}"
             f" discover={os.environ.get('ORG_COVERAGE_DISCOVER', '')}"
             f" task={os.environ.get('MISE_TASK_NAME', '')}\n"
         )
     if os.environ.get("STUB_FAIL") == selector:
-        return MEASURE_FAILED
+        raise coverage_measure.RedError(MEASURE_FAILED)
     if selector == "rust-branches":
-        sys.stdout.write("rust-branches 77.0\n")
-        return 0
-    planted = os.environ.get(PLANTED_OUTPUT[selector], "")
-    sys.stdout.write(f"{planted}\n\n" if selector == "all" else planted)
-    return 0
+        return ["rust-branches 77.0"]
+    return os.environ.get(PLANTED_OUTPUT[selector], "").splitlines()
 
 
 def go_branches() -> str | None:
@@ -123,7 +124,7 @@ class Planted:
         monkeypatch.setenv("MISE_TASK_NAME", "")
         monkeypatch.delenv("MISE_TASK_NAME")
         monkeypatch.chdir(self.tree)
-        monkeypatch.setattr(coverage_measure, "main", measure)
+        monkeypatch.setattr(coverage_measure, "lines", measure)
 
     def files(self, *names: str) -> None:
         """Plant and track `names` in the tree."""
@@ -181,7 +182,7 @@ def said(capfd: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
     return status, out, err
 
 
-def call(script: str, *args: str, discover: bool = False) -> str:
+def logged(script: str, *args: str, discover: bool = False) -> str:
     """Render one log line the stubs write.
 
     Returns:
@@ -194,9 +195,9 @@ def call(script: str, *args: str, discover: bool = False) -> str:
 
 USAGE = 2  # argparse's status for a command line it refuses
 WRONG: list[list[str]] = [[], ["adopt"]]
-PROBED = call("coverage-measure", "probe", discover=True)
-ALL = call("coverage-measure", discover=True)
-PGRX = call("coverage-measure", "pgrx")
+PROBED = logged("coverage-measure", "probe", discover=True)
+ALL = logged("coverage-measure", discover=True)
+PGRX = logged("coverage-measure", "pgrx")
 GO_BRANCHES = "measured task=coverage:adopt"
 
 
@@ -358,7 +359,7 @@ def test_write_with_the_nightly_adds_the_rust_branches_line(
             "coverage-floor: adopted .coverage-floor: rust 88.0 (measured 90.0),"
             " rust-branches 75.0 (measured 77.0)\n"
         ),
-        [PROBED, ALL, PGRX, call("coverage-measure", "rust-branches")],
+        [PROBED, ALL, PGRX, logged("coverage-measure", "rust-branches")],
     )
 
 

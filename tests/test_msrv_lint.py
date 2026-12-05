@@ -2,8 +2,8 @@
 
 One row per branch of the body, each asserting the message it prints and
 the commands it ran, in order. The helper runs in this process; `cargo`
-and `mise` are stubs on PATH that log what they were asked, `ORG_PYTHON`
-is a stub that answers each belt helper by name, and belt/pgrx_env.py's
+and `mise` are stubs on PATH that log what they were asked, the belt code
+the helper calls in process stands in by monkeypatch, and belt/pgrx_env.py's
 check and a major's environment are replaced by marks (the
 tests/test_pgrx_task_majors.py shape). Every stream is captured at
 the descriptor, so a stub's or a belt function's line lands beside the
@@ -37,13 +37,12 @@ from belt import (
     pgrx_postgres,
     rust_task,
     rust_workspaces,
-    typed_std,
 )
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Mapping
 
 # The calls and lines rows count: a run that registers nothing, and one
 # that ends in the remedy; what a plan with a blank line says, what a red
@@ -73,44 +72,62 @@ printf 'mise %s\n' "$*" >> "${PLANT_LOG}"
 [[ ${PLANT_FAIL:-} != "mise-$2" ]] || exit 3
 echo '[]'
 """
-# What the in-process commands answer, by command: each stand-in logs
-# `belt <command> <arguments> <its stdin>` and fails with 5 when
+# The belt code lint:msrv calls in process stands in: each logs `belt
+# <command> <arguments> <what it was handed>` and refuses when
 # PLANT_FAIL names it; `msrv-plan --failed` says the remedy instead.
-ANSWERS = {
-    "pgrx-postgres": "",
-    "msrv-plan": "PLANT_PLAN",
-}
-PG_CONFIG = "pg\t17\t/pg17/pg_config\n"
+PG_CONFIG = ["pg\t17\t/pg17/pg_config"]
 
 
-def stand_in(command: str) -> Callable[[list[str]], int]:
-    """Stand in for one belt command's `main`, as the rows' stubs do.
+def failed(argv: list[str]) -> int:
+    """Stand in for msrv_plan's `main`, which lint:msrv calls for a remedy.
 
     Returns:
-        The stand-in.
+        1, after the remedy.
 
     """
+    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
+        log.write(f"belt msrv-plan {' '.join(argv)} <>\n")
+    sys.stderr.write(f"lint:msrv: remedy for {argv[1]}\n")
+    return 1
 
-    def main(argv: list[str]) -> int:
-        failed = argv[:1] == ["--failed"]
-        given = "" if failed else typed_std.stdin_text().rstrip("\n")
-        line = f"belt {command} {' '.join(argv)} <{given}>\n"
-        with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
-            log.write(line)
-        if failed:
-            sys.stderr.write(f"lint:msrv: remedy for {argv[1]}\n")
-            return 1
-        if os.environ.get("PLANT_FAIL") == command:
-            return 5
-        answer = ANSWERS[command]
-        sys.stdout.write(
-            Path(os.environ[answer]).read_text(encoding="utf-8")
-            if answer
-            else PG_CONFIG
-        )
-        return 0
 
-    return main
+def checks(
+    metadata: str, files: tuple[Path, Path], *, exclude: str, pgrx: str, root: str
+) -> list[str]:
+    """Stand in for msrv_plan.checks: log, refuse, or the planted plan.
+
+    Returns:
+        The plan PLANT_PLAN holds.
+
+    Raises:
+        msrv_plan.RefusedError: PLANT_FAIL names `msrv-plan`.
+
+    """
+    toolchains, floor = files
+    line = (
+        f"belt msrv-plan --toolchains {toolchains} --exclude {exclude}"
+        f" --pgrx {pgrx} --floor {floor} --root {root} <{metadata.rstrip()}>"
+    )
+    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
+        log.write(f"{line}\n")
+    if os.environ.get("PLANT_FAIL") == "msrv-plan":
+        raise msrv_plan.RefusedError
+    return Path(os.environ["PLANT_PLAN"]).read_text(encoding="utf-8").splitlines()
+
+
+def pinned(majors: str, text: str) -> list[str] | None:
+    """Stand in for pgrx_postgres.resolved: log, refuse, or a plan.
+
+    Returns:
+        The plan; None, as after its finding, when PLANT_FAIL names
+        `pgrx-postgres`.
+
+    """
+    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
+        log.write(f"belt pgrx-postgres --majors {majors} <{text.rstrip()}>\n")
+    if os.environ.get("PLANT_FAIL") == "pgrx-postgres":
+        return None
+    return PG_CONFIG
 
 
 def checked(majors: str, _env: object) -> dict[str, str]:
@@ -262,8 +279,9 @@ class Planted:
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.setattr(gate_surface, "surface", self.surfaced)
-        monkeypatch.setattr(msrv_plan, "main", stand_in("msrv-plan"))
-        monkeypatch.setattr(pgrx_postgres, "main", stand_in("pgrx-postgres"))
+        monkeypatch.setattr(msrv_plan, "main", failed)
+        monkeypatch.setattr(msrv_plan, "checks", checks)
+        monkeypatch.setattr(pgrx_postgres, "resolved", pinned)
         monkeypatch.setattr(pgrx_env, "check", checked)
         monkeypatch.setattr(pgrx_env, "major_env", at)
 
@@ -508,7 +526,7 @@ def test_each_step_that_fails_stops_the_run_with_its_status(
         "cargo-fetch": (101, 2),
         "cargo-metadata": (101, 3),
         "gate-surface": (1, 4),
-        "msrv-plan": (5, 5),
+        "msrv-plan": (1, 5),
     }
     for step, (code, calls) in rows.items():
         planted.log.write_text("", encoding="utf-8")
@@ -525,7 +543,7 @@ def test_each_step_that_fails_stops_the_run_with_its_status(
     [
         pytest.param(("prepare", 1, "prepare 17"), id="prepare"),
         pytest.param(
-            ("pgrx-postgres", 5, "belt pgrx-postgres --majors 17 <[]>"),
+            ("pgrx-postgres", 1, "belt pgrx-postgres --majors 17 <[]>"),
             id="pgrx-postgres",
         ),
         pytest.param(

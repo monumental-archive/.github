@@ -12,10 +12,11 @@ highest major, and the union, `16,17`, is what is registered.
 `cargo`, `git`, `mise` and `rustup` are stubs on PATH that log what
 they were asked, and the belt code the helpers call in process stands
 in by monkeypatch, logging what it was given: gate_surface.py's
-`surface` answers the planted crates, `pgrx-postgres` a plan,
-`msrv-plan` the planted plan. belt/pgrx_env.py's derivation is the real one, with only
-what needs a Mac or a Postgres replaced: the check logs, and a major's
-ICU headers and Postgres are a mark the stub cargo prints. Every row asserts the whole
+`surface` answers the planted crates, pgrx_postgres.py's `resolved` a
+plan, msrv_plan.py's `checks` the planted plan. belt/pgrx_env.py's
+derivation is the real one, with only what needs a Mac or a Postgres
+replaced: the check logs, and a major's ICU headers and Postgres are a
+mark the stub cargo prints. Every row asserts the whole
 log and the whole output, so a row cannot pass by stopping early.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
@@ -23,7 +24,6 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 
 import os
 import re
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -77,39 +77,52 @@ MISE_STUB = """#!/usr/bin/env bash
 printf 'mise %s\\n' "$*" >> "${PLANT_LOG}"
 echo '[]'
 """
-PG_CONFIG = "pg\t16\t/pg16/pg_config\npg\t17\t/pg17/pg_config\n"
-ANSWERS = {"msrv-plan": "PLANT_PLAN"}
+PG_CONFIG = ["pg\t16\t/pg16/pg_config", "pg\t17\t/pg17/pg_config"]
 
 
-def stand_in(command: str) -> Callable[[list[str]], int]:
-    """Stand in for a belt command the helpers call in process.
+def log(line: str) -> None:
+    """Append one line to the stubs' log."""
+    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as out:
+        out.write(f"{line}\n")
 
-    It reads its stdin to the end before it logs, so a pipeline's
-    stages log in the order the pipeline runs them, then answers what
-    the row planted; `msrv-plan --failed` exits 1.
+
+def failed(argv: list[str]) -> int:
+    """Stand in for msrv_plan's `main`, which lint:msrv calls for a remedy.
 
     Returns:
-        The command's `main`.
+        1.
 
     """
+    log(f"belt msrv-plan {' '.join(argv)}")
+    return 1
 
-    def main(argv: list[str]) -> int:
-        failed = argv[:1] == ["--failed"]
-        if not failed:
-            sys.stdin.read()
-        with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
-            log.write(f"belt {command} {' '.join(argv)}\n")
-        if failed:
-            return 1
-        answer = ANSWERS.get(command)
-        sys.stdout.write(
-            Path(os.environ[answer]).read_text(encoding="utf-8")
-            if answer
-            else PG_CONFIG
-        )
-        return 0
 
-    return main
+def checks(
+    _metadata: str, files: tuple[Path, Path], *, exclude: str, pgrx: str, root: str
+) -> list[str]:
+    """Stand in for msrv_plan.checks: log, then the planted plan.
+
+    Returns:
+        The plan PLANT_PLAN holds.
+
+    """
+    toolchains, floor = files
+    log(
+        f"belt msrv-plan --toolchains {toolchains} --exclude {exclude}"
+        f" --pgrx {pgrx} --floor {floor} --root {root}"
+    )
+    return Path(os.environ["PLANT_PLAN"]).read_text(encoding="utf-8").splitlines()
+
+
+def resolved(majors: str, _text: str) -> list[str]:
+    """Stand in for pgrx_postgres.resolved: log, then a plan.
+
+    Returns:
+        The plan.
+
+    """
+    log(f"belt pgrx-postgres --majors {majors}")
+    return PG_CONFIG
 
 
 def checked(majors: str, _env: object) -> dict[str, str]:
@@ -225,11 +238,9 @@ class TwoExtensions:
         for name, value in (self.env | {"MISE_TASK_NAME": task}).items():
             monkeypatch.setenv(name, value)
         monkeypatch.setattr(gate_surface, "surface", surfaced)
-        for module, command in (
-            (pgrx_postgres, "pgrx-postgres"),
-            (msrv_plan, "msrv-plan"),
-        ):
-            monkeypatch.setattr(module, "main", stand_in(command))
+        monkeypatch.setattr(pgrx_postgres, "resolved", resolved)
+        monkeypatch.setattr(msrv_plan, "checks", checks)
+        monkeypatch.setattr(msrv_plan, "main", failed)
         # The org's ladder, one flag and no contradiction for the log.
         monkeypatch.setattr(clippy_ladder, "GROUPS", ("-D", "warnings"))
         monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())

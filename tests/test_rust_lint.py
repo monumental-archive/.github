@@ -452,7 +452,7 @@ REFUSED = 1
 FETCH_FAILED = 7
 FORMAT_FAILED = 4
 FIX_PASS_FAILED = 6
-PIN_MISSING = 8
+PIN_MISSING = 1
 EXTENSION_FAILED = 9
 
 
@@ -489,16 +489,14 @@ def plant_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
 
 
-def stub_pin(argv: list[str]) -> int:
-    """Stand in for `belt pgrx-postgres`: read the listing, answer STUB_PIN_STATUS.
+def stub_pin(_majors: str, _listing: str) -> list[str] | None:
+    """Stand in for pgrx_postgres.resolved: refuse where STUB_PIN_MISSING is set.
 
     Returns:
-        The planted status, 0 unless the row names one.
+        A plan; None, as after its finding, where the row names one.
 
     """
-    del argv
-    sys.stdin.read()
-    return int(os.environ.get("STUB_PIN_STATUS", "0"))
+    return None if os.environ.get("STUB_PIN_MISSING") else ["planned"]
 
 
 FIX_CARGO = (
@@ -610,8 +608,8 @@ class Planted:
         """Plant the tree, the belt and the stubs."""
         self.plant_belt = belt
         self.make_env = env
-        # `belt pgrx-postgres`, which the registration calls in process.
-        monkeypatch.setattr(pgrx_postgres, "main", stub_pin)
+        # pgrx_postgres.py's `resolved`, which the registration calls in process.
+        monkeypatch.setattr(pgrx_postgres, "resolved", stub_pin)
         plant_ladder(monkeypatch)
         monkeypatch.setattr(pgrx_env, "check", stub_check)
         monkeypatch.setattr(pgrx_env, "major_env", stub_major)
@@ -1419,7 +1417,7 @@ def test_a_failing_pin_check_keeps_its_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A major with no Postgres pinned: the check's status."""
-    fix_branches.enter(monkeypatch, STUB_PIN_STATUS=str(PIN_MISSING))
+    fix_branches.enter(monkeypatch, STUB_PIN_MISSING="1")
     status = rust_lint.main(["fix"])
     out = capfd.readouterr().out
     assert status == PIN_MISSING

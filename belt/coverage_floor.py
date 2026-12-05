@@ -1057,7 +1057,7 @@ def derive(path: Path, source: str, provenance: str, *, adopt: bool) -> int:
     return write(path, dict(every), provenance, adopt=adopt, unheld=unheld(source))
 
 
-def legs_of(path: Path) -> tuple[str, ...]:
+def gate_legs(path: Path) -> tuple[str, ...]:
     """Take the gate-measured legs the record names (#2444).
 
     Returns:
@@ -1083,7 +1083,7 @@ def recorded_legs(path: Path) -> int:
 
     """
     try:
-        legs = legs_of(path)
+        legs = gate_legs(path)
     except UnheldError:
         return 1
     for leg in legs:

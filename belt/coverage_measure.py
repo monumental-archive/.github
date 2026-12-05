@@ -74,7 +74,8 @@ and that suite is `test:pgrx`, which measures each major's run itself
 and holds it to the floor in the gate. `all` therefore leaves the
 extension crates out of the rust leg (their lines would read as zero)
 and names the `pgrx-pgNN` legs `test:pgrx` owns; the `pgrx` selector
-runs `belt pgrx-test measure` for every declared major and prints
+runs test:pgrx's measurement (belt/pgrx_test.py's `test`, in this
+process) for every declared major and prints
 its `pgrx-pgNN <percent>` lines, for `coverage:adopt` and the release
 path, which derive the floor. `pgrx-majors` (#1692) prints the majors
 it measures, one per line, measuring nothing.
@@ -377,7 +378,7 @@ def tree_facts() -> Tree:
     ts_runner = ""
     if js:
         try:
-            ts_runner = coverage_js_runner.named(js) or ""
+            ts_runner = coverage_js_runner.runner_line(js) or ""
         except coverage_js_runner.UnreadManifestError as unread:
             raise RedError from unread
     # The leg measures the repository's own `test` task (#1357 item 2),
@@ -388,7 +389,7 @@ def tree_facts() -> Tree:
     # read prints none, and its refusal is coverage:check's to say.
     with contextlib.redirect_stderr(io.StringIO()):
         try:
-            recorded = list(coverage_floor.legs_of(coverage_floor.DEFAULT_PATH))
+            recorded = list(coverage_floor.gate_legs(coverage_floor.DEFAULT_PATH))
         except coverage_floor.UnheldError:
             recorded = []
     # Discovery (ORG_COVERAGE_DISCOVER, coverage:adopt) probes plpgsql
@@ -1273,13 +1274,11 @@ def lines(label: str, selector: str = "all") -> list[str]:
     """Measure the selected legs, as the task named `label` (#2444).
 
     What `main` prints, for a belt module that needs the measurement in
-    this process.
+    this process; a measurement that stops raises RedError, its reason
+    printed.
 
     Returns:
         The selector's lines.
-
-    Raises:
-        RedError: the measurement stopped; its reason is printed.
 
     """
     with task_named(label):

@@ -143,9 +143,8 @@ def major_env(major, env):
 PGRX_POSTGRES_STUB = """PACKAGE = "aqua:theseus-rs/postgresql-binaries"
 
 
-def main(argv):
-    print("plan")
-    return 0
+def resolved(majors, text):
+    return ["plan"]
 """
 
 MAJORS = [17, 18]

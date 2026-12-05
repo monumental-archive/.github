@@ -8,7 +8,8 @@ runs none.
 
 The task file keeps its guard (a tracked Cargo.toml) and then starts
 this. A floor with no `rust-branches` line skips clean; a measurement
-that printed no figure, or a figure below the floor, is red by name.
+that printed no figure, or a figure below the floor, is red by name; a
+measurement that failed is its own status (#2444).
 """
 
 from __future__ import annotations

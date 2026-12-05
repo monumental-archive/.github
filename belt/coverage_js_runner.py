@@ -306,7 +306,7 @@ class UnreadManifestError(Exception):
     """The root package.json could not be read; the finding is written."""
 
 
-def named(tracked: Sequence[str]) -> str | None:
+def runner_line(tracked: Sequence[str]) -> str | None:
     """Name the tree's runner, as `runner` prints it (#2444).
 
     Returns:
@@ -364,7 +364,7 @@ def main(argv: list[str]) -> int:
     if args.mode == "measured-run":
         return answer_measured(args.directory, args.tracked, args.command)
     try:
-        line = named(args.tracked)
+        line = runner_line(args.tracked)
     except UnreadManifestError:
         return 1
     if line is not None:

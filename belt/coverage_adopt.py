@@ -21,8 +21,8 @@ created.
 tree measures, the pgrx majors, the rust-branches line where the
 repository declares its nightly (#1359) and the go-branches line where
 go.mod is (#1546), then coverage_floor's writer, in this process,
-writes it. `belt coverage-measure` is called in this process, and its
-failure is the step's status; the go-branches line is
+writes it. coverage_measure.py's `lines` is called in this process
+(#2444), and its RedError's status is the step's; the go-branches line is
 belt/coverage_go_branches.py's, in this process, and its finding is a
 red step.
 """

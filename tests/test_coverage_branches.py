@@ -22,7 +22,6 @@ scored on exit alone can pass for the wrong reason.
 
 import os
 import subprocess
-import sys
 import tempfile
 from decimal import Decimal
 from pathlib import Path
@@ -595,8 +594,8 @@ def test_a_pre_filled_directory_is_never_measured_into(
 
 
 # `main` in this process (#1872): the floor is read for real from the
-# working directory, and `belt coverage-measure`'s `main` is a stand-in
-# that records its argv and prints the row's measurement.
+# working directory, and `coverage_measure.lines` is a stand-in that
+# records its arguments and answers the row's measurement (#2444).
 class Measured:
     """A planted floor and a stand-in measurement, from the working directory."""
 
@@ -606,18 +605,22 @@ class Measured:
         self.out = ""
         self.status = 0
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr(coverage_measure, "main", self.measure)
+        monkeypatch.setattr(coverage_measure, "lines", self.measure)
 
-    def measure(self, argv: list[str]) -> int:
-        """Stand in for `belt coverage-measure`'s `main`.
+    def measure(self, label: str, selector: str = "all") -> list[str]:
+        """Stand in for `coverage_measure.lines`.
 
         Returns:
-            The row's status for the measurement.
+            The row's measurement, as lines.
+
+        Raises:
+            coverage_measure.RedError: the row's status, when it is not 0.
 
         """
-        self.calls.append(argv)
-        sys.stdout.write(self.out)
-        return self.status
+        self.calls.append([label, selector])
+        if self.status:
+            raise coverage_measure.RedError(self.status)
+        return self.out.splitlines()
 
     def run(self, floor: str, out: str) -> tuple[int, list[list[str]]]:
         """Plant `floor`, measure `out`, and call `main`.
@@ -713,9 +716,9 @@ def test_in_process_a_floor_off_its_record_measures_nothing(
 def test_in_process_a_failed_measurement_is_red(
     measured: Measured, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The measurement's failure is the audit's, and nothing is judged."""
+    """The measurement's status is the audit's, and nothing is judged."""
     measured.status = 3
-    assert measured.run(MAIN + BRANCH, "rust-branches 75.5\n") == (1, ASKED)
+    assert measured.run(MAIN + BRANCH, "rust-branches 75.5\n") == (3, ASKED)
     assert capfd.readouterr() == ("", "")
 
 

@@ -7,7 +7,7 @@ planted `cargo metadata`. cargo, cargo-pgrx and mise are stubs on PATH:
 cargo logs each call with the marks the registration and the major's
 provisioning exported, and `cargo pgrx schema` writes a one-function
 surface named after its package. The provisioning is test_rust_lint.py's
-stand-ins for belt/pgrx_env.py and `belt pgrx-postgres`. Every row
+stand-ins for belt/pgrx_env.py and pgrx_postgres.py's `resolved`. Every row
 asserts the whole log, so a row cannot pass by stopping early.
 
 The snapshot judging and writing have their own rows in
@@ -54,7 +54,7 @@ METADATA = "cargo metadata --no-deps --format-version 1 --locked [ ]"
 PREPARE = "prepare 18,18"
 LISTING = "mise ls aqua:theseus-rs/postgresql-binaries --json"
 PROVISION_FAILED = 1
-PIN_MISSING = 8
+PIN_MISSING = 1
 COMPILE_FAILED = 101
 # Two extensions, two snapshots that differ.
 BOTH = 2
@@ -92,7 +92,7 @@ class Planted:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
     ) -> None:
         """Plant the stubs and an empty repository, and stand in it."""
-        monkeypatch.setattr(pgrx_postgres, "main", planted.stub_pin)
+        monkeypatch.setattr(pgrx_postgres, "resolved", planted.stub_pin)
         monkeypatch.setattr(pgrx_env, "check", planted.stub_check)
         monkeypatch.setattr(pgrx_env, "major_env", planted.stub_major)
         self.monkeypatch = monkeypatch
@@ -262,7 +262,7 @@ def test_a_missing_pin_compiles_nothing(
 ) -> None:
     """A declared major with no Postgres pinned: its status, no compile."""
     tree.member("ext")
-    status = tree.run(LINT, STUB_PIN_STATUS=str(PIN_MISSING))
+    status = tree.run(LINT, STUB_PIN_MISSING="1")
     assert (status, capfd.readouterr().out) == (PIN_MISSING, "")
     assert tree.logged() == [METADATA, "prepare 18", LISTING]
 

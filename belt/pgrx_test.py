@@ -664,9 +664,7 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
     return {**env, **prepared}
 
 
-def execute(
-    job: Owed, base: Mapping[str, str], env: Mapping[str, str]
-) -> list[str]:
+def execute(job: Owed, base: Mapping[str, str], env: Mapping[str, str]) -> list[str]:
     """Run every suite owed, alone or side by side, and hold its figures.
 
     A step that refuses raises RefusedError, named, through this.

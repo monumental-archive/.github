@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import os
 import subprocess
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import (
     coverage_branches,
+    coverage_floor,
     coverage_measure,
     coverage_run,
     gate_cache_key,
@@ -32,6 +34,7 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
 LABEL = "coverage:test"
@@ -140,23 +143,6 @@ class Answer[T]:
 
         """
         return self.value
-
-
-class Answers[T]:
-    """Stand in for a function that answers each value in turn."""
-
-    def __init__(self, *values: T) -> None:
-        """Hold the values."""
-        self.values = iter(values)
-
-    def __call__(self, *_args: object, **_kwargs: object) -> T:
-        """Answer the next value.
-
-        Returns:
-            The value.
-
-        """
-        return next(self.values)
 
 
 class Tracks:
@@ -479,42 +465,46 @@ def test_only_line_counts_are_lines(tmp_path: Path) -> None:
     assert coverage_measure.lcov_percent(report) == "100"
 
 
-# pgrx: `belt pgrx-test measure`'s own lines kept, the rest to stderr.
+# pgrx: test:pgrx's measurement's lines are its value; what it prints
+# goes to stderr (#2444).
 
 
 class PgrxMeasure:
-    """Stand in for `belt pgrx-test`'s `main`: print, record, answer."""
+    """Stand in for `pgrx_test.test`: print, record, answer or refuse."""
 
     def __init__(self, status: int) -> None:
-        """Hold the status it answers."""
+        """Hold the status it refuses with; 0 answers."""
         self.status = status
-        self.seen: list[tuple[list[str], str | None]] = []
+        self.seen: list[tuple[str, str | None]] = []
 
-    def __call__(self, argv: list[str]) -> int:
-        """Record the call and the major asked for, then print three lines.
+    def __call__(self, mode: str, env: Mapping[str, str]) -> list[str]:
+        """Record the mode and the major asked for, then print a line.
 
         Returns:
-            The status it holds.
+            One leg line.
+
+        Raises:
+            pgrx_test.RefusedError: the status it holds, when not 0.
 
         """
-        self.seen.append((argv, os.environ.get("ORG_PGRX_MAJOR")))
+        self.seen.append((mode, env.get("ORG_PGRX_MAJOR")))
         print("pgrx-test: 2 suite run(s)")
-        print("pgrx-pg17 90.5")
-        print("pgrx-pg18 nope")
-        return self.status
+        if self.status:
+            raise pgrx_test.RefusedError(self.status)
+        return ["pgrx-pg17 90.5"]
 
 
 def test_pgrx_keeps_its_leg_lines_and_says_the_rest(row: Row) -> None:
-    """Only `pgrx-pgNN <percent>` reaches stdout; no major is asked for."""
+    """Only the leg lines reach stdout; no major is asked for."""
     row.tracks("Cargo.toml")
     stand_in = PgrxMeasure(0)
-    row.monkeypatch.setattr(pgrx_test, "main", stand_in)
+    row.monkeypatch.setattr(pgrx_test, "test", stand_in)
     row.monkeypatch.setenv("ORG_PGRX_MAJOR", "18")
     status, out, err = row.main("pgrx")
     assert status == 0, err
     assert out == "pgrx-pg17 90.5\n"
-    assert err == "pgrx-test: 2 suite run(s)\npgrx-pg18 nope\n"
-    assert stand_in.seen == [(["measure"], "")]
+    assert err == "pgrx-test: 2 suite run(s)\n"
+    assert stand_in.seen == [("measure", "")]
     assert os.environ["ORG_PGRX_MAJOR"] == "18"
 
 
@@ -522,7 +512,7 @@ def test_a_failed_pgrx_measurement_is_its_status(row: Row) -> None:
     """The measurement's red is the selector's."""
     row.tracks("Cargo.toml")
     failed = 5
-    row.monkeypatch.setattr(pgrx_test, "main", PgrxMeasure(failed))
+    row.monkeypatch.setattr(pgrx_test, "test", PgrxMeasure(failed))
     assert row.main("pgrx")[0] == failed
 
 
@@ -903,11 +893,24 @@ def tracked_error() -> Exception:
 # coverage-branches: the audit's own refusal.
 
 
+class Refusing:
+    """Stand in for a function that raises one error, whatever was asked."""
+
+    def __init__(self, error: Exception) -> None:
+        """Hold the error."""
+        self.error = error
+
+    def __call__(self, *_args: object, **_kwargs: object) -> object:
+        """Raise the error held."""
+        raise self.error
+
+
 def test_a_measurement_with_no_figure_is_refused(
     row: Row, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The leg printed nothing: a check that reads nothing must not pass."""
-    monkeypatch.setattr(rust_task, "call", Answers((0, "70.0\n"), (0, "")))
+    monkeypatch.setattr(coverage_floor, "floor_of", Answer(Decimal("70.0")))
+    monkeypatch.setattr(coverage_measure, "lines", Answer([]))
     monkeypatch.setenv("MISE_TASK_NAME", "audit:coverage-branches")
     row.capfd.readouterr()
     assert coverage_branches.main([]) == 1
@@ -917,17 +920,25 @@ def test_a_measurement_with_no_figure_is_refused(
     )
 
 
-def test_a_failed_measurement_is_red(row: Row, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_failed_measurement_is_its_status(
+    row: Row, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The measurement's own red is the audit's, nothing more said."""
-    monkeypatch.setattr(rust_task, "call", Answers((0, "70.0\n"), (4, "")))
+    failed = 4
+    monkeypatch.setattr(coverage_floor, "floor_of", Answer(Decimal("70.0")))
+    monkeypatch.setattr(
+        coverage_measure, "lines", Refusing(coverage_measure.RedError(failed))
+    )
     row.capfd.readouterr()
-    assert coverage_branches.main([]) == 1
+    assert coverage_branches.main([]) == failed
     assert row.capfd.readouterr() == ("", "")
 
 
 def test_a_floor_that_cannot_be_read_is_red(row: Row) -> None:
     """The floor's own refusal ends the audit before measuring."""
-    row.monkeypatch.setattr(rust_task, "call", Answer((1, "")))
+    row.monkeypatch.setattr(
+        coverage_floor, "floor_of", Refusing(coverage_floor.UnheldError())
+    )
     assert coverage_branches.main([]) == 1
 
 

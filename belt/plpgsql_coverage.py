@@ -1177,9 +1177,7 @@ def branch_words(branched: Decimal | None, databases: int) -> str:
     )
 
 
-def totalled(
-    label: str, reports: list[Report], merged: list[Merged]
-) -> list[str]:
+def totalled(label: str, reports: list[Report], merged: list[Merged]) -> list[str]:
     """Print the per-function figures and the totals; take the two legs.
 
     Returns:
