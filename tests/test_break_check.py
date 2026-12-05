@@ -869,6 +869,12 @@ DECLARATIONS: dict[str, tuple[str, str, bool]] = {
     "a bang in the description": ("feat: x! y", "", False),
     "the first colon ends the header": ("feat!: a: b", "", True),
     "a later colon is description": ("feat: a!: b", "", False),
+    "a CRLF body's footer": ("feat: x", "Why.\r\n\r\nBREAKING CHANGE: y\r\n", True),
+    "a lone CR opens the footer's line": (
+        "feat: x",
+        "Why.\r\n\rBREAKING CHANGE: y",
+        False,
+    ),
 }
 
 

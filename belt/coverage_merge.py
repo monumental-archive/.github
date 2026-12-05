@@ -41,8 +41,10 @@ the whole suite:
                 one file, so a reader of one reports nothing and the
                 floor's record reds the leg that reported nothing.
 
-A file two rows wrote under one name with different contents (other
-than the merged ones) is red by name: nothing is overwritten unseen.
+A file that lands under a name already holding other bytes (other
+than the merged ones) is red by name, saying what clashed: two rows,
+one row twice, or a row and what the run directory already held.
+Nothing is overwritten unseen.
 
 stdlib only.
 """
@@ -71,24 +73,24 @@ def read_lcov(text: str) -> Lcov:
 
     """
     out: Lcov = {}
-    lines: dict[int, int] = {}
-    branches: dict[tuple[str, str, str], int] = {}
-    source = ""
+    source = ""  # pragma: no mutate -- None is as false: no file is open
     for raw in text.splitlines():
         record, _, value = raw.partition(":")
         if record == "SF":
             source = value
-            lines, branches = out.setdefault(source, ({}, {}))
+            out.setdefault(source, ({}, {}))
         elif record == "DA" and source:
+            lines = out[source][0]
             number, hits = value.split(",")[:2]
             lines[int(number)] = lines.get(int(number), 0) + int(float(hits))
         elif record == "BRDA" and source:
+            branches = out[source][1]
             line, block, branch, taken = value.split(",")[:4]
             count = 0 if taken == "-" else int(float(taken))
             key = (line, block, branch)
             branches[key] = branches.get(key, 0) + count
         elif record == "end_of_record":
-            source = ""
+            source = ""  # pragma: no mutate -- None is as false: no file is open
     return out
 
 
@@ -172,24 +174,49 @@ def summary(data: Lcov) -> dict[str, object]:
     }
 
 
-def place(source: Path, target: Path, red: list[str]) -> None:
-    """Copy one file in, unless the same name already holds other bytes."""
-    if target.exists():
-        if not filecmp.cmp(source, target, shallow=False):
-            red.append(f"{target.name}: two rows wrote it with different contents")
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, target)
+class Gathering:
+    """The files placed so far, each by the row that wrote it, and the defects."""
+
+    def __init__(self) -> None:
+        """Start with nothing placed and nothing red."""
+        self.red: list[str] = []
+        self.wrote: dict[Path, str] = {}
+
+    def place(self, source: Path, target: Path, row: str) -> None:
+        """Copy one of `row`'s files in, unless its name holds other bytes."""
+        if target.exists():
+            if not filecmp.cmp(
+                source,
+                target,
+                shallow=False,  # pragma: no mutate -- filecmp reads it only for its truth, and None is false
+            ):
+                self.red.append(f"{target.name}: {self.clash(target, row)}")
+            return
+        target.parent.mkdir(exist_ok=True)
+        shutil.copyfile(source, target)
+        self.wrote[target] = row
+
+    def clash(self, target: Path, row: str) -> str:
+        """Say what wrote `target` before `row`.
+
+        Returns:
+            The clash, in words.
+
+        """
+        if target not in self.wrote:
+            return f"the run directory already held it, and row {row} wrote other bytes"
+        if self.wrote[target] == row:
+            return f"row {row} wrote it twice, with different contents"
+        return f"rows {self.wrote[target]} and {row} wrote it with different contents"
 
 
-def gather(row: Path, run: Path, red: list[str]) -> None:
+def gather(row: Path, run: Path, gathering: Gathering) -> None:
     """Copy one row's side-by-side files in: the rc file, Python and Go data."""
     if (row / "coverage.rc").is_file():
-        place(row / "coverage.rc", run / "coverage.rc", red)
+        gathering.place(row / "coverage.rc", run / "coverage.rc", row.name)
     for sub in ("python", "go"):
-        files = sorted((row / sub).glob("*")) if (row / sub).is_dir() else []
-        for file in (f for f in files if f.is_file()):
-            place(file, run / sub / file.name, red)
+        for file in (f for f in sorted((row / sub).glob("*")) if f.is_file()):
+            gathering.place(file, run / sub / file.name, row.name)
     if (row / "rust").is_dir():
         (run / "rust").mkdir(exist_ok=True)
 
@@ -214,11 +241,14 @@ def merged_files(paths: list[Path]) -> Lcov:
     """
     data: Lcov = {}
     for path in paths:
-        merge_lcov(data, read_lcov(path.read_text("utf-8")))
+        merge_lcov(
+            data,
+            read_lcov(path.read_text()),
+        )
     return data
 
 
-def plpgsql(rows: list[Path], run: Path, red: list[str]) -> None:
+def plpgsql(rows: list[Path], run: Path, gathering: Gathering) -> None:
     """Gather every row's PL/pgSQL reports into one directory."""
     singles = [row / "plpgsql-coverage.json" for row in rows]
     singles = [p for p in singles if p.is_file()]
@@ -227,13 +257,16 @@ def plpgsql(rows: list[Path], run: Path, red: list[str]) -> None:
         mine = row / "plpgsql-coverage"
         for file in sorted(mine.iterdir()) if mine.is_dir() else []:
             if file.is_file():
-                place(file, into / file.name, red)
+                gathering.place(file, into / file.name, row.name)
     for single in singles:
-        place(single, into / f"{single.parent.name}.json", red)
+        name = single.parent.name
+        gathering.place(single, into / f"{name}.json", name)
     if len(singles) == 1 and not any(
         (row / "plpgsql-coverage").is_dir() for row in rows
     ):
-        place(singles[0], run / "plpgsql-coverage.json", red)
+        gathering.place(
+            singles[0], run / "plpgsql-coverage.json", singles[0].parent.name
+        )
 
 
 def merge(rows: list[Path], run: Path) -> list[str]:
@@ -243,26 +276,26 @@ def merge(rows: list[Path], run: Path) -> list[str]:
         One line per defect; empty when the run directory is whole.
 
     """
-    red: list[str] = []
+    gathering = Gathering()
     run.mkdir(parents=True, exist_ok=True)
     for row in rows:
-        gather(row, run, red)
+        gather(row, run, gathering)
     tasks = sorted({p.parent.name for row in rows for p in row.glob(TS_REPORTS)})
     for task in tasks:
         reports = [row / "typescript" / task / "lcov.info" for row in rows]
         typescript = merged_files([path for path in reports if path.is_file()])
         into = run / "typescript" / task
         into.mkdir(parents=True, exist_ok=True)
-        (into / "lcov.info").write_text(write_lcov(typescript), "utf-8")
+        (into / "lcov.info").write_text(write_lcov(typescript))
         (into / "coverage-summary.json").write_text(
-            json.dumps(summary(typescript), sort_keys=True), "utf-8"
+            json.dumps(summary(typescript), sort_keys=True)
         )
     rust = merged(rows, "rust-lcov.info")
     if rust is not None:
         (run / "rust").mkdir(exist_ok=True)
-        (run / "rust-lcov.info").write_text(write_lcov(rust), "utf-8")
-    plpgsql(rows, run, red)
-    return red
+        (run / "rust-lcov.info").write_text(write_lcov(rust))
+    plpgsql(rows, run, gathering)
+    return gathering.red
 
 
 class Args(argparse.Namespace):
@@ -284,7 +317,10 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("rows", metavar="ROWS_DIR")
     parser.add_argument("run", metavar="RUN_DIR")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     rows_dir, run = Path(args.rows), Path(args.run)
     rows = (
         sorted(p for p in rows_dir.iterdir() if p.is_dir()) if rows_dir.is_dir() else []

@@ -38,7 +38,7 @@ BELT = CANON / "mise"
 BASH = support.tool("bash")
 GIT = support.tool("git")
 ANSWERS = decoded.as_object(
-    decoded.load_json((CANON / ".bestpractices.json").read_text(encoding="utf-8")),
+    decoded.load_json((CANON / ".bestpractices.json").read_text()),
     ".bestpractices.json",
 )
 REPO = "monumental-archive/example"
@@ -63,7 +63,7 @@ printf '\\n%s' "${PLANT_CODE}"
 """
 
 
-BODY = support.task_file("audit:bestpractices").read_text(encoding="utf-8")
+BODY = support.task_file("audit:bestpractices").read_text()
 
 
 def published(edit: dict[str, object] | None = None) -> dict[str, object]:
@@ -141,14 +141,13 @@ def run(
         tree.mkdir()
         bin_dir.mkdir()
         stub = bin_dir / "curl"
-        stub.write_text(CURL_STUB, encoding="utf-8")
+        stub.write_text(CURL_STUB)
         stub.chmod(0o755)
         planted = root / "entry.json"
         if entry is None:
             entry = published()
         planted.write_text(
             entry if isinstance(entry, str) else json.dumps(entry),
-            encoding="utf-8",
         )
         log = root / "log"
         log.touch()
@@ -164,10 +163,10 @@ def run(
         subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
         if answers:
             (tree / ".bestpractices.json").write_text(
-                json.dumps(ANSWERS, indent=2) + "\n", encoding="utf-8"
+                json.dumps(ANSWERS, indent=2) + "\n"
             )
         if readme is not None:
-            (tree / "README.md").write_text(readme, encoding="utf-8")
+            (tree / "README.md").write_text(readme)
         subprocess.run([GIT, "add", "-A"], cwd=tree, env=environ, check=True)
         if bulk:
             track_bulk(tree, bulk, environ)
@@ -178,9 +177,8 @@ def run(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
-        return done, log.read_text(encoding="utf-8")
+        return done, log.read_text()
 
 
 # The shapes the leg passes or skips clean, by name.
@@ -507,7 +505,7 @@ def test_no_curl_is_red(
     """The fetch is curl's; without it the leg cannot ask."""
     with tempfile.TemporaryDirectory() as tmp:
         readme = Path(tmp) / "README.md"
-        readme.write_text(README, encoding="utf-8")
+        readme.write_text(README)
         monkeypatch.setattr(shutil, "which", support.answers_none)
         status = drift.main([".bestpractices.json", REPO, str(readme)])
         err = capfd.readouterr().err
@@ -520,7 +518,7 @@ def test_a_file_answer_that_is_not_a_string_is_refused(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The file's answers are strings or null, read once (#1681)."""
-    with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as handle:
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
         handle.write('{"name": 1, "test_most_status": true}')
         handle.flush()
         assert drift.compare(handle.name, REPO, ID, "{}") == 1
@@ -541,7 +539,7 @@ ASKED = [
 ]
 FETCHER = """\
 import json, os, sys
-with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+with open(os.environ["STUB_LOG"], "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
 sys.stdout.write(os.environ["STUB_OUT"])
 sys.exit(int(os.environ["STUB_RC"]))
@@ -558,13 +556,11 @@ class Site:
         bin_dir = root / "bin"
         bin_dir.mkdir()
         self.curl = bin_dir / "curl"
-        self.curl.write_text(f"#!{sys.executable}\n{FETCHER}", encoding="utf-8")
+        self.curl.write_text(f"#!{sys.executable}\n{FETCHER}")
         self.curl.chmod(0o755)
         self.log = root / "log"
-        (root / ".bestpractices.json").write_text(
-            json.dumps(ANSWERS, indent=2) + "\n", encoding="utf-8"
-        )
-        (root / "README.md").write_text(README, encoding="utf-8")
+        (root / ".bestpractices.json").write_text(json.dumps(ANSWERS, indent=2) + "\n")
+        (root / "README.md").write_text(README)
         monkeypatch.setenv("PATH", str(bin_dir))
         monkeypatch.setenv("STUB_LOG", str(self.log))
         monkeypatch.chdir(root)
@@ -584,7 +580,7 @@ class Site:
         """
         if not self.log.exists():
             return []
-        lines = self.log.read_text(encoding="utf-8").splitlines()
+        lines = self.log.read_text().splitlines()
         return [decoded.load_json(line) for line in lines]
 
 
@@ -699,9 +695,7 @@ def test_in_process_two_entries_on_one_readme_are_red(
     site: Site, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Named under the repository, with both entries; nothing asked."""
-    (site.root / "README.md").write_text(
-        README + README.replace(ID, "16735"), encoding="utf-8"
-    )
+    (site.root / "README.md").write_text(README + README.replace(ID, "16735"))
     status = audited(site)
     said = (
         f"audit:bestpractices: {REPO}: cannot tell which entry to compare\n"
@@ -722,7 +716,7 @@ def test_in_process_no_shield_is_skipped_by_name(
     text: str, readme: str, site: Site, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Nothing to compare, said on stdout; nothing asked."""
-    (site.root / "README.md").write_text(text, encoding="utf-8")
+    (site.root / "README.md").write_text(text)
     status = audited(site, readme)
     said = f"audit:bestpractices: {REPO}: {SKIPPED}\n"
     assert (status, *capfd.readouterr()) == (0, said, "")
@@ -814,7 +808,7 @@ def test_an_unreadable_file_is_named_by_its_path(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The file that is not JSON is the one named."""
-    with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as handle:
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
         handle.write("{")
         handle.flush()
         assert drift.compare(handle.name, REPO, ID, "{}") == 1

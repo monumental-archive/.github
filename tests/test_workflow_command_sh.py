@@ -278,7 +278,7 @@ def findings(root: Path) -> list[str]:
     """
     out: list[str] = []
     for rel in held_files(root):
-        text = (root / rel).read_text(encoding="utf-8")
+        text = (root / rel).read_text()
         yaml = rel.suffix in {".yml", ".yaml"}
         for unit in run_units(root / rel) if yaml else units(rel, text):
             code = [(n, ln) for n, ln in unit if not ln.lstrip().startswith("#")]

@@ -18,6 +18,7 @@ header, so the text linters would read it as text.
 from __future__ import annotations
 
 import gzip
+import json
 import pathlib
 import re
 import shutil
@@ -25,14 +26,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
+
+import pytest
 
 from belt import decoded, queue_head, workflow_yaml
 from belt.testing.typed_pytest import fixture
 from tests import support
-
-if TYPE_CHECKING:
-    import pytest
 
 HERE = support.MISE
 # A workflow step runs the command outside mise, so its findings carry
@@ -189,21 +189,18 @@ class Repos:
         )
 
 
-def step_env(ref: str, base: str, group: str, *, env: support.Env) -> dict[str, str]:
-    """Build the environment the gate step hands the helper.
+def event_file(where: pathlib.Path, ref: str, base: str, group: str) -> str:
+    """Write the merge group's event file, as the runner does.
 
     Returns:
-        The environment.
+        Its path, as `GITHUB_EVENT_PATH` names it.
 
     """
-    environ = scrubbed(env=env)
-    environ.update({
-        "ORG_QUEUE_REF": ref,
-        "ORG_QUEUE_BASE": base,
-        "ORG_QUEUE_GROUP": group,
-        "ORG_QUEUE_TOKEN": "not-a-real-token",
-    })
-    return environ
+    path = where / "event.json"
+    queued: dict[str, str] = {"base_sha": base, "head_sha": group, "head_ref": ref}
+    event: dict[str, object] = {"action": "checks_requested", "merge_group": queued}
+    path.write_text(json.dumps(event), encoding="utf-8")
+    return str(path)
 
 
 class Queued(NamedTuple):
@@ -223,8 +220,10 @@ def as_the_step(
 ) -> None:
     """Set the step's world in a checkout, as the step runs it (#1697)."""
     monkeypatch.setattr(sys, "argv", [STEP])
-    for name, value in step_env(*queued, env=env).items():
+    for name, value in scrubbed(env=env).items():
         monkeypatch.setenv(name, value)
+    monkeypatch.setenv("ORG_QUEUE_TOKEN", "not-a-real-token")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", event_file(cwd.parent, *queued))
     monkeypatch.chdir(cwd)
 
 
@@ -645,11 +644,126 @@ def test_the_step_runs_on_merge_group_only_as_one_line() -> None:
     (run,) = [r for r in workflow_yaml.runs(CI) if r.path == f"jobs/gate/steps/{at}"]
     assert run.text == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" queue-head'
     assert run.style == "single"
+    # The group comes from the event file (#2454): the token alone is set.
     env = decoded.as_object(step["env"], "env")
-    for key, value in (
-        ("ORG_QUEUE_BASE", "github.event.merge_group.base_sha"),
-        ("ORG_QUEUE_GROUP", "github.event.merge_group.head_sha"),
-        ("ORG_QUEUE_REF", "github.event.merge_group.head_ref"),
-        ("ORG_QUEUE_TOKEN", "github.token"),
-    ):
-        assert f"${{{{ {value} }}}}" == env[key]
+    assert env == {"ORG_QUEUE_TOKEN": "${{ github.token }}"}
+
+
+# group(): the merge group, from the event file, or red by name (#2454).
+def unread(
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    message: str,
+) -> None:
+    """Assert the step is red at group() with exactly this message."""
+    monkeypatch.setattr(sys, "argv", [STEP])
+    status = queue_head.main([])
+    refused((status, *capfd.readouterr()), message)
+
+
+def test_no_event_path_is_refused(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """With no GITHUB_EVENT_PATH there is no merge group to verify."""
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    unread(
+        monkeypatch,
+        capfd,
+        "GITHUB_EVENT_PATH is not set, so the merge group is unknown and unverified",
+    )
+
+
+def test_an_event_file_that_cannot_be_read_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A path with no file behind it is red, with the reason."""
+    path = tmp_path / "absent.json"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
+    unread(
+        monkeypatch,
+        capfd,
+        f"the event file {path} cannot be read, so the merge group is unknown"
+        " and unverified: No such file or directory",
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("not json", "Expecting value: line 1 column 1 (char 0)"),
+        ("[]", "the event is not an object"),
+    ],
+)
+def test_an_event_file_that_cannot_be_decoded_is_refused(
+    text: str,
+    why: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A file that is not a JSON object is red, with the reason."""
+    path = tmp_path / "event.json"
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
+    unread(
+        monkeypatch,
+        capfd,
+        f"the event file {path} cannot be decoded, so the merge group is"
+        f" unknown and unverified: {why}",
+    )
+
+
+@pytest.mark.parametrize(
+    "event",
+    [{"action": "opened"}, {"merge_group": "main"}],
+    ids=["absent", "not-an-object"],
+)
+def test_an_event_with_no_merge_group_is_refused(
+    event: dict[str, object],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Another event's file names no merge group: red."""
+    path = tmp_path / "event.json"
+    path.write_text(json.dumps(event), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
+    unread(
+        monkeypatch,
+        capfd,
+        f"the event in {path} has no merge_group, so the merge group is"
+        " unknown and unverified",
+    )
+
+
+@pytest.mark.parametrize("key", ["base_sha", "head_sha", "head_ref"])
+@pytest.mark.parametrize("value", [None, 7], ids=["absent", "not-a-string"])
+def test_a_merge_group_without_a_field_is_refused(
+    key: str,
+    value: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each of base_sha, head_sha and head_ref is needed, as a string."""
+    group: dict[str, object] = {
+        "base_sha": "a" * 40,
+        "head_sha": "b" * 40,
+        "head_ref": queue_ref(NUMBER, "a" * 40),
+    }
+    if value is None:
+        del group[key]
+    else:
+        group[key] = value
+    path = tmp_path / "event.json"
+    event: dict[str, object] = {"merge_group": group}
+    path.write_text(json.dumps(event), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
+    unread(
+        monkeypatch,
+        capfd,
+        f"the event in {path} has no merge_group.{key}, so the merge group is"
+        " unverified",
+    )

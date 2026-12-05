@@ -22,12 +22,10 @@ Exit 0 with one line, 1 with the finding naming each unsigned commit.
 """
 
 import argparse
-import shutil
 import subprocess
 
 from belt import findings
 
-GIT = shutil.which("git") or "git"
 BASE = "origin/main"
 NAME = "lint:dco"
 TRAILER = "signed-off-by:"
@@ -44,7 +42,7 @@ def git(*args: str) -> str:
 
     """
     return subprocess.run(
-        [GIT, *args], capture_output=True, text=True, check=True
+        ["git", *args], capture_output=True, text=True, check=True
     ).stdout
 
 
@@ -66,8 +64,7 @@ def signed_off(sha: str) -> bool:
         True when a `Signed-off-by:` line carries `<author email>`.
 
     """
-    email = git("log", "-1", "--format=%ae", sha).rstrip("\n")
-    body = git("log", "-1", "--format=%B", sha)
+    email, _, body = git("log", "-1", "--format=%ae%n%B", sha).partition("\n")
     return any(
         line.lower().startswith(TRAILER) and f"<{email}>" in line
         for line in body.split("\n")
@@ -84,9 +81,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt dco", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    known = subprocess.run(
-        [GIT, "rev-parse", "--verify", "-q", BASE], capture_output=True, check=False
-    )
+    known = subprocess.run(["git", "rev-parse", "--verify", BASE], capture_output=True)
     if known.returncode != 0:
         print(f"{NAME}: no {BASE}, skipped")
         return 0

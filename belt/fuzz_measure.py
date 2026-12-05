@@ -20,20 +20,21 @@ its testdata), runs inside that module on the package's path relative
 to it, with -coverpkg naming the module's packages the package imports.
 
 Both need their language's tools, which the caller checks, and run from
-the repository root. Each returns None after a finding naming the leg
-and the step, on any failure.
+the repository root. Each returns None on any failure: after a finding
+naming the leg and the step, or, where a tool asked for its output
+fails (rustc, cargo metadata, go list), with the tool's own errors
+passed through.
 """
 
-import posixpath
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from belt import decoded, findings, gate_cache_key, tracked
+from belt import decoded, findings, gate_cache_key, tracked, typed_std
 
 CARGO = "cargo"
 GO = "go"
@@ -61,11 +62,11 @@ def logged(
     """
     with log.open("wb") as out:
         status = subprocess.run(
-            argv, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, env=env, check=False
+            argv, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, env=env
         ).returncode
     if status == 0:
         return True
-    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = log.read_bytes().decode(errors="replace").splitlines()
     for line in lines[-TAIL:]:
         print(line, file=sys.stderr)
     return False
@@ -78,7 +79,7 @@ def _output(argv: list[str], cwd: str = ".") -> str | None:
         What it printed; None when it failed.
 
     """
-    done = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, text=True, check=False)
+    done = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, text=True)
     return done.stdout if done.returncode == 0 else None
 
 
@@ -91,15 +92,14 @@ def _lines(exported: str) -> tuple[object, object]:
 
     """
     try:
-        export = decoded.as_object(decoded.load_json(exported), "the export")
-        data = decoded.as_array(export["data"], "data")
-        totals = decoded.as_object(
-            decoded.as_object(data[0], "data[0]")["totals"], "totals"
-        )
-        lines = decoded.as_object(totals["lines"], "lines")
-    except decoded.UndecodableError, KeyError, IndexError:
+        export = decoded.load_json(exported)
+    except decoded.UndecodableError:
         return None, None
-    return lines.get("count"), lines.get("covered")
+    match export:
+        case {"data": [{"totals": {"lines": dict() as lines}}, *_]}:
+            return lines.get("count"), lines.get("covered")
+        case _:
+            return None, None
 
 
 @dataclass(frozen=True)
@@ -164,17 +164,17 @@ def build_dir(tools: Toolchain) -> Path | None:
     ])
     if metadata is None:
         return None
-    named = decoded.as_object(decoded.load_json(metadata), "metadata").get(
-        "target_directory"
-    )
-    if not isinstance(named, str) or not named:
-        findings.finding(
-            "",
-            "cargo metadata named no target_directory for fuzz/ — nowhere to"
-            " build into",
-        )
-        return None
-    return Path(named) / f"coverage-{gate_cache_key.directory_digest(tools.verbose)}"
+    match decoded.load_json(metadata):
+        case {"target_directory": str(named)} if named:
+            digest = gate_cache_key.directory_digest(tools.verbose)
+            return Path(named) / f"coverage-{digest}"
+        case _:
+            findings.finding(
+                "",
+                "cargo metadata named no target_directory for fuzz/ — nowhere to"
+                " build into",
+            )
+            return None
 
 
 def replayed(
@@ -206,7 +206,11 @@ def replayed(
     shutil.rmtree(coverage / target / "raw", ignore_errors=True)
     replay = [CARGO, "fuzz", "coverage", "-s", "none", "--target-dir", str(build)]
     try:
-        if not logged(log, ".", [*replay, target, str(corpus)]):
+        if not logged(
+            log,
+            ".",  # pragma: no mutate -- None runs in the current directory too
+            [*replay, target, str(corpus)],
+        ):
             findings.finding(
                 "",
                 f"{leg}: cargo fuzz coverage failed replaying the committed"
@@ -221,7 +225,7 @@ def replayed(
             str(build / tools.host / "release" / target),
             *sources,
         ])
-        return _lines(exported or "")
+        return (None, None) if exported is None else _lines(exported)
     finally:
         if made:
             shutil.rmtree(coverage, ignore_errors=True)
@@ -265,15 +269,12 @@ def module_of(leg: str, package: str, name: str) -> str | None:
         go.mod, `.` for the root; None after a finding when there is none.
 
     """
-    module = package
-    while not tracked.has(f"{module}/go.mod"):
-        if module == ".":
-            findings.finding(
-                "", f"{leg}: no go.mod above {package} — no module owns {name}"
-            )
-            return None
-        module = posixpath.dirname(module) or "."
-    return module
+    path = PurePosixPath(package)
+    for module in (path, *path.parents):
+        if tracked.has(f"{module}/go.mod"):
+            return str(module)
+    findings.finding("", f"{leg}: no go.mod above {package} — no module owns {name}")
+    return None
 
 
 def go(leg: str, package: str, name: str, log: Path) -> str | None:
@@ -286,12 +287,7 @@ def go(leg: str, package: str, name: str, log: Path) -> str | None:
     module = module_of(leg, package, name)
     if module is None:
         return None
-    if module == package:
-        rel = "."
-    elif module == ".":
-        rel = package
-    else:
-        rel = package.removeprefix(f"{module}/")
+    rel = PurePosixPath(package).relative_to(module)
     # The module's packages the target's package imports, itself
     # included: the code its seeds can reach.
     pkgs = _output(
@@ -334,9 +330,9 @@ def go(leg: str, package: str, name: str, log: Path) -> str | None:
                 "", f"{leg}: {name}'s seed corpus failed under measurement (above)"
             )
             return None
-        cover = _output([GO, "tool", "cover", f"-func={profile}"], module) or ""
-    totals = [str(m.group(1)).replace("%", "", 1) for m in TOTAL.finditer(cover)]
-    pct = totals[0] if totals else ""
+        cover = _output([GO, "tool", "cover", f"-func={profile}"], module)
+    total = TOTAL.search(cover) if cover else None
+    pct = typed_std.required(total, 1).removesuffix("%") if total else ""
     if not pct:
         findings.finding(
             "",

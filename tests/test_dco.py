@@ -187,3 +187,41 @@ def test_no_origin_main_is_skipped(
     tree.git("update-ref", "-d", "refs/remotes/origin/main")
     tree.commit("fix: unsigned\n")
     assert judged(capfd) == (0, "lint:dco: no origin/main, skipped\n", "")
+
+
+def test_a_sign_off_alone_in_the_subject_counts(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The whole message is read, its subject line too (#1872)."""
+    tree.commit(f"{SIGN_OFF}\n\nThe body names no one.\n")
+    assert judged(capfd) == (0, "lint:dco: 1 commits signed off\n", "")
+
+
+def test_a_file_at_origin_main_is_not_the_ref(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A path named like the base is no base: the lint skips (#1872)."""
+    tree.git("update-ref", "-d", "refs/remotes/origin/main")
+    (tree.dir / "origin").mkdir()
+    (tree.dir / "origin" / "main").write_text("")
+    assert judged(capfd) == (0, "lint:dco: no origin/main, skipped\n", "")
+
+
+def test_a_failing_git_ends_the_run(tree: Tree) -> None:
+    """A branch with no commit yet: git's refusal is raised, never a pass."""
+    tree.git("checkout", "-q", "--orphan", "unborn")
+    with pytest.raises(subprocess.CalledProcessError):
+        dco.main([])
+
+
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog and its description, the docstring's first line (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        dco.main(["--help"])
+    assert ended.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said == (
+        "usage: belt dco [-h]"
+        " lint:dco: every commit carries a sign-off matching its author."
+        " options: -h, --help show this help message and exit"
+    )

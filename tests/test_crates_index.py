@@ -35,7 +35,7 @@ def test_the_name_is_lowercased() -> None:
 
 def test_an_empty_name_has_no_record() -> None:
     """An empty name is refused, never placed at `0/`."""
-    with pytest.raises(ValueError, match="a crate with no name has no index record"):
+    with pytest.raises(ValueError, match=r"^a crate with no name has no index record$"):
         crates_index.index_path("")
 
 

@@ -34,7 +34,6 @@ Usage: belt biome {lint,fix} --org F --domains F --nursery F
 from __future__ import annotations
 
 import argparse
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -98,17 +97,6 @@ def refused(task: str, paths: list[str]) -> bool:
     return task == "lint:biome" and biome_suppressions.check(paths) != 0
 
 
-def executable() -> str:
-    """Find the belt's biome on PATH, as the run finds it.
-
-    Returns:
-        Its path; the bare name where PATH has none, for the run's own
-        error.
-
-    """
-    return shutil.which("biome") or "biome"
-
-
 def counts(report: Path) -> list[int] | None:
     """Read the counts from biome's JSON summary.
 
@@ -118,11 +106,7 @@ def counts(report: Path) -> list[int] | None:
 
     """
     try:
-        document = load_json(
-            report.read_text(
-                encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
-            )
-        )
+        document = load_json(report.read_text())
     except OSError, UndecodableError:
         return None
     summary = document.get("summary") if is_object(document) else None
@@ -148,7 +132,7 @@ def lint(paths: list[str]) -> int:
         report = Path(work) / "report.json"  # pragma: no mutate -- only biome reads it
         subprocess.run(
             [
-                executable(),
+                "biome",
                 "ci",
                 *config,
                 "--reporter=json",
@@ -156,7 +140,6 @@ def lint(paths: list[str]) -> int:
                 *paths,
             ],
             stdout=subprocess.DEVNULL,
-            check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
         )
         found = counts(report)
     if found is None:
@@ -178,8 +161,7 @@ def lint(paths: list[str]) -> int:
     errors, warnings, infos = found
     if errors + warnings + infos:
         subprocess.run(
-            [executable(), "ci", *config, *paths],
-            check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
+            ["biome", "ci", *config, *paths],
         )
         findings.finding(
             "",
@@ -199,10 +181,9 @@ def fix(paths: list[str]) -> int:
         biome's status.
 
     """
-    command = [executable(), "check", "--config-path", GENERATED, "--write", *paths]
+    command = ["biome", "check", "--config-path", GENERATED, "--write", *paths]
     return subprocess.run(
         command,
-        check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
     ).returncode
 
 

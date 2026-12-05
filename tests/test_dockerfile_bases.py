@@ -82,7 +82,7 @@ def test_bases_prints_each_external_reference(
 ) -> None:
     """Each external base, one per line, in file order; nothing else."""
     dockerfile = tmp_path / "Dockerfile"
-    dockerfile.write_text(text, encoding="utf-8")
+    dockerfile.write_text(text)
     status = dockerfile_bases.main([str(dockerfile)])
     out, err = capfd.readouterr()
     same(status, 0, err)
@@ -101,7 +101,7 @@ def test_a_from_line_naming_no_image_is_refused(
 ) -> None:
     """A FROM line with no reference refuses, never prints nothing."""
     dockerfile = tmp_path / "Dockerfile"
-    dockerfile.write_text(f"FROM {PINNED}\n{line}\n", encoding="utf-8")
+    dockerfile.write_text(f"FROM {PINNED}\n{line}\n")
     status = dockerfile_bases.main([str(dockerfile)])
     out, err = capfd.readouterr()
     same(status, dockerfile_bases.EXIT_REFUSED)
@@ -174,7 +174,7 @@ def test_each_reference_is_flushed_as_it_is_printed(
 ) -> None:
     """Each line reaches the reader before the next is printed."""
     dockerfile = tmp_path / "Dockerfile"
-    dockerfile.write_text(f"FROM {PINNED}\nFROM {BASE}\n", encoding="utf-8")
+    dockerfile.write_text(f"FROM {PINNED}\nFROM {BASE}\n")
     out = flushed()
     same(dockerfile_bases.main([str(dockerfile)]), 0)
     same(out.at, [f"{PINNED}\n", f"{PINNED}\n{BASE}\n"])
@@ -193,7 +193,7 @@ class Tree:
         for rel, text in files.items():
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         self.track(self.root)
 
 
@@ -328,6 +328,41 @@ def test_from_digests_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> No
     assert "unrecognized arguments: Dockerfile" in err, err
 
 
+def test_from_digests_help_says_what_it_holds(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the description."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        from_digests.main(["--help"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, err), (0, ""))
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    same(said[0], "usage: belt from-digests [-h]")
+    assert "Every FROM in a tracked Dockerfile is digest-pinned" in said, said
+
+
+@pytest.mark.parametrize(
+    ("files", "line"),
+    [
+        pytest.param({"README.md": "x\n"}, SKIPPED[0], id="skipped"),
+        pytest.param({"Dockerfile": f"FROM {PINNED}\n"}, f"{TASK}: ok", id="ok"),
+    ],
+)
+def test_from_digests_flushes_its_one_line(
+    tree: Tree,
+    flushed: Callable[[], support.Flushed],
+    files: dict[str, str],
+    line: str,
+) -> None:
+    """The skip and the pass are each flushed as printed."""
+    tree.plant(files)
+    out = flushed()
+    same(from_digests.main([]), 0)
+    same(out.at[-1:], [f"{line}\n"])
+
+
 TASK_ROWS = [
     pytest.param((f"FROM {PINNED}\n", 0, [f"{TASK}: ok"], []), id="pass"),
     pytest.param(
@@ -359,7 +394,6 @@ def test_the_task_file_runs_the_lint(
         env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(done.returncode, status, done.stderr)
     same((done.stdout.splitlines(), done.stderr.splitlines()), (out, err))

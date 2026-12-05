@@ -477,10 +477,10 @@ def lint_biome(
     # Installed, for a repository that declares no dependencies.
     (tree / "node_modules").mkdir()
     for name, dest in (("mise.toml", "mise.toml"), ("biome.json.stub", "biome.json")):
-        text = (SCAFFOLD / name).read_text(encoding="utf-8")
-        (tree / dest).write_text(text, encoding="utf-8")
-    (tree / "package.json").write_text(PACKAGE, encoding="utf-8")
-    (tree / "src" / "plant.ts").write_text(source, encoding="utf-8")
+        text = (SCAFFOLD / name).read_text()
+        (tree / dest).write_text(text)
+    (tree / "package.json").write_text(PACKAGE)
+    (tree / "src" / "plant.ts").write_text(source)
     environ = env()
     for argv in ([GIT, "init", "-q"], [GIT, "add", "-A"]):
         subprocess.run(argv, cwd=tree, env=environ, check=True)
@@ -506,7 +506,6 @@ def lint_biome(
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
-        check=False,
         timeout=600,
     )
     done.stdout = STYLE.sub("", done.stdout)

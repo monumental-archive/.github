@@ -236,7 +236,8 @@ jobs:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history: lint:commits checks the origin/main..HEAD range.
+          # Full history: lint:commits checks the branch's range from
+          # origin/main, and a queue entry's from its group's base.
           fetch-depth: 0
           # Tags too: checkout passes --no-tags by default even at depth
           # 0, and lint:template-pins asserts each pin names a released
@@ -254,16 +255,14 @@ jobs:
       # the queue built the group from the old head, and the gate passed
       # it under the new title. The group's tree must equal the pull
       # request's current head merged onto the group's base; anything
-      # else, or anything unverifiable, is red by name. The token is the
-      # job's own `contents: read`, for one git fetch of
+      # else, or anything unverifiable, is red by name. The group is read
+      # from the runner's event file, as lint:commits reads its base
+      # (#2454). The token is the job's own `contents: read`, for one git fetch of
       # refs/pull/<n>/head: the checkout keeps no credentials. Once per
       # run: the lint leg's (#1740), its first shard's (#2049).
       - name: A merge group is the pull request's current head
         if: ${{ matrix.leg == 'lint' && matrix.shard == 1 && github.event_name == 'merge_group' }}
         env:
-          ORG_QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
-          ORG_QUEUE_GROUP: ${{ github.event.merge_group.head_sha }}
-          ORG_QUEUE_REF: ${{ github.event.merge_group.head_ref }}
           ORG_QUEUE_TOKEN: ${{ github.token }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" queue-head'
 

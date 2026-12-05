@@ -42,7 +42,6 @@ from typing import Protocol
 
 from belt import findings, tracked
 
-GIT = shutil.which("git") or "git"
 EXIT_RED = 1
 VERSION = r"v[0-9]+\.[0-9]+\.[0-9]+"
 TAG_REF = re.compile(r"refs/tags/(v[0-9][0-9.]*)$")
@@ -73,7 +72,7 @@ class Network:
     """The live reads, one method each, so a row can stand them in."""
 
     gh: str
-    git: str = GIT
+    git: str = "git"
 
     def org_repos(self, owner: str) -> list[str] | None:
         """List the org's repositories through gh.
@@ -86,7 +85,6 @@ class Network:
             [self.gh, "api", f"orgs/{owner}/repos", "--paginate", "--jq", ".[].name"],
             capture_output=True,
             text=True,
-            check=False,  # pragma: no mutate -- a None or absent check is False too
         )
         if done.returncode != 0:
             return None
@@ -104,7 +102,6 @@ class Network:
             [self.git, "ls-remote", "--tags", url, "v[0-9]*"],
             capture_output=True,
             text=True,
-            check=False,  # pragma: no mutate -- a None or absent check is False too
         )
         found = (TAG_REF.search(line) for line in done.stdout.splitlines())
         return {m.group(1) for m in found if m is not None}
@@ -118,9 +115,7 @@ class Network:
         """
         endpoint = f"repos/{owner}/{repo}/actions/runs/{run_id}"
         done = subprocess.run(
-            [self.gh, "api", endpoint, "--jq", ".id"],
-            capture_output=True,
-            check=False,  # pragma: no mutate -- a None or absent check is False too
+            [self.gh, "api", endpoint, "--jq", ".id"], capture_output=True
         )
         return done.returncode == 0
 
@@ -275,13 +270,7 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
             ["broken, not the docs, and nothing was resolved"],
         )
         return EXIT_RED
-    texts = [
-        (top / d).read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-            errors="replace",
-        )
-        for d in docs
-    ]
+    texts = [(top / d).read_text(errors="replace") for d in docs]
     fail, releases, runs = unresolved(net, owner, repos, texts)
     if fail:
         findings.finding(

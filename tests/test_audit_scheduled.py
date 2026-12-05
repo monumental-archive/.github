@@ -63,7 +63,7 @@ class Scheduled:
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
         (self.tree / "mise").mkdir(parents=True)
-        (self.tree / "mise" / "config.toml").write_text(CONFIG, encoding="utf-8")
+        (self.tree / "mise" / "config.toml").write_text(CONFIG)
         (self.tree / ".github" / "workflows").mkdir(parents=True)
         bin_dir = support.mise_stub(self.tmp / "bin", support.listing(*BELT_AUDITS))
         self.env = self.make_env(ORG_BELT_DIR=str(BELT), ORG_PYTHON=sys.executable)
@@ -73,7 +73,6 @@ class Scheduled:
         """Plant a workflow whose one step runs one audit task."""
         (self.tree / ".github" / "workflows" / name).write_text(
             f"jobs:\n  a:\n    steps:\n      - run: mise run audit:{task}\n",
-            encoding="utf-8",
         )
 
     def run_lint(
@@ -96,7 +95,6 @@ class Scheduled:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -198,7 +196,6 @@ class OwnTasks:
         """Plant a stub whose one job calls a canon workflow by pin."""
         (self.tree / ".github" / "workflows" / name).write_text(
             f"jobs:\n  a:\n    uses: {CANON}/{callee}@{PIN}\n",
-            encoding="utf-8",
         )
 
     def run_lint(
@@ -218,7 +215,6 @@ class OwnTasks:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 

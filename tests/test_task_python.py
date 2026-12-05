@@ -90,7 +90,7 @@ def bodies(text: str) -> dict[str, str]:
         file, run = task.get("file"), task.get("run")
         if isinstance(file, str):
             path = file.replace("{{ env.ORG_BELT_DIR }}", str(CANON / "mise"))
-            out[name] = Path(path).read_text("utf-8")
+            out[name] = Path(path).read_text()
         elif isinstance(run, str):
             out[name] = run
         elif decoded.is_array(run):
@@ -187,14 +187,12 @@ def findings(texts: dict[str, str], tracked: set[str]) -> list[str]:
 def test_every_belt_task_starts_its_helpers_under_org_python() -> None:
     """The tree: no belt task starts a tracked helper any other way."""
     none: list[str] = []
-    assert none == findings(
-        {"mise/config.toml": BELT.read_text("utf-8")}, tracked_helpers()
-    )
+    assert none == findings({"mise/config.toml": BELT.read_text()}, tracked_helpers())
 
 
 def test_the_scan_reaches_the_helper_starts() -> None:
     """Not vacuous: the belt starts the launcher its way, many times."""
-    text = BELT.read_text("utf-8")
+    text = BELT.read_text()
     assert {
         "gate_surface.py",
         "embedded_shell.py",
@@ -313,7 +311,7 @@ def belt_version() -> str:
         The version `[tools]` pins.
 
     """
-    config = decoded.load_toml(BELT.read_text("utf-8"))
+    config = decoded.load_toml(BELT.read_text())
     tools = decoded.as_object(config["tools"], "tools")
     return decoded.as_str(tools["python"], "tools.python")
 
@@ -336,14 +334,13 @@ class AScratchRepositoryPinningItsOwnPython:
         assert self.own != belt_version()
         (self.repo / "mise.toml").write_text(
             f'[tools]\npython = "{self.own}"\n\n[tasks.own]\nrun = "python3 own.py"\n',
-            encoding="utf-8",
         )
         (self.tmp / "config").mkdir()
         self.data = self.tmp / "data"
         for who, version in (("belt", belt_version()), ("repo", self.own)):
             bindir = self.data / "installs" / "python" / version / "bin"
             bindir.mkdir(parents=True)
-            (bindir / "python3").write_text(STUB.format(who=who), encoding="utf-8")
+            (bindir / "python3").write_text(STUB.format(who=who))
             (bindir / "python3").chmod(0o755)
         environ = self.make_env(self.tmp)
         subprocess.run(
@@ -378,7 +375,6 @@ class AScratchRepositoryPinningItsOwnPython:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            check=False,
             timeout=120,
         )
 

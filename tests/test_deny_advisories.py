@@ -30,6 +30,8 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import decoded, deny_audit, rust_workspaces, stele_findings
 from belt import deny_advisories as da
 from belt.testing.typed_pytest import fixture
@@ -37,8 +39,6 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    import pytest
 
 BELT = support.MISE
 BASH = support.tool("bash")
@@ -79,7 +79,7 @@ def deny(
     """
 
     def write(text: str | None) -> None:
-        (tmp_path / "deny.toml").write_text(text or "", encoding="utf-8")
+        (tmp_path / "deny.toml").write_text(text or "")
         environ = env(MISE_TASK_NAME="lint:deny", ORG_FINDINGS="")
         for name, value in environ.items():
             monkeypatch.setenv(name, value)
@@ -183,7 +183,7 @@ def test_the_scaffold_is_green(
 ) -> None:
     """The stub every repository copies passes the rule it is held to."""
     assert_green(
-        (BELT.parent / "scaffold" / "deny.toml").read_text(encoding="utf-8"),
+        (BELT.parent / "scaffold" / "deny.toml").read_text(),
         capfd=capfd,
         deny=deny,
     )
@@ -197,7 +197,38 @@ def test_an_ignore_that_is_not_an_array_is_refused_by_name(
     status = da.refused("deny.toml")
     err = capfd.readouterr().err
     assert status == 1
-    assert "advisories.ignore" in err
+    assert err == "lint:deny: deny.toml: advisories.ignore is not a list\n"
+
+
+def test_an_advisories_that_is_not_a_table_is_refused_by_name(
+    capfd: pytest.CaptureFixture[str], deny: Callable[[str | None], None]
+) -> None:
+    """`advisories = "x"` is named as the key it is (#1872)."""
+    deny('advisories = "x"\n')
+    status = da.refused("deny.toml")
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", "lint:deny: deny.toml: advisories is not an object\n"),
+    )
+
+
+def test_a_file_not_utf8_is_refused_by_name(
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    deny: Callable[[str | None], None],
+) -> None:
+    """Bytes that are not UTF-8 are decoded's refusal, never a traceback.
+
+    Fails before #1872, when the file was read as text and the decode
+    error escaped the reader.
+    """
+    deny(None)
+    (tmp_path / "deny.toml").write_bytes(b"[advisories]\nignore = ['\xff']\n")
+    status = da.refused("deny.toml")
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", "lint:deny: deny.toml: not UTF-8: byte 24 cannot be decoded\n"),
+    )
 
 
 def test_each_finding_is_recorded(
@@ -207,7 +238,7 @@ def test_each_finding_is_recorded(
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "deny.toml"
         text = f'[advisories]\nignore = ["{ADVISORY}"]\n'
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         records = Path(tmp) / "findings.jsonl"
         environ = env(MISE_TASK_NAME="lint:deny", ORG_FINDINGS=str(records))
         for name, value in environ.items():
@@ -215,7 +246,7 @@ def test_each_finding_is_recorded(
         monkeypatch.chdir(tmp)
         status = da.refused("deny.toml")
         _out, _err = capfd.readouterr()
-        lines = records.read_text(encoding="utf-8").splitlines()
+        lines = records.read_text().splitlines()
     assert status == 1
     detail = [line.strip() for line in refused(ADVISORY).splitlines()[1:]]
     want: list[object] = [
@@ -323,7 +354,7 @@ class AuditDeny:
             "stele": STELE_STUB,
         }.items():
             stub = self.bin / name
-            stub.write_text(body.replace("{bash}", BASH), encoding="utf-8")
+            stub.write_text(body.replace("{bash}", BASH))
             stub.chmod(0o755)
         for tool in TOOLS:
             (self.bin / tool).symlink_to(support.tool(tool))
@@ -337,7 +368,7 @@ class AuditDeny:
     def plant(self) -> None:
         """Track a Cargo.toml, a Cargo.lock and a deny.toml."""
         for name in ("Cargo.toml", "Cargo.lock", "deny.toml"):
-            (self.root / name).write_text("# planted\n", encoding="utf-8")
+            (self.root / name).write_text("# planted\n")
         self.git("add", "Cargo.toml", "Cargo.lock", "deny.toml")
 
     def in_process(self, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -385,11 +416,7 @@ class AuditDeny:
             MISE_TASK_NAME=TASK,
         )
         done = self.in_process(env)
-        calls = (
-            self.log.read_text(encoding="utf-8").splitlines()
-            if self.log.exists()
-            else []
-        )
+        calls = self.log.read_text().splitlines() if self.log.exists() else []
         return done, calls
 
 
@@ -470,10 +497,7 @@ def test_stele_is_handed_the_scan_the_vex_and_the_lock(audit_deny: AuditDeny) ->
     assert args[args.index("--subject") + 1] == "Cargo.lock"
     scan = args[args.index("--scan") + 1]
     assert not Path(scan).exists(), "the scan outlived the task"
-    assert (
-        Path(f"{audit_deny.log}.scan").read_text(encoding="utf-8")
-        == '{"type":"diagnostic"}\n'
-    )
+    assert Path(f"{audit_deny.log}.scan").read_text() == '{"type":"diagnostic"}\n'
 
 
 def test_no_lock_prints_the_skip_line(
@@ -493,7 +517,6 @@ def test_no_lock_prints_the_skip_line(
         env=env() | overrides | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert (done.returncode, done.stdout) == (
         0,
@@ -515,3 +538,16 @@ def test_no_vex_directory_is_red_by_name(audit_deny: AuditDeny) -> None:
         " locally run: lefthook run post-checkout\n"
     )
     assert len(calls) == 0, calls
+
+
+def test_audit_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """audit:deny's command: its prog and its description (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        deny_audit.main(["--help"])
+    assert ended.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said == (
+        "usage: belt deny-audit [-h]"
+        " Judge each Rust workspace's advisories against the canon's VEX"
+        " options: -h, --help show this help message and exit"
+    )

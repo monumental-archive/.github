@@ -204,7 +204,7 @@ def real() -> str:
         The workflow as the tree holds it.
 
     """
-    return CI.read_text("utf-8")
+    return CI.read_text()
 
 
 def plant(old: str, new: str) -> str:
@@ -651,7 +651,7 @@ def test_compiler_the_real_gate_conforms() -> None:
 @pytest.mark.parametrize("path", sorted(WORKFLOWS.glob("*.yml")))
 def test_every_workflow_conforms(path: Path) -> None:
     """No workflow holds a cargo cache keyed otherwise."""
-    text = path.read_text("utf-8")
+    text = path.read_text()
     assert compiler_findings(text, path.name) == NONE
 
 

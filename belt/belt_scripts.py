@@ -5,7 +5,7 @@ A helper that runs a script beside it (a `.sh` it sources or runs, a
 with the file name as a string literal:
 
     shell(belt_scripts.script(belt, "mutants-go.sh"))
-    subprocess.run([str(script(HERE, "<script>.sh"))], check=False)
+    subprocess.run([str(script(HERE, "<script>.sh"))])
 
 belt/python_runs.py reads that literal as the run, and nothing else:
 a script named in a message, a table or the helper's own usage line

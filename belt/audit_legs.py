@@ -160,11 +160,7 @@ def recorded(root: Path, tracked: list[str], leg: str) -> str | None:
     """
     if FLOOR not in tracked:
         return f"no {FLOOR} is tracked"
-    record, _ = coverage_floor.parse(
-        (root / FLOOR).read_text(
-            encoding="utf-8",  # pragma: no mutate -- Python 3.15 is in UTF-8 mode (PEP 686): None reads utf-8; codec names are case-blind
-        )
-    )
+    record, _ = coverage_floor.parse((root / FLOOR).read_text())
     if record is None or leg in record.floors:
         return None
     return f"no {leg} line in {FLOOR}"
@@ -251,9 +247,7 @@ def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
         module = owner(package, modules)
         if module is None:
             continue
-        text = (root / path).read_text(
-            encoding="utf-8",  # pragma: no mutate -- Python 3.15 is in UTF-8 mode (PEP 686): None reads utf-8; codec names are case-blind
-        )
+        text = (root / path).read_text()
         for match in GO_FUZZ.finditer(text):
             name = str(match.group(1))
             short = name.removeprefix("Fuzz")

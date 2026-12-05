@@ -32,7 +32,9 @@ And these are asked for by name:
 - `task_run`: how mise runs a belt task's file (#1934, #2189), for a
   row that runs the task itself;
 - `flushed`: a `support.Flushed` stood in for standard output, so a row
-  can hold a line to being flushed as it is printed (#1872).
+  can hold a line to being flushed as it is printed (#1872);
+- `alive`: a child process, sleeping, for a row that needs a live pid
+  other than the runner's own (#1872).
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
 # The fixture tests run pytest on planted trees (tests/test_conftest.py,
 # tests/test_pytest_config.py).
@@ -141,7 +143,7 @@ def plant() -> support.Plant:
             real = support.CANON / name
             path.unlink(missing_ok=True)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
             if real.exists():
                 path.chmod(real.stat().st_mode & 0o7777)
         return dest
@@ -239,7 +241,7 @@ def rustc() -> support.Rustc:
 
     def written(bin_dir: Path) -> Path:
         stub = bin_dir / "rustc"
-        stub.write_text(support.RUSTC_STUB, encoding="utf-8")
+        stub.write_text(support.RUSTC_STUB)
         stub.chmod(0o755)
         return stub
 
@@ -289,7 +291,7 @@ def task_run(tmp_path_factory: pytest.TempPathFactory) -> support.TaskRunner:
         path = support.task_file(name)
         if source is not None:
             path = tmp_path_factory.mktemp("task") / path.name
-            path.write_text(source, encoding="utf-8")
+            path.write_text(source)
             path.chmod(0o755)
         return support.TaskRun(
             [bash, str(path)], {"MISE_TASK_NAME": name, "BASH_ENV": writer}
@@ -320,3 +322,22 @@ def flushed(monkeypatch: pytest.MonkeyPatch) -> Callable[[], support.Flushed]:
         return out
 
     return install
+
+
+@fixture
+def alive() -> Iterator[subprocess.Popen[bytes]]:
+    """Start a process that lives until the row ends (#1872).
+
+    A run named for a live pid. The runner's own pid is live too, but a
+    probe that sent a real signal would signal the runner, and the row
+    could not say how it ended; this child it can.
+
+    Yields:
+        The child, sleeping; killed at teardown.
+
+    """
+    with subprocess.Popen([support.tool("sleep"), "600"]) as child:
+        try:
+            yield child
+        finally:
+            child.kill()

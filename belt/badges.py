@@ -118,11 +118,7 @@ def read(path: str) -> str:
 
     """
     try:
-        return Path(
-            path
-        ).read_text(
-            encoding="utf-8",  # pragma: no mutate -- Python 3.15 is in UTF-8 mode (PEP 686): None reads utf-8; codec names are case-blind
-        )
+        return Path(path).read_text()
     except FileNotFoundError:
         return ""
 
@@ -819,7 +815,6 @@ def fix() -> int:
         return EXIT_RED
     Path(README).write_text(
         spliced(text, lines),
-        encoding="utf-8",  # pragma: no mutate -- Python 3.15 is in UTF-8 mode (PEP 686): None reads utf-8; codec names are case-blind
     )
     count = sum(any(host in line for host in COUNTED) for line in lines)
     print(f"{FIX}: rendered {count} line(s) into README.md", flush=True)

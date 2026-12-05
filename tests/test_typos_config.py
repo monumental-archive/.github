@@ -88,7 +88,7 @@ def typos_at(
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / path
         target.parent.mkdir(parents=True)
-        target.write_text(text + "\n", encoding="utf-8")
+        target.write_text(text + "\n")
         args = [TYPOS, "--isolated", "--force-exclude"]
         if belt:
             args += ["-c", str(CONFIG)]
@@ -96,7 +96,6 @@ def typos_at(
             [*args, path],
             capture_output=True,
             text=True,
-            check=False,
             cwd=tmp,
         )
 
@@ -110,7 +109,7 @@ def typos(text: str, *, belt: bool = True) -> subprocess.CompletedProcess[str]:
     """
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "input.md"
-        target.write_text(text + "\n", encoding="utf-8")
+        target.write_text(text + "\n")
         args = [TYPOS, "--isolated"]
         if belt:
             args += ["-c", str(CONFIG)]
@@ -118,7 +117,6 @@ def typos(text: str, *, belt: bool = True) -> subprocess.CompletedProcess[str]:
             [*args, str(target)],
             capture_output=True,
             text=True,
-            check=False,
             cwd=tmp,
         )
 
@@ -152,7 +150,7 @@ def test_the_release_sha_passes() -> None:
 
 def test_the_release_changelog_line_passes() -> None:
     """The release PR's CHANGELOG line, verbatim from the fixture."""
-    assert_green(CHANGELOG_LINE.read_text(encoding="utf-8").rstrip("\n"))
+    assert_green(CHANGELOG_LINE.read_text().rstrip("\n"))
 
 
 @pytest.mark.parametrize("token", BY_POSITION)
