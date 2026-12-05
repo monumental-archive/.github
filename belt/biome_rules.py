@@ -10,11 +10,12 @@ whatever the repo is. Only the pinned version's published schema knows
 what biome ships, so this reads it: network, an audit, never the gate.
 
   no config at CONFIG: not a tree the belt's biome serves, a skip;
-  no biome, or `biome --version` fails: red, by name;
-  `biome --version` gives no `X.Y.Z`: a skip, by name;
+  no biome, or `biome --version` fails or gives no `Version: X.Y.Z`:
+  red, by name;
   the version's schema cannot be fetched: a skip, by name;
   the schema is not one this reads: red, by name;
   a nursery rule the config does not name: red, each one listed;
+  with a table at TABLE, a row of the wrong shape: red, by name;
   with a table at TABLE, a domain it does not name: red, each listed;
   otherwise the count of nursery rules, all named.
 
@@ -23,18 +24,20 @@ Usage:
 
 Exit 0 on a skip or all named, 1 on a finding, 2 on a usage error.
 Stdlib only, and biome on PATH.
+
+The version, the table and the config's nursery block are read by
+their owners' one reader each (#2448): belt/biome_domains.py's
+`version`, `domains` and `nursery_block`.
 """
 
 from __future__ import annotations
 
 import argparse
-import re
 import shutil
-import subprocess
 import urllib.error
 from pathlib import Path
 
-from belt import decoded, findings, typed_std
+from belt import biome_domains, decoded, findings, typed_std
 
 EXIT_RED = 1
 # The belt's biome, as PATH answers it.
@@ -42,7 +45,6 @@ BIOME = shutil.which("biome") or "biome"
 # Where biome publishes each version's configuration schema.
 SCHEMAS = "https://biomejs.dev/schemas/{version}/schema.json"
 FETCH_SECONDS = 60
-VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 RULES_ADVICE = (
     "add them to mise/biome-org.json — an unnamed nursery rule is simply not enforced",
 )
@@ -52,20 +54,6 @@ DOMAINS_ADVICE = (
 )
 # Nursery's group-level switches, not rules.
 SWITCHES = frozenset({"recommended", "preset"})
-
-
-def version_of(output: str) -> str | None:
-    """Read the version `biome --version` printed (`Version: X.Y.Z`).
-
-    Returns:
-        The version, or None when the output is not one `X.Y.Z`.
-
-    """
-    match output.split():
-        case [_, version] if VERSION.fullmatch(version):
-            return version
-        case _:
-            return None
 
 
 def fetch(url: str) -> bytes | None:
@@ -138,23 +126,7 @@ def named_rules(config: str) -> set[str]:
 
     """
     doc = decoded.as_object(decoded.load_json(config), "the config")
-    linter = decoded.as_object(doc.get("linter", {}), "linter")
-    rules = decoded.as_object(linter.get("rules", {}), "linter.rules")
-    return set(decoded.as_object(rules.get("nursery", {}), "linter.rules.nursery"))
-
-
-def named_domains(table: str) -> set[str]:
-    """List the domains the table's rows name: each row's first column.
-
-    Returns:
-        The domains; comment and blank lines name none.
-
-    """
-    return {
-        line.partition("\t")[0]
-        for line in table.splitlines()
-        if line and not line.startswith("#")
-    }
+    return set(biome_domains.nursery_block(doc))
 
 
 class Args(argparse.Namespace):
@@ -168,7 +140,8 @@ def judge(version: str, schema: bytes, args: Args) -> int:
     """Hold the schema against the config and the table.
 
     A schema or config this does not read raises decoded's
-    UndecodableError, for the caller to record.
+    UndecodableError, and a malformed table row biome_domains'
+    TableError, for the caller to record.
 
     Returns:
         0 when every rule and domain is named, EXIT_RED otherwise.
@@ -191,11 +164,7 @@ def judge(version: str, schema: bytes, args: Args) -> int:
         )
         return EXIT_RED
     if args.table.is_file():
-        recorded = named_domains(
-            args.table.read_text(
-                encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
-            )
-        )
+        recorded = {row.name for row in biome_domains.domains(args.table)}
         unnamed = [d for d in shipped_domains(defs) if d not in recorded]
         if unnamed:
             findings.finding(
@@ -208,37 +177,6 @@ def judge(version: str, schema: bytes, args: Args) -> int:
         f"{task}: all {len(upstream)} nursery rules of {version} are named", flush=True
     )
     return 0
-
-
-def asked(task: str) -> str | int:
-    """Ask the belt's biome its version.
-
-    Returns:
-        The version; or the task's status when there is none to judge:
-        EXIT_RED for no biome or a failing one, 0 for an unreadable line.
-
-    """
-    try:
-        ran = subprocess.run(
-            [BIOME, "--version"],
-            capture_output=True,
-            text=True,
-            check=False,  # pragma: no mutate -- None and no check are False too
-        )
-    except FileNotFoundError:
-        findings.finding("", "biome is not on PATH")
-        return EXIT_RED
-    if ran.returncode:
-        findings.finding("", f"biome --version exited {ran.returncode}")
-        return EXIT_RED
-    version = version_of(ran.stdout)
-    if version is None:
-        print(
-            f"{task}: cannot read a version from `biome --version`, skipped",
-            flush=True,
-        )
-        return 0
-    return version
 
 
 def main(argv: list[str]) -> int:
@@ -263,9 +201,11 @@ def main(argv: list[str]) -> int:
     if not args.config.is_file():
         print(f"{task}: no belt biome config, skipped", flush=True)
         return 0
-    version = asked(task)
-    if isinstance(version, int):
-        return version
+    try:
+        version = biome_domains.version(BIOME)
+    except biome_domains.VersionError as err:
+        findings.finding("", str(err))
+        return EXIT_RED
     schema = fetch(SCHEMAS.format(version=version))
     if schema is None:
         print(f"{task}: schema for {version} unreachable, skipped", flush=True)
@@ -274,4 +214,7 @@ def main(argv: list[str]) -> int:
         return judge(version, schema, args)
     except decoded.UndecodableError as err:
         findings.finding("", f"biome {version}: {err}")
+        return EXIT_RED
+    except biome_domains.TableError as err:
+        findings.finding("", str(err))
         return EXIT_RED

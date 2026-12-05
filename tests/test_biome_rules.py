@@ -4,9 +4,10 @@ Each row plants an org config, a domain table, a stub `biome` that
 prints the row's version line and exits with its status, and a schema
 served from 127.0.0.1 standing in for biomejs.dev, then asserts the
 exit status and every line printed: the skip with no config, no biome,
-a failing or unreadable `--version`, an unreachable schema, a schema
-this does not read, an unnamed nursery rule, an unnamed domain, and
-everything named, under `$defs` and the older `definitions`. One row
+a failing or unreadable `--version` (red, #2448), an unreachable
+schema, a schema this does not read, a malformed table row, an unnamed
+nursery rule, an unnamed domain, and everything named, under `$defs`
+and the older `definitions`. One row
 runs the task's own file; the rest call the command's `main` in this
 process.
 """
@@ -204,7 +205,8 @@ def test_no_config_skips(planted: Planted, capfd: pytest.CaptureFixture[str]) ->
 def test_no_biome_is_red(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
     """No biome to ask: red by name."""
     planted.biome.unlink()
-    same(run(planted, capfd), (1, "", f"{TASK}: biome is not on PATH\n"))
+    said = f"{TASK}: biome --version cannot start: No such file or directory\n"
+    same(run(planted, capfd), (1, "", said))
 
 
 def test_a_failing_version_is_red(
@@ -220,13 +222,14 @@ def test_a_failing_version_is_red(
     ["", f"{VERSION}\n", "Version: 2.5\n", "Version: nightly\n", "Version: 2.5.7 x\n"],
     ids=["nothing", "bare", "two parts", "not numbers", "three words"],
 )
-def test_an_unreadable_version_skips(
+def test_an_unreadable_version_is_red(
     output: str, planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No `Version: X.Y.Z` printed: a skip, by name."""
+    """No `Version: X.Y.Z` printed: red, what it printed named (#2448)."""
     planted.says(output, 0)
-    said = f"{TASK}: cannot read a version from `biome --version`, skipped\n"
-    same(run(planted, capfd), (0, said, ""))
+    printed = output.strip()
+    said = f'{TASK}: biome --version printed "{printed}", not "Version: X.Y.Z"\n'
+    same(run(planted, capfd), (1, "", said))
 
 
 @pytest.mark.parametrize("refused", [False, True], ids=["404", "no server"])
@@ -426,9 +429,17 @@ def test_each_part_of_the_config_is_named(
     same(run(planted, capfd), (1, "", f"{TASK}: biome {VERSION}: {error}\n"))
 
 
-def test_a_table_names_its_first_column_only() -> None:
-    """Comments and blank lines name nothing; a row names its first field."""
-    same(biome_rules.named_domains("# a note\n\nreact\tidentity\n"), {"react"})
+def test_a_malformed_table_row_is_red_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A row the domain reader refuses: red, its file, line and text (#2448)."""
+    planted.publish(schema(["useA"], ["react"]))
+    planted.table.write_text("# a note\n\nreact\tidentity\n", encoding="utf-8")
+    said = (
+        f"{TASK}: {planted.table}:3: an identity row has four columns:"
+        " react\tidentity\n"
+    )
+    same(run(planted, capfd), (1, "", said))
 
 
 def test_the_fetch_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -474,16 +485,6 @@ def test_a_skip_with_no_config_is_flushed(
     planted.config.unlink()
     out = flushed()
     same(flushed_line(planted, out), f"{TASK}: no belt biome config, skipped\n")
-
-
-def test_a_skip_on_an_unreadable_version_is_flushed(
-    planted: Planted, flushed: Callable[[], support.Flushed]
-) -> None:
-    """The skip line is out before the task goes on."""
-    planted.says("nightly\n", 0)
-    out = flushed()
-    said = f"{TASK}: cannot read a version from `biome --version`, skipped\n"
-    same(flushed_line(planted, out), said)
 
 
 def test_a_skip_on_an_unreachable_schema_is_flushed(
