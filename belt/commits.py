@@ -56,12 +56,12 @@ class Args(argparse.Namespace):
     commit_file: str | None
 
 
-def composed(rules: str, scopes: str) -> str:
+def composed(rules: str, scopes: str | None) -> str:
     """Compose the delivered rules with the repository's scope list.
 
     Returns:
         The config committed is given: the rules, then, when `scopes` is
-        not empty, an `allowed_scopes` list of each comma-separated
+        set and not empty, an `allowed_scopes` list of each comma-separated
         token, trimmed, blanks dropped.
 
     Raises:
@@ -97,7 +97,7 @@ def git(*args: str) -> subprocess.CompletedProcess[str]:
         [typed_std.on_path("git"), *args],
         capture_output=True,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
 
 
@@ -112,7 +112,7 @@ def run(config: Path, *args: str, message: str | None = None) -> int:
         [typed_std.on_path("committed"), "--config", str(config), *args],
         input=message,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
     ).returncode
 
 
@@ -124,18 +124,19 @@ def branch(config: Path) -> int:
         committed's own status over a branch range.
 
     """
-    if git("rev-parse", "--verify", "-q", "origin/main").returncode != 0:
+    if git("rev-parse", "--verify", "origin/main").returncode != 0:
         print("lint:commits: no origin/main, skipped")
         return 0
     if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
         shas = git("rev-list", "origin/main..HEAD").stdout.split()
-        status = 0
-        for sha in shas:
-            subject = git("log", "-1", "--format=%s", sha).stdout
-            if run(config, "--commit-file", "-", message=subject) != 0:
-                status = 1
-        if status:
-            return status
+        subjects = [git("log", "-1", "--format=%s", sha).stdout for sha in shas]
+        refused = [
+            subject
+            for subject in subjects
+            if run(config, "--commit-file", "-", message=subject) != 0
+        ]
+        if refused:
+            return 1
         print(f"lint:commits: {len(shas)} queued squash subject(s) hold the canon")
         return 0
     parents = git("rev-list", "--parents", "-n", "1", "HEAD").stdout.split()
@@ -158,11 +159,16 @@ def main(argv: list[str]) -> int:
         "--commit-file",
         help="check this one message; without it, the branch's range",
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     try:
         config = composed(
-            RULES.read_text(encoding="utf-8"),
-            os.environ.get("ORG_COMMIT_SCOPES", ""),
+            RULES.read_text(
+                encoding="utf-8",  # pragma: no mutate -- UTF-8 mode; codecs case-blind
+            ),
+            os.environ.get("ORG_COMMIT_SCOPES"),
         )
     except NotAScopeError as err:
         findings.finding(
@@ -172,8 +178,11 @@ def main(argv: list[str]) -> int:
         )
         return 1
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "committed.toml"
-        path.write_text(config, encoding="utf-8")
+        path = Path(tmp) / "committed.toml"  # pragma: no mutate -- a name nothing reads
+        path.write_text(
+            config,
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 mode; codecs case-blind
+        )
         if args.commit_file is not None:
             return run(path, "--commit-file", args.commit_file)
         return branch(path)

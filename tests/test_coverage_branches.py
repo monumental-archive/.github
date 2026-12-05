@@ -12,23 +12,31 @@ extension and `llvm-cov` with the numbers the row planted, and logs
 every `llvm-cov` call with the toolchain it ran under, so a row can
 assert which flags reached it.
 
+The in-process rows call `belt coverage-branches`'s `main` itself,
+the floor read for real and the measurement a stand-in, so mutation
+sees what they judge (#1872).
+
 Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
 """
 
 import os
 import subprocess
+import sys
 import tempfile
 from decimal import Decimal
 from pathlib import Path
-from typing import TypedDict, Unpack
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
 
+from belt import coverage_branches, coverage_measure, gate_cache_key
 from belt import coverage_floor as cf
-from belt import gate_cache_key
 from belt.testing.typed_pytest import fixture
 from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 CANON = support.CANON
 BELT = CANON / "mise"
@@ -584,3 +592,140 @@ def test_a_pre_filled_directory_is_never_measured_into(
     (used,) = targets(tree)
     assert Path(used) not in planted
     assert not (Path(used) / "old-compiler-test").exists()
+
+
+# `main` in this process (#1872): the floor is read for real from the
+# working directory, and `belt coverage-measure`'s `main` is a stand-in
+# that records its argv and prints the row's measurement.
+class Measured:
+    """A planted floor and a stand-in measurement, from the working directory."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Run from `tmp_path`, with nothing measured yet."""
+        self.calls: list[list[str]] = []
+        self.out = ""
+        self.status = 0
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(coverage_measure, "main", self.measure)
+
+    def measure(self, argv: list[str]) -> int:
+        """Stand in for `belt coverage-measure`'s `main`.
+
+        Returns:
+            The row's status for the measurement.
+
+        """
+        self.calls.append(argv)
+        sys.stdout.write(self.out)
+        return self.status
+
+    def run(self, floor: str, out: str) -> tuple[int, list[list[str]]]:
+        """Plant `floor`, measure `out`, and call `main`.
+
+        Returns:
+            The status, and each measurement's argv.
+
+        """
+        Path(".coverage-floor").write_text(floor, encoding="utf-8")
+        self.out = out
+        return coverage_branches.main([]), self.calls
+
+
+@fixture
+def measured(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+) -> Measured:
+    """Give each row its own Measured, running as the audit.
+
+    Returns:
+        The row's Measured.
+
+    """
+    as_task(TASK)
+    return Measured(tmp_path, monkeypatch)
+
+
+ASKED = [[TASK, "rust-branches"]]
+NO_FIGURE = (
+    f"{TASK}: the measurement printed no rust-branches figure — a check that"
+    " reads nothing must not pass\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("out", "figure"),
+    [("rust-branches 75.5\n", "75.5"), ("rust-branches 70.0\n", "70.0")],
+)
+def test_in_process_a_figure_at_or_above_holds(
+    out: str, figure: str, measured: Measured, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """At the floor holds, as above it does: the floor is the least it may be."""
+    assert measured.run(MAIN + BRANCH, out) == (0, ASKED)
+    assert capfd.readouterr() == (
+        f"{TASK}: rust-branches holds its floor 70.0 ({figure}%)\n",
+        "",
+    )
+
+
+def test_in_process_below_the_floor_is_red_by_name(
+    measured: Measured, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One tenth below: red, naming the leg, the figure and the floor."""
+    assert measured.run(MAIN + BRANCH, "rust-branches 69.9\n") == (1, ASKED)
+    assert capfd.readouterr() == (
+        "",
+        f"{TASK}: rust-branches: 69.9% is below its derived floor 70.0%\n",
+    )
+
+
+@pytest.mark.parametrize(
+    "out", ["", "rust-branches\n", "rust 75.5\n", "rust-branches lots\n"]
+)
+def test_in_process_no_figure_is_red(
+    out: str, measured: Measured, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing, the leg alone, another leg's line, or a word: no figure read."""
+    assert measured.run(MAIN + BRANCH, out) == (1, ASKED)
+    assert capfd.readouterr() == ("", NO_FIGURE)
+
+
+def test_in_process_no_line_skips_and_measures_nothing(
+    measured: Measured, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A floor with no rust-branches line: skipped by name, nothing run."""
+    assert measured.run(MAIN, "rust-branches 75.5\n") == (0, [])
+    assert capfd.readouterr() == (SKIP, "")
+
+
+def test_in_process_a_floor_off_its_record_measures_nothing(
+    measured: Measured, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A typed line is refused by the floor's reader, before any measurement."""
+    typed = MAIN + "# rust-branches measured: 72.0\nrust-branches 60.0\n"
+    assert measured.run(typed, "rust-branches 75.5\n") == (1, [])
+    out, err = capfd.readouterr()
+    assert not out
+    assert "rust-branches floor 60.0 disagrees with its own record" in err, err
+
+
+def test_in_process_a_failed_measurement_is_red(
+    measured: Measured, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The measurement's failure is the audit's, and nothing is judged."""
+    measured.status = 3
+    assert measured.run(MAIN + BRANCH, "rust-branches 75.5\n") == (1, ASKED)
+    assert capfd.readouterr() == ("", "")
+
+
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog and its description, the docstring's first line (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        coverage_branches.main(["--help"])
+    assert ended.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said.startswith(
+        "usage: belt coverage-branches [-h]"
+        " Hold the Rust branch-coverage floor on the Monday cron (#1359). "
+    ), said
