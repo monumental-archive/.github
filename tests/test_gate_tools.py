@@ -36,7 +36,6 @@ from pre-push. Every git here runs without any `GIT_*` variable.
 """
 
 import dataclasses
-import functools
 import re
 import shlex
 import subprocess
@@ -48,6 +47,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, gate_tools, python_runs, selections, typed_std
+from belt.testing.typed_functools import cache
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -289,7 +289,7 @@ DEFINITION = re.compile(r"(?ms)^(\w+)\(\) \{\n(.*?)^\}|^(\w+)\(\) \{ (.*?); \}$"
 SOURCED = re.compile(r"(?m)^\s*\.\s+\S*?([\w-]+\.sh)\b")
 
 
-@functools.cache
+@cache
 def delivered(tree: Tree) -> dict[str, str]:
     """Read the shell functions BASH_ENV delivers into every task's bash.
 
@@ -354,13 +354,13 @@ def ran(tree: Tree, name: str, seen: set[str]) -> list[tuple[str, str]]:
     return out
 
 
-@functools.cache
+@cache
 def _source(tree: Tree, name: str) -> str:
     home = tree.package if name.endswith(".py") else tree.belt
     return (home / name).read_text("utf-8")
 
 
-@functools.cache
+@cache
 def python_code(tree: Tree, name: str) -> python_runs.Runs:
     """Read a belt helper through belt/python_runs.py, the one reader.
 
@@ -371,7 +371,7 @@ def python_code(tree: Tree, name: str) -> python_runs.Runs:
     return python_runs.python_code(_source(tree, name), name)
 
 
-@functools.cache
+@cache
 def belt_imports(tree: Tree, name: str) -> list[str]:
     """Name a Python helper and every belt module it imports, transitively.
 
