@@ -813,9 +813,7 @@ def test_a_home_shellcheckrc_cannot_lower_the_org_checks(
     home.mkdir()
     (home / ".shellcheckrc").write_text("disable=SC2250\n")
     path = Path(tmp) / "wf.yml"
-    path.write_text(
-        workflow('- name: s\n  run: |\n    x=1\n    echo "$x"'),
-    )
+    path.write_text(workflow('- name: s\n  run: |\n    x=1\n    echo "$x"'))
     # The environment is built before the old one is cleared: it
     # reads the variables it keeps from this one.
     planted = env(home)
@@ -1616,7 +1614,7 @@ def test_stale_entries_are_red(
 ) -> None:
     """An entry whose body fits, or is gone, is red by its line."""
     tasks_state.debt.write_text(
-        tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30),
+        tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30)
     )
     tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=15), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
@@ -1665,7 +1663,7 @@ def test_fix_removes_stale_and_never_adds_to_a_file(
 ) -> None:
     """With a debt file, fix settles it down and leaves new bodies red."""
     tasks_state.debt.write_text(
-        tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30),
+        tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30)
     )
     tasks_state.enter(
         monkeypatch, config(tasks_state.root, lint_a=20, lint_b=17), write=True
@@ -2460,7 +2458,7 @@ def test_every_config_and_task_file_is_read(tmp_path: Path) -> None:
     for root in (one, two):
         root.mkdir()
         (root / "mise.toml").write_text(
-            config(root, lint_a=1) + '[tasks."lint:x"]\nrun = "echo"\n',
+            config(root, lint_a=1) + '[tasks."lint:x"]\nrun = "echo"\n'
         )
     undeclared = one / "mise-tasks" / "fix" / "b"
     undeclared.parent.mkdir()
