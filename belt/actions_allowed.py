@@ -89,7 +89,7 @@ def permitted(ref: str, allowed: list[str]) -> bool:
         True when some pattern permits it.
 
     """
-    owner_repo = ref.split("@", 1)[0]
+    owner_repo = ref.partition("@")[0]
     for pat in allowed:
         if pat.endswith("@*") and owner_repo == pat.removesuffix("@*"):
             return True
@@ -113,7 +113,7 @@ def lint(owner: str, files: list[str]) -> int:
     checked = 0
     for name in files:
         try:
-            text = Path(name).read_bytes().decode("utf-8", "surrogateescape")
+            text = Path(name).read_bytes().decode(errors="surrogateescape")
         except OSError as err:
             findings.finding("", f"{name}: cannot be read: {err.strerror}")
             return EXIT_RED

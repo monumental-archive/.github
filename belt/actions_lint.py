@@ -63,7 +63,7 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
     args = parser.parse_args(argv, namespace=Args())
-    canon = os.environ.get("ORG_CANON_DIR", "")
+    canon = os.environ.get("ORG_CANON_DIR")
     if not canon:
         findings.finding(
             "", "ORG_CANON_DIR is unset — no canon tree for shellcheck to follow"
