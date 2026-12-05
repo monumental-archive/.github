@@ -6,11 +6,12 @@ They share one list: the tracked files outside `vendor/` that
 shell shebang that an extension glob would miss. shfmt is handed the
 list and never walks the directory itself.
 
-- `lint`: a tracked `.shellcheckrc` refused, then shfmt at the org's
-  flags, as a diff, then every shellcheck `disable=` directive refused
-  (#2365), then shellcheck at the delivered org config
-  (`mise/shellcheckrc`). `lint:shell-embedded` reads all three from
-  here.
+- `lint`: a tracked `.shellcheckrc` refused, shfmt at the org's
+  flags, as a diff, every shellcheck `disable=` directive refused
+  (#2365), and shellcheck at the delivered org config
+  (`mise/shellcheckrc`). None needs another's result, so all four run
+  and every finding is said in one run (#2500).
+  `lint:shell-embedded` reads the last three's settings from here.
 - `fix`: shfmt at the same flags, writing in place.
 
 No shell tracked is a clean skip.
@@ -131,14 +132,16 @@ def disables(text: str, name: str) -> list[int]:
 def lint(task: str, files: list[str]) -> int:
     """Hold the files to the org's format, then to shellcheck.
 
-    A tracked `.shellcheckrc` is refused first. `--rcfile` beats
-    discovery, so the gate ignores it, but an editor's shellcheck honours
-    it, and the two would disagree.
+    A tracked `.shellcheckrc` is refused: `--rcfile` beats discovery,
+    so the gate ignores it, but an editor's shellcheck honours it, and
+    the two would disagree. Every check runs whatever an earlier one
+    found, and the lint is red once, after the last (#2500).
 
     Returns:
         0 when every check passes; 1 on a finding.
 
     """
+    red = False
     own = tracked.tracked(".shellcheckrc", "*/.shellcheckrc")
     if own:
         findings.finding(
@@ -153,24 +156,21 @@ def lint(task: str, files: list[str]) -> int:
                 ),
             ],
         )
-        return 1
+        red = True
     if subprocess.run([*SHFMT, "-d", *files], check=False).returncode != 0:
         findings.finding("", "formatting differs from the org's — run fix:shell")
-        return 1
-    directives = [
-        f"{path}:{line}"
-        for path in files
-        for line in disables(Path(path).read_text(encoding="utf-8"), path)
-    ]
-    for at in directives:
-        findings.finding(at, DISABLE)
-    if directives:
-        return 1
+        red = True
+    for path in files:
+        for line in disables(Path(path).read_text(encoding="utf-8"), path):
+            findings.finding(f"{path}:{line}", DISABLE)
+            red = True
     shellcheck = [
         typed_std.on_path("shellcheck"),
         f"--rcfile={ORG_RCFILE}",
     ]
     if subprocess.run([*shellcheck, *files], check=False).returncode != 0:
+        red = True
+    if red:
         return 1
     print(f"{task}: {len(files)} script(s) formatted and linted")
     return 0
