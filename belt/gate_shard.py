@@ -615,17 +615,23 @@ def plan(
 
 
 def label(row: dict[str, object]) -> str:
-    """Name a row for its job: the leg, its task where split, its shard.
+    """Name a row for its job: its task where split, else its leg; its shard.
 
-    A task named as its leg is (the canon's one `test`) is said once.
+    A task named as its leg is (the canon's one `test`) is said once,
+    and so is a task whose name begins with its leg's and a colon
+    (#2407): `test:unit` already says its leg.
 
     Returns:
-        `lint 2/4`, `test`, `test 3/8`, `test test:unit`,
-        `test test:unit 3/4`.
+        `lint 2/4`, `test`, `test 3/8`, `test:unit`, `test:unit 3/4`.
 
     """
     leg, task, at, of = row["leg"], row["task"], row["shard"], row["of"]
-    name = str(leg) if task in {leg, f"ci:{leg}"} else f"{leg} {task}"
+    if task in {leg, f"ci:{leg}"}:
+        name = str(leg)
+    elif str(task).startswith(f"{leg}:"):
+        name = str(task)
+    else:
+        name = f"{leg} {task}"
     return f"{name} {at}/{of}" if of != 1 else name
 
 

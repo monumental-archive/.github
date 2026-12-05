@@ -283,8 +283,8 @@ def test_rows_are_merged_by_leg() -> None:
         base = Path(scratch)
         for index, text in enumerate((ONE, TWO)):
             row = base / "rows" / f"r{index}"
-            (row / "typescript").mkdir(parents=True)
-            (row / "typescript" / "lcov.info").write_text(text, "utf-8")
+            (row / "typescript" / "test").mkdir(parents=True)
+            (row / "typescript" / "test" / "lcov.info").write_text(text, "utf-8")
             (row / "rust-lcov.info").write_text(text, "utf-8")
             (row / "go").mkdir()
             (row / "go" / f"covcounters.x.{index}").write_text("c", "utf-8")
@@ -294,18 +294,49 @@ def test_rows_are_merged_by_leg() -> None:
         run = base / "run"
         none: list[str] = []
         assert none == coverage_merge.merge(sorted((base / "rows").iterdir()), run)
-        summary = decoded.load_json(
-            (run / "typescript" / "coverage-summary.json").read_bytes()
-        )
-        total = decoded.as_object(decoded.as_object(summary, "s").get("total"), "t")
-        lines = decoded.as_object(total.get("lines"), "lines")
-        assert lines.get("pct") == THREE_OF_FOUR
+        assert ts_lines(run / "typescript" / "test") == THREE_OF_FOUR
         assert "LH:3" in (run / "rust-lcov.info").read_text("utf-8")
         assert (run / "rust").is_dir()
         got = sorted(p.name for p in (run / "go").iterdir())
         want: list[str] = ["covcounters.x.0", "covcounters.x.1", "covmeta.x"]
         assert want == got
         assert len(list((run / "python").iterdir())) == PYTHON_PROCESSES
+
+
+def ts_lines(task: Path) -> object:
+    """Read the lines percentage of one task's merged summary.
+
+    Returns:
+        The summary's `total.lines.pct`.
+
+    """
+    summary = decoded.load_json((task / "coverage-summary.json").read_bytes())
+    total = decoded.as_object(decoded.as_object(summary, "s").get("total"), "t")
+    return decoded.as_object(total.get("lines"), "lines").get("pct")
+
+
+def test_each_vitest_task_merges_into_its_own_directory() -> None:
+    """Two tasks, one sharded over two rows: each merged apart (#2407).
+
+    The run directory has the shape one runner's run leaves, one
+    directory per task, for coverage:check to read into one figure.
+    """
+    with tempfile.TemporaryDirectory() as scratch:
+        base = Path(scratch)
+        planted = (("r0", "test%3Aa", ONE), ("r1", "test%3Aa", TWO))
+        for row, task, text in (*planted, ("r1", "test%3Ab", TWO)):
+            (base / "rows" / row / "typescript" / task).mkdir(parents=True)
+            (base / "rows" / row / "typescript" / task / "lcov.info").write_text(
+                text, "utf-8"
+            )
+        run = base / "run"
+        none: list[str] = []
+        assert none == coverage_merge.merge(sorted((base / "rows").iterdir()), run)
+        got = sorted(p.name for p in (run / "typescript").iterdir())
+        want: list[str] = ["test%3Aa", "test%3Ab"]
+        assert want == got
+        assert ts_lines(run / "typescript" / "test%3Aa") == THREE_OF_FOUR
+        assert ts_lines(run / "typescript" / "test%3Ab") == WHOLE / 2
 
 
 def test_a_clash_is_red() -> None:
