@@ -1431,16 +1431,17 @@ dir = "{{cwd}}"
 # do its job again. Without that link this is scar tissue nobody can
 # ever retire.
 #
-# ONE STABLE RULE IS OFF, and it is a mechanical contradiction rather
-# than a preference (#759). `complexity/useLiteralKeys` wants
-# `row["id"]` written `row.id`. `noPropertyAccessFromIndexSignature` —
-# an org tsc dial, forced on the command line and, since #731, required
-# in every repo's tsconfig.json — makes exactly that rewrite an error.
-# Proven on two files rather than inferred: given an index-signature
-# type, the bracket form draws `useLiteralKeys` and type-checks clean,
-# and the dot form is biome-clean and `TS4111: Property 'id' comes from
-# an index signature, so it must be accessed with ['id']`. There is no
-# order of edits in which both are green.
+# `complexity/useLiteralKeys` IS OFF, and it is a mechanical
+# contradiction rather than a preference (#759).
+# `complexity/useLiteralKeys` wants `row["id"]` written `row.id`.
+# `noPropertyAccessFromIndexSignature` — an org tsc dial, forced on the
+# command line and, since #731, required in every repo's tsconfig.json —
+# makes exactly that rewrite an error. Proven on two files rather than
+# inferred: given an index-signature type, the bracket form draws
+# `useLiteralKeys` and type-checks clean, and the dot form is
+# biome-clean and `TS4111: Property 'id' comes from an index signature,
+# so it must be accessed with ['id']`. There is no order of edits in
+# which both are green.
 #
 # The tsc dial wins because it is the correctness distinction — it marks
 # an index-signature lookup as one, which is the whole reason the dial
