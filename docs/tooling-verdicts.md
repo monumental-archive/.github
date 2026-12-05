@@ -43,7 +43,7 @@ honestly blocked on.
 | yq (`aqua:mikefarah/yq`) | The one YAML parser the canon's laws read a workflow or an action through, by `belt/workflow_yaml.py` (#1840) |
 | pinact (`aqua:suzuki-shunsuke/pinact`) | The version-comment half of the pinning convention: `lint:action-pins` offline, `audit:action-pins` online, `fix:actions` |
 | lychee (`aqua:lycheeverse/lychee`) | Link liveness over tracked markdown (`audit:links` — network, Monday cron, per repo since #681), org policy in the canon's `mise/lychee.toml` |
-| biome (`aqua:biomejs/biome`) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"`, nursery included, domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the 2.5.7 schema and both of which the org's config uses. Measure, then cite. Two stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, and `style/noTernary`, whose remedy does not exist in expression position (#767). Four more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), and `performance/noAwaitInLoops` — 2026-11-26 (#2117): the override holds the rules that judge production cost or shape, and a test's steps are ordered on purpose; outside tests the rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. One nursery rule is off beside them — `nursery/noConditionalExpect`, 8 findings and 8 false positives on its first real tree, one of them in production code, with an expiry at [biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455) (#788). |
+| biome (`aqua:biomejs/biome`) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"`, nursery included, domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the 2.5.7 schema and both of which the org's config uses. Measure, then cite. Three stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, `style/noTernary`, whose remedy does not exist in expression position (#767), and `security/noSecrets`, because `lint:gitleaks` is the org's one secret scanner and the rule reports prose at its default threshold (#2456). Four more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), and `performance/noAwaitInLoops` — 2026-11-26 (#2117): the override holds the rules that judge production cost or shape, and a test's steps are ordered on purpose; outside tests the rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. One nursery rule is off beside them — `nursery/noConditionalExpect`, 8 findings and 8 false positives on its first real tree, one of them in production code, with an expiry at [biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455) (#788). |
 | ruff (`aqua:astral-sh/ruff`) | Python lint + format in the gate (`lint:python`) at `select = ["ALL"]` + preview |
 | mypy (`pipx:` backend via aqua-backed uv) | Python type checking at its strictest (#1604), config delivered as `mise/mypy.ini`: `lint:python-types` in the gate |
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
@@ -794,7 +794,9 @@ at 81 could not merge. `hard_line_length` is the knob that makes 72
 literal for everyone; it is deliberately unset (a human subject ending
 in a URL has an excuse). A bot's title is not held to the gate at all:
 the squash-message step skips a pull request a bot authored, because
-the bot regenerates its title and nobody present can fix it (#576).
+the bot regenerates its title and nobody present can fix it (#576),
+and in the merge queue `lint:commits` skips a squash commit whose
+author is a GitHub App, judging the entry's own commits alone (#2454).
 
 **Duplicate-version skips now expire** (#445). cargo-deny is silent about
 a `skip`/`skip-tree` entry that matches nothing, so an exception written
@@ -1223,6 +1225,7 @@ Three settings are not preferences:
   each as one half of a mutually-exclusive pair, so naming them changes
   no enforcement and only silences two warnings printed on every gate run
   forever.
+
 - **`CPY001` is off**, and the reasoning previously on record for the
   wider policy was weak. "A header travels wrongly when the file is
   copied" is half-backwards — this repo is uniformly 0BSD and a 0BSD
@@ -1232,6 +1235,7 @@ Three settings are not preferences:
   lose, and drift is exactly how an MIT header reached a 0BSD tree
   (#316). The scaffold sharpens it — those files are copied into repos
   deliberately licensed differently.
+
 - **`S404` and `S603` are off** (#1838). Both port bandit's audit
   prompts (B404, B603), "a process starts here, have someone look",
   and neither is a finding code can fix. `S404` fires on the line
@@ -1247,17 +1251,47 @@ Three settings are not preferences:
   319 `S603`), so reading the tree for "what did we waive" returned
   the pair six times in seven. All 460 were deleted with the switch:
   a comment left behind is itself red (`unused-noqa`), so there is
-  no state between "rules on" and "comments gone". The rules code
-  CAN pass stay on — `shell=True` (`S602`, `S604`, `S605`) and the
-  partial path (`S607`) — and `tests/test_ruff_config.py` plants a
-  red row for `S602` and `S607` by rule name, and a clean one for a
-  helper passing a constant and a given path. `S606`, the third audit
+  no state between "rules on" and "comments gone". The shell rules
+  stay on — `shell=True` (`S602`, `S604`, `S605`) is a finding code
+  can pass — and `tests/test_ruff_config.py` plants a red row for
+  `S602` by rule name, and a clean row for each rule the config
+  turns off: a helper passing a constant and a given path, an
+  `os.execve`, and a tool started by its bare name (`S607`, below).
+  `S606`, the third audit
   prompt (bandit's B606), went off with #2313: it fires on every
   `os.exec*`, an absolute path included, so a belt command that wraps
   another could not become it, and the child-and-handlers stand-in
   dropped signals (three merge-queue drops; 21 of 400 local runs left
   the command running). `measured` and `go-test-exec` end in
   `os.execve`, and the planted file's clean row covers it.
+
+- **`S607`, `PLW1510`, `PLW1514` and `S311` are off** (#2460). Each
+  made the belt write code that changes nothing, at about 460 sites;
+  two of them sat under 34 of `belt/`'s 71 mutation pragmas.
+  Measured 2026-12-05 on ruff 0.17.6 under this config, Python
+  3.15.2:
+
+  | Rule | What it asks | What the belt wrote to pass it | Sites in `belt/` |
+  |---|---|---|---|
+  | `S607` `start-process-with-partial-path` | a full path to every program | `shutil.which("x") or "x"` (48, 29 of them module constants resolved at import) and `typed_std.on_path("x")` (60) | 108 |
+  | `PLW1510` `subprocess-run-without-check` | `check=` written on every `subprocess.run` | `check=False`, the default | 178 of 198 |
+  | `PLW1514` `unspecified-encoding` | `encoding=` on every text read and write | `encoding="utf-8"` (168) or a positional `"utf-8"` (7), the interpreter's default | 175 |
+  | `S311` `suspicious-non-cryptographic-random-usage` | no `random` | `secrets` for a file-name suffix and a test seed, where nothing is secret | 2 |
+
+  `S607`: its remedy is a full path the belt cannot write — mise
+  installs its tools at a path per machine, and PATH is how they are
+  found — and the lookup that silences it is the one Python already
+  does, on the PATH of the environment the child is given. A lookup
+  at import was worse than a no-op: six calls handed an `env=` ran
+  the tool found on the importer's PATH, not the child's. `PLW1510`:
+  it asks for a default to be written out, and the written default
+  is a mutant no test can tell from its absence. `PLW1514`: the same,
+  for an encoding that is the interpreter's default (PEP 686: under
+  `LC_ALL=C` the pinned interpreter reports `utf8_mode 1`). `S311`:
+  an audit prompt; `random` is the tool for a value that is not a
+  secret. No rule was added to keep the old spellings out: each one
+  that returned would be two survivors on the mutation leg.
+
 - **`target-version = "py39"` is a fact, not an aspiration.** The belt
   does not pin Python, so the script runs on whatever `python3` a machine
   has, and this repo's own maintainer machine resolves macOS's 3.9.6.
@@ -1580,6 +1614,7 @@ column names and row types enter TypeScript as Postgres spells them —
 | `complexity/useLiteralKeys` | 590 | **off** — contradicts the org's `noPropertyAccessFromIndexSignature` dial (#759) |
 | `style/useNamingConvention` | 157 | **narrowed** — two property selectors admit the names a database or a container owns |
 | `style/noTernary` | 164 | **off** — 123 sites are expression positions with no statement form |
+| `security/noSecrets` | 6 | **off** — `lint:gitleaks` is the one secret scanner; at biome's default threshold (41) the rule reported four of five prose literals (a Getty AAT label, two hash preimages, the Noid alphabet) where gitleaks reported no prose and every key with a known format or telling name but AWS's published example; what neither now reports is a random string with neither (#2456) |
 
 `noTernary` is off because its remedy is mostly impossible:
 `...(c ? { k: v } : {})` has no if/else form, since an object literal

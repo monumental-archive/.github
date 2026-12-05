@@ -48,10 +48,12 @@ def dead_pid() -> int:
     return int(done.stdout)
 
 
-def test_a_dead_run_goes_and_a_live_one_stays(tmp_path: Path) -> None:
+def test_a_dead_run_goes_and_a_live_one_stays(
+    tmp_path: Path, alive: subprocess.Popen[bytes]
+) -> None:
     """Siblings by shape: a dead pid's goes, a live pid's and this run's stay."""
     dead = tmp_path / f"org-coverage-{dead_pid()}"
-    live = tmp_path / f"org-coverage-{os.getpid()}"
+    live = tmp_path / f"org-coverage-{alive.pid}"
     this = tmp_path / f"org-coverage-{dead_pid()}"
     other = tmp_path / "org-coverage-x"
     for one in (dead, live, this, other):
@@ -73,6 +75,76 @@ def test_a_run_named_another_way_sweeps_nothing(tmp_path: Path) -> None:
     assert dead.exists()
 
 
+def test_a_run_that_cannot_be_removed_is_passed_over(tmp_path: Path) -> None:
+    """A dead run holding what cannot be deleted: the sweep goes on."""
+    stuck = tmp_path / f"org-coverage-{dead_pid()}"
+    dead = tmp_path / f"org-coverage-{dead_pid()}"
+    this = tmp_path / f"org-coverage-{dead_pid()}"
+    for one in (stuck, dead, this):
+        (one / "python").mkdir(parents=True)
+    (stuck / "python" / "data").write_text("", encoding="utf-8")
+    (stuck / "python").chmod(0o500)
+    try:
+        assert coverage_run.main(["sweep", str(this)]) == 0
+    finally:
+        (stuck / "python").chmod(0o700)
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([
+        stuck.name,
+        this.name,
+    ])
+
+
+@pytest.mark.parametrize(
+    ("argv", "said"),
+    [
+        pytest.param(
+            ["--help"],
+            "usage: belt coverage-run [-h] {sweep,rust-env} ..."
+            " The run's measurement directory, its sweep, and the Rust environment."
+            " positional arguments: {sweep,rust-env}"
+            " sweep remove the run directories of runs gone"
+            " rust-env print the Rust measurement's exports"
+            " options: -h, --help show this help message and exit",
+            id="command",
+        ),
+        pytest.param(
+            ["sweep", "--help"],
+            "usage: belt coverage-run sweep [-h] run"
+            " positional arguments:"
+            " run this run's directory (ORG_COVERAGE_RUN)"
+            " options: -h, --help show this help message and exit",
+            id="sweep",
+        ),
+        pytest.param(
+            ["rust-env", "--help"],
+            "usage: belt coverage-run rust-env [-h] label"
+            " positional arguments:"
+            " label the caller's name, for a finding"
+            " options: -h, --help show this help message and exit",
+            id="rust-env",
+        ),
+    ],
+)
+def test_help_names_each_command(
+    argv: list[str], said: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Its prog, its description, and each subcommand's own (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        coverage_run.main(argv)
+    assert ended.value.code == 0
+    assert " ".join(capfd.readouterr().out.split()) == said
+
+
+def test_a_command_is_required(capfd: pytest.CaptureFixture[str]) -> None:
+    """No subcommand is argparse's usage exit, never a Rust environment."""
+    with pytest.raises(SystemExit) as ended:
+        coverage_run.main([])
+    assert ended.value.code == support.USAGE
+    assert capfd.readouterr().err.endswith(
+        "error: the following arguments are required: command\n"
+    )
+
+
 # The Rust environment, printed for a shell caller.
 CARGO = """#!/bin/sh
 case "$1 ${2:-}" in
@@ -88,7 +160,7 @@ case "$1 ${2:-}" in
   "llvm-cov show-env")
     [ -n "${STUB_SHOW_ENV_FAILS:-}" ] && exit 1
     echo "export LLVM_PROFILE_FILE='${CARGO_TARGET_DIR}/a b-%p.profraw'"
-    echo "RUSTFLAGS=\\"-C instrument-coverage\\""
+    echo "RUSTFLAGS=\\"-C instrument-coverage --cfg=coverage\\""
     echo ""
     ;;
 esac
@@ -123,7 +195,7 @@ def test_the_target_directory_comes_first_then_show_env(
     assert capsys.readouterr().out == (
         f"export CARGO_TARGET_DIR={target}\n"
         f"export LLVM_PROFILE_FILE='{target}/a b-%p.profraw'\n"
-        "export RUSTFLAGS='-C instrument-coverage'\n"
+        "export RUSTFLAGS='-C instrument-coverage --cfg=coverage'\n"
     )
 
 

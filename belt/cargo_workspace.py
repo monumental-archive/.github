@@ -68,7 +68,6 @@ def workspace(
         cwd=cwd,
         env=env,
         stdout=subprocess.PIPE,
-        check=False,
     )
     if done.returncode != 0:
         raise WorkspaceError(done.returncode)

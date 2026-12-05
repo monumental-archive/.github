@@ -20,17 +20,23 @@ next enqueue is built from the real head. A batch needs nothing more:
 each entry has its own queue ref and run, and its base is the entry
 ahead of it, which is what `base_sha` says.
 
-UNVERIFIED IS RED, each by name: a `head_ref` that is not a queue ref,
-a base or group commit missing from the checkout, a fetch that fails,
-a merge that conflicts.
+UNVERIFIED IS RED, each by name: no event file, one that cannot be read
+or decoded, an event with no `merge_group` or without its `base_sha`,
+`head_sha` or `head_ref`, a `head_ref` that is not a queue ref, a base
+or group commit missing from the checkout, a fetch that fails, a merge
+that conflicts.
 
-INPUTS. From the environment, as the step sets them:
+INPUTS. The merge group is read from the event file the runner names in
+`GITHUB_EVENT_PATH`, by `group()`, the one reader of it: `lint:commits`
+takes the queue entry's base from it too (#2454). Its `merge_group`:
 
-- `ORG_QUEUE_BASE`: `github.event.merge_group.base_sha`;
-- `ORG_QUEUE_GROUP`: `github.event.merge_group.head_sha`;
-- `ORG_QUEUE_REF`: `github.event.merge_group.head_ref`,
-  `refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`, the one place the
-  pull request's number appears;
+- `base_sha`: the commit the entry merges onto;
+- `head_sha`: the group commit;
+- `head_ref`: `refs/heads/gh-readonly-queue/<base>/pr-<n>-<sha>`, the
+  one place the pull request's number appears.
+
+And from the environment, as the step sets it:
+
 - `ORG_QUEUE_TOKEN`: the job's own token. The checkout keeps no
   credentials and a private repository refuses an anonymous fetch, so
   the token is handed to the one `git fetch` through git's environment
@@ -50,8 +56,10 @@ import os
 import re
 import shutil
 import subprocess
+from pathlib import Path
+from typing import NamedTuple
 
-from belt import findings
+from belt import decoded, findings
 
 GIT = shutil.which("git") or "git"
 
@@ -64,6 +72,68 @@ QUEUE_REF = re.compile(
 
 class StepError(Exception):
     """A refusal: the message is printed as the step's error."""
+
+
+class Group(NamedTuple):
+    """A merge group, as its event names it."""
+
+    base: str
+    head: str
+    ref: str
+
+
+def group() -> Group:
+    """Read the merge group from the event file the runner names.
+
+    Returns:
+        The group's base, head (the group commit) and queue ref.
+
+    Raises:
+        StepError: There is no event file, it cannot be read or decoded,
+            or it names no merge group with all three.
+
+    """
+    path = os.environ.get("GITHUB_EVENT_PATH", "")
+    if not path:
+        msg = (
+            "GITHUB_EVENT_PATH is not set, so the merge group is unknown and unverified"
+        )
+        raise StepError(msg)
+    try:
+        event = decoded.as_object(
+            decoded.load_json(Path(path).read_bytes()), "the event"
+        )
+    except OSError as err:
+        msg = (
+            f"the event file {path} cannot be read, so the merge group is"
+            f" unknown and unverified: {err.strerror}"
+        )
+        raise StepError(msg) from None
+    except decoded.UndecodableError as err:
+        msg = (
+            f"the event file {path} cannot be decoded, so the merge group is"
+            f" unknown and unverified: {err}"
+        )
+        raise StepError(msg) from None
+    found = event.get("merge_group")
+    if not decoded.is_object(found):
+        msg = (
+            f"the event in {path} has no merge_group, so the merge group is"
+            " unknown and unverified"
+        )
+        raise StepError(msg)
+    fields: list[str] = []
+    for key in ("base_sha", "head_sha", "head_ref"):
+        value = found.get(key)
+        if not isinstance(value, str):
+            msg = (
+                f"the event in {path} has no merge_group.{key}, so the merge"
+                " group is unverified"
+            )
+            raise StepError(msg)
+        fields.append(value)
+    base, head, ref = fields
+    return Group(base=base, head=head, ref=ref)
 
 
 def git(
@@ -197,6 +267,25 @@ def check(base: str, group: str, number: str, head: str) -> str:
     return want
 
 
+def verified() -> str:
+    """Verify the merge group the event names.
+
+    Returns:
+        The step's closing line.
+
+    """
+    queued = group()
+    number = number_of(queued.ref)
+    base = commit(queued.base, "base")
+    built = commit(queued.head, "group")
+    head = fetch_head(number, os.environ.get("ORG_QUEUE_TOKEN", ""))
+    tree = check(base, built, number, head)
+    return (
+        f"queue-head: merge group {built} is pull request #{number}'s current"
+        f" head {head} merged onto {base} (tree {tree})"
+    )
+
+
 def main(argv: list[str]) -> int:
     """Verify the merge group against its pull request's current head.
 
@@ -208,18 +297,10 @@ def main(argv: list[str]) -> int:
         prog="belt queue-head",
         description="Verify the merge group against its pull request's current head",
     ).parse_args(argv)
-    env = os.environ
     try:
-        number = number_of(env.get("ORG_QUEUE_REF", ""))
-        base = commit(env.get("ORG_QUEUE_BASE", ""), "base")
-        group = commit(env.get("ORG_QUEUE_GROUP", ""), "group")
-        head = fetch_head(number, env.get("ORG_QUEUE_TOKEN", ""))
-        tree = check(base, group, number, head)
+        line = verified()
     except StepError as err:
         findings.finding("", str(err), annotate=True)
         return 1
-    print(
-        f"queue-head: merge group {group} is pull request #{number}'s current"
-        f" head {head} merged onto {base} (tree {tree})"
-    )
+    print(line)
     return 0

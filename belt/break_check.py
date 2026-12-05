@@ -119,7 +119,7 @@ def declared(title: str, body: str) -> bool:
     prefix, colon, _ = title.partition(": ")
     if colon and prefix.endswith("!"):
         return True
-    return bool(squash_message.breaking(body.replace("\r", "")))
+    return bool(squash_message.breaking(body))
 
 
 def say(line: str) -> None:

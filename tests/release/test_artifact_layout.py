@@ -244,11 +244,11 @@ def plant(base: Path, *, directory: bool) -> tuple[Path, list[str]]:
     if directory:
         source = base / "coverage-run"
         (source / "python").mkdir(parents=True)
-        (source / "python" / ".coverage.host").write_text("d", encoding="utf-8")
-        (source / "coverage.rc").write_text("rc", encoding="utf-8")
+        (source / "python" / ".coverage.host").write_text("d")
+        (source / "coverage.rc").write_text("rc")
         return source, ["coverage.rc", "python/.coverage.host"]
     source = base / "plan.json"
-    source.write_text("{}", encoding="utf-8")
+    source.write_text("{}")
     return source, ["plan.json"]
 
 
@@ -282,7 +282,6 @@ def stage(
         env=env(SOURCE=str(source), STAGE=str(stage), ARTIFACT=artifact),
         capture_output=True,
         text=True,
-        check=False,
     )
     assert done.returncode == 0, done.stderr
 

@@ -473,6 +473,11 @@ def test_naming_that_rule_does_not_disable_its_whole_group() -> None:
     assert complexity == named
 
 
+def test_the_secret_scan_is_gitleaks_alone() -> None:
+    """`lint:gitleaks` is the org's one secret scanner (#2456)."""
+    assert rule_setting("security", "noSecrets") == "off"
+
+
 # The closed list, measured across every JS/TS file in the org
 # (monumental-archive is the whole population; the other repos have
 # none). Repeated here as literals ON PURPOSE — this is the mutation

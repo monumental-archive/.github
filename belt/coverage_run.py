@@ -95,10 +95,7 @@ def exports(text: str) -> dict[str, str]:
     """
     found: dict[str, str] = {}
     for line in text.splitlines():
-        words = shlex.split(line)
-        if words[:1] == ["export"]:
-            words = words[1:]
-        for word in words:
+        for word in shlex.split(line):
             name, eq, value = word.partition("=")
             if eq:
                 found[name] = value
@@ -154,7 +151,7 @@ def rust_env(label: str) -> dict[str, str]:
         SHOW_ENV,
         stdout=subprocess.PIPE,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
         env=os.environ | derived,
     )
     if shown.returncode != 0:
@@ -185,7 +182,10 @@ def main(argv: list[str]) -> int:
     sweeping.add_argument("run", help="this run's directory (ORG_COVERAGE_RUN)")
     rusting = sub.add_parser("rust-env", help="print the Rust measurement's exports")
     rusting.add_argument("label", help="the caller's name, for a finding")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     if args.command == "sweep":
         sweep(args.run)
         return 0

@@ -70,45 +70,50 @@ def vex_dir() -> Path:
     return Path(os.environ.get("ORG_CANON_DIR") or ROOT) / "security" / "vex"
 
 
-def audit_root(cargo: str, manifest: str, vex: Path, scan: Path) -> int:
+def audit_root(cargo: str, manifest: str, vex: Path, scan: Path) -> bool:
     """Scan one workspace and have stele judge the scan.
 
     Returns:
-        stele's status for the root; 1 when it could not be scanned.
+        True when stele judged the root clean; False when it did not, or
+        the root could not be scanned.
 
     """
     directory, config = policy(manifest)
     if not tracked.has(config):
         findings.finding(directory, NO_POLICY)
-        return 1
+        return False
     on = ("--manifest-path", manifest)
     fetched = subprocess.run(
-        [cargo, "fetch", "--locked", "--quiet", *on], check=False
+        [cargo, "fetch", "--locked", "--quiet", *on],
+        check=False,  # pragma: no mutate -- a None or absent check is False too
     ).returncode
     if fetched != 0:
-        return 1
+        return False
     # The status is 1 for a finding and a failure alike, so it is no
     # verdict; stele judges the scan, an unfinished one CANNOT_JUDGE.
     with scan.open("wb") as err:
         subprocess.run(
             [*deny(), *on, "--config", config, *SCAN],
             stderr=err,
-            check=False,
+            check=False,  # pragma: no mutate -- a None or absent check is False too
         )
     lock = f"{directory}/Cargo.lock" if directory else "Cargo.lock"
-    return stele_findings.main([
-        "assert",
-        "advisories",
-        "--",
-        "--scanner",
-        "cargo-deny",
-        "--scan",
-        str(scan),
-        "--vex",
-        str(vex),
-        "--subject",
-        lock,
-    ])
+    return (
+        stele_findings.main([
+            "assert",
+            "advisories",
+            "--",
+            "--scanner",
+            "cargo-deny",
+            "--scan",
+            str(scan),
+            "--vex",
+            str(vex),
+            "--subject",
+            lock,
+        ])
+        == 0
+    )
 
 
 def main(argv: list[str]) -> int:
@@ -150,7 +155,8 @@ def main(argv: list[str]) -> int:
         return 1
     status = 0
     with tempfile.TemporaryDirectory() as scratch:
+        scan = Path(scratch) / "scan.json"  # pragma: no mutate -- only stele reads it
         for root in roots:
-            if audit_root(cargo, root, vex, Path(scratch) / "scan.json") != 0:
+            if not audit_root(cargo, root, vex, scan):
                 status = 1
     return status
