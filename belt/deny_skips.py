@@ -98,15 +98,18 @@ def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]] |
 
     """
     source = pathlib.Path(config)
-    text = source.read_text(
-        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default, any case
-    )
     try:
-        skips = entries(load_toml(text))
+        raw = source.read_bytes()
+    except OSError as error:
+        findings.finding(str(source), f"cannot be read: {error.strerror}")
+        return None
+    try:
+        skips = entries(load_toml(raw))
     except UndecodableError as error:
         findings.finding(str(source), str(error))
         return None
-    lines = text.splitlines(keepends=True)
+    # load_toml has decoded it as UTF-8 already, so this cannot refuse.
+    lines = raw.decode().splitlines(keepends=True)
     written: list[tuple[str, pathlib.Path]] = []
     counted: dict[tuple[str, str], int] = {}
     for index, (key, spec) in enumerate(skips):

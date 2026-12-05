@@ -251,3 +251,28 @@ def test_a_closed_skip_array_takes_no_later_line() -> None:
         "]\n",
     ]
     assert ds.variant_without(lines, "skip", "a@1", 1) is None
+
+
+def test_a_policy_that_cannot_be_read_is_named(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No file at the path: a finding naming it, never a traceback."""
+    path = tmp_path / "deny.toml"
+    written = ds.variants(str(path), tmp_path)
+    assert (written, capfd.readouterr()) == (
+        None,
+        ("", f"lint:deny: {path}: cannot be read: No such file or directory\n"),
+    )
+
+
+def test_a_policy_that_is_not_utf8_is_named(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A byte that is not UTF-8: decoded's refusal, never a traceback."""
+    path = tmp_path / "deny.toml"
+    path.write_bytes(b"[bans]\n# \xff\n")
+    written = ds.variants(str(path), tmp_path)
+    assert (written, capfd.readouterr()) == (
+        None,
+        ("", f"lint:deny: {path}: not UTF-8: byte 9 cannot be decoded\n"),
+    )
