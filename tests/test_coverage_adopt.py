@@ -300,7 +300,10 @@ def test_write_derives_the_floor_from_every_leg(
         "",
     )
     assert (said(capfd, "write"), planted.calls()) == (want, [PROBED, ALL, PGRX])
-    assert "python 88.0\n" in (planted.floor() or "")
+    floor = planted.floor() or ""
+    assert "python 88.0\n" in floor
+    # The derivation is recorded as this step's (#1872).
+    assert "\n# derived: coverage:adopt\n" in floor, floor
 
 
 def test_write_adds_each_pgrx_major(
@@ -444,3 +447,15 @@ def test_a_step_must_be_named(capfd: pytest.CaptureFixture[str]) -> None:
         assert stopped.value.code == USAGE
     _, err = capfd.readouterr()
     assert err.count("usage: belt coverage-adopt [-h] {start,write}") == len(WRONG)
+
+
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog, its description, and its one argument (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        coverage_adopt.main(["--help"])
+    assert ended.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said.startswith(
+        "usage: belt coverage-adopt [-h] {start,write}"
+        " coverage:adopt's steps either side of the repository's test "
+    ), said

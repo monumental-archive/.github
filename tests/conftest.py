@@ -30,13 +30,16 @@ And these are asked for by name:
 - `as_task`: the task a helper runs under, named for the finding
   writer, with nothing recorded;
 - `task_run`: how mise runs a belt task's file (#1934, #2189), for a
-  row that runs the task itself.
+  row that runs the task itself;
+- `flushed`: a `support.Flushed` stood in for standard output, so a row
+  can hold a line to being flushed as it is printed (#1872).
 """
 
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -293,3 +296,27 @@ def task_run(tmp_path_factory: pytest.TempPathFactory) -> support.TaskRunner:
         )
 
     return run
+
+
+@fixture
+def flushed(monkeypatch: pytest.MonkeyPatch) -> Callable[[], support.Flushed]:
+    """Stand a recorder of flushes in for standard output (#1872).
+
+    pytest's captures write through, so neither `capsys` nor `capfd`
+    tells a line printed with `flush=True` from one printed bare. The
+    stand-in keeps what had been written at each flush. It is installed
+    when the row calls it, in the row's own body: the capture sets
+    `sys.stdout` again as each phase starts, so one installed at setup
+    is gone by the call.
+
+    Returns:
+        The installer: `out = flushed()`, standard output until teardown.
+
+    """
+
+    def install() -> support.Flushed:
+        out = support.Flushed()
+        monkeypatch.setattr(sys, "stdout", out)
+        return out
+
+    return install
