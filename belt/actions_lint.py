@@ -66,7 +66,7 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
     )
-    canon = os.environ.get("ORG_CANON_DIR", "")
+    canon = os.environ.get("ORG_CANON_DIR")
     if not canon:
         findings.finding(
             "", "ORG_CANON_DIR is unset — no canon tree for shellcheck to follow"
@@ -87,7 +87,7 @@ def main(argv: list[str]) -> int:
                     *args.workflows,
                 ],
                 env=os.environ | {"SHELLCHECK_OPTS": opts},
-                check=False,
+                check=False,  # pragma: no mutate -- None, or no check at all, is False too
             )
         except FileNotFoundError:
             findings.finding("", "actionlint is not on PATH")
