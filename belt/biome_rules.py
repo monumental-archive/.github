@@ -52,8 +52,10 @@ DOMAINS_ADVICE = (
     "add each to mise/biome-domains.tsv as identity or org — an unnamed domain runs",
     "its rules in every repo regardless of what the repo is",
 )
-# Nursery's group-level switches, not rules.
-SWITCHES = frozenset({"recommended", "preset"})
+# A group's switches, not rules.
+SWITCHES = frozenset({"recommended", "preset", "all"})
+# How the schema writes a reference to one of its definitions.
+DEFS = "#/$defs/"
 
 
 def fetch(url: str) -> bytes | None:
@@ -75,17 +77,14 @@ def fetch(url: str) -> bytes | None:
 
 
 def definitions(schema: bytes) -> dict[str, object]:
-    """Read the schema's definitions (`$defs`, or `definitions` before it).
+    """Read the schema's definitions, `$defs`.
 
     Returns:
         The definitions.
 
     """
     doc = decoded.as_object(decoded.load_json(schema), "the schema")
-    found = doc.get("$defs")
-    if found is None:
-        found = doc.get("definitions")
-    return decoded.as_object(found, "the schema's definitions")
+    return decoded.as_object(doc.get("$defs"), "$defs")
 
 
 def shipped_rules(defs: dict[str, object]) -> list[str]:
@@ -100,22 +99,68 @@ def shipped_rules(defs: dict[str, object]) -> list[str]:
     return sorted(name for name in rules if name not in SWITCHES)
 
 
-def shipped_domains(defs: dict[str, object]) -> list[str]:
-    """List the rule domains the schema names.
+def referenced(spec: object, where: str) -> list[str]:
+    """Name the definitions a property's `anyOf` refers to.
 
     Returns:
-        Each domain, sorted.
+        Each `#/$defs/<name>` as its name, in schema order; none when
+        the property has no `anyOf`.
 
     """
-    domain = decoded.as_object(defs.get("RuleDomain"), "RuleDomain")
-    listed = decoded.as_array(domain.get("oneOf"), "RuleDomain.oneOf")
-    return sorted(
-        decoded.as_str(
-            decoded.as_object(each, f"RuleDomain.oneOf[{at}]").get("const"),
-            f"RuleDomain.oneOf[{at}].const",
-        )
-        for at, each in enumerate(listed)
-    )
+    if not decoded.is_object(spec) or "anyOf" not in spec:
+        return []
+    choices = decoded.as_array(spec["anyOf"], f"{where}.anyOf")
+    return [
+        decoded.as_str(choice["$ref"], f"{where}.anyOf.$ref").removeprefix(DEFS)
+        for choice in choices
+        if decoded.is_object(choice) and "$ref" in choice
+    ]
+
+
+def shipped_rules_everywhere(defs: dict[str, object]) -> list[str]:
+    """List every rule the schema names, in every group, nursery included.
+
+    `Rules` names each group, through a wrapper that also admits a plain
+    severity; the group is the wrapped definition that has properties.
+
+    Returns:
+        Each rule's name, sorted.
+
+    """
+    rules = decoded.as_object(defs.get("Rules"), "Rules")
+    groups = decoded.as_object(rules.get("properties"), "Rules.properties")
+    found: set[str] = set()
+    for group, spec in groups.items():
+        for wrapper in referenced(spec, f"Rules.{group}"):
+            for name in referenced(defs.get(wrapper), wrapper):
+                body = decoded.as_object(defs.get(name), name)
+                if "properties" in body:
+                    found |= set(
+                        decoded.as_object(body["properties"], f"{name}.properties")
+                    )
+    return sorted(found - SWITCHES)
+
+
+def carried_domains(rules: list[str]) -> tuple[list[str], list[str]]:
+    """Ask biome which domains these rules belong to.
+
+    A domain biome declares with no rule in it yet (`convex` at 2.6.9)
+    switches nothing on or off, so it is not one the table must name.
+
+    Returns:
+        The domains the rules carry, sorted, and the rules biome cannot
+        explain, sorted.
+
+    """
+    carried: set[str] = set()
+    unknown: list[str] = []
+    for rule in rules:
+        explained = biome_domains.explain(BIOME, rule)
+        if explained is None:
+            unknown.append(rule)
+            continue
+        carried |= {name for name in biome_domains.domains_of(explained) if name}
+    return sorted(carried), unknown
 
 
 def named_rules(config: str) -> set[str]:
@@ -165,7 +210,15 @@ def judge(version: str, schema: bytes, args: Args) -> int:
         return EXIT_RED
     if args.table.is_file():
         recorded = {row.name for row in biome_domains.domains(args.table)}
-        unnamed = [d for d in shipped_domains(defs) if d not in recorded]
+        carried, unknown = carried_domains(shipped_rules_everywhere(defs))
+        if unknown:
+            findings.finding(
+                "",
+                f"biome {version} cannot explain rules its own schema names:",
+                unknown,
+            )
+            return EXIT_RED
+        unnamed = [d for d in carried if d not in recorded]
         if unnamed:
             findings.finding(
                 "",

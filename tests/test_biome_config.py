@@ -31,8 +31,8 @@ if TYPE_CHECKING:
 
 # The counts the delivered tables silence, as measured: for a repo
 # claiming no domain, and for one claiming react.
-SILENCED_FOR_NONE = 34
-SILENCED_FOR_REACT = 28
+SILENCED_FOR_NONE = 158
+SILENCED_FOR_REACT = 152
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:biome"
@@ -116,9 +116,9 @@ def test_identity_and_org_are_both_populated() -> None:
     assert DELIVERED.org
 
 
-def test_org_domains_are_the_three_with_no_dependency_trigger() -> None:
-    """project, types and test are org strictness, never repo identity."""
-    org: list[str] = ["project", "test", "types"]
+def test_org_domains_are_the_four_the_org_fixes() -> None:
+    """biomePlugin, project, test and types are org strictness, never identity."""
+    org: list[str] = ["biomePlugin", "project", "test", "types"]
     delivered = sorted(DELIVERED.org)
     assert delivered == org
 
@@ -166,7 +166,6 @@ def test_admissible_declarations() -> None:
         {"linter": {}},
         {"linter": {"domains": {}}},
         {"linter": {"domains": {"react": "all"}}},
-        {"$schema": "./x.json", "linter": {"domains": {"react": "all"}}},
         {"linter": {"domains": {"react": "all", "next": "all"}}},
         # Over-claiming is legal on purpose: it turns rules ON.
         {"linter": {"domains": {"vue": "all"}}},
@@ -219,6 +218,19 @@ def test_rules_may_not_travel_with_the_declaration() -> None:
 def test_other_biome_sections_are_refused(key: str) -> None:
     """An overrides block is a per-path weakening surface; so is formatter."""
     check({key: {}}, admissible=False)
+
+
+def test_a_schema_url_is_refused() -> None:
+    """A `$schema` names a biome version, and the belt's pin is the one.
+
+    A copy in the repository is stale on the next bump, and biome
+    reports the mismatch as a diagnostic, so it would redden the gate.
+    """
+    problems = check(
+        {"$schema": "https://biomejs.dev/schemas/2.6.9/schema.json"},
+        admissible=False,
+    )
+    assert problems == ['"$schema" — a repository states its domains and nothing else']
 
 
 def test_wrong_shapes_are_refused_rather_than_crashing() -> None:
@@ -486,6 +498,7 @@ def test_the_secret_scan_is_gitleaks_alone() -> None:
 GLOBS: list[str] = ["**/*.test.ts", "**/test/**", "**/tests/**"]
 SILENCED: set[tuple[str, str]] = {
     ("complexity", "noExcessiveLinesPerFunction"),
+    ("nursery", "noExcessiveStatementsPerFunction"),
     ("performance", "noAwaitInLoops"),
     ("performance", "useTopLevelRegex"),
     ("style", "noMagicNumbers"),
@@ -499,11 +512,12 @@ class FileOverrideTest:
     so `style/noMagicNumbers` and `performance/useTopLevelRegex` are off
     for test files and nowhere else. A `describe` callback's span is the
     SUM of its tests, so `complexity/noExcessiveLinesPerFunction` is off
-    there too (#804): the rule has no per-construct selector on 2.5.7
+    there too (#804): the rule has no per-construct selector
     (`maxLines`, `skipBlankLines`, `skipIifes` only), so the override is
     per-file and a long helper in a test file is the accepted cost. A
     test's steps run in order on purpose, so `performance/noAwaitInLoops`
-    is off there as well (#2117).
+    is off there as well (#2117), and so is
+    `nursery/noExcessiveStatementsPerFunction`, which counts those steps.
     Everything here is asserted against the literals biome understands
     rather than against a constant in this module: a test that compares
     a value to the thing that produced it passes whatever that thing
@@ -563,10 +577,10 @@ def test_every_named_rule_is_off_against_the_literal(
         assert table(rules, group)[rule] == "off"
 
 
-def test_the_override_silences_those_four_rules_and_no_others(
+def test_the_override_silences_those_five_rules_and_no_others(
     file_override_test: FileOverrideTest,
 ) -> None:
-    """A fifth rule arriving here is a decision, not a drive-by."""
+    """A sixth rule arriving here is a decision, not a drive-by."""
     rules = table(file_override_test.entry(), "linter", "rules")
     named: set[tuple[str, str]] = {(g, r) for g in rules for r in table(rules, g)}
     assert named == SILENCED
@@ -589,14 +603,14 @@ def test_no_named_rule_is_switched_off_at_the_top_level(
 ) -> None:
     """The other direction: a magic number in production still reds.
 
-    All four rules are on by `preset: "all"` not naming them, so the
-    proof that production is untouched is that none appears in the
-    top-level rule block at all.
+    The stable four are on by `preset: "all"` not naming them, and the
+    nursery one by its name, so the proof that production is untouched
+    is that none is "off" in the top-level rule block.
     """
     top = table(file_override_test.org, "linter", "rules")
     assert top["preset"] == "all"
     for group, rule in sorted(SILENCED):
-        assert rule not in table_or_empty(top, group)
+        assert table_or_empty(top, group).get(rule, "on") == "on"
 
 
 def test_the_other_two_structural_rules_stay_on_in_tests(
@@ -626,7 +640,8 @@ def test_nomisplacedassertion_is_not_in_the_override(
     """
     rules = table(file_override_test.entry(), "linter", "rules")
     assert "noMisplacedAssertion" not in table_or_empty(rules, "suspicious")
-    assert "suspicious" not in table(file_override_test.org, "linter", "rules")
+    top = table(file_override_test.org, "linter", "rules")
+    assert "noMisplacedAssertion" not in table_or_empty(top, "suspicious")
 
 
 @pytest.mark.parametrize("claimed", CLAIMS)
@@ -735,18 +750,18 @@ CONDITIONAL_EXPECT_TEST_RULE = "noConditionalExpect"
 
 
 class ConditionalExpectTest:
-    """The one nursery rule the org switches off by name (#788).
+    """The one test-domain rule the org switches off by name (#788).
 
-    Eight findings on the first real tree, eight false positives, one of
-    them in production code — the door's `assert` VERB read as a test
-    assertion, which no test-glob override could reach. Off with an
-    expiry at biomejs/biome#11455.
+    Stable in `suspicious` since biome 2.6. Every finding it made on the
+    first real tree was false, and on 2.6.9 it still reports a branch in
+    which every path asserts, so no test is silent. Off until biome
+    stops reporting that class.
     """
 
     def __init__(self) -> None:
         """Read the delivered config, not a copy of it."""
         self.org = org_config()
-        self.nursery = table(self.org, "linter", "rules", "nursery")
+        self.suspicious = table(self.org, "linter", "rules", "suspicious")
 
 
 @fixture
@@ -764,27 +779,7 @@ def test_the_rule_is_off_against_the_literal(
     conditional_expect_test: ConditionalExpectTest,
 ) -> None:
     """Asserted against "off" itself, never against a constant."""
-    assert conditional_expect_test.nursery[CONDITIONAL_EXPECT_TEST_RULE] == "off"
-
-
-def test_the_rule_is_still_named(
-    conditional_expect_test: ConditionalExpectTest,
-) -> None:
-    """`preset: "all"` never reaches nursery, so the 87 names are the list.
-
-    Deleting the name would leave the rule off by accident rather
-    than by decision, and indistinguishable from one nobody ruled on.
-    """
-    assert CONDITIONAL_EXPECT_TEST_RULE in conditional_expect_test.nursery
-    assert CONDITIONAL_EXPECT_TEST_RULE in NURSERY
-
-
-@pytest.mark.usefixtures("conditional_expect_test")
-def test_its_domain_is_org_fixed_so_no_repo_can_move_it() -> None:
-    """`test` is org strictness; a repository cannot claim or lower it."""
-    assert NURSERY[CONDITIONAL_EXPECT_TEST_RULE] == "test"
-    assert NURSERY[CONDITIONAL_EXPECT_TEST_RULE] in DELIVERED.org
-    assert NURSERY[CONDITIONAL_EXPECT_TEST_RULE] not in DELIVERED.identity
+    assert conditional_expect_test.suspicious[CONDITIONAL_EXPECT_TEST_RULE] == "off"
 
 
 def test_no_repository_identity_turns_it_back_on(
@@ -798,22 +793,24 @@ def test_no_repository_identity_turns_it_back_on(
             DELIVERED,
             NURSERY,
         )
-        rule = table(config, "linter", "rules", "nursery")[CONDITIONAL_EXPECT_TEST_RULE]
-        assert rule == "off"
+        rules = table(config, "linter", "rules", "suspicious")
+        assert rules[CONDITIONAL_EXPECT_TEST_RULE] == "off"
 
 
 def test_it_is_not_in_the_test_file_override(
     conditional_expect_test: ConditionalExpectTest,
 ) -> None:
-    """The reason it is off org-wide: one of the eight is production code.
+    """Off org-wide, never by file: the class it reports is not file-shaped.
 
-    `apps/door/src/submit.ts:176` — a local `assert` verb, not a test
-    assertion. #783's globs would never have reached it.
+    The `test` domain is org-fixed and reaches every file in a project
+    with a test runner, so a test-glob override would leave it on in
+    the rest, where it read a local `assert` verb as a test assertion
+    on 2.5.7.
     """
     for item in decoded.as_array(conditional_expect_test.org["overrides"], "overrides"):
         entry = decoded.as_object(item, "an override")
         rules = table_or_empty(table_or_empty(entry, "linter"), "rules")
-        assert CONDITIONAL_EXPECT_TEST_RULE not in table_or_empty(rules, "nursery")
+        assert CONDITIONAL_EXPECT_TEST_RULE not in table_or_empty(rules, "suspicious")
 
 
 # The delivered rule-to-domain table, and what the generator does with it.
@@ -845,9 +842,13 @@ def test_every_stated_domain_is_a_domain_the_org_knows(domain: str) -> None:
     assert domain in known
 
 
-def test_the_measured_fixture_rule_is_mapped_to_reactnative() -> None:
-    """The rule that proved the defect, spot-checked."""
-    assert NURSERY["noReactNativeRawText"] == "reactNative"
+def test_a_reactnative_rule_is_mapped_to_reactnative() -> None:
+    """The domain that proved the defect, spot-checked on its nursery rule.
+
+    The rule that proved it, `noReactNativeRawText`, is stable since
+    biome 2.6, where a domain at "none" stops it.
+    """
+    assert NURSERY["useReactNativeValidPlatformColors"] == "reactNative"
 
 
 def test_comments_are_not_rows() -> None:
@@ -885,7 +886,7 @@ def test_a_claimed_framework_rule_stays_on() -> None:
 
 
 def test_a_rule_with_no_domain_stays_on_everywhere() -> None:
-    """31 of the 87 are not statements about what a repo is."""
+    """155 of the 358 are not statements about what a repo is."""
     block, silenced = build(set(), {"useExplicitType": "-"})
     assert block["useExplicitType"] == "on"
     assert silenced == 0
@@ -893,7 +894,7 @@ def test_a_rule_with_no_domain_stays_on_everywhere() -> None:
 
 @pytest.mark.parametrize("domain", DELIVERED.org)
 def test_org_fixed_domains_are_never_silenced(domain: str) -> None:
-    """project, types and test are the org's level, not repo identity."""
+    """biomePlugin, project, types and test are the org's level, not identity."""
     block, silenced = build(set(), {"aRule": domain})
     assert block["aRule"] == "on"
     assert silenced == 0
@@ -907,7 +908,7 @@ def test_a_rule_missing_from_the_table_stays_on() -> None:
 
 
 def test_the_delivered_tables_silence_the_measured_counts() -> None:
-    """34 for a repo claiming nothing, 28 for one claiming react."""
+    """158 for a repo claiming nothing, 152 for one claiming react."""
     org = org_config()
     _config, none = biome_config.generate(org, set(), DELIVERED, NURSERY)
     _config, react = biome_config.generate(org, {"react"}, DELIVERED, NURSERY)

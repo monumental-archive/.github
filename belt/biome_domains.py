@@ -80,6 +80,8 @@ DRIFT_ADVICE = (
 NURSERY_ADVICE = (
     "re-derive it from `biome explain` — a wrong row is a rule in the wrong repo"
 )
+# The heading that follows an explanation's `Domains` section.
+DESCRIPTION = "Description"
 # `Name:` is the second word of a domain's `- Name: <domain>` line.
 NAME_AT = 2
 
@@ -250,6 +252,31 @@ def explain(biome: str, rule: str) -> str | None:
     return None if ran.returncode else ran.stdout
 
 
+def domains_of(explained: str) -> list[str]:
+    """Read every domain under an explanation's `Domains` heading.
+
+    A rule may carry more than one: `useTailwindSortedClasses` is in
+    `tailwind` and `project`.
+
+    Returns:
+        The domains in biome's order, an unnamed one as "", empty when
+        the explanation names none.
+
+    """
+    lines = iter(explained.splitlines())
+    for line in lines:
+        if line.startswith("Domains"):
+            break
+    found: list[str] = []
+    for line in lines:
+        if line.startswith(DESCRIPTION):
+            break
+        if line.startswith("- Name:"):
+            words = line.split()
+            found.append(words[NAME_AT] if len(words) > NAME_AT else "")
+    return found
+
+
 def domain_of(explained: str) -> str:
     """Read the first domain under an explanation's `Domains` heading.
 
@@ -257,15 +284,7 @@ def domain_of(explained: str) -> str:
         The domain, or "" when it names none.
 
     """
-    lines = iter(explained.splitlines())
-    for line in lines:
-        if line.startswith("Domains"):
-            break
-    for line in lines:
-        if line.startswith("- Name:"):
-            words = line.split()
-            return words[NAME_AT] if len(words) > NAME_AT else ""
-    return ""
+    return next(iter(domains_of(explained)), "")
 
 
 def triggers_of(explained: str) -> str:

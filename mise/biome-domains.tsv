@@ -19,16 +19,22 @@
 #
 # EVERY VALUE IS DERIVED FROM `biome explain`, never authored here.
 # `lint:biome-domains` re-derives it against the pinned binary in the
-# canon's own gate — 14 explain calls, ~0.7s — so a renamed rule or a
+# canon's own gate, one explain call per row, so a renamed rule or a
 # changed trigger reddens rather than rotting. `audit:biome-rules` holds
-# the domain LIST against the pinned version's published schema, which
-# is the network half and catches biome growing a fifteenth domain.
+# the domain LIST against the domains biome's rules carry — every rule
+# the pinned version's published schema names, each explained — which
+# is the network half and catches biome growing a domain. A domain
+# biome declares with no rule in it (`convex` at 2.6.9) switches
+# nothing, so it has no row until a rule carries it.
 #
 # KIND is the one adjudicated column. `project` and `types` are org
 # strictness on biome's own metadata: neither has a dependency trigger at
 # all, so neither is a statement about what a repo is — `types` is the
 # seventeen type-aware rules and `project` the cross-file ones, which is
-# the org's level, not the repo's shape.
+# the org's level, not the repo's shape. `biomePlugin` is the same:
+# no trigger, and its rules judge only code importing biome's own plugin
+# runtime (`@biomejs/runtime/plugin`), so they cost any other repo
+# nothing.
 #
 # `test` IS triggered by a dependency (jest, mocha, ava, vitest) and is
 # still org-fixed, which is the one row that needs an argument rather
@@ -38,7 +44,7 @@
 # Test-domain rules only fire on test-shaped code, so holding them at
 # "all" everywhere costs a repo without tests exactly nothing.
 #
-# The other eleven are identity: each is auto-enabled by a dependency the
+# The other thirteen are identity: each is auto-enabled by a dependency the
 # repo either has or does not have, which is precisely the fact the belt
 # cannot invent.
 #
@@ -57,6 +63,9 @@ drizzle	identity	noDrizzleDeleteWithoutWhere	drizzle-orm
 tailwind	identity	noTailwindArbitraryValue	tailwindcss
 turborepo	identity	noUndeclaredEnvVars	turbo
 playwright	identity	noPlaywrightElementHandle	@playwright/test
+astro	identity	noAstroComponentDefaultExport	astro
+tanstackQuery	identity	noTanstackQueryRestDestructuring	@tanstack/react-query,@tanstack/preact-query,@tanstack/solid-query,@tanstack/svelte-query,@tanstack/vue-query
 project	org	noPrivateImports
 types	org	useArrayFind
 test	org	noExcessiveNestedTestSuites
+biomePlugin	org	useBiomeKindSets

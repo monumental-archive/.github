@@ -34,7 +34,7 @@ BELT = support.MISE
 SOURCE = "export const a: number = 1;\n"
 NOT_FORMATTED = "export const a: number   =   1\n"
 # A lint finding biome cannot fix: a `debugger` statement.
-DEBUGGER = "export function f(): void {\n  debugger;\n}\n"
+DEBUGGER = "export const f = (): void => {\n  debugger;\n};\n"
 GENERATED = biome.GENERATED
 # A stand-in biome: writes the row's report and exits with the row's status.
 STUB = """\

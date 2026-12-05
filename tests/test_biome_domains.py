@@ -690,3 +690,13 @@ def test_the_nursery_block_is_the_config_s_own() -> None:
     block: dict[str, object] = {"aRule": "on"}
     config: dict[str, object] = {"linter": {"rules": {"nursery": block}}}
     assert biome_domains.nursery_block(config) is block
+
+
+def test_every_domain_of_a_rule_is_read() -> None:
+    """Both domains under the heading, neither Summary's nor Description's."""
+    assert biome_domains.domains_of(explanation("tailwind")) == ["tailwind", "second"]
+
+
+def test_a_rule_with_no_domains_heading_carries_none() -> None:
+    """No `Domains` heading: no domain, whatever `- Name:` lines follow."""
+    assert biome_domains.domains_of(explanation()) == []
