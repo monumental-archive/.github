@@ -1246,6 +1246,17 @@ def test_the_surface_reads_cargos_account(
     assert (surface.workspace_root, surface.target_directory) == ("", "")
 
 
+def test_a_workspace_with_no_crates_has_no_extensions(
+    row: Row, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gate-surface's one empty line for no crates: no extension, no major."""
+    row.tracks("Cargo.toml")
+    row.stub("cargo", 'echo \'{"workspace_root": "/w"}\'\n')
+    monkeypatch.setattr(rust_task, "call", Answer((0, "\n")))
+    surface = coverage_measure.pgrx_surface()
+    assert (surface.names, surface.majors, surface.dirs) == ([], [], [])
+
+
 def test_an_extension_after_one_with_no_directory_is_left_out() -> None:
     """A `-` directory is skipped, and the extensions after it still go."""
     surface = coverage_measure.Surface(dirs=["-", "crates/a"], workspace_root="/w")

@@ -480,9 +480,9 @@ def pgrx_surface() -> Surface:
         target_directory=str(at(document, "target_directory") or ""),
     )
     majors: set[int] = set()
-    for line in records.splitlines():
-        # Its head, spec, kind, majors and directory: gate-surface writes
-        # every field, `-` for an empty one.
+    # No crates prints one empty line; a record is its head, spec, kind,
+    # majors and directory, every field written (`-` for an empty one).
+    for line in filter(None, records.splitlines()):
         record, spec, kind, found, directory = line.split("\t")
         if record != "crate" or kind != "pgrx":
             continue
