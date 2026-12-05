@@ -33,6 +33,7 @@ import pytest
 from belt import decoded, launcher
 from belt import repo_baseline as rb
 from belt.testing.typed_pytest import fixture
+from belt.tree import ROOT
 from tests import support
 
 if TYPE_CHECKING:
@@ -321,11 +322,15 @@ def org(
 ) -> Org:
     """Give each row a clean org, served in place of the forge.
 
+    The row runs from the repository, as the task does: the roster is
+    asked of git there (belt/repo_baseline.py reconcile).
+
     Returns:
         The row's org.
 
     """
     as_task(TASK)
+    monkeypatch.chdir(support.CANON)
     monkeypatch.setenv("GH_TOKEN", "audit-token")
     monkeypatch.setenv("PACKAGES_TOKEN", "packages-token")
     made = Org(capfd)
@@ -432,6 +437,7 @@ def test_a_launched_check_names_its_findings_by_the_command(
     org-settings.yml's baseline-drift step names no task, so the finding
     writer falls back to the command the launcher was given.
     """
+    monkeypatch.chdir(support.CANON)
     forge = Forge()
     forge.settings(REPO, has_wiki=True)
     monkeypatch.setattr(rb, "gh", forge)
@@ -1168,7 +1174,7 @@ def test_a_clean_apply_writes_the_baseline_to_every_repository(org: Org) -> None
     queue = next(
         c for c in org.forge.calls if c.method == "PUT" and "rulesets" in c.endpoint
     )
-    assert queue.args[-2:] == ("--input", str(HERE / "merge-queue.json"))
+    assert queue.args[-2:] == ("--input", str(ROOT / "settings" / "merge-queue.json"))
     assert org.forge.touched("environments/publish") == []
 
 

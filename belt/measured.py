@@ -113,6 +113,7 @@ from belt import (
     tool_python,
     tracked,
 )
+from belt.tree import PACKAGE
 
 USAGE = (
     'measured: no command — usage: "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
@@ -120,7 +121,7 @@ USAGE = (
 )
 # The belt package this command runs from: go-test-exec and the Rust
 # clean start from the same tree.
-BELT = Path(__file__).absolute().parent
+BELT = PACKAGE
 # A Python, by the name a pytest run's command starts it with.
 PYTHONS = ("python", "python3")
 # The run's rc file (#1336 property 2, #2177). Branches from the start.

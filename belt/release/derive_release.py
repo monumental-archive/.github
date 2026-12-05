@@ -29,12 +29,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import typed_std
+from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-
-# The canon's tree, whose policies and decisions the VEX is derived by.
-CANON = Path(__file__).absolute().parent.parent.parent
 
 # The lines of stele's facts that are the step's outputs.
 OUTPUTS = ("facts=", "epoch=")
@@ -105,15 +103,15 @@ def vex(env: Mapping[str, str]) -> int:
     return stele(
         "vex",
         "--policy",
-        f"{CANON}/slsa/assert-policy.json",
+        f"{ROOT}/slsa/assert-policy.json",
         "--verify-policy",
-        f"{CANON}/slsa/verify-policy.json",
+        f"{ROOT}/slsa/verify-policy.json",
         "--inventories",
         "dist",
         "--release-view",
         f"dist/{base}-{version}.spdx.json",
         "--vex",
-        f"{CANON}/security/vex",
+        f"{ROOT}/security/vex",
         "--repo",
         env["GITHUB_REPOSITORY"],
         "--version",

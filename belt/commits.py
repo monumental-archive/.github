@@ -38,8 +38,9 @@ import tempfile
 from pathlib import Path
 
 from belt import findings, typed_std
+from belt.tree import MISE
 
-RULES = Path(__file__).absolute().parent.parent / "mise" / "committed.toml"
+RULES = MISE / "committed.toml"
 SCOPE = re.compile(r"[a-z0-9][a-z0-9-]*")
 # A merge commit's `rev-list --parents` line: itself and two parents.
 MERGE = 3

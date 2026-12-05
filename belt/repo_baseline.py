@@ -52,16 +52,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, roster, typed_std
+from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 ORG = "monumental-archive"
-# The canon tree this module runs from: the baseline, the queue ruleset
-# and the roster are read from it, never from the working directory.
-CANON = Path(__file__).absolute().parent.parent
-BASELINE = CANON / "settings" / "repo-baseline.json"
-QUEUE = CANON / "settings" / "merge-queue.json"
+# The baseline and the queue ruleset are delivered files, read beside
+# the package (belt/tree.py); the roster is asked of the repository the
+# task runs in (reconcile).
+BASELINE = ROOT / "settings" / "repo-baseline.json"
+QUEUE = ROOT / "settings" / "merge-queue.json"
 APPLY = "run: belt repo-baseline apply"
 UNTOUCHED = "%s unreadable, queue untouched"
 
@@ -1021,14 +1022,15 @@ def reconcile(names: list[str]) -> int:
     times and exits 0 with no output, a clean check indistinguishable
     from no check. The roster is slsa/assert-policy.json's, so a
     narrowed AUDIT_TOKEN selection is red with the unseen names, and an
-    import edits the roster and nothing here. Asked of the canon's
-    tree, by the path git tracks it under (#2013).
+    import edits the roster and nothing here. Asked of the repository
+    the task runs in, by the path git tracks it under (#2013), as
+    belt/org_pins.py asks it.
 
     Returns:
         belt/roster.py's status: 0 when the sets are equal.
 
     """
-    return roster.reconcile(names, CANON)
+    return roster.reconcile(names, Path.cwd())
 
 
 def covered(baseline: Check, repos: int) -> str:

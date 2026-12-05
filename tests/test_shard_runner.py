@@ -35,10 +35,12 @@ import pytest
 
 from belt import decoded, shard, shard_runner
 from belt.testing.typed_pytest import fixture
-from tests import support
+from belt.tree import MISE, ROOT
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests import support
 
 
 # The stand-ins, one Python script per runner. Each reads its fixture
@@ -471,9 +473,9 @@ def test_the_pytest_listing_carries_every_belt_runs_arguments(
         "tests",
         "--collect-only",
         "-q",
-        *("-c", str(support.MISE / "pytest.toml")),
+        *("-c", str(MISE / "pytest.toml")),
         *("--rootdir", str(runner.base)),
-        *("-o", f"pythonpath={support.CANON}"),
+        *("-o", f"pythonpath={ROOT}"),
     ]
 
 

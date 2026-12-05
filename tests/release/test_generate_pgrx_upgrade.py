@@ -61,6 +61,7 @@ from belt import decoded, pg_upgrade_path, tracked
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.testing.typed_pytest import fixture
+from belt.tree import RELEASE
 from tests import support
 
 if TYPE_CHECKING:
@@ -1083,7 +1084,7 @@ def test_each_container_gets_its_cell_and_ownership_comes_back(rig: Rig) -> None
     assert proof.endswith("bash /pgrx/upgrade-proof.sh")
     # The halves, their writer and this command's name, in both (#1934).
     for call in (build, proof):
-        assert f"{CANON / 'release' / 'pgrx'}:/pgrx:ro" in call
+        assert f"{RELEASE / 'pgrx'}:/pgrx:ro" in call
         assert "--env ORG_FINDINGS_WRITER=/opt/org/findings.sh" in call
         assert "--env MISE_TASK_NAME=generate-pgrx-upgrade " in call
     assert chown.endswith(f"chown -R {os.getuid()}:{os.getgid()} /work")
