@@ -13,6 +13,7 @@ should run looks like success.
 """
 
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -21,9 +22,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, workflow_yaml
 from belt import embedded_shell as es
 from belt.testing.typed_pytest import fixture
+from belt.tree import ROOT
 from tests import support
 
 if TYPE_CHECKING:
@@ -160,10 +162,17 @@ def test_over_and_unlisted_is_red_by_file_and_step(
     rc = es.ceiling([str(t.wf)], t.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
-    assert (
-        f"{t.wf}:8: step 'Big' holds a run: block of 16 lines, over the "
-        f"15-line ceiling, and {t.debt} does not list it"
-    ) in err
+    assert err.splitlines() == [
+        (
+            f"{TASK}: {t.wf}:8: step 'Big' holds a run: block of 16 lines, over the "
+            f"15-line ceiling, and {t.debt} does not list it — move the logic out "
+            "(CONTRIBUTING.md)"
+        ),
+        (
+            f"{TASK}: 1 finding(s) — a run: block holds at most 15 lines, and the "
+            "debt file only shrinks"
+        ),
+    ]
 
 
 def test_listed_and_equal_passes(
@@ -467,7 +476,7 @@ class Folded:
         tmp = tempfile.mkdtemp(dir=self.tmp)
         path = Path(tmp) / "action.yml"
         path.write_text(text, encoding="utf-8")
-        return path, es.check(path, fmt=fmt, lint=True)
+        return path, es.check(path, fmt=fmt, lint=True, source_path=self.tmp)
 
 
 @fixture
@@ -615,7 +624,7 @@ class Parser:
         tmp = tempfile.mkdtemp(dir=self.tmp)
         path = Path(tmp) / name
         path.write_text(text, encoding="utf-8")
-        return path, es.check(path, fmt=True, lint=True)
+        return path, es.check(path, fmt=True, lint=True, source_path=self.tmp)
 
 
 @fixture
@@ -815,7 +824,7 @@ def test_a_home_shellcheckrc_cannot_lower_the_org_checks(
         monkeypatch.delenv(name)
     for name, value in planted.items():
         monkeypatch.setenv(name, value)
-    found = es.check(path, fmt=False, lint=True)
+    found = es.check(path, fmt=False, lint=True, source_path=Path(tmp))
     assert any("[SC2250]" in f for f in found), found
 
 
@@ -941,7 +950,8 @@ def test_blank_line_after_a_literal_block_is_not_a_finding(
     as body, shfmt reported it, and lines 6 and 14 were red.
     """
     path = trailing_blank.write(blank_after("echo one"))
-    assert es.check(path, fmt=True, lint=True) == NOTHING
+    found = es.check(path, fmt=True, lint=True, source_path=trailing_blank.tmp)
+    assert found == NOTHING
 
 
 def test_rewrite_keeps_blank_lines_after_a_block(trailing_blank: TrailingBlank) -> None:
@@ -961,25 +971,31 @@ def test_unformatted_shell_before_a_blank_line_stays_red(
 ) -> None:
     """The shell itself still reds, and the fix keeps the blank line."""
     path = trailing_blank.write(blank_after("if true;then echo x;fi"))
-    found = es.check(path, fmt=True, lint=True)
+    found = es.check(path, fmt=True, lint=True, source_path=trailing_blank.tmp)
     want: list[str] = [f"{path}:6: run: block is not shfmt-formatted"]
     assert found == want
     assert es.rewrite(path) == 1
     assert path.read_text(encoding="utf-8") == blank_after("if true; then echo x; fi")
 
 
+FIELDS = "an entry is <file>, <step name>, <lines>, `# <issue>`, tab-separated"
+NOT_A_COUNT = "is not a line count over the 15-line ceiling"
+NOTE = "the note is a `#` comment naming the issue that will remove the block"
 MALFORMED_LINES_ROWS = [
-    ("w.yml\tBig\t16\n", "this line has 3 field(s)"),
-    ("w.yml\t\t16\t# #1\n", "this line has 4 field(s)"),
-    ("w.yml\tBig\t15\t# #1\n", "'15' is not a line count over the 15-line"),
-    ("w.yml\tBig\tmany\t# #1\n", "'many' is not a line count"),
+    ("w.yml\tBig\t16\n", f"{FIELDS} — this line has 3 field(s)"),
+    ("w.yml\t\t16\t# #1\n", f"{FIELDS} — this line has 4 field(s)"),
+    ("w.yml\tBig\t15\t# #1\n", f"'15' {NOT_A_COUNT}"),
+    ("w.yml\tBig\tmany\t# #1\n", f"'many' {NOT_A_COUNT}"),
     # A non-ASCII digit: isdigit took it and int() raised (#1555).
-    ("w.yml\tBig\t\u00b2\t# #1\n", "'\u00b2' is not a line count"),
-    ("w.yml\tBig\t16\tsoon #1\n", "the note is a `#` comment naming the issue"),
-    ("w.yml\tBig\t16\t# later\n", "the note is a `#` comment naming the issue"),
+    ("w.yml\tBig\t\u00b2\t# #1\n", f"'\u00b2' {NOT_A_COUNT}"),
+    ("w.yml\tBig\t16\tsoon #1\n", NOTE),
+    ("w.yml\tBig\t16\t# later\n", NOTE),
     (
         "w.yml\tBig\t16\t# canon helper: #1352\n",
-        "a note naming #1352 says `unassigned`: name the issue that removes",
+        (
+            "a note naming #1352 says `unassigned`: name the issue that removes "
+            "the block, or mark it unassigned"
+        ),
     ),
 ]
 
@@ -993,9 +1009,7 @@ def test_malformed_lines(line: str, message: str) -> None:
         debt.write_text("# header\n\n" + line, encoding="utf-8")
         entries, errors = es.read_debt(debt)
         assert entries == NOTHING
-        assert len(errors) == 1
-        assert errors[0].startswith(f"{debt}:3: "), errors[0]
-        assert message in errors[0]
+        assert errors == [f"{debt}:3: {message}"]
 
 
 def test_umbrella_with_unassigned_is_an_entry() -> None:
@@ -1366,11 +1380,18 @@ def test_over_the_ceiling_and_unlisted_is_red_by_name(
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
-    assert (
-        f"{tasks_state.cfg}: task 'lint:a' holds a body of 16 lines, over the 15-line "
-        f"ceiling, and {tasks_state.debt} does not list it — move the logic out"
-    ) in err
-    assert "lint:task-shell: 1 finding(s)" in err
+    assert err.splitlines() == [
+        (
+            f"lint:task-shell: {tasks_state.cfg}: task 'lint:a' holds a body of 16 "
+            f"lines, over the 15-line ceiling, and {tasks_state.debt} does not list "
+            "it — move the logic out (CONTRIBUTING.md)"
+        ),
+        (
+            "lint:task-shell: 1 finding(s) — task shell lives in a file of at most "
+            "15 lines, the debt file only shrinks, and no task runs `mise run` "
+            "unanswered"
+        ),
+    ]
 
 
 # Shell in a `run` (#2189): a string, or a list holding one, is red by
@@ -1454,7 +1475,11 @@ def test_a_file_names_its_env_like_mise(
     monkeypatch.delenv("ORG_PROBE_DIR")
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     assert rc == 1
-    assert "names a variable this environment does not set" in capfd.readouterr().err
+    assert (
+        f"lint:task-shell: {tasks_state.cfg}: task 'lint:a': `file = "
+        '"{{ env.ORG_PROBE_DIR }}/mise-tasks/lint/a"` names a variable this '
+        "environment does not set\n"
+    ) in capfd.readouterr().err
 
 
 def test_a_belt_config_weighs_its_own_tracked_files(
@@ -1519,6 +1544,10 @@ def test_an_undeclared_task_file_is_a_task_of_its_own(
         (".config/mise/tasks/fix/x", "fix:x"),
         ("src/lint/a", None),
         ("not-mise-tasks/a", None),
+        # `_default` alone names no group.
+        ("mise-tasks/_default", None),
+        # The task directory is the first one in the path.
+        ("mise-tasks/a/mise-tasks/b", "a:mise-tasks:b"),
     ],
 )
 def test_a_task_file_is_named_by_its_path(path: str, name: str | None) -> None:
@@ -1619,7 +1648,11 @@ def test_shrunk_entry_is_noted_and_lowered(
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     out = capfd.readouterr().out
     assert rc == 0
-    assert f"{tasks_state.debt}:2: the body now holds 18 lines" in out
+    assert out == (
+        f"{tasks_state.debt}:2: the body now holds 18 lines — mise run "
+        "fix:task-shell lowers the entry\ntask-shell: every task body fits 15 "
+        "lines or its debt entry (1 over the ceiling, all listed)\n"
+    )
     tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=18), write=True)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=True)
     out = capfd.readouterr().out
@@ -1698,7 +1731,7 @@ def test_fix_with_nothing_over_writes_no_file(
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=True)
     out = capfd.readouterr().out
     assert rc == 0
-    assert "every task body fits; no debt file needed" in out
+    assert out == "fix:task-shell: every task body fits; no debt file needed\n"
     assert not tasks_state.debt.exists()
 
 
@@ -1913,10 +1946,17 @@ def nested(body: str) -> list[str]:
 def test_a_planted_invocation_reds_naming_the_task_and_line() -> None:
     """The finding has to be actionable: which task, which line."""
     found = nested('echo "one"\nmise run fix:probe\n')
-    assert len(found) == 1
     # The file opens with two lines, so the body's second is line 4.
-    assert found[0].startswith(":4: lint:probe: the task executes `mise run`")
-    assert "nested mise races the parallel lint fan-out" in found[0]
+    assert found == [
+        (
+            ":4: lint:probe: the task executes `mise run` — a nested mise races the "
+            "parallel lint fan-out and cannot resolve its own lockfile, which made "
+            "`mise run ci` unrunnable locally (#82). Share the step as a script "
+            "both tasks invoke, or compose with `depends = [...]`; if dispatching "
+            "by name is the job, answer for it with a `# nested-mise: <why>` "
+            "comment on or above the line."
+        )
+    ]
 
 
 def test_an_unplanted_body_is_green() -> None:
@@ -2007,17 +2047,23 @@ def test_code_between_the_marker_and_the_line_breaks_the_block() -> None:
     assert len(nested(body)) == 1
 
 
+# A command whose run sits two continuations down: unmarked it is red,
+# so the marked row is not green for want of a command.
+CONTINUED = (
+    'if out=$(X="${tmp}" \\\n'
+    '  Y="${belt}" \\\n'
+    '  mise run "${task}" 2>&1); then\n'
+    "  true\n"
+    "fi\n"
+)
+
+
 def test_a_marker_above_a_continued_command_excuses_its_run() -> None:
     """The run sits two continuations down; the marker is above line one."""
-    body = (
-        "# nested-mise: running the assembled gate is the job\n"
-        'if out=$(cd "${tmp}" \\\n'
-        '  X="${belt}" \\\n'
-        '  mise run "${task}" 2>&1); then\n'
-        "  true\n"
-        "fi\n"
-    )
-    assert nested(body) == list[str]()
+    marker = "# nested-mise: running the assembled gate is the job\n"
+    assert nested(marker + CONTINUED) == list[str]()
+    [found] = nested(CONTINUED)
+    assert found.startswith(":5: lint:probe: the task executes `mise run`")
 
 
 def test_a_run_after_a_continuation_is_named_on_its_own_line() -> None:
@@ -2119,3 +2165,495 @@ def test_a_gcc_line_number_int_refuses_is_skipped() -> None:
     run = es.Run(1, es.LITERAL, "true", "true", "bash", None, alias=False)
     gcc = "x:²:1: warning: SC2086\nx:3:1: note: SC2034\n"
     assert es.findings(gcc, Path("w.yml"), run) == ["w.yml:3:note: SC2034"]
+
+
+# Rows the python leg's survivors asked for (#1872): each pins a branch
+# a caller sees that no row above reached in the test process.
+def literal(line: int, text: str) -> es.Run:
+    """Build a literal block's Run whose header is on `line`.
+
+    Returns:
+        The Run, its source the script shfmt reads.
+
+    """
+    return es.Run(line, es.LITERAL, text, es.script(text), "bash", None, alias=False)
+
+
+def test_the_canon_dir_is_the_variable_or_this_tree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ORG_CANON_DIR when it is set and not empty, else the belt's tree."""
+    monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path))
+    assert es.canon_dir() == tmp_path
+    monkeypatch.setenv("ORG_CANON_DIR", "")
+    assert es.canon_dir() == ROOT
+    monkeypatch.delenv("ORG_CANON_DIR")
+    assert es.canon_dir() == ROOT
+
+
+def test_a_canon_source_the_canon_lacks_is_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each source the canon does not hold, on its line; a held one is not."""
+    (tmp_path / "held.sh").write_text("true\n", encoding="utf-8")
+    monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path))
+    text = "echo a\n. .org-canon/held.sh\nsource '.org-canon/gone.sh'\n"
+    found = es.unfollowed(Path("w.yml"), literal(6, text), es.script(text))
+    assert found == [
+        (
+            f"w.yml:9: sources .org-canon/gone.sh, which the canon tree ({tmp_path})"
+            " does not hold: shellcheck cannot follow it, and SC1091 is not shown"
+            " (#1715)"
+        )
+    ]
+
+
+def test_the_lint_names_a_canon_source_the_canon_lacks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The check reports it by the file it read, and shellcheck adds none."""
+    monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path))
+    path = tmp_path / "action.yml"
+    path.write_text(action("|", ". .org-canon/gone.sh"), encoding="utf-8")
+    found = es.check(path, fmt=False, lint=True, source_path=tmp_path)
+    assert found == [
+        (
+            f"{path}:8: sources .org-canon/gone.sh, which the canon tree ({tmp_path})"
+            " does not hold: shellcheck cannot follow it, and SC1091 is not shown"
+            " (#1715)"
+        )
+    ]
+
+
+def test_a_directive_is_found_past_a_values_own_shebang(tmp_path: Path) -> None:
+    """The value is read as bash whatever shebang its text opens with.
+
+    shfmt reads a `#!/bin/sh` script as POSIX, where an array does not
+    parse, and an unparsed script has no directive to find.
+    """
+    path = tmp_path / "action.yml"
+    body = "#!/bin/sh\na=(1 2)\n# shellcheck disable=SC2086\necho ${a[0]}"
+    path.write_text(action("|", body), encoding="utf-8")
+    found = es.check(path, fmt=False, lint=True, source_path=tmp_path)
+    assert (
+        f"{path}:10: a disable= directive to shellcheck cannot go stale loudly:"
+        " rewrite the site so the check passes (#2365)"
+    ) in found
+
+
+def test_every_unformatted_value_is_named_without_the_lint(tmp_path: Path) -> None:
+    """Format only: each block that shfmt would change, in file order."""
+    path = tmp_path / "w.yml"
+    path.write_text(
+        workflow(
+            "- run: |\n    if true;then echo x;fi\n",
+            "- run: |\n    if true;then echo y;fi\n",
+        ),
+        encoding="utf-8",
+    )
+    found = es.check(path, fmt=True, lint=False, source_path=tmp_path)
+    assert found == [
+        f"{path}:7: run: block is not shfmt-formatted",
+        f"{path}:9: run: block is not shfmt-formatted",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "script"),
+    [
+        pytest.param("echo X\n\n\n", "echo X\n", id="trailing breaks"),
+        pytest.param("echo x  \n", "echo x  \n", id="trailing spaces stay"),
+        pytest.param("echo x", "echo x\n", id="no break"),
+    ],
+)
+def test_a_script_ends_in_one_line_break(text: str, script: str) -> None:
+    """Line breaks after the text are layout; nothing else is taken."""
+    assert es.script(text) == script
+
+
+def test_a_value_not_from_its_file_is_named_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The parser's refusal names the file once, whoever wrote it first."""
+    path = tmp_path / "w.yml"
+    path.write_text("on: push\n", encoding="utf-8")
+
+    def refused(_path: object) -> list[workflow_yaml.Run]:
+        raise ValueError(reason)
+
+    monkeypatch.setattr(workflow_yaml, "runs", refused)
+    reason = "runs[0]: not an object"
+    bare = f"^{re.escape(f'{path}: {reason}')}$"
+    with pytest.raises(ValueError, match=bare):
+        list(es.runs(path))
+    reason = f"{path}: yq said no"
+    with pytest.raises(ValueError, match=f"^{re.escape(reason)}$"):
+        list(es.runs(path))
+
+
+def test_an_empty_value_is_skipped_and_the_rest_read() -> None:
+    """No Run for a blank value; the shell defaults to bash, lowercased."""
+
+    def found(line: int, text: str, shell: str | None) -> workflow_yaml.Run:
+        return workflow_yaml.Run(line, "", text, None, shell, "steps", alias=False)
+
+    values = [found(1, "  ", None), found(2, "echo a", None), found(3, "x", " PY ")]
+    got = [(r.line, r.shell) for r in es.runs_from(["a", "b", "c"], values)]
+    want: list[tuple[int, str]] = [(2, "bash"), (3, "py")]
+    assert got == want
+
+
+@pytest.mark.parametrize(
+    ("shell", "read"), [("bash", True), ("sh", True), ("python", False)]
+)
+def test_bash_and_sh_values_are_read(*, shell: str, read: bool) -> None:
+    """The bash family is what shfmt and shellcheck read, nothing else."""
+    run = es.Run(1, "", "x", "x\n", shell, None, alias=False)
+    assert es.shell_family(run) is read
+
+
+def test_shfmt_answers_none_for_shell_it_cannot_parse() -> None:
+    """An unparsed script is no format finding; a parsed one is formatted."""
+    assert (es.shfmt("if\n"), es.shfmt("echo  x\n")) == (None, "echo x\n")
+
+
+def test_a_rewrite_splices_each_block_where_the_parser_put_it() -> None:
+    """Both blocks, at their indent; a block's blank lines stay empty."""
+    lines = ["a: |", "", "  one", "b: |", "  two", "end"]
+    found = [literal(1, "\none\n"), literal(4, "two\n")]
+    count, after = es.rewritten(lines, found, lambda src: src.upper() + "\nz\n")
+    assert (count, after) == (
+        2,
+        ["a: |", "", "  ONE", "", "  z", "b: |", "  TWO", "", "  z", "end"],
+    )
+
+
+def test_a_block_not_where_the_parser_says_is_left() -> None:
+    """A later block that moved is left to the lint; an earlier one is not."""
+    lines = ["a: |", "  one", "b: |", "  moved"]
+    found = [literal(1, "one\n"), literal(3, "two\n")]
+    count, after = es.rewritten(lines, found, str.upper)
+    assert (count, after) == (1, ["a: |", "  ONE", "b: |", "  moved"])
+
+
+def test_an_over_block_after_a_small_one_is_red(
+    ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The small block first: every block is weighed, not up to one that fits."""
+    t = ceiling_state.tree(workflow(step("Small", 2), step("Big", 16)))
+    assert es.ceiling([str(t.wf)], t.debt, write=False) == 1
+    assert "step 'Big' holds a run: block of 16 lines" in capfd.readouterr().err
+
+
+def test_a_stale_entry_ahead_of_a_kept_one_is_dropped_alone() -> None:
+    """Settling drops line 1 and keeps line 2."""
+    verdict = es.Verdict([], {}, {1})
+    assert es.settled("gone\nkept\n", verdict) == "kept\n"
+
+
+def test_fix_writes_a_generated_file_where_its_directories_do_not_exist(
+    tasks_state: Tasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The debt file's directories are made, however deep."""
+    debt = tasks_state.root / "security" / "debt" / "task-shell.txt"
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=16), write=True)
+    assert es.task_ceiling([str(tasks_state.cfg)], debt, write=True) == 0
+    assert f"generated {debt} with 1 entry(ies)" in capfd.readouterr().out
+    assert debt.read_text(encoding="utf-8").endswith(tasks_state.entry("lint:a", 16))
+
+
+@pytest.mark.parametrize(
+    ("config", "root"),
+    [
+        ("r/mise.toml", "r"),
+        ("r/mise/config.toml", "r"),
+        ("r/.config/mise/conf.d/belt.toml", "r"),
+        ("/r/.mise/config.toml", "/r"),
+    ],
+)
+def test_a_config_resolves_against_the_directory_above_its_own(
+    config: str, root: str
+) -> None:
+    """Out of every `mise/`, `.config/` and `conf.d/` it sits in."""
+    assert es.config_root(Path(config)) == Path(root)
+
+
+@pytest.mark.parametrize(
+    ("raw", "given", "resolved"),
+    [
+        pytest.param("t/a", {}, Path("r/t/a"), id="relative"),
+        pytest.param("/abs/a", {}, Path("/abs/a"), id="absolute"),
+        pytest.param("{{ env.ORG_X }}/a", {"ORG_X": "/d"}, Path("/d/a"), id="env"),
+        pytest.param(
+            "{{ env.ORG_UNSET_1872 }}/a",
+            {},
+            '`file = "{{ env.ORG_UNSET_1872 }}/a"` names a variable this'
+            " environment does not set",
+            id="unset",
+        ),
+        pytest.param(
+            "{{ vars.x }}/a",
+            {},
+            '`file = "{{ vars.x }}/a"` carries a template this lint cannot resolve',
+            id="other template",
+        ),
+        pytest.param(
+            "{% if x %}a{% endif %}",
+            {},
+            '`file = "{% if x %}a{% endif %}"` carries a template this lint'
+            " cannot resolve",
+            id="tag",
+        ),
+    ],
+)
+def test_a_file_resolves_as_mise_resolves_it(
+    raw: str, given: dict[str, str], resolved: Path | str
+) -> None:
+    """Its env, then its config's root; a template it cannot read is named."""
+    assert es.resolved(raw, Path("r/mise.toml"), given) == resolved
+
+
+def test_a_belt_may_state_its_env_as_an_array_of_tables() -> None:
+    """`[[env]]` names ORG_BELT_DIR as well as `[env]` does."""
+    data: dict[str, object] = {"env": [{"A": "1"}, {"ORG_BELT_DIR": "x"}]}
+    assert es.own_belt(data, Path("r/mise/config.toml")) == {"ORG_BELT_DIR": "r/mise"}
+
+
+def test_every_task_of_a_config_is_read_past_one_with_nothing(
+    tasks_state: Tasks,
+) -> None:
+    """A non-table, a task with no file, and a file that is gone end nothing."""
+    config(tasks_state.root, lint_d=3)
+    tasks_state.cfg.write_text(
+        '[tasks]\nalias = "x"\n[tasks."lint:a"]\ndepends = ["x"]\n'
+        '[tasks."lint:b"]\nfile = "gone"\n[tasks."lint:c"]\nrun = "echo"\n'
+        '[tasks."lint:d"]\nfile = "mise-tasks/lint/d"\n',
+        encoding="utf-8",
+    )
+    bodies, findings = es.task_files([str(tasks_state.cfg)])
+    assert [b.name for b in bodies] == ["lint:d"]
+    assert findings == [
+        f"{tasks_state.cfg}: task 'lint:b': {tasks_state.root / 'gone'} is not a file",
+        (
+            f"{tasks_state.cfg}: task 'lint:c' carries shell in `run` — move it to an"
+            " executable file and name it with `file =` (a `run` may only list task"
+            " references, #2189)"
+        ),
+    ]
+
+
+def test_every_config_and_task_file_is_read(tmp_path: Path) -> None:
+    """Two configs' bodies and findings, and an undeclared task file."""
+    one, two = tmp_path / "one", tmp_path / "two"
+    for root in (one, two):
+        root.mkdir()
+        (root / "mise.toml").write_text(
+            config(root, lint_a=1) + '[tasks."lint:x"]\nrun = "echo"\n',
+            encoding="utf-8",
+        )
+    undeclared = one / "mise-tasks" / "fix" / "b"
+    undeclared.parent.mkdir()
+    undeclared.write_text(OPENING, encoding="utf-8")
+    other = tmp_path / "README"
+    other.write_text("", encoding="utf-8")
+    # A `.toml` is a config, never a task file, wherever it sits.
+    toml = one / "mise-tasks" / "fix" / "c.toml"
+    toml.write_text("", encoding="utf-8")
+    files = [str(one / "mise.toml"), str(two / "mise.toml"), str(other)]
+    bodies, findings = es.task_files([*files, str(toml), str(undeclared)])
+    assert [(b.config, b.name, b.file) for b in bodies] == [
+        (str(one / "mise.toml"), "lint:a", one / "mise-tasks" / "lint" / "a"),
+        (str(two / "mise.toml"), "lint:a", two / "mise-tasks" / "lint" / "a"),
+        (str(undeclared), "fix:b", undeclared),
+    ]
+    assert [f.split(":")[0] for f in findings] == [
+        str(one / "mise.toml"),
+        str(two / "mise.toml"),
+    ]
+
+
+SCRUB_ROWS = [
+    pytest.param("# x\nab", "   \nab", id="a comment opening the text"),
+    pytest.param("a#b", "a#b", id="a hash inside a word"),
+    pytest.param(" #b", "   ", id="a hash after a space"),
+    pytest.param("x;#y", "x;  ", id="a hash after an operator"),
+    pytest.param("'x'#y", "   #y", id="a hash after a quote"),
+    pytest.param("ab\n", "ab\n", id="plain text"),
+    pytest.param("'a\\' b", "     b", id="a backslash in single quotes"),
+    pytest.param('"a\\"b" c', "       c", id="an escaped quote in double quotes"),
+    pytest.param('"\\"a"', "     ", id="an escape opening double quotes"),
+    pytest.param('"a\\', "   ", id="a last backslash in double quotes"),
+    pytest.param("\\'x", "  x", id="an escaped quote"),
+    pytest.param("\\x", "  ", id="an escape opening the text"),
+    pytest.param("a\\'b", "a  b", id="an escape after one character"),
+    pytest.param("a\\", "a\\", id="a last backslash"),
+    pytest.param("a\\\nb", "a  b", id="an escaped newline"),
+    pytest.param('"a\\\nb"', "      ", id="an escaped newline in double quotes"),
+    pytest.param('"a\nb"', "  \n  ", id="a newline in double quotes"),
+]
+
+
+@pytest.mark.parametrize(("source", "scrubbed"), SCRUB_ROWS)
+def test_scrub_blanks_quotes_escapes_and_comments(source: str, scrubbed: str) -> None:
+    """Each character blanked or kept as bash reads it, offsets kept."""
+    assert es.scrub(source) == scrubbed
+
+
+@pytest.mark.parametrize(
+    ("source", "lines"),
+    [
+        pytest.param("mise run x", [0], id="a run opening the text"),
+        pytest.param("x mise run y", [], id="an argument"),
+        pytest.param("\nmise run x", [1], id="a run after a blank line"),
+        pytest.param("a; mise run x\n(mise run y)", [0, 1], id="after operators"),
+    ],
+)
+def test_a_run_is_found_by_its_position(source: str, lines: list[int]) -> None:
+    """A run in command position, on the line it is written on."""
+    assert list(es.nested_runs(source)) == lines
+
+
+MARKED = "# nested-mise: why"
+
+
+@pytest.mark.parametrize(
+    ("lines", "index", "excused"),
+    [
+        pytest.param([MARKED, "mise run x"], 1, True, id="marker on line one"),
+        pytest.param(["mise run x", MARKED], 0, False, id="marker below"),
+        pytest.param([MARKED, "# more", "mise run x"], 2, True, id="comment block"),
+        pytest.param(["# a comment", "mise run x"], 1, False, id="no marker"),
+        pytest.param([MARKED, "A=1 \\", "mise run x"], 2, True, id="continued"),
+        pytest.param(
+            [MARKED, "echo", "A=1 \\", "mise run x"], 3, False, id="code above"
+        ),
+    ],
+)
+def test_a_marker_answers_from_the_comments_above_the_command(
+    *, lines: list[str], index: int, excused: bool
+) -> None:
+    """The comment block directly above the command's first line."""
+    assert es.excused(lines, index) is excused
+
+
+def test_an_excused_run_does_not_excuse_the_next() -> None:
+    """Each run answers for itself."""
+    found = nested(f"{MARKED}\nmise run a\nmise run b\n")
+    assert [f.split(" ", 1)[0] for f in found] == [":5:"]
+
+
+@pytest.mark.parametrize(("flag"), ["--no-format", "--no-lint", "--write"])
+def test_a_switch_takes_no_value(
+    flag: str, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Last on the line, a switch still leaves the files to the files."""
+    path = tmp_path / "w.yml"
+    path.write_text(workflow("- run: echo ok\n"), encoding="utf-8")
+    assert es.main([str(path), flag]) == 0
+    assert not capfd.readouterr().err
+
+
+def test_the_help_says_what_the_command_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, the description, and each option's line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        es.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0].startswith("usage: belt embedded-shell "), said[0]
+    doc = "Lint and format-check the shell embedded in `run:` blocks (#82)."
+    assert any(line.startswith(doc) for line in said), said
+    for line in [
+        "--write format blocks in place",
+        "--ceiling DEBT hold blocks to the line ceiling, net of this debt file (#1352)",
+        (
+            "--task-ceiling DEBT hold mise task shell to its rules and the ceiling, net"
+            " of this debt"
+        ),
+    ]:
+        assert line in said, said
+
+
+def test_the_lint_reds_every_file_with_a_finding(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each file's findings, then their count; exit 1."""
+    one, two = tmp_path / "one.yml", tmp_path / "two.yml"
+    one.write_text(workflow("- run: rm -rf ${A}\n"), encoding="utf-8")
+    two.write_text(workflow("- run: if true;then echo x;fi\n"), encoding="utf-8")
+    assert es.main(["--no-lint", str(one), str(two)]) == 1
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.splitlines() == [
+        (
+            f"{TASK}: {two}:6: run: value is not shfmt-formatted, and only a literal"
+            " block is rewritten — shfmt writes it as: if true; then echo x; fi"
+        ),
+        (
+            f"{TASK}: 1 finding(s) in `run:` values — the same bar the belt applies"
+            " to standalone scripts"
+        ),
+    ]
+    assert es.main(["--no-format", str(one), str(two)]) == 1
+    found = capfd.readouterr().err.splitlines()[:-1]
+    assert [line.startswith(f"{TASK}: {one}:6:") for line in found] == [True]
+
+
+def test_the_lint_follows_the_canon_and_says_when_clean(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A source of the canon is followed: SC2119 is a finding made inside it."""
+    sourced = tmp_path / "w.yml"
+    sourced.write_text(
+        workflow(
+            "- run: |\n    . .org-canon/mise/workflow-command.sh\n"
+            "    [[ -n ${X:-} ]] || { org_error; exit 1; }\n"
+        ),
+        encoding="utf-8",
+    )
+    assert es.main([str(sourced)]) == 1
+    assert "[SC2119]" in capfd.readouterr().err
+    clean = tmp_path / "clean.yml"
+    clean.write_text(workflow("- run: echo ok\n"), encoding="utf-8")
+    assert es.main([str(clean)]) == 0
+    assert capfd.readouterr() == (
+        "embedded-shell: every run: value is shfmt-clean and shellcheck-clean\n",
+        "",
+    )
+
+
+def test_write_reformats_and_counts(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--write` rewrites each file's literal blocks and says how many."""
+    files = [tmp_path / "one.yml", tmp_path / "two.yml"]
+    for path in files:
+        path.write_text(workflow("- run: |\n    if true;then echo x;fi\n"), "utf-8")
+    assert es.main(["--write", *map(str, files)]) == 0
+    assert capfd.readouterr().out == "embedded-shell: reformatted 2 run: block(s)\n"
+    want = workflow("- run: |\n    if true; then echo x; fi\n")
+    assert [p.read_text(encoding="utf-8") for p in files] == [want, want]
+
+
+def test_write_settles_both_debt_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--ceiling` and `--task-ceiling` with `--write` settle, never lint."""
+    t = Tree(tmp_path, workflow(step("Big", 16)), None)
+    t.debt.write_text(t.entry("Big", 20), encoding="utf-8")
+    assert es.main(["--ceiling", str(t.debt), "--write", str(t.wf)]) == 0
+    assert t.debt.read_text(encoding="utf-8") == t.entry("Big", 16)
+    cfg, debt = tmp_path / "mise.toml", tmp_path / "task-debt.txt"
+    cfg.write_text(config(tmp_path, lint_a=16), encoding="utf-8")
+    monkeypatch.setenv("MISE_TASK_NAME", "fix:task-shell")
+    assert es.main(["--task-ceiling", str(debt), "--write", str(cfg)]) == 0
+    assert debt.read_text(encoding="utf-8").endswith(
+        f"{cfg}\tlint:a\t16\t# #1544 unassigned\n"
+    )
+    assert "fix:task-shell: no debt file; generated" in capfd.readouterr().out
