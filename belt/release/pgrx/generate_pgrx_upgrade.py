@@ -61,18 +61,17 @@ from pathlib import Path
 from belt import archives, decoded, findings, tracked
 from belt.release import caller_pins
 from belt.release.pgrx import previous_release, upgrade_script
+from belt.tree import MISE, RELEASE, ROOT
 
 # The runner's own, resolved on PATH once.
 DOCKER = shutil.which("docker") or "docker"
 
-# The canon tree this module sits in: belt/release/pgrx/<this>.
-CANON = Path(__file__).resolve().parents[3]
-BASE_IMAGES = CANON / "docker" / "pgrx-base-images.toml"
+BASE_IMAGES = ROOT / "docker" / "pgrx-base-images.toml"
 # The container halves (#1380), mounted read-only at /pgrx: the build's
 # root half is the build leg's own release/pgrx/build-root.sh, handed
 # this derivation's postgres half; the proof and its catalog snapshot
 # sit beside them.
-PGRX = CANON / "release" / "pgrx"
+PGRX = RELEASE / "pgrx"
 # The writers of findings and workflow commands, and the tracked-file
 # producer the findings writer sources (#1934, #1986), mounted where the
 # container halves find them, as release/pgrx/build-in-container.sh
@@ -301,7 +300,7 @@ def mounts() -> list[str]:
         The `docker run` arguments both containers take.
 
     """
-    writers = CANON / "mise"
+    writers = MISE
     args = ["--volume", f"{PGRX}:/pgrx:ro"]
     for writer in WRITERS:
         args += ["--volume", f"{writers / writer}:/opt/org/{writer}:ro"]

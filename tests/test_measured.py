@@ -30,6 +30,7 @@ from belt import (
     tool_python,
 )
 from belt.testing.typed_pytest import fixture
+from belt.tree import MISE, ROOT
 from tests import support
 
 if TYPE_CHECKING:
@@ -76,9 +77,9 @@ def belt_arguments() -> list[str]:
 
     """
     return [
-        *("-c", str(support.MISE / "pytest.toml")),
+        *("-c", str(MISE / "pytest.toml")),
         *("--rootdir", str(Path.cwd())),
-        *("-o", f"pythonpath={support.CANON}"),
+        *("-o", f"pythonpath={ROOT}"),
     ]
 
 

@@ -35,9 +35,9 @@ Exits 1 with a refusal, else the runner's status.
 import argparse
 import os
 import subprocess
-from pathlib import Path
 
 from belt import findings, hypothesis_imports, selections, tool_python, tracked
+from belt.tree import PACKAGE
 
 LABELS = {"gate": "test:python-properties", "audit": "audit:python-properties"}
 # git's default pathspec lets `*` cross a slash, so this lists every
@@ -51,9 +51,8 @@ EXEMPT = frozenset({
     "belt/testing/typed_hypothesis.py",
 })
 # The launcher the runner is started through, on the venv's interpreter:
-# this file's own directory, absolute and not resolved, as the launcher
-# reads it (belt/__main__.py).
-BELT = Path(__file__).absolute().parent
+# the package's own directory (belt/tree.py).
+BELT = PACKAGE
 RUNNER = "property-runner"
 REMEDY = (
     "property tests live in prop_*.py, so the ordinary suites run with"

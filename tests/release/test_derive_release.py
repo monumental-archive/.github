@@ -16,6 +16,7 @@ import pytest
 from belt import workflow_yaml
 from belt.release import derive_release
 from belt.testing.typed_pytest import fixture
+from belt.tree import ROOT
 from tests import support
 
 if TYPE_CHECKING:
@@ -178,7 +179,7 @@ def test_a_failing_facts_derivation_writes_nothing(
 def test_the_policies_and_the_release_view_are_named(stele: Stele) -> None:
     """No basename: the repository's name, its leading dot dropped."""
     assert derive_release.main(["vex"], env=vex_env("")) == 0
-    canon = str(CANON.absolute())
+    canon = str(ROOT)
     assert stele.calls() == [
         [
             "derive",
