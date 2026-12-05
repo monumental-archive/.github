@@ -106,7 +106,7 @@ def strip_literals(text: str) -> str:
 
 
 def _keep_substitution(m: re.Match[str]) -> str:
-    whole = typed_std.group(m) or ""
+    whole = typed_std.required(m)
     return whole if "$(" in whole else '""'
 
 
@@ -271,7 +271,7 @@ def _words(text: str) -> list[str]:
         Each run of word characters, dots, slashes and dashes.
 
     """
-    return [typed_std.group(found) or "" for found in re.finditer(r"[\w./-]+", text)]
+    return [typed_std.required(found) for found in re.finditer(r"[\w./-]+", text)]
 
 
 def _task_bodies(text: str) -> str:

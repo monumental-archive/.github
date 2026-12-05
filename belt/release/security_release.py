@@ -482,8 +482,8 @@ def compare(
             continue
         package = assertion.split(":", 1)[-1]
         match = ECOSYSTEM.search(detail)
-        closing = typed_std.group(match, 1) if match else None
-        ecosystem = (closing if closing is not None else detail).split(":", 1)[0]
+        closing = typed_std.required(match, 1) if match else detail
+        ecosystem = closing.split(":", 1)[0]
         if not any(line.startswith(f"{ecosystem} ") for line in resolves):
             continue
         if f"{ecosystem} {package}" in resolves:

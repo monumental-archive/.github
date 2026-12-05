@@ -222,10 +222,10 @@ def function_of(name: str) -> tuple[str, str]:
 
     """
     found = MUTANT.fullmatch(name)
-    module = typed_std.group(found, "module") if found else None
-    function = typed_std.group(found, "function") if found else None
-    if module is None or function is None:
+    if found is None:
         return name, ""
+    module = typed_std.required(found, "module")
+    function = typed_std.required(found, "function")
     return module, function.lstrip("_ǁ").replace("ǁ", ".")
 
 
@@ -239,10 +239,8 @@ def listed(text: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for line in text.splitlines():
         found = RESULT.fullmatch(line)
-        name = typed_std.group(found, 1) if found else None
-        status = typed_std.group(found, 2) if found else None
-        if name is not None and status is not None:
-            out[name] = status.strip()
+        if found:
+            out[typed_std.required(found, 1)] = typed_std.required(found, 2).strip()
     return out
 
 

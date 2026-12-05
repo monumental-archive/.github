@@ -210,7 +210,7 @@ def majors(pkg: Package) -> list[int]:
     if "pgrx" not in pkg.dependencies:
         return []
     found = [
-        int(typed_std.group(hit, 1) or "")
+        int(typed_std.required(hit, 1))
         for feature in pkg.features
         if (hit := MAJOR.match(feature))
     ]
@@ -261,8 +261,8 @@ def stub_inputs(text: str) -> tuple[dict[str, str], list[str]]:
         hit = re.match(r"^\s+([a-z0-9-]+):\s*(.*)$", line)
         if not hit:
             continue
-        key = typed_std.group(hit, 1) or ""
-        value = (typed_std.group(hit, 2) or "").strip().strip("'\"")
+        key = typed_std.required(hit, 1)
+        value = typed_std.required(hit, 2).strip().strip("'\"")
         if key not in wanted:
             continue
         if not value:

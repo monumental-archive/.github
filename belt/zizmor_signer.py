@@ -74,7 +74,7 @@ from typing import Self
 from belt import decoded
 from belt import findings as writer
 from belt.decoded import UndecodableError
-from belt.typed_std import group
+from belt.typed_std import required
 
 # The belt's zizmor, as PATH answers it; read as the command by the job
 # install law (tests/release/test_job_installs.py).
@@ -115,7 +115,7 @@ def location_references(feature: str) -> list[str]:
     text = feature.strip()
     if "@" in text and not any(c.isspace() for c in text):
         return [text]
-    found = (group(m, 1) or "" for m in USES.finditer(feature))
+    found = (required(m, 1) for m in USES.finditer(feature))
     return [ref for ref in found if "@" in ref]
 
 

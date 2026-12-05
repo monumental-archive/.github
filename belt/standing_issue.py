@@ -531,20 +531,12 @@ def step_tasks(step: str, output: list[str]) -> frozenset[str]:
 
     """
     named: set[str] = set()
-    for match in RUN_TASK.finditer(step):
-        task = typed_std.group(match, 1)
-        if task:
-            named.add(task)
-    for pattern in (SCRIPT, LAUNCHED):
-        for match in pattern.finditer(step):
-            script = typed_std.group(match, 1)
-            if script:
-                named.add(script)
+    for pattern in (RUN_TASK, SCRIPT, LAUNCHED):
+        named.update(typed_std.required(match, 1) for match in pattern.finditer(step))
     for line in output:
         prefixed = TASK_PREFIX.match(line)
-        task = typed_std.group(prefixed, 1) if prefixed else None
-        if task:
-            named.add(task)
+        if prefixed:
+            named.add(typed_std.required(prefixed, 1))
     return frozenset(named)
 
 
@@ -675,7 +667,7 @@ def seen_hashes(previous: Issue | None) -> frozenset[str] | None:
         return None
     last: str | None = None
     for match in HASHES.finditer(previous.body):
-        last = typed_std.group(match, 1)
+        last = typed_std.required(match, 1)
     if last is None:
         return None
     return frozenset(last.split())
@@ -1018,7 +1010,7 @@ def field(line: re.Pattern[str], body: str) -> str | None:
 
     """
     match = line.search(body)
-    return typed_std.group(match, 1) if match else None
+    return typed_std.required(match, 1) if match else None
 
 
 def carried(previous: Issue | None, run_url: str) -> tuple[str, int]:

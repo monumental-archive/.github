@@ -80,7 +80,7 @@ def allowlist(signer: str) -> set[str]:
         The predicate types its case statement accepts.
 
     """
-    return {arm for m in ARM.finditer(signer) if (arm := typed_std.group(m, 1))}
+    return {typed_std.required(m, 1) for m in ARM.finditer(signer)}
 
 
 def declared(text: bytes) -> list[tuple[str, str]]:
