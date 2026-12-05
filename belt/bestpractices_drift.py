@@ -241,7 +241,7 @@ def fetch(url: str, repo: str) -> tuple[str, str]:
         ],
         capture_output=True,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
     )
     body, _, code = done.stdout.rpartition("\n")
     return code, body

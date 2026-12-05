@@ -152,7 +152,7 @@ def lint(paths: list[str]) -> int:
                 *paths,
             ],
             stdout=subprocess.DEVNULL,
-            check=False,
+            check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
         )
         found = counts(report)
     if found is None:
