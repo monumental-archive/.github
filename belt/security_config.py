@@ -168,8 +168,7 @@ def gh_fetch(endpoint: str, *, paginate: bool = False) -> tuple[int, object]:
     result = subprocess.run(args, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         match = re.search(r"\(HTTP (\d{3})\)", result.stderr)
-        code = typed_std.group(match, 1) if match else None
-        return (int(code or "0"), None)
+        return (int(typed_std.required(match, 1)) if match else 0, None)
     if not result.stdout.strip():
         return (HTTP_NO_CONTENT, None)
     try:

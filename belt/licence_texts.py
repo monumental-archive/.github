@@ -29,7 +29,7 @@ import re
 from belt import findings as writer
 from belt.decoded import UndecodableError, as_array, as_object, is_strings, load_toml
 from belt.tracked import stdin_paths
-from belt.typed_std import group
+from belt.typed_std import required
 
 PLACEHOLDER = "<SPDX expression>"
 
@@ -51,7 +51,7 @@ def identifiers(expression: str) -> list[str]:
     """
     found: list[str] = []
     for found_token in TOKEN.finditer(expression):
-        token = group(found_token) or ""
+        token = required(found_token)
         if token.upper() in OPERATORS:
             continue
         name = token.removesuffix("+")

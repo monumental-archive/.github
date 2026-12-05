@@ -1,7 +1,9 @@
 """typed_std.py's two readers, row by row (#1676).
 
 `group`: a matched group, an optional group that did not take part, a
-named group and group 0. `stdin_text`: standard input with text, and a
+named group and group 0. `required` (#2431): a guaranteed group's text,
+and an optional group that did not take part, refused by name.
+`stdin_text`: standard input with text, and a
 process started with none, in process and as a real process whose
 descriptor 0 is closed. `urlopen` (#1682): urllib's answer and an
 opener's, read through `Response`; an answer that is not one, refused
@@ -89,6 +91,23 @@ def test_an_empty_group_is_text() -> None:
     group = typed_std.group(found, 1)
     assert group is not None
     assert not group
+
+
+def test_a_required_group(group_state: Group) -> None:
+    """A group the pattern guarantees: its text, by number or name."""
+    assert typed_std.required(group_state.match, 2) == "70"
+    assert typed_std.required(group_state.match, "major") == "1"
+    assert typed_std.required(group_state.match) == "v1.70"
+
+
+def test_a_required_group_absent(group_state: Group) -> None:
+    """An optional group read as required: refused, naming the group."""
+    with pytest.raises(typed_std.AbsentGroupError) as caught:
+        typed_std.required(group_state.match, "pre")
+    assert str(caught.value) == (
+        f"group 'pre' of {VERSION.pattern!r} did not take part:"
+        " the pattern does not guarantee it"
+    )
 
 
 # All of standard input, or the one refusal.

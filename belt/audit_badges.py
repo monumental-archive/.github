@@ -69,7 +69,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, override
 
 from belt import bestpractices_owner, decoded, findings, identity, tracked, typed_std
-from belt.typed_std import group
+from belt.typed_std import required
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -403,7 +403,7 @@ def shields(body: str) -> list[str]:
         for image in SHIELD.finditer(line):
             whole = image.group(0)
             found = SHIELD_URL.fullmatch(whole)
-            urls.append(group(found, 1) or "" if found else whole)
+            urls.append(required(found, 1) if found else whole)
     return urls
 
 

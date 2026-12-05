@@ -180,7 +180,7 @@ def mise_version(workflow: str) -> str:
             would name a cache the install does not make.
 
     """
-    found = sorted({typed_std.group(m, 1) or "" for m in VERSION.finditer(workflow)})
+    found = sorted({typed_std.required(m, 1) for m in VERSION.finditer(workflow)})
     if len(found) != 1:
         msg = (
             f"expected one mise version pinned in the workflow, found {found or 'none'}"
