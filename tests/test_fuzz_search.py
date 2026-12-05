@@ -48,6 +48,7 @@ from belt import (
     fuzz_search,
     fuzz_search_go,
     fuzz_search_rust,
+    gate_cache_key,
     workflow_yaml,
 )
 from belt.release import propose_fuzz_corpus
@@ -80,7 +81,7 @@ NIGHTLY = "nightly-2026-11-01"
 
 RUSTC = support.RUSTC_STUB.replace(
     "#!/bin/sh\n",
-    '#!/bin/sh\nif [ "$1" = --print ]; then'
+    '#!/bin/sh\nif [ "$1 $2" = "--print sysroot" ]; then'
     ' [ -z "${STUB_SYSROOT_FAIL:-}" ] || exit 1;'
     ' echo "${STUB_SYSROOT}"; exit 0; fi\n',
     1,
@@ -111,6 +112,7 @@ case "$1 ${2:-}" in
     case "${STUB_METADATA:-}" in
       fail) exit 1 ;;
       none) echo '{}' ;;
+      list) echo '[]' ;;
       *) printf '{"target_directory": "%s/fuzz/target"}\\n' "${PWD}" ;;
     esac
     ;;
@@ -159,9 +161,10 @@ esac
 """
 
 # llvm-cov: STUB_LINES lines (100), 10 covered plus one per corpus file
-# starting `raise`.
+# starting `raise`; each call's arguments logged to llvm-cov.log.
 LLVM_COV = """\
 #!/usr/bin/env bash
+echo "$*" >> "${STUB_DIR}/llvm-cov.log"
 for arg in "$@"; do
   case "${arg}" in -instr-profile=*) profile=${arg#*=} ;; *) ;; esac
 done
@@ -181,7 +184,9 @@ printf '{"data": [{"totals": {"lines": {"count": %s, "covered": %s}}}]}\\n' \\
 # failing input among them, as the real replay would; it prints
 # STUB_MEASURE_LINES lines first, and fails with STUB_MEASURE_FAIL.
 # STUB_GO_FAIL names the one call (`$1 $2`) that fails; STUB_DEPS=none
-# lists no package, and STUB_NO_TOTAL prints no total. STUB_BREAK_GIT
+# lists no package, else each listed (the import, then STUB_DEPS_ALSO)
+# follows a blank line, as Go prints a dependency outside the module;
+# STUB_NO_TOTAL prints no total. STUB_BREAK_GIT
 # takes the tree's repository away during the race pass.
 GO = """\
 #!/usr/bin/env bash
@@ -199,7 +204,9 @@ done
 case "$1 ${2:-}" in
   "list ./...") echo "${import}" ;;
   "list -f") echo "${PWD}/${dir}" ;;
-  "list -deps") [[ -n ${STUB_DEPS:-} ]] || echo "${import}" ;;
+  "list -deps")
+    [[ -n ${STUB_DEPS:-} ]] || printf '\\n%s\\n' "${import}" ${STUB_DEPS_ALSO:-}
+    ;;
   "test -list") echo FuzzLoad ;;
   "clean -fuzzcache") rm -rf "${STUB_GOCACHE}/fuzz" ;;
   "env GOCACHE") echo "${STUB_GOCACHE}" ;;
@@ -1165,7 +1172,13 @@ def test_a_nested_target_runs_and_is_measured_in_its_module(
     ) in result.stdout
     calls = search_case.log("go-dir")
     module = f"{search_case.tree}/tools"
-    for verb in ("test -fuzz", "test -race", "test -count=1", "list -deps"):
+    for verb in (
+        "test -fuzz",
+        "test -race",
+        "test -count=1",
+        "list -deps",
+        "tool cover",
+    ):
         ran = [c for c in calls if c.split(" ", 1)[1].startswith(verb)]
         assert ran, calls
         for call in ran:
@@ -1747,6 +1760,172 @@ def test_a_go_measurement_that_reads_nothing_is_refused(
     measure.go()
     measure.env[variable] = value
     assert measure.go_figure() == (None, says)
+
+
+def test_a_rust_measurement_asks_each_tool_once(measure: Measure) -> None:
+    """Cargo names the build directory and replays; llvm-cov reads its profile.
+
+    The build directory is the compiler's own (#1877); the export reads
+    the tracked Rust outside the harnesses, by absolute path.
+    """
+    measure.rust()
+    assert measure.rust_figure() == ("10", "")
+    build = (
+        f"{measure.tree}/fuzz/target/coverage-"
+        f"{gate_cache_key.directory_digest(support.rustc_verbose())}"
+    )
+    corpus = measure.tree / "fuzz/corpus/parse_marker"
+    same(
+        [
+            (
+                "metadata --no-deps --format-version 1 --locked"
+                " --manifest-path fuzz/Cargo.toml"
+            ),
+            f"fuzz coverage -s none --target-dir {build} parse_marker {corpus}",
+        ],
+        measure.log("cargo"),
+    )
+    same(
+        [
+            (
+                "export -summary-only"
+                " -instr-profile=fuzz/coverage/parse_marker/coverage.profdata"
+                f" {build}/{HOST}/release/parse_marker {measure.tree}/src/lib.rs"
+            )
+        ],
+        measure.log("llvm-cov"),
+    )
+
+
+def test_a_target_s_stale_raw_profiles_are_cleared(measure: Measure) -> None:
+    """A fuzz/coverage it did not make stays; the target's raw/ is emptied."""
+    measure.rust()
+    raw = measure.tree / "fuzz/coverage/parse_marker/raw"
+    raw.mkdir(parents=True)
+    (raw / "old.profraw").write_text("", encoding="utf-8")
+    assert measure.rust_figure() == ("10", "")
+    assert not raw.exists()
+    assert (measure.tree / "fuzz/coverage/parse_marker/coverage.profdata").is_file()
+
+
+def test_a_compiler_that_names_no_host_has_no_llvm_cov(measure: Measure) -> None:
+    """`rustc -vV` with no host line: the path is named without one."""
+    measure.rust()
+    rustc = measure.stubs / "rustc"
+    rustc.write_text(
+        rustc.read_text(encoding="utf-8").replace(
+            "\\nhost: x86_64-unknown-linux-gnu", ""
+        ),
+        encoding="utf-8",
+    )
+    figure, err = measure.rust_figure()
+    assert figure is None
+    rustlib = measure.tools.parents[1]
+    assert err == (
+        f"audit:fuzz: no llvm-cov at {rustlib}/bin/llvm-cov — the llvm-tools"
+        " component is declared but\n"
+        "  its binaries are not where the toolchain keeps them\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("lines", "says"),
+    [
+        pytest.param('{"count": 1, "covered": 1}', ("100", ""), id="one-line"),
+        pytest.param(
+            '{"count": 10000000, "covered": 1}', ("1e-05", ""), id="a-small-share"
+        ),
+        pytest.param(
+            '{"count": 100}',
+            (
+                None,
+                (
+                    "audit:fuzz: fuzz-x: llvm-cov counted no tracked line (count '100')"
+                    f" — a\n{READS_NOTHING}\n"
+                ),
+            ),
+            id="no-covered",
+        ),
+    ],
+)
+def test_the_figure_is_read_from_the_line_totals(
+    measure: Measure, lines: str, says: tuple[str | None, str]
+) -> None:
+    """Covered over count, as a percent in its shortest exact form."""
+    measure.rust()
+    export = f'{{"data": [{{"totals": {{"lines": {lines}}}}}]}}'
+    (measure.tools / "llvm-cov").write_text(
+        f"#!/bin/sh\necho '{export}'\n", encoding="utf-8"
+    )
+    assert measure.rust_figure() == says
+
+
+def test_metadata_that_is_no_object_names_no_build_directory(
+    measure: Measure,
+) -> None:
+    """Cargo printing a JSON list: the finding, never a traceback."""
+    measure.rust()
+    measure.env["STUB_METADATA"] = "list"
+    assert measure.rust_figure() == (
+        None,
+        (
+            "audit:fuzz: cargo metadata named no target_directory for fuzz/ —"
+            " nowhere to build into\n"
+        ),
+    )
+
+
+def test_a_go_measurement_covers_the_module_s_packages(measure: Measure) -> None:
+    """-coverpkg joins the module's packages Go lists, blank lines dropped."""
+    measure.go()
+    measure.env["STUB_DEPS_ALSO"] = "example.com/x/internal/load"
+    assert measure.go_figure() == ("10.0", "")
+    calls = measure.log("go")
+    same(
+        [
+            (
+                "list -deps -f {{if and .Module .Module.Main}}{{.ImportPath}}{{end}}"
+                " ./internal/policy"
+            )
+        ],
+        [c for c in calls if c.startswith("list ")],
+    )
+    measured = next(c for c in calls if c.startswith("test "))
+    profile = measured.split("-coverprofile=", 1)[1].split(" ", 1)[0]
+    same(
+        [
+            (
+                "test -count=1 -run ^FuzzLoad$ -coverpkg=example.com/x/internal/policy,"
+                f"example.com/x/internal/load -coverprofile={profile} ./internal/policy"
+            ),
+            f"tool cover -func={profile}",
+        ],
+        [c for c in calls if not c.startswith("list ")],
+    )
+    assert profile.endswith("/fuzz-x.out"), profile
+
+
+def test_logged_keeps_a_passing_tool_s_words_in_its_log(tmp_path: Path) -> None:
+    """Exit 0: stdout and stderr both in the log, under the env handed in."""
+    log = tmp_path / "step.log"
+    ran = fuzz_measure.logged(
+        log,
+        str(tmp_path),
+        [BASH, "-c", 'echo "out $PLANTED"; echo "err $PWD" >&2'],
+        env={"PLANTED": "given"},
+    )
+    assert ran
+    assert log.read_text(encoding="utf-8") == f"out given\nerr {tmp_path}\n"
+
+
+def test_logged_prints_a_failing_tool_s_tail_as_text(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A byte that is not UTF-8 is printed replaced; the tail goes to stderr."""
+    log = tmp_path / "step.log"
+    script = "printf 'one\\nbad \\377 byte\\n' >&2; exit 3"
+    assert not fuzz_measure.logged(log, ".", [BASH, "-c", script])
+    assert capfd.readouterr() == ("", "one\nbad \ufffd byte\n")
 
 
 class Select(SearchCase):
