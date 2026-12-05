@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pgrx_plan
+from belt import pgrx_plan, tracked
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -184,15 +184,15 @@ def test_a_git_that_cannot_answer_is_red(
     """Outside a repository git exits 128, never read as absent (#2013)."""
     planted.enter(monkeypatch)
     monkeypatch.setenv("GIT_DIR", str(planted.tree / "nowhere"))
-    want = (
-        1,
-        "",
-        (
-            "pgrx-plan: git could not say whether Cargo.toml is tracked"
-            f" (exit {support.GIT_FATAL})\n"
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not say whether Cargo\.toml is tracked"
+            rf" \(exit {support.GIT_FATAL}\): fatal: not a git repository"
         ),
-    )
-    assert want == said(capfd)
+    ):
+        said(capfd)
+    assert capfd.readouterr() == ("", "")
 
 
 def test_no_cargo_is_red(

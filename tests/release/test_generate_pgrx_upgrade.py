@@ -544,7 +544,7 @@ exec {GIT} "$@"
 def test_a_failed_listing_is_not_read_as_not_applicable(rig: Rig) -> None:
     """A failed git read as no rows would be "not applicable", exit 0.
 
-    It ends the run with git's own status instead.
+    It raises the one error instead, git's status and words in it.
     """
     with TemporaryDirectory() as d:
         repo = Repo(d, EDTF, "1.3.1", EDTF_EDGES, rig=rig)
@@ -552,9 +552,16 @@ def test_a_failed_listing_is_not_read_as_not_applicable(rig: Rig) -> None:
         stub.write_text(GIT_LS_FILES_FAILS)
         stub.chmod(0o755)
         rig.monkeypatch.setattr(tracked, "GIT", str(stub))
-        result = repo.derive("1.3.1", "1.3.0", "edtf-releases.json")
-    assert result.returncode == support.GIT_FATAL, result.stdout + result.stderr
-    assert "not applicable" not in result.stdout + result.stderr
+        with pytest.raises(
+            tracked.GitUnanswerableError,
+            match=(
+                rf"^git could not list the tracked files \(exit {support.GIT_FATAL}\):"
+                " fatal: not a git repository"
+            ),
+        ):
+            repo.derive("1.3.1", "1.3.0", "edtf-releases.json")
+    said = rig.capfd.readouterr()
+    assert "not applicable" not in said.out + said.err
 
 
 RECORD = ".pgrx-installable"

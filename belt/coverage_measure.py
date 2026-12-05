@@ -248,41 +248,6 @@ def quiet(argv: Sequence[str]) -> str:
     return done.stdout if done.returncode == 0 else ""
 
 
-def has(path: str) -> bool:
-    """Say whether the tree tracks `path`; a git that cannot answer is red.
-
-    Returns:
-        Whether git tracks it.
-
-    Raises:
-        RedError: git could not say.
-
-    """
-    try:
-        return tracked.has(path)
-    except tracked.GitUnanswerableError as err:
-        finding(str(err))
-        raise RedError from err
-
-
-def listed(*pathspecs: str) -> list[str]:
-    """List the tracked files the pathspecs match; a failed listing is red.
-
-    Returns:
-        The paths, in git's order.
-
-    Raises:
-        RedError: git failed, its own words on stderr.
-
-    """
-    try:
-        return tracked.tracked(*pathspecs)
-    except subprocess.CalledProcessError as err:
-        said: object = err.stderr
-        sys.stderr.write(os.fsdecode(said) if isinstance(said, bytes) else "")
-        raise RedError from err
-
-
 def test_task() -> bool:
     """Say whether mise defines a `test` task here.
 
@@ -373,8 +338,8 @@ def tree_facts() -> Tree:
 
     """
     in_tree = quiet(["git", "rev-parse", "--is-inside-work-tree"]).strip() == "true"
-    python_test = in_tree and bool(listed("*.py")) and test_task()
-    js = listed(*JS_FILES) if in_tree else []
+    python_test = in_tree and bool(tracked.tracked("*.py")) and test_task()
+    js = tracked.tracked(*JS_FILES) if in_tree else []
     ts_runner = ""
     if js:
         status, ts_runner = rust_task.call(coverage_js_runner.main, ["runner", *js])
@@ -414,7 +379,7 @@ def probe(label: str) -> list[str]:
     legs = [
         leg
         for leg, manifest in (("go", "go.mod"), ("rust", "Cargo.toml"))
-        if has(manifest)
+        if tracked.has(manifest)
     ]
     if facts.python_test:
         legs.append("python")
@@ -1116,8 +1081,8 @@ def measure(leg: Leg) -> list[str]:
 
     """
     facts = tree_facts()
-    lines = go_leg(leg) if has("go.mod") else []
-    if has("Cargo.toml"):
+    lines = go_leg(leg) if tracked.has("go.mod") else []
+    if tracked.has("Cargo.toml"):
         lines += rust_leg(leg)
     if facts.python_test:
         lines += python_leg(leg)
@@ -1221,13 +1186,13 @@ def selected(label: str, selector: str) -> list[str]:
     if selector == "probe":
         return probe(label)
     if selector == "pgrx-majors":
-        return pgrx_surface().majors if has("Cargo.toml") else []
+        return pgrx_surface().majors if tracked.has("Cargo.toml") else []
     if selector in {"all", "reports"}:
         with reports_dir() as out:
             leg = Leg(label, out)
             return upload(leg) if selector == "reports" else measure(leg)
     # The rest read a Rust workspace, and print nothing without one.
-    if not has("Cargo.toml"):
+    if not tracked.has("Cargo.toml"):
         return []
     if selector == "rust-export":
         return rust_leg(

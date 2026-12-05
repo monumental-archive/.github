@@ -63,7 +63,7 @@ def source(name: str) -> str:
         Its text.
 
     """
-    return (CANON / name).read_text(encoding="utf-8")
+    return (CANON / name).read_text()
 
 
 class Citation:
@@ -99,7 +99,7 @@ class Citation:
         if isinstance(text, bytes):
             path.write_bytes(text)
         else:
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         return name
 
     def sources(self, citation: str) -> None:
@@ -137,7 +137,6 @@ class Citation:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 

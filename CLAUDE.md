@@ -152,7 +152,10 @@ shared lives here and nowhere else. Five layers:
   Whether a repository has a file is asked the same way:
   `org_tracked_has` (`has()` in `belt/tracked.py`), never `[[ -f ]]`,
   and a git that cannot answer ends the task rather than reading as
-  absent (#2013).
+  absent (#2013). In Python both functions raise the one
+  `GitUnanswerableError`, carrying git's status and words; no command
+  catches it, and `belt/launcher.py` ends the task with it as one
+  finding (#2453).
 - Belt linters guard for applicability and skip clean: a linter that
   cannot skip cannot run in every org repository.
 - Idiomatic code is the default: every tool is used the way it is
@@ -162,6 +165,10 @@ shared lives here and nowhere else. Five layers:
   Idiom is the tool's designed mechanism, not habit: where a canon rule
   measured against it says otherwise (a lint at maximum, a recorded
   trap such as `set -e` in task bodies), the rule wins.
+  Code is written for its reader: the form a reviewer would choose
+  with no tool in the room, never a shape made only to quiet a
+  mutator, a linter or a formatter (#2478; CONTRIBUTING.md, "No
+  number can be bought").
   Guard only against drift that happens without a bad decision; a
   check that polices config the org writes itself guards nothing.
 - Task shell lives in files (#2189): each task is an executable bash

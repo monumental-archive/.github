@@ -243,11 +243,7 @@ def merged_files(paths: list[Path]) -> Lcov:
     for path in paths:
         merge_lcov(
             data,
-            read_lcov(
-                path.read_text(
-                    "utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
-                )
-            ),
+            read_lcov(path.read_text()),
         )
     return data
 
@@ -290,21 +286,14 @@ def merge(rows: list[Path], run: Path) -> list[str]:
         typescript = merged_files([path for path in reports if path.is_file()])
         into = run / "typescript" / task
         into.mkdir(parents=True, exist_ok=True)
-        (into / "lcov.info").write_text(
-            write_lcov(typescript),
-            "utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
-        )
+        (into / "lcov.info").write_text(write_lcov(typescript))
         (into / "coverage-summary.json").write_text(
-            json.dumps(summary(typescript), sort_keys=True),
-            "utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+            json.dumps(summary(typescript), sort_keys=True)
         )
     rust = merged(rows, "rust-lcov.info")
     if rust is not None:
         (run / "rust").mkdir(exist_ok=True)
-        (run / "rust-lcov.info").write_text(
-            write_lcov(rust),
-            "utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
-        )
+        (run / "rust-lcov.info").write_text(write_lcov(rust))
     plpgsql(rows, run, gathering)
     return gathering.red
 

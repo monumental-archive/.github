@@ -17,12 +17,11 @@ The callers' rows are their own: tests/test_types_lint.py,
 tests/test_tsconfig_dials.py and tests/test_biome.py.
 """
 
-import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, tsconfig
+from belt import decoded, tracked, tsconfig
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -282,5 +281,8 @@ def test_a_tree_with_none_selects_nothing(tree: Path, track: support.Track) -> N
 def test_a_git_that_cannot_answer_is_the_selection_s_failure(tree: Path) -> None:
     """Outside a repository the selection fails; it is never empty."""
     assert tree.is_dir()
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not list the tracked files \(exit 128\): fatal: ",
+    ):
         tsconfig.projects()

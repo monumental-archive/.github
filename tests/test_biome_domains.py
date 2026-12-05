@@ -6,9 +6,10 @@ answers `--version` and `explain RULE` from the row's own answers, then
 asserts the exit status and every line printed: no biome, each way a
 domain row or a nursery row disagrees with biome, the two directions of
 nursery drift, a config that is not JSON, no nursery table, and the
-pass. Two rows run the task's own file: its skip with no domain table,
-and its one belt start; the rest call the command's `main` in this
-process.
+pass. Each refusal of the typed table readers and each branch of the
+version reader has its own row (#2448). Two rows run the task's own
+file: its skip with no domain table, and its one belt start; the rest
+call the command's `main` in this process.
 """
 
 import json
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import biome_domains
+from belt import biome_domains, decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -344,16 +345,6 @@ def test_a_moved_nursery_rule_is_red(
     )
 
 
-def test_the_version_is_the_second_word(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`biome --version` printing one word: the count, with no version."""
-    planted.version = "nightly\n"
-    planted.answer()
-    said = f"{TASK}: 2 domains and 2 nursery rules agree with biome "
-    assert run(capfd) == (0, [said], [])
-
-
 def test_no_config_argument_is_a_usage_error(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -425,28 +416,6 @@ def test_the_task_starts_the_belt(
 
 
 # Each row past the first, each name, and the command's own help (#1872).
-def test_a_failing_version_is_read_as_no_version(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`biome --version` exiting non-zero: what it printed, no traceback."""
-    planted.status = 1
-    planted.answer()
-    said = f"{TASK}: 2 domains and 2 nursery rules agree with biome {VERSION}"
-    assert run(capfd) == (0, [said], [])
-
-
-def test_a_short_row_asks_about_an_empty_rule(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A row of one or two fields has no rule: the empty one is asked about."""
-    planted.write(DOMAINS, "react\nvue\tidentity\n")
-    want = domain_red(
-        "react: biome does not know the rule ",
-        "vue: biome does not know the rule ",
-    )
-    assert run(capfd) == want
-
-
 def test_every_moved_row_is_named(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -468,22 +437,6 @@ def test_an_identity_row_after_an_org_row_is_still_judged(
     planted.write(DOMAINS, "project\torg\tnoCycles\nreact\tidentity\tuseHook\tvue\n")
     want = domain_red('react: triggers are now "react,preact", the table says "vue"')
     assert run(capfd) == want
-
-
-def test_extra_columns_are_named_as_the_table_wrote_them(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A trigger list split over two columns is shown with its tab."""
-    planted.write(DOMAINS, "react\tidentity\tuseHook\treact\tpreact\n")
-    planted.write(NURSERY, "noA\treact\textra\nnoB\t-\n")
-    want = domain_red(
-        'react: triggers are now "react,preact", the table says "react\tpreact"'
-    )
-    assert run(capfd) == want
-    planted.write(DOMAINS, "react\tidentity\tuseHook\treact,preact\n")
-    assert run(capfd) == nursery_red(
-        'noA: biome says domain "react", the table says "react\textra"'
-    )
 
 
 def test_a_domain_line_with_no_name_reports_none(
@@ -508,14 +461,6 @@ def test_every_unknown_nursery_rule_is_named(
     )
 
 
-def test_a_field_is_everything_between_tabs(tmp_path: Path) -> None:
-    """A space inside a field does not split it; `#` starts a comment."""
-    table = tmp_path / "table.tsv"
-    table.write_text("a b\tc # note\n  # only a note\n", encoding="utf-8")
-    rows: list[list[str]] = [["a b", "c"]]
-    assert biome_domains.rows(table) == rows
-
-
 @pytest.mark.parametrize(
     ("config", "said"),
     [
@@ -526,7 +471,7 @@ def test_a_field_is_everything_between_tabs(tmp_path: Path) -> None:
         ),
         pytest.param(
             '{"linter": {"rules": {"nursery": []}}}',
-            "nursery is not an object",
+            "linter.rules.nursery is not an object",
             id="nursery",
         ),
     ],
@@ -566,3 +511,182 @@ def test_the_count_is_flushed_as_it_is_printed(
     assert biome_domains.main(ARGV) == 0
     assert out.at[-1] == out.getvalue()
     assert out.getvalue().startswith(f"{TASK}: 2 domains ")
+
+
+def test_an_unreadable_version_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`biome --version` printing no `Version: X.Y.Z`: red, what it said named."""
+    planted.version = "nightly\n"
+    planted.answer()
+    said = f'{TASK}: biome --version printed "nightly", not "Version: X.Y.Z"'
+    assert run(capfd) == (1, [], [said])
+
+
+@pytest.mark.parametrize(
+    ("table", "said"),
+    [
+        pytest.param(
+            "# a note\nreact\tidentity\n",
+            "2: an identity row has four columns: react\tidentity",
+            id="two columns",
+        ),
+        pytest.param(
+            "react\tidentity\tuseHook\n",
+            "1: an identity row has four columns: react\tidentity\tuseHook",
+            id="identity of three",
+        ),
+        pytest.param(
+            "react\tidentity\tuseHook\treact\tpreact\n",
+            "1: an identity row has four columns:"
+            " react\tidentity\tuseHook\treact\tpreact",
+            id="identity of five",
+        ),
+        pytest.param(
+            "project\torg\tnoCycles\tx\n",
+            "1: an org row has three columns: project\torg\tnoCycles\tx",
+            id="org of four",
+        ),
+        pytest.param(
+            "react\tframework\tuseHook\treact\n",
+            "1: the second column is identity or org: react\tframework\tuseHook\treact",
+            id="kind",
+        ),
+        pytest.param(
+            "react\n",
+            "1: the second column is identity or org: react",
+            id="one column",
+        ),
+        pytest.param(
+            "react\tidentity\t\treact\n",
+            "1: a column is empty: react\tidentity\t\treact",
+            id="empty column",
+        ),
+    ],
+)
+def test_a_malformed_domain_row_is_refused_by_name(
+    table: str, said: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A domain row of the wrong shape: red, its line and text, biome unasked."""
+    planted.write(DOMAINS, table)
+    assert run(capfd) == (1, [], [f"{TASK}: {DOMAINS}:{said}"])
+
+
+@pytest.mark.parametrize(
+    ("table", "said"),
+    [
+        pytest.param(
+            "noA\treact\nnoB\n",
+            "2: a nursery row has two columns: noB",
+            id="one column",
+        ),
+        pytest.param(
+            "# rule, domain\nnoA\treact\textra\nnoB\t-\n",
+            "2: a nursery row has two columns: noA\treact\textra",
+            id="three columns",
+        ),
+        pytest.param(
+            "noA\t\t-\nnoB\t-\n",
+            "1: a column is empty: noA\t\t-",
+            id="empty column",
+        ),
+    ],
+)
+def test_a_malformed_nursery_row_is_refused_by_name(
+    table: str, said: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A nursery row of the wrong shape: red, its line and text."""
+    planted.write(NURSERY, table)
+    assert run(capfd) == (1, [], [f"{TASK}: {NURSERY}:{said}"])
+
+
+def test_a_field_is_everything_between_tabs(tmp_path: Path) -> None:
+    """A space inside a field does not split it; `#` starts a comment."""
+    table = tmp_path / "table.tsv"
+    table.write_text("a b\tc # note\n  # only a note\n", encoding="utf-8")
+    rows = [biome_domains.Nursery("a b", "c")]
+    assert biome_domains.nursery(table) == rows
+
+
+def test_an_identity_row_reads_every_trigger(tmp_path: Path) -> None:
+    """The fourth column splits on commas; an org row has no triggers."""
+    table = tmp_path / "table.tsv"
+    table.write_text(
+        "vue\tidentity\tuseVue\tvue,nuxt\nt\torg\tuseT\n", encoding="utf-8"
+    )
+    rows = [
+        biome_domains.Domain("vue", "identity", "useVue", ("vue", "nuxt")),
+        biome_domains.Domain("t", "org", "useT", ()),
+    ]
+    assert biome_domains.domains(table) == rows
+
+
+@pytest.mark.parametrize(
+    ("output", "status", "said"),
+    [
+        pytest.param("Version: 2.5.7\n", 3, "biome --version exited 3", id="exit 3"),
+        pytest.param(
+            "2.5.7\n",
+            0,
+            'biome --version printed "2.5.7", not "Version: X.Y.Z"',
+            id="alone",
+        ),
+        pytest.param(
+            "Version: nightly\n",
+            0,
+            'biome --version printed "Version: nightly", not "Version: X.Y.Z"',
+            id="nightly",
+        ),
+    ],
+)
+def test_a_version_that_is_not_one_is_refused(
+    output: str, status: int, said: str, planted: Planted
+) -> None:
+    """A failing exit, or no `Version: X.Y.Z`: VersionError, what it did named."""
+    planted.version = output
+    planted.status = status
+    planted.answer()
+    with pytest.raises(biome_domains.VersionError) as raised:
+        biome_domains.version(str(planted.stubs / "biome"))
+    assert str(raised.value) == said
+
+
+def test_a_missing_biome_has_no_version(tmp_path: Path) -> None:
+    """No biome at the path: VersionError, the reason named."""
+    with pytest.raises(biome_domains.VersionError) as raised:
+        biome_domains.version(str(tmp_path / "biome"))
+    said = "biome --version cannot start: No such file or directory"
+    assert str(raised.value) == said
+
+
+def test_the_version_is_read(planted: Planted) -> None:
+    """`Version: 2.5.7` is the version 2.5.7."""
+    assert biome_domains.version(str(planted.stubs / "biome")) == VERSION
+
+
+@pytest.mark.parametrize(
+    ("config", "said"),
+    [
+        pytest.param({"linter": []}, "linter", id="linter"),
+        pytest.param({"linter": {"rules": []}}, "linter.rules", id="rules"),
+        pytest.param(
+            {"linter": {"rules": {"nursery": []}}},
+            "linter.rules.nursery",
+            id="nursery",
+        ),
+    ],
+)
+def test_a_level_that_is_not_an_object_is_refused_by_name(
+    config: dict[str, object], said: str
+) -> None:
+    """The level of the nursery block's walk that is the wrong shape is named."""
+    with pytest.raises(decoded.UndecodableError) as raised:
+        biome_domains.nursery_block(config)
+    assert str(raised.value) == f"{said} is not an object"
+
+
+def test_the_nursery_block_is_the_config_s_own() -> None:
+    """The block handed back is the one in the config, not a copy."""
+    block: dict[str, object] = {"aRule": "on"}
+    config: dict[str, object] = {"linter": {"rules": {"nursery": block}}}
+    assert biome_domains.nursery_block(config) is block

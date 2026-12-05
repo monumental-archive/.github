@@ -28,8 +28,9 @@ Usage:
   belt release-stub          (in the repository, from its root)
 
 Exit 0 with one line; 1 with a finding for broken stubs and one for a
-missing changelog, or when the identity cannot be read; 2 when git
-cannot answer or a stub cannot be read. Stdlib plus yq.
+missing changelog, when the identity cannot be read, or when git
+cannot answer (belt/launcher.py's finding); 2 when a stub cannot be
+read. Stdlib plus yq.
 """
 
 from __future__ import annotations
@@ -92,8 +93,8 @@ def main(argv: list[str]) -> int:
 
     Returns:
         0 when both are in place; EXIT_RED with a finding for each
-        fault, or when the identity cannot be read; EXIT_ERROR when git
-        cannot answer or a stub cannot be read.
+        fault, or when the identity cannot be read; EXIT_ERROR when a stub
+        cannot be read.
 
     """
     argparse.ArgumentParser(
@@ -107,7 +108,7 @@ def main(argv: list[str]) -> int:
     try:
         bad = broken(canon)
         changelog = tracked.has(CHANGELOG)
-    except (tracked.GitUnanswerableError, ValueError) as err:
+    except ValueError as err:
         findings.finding("", str(err))
         return EXIT_ERROR
     if bad:

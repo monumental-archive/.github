@@ -37,7 +37,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, typed_std, workflow_yaml
+from belt import decoded, workflow_yaml
 from belt import findings as writer
 from belt.shell import DISABLE, ORG_RCFILE, SHFMT, disables
 from belt.tree import ROOT
@@ -218,9 +218,7 @@ def runs(path: Path) -> Iterator[Run]:
         ValueError: yq cannot read the file; the text names it.
 
     """
-    lines = path.read_text(
-        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-    ).split("\n")
+    lines = path.read_text().split("\n")
     try:
         values = workflow_yaml.runs(path)
     except ValueError as err:
@@ -319,7 +317,6 @@ def shfmt(source: str) -> str | None:
         input="#!/usr/bin/env bash\n" + source,  # pragma: no mutate -- any line does
         capture_output=True,
         text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     if r.returncode != 0:
         return None
@@ -340,15 +337,10 @@ def rewrite(path: Path) -> int:
         The number of blocks rewritten.
 
     """
-    lines = path.read_text(
-        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-    ).split("\n")
+    lines = path.read_text().split("\n")
     changed, lines = rewritten(lines, list(linted(path)), shfmt)
     if changed:
-        path.write_text(
-            "\n".join(lines),
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-        )
+        path.write_text("\n".join(lines))
     return changed
 
 
@@ -462,7 +454,7 @@ def check(path: Path, *, fmt: bool, lint: bool, source_path: Path) -> list[str]:
             continue
         r = subprocess.run(
             [
-                typed_std.on_path("shellcheck"),
+                "shellcheck",
                 f"--rcfile={ORG_RCFILE}",
                 f"--source-path={source_path}",
                 "--exclude",
@@ -475,7 +467,6 @@ def check(path: Path, *, fmt: bool, lint: bool, source_path: Path) -> list[str]:
             input="#!/usr/bin/env bash\n" + src,
             capture_output=True,
             text=True,
-            check=False,  # pragma: no mutate -- a None or absent check is False too
         )
         out += findings(r.stdout, path, run)
     return out
@@ -573,9 +564,7 @@ def read_debt(path: Path, kind: Kind | None = None) -> tuple[list[Entry], list[s
     entries: list[Entry] = []
     errors: list[str] = []
     seen: set[tuple[str, str]] = set()
-    text = path.read_text(
-        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-    )
+    text = path.read_text()
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip() or raw.startswith("#"):
             continue
@@ -723,13 +712,8 @@ def settled(text: str, verdict: Verdict) -> str:
 def settle(debt: Path, verdict: Verdict) -> None:
     """Write the debt file settled, when the verdict changes it."""
     if verdict.lowered or verdict.stale:
-        text = debt.read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-        )
-        debt.write_text(
-            settled(text, verdict),
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-        )
+        text = debt.read_text()
+        debt.write_text(settled(text, verdict))
 
 
 def ceiling(files: list[str], debt: Path, *, write: bool) -> int:
@@ -875,9 +859,7 @@ def task_body(config: str, name: str, file: Path) -> TaskBody:
         The body, keyed by its config and task name.
 
     """
-    source = file.read_text(
-        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-    )
+    source = file.read_text()
     return TaskBody(config, name, file, source)
 
 
@@ -1347,10 +1329,7 @@ def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
         if not debt.is_file():
             if over:
                 debt.parent.mkdir(parents=True, exist_ok=True)
-                debt.write_text(
-                    generated(over),
-                    encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-                )
+                debt.write_text(generated(over))
             print(
                 f"fix:task-shell: no debt file; generated {debt} with "
                 f"{len(over)} entry(ies)"

@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import canon_pins, decoded, tracked, typed_std
+from belt import canon_pins, decoded, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -80,11 +80,7 @@ def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> Done:
     sys.stdout.flush()
     sys.stderr.flush()
     done = subprocess.run(
-        [typed_std.on_path(argv[0], env), *argv[1:]],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
-        env=None if env is None else dict(env),
+        argv, stdout=subprocess.PIPE, text=True, env=None if env is None else dict(env)
     )
     return Done(done.returncode, done.stdout)
 

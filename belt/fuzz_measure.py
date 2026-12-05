@@ -12,12 +12,13 @@ line or two per corpus file, and a search measures once per candidate.
 Rust: the corpus replayed by `cargo fuzz coverage -s none` into a build
 directory of its compiler (#1877); the figure is llvm-cov's over the
 tracked sources outside fuzz/fuzz_targets/. A fuzz/coverage it made is
-removed before it returns. Go: the package directory is from the
-repository root; the module is the nearest directory above it holding a
-tracked go.mod, the root's or a nested one's (#1899), and `go test -run
-'^<name>$'`, which replays exactly the package's seed corpus (f.Add and
-its testdata), runs inside that module on the package's path relative
-to it, with -coverpkg naming the module's packages the package imports.
+removed before it returns. Go: the module and the package directories
+are both from the repository root, the module the one the search listed
+the package under, the root's or a nested one's (#1899, #2462), and `go
+test -run '^<name>$'`, which replays exactly the package's seed corpus
+(f.Add and its testdata), runs inside that module on the package's path
+relative to it, with -coverpkg naming the module's packages the package
+imports.
 
 Both need their language's tools, which the caller checks, and run from
 the repository root. Each returns None on any failure: after a finding
@@ -255,32 +256,13 @@ def rust(leg: str, target: str, corpus: Path, log: Path) -> str | None:
     return format(covered * 100 / count, ".16g")
 
 
-def module_of(leg: str, package: str, name: str) -> str | None:
-    """Find the module that owns a package, as Go resolves it.
-
-    Returns:
-        The nearest directory at or above `package` holding a tracked
-        go.mod, `.` for the root; None after a finding when there is none.
-
-    """
-    path = PurePosixPath(package)
-    for module in (path, *path.parents):
-        if tracked.has(f"{module}/go.mod"):
-            return str(module)
-    findings.finding("", f"{leg}: no go.mod above {package} — no module owns {name}")
-    return None
-
-
-def go(leg: str, package: str, name: str, log: Path) -> str | None:
+def go(leg: str, module: str, package: str, name: str, log: Path) -> str | None:
     """Measure a Go target's figure over its package's seed corpus.
 
     Returns:
         The percent; None after a finding.
 
     """
-    module = module_of(leg, package, name)
-    if module is None:
-        return None
     rel = PurePosixPath(package).relative_to(module)
     # The module's packages the target's package imports, itself
     # included: the code its seeds can reach.

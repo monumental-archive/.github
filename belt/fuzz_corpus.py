@@ -99,13 +99,14 @@ def copy(target: str, dest: Path) -> int | None:
 
     Returns:
         The number of files copied; None, after a finding naming the
-        step, when git cannot list the corpus or a file cannot be copied.
+        step, when git cannot be started to list the corpus or a file
+        cannot be copied. A git that refuses raises the one error.
 
     """
     prefix = f"fuzz/corpus/{target}/"
     try:
         files = tracked.tracked(prefix)
-    except OSError, subprocess.CalledProcessError:
+    except OSError:
         findings.finding("", f"git could not list the tracked {prefix}")
         return None
     for file in files:

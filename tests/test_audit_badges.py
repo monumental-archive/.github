@@ -1694,12 +1694,12 @@ def test_a_git_that_cannot_answer_ends_the_walk(
         raise tracked.GitUnanswerableError(msg)
 
     monkeypatch.setattr(tracked, "has", unanswerable)
-    gh_read.judged(
-        1,
-        [],
-        "audit:badges: git could not say whether security/scorecard-floors.txt"
-        " is tracked (exit 128)",
-    )
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not say whether security/scorecard-floors\.txt is tracked",
+    ):
+        gh_read.run_audit()
+    assert gh_read.capfd.readouterr() == ("", "")
 
 
 def test_an_unlinked_static_shield_links_nothing(gh_read: GhRead) -> None:

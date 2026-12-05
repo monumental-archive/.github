@@ -48,7 +48,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, queue_head, typed_std
+from belt import findings, queue_head
 from belt.tree import MISE
 
 RULES = MISE / "committed.toml"
@@ -106,12 +106,7 @@ def git(*args: str) -> subprocess.CompletedProcess[str]:
         The completed process.
 
     """
-    return subprocess.run(
-        [typed_std.on_path("git"), *args],
-        capture_output=True,
-        text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
-    )
+    return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
 def run(config: Path, *args: str, message: str | None = None) -> int:
@@ -122,10 +117,7 @@ def run(config: Path, *args: str, message: str | None = None) -> int:
 
     """
     return subprocess.run(
-        [typed_std.on_path("committed"), "--config", str(config), *args],
-        input=message,
-        text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
+        ["committed", "--config", str(config), *args], input=message, text=True
     ).returncode
 
 
@@ -202,12 +194,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     try:
-        config = composed(
-            RULES.read_text(
-                encoding="utf-8",  # pragma: no mutate -- UTF-8 mode; codecs case-blind
-            ),
-            os.environ.get("ORG_COMMIT_SCOPES"),
-        )
+        config = composed(RULES.read_text(), os.environ.get("ORG_COMMIT_SCOPES"))
     except NotAScopeError as err:
         findings.finding(
             "",
@@ -217,10 +204,7 @@ def main(argv: list[str]) -> int:
         return 1
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "committed.toml"  # pragma: no mutate -- a name nothing reads
-        path.write_text(
-            config,
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 mode; codecs case-blind
-        )
+        path.write_text(config)
         if args.commit_file is not None:
             return run(path, "--commit-file", args.commit_file)
         return branch(path)

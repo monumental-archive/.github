@@ -49,6 +49,7 @@ from belt import (
     fuzz_search_go,
     fuzz_search_rust,
     gate_cache_key,
+    tracked,
     workflow_yaml,
 )
 from belt.release import propose_fuzz_corpus
@@ -813,15 +814,16 @@ def test_a_target_with_no_seed_has_nothing_to_merge(search_case: SearchCase) -> 
     )
 
 
-def test_a_tree_git_cannot_list_is_named(search_case: SearchCase) -> None:
-    """Outside a repository the corpus copy says git could not list it."""
+def test_a_tree_git_cannot_list_is_the_one_error(search_case: SearchCase) -> None:
+    """Outside a repository the corpus copy raises git's refusal."""
     search_case.enter("audit:fuzz")
     search_case.monkeypatch.chdir(search_case.tmp)
-    assert fuzz_corpus.copy("parse_marker", search_case.tmp / "base") is None
-    _out, err = search_case.capfd.readouterr()
-    assert err == (
-        "audit:fuzz: git could not list the tracked fuzz/corpus/parse_marker/\n"
-    )
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not list the tracked files \(exit 128\): fatal: ",
+    ):
+        fuzz_corpus.copy("parse_marker", search_case.tmp / "base")
+    assert search_case.capfd.readouterr() == ("", "")
 
 
 def test_cache_finds_are_staged_under_the_package_testdata(
@@ -1577,8 +1579,10 @@ class Measure(SearchCase):
             lambda log: fuzz_measure.rust("fuzz-x", "parse_marker", corpus, log),
         )
 
-    def go_figure(self, package: str = "internal/policy") -> tuple[str | None, str]:
-        """Measure FuzzLoad's seeds in `package`.
+    def go_figure(
+        self, module: str = ".", package: str = "internal/policy"
+    ) -> tuple[str | None, str]:
+        """Measure FuzzLoad's seeds in `package`, inside `module`.
 
         Returns:
             The figure and stderr.
@@ -1586,7 +1590,7 @@ class Measure(SearchCase):
         """
         return self.measured(
             "audit:go-fuzz",
-            lambda log: fuzz_measure.go("fuzz-x", package, "FuzzLoad", log),
+            lambda log: fuzz_measure.go("fuzz-x", module, package, "FuzzLoad", log),
         )
 
 
@@ -1711,24 +1715,34 @@ def test_a_go_figure_is_the_profile_total(measure: Measure) -> None:
     assert measure.go_figure() == ("10.0", "")
 
 
-def test_a_go_package_no_module_owns_is_refused(measure: Measure) -> None:
-    """No tracked go.mod at or above the package: red, naming it."""
-    measure.write("internal/policy/load_test.go", GO_TEST)
-    figure, err = measure.go_figure()
-    assert figure is None
-    assert err == (
-        "audit:go-fuzz: fuzz-x: no go.mod above internal/policy — no module owns"
-        " FuzzLoad\n"
-    )
-
-
 def test_a_root_package_is_measured_as_itself(measure: Measure) -> None:
     """The root's own package is `./.` from the root module."""
     measure.write("go.mod", "module example.com/x\n")
     measure.env["STUB_GO_PKG"] = "."
-    assert measure.go_figure(".") == ("10.0", "")
+    assert measure.go_figure(".", ".") == ("10.0", "")
     deps = next(c for c in measure.log("go") if c.startswith("list -deps"))
     assert deps.endswith(" ./.")
+
+
+def test_a_nested_module_s_package_is_measured_in_it(measure: Measure) -> None:
+    """tools/ is its own module: the replay runs there, on ./internal/x."""
+    measure.write("go.mod", "module example.com/x\n")
+    measure.write("tools/go.mod", "module example.com/x/tools\n")
+    measure.write("tools/internal/x/x_test.go", GO_TEST.replace("policy", "x"))
+    measure.env["STUB_GO_PKG"] = "internal/x"
+    assert measure.go_figure("tools", "tools/internal/x") == ("10.0", "")
+    module = f"{measure.tree}/tools"
+    calls = measure.log("go-dir")
+    same(
+        [
+            f"{module} list -deps",
+            f"{module} test -count=1",
+            f"{module} tool cover",
+        ],
+        [" ".join(c.split(" ")[:3]) for c in calls],
+    )
+    measured = next(c for c in calls if " test -count=1 " in c)
+    assert measured.endswith(" ./internal/x"), measured
 
 
 @pytest.mark.parametrize(

@@ -44,25 +44,22 @@ literal lists, held to these by tests/test_gate_tools.py; the action
 rows name the wider `*action.y*ml`, so the gate installs pinact and
 zizmor wherever this selects a file.
 
-Exit 0 with the list (empty when nothing is tracked), 1 with git's
-failure as a finding, 2 on a usage error. Stdlib only.
+Exit 0 with the list (empty when nothing is tracked), 2 on a usage
+error; a git that cannot list is belt/launcher.py's finding, in git's
+own words (#2453). Stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
-import os
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from belt import findings
 from belt.tracked import tracked
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-EXIT_RED = 1
 VENDOR = ":!vendor/**"
 WORKFLOWS = (".github/workflows/*.y*ml",)
 SELECTIONS: dict[str, tuple[str, ...]] = {
@@ -112,7 +109,7 @@ def main(argv: list[str]) -> int:
     """Print each selection's files, NUL-separated.
 
     Returns:
-        0 with the list, EXIT_RED when git fails, 2 on a usage error.
+        0 with the list, 2 on a usage error.
 
     """
     parser = argparse.ArgumentParser(
@@ -124,16 +121,6 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv, namespace=Args())
     paths: list[str] = []
     for name in args.selections:
-        try:
-            paths += selected(name)
-        except subprocess.CalledProcessError as err:
-            said: object = err.stderr
-            text = os.fsdecode(said) if isinstance(said, bytes) else ""
-            findings.finding(
-                "",
-                f"git could not list the {name} (exit {err.returncode})",
-                text.strip().splitlines(),
-            )
-            return EXIT_RED
+        paths += selected(name)
     sys.stdout.write("".join(f"{path}\0" for path in paths))
     return 0
