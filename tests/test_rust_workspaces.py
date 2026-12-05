@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import rust_workspaces
+from belt import rust_workspaces, tracked
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -188,16 +188,20 @@ def test_git_failing_is_red_with_gits_words(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Outside a repository: git's error, never an empty list."""
+    """Outside a repository: the one error in git's words, never a list."""
     planted = Planted(tmp_path, env=env)
     outside = planted.base / "plain"
     outside.mkdir()
     planted.enter(monkeypatch, outside)
-    listed = rust_workspaces.resolved()
-    out, err = capfd.readouterr()
-    assert (listed, out) == (None, "")
-    assert "lint:rust: git could not name the tree\n" in err
-    assert "not a git repository" in err
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not name the tree \(exit 128\):"
+            " fatal: not a git repository"
+        ),
+    ):
+        rust_workspaces.resolved()
+    assert capfd.readouterr() == ("", "")
 
 
 def test_resolved_is_the_roots_or_none_having_said_why(
@@ -206,7 +210,7 @@ def test_resolved_is_the_roots_or_none_having_said_why(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The roots; None on an unresolved manifest; None on git, said."""
+    """The roots; None on an unresolved manifest, having said why."""
     planted = Planted(tmp_path, env=env)
     roots: list[str] = ["Cargo.toml", "fuzz/Cargo.toml"]
     planted.enter(monkeypatch)
@@ -217,12 +221,6 @@ def test_resolved_is_the_roots_or_none_having_said_why(
     assert rust_workspaces.resolved() is None
     err = capfd.readouterr().err
     assert "belongs to a workspace outside this tree" in err
-    outside = planted.base / "plain"
-    outside.mkdir()
-    planted.enter(monkeypatch, outside)
-    assert rust_workspaces.resolved() is None
-    err = capfd.readouterr().err
-    assert "lint:rust: git could not name the tree\n" in err
 
 
 BUILT_AS_HOLDS_THE_FLAGS_AND_PUTS_THEM_BACK_ROWS: list[tuple[dict[str, str], str]] = [
