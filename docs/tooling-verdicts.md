@@ -2128,6 +2128,13 @@ weakest of the three on provenance — the release carries no attestation
 "verify SLSA provenance" and passes under
 `locked_verify_provenance = true`. The lock's per-platform checksums are
 the only integrity control, recorded here rather than assumed away.
+The pin names `microsoft/TypeScript`, the repository that releases the
+compiler, by its tag (`v7.0.2`), as the other `github:` pins are named
+(#2492): the Go port was adopted from `microsoft/typescript-go`, which
+upstream archived after moving its releases, and an updater watching an
+archived repository reports nothing. The assets are byte-identical
+across the move (all seven lock checksums unchanged), and re-measured
+2026-12-06 the new repository's asset 404s `gh attestation verify` too.
 
 Everything below was proven by running 7.0.2, not read:
 

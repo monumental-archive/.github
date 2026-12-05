@@ -396,10 +396,9 @@ ruff = "0.17.6"
 # checksums are the only integrity control. Recorded in
 # docs/tooling-verdicts.md rather than glossed.
 #
-# `version_prefix` because upstream tags releases `typescript/v7.0.2`,
-# and `bin_path` because the executable sits inside the npm package
-# layout the tarball preserves.
-"github:microsoft/typescript-go" = { version = "7.0.2", version_prefix = "typescript/v", bin_path = "package/lib" }
+# `bin_path` because the executable sits inside the npm package layout
+# the tarball preserves.
+"github:microsoft/TypeScript" = { version = "v7.0.2", bin_path = "package/lib" }
 # Coverage ratchet (docs/runbook.md): repos commit a floor in
 # .coverage-floor and the canonical coverage:check enforces it in the
 # gate — deterministic (local run against a committed number), guarded
