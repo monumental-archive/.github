@@ -328,6 +328,18 @@ class Fields(NamedTuple):
     lines: dict[str, list[str]]
 
 
+def comment_field(line: str) -> tuple[str, str] | None:
+    """Split a comment line's `# <key>: <value>`, the one reading of it.
+
+    Returns:
+        The key and the value, each stripped, or None for a line with no
+        colon.
+
+    """
+    key, sep, value = line.lstrip("#").strip().partition(":")
+    return (key.strip(), value.strip()) if sep else None
+
+
 def fields(text: str) -> Fields:
     """Split a floor file into its comment record and its leg lines.
 
@@ -343,17 +355,17 @@ def fields(text: str) -> Fields:
         if not line.startswith("#"):
             split.lines.setdefault(line.split()[0], []).append(line)
             continue
-        key, sep, value = line.lstrip("#").strip().partition(":")
-        key = key.strip()
-        if not sep:
+        stated = comment_field(line)
+        if stated is None:
             continue
-        leg, _, rest = key.partition(" ")
+        key, value = stated
+        leg, _, rest = key.partition(
+            " ",  # pragma: no mutate -- a leg and its field hold no space: first is last
+        )
         if key in KEYS:
-            split.record[key] = value.strip()
+            split.record[key] = value
         elif rest in LEG_KEYS and LEG_NAME.fullmatch(leg):
-            split.leg_records.setdefault(leg, {}).setdefault(rest, []).append(
-                value.strip()
-            )
+            split.leg_records.setdefault(leg, {}).setdefault(rest, []).append(value)
     return split
 
 
@@ -564,9 +576,7 @@ def shared_left(text: str) -> list[str]:
     bare = [
         line.strip()
         for line in text.splitlines()
-        if line.strip()
-        and not line.strip().startswith("#")
-        and number(line.split()[0]) is not None
+        if line.strip() and number(line.split()[0]) is not None
     ]
     return [f"states a bare floor line {line!r}: {SHARED_LEFT}" for line in bare]
 
@@ -601,11 +611,11 @@ def leg_words(line: str) -> list[str]:
     """
     if not line.startswith("#"):
         return line.split()[:1]
-    key, sep, value = line.lstrip("#").strip().partition(":")
-    key = key.strip()
-    named = {LEGS_KEY: value.split(), DROPPED_KEY: value.split()[:1]}
-    if not sep:
+    stated = comment_field(line)
+    if stated is None:
         return []
+    key, value = stated
+    named = {LEGS_KEY: value.split(), DROPPED_KEY: value.split()[:1]}
     if key.rpartition(" ")[2] in LEG_KEYS and " " in key:
         return key.split()[:1]
     return named.get(key, [])
@@ -625,10 +635,10 @@ def dropped_of(text: str) -> tuple[dict[str, str], list[str]]:
         line = raw.strip()
         if not line.startswith("#"):
             continue
-        key, sep, value = line.lstrip("#").strip().partition(":")
-        if not sep or key.strip() != DROPPED_KEY:
+        stated = comment_field(line)
+        if stated is None or stated[0] != DROPPED_KEY:
             continue
-        leg, _, reason = value.strip().partition(" ")
+        leg, _, reason = stated[1].partition(" ")
         if not LEG_NAME.fullmatch(leg) or not reason.strip():
             problems.append(
                 f"dropped line {line!r} is not `dropped: <leg> <reason>`: a "
@@ -741,7 +751,11 @@ def load(path: Path) -> tuple[Record | None, int]:
     """
     if not path.exists():
         return None, 0
-    record, problems = parse(path.read_text(encoding="utf-8"))
+    record, problems = parse(
+        path.read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+        )
+    )
     if record is None:
         complain(problems, path)
         return None, 1
@@ -783,22 +797,22 @@ def ratchet(record: Record, measured: dict[str, Decimal], path: Path) -> bool:
         printed) when one would fall.
 
     """
-    held = True
-    for leg, figure in measured.items():
-        if leg not in record.floors:
-            continue
+    fallen = {
+        leg: quantise(figure)
+        for leg, figure in measured.items()
+        if leg in record.floors and quantise(figure) < record.floors[leg].floor
+    }
+    for leg, figure in fallen.items():
         floor = record.floors[leg].floor
-        if quantise(figure) < floor:
-            findings.finding(
-                leg,
-                f"measured {quantise(figure)}% is below its floor {floor}%. "
-                "The floor never falls, so this release FAILS rather than "
-                f"lowering it: write the tests that put {leg} back to "
-                f"{floor}%, or consciously reset its floor by replacing the "
-                f"`{leg} measured` line of {path} with `{leg} reset: <why>`",
-            )
-            held = False
-    return held
+        findings.finding(
+            leg,
+            f"measured {figure}% is below its floor {floor}%. "
+            "The floor never falls, so this release FAILS rather than "
+            f"lowering it: write the tests that put {leg} back to "
+            f"{floor}%, or consciously reset its floor by replacing the "
+            f"`{leg} measured` line of {path} with `{leg} reset: <why>`",
+        )
+    return not fallen
 
 
 def rederived(held: Held) -> Held:
@@ -893,11 +907,18 @@ def write(
         if not adopt:
             print(f"{NAME}: no {path}, skipped")
             return 0
-        path.write_text(render(adopted, provenance), encoding="utf-8")
+        path.write_text(
+            render(adopted, provenance),
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+        )
         print(f"{NAME}: adopted {path}: {noted}")
         return 0
 
-    record, problems = parse(path.read_text(encoding="utf-8"))
+    record, problems = parse(
+        path.read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+        )
+    )
     if record is None:
         if not adopt:
             complain(problems, path)
@@ -912,7 +933,10 @@ def write(
         # floor is exactly what it exists to migrate. It still cannot
         # lower a floor whose record parses: that path falls through to
         # the ratchet below.
-        path.write_text(render(adopted, provenance), encoding="utf-8")
+        path.write_text(
+            render(adopted, provenance),
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+        )
         print(f"{NAME}: rewrote {path}: {noted}")
         return 0
 
@@ -930,7 +954,8 @@ def write(
         for leg, figure in measured.items()
     )
     path.write_text(
-        render(floors, provenance if moved else record.derived), encoding="utf-8"
+        render(floors, provenance if moved else record.derived),
+        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
     )
     for line in said:
         print(f"{NAME}: {line}")
@@ -1259,7 +1284,10 @@ def main(argv: list[str]) -> int:
         action="store_true",
         help="write a floor this repository has none of, or migrate a recordless one",
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     if args.command == "read":
         return read(args.path, args.leg)
     if args.command == "legs":

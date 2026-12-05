@@ -356,7 +356,7 @@ def test_a_measured_leg_with_no_floor_is_red_by_name(
 ) -> None:
     """A leg the file holds no line for has nothing to be held to."""
     with Tree(record(PY)) as tree:
-        status = cf.hold(tree.path, TASK, "python 86.0\nplpgsql 87.5\n", GATE)
+        status = cf.hold(tree.path, TASK, "plpgsql 87.5\npython 86.0\n", GATE)
         got = (status, *capfd.readouterr())
     assert (
         1,
@@ -396,20 +396,61 @@ DRIFT: list[str] = [
 ]
 
 
-# Every shape `parse` refuses, one row each.
+# Each refusal's whole sentence, for the rows that share one.
+NO_BAND = (
+    "states no band. The floor is derived state (#652) and this file carries"
+    " no derivation record — write one from a real measurement with"
+    " `mise run coverage:adopt`"
+)
+NO_LEGS_LINE = (
+    "records no `legs:` line: the line names every leg the gate measures,"
+    " and each has a floor of its own (#2143). Write the file from a real"
+    " measurement with `mise run coverage:adopt`"
+)
+NOT_LEGS = (
+    "legs record {legs!r} is not a list of distinct legs the gate measures"
+    " (a leg read off the gate is not in it). The record is written by the"
+    " derivation: restore it, or re-derive with `mise run coverage:adopt`"
+)
+COUNTED = (
+    "states {lines} `{leg}` line(s) and {records} `{leg} measured` or"
+    " `{leg} reset` record(s): each leg is one line and one record, both"
+    " written by `mise run coverage:adopt`"
+)
+UNNAMED = (
+    "states a `{leg}` line or record and the `legs:` record does not name"
+    " it: a floor nothing holds. Delete it, or re-derive with"
+    " `mise run coverage:adopt`"
+)
+NOT_DROPPED = (
+    "dropped line {line!r} is not `dropped: <leg> <reason>`: a leg leaves"
+    " the record on purpose, so the reason is stated"
+)
+
+
+# Every shape `parse` refuses, one row each, each refusal whole.
 def test_refusals() -> None:
     """A malformed record is refused by name, never read past."""
     rows = [
-        ("an empty file", "", "states no band"),
-        ("no band at all", record(PY, band=None), "states no band"),
-        ("band not a number", record(PY, band="two"), "is not a number of points"),
-        ("negative band", record(PY, band="-2"), "is not a number of points"),
-        ("no legs line", "# band: 2\n" + PY, "records no `legs:` line"),
-        ("an empty legs line", record(PY, legs=""), "records no `legs:` line"),
+        ("an empty file", "", NO_BAND),
+        ("no band at all", record(PY, band=None), NO_BAND),
+        (
+            "a key that only opens with the marker",
+            record(PY, band=None, extra=("#Xband: 2",)),
+            NO_BAND,
+        ),
+        (
+            "band not a number",
+            record(PY, band="two"),
+            "band 'two' is not a number of points",
+        ),
+        ("negative band", record(PY, band="-2"), "band '-2' is not a number of points"),
+        ("no legs line", "# band: 2\n" + PY, NO_LEGS_LINE),
+        ("an empty legs line", record(PY, legs=""), NO_LEGS_LINE),
         (
             "a duplicate in legs",
             record(PY, legs="python python"),
-            "is not a list of distinct legs",
+            NOT_LEGS.format(legs="python python"),
         ),
         (
             "a leg read off the gate in legs",
@@ -418,37 +459,37 @@ def test_refusals() -> None:
                 planted("rust-branches", "70.0", "72.0"),
                 legs="python rust-branches",
             ),
-            "is not a list of distinct legs",
+            NOT_LEGS.format(legs="python rust-branches"),
         ),
         (
             "a recorded leg with no line",
             record(PY, legs="python go"),
-            "states 0 `go` line(s) and 0 `go measured` or `go reset` record(s)",
+            COUNTED.format(lines=0, records=0, leg="go"),
         ),
         (
             "a line the record does not name",
             record(PY, planted("go", "80.0", "82.0"), legs="python"),
-            "states a `go` line or record and the `legs:` record does not name it",
+            UNNAMED.format(leg="go"),
         ),
         (
             "a record the legs line does not name",
             record(PY, legs="python") + "# go measured: 82.0\n",
-            "states a `go` line or record and the `legs:` record does not name it",
+            UNNAMED.format(leg="go"),
         ),
         (
             "a line with no record",
             record("python 83.4\n", legs="python"),
-            "states 1 `python` line(s) and 0 `python measured`",
+            COUNTED.format(lines=1, records=0, leg="python"),
         ),
         (
             "two lines",
             record(PY + "python 83.4\n", legs="python"),
-            "states 2 `python` line(s) and 1",
+            COUNTED.format(lines=2, records=1, leg="python"),
         ),
         (
             "measured and reset together",
             record(PY + "# python reset: a reason\n"),
-            "states 1 `python` line(s) and 2",
+            COUNTED.format(lines=1, records=2, leg="python"),
         ),
         (
             "floor not a number",
@@ -461,6 +502,16 @@ def test_refusals() -> None:
             "python line 'python 102' is not `python <percent>`",
         ),
         (
+            "a line of one word",
+            record("# python measured: 85.4\npython\n"),
+            "python line 'python' is not `python <percent>`",
+        ),
+        (
+            "a line of three words",
+            record(planted("python", "83.4 extra", "85.4")),
+            "python line 'python 83.4 extra' is not `python <percent>`",
+        ),
+        (
             "measured not a number",
             record(planted("python", "83.4", "high")),
             "python measured 'high' is not a percentage",
@@ -468,24 +519,78 @@ def test_refusals() -> None:
         (
             "reset with no reason",
             record(planted("python", "88", reset="")),
-            "records a python reset with no reason",
+            (
+                "records a python reset with no reason. A conscious reset is"
+                " conscious because it is recorded: `python reset: <why>`"
+            ),
         ),
         (
             "floor disagrees with the record",
             record(planted("python", "85", "85.4")),
-            "python floor 85 disagrees with its own record",
+            DRIFT[0],
+        ),
+        (
+            "floor disagrees under the file's own band",
+            record(planted("python", "85", "85.4"), band="3"),
+            DRIFT[0].replace("band 2", "band 3").replace("83.4", "82.4"),
         ),
         (
             "a dropped line with no reason",
             record(PY, extra=("# dropped: plpgsql",)),
-            "is not `dropped: <leg> <reason>`",
+            NOT_DROPPED.format(line="# dropped: plpgsql"),
         ),
     ]
-    for _name, text, expected in rows:
+    for name, text, expected in rows:
         parsed, problems = cf.parse(text)
-        assert parsed is None
-        assert len(problems) == 1, problems
-        assert expected in problems[0]
+        assert (name, parsed, problems) == (name, None, [expected])
+
+
+def test_every_bad_dropped_line_is_named() -> None:
+    """Two lines of the wrong shape: two refusals, neither read past."""
+    _, problems = cf.parse(
+        record(PY, extra=("# dropped: plpgsql", "# dropped: Go moved out"))
+    )
+    assert problems == [
+        NOT_DROPPED.format(line="# dropped: plpgsql"),
+        NOT_DROPPED.format(line="# dropped: Go moved out"),
+    ]
+
+
+def test_a_value_may_hold_a_colon() -> None:
+    """A record splits at its first colon; the rest is the value's own."""
+    text = record(planted("python", "88", reset="split: pgrx left"))
+    parsed = clean(text + "# dropped: go moved: out\n")
+    assert floors({"python": held("88", None, "split: pgrx left")}) == parsed.floors
+    dropped: dict[str, str] = {"go": "moved: out"}
+    assert dropped == parsed.dropped
+
+
+def test_a_band_of_zero_is_a_band() -> None:
+    """Zero points of room is a band; only a negative one is refused."""
+    parsed = clean(record(planted("python", "85.4", "85.4"), band="0"))
+    assert (Decimal(0), held("85.4", "85.4")) == (parsed.band, parsed.floors["python"])
+
+
+@pytest.mark.parametrize(
+    ("line", "named"),
+    [
+        ("go fuzz-b", ["go"]),
+        ("", []),
+        ("# legs: go fuzz-a", ["go", "fuzz-a"]),
+        ("# dropped: fuzz-a fuzz-b why", ["fuzz-a"]),
+        ("# fuzz-a measured: 1", ["fuzz-a"]),
+        ("# fuzz-a reset: why: this", ["fuzz-a"]),
+        ("# fuzz-a x measured: 1", ["fuzz-a"]),
+        ("# go fuzz-b measured: 1", ["go"]),
+        ("# measured: 1", []),
+        ("# fuzz-a note: x", []),
+        ("# fuzz-a measured", []),
+        ("#Xfuzz-a measured: 1", ["Xfuzz-a"]),
+    ],
+)
+def test_the_legs_a_line_names(line: str, named: list[str]) -> None:
+    """A bare line's first word, a record's leg, or the legs a key lists."""
+    assert named == cf.leg_words(line)
 
 
 def test_drift_names_the_derivation_and_the_remedy() -> None:
@@ -624,6 +729,27 @@ def test_a_leg_not_held_is_no_figure_and_no_problem() -> None:
     assert none == cf.unheld("plpgsql 85.0\nnot-held\nx not-held y\n")
 
 
+def test_the_line_after_a_not_held_or_a_malformed_one_is_read() -> None:
+    """Neither a `not-held` nor a refused line ends the reading."""
+    measured, problems = cf.legs("plpgsql-branches not-held\ngo\nplpgsql 85.0\n")
+    one: list[tuple[str, Decimal]] = [("plpgsql", Decimal("85.0"))]
+    assert (one, ["measurement 'go' is not `<leg> <percent>`"]) == (measured, problems)
+
+
+def test_every_ruled_leg_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The refusal lists every leg a ruling lets report `not-held`."""
+    monkeypatch.setattr(
+        cf, "NOT_HELD_LEGS", frozenset({"plpgsql-branches", "go-branches"})
+    )
+    _, problems = cf.legs("python-branches not-held\n")
+    assert problems == [
+        (
+            "measurement 'python-branches not-held' is not `<leg> <percent>`: only"
+            " go-branches, plpgsql-branches may report `not-held` (#2163)"
+        )
+    ]
+
+
 def test_only_a_ruled_leg_may_report_not_held() -> None:
     """Any other leg's `not-held` is a malformed line (#2163)."""
     measured, problems = cf.legs("python 90.0\npython-branches not-held\n")
@@ -671,6 +797,25 @@ def test_render_states_the_band_and_the_decisions() -> None:
     assert "\n# band: 2\n# derived: v1.52.0\n# legs: python go\n" in text
     assert "\n# python measured: 85.4\npython 83.4\n" in text
     assert "\n# go reset: workspace split\ngo 88\n" in text
+
+
+def test_render_writes_the_whole_record() -> None:
+    """The cap, no provenance when none is given, and a note apart."""
+    text = cf.render(
+        {
+            "python": cf.fresh(Decimal("85.44")),
+            "rust-branches": cf.fresh(Decimal("72.49")),
+        },
+        None,
+    )
+    assert "floor = min(90, measured - band)" in text
+    assert text.endswith(
+        "\n# band: 2\n# legs: python\n"
+        "#\n# python measured: 85.4\npython 83.4\n"
+        "#\n# rust-branches: measured off the gate and held by the Monday audit\n"
+        "# (#1359), under the same band and the same law.\n"
+        "# rust-branches measured: 72.4\nrust-branches 70.4\n"
+    )
 
 
 def test_the_legs_read_off_the_gate_come_last() -> None:
@@ -936,6 +1081,7 @@ def test_adopt_writes_the_first_floor(capfd: pytest.CaptureFixture[str]) -> None
         "",
     ) == got
     assert floors({"python": held("83.4", "85.4")}) == parsed.floors
+    assert parsed.derived == "coverage:adopt"
 
 
 def test_release_refuses_to_repair_the_old_shape(
@@ -979,6 +1125,7 @@ def test_adopt_migrates_the_old_shape(capfd: pytest.CaptureFixture[str]) -> None
         floors({"go": held("90", "95.0"), "rust": held("80.0", "82.0")})
         == parsed.floors
     )
+    assert parsed.derived == "coverage:adopt"
 
 
 def test_adopt_cannot_lower_a_floor_that_parses(
@@ -1148,7 +1295,7 @@ def test_write_reads_the_legs_from_stdin(capfd: pytest.CaptureFixture[str]) -> N
             sys.stdin = stdin
         parsed = clean(tree.written())
     assert got == (0, "coverage-floor: go 83.4 -> 84.8 (measured 86.8)\n", "")
-    assert held("84.8", "86.8") == parsed.floors["go"]
+    assert (held("84.8", "86.8"), "v0.21.0") == (parsed.floors["go"], parsed.derived)
 
 
 REMEDY = (
@@ -1169,12 +1316,20 @@ PG_NEEDS = (
 
 # The floor names the legs it holds, and holds them (#1666).
 @pytest.mark.parametrize(
-    ("name", "needs"), [("plpgsql", PG_NEEDS), ("typescript", TS_NEEDS)]
+    ("name", "needs"),
+    [
+        ("plpgsql", PG_NEEDS),
+        ("plpgsql-branches", PG_NEEDS),
+        ("typescript", TS_NEEDS),
+    ],
 )
 def test_a_recorded_leg_that_reports_none_is_red_by_name(
     name: str, needs: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Each of plpgsql and typescript is named, with what it needs."""
+    """Each of plpgsql and typescript is named, with what it needs.
+
+    A branch leg needs what its family needs.
+    """
     with Tree(record(PY, planted(name, "80.0", "82.0"))) as tree:
         status = cf.hold(tree.path, TASK, "python 86.0\n", GATE)
         got = (status, *capfd.readouterr())
@@ -1650,8 +1805,9 @@ def test_a_job_is_named_strictly(text: str) -> None:
     """`hold --job` takes `gate` or `pgrx:<major>` and nothing else."""
     assert cf.job_of("gate") == "gate"
     assert cf.job_of("pgrx:15") == "pgrx:15"
-    with pytest.raises(argparse.ArgumentTypeError):
+    with pytest.raises(argparse.ArgumentTypeError) as refused:
         cf.job_of(text)
+    assert str(refused.value) == f"{text!r} is not a job: `gate` or `pgrx:<major>`"
 
 
 def test_the_command_line_reaches_both_checks(
@@ -1962,3 +2118,163 @@ def test_a_fuzz_figure_in_a_measurement_is_no_leg_apart() -> None:
     """Nothing holds a fuzz figure apart: `fuzz` is no family of NEEDS."""
     assert "fuzz" not in cf.NEEDS
     assert not cf.apart(MARKER)
+
+
+# The command line's own contract: its help, and what it refuses.
+@pytest.mark.parametrize(
+    ("argv", "said"),
+    [
+        (
+            ["--help"],
+            [
+                "usage: belt coverage-floor [-h] [--path PATH]",
+                "the derived coverage floor",
+                "print each gate leg's floor to enforce, refusing drift",
+                "re-derive the floor from `<leg> <percent>` lines on stdin",
+                "print the legs the floor's record names",
+                "hold `<leg> <percent>` lines on stdin to the floor and its record",
+                "hold the floor's recorded legs to the jobs this run plans",
+            ],
+        ),
+        (
+            ["read", "--help"],
+            [
+                "[--leg {rust-branches,go-branches}]",
+                "print the floor of a leg read off the gate (empty when it has none)",
+            ],
+        ),
+        (
+            ["write", "--help"],
+            [
+                (
+                    "write a floor this repository has none of, or migrate a"
+                    " recordless one"
+                ),
+            ],
+        ),
+        (
+            ["hold", "--help"],
+            [
+                (
+                    "a job the caller is (`gate` or `pgrx:<major>`): the recorded"
+                    " legs it owns are the ones it must report"
+                ),
+            ],
+        ),
+        (
+            ["planned", "--help"],
+            ["the plan's majors output verbatim: a JSON array of major strings"],
+        ),
+    ],
+)
+def test_the_help_says_what_each_command_does(
+    argv: list[str],
+    said: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each line of help a caller reads, on one line at a wide terminal."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as stopped:
+        cf.main(argv)
+    out = capfd.readouterr().out
+    assert stopped.value.code == 0
+    assert [line for line in said if line not in out] == NO_PROBLEMS
+
+
+@pytest.mark.parametrize(
+    ("argv", "refusal"),
+    [
+        ([], "the following arguments are required: command"),
+        (["write"], "the following arguments are required: --provenance"),
+        (["hold", "--job", "gate"], "the following arguments are required: --label"),
+        (["hold", "--label", "lbl"], "the following arguments are required: --job"),
+        (
+            ["hold", "--label", "lbl", "--job", "pgrx"],
+            "argument --job: 'pgrx' is not a job: `gate` or `pgrx:<major>`",
+        ),
+        (["planned"], "the following arguments are required: --majors-json"),
+        (["read", "--leg", "python"], "argument --leg: invalid choice: 'python'"),
+    ],
+)
+def test_a_command_line_short_of_its_arguments_is_refused(
+    argv: list[str],
+    refusal: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A usage error, status 2, before any floor is read."""
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    with pytest.raises(SystemExit) as stopped:
+        cf.main(argv)
+    err = capfd.readouterr().err
+    assert stopped.value.code == USAGE
+    assert f"error: {refusal}" in err
+
+
+# argparse's status for a command line it refuses.
+USAGE = 2
+
+
+def test_read_leg_dispatches(capfd: pytest.CaptureFixture[str]) -> None:
+    """`read --leg` prints the leg asked for, as the audit reads it."""
+    with Tree(record(PY, BRANCH)) as tree:
+        status = cf.main(["--path", str(tree.path), "read", "--leg", "rust-branches"])
+        got = (status, *capfd.readouterr())
+    assert got == (0, "70.4\n", "")
+
+
+def test_every_job_named_is_the_callers(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--job` twice: the gate's legs and the major's are both judged."""
+    monkeypatch.setattr(sys, "stdin", io.StringIO("pgrx-pg15 95\n"))
+    with Tree(owned_record("rust pgrx-pg15")) as tree:
+        status = cf.main([
+            "--path",
+            str(tree.path),
+            "hold",
+            "--label",
+            "lbl",
+            "--job",
+            "pgrx:15",
+            "--job",
+            "gate",
+        ])
+        got = (status, *capfd.readouterr())
+    assert got == (
+        1,
+        "lbl: pgrx-pg15 leg holds its floor 90 (95%)\n",
+        f"{TASK}: the floor was derived with rust and this run measured none\n"
+        + REMEDY.format(needs=cf.NEEDS["rust"], leg="rust"),
+    )
+
+
+def test_a_leg_not_held_with_no_floor_is_not_written(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A derivation has nothing to carry for it, and writes no line."""
+    with Tree(record(planted("plpgsql", "83.4", "85.4"))) as tree:
+        status = cf.derive(
+            tree.path,
+            "plpgsql 88.0\nplpgsql-branches not-held\n",
+            "v1.2.0",
+            adopt=False,
+        )
+        got = (status, *capfd.readouterr())
+        parsed = clean(tree.written())
+    assert got == (0, "coverage-floor: plpgsql 83.4 -> 86.0 (measured 88.0)\n", "")
+    assert (parsed.legs, [*parsed.floors]) == (("plpgsql",), ["plpgsql"])
+
+
+def test_a_new_leg_before_a_fallen_one_is_still_judged(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A leg joining the file does not end the ratchet's reading."""
+    with Tree(record(PY)) as tree:
+        status = cf.derive(
+            tree.path, "plpgsql 92.5\npython 81.0\n", "coverage:adopt", adopt=True
+        )
+        err = capfd.readouterr().err
+    assert status == 1
+    assert "python: measured 81.0% is below its floor 83.4%" in err

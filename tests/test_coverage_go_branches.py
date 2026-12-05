@@ -86,6 +86,9 @@ case "$1 $2" in
     ;;
   "list -f")
     [[ -z ${STUB_LIST_FAIL:-} ]] || exit 3
+    # Asked for each package's directory, under the toolchain's PATH.
+    [[ "$3 $4" == "{{.Dir}} ./..." ]] || exit 4
+    [[ $(command -v go) == "${STUB_GOROOT}/bin/go" ]] || exit 5
     for pkg in ${STUB_PKGS}; do echo "${PWD}/${pkg}"; done
     ;;
   "test ./...")
@@ -765,3 +768,16 @@ def test_an_argument_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
         coverage_go_branches.main(["audit:coverage-go-branches"])
     assert stopped.value.code == USAGE
     assert "usage: belt coverage-go-branches [-h]" in capfd.readouterr().err
+
+
+def test_the_help_names_the_command_and_its_purpose(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """`--help` opens with the module's first line, status 0."""
+    with pytest.raises(SystemExit) as stopped:
+        coverage_go_branches.main(["--help"])
+    assert stopped.value.code == 0
+    assert capfd.readouterr().out.startswith(
+        "usage: belt coverage-go-branches [-h]\n\n"
+        "Measure Go condition coverage with gobco: the `go-branches` leg (#1546).\n"
+    )
