@@ -302,3 +302,36 @@ def test_a_queued_subject_off_the_canon_is_red(
     out, err = capfd.readouterr()
     assert "Disallowed type `bogus`" in out + err
     assert "hold the canon" not in out + err
+
+
+def test_a_path_named_origin_main_is_no_origin_main(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A file at origin/main is not the ref: the lint still skips (#1872)."""
+    (tmp_path / "home").mkdir()
+    tree = tmp_path / "repo"
+    (tree / "origin").mkdir(parents=True)
+    git(tree, "init", "-q", "-b", "main", env=env)
+    commit(tree, "bogus: carry the thing", env=env)
+    (tree / "origin" / "main").write_text("", encoding="utf-8")
+    monkeypatch.chdir(tree)
+    assert commits.main([]) == 0
+    assert capfd.readouterr() == ("lint:commits: no origin/main, skipped\n", "")
+
+
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog, its description, and its one option (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        commits.main(["--help"])
+    assert ended.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said == (
+        "usage: belt commits [-h] [--commit-file COMMIT_FILE]"
+        " Hold commits to the org's commit canon (committed)"
+        " options: -h, --help show this help message and exit"
+        " --commit-file COMMIT_FILE"
+        " check this one message; without it, the branch's range"
+    ), said

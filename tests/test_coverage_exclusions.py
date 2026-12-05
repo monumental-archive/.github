@@ -290,3 +290,67 @@ def test_the_canon_carries_no_coverage_exclusion(
     status = ce.main([])
     err = capfd.readouterr().err
     assert status == 0, err
+
+
+# The leg's survivors, killed in this process (#1872).
+def test_a_finding_names_the_standard_in_full(
+    markers: Markers, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The finding, the count, and the standard's words, nothing else."""
+    listed(monkeypatch, markers.plant("a.py", f"x = 1  {PRAGMA} cover\n"), "a.py")
+    assert ce.main([]) == 1
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"{TASK}: a.py:1: python: pragma no cover\n"
+            f"{TASK}: 1 coverage exclusion(s).\n"
+            '  The testing standard forbids them (CONTRIBUTING.md, "No number\n'
+            '  can be bought"): an excluded line is a bought number. Test the\n'
+            "  code, or delete code no test can reach. There is no allow-list.\n"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        # Python that does not tokenize is read line by line.
+        ("a.py", f'x = "open\n{PRAGMA} cover\n', "python: pragma no cover"),
+        # Quoted text goes, and the marker right after it stays a word.
+        ("a.rs", '#[cfg(feature = "x"coverage)]\n', "rust: cfg(coverage)"),
+    ],
+)
+def test_a_marker_read_line_by_line_is_located(
+    row: tuple[str, str, str],
+    markers: Markers,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each is found on its own line, in its own file."""
+    name, body, rule = row
+    listed(monkeypatch, markers.plant(name, body), name)
+    assert ce.main([]) == 1
+    line = len(body.splitlines())
+    assert f"{TASK}: {name}:{line}: {rule}\n" in capfd.readouterr().err
+
+
+def test_a_file_not_utf8_is_still_read(
+    markers: Markers, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A byte that is not UTF-8 is replaced, and the marker beside it found."""
+    root = markers.plant("a.rs", "")
+    (root / "a.rs").write_bytes(b"// \xff\n#[coverage(off)]\nfn f() {}\n")
+    listed(monkeypatch, root, "a.rs")
+    assert ce.main([]) == 1
+    assert f"{TASK}: a.rs:2: rust: coverage(off)\n" in capfd.readouterr().err
+
+
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog and its description (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        ce.main(["--help"])
+    assert ended.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said.startswith(
+        "usage: belt coverage-exclusions [-h] Scan the paths on stdin and report "
+    ), said
