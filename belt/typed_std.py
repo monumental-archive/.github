@@ -7,8 +7,13 @@ input (`sys.stdin` is `TextIO | Any`). Each is read here once, typed,
 with no cast, so no helper writes its own reader.
 
 - `group(match, group)`: the group's text by its span, or None for a
-  group that did not take part. For `findall` or `groups`, a helper
-  iterates `finditer` and calls `group`.
+  group that did not take part: for a group that may be absent (one
+  under `?` or `*`, or in an alternation). For `findall` or `groups`, a
+  helper iterates `finditer` and calls `group`.
+- `required(match, group)`: the text of a group the pattern guarantees
+  (group 0, or one under no `?`, `*` or alternation), as a plain str;
+  a group that did not take part is a wrong pattern, refused by name
+  (#2431).
 - `stdin_text()`: all of standard input, refusing by name a process
   started without one.
 - `request(url, data=, headers=, method=)`: the one place the canon
@@ -36,6 +41,10 @@ from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
 if TYPE_CHECKING:
     import re
     from collections.abc import Mapping
+
+
+class AbsentGroupError(LookupError):
+    """A group the pattern was to guarantee did not take part."""
 
 
 class NoStdinError(RuntimeError):
@@ -153,6 +162,27 @@ def group(match: re.Match[str], group: int | str = 0) -> str | None:
     start, end = match.span(group)
     if start < 0:
         return None
+    return match.string[start:end]
+
+
+def required(match: re.Match[str], group: int | str = 0) -> str:
+    """Read one group the pattern guarantees.
+
+    Returns:
+        The group's text.
+
+    Raises:
+        AbsentGroupError: the group did not take part, which only a
+            pattern that does not guarantee it can cause.
+
+    """
+    start, end = match.span(group)
+    if start < 0:
+        msg = (
+            f"group {group!r} of {match.re.pattern!r} did not take part:"
+            " the pattern does not guarantee it"
+        )
+        raise AbsentGroupError(msg)
     return match.string[start:end]
 
 

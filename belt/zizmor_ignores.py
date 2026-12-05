@@ -73,8 +73,8 @@ def ignores(text: str) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     for number, line in enumerate(text.splitlines(), start=1):
         named = IGNORE.search(line)
-        listed = typed_std.group(named, 1) if named else None
-        if listed:
+        if named:
+            listed = typed_std.required(named, 1)
             audits = (audit.strip() for audit in listed.split(","))
             found.extend((number, audit) for audit in audits if audit)
     return found

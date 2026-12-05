@@ -89,7 +89,7 @@ def permitted(ref: str, allowed: list[str]) -> bool:
         True when some pattern permits it.
 
     """
-    owner_repo = ref.split("@", 1)[0]
+    owner_repo = ref.partition("@")[0]
     for pat in allowed:
         if pat.endswith("@*") and owner_repo == pat.removesuffix("@*"):
             return True
@@ -113,7 +113,7 @@ def lint(owner: str, files: list[str]) -> int:
     checked = 0
     for name in files:
         try:
-            text = Path(name).read_bytes().decode("utf-8", "surrogateescape")
+            text = Path(name).read_bytes().decode(errors="surrogateescape")
         except OSError as err:
             findings.finding("", f"{name}: cannot be read: {err.strerror}")
             return EXIT_RED
@@ -177,7 +177,7 @@ def live_setting(owner: str) -> dict[str, object] | None:
     try:
         live: object = decoded.load_json(done.stdout)
     except decoded.UndecodableError:
-        live = None
+        live = None  # pragma: no mutate -- "" fails is_object exactly as None does
     if not decoded.is_object(live) or not decoded.is_strings(
         live.get("patterns_allowed")
     ):
@@ -270,7 +270,10 @@ def main(argv: list[str]) -> int:
     linting.add_argument("files", nargs="+", metavar="FILE")
     auditing = readers.add_parser("audit", help="compare with the live org setting")
     auditing.add_argument("--owner", required=True, help="the canon owner")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
     if args.reader == "lint":
         return lint(args.owner, args.files)
     return audit(args.owner)

@@ -273,3 +273,16 @@ def test_no_workflows_is_a_usage_error(
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt capability-boundary "), err
     assert err.splitlines()[-1] == error
+
+
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog, its description, and its one argument (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        capability_boundary.main(["--help"])
+    same(ended.value.code, 0)
+    said = " ".join(capfd.readouterr().out.split())
+    usage = (
+        "usage: belt capability-boundary [-h] WORKFLOW [WORKFLOW ...]"
+        " Judge every workflow named "
+    )
+    assert said.startswith(usage), said

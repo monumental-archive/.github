@@ -65,13 +65,13 @@ CLEAN = (
 def indent(line: str) -> int:
     """Count a line's leading spaces, as awk's `match($0, /[^ ]/) - 1`.
 
+    A line of spaces only is blank, and its indent is never read.
+
     Returns:
-        The column of the first character that is not a space, or -1
-        for a line of spaces only.
+        The column of the first character that is not a space.
 
     """
-    stripped = line.lstrip(" ")
-    return len(line) - len(stripped) if stripped else -1
+    return len(line) - len(line.lstrip(" "))
 
 
 @dataclass
@@ -105,20 +105,17 @@ class Reader:
             self.say(where, NO_CACHE)
         if self.instep and default and not self.auth:
             self.say(where, DEFAULT.format(self.dfltkind))
-        self.instep = False
-        self.has_dflt = False
-        self.dfltkind = ""
-        self.has_false = False
-        self.has_cache = False
-        self.auth = False
+        self.instep = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+        self.has_dflt = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+        self.has_false = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+        self.has_cache = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+        self.auth = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
 
     def start(self) -> None:
         """Begin a file: close the last file's step, forget its block."""
         self.endstep()
         self.blkstart = 0
-        self.blkmark = False
-        self.blkind = -1
-        self.stepind = -1
+        self.blkmark = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
 
     def line(self, name: str, number: int, text: str) -> None:
         """Read one line of the file `name`."""
@@ -126,8 +123,8 @@ class Reader:
         if BLANK.fullmatch(text):
             if self.blkmark:
                 self.say(f"{name}:{self.blkstart}", NO_STEP)
-            self.blkstart = 0
-            self.blkmark = False
+            self.blkstart = 0  # pragma: no mutate -- None is falsy as 0 is; every read is a truth test
+            self.blkmark = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
             return
         if COMMENT.match(text):
             if not self.blkstart:
@@ -138,15 +135,11 @@ class Reader:
         isstep = STEP.match(text) is not None and (
             not self.instep or ind <= self.stepind
         )
-        newauth = False
-        if self.blkstart:
-            if self.blkmark:
-                if isstep and ind == self.blkind:
-                    newauth = True
-                else:
-                    self.say(f"{name}:{self.blkstart}", NO_STEP)
-            self.blkstart = 0
-            self.blkmark = False
+        newauth = self.blkmark and isstep and ind == self.blkind
+        if self.blkmark and not newauth:
+            self.say(f"{name}:{self.blkstart}", NO_STEP)
+        self.blkstart = 0
+        self.blkmark = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
         if isstep:
             self.endstep()
             self.instep = True
@@ -185,7 +178,7 @@ def lines(path: Path) -> list[str]:
 
     """
     try:
-        text = path.read_bytes().decode("utf-8")
+        text = path.read_bytes().decode()
     except (OSError, UnicodeDecodeError) as err:
         msg = f"{path}: cannot be read as UTF-8: {err}"
         raise ValueError(msg) from err

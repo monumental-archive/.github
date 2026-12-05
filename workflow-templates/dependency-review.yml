@@ -8,7 +8,7 @@ permissions: {}
 
 jobs:
   review:
-    uses: monumental-archive/.github/.github/workflows/dependency-review.yml@9fdefe587cbc19098f24abe7d2f799e64ff9717a # v1.80.1
+    uses: monumental-archive/.github/.github/workflows/dependency-review.yml@48312abd173378afb979267cf94ce99587d03daa # v1.81.0
     permissions:
       contents: read # this repository's contents, read-only
 ...

@@ -60,7 +60,7 @@ def workflows(owner: str, repo: str) -> set[str] | None:
         ],
         capture_output=True,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- None, or no check at all, is False too
     )
     if done.returncode != 0:
         return None
@@ -288,7 +288,15 @@ def main(argv: list[str]) -> int:
     except (tracked.GitUnanswerableError, identity.IdentityError) as err:
         findings.finding("", str(err))
         return 1
-    rows = Path(OPTOUT).read_text(encoding="utf-8").splitlines() if optout else []
+    rows = (
+        Path(OPTOUT)
+        .read_text(
+            encoding="utf-8",  # pragma: no mutate -- the belt runs Python in UTF-8 mode, and codec names ignore case
+        )
+        .splitlines()
+        if optout
+        else []
+    )
     walk = Walk()
     seen: dict[str, set[str]] = {}
     for member in pop.members:

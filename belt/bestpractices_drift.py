@@ -36,7 +36,7 @@ import subprocess
 from pathlib import Path
 
 from belt import decoded, findings, typed_std
-from belt.typed_std import group
+from belt.typed_std import required
 
 # A live shield on the entry: the metal badge or the Baseline one.
 SHIELD = re.compile(
@@ -62,7 +62,7 @@ def project(readme: str) -> tuple[str | None, str | None]:
 
     """
     live = COMMENT.sub("", readme)
-    ids = sorted({group(m, 1) or "" for m in SHIELD.finditer(live)}, key=int)
+    ids = sorted({required(m, 1) for m in SHIELD.finditer(live)}, key=int)
     if len(ids) > 1:
         return None, f"README shields name more than one entry: {', '.join(ids)}"
     return (ids[0] if ids else None), None
@@ -78,7 +78,7 @@ def site_key(key: str) -> str:
     found = BASELINE.fullmatch(key)
     if found is None:
         return key
-    family, control, item, field = (group(found, n) or "" for n in range(1, 5))
+    family, control, item, field = (required(found, n) for n in range(1, 5))
     return f"OSPS-{family.upper()}-{control}.{item}_{field}"
 
 
@@ -148,7 +148,7 @@ def drift(answers: dict[str, str | None], entry: dict[str, str | None]) -> list[
         match = FIELD.fullmatch(key)
         if match is None:
             continue
-        criterion, field = group(match, 1) or "", group(match, 2) or ""
+        criterion, field = required(match, 1), required(match, 2)
         have = entry.get(key)
         if field == "justification":
             if (have or "") != (want or ""):
@@ -241,7 +241,7 @@ def fetch(url: str, repo: str) -> tuple[str, str]:
         ],
         capture_output=True,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
     )
     body, _, code = done.stdout.rpartition("\n")
     return code, body
@@ -254,7 +254,13 @@ def audit(path: str, repo: str, readme: str) -> int:
         The process exit status.
 
     """
-    text = Path(readme).read_text(encoding="utf-8") if readme else ""
+    text = (
+        Path(readme).read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+        )
+        if readme
+        else ""  # pragma: no mutate -- no shield in any other text either
+    )
     ident, problem = project(text)
     if problem is not None:
         findings.finding(repo, "cannot tell which entry to compare", [problem])
@@ -302,5 +308,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("file", help="the repository's .bestpractices.json")
     parser.add_argument("repo", help="the repository, for the findings")
     parser.add_argument("readme", help="the tracked README, or empty for none")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     return audit(args.file, args.repo, args.readme)
