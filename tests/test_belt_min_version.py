@@ -49,8 +49,10 @@ def gate_version() -> str:
     return belt_current.wanted(CI.read_text(encoding="utf-8"))
 
 
-def mise_env(tmp_path: Path, env: support.Env, scratch: str | None) -> tuple[int, str]:
-    """Run the real mise in a clone linked to the canon's own belt.
+def mise_env(
+    tmp_path: Path, env: support.Env, belt: support.Belt, scratch: str | None
+) -> tuple[int, str]:
+    """Run the real mise in a clone linked to a planted canon belt.
 
     `scratch`, when given, is a config planted beside the link, as a
     repository's own conf.d file sits beside the hook's.
@@ -62,7 +64,7 @@ def mise_env(tmp_path: Path, env: support.Env, scratch: str | None) -> tuple[int
     repo = tmp_path / "repo"
     conf = repo / ".config" / "mise" / "conf.d"
     conf.mkdir(parents=True)
-    (conf / "belt.toml").symlink_to(CONFIG)
+    (conf / "belt.toml").symlink_to(belt(tmp_path / "tree") / "config.toml")
     if scratch is not None:
         (conf / "scratch.toml").write_text(scratch, encoding="utf-8")
     home = tmp_path / "home"
@@ -92,12 +94,12 @@ def mise_env(tmp_path: Path, env: support.Env, scratch: str | None) -> tuple[int
 
 
 def test_a_min_version_above_this_mise_is_refused(
-    tmp_path: Path, env: support.Env
+    tmp_path: Path, env: support.Env, belt: support.Belt
 ) -> None:
     """A scratch `min_version` above the running mise: mise refuses, by name."""
     have = belt_current.running()
     above = f"{int(have.split('.', 1)[0]) + 1}.1.0"
-    status, err = mise_env(tmp_path, env, f'min_version = "{above}"\n')
+    status, err = mise_env(tmp_path, env, belt, f'min_version = "{above}"\n')
     assert status != 0
     assert err.splitlines()[:2] == [
         f"mise ERROR mise version {above} is required, but you are using {have}",
@@ -106,10 +108,10 @@ def test_a_min_version_above_this_mise_is_refused(
 
 
 def test_without_the_scratch_line_the_belt_loads(
-    tmp_path: Path, env: support.Env
+    tmp_path: Path, env: support.Env, belt: support.Belt
 ) -> None:
     """The delivered belt alone, its own `min_version` the gate's: mise runs."""
-    status, err = mise_env(tmp_path, env, None)
+    status, err = mise_env(tmp_path, env, belt, None)
     assert (status, err) == (0, "")
 
 
@@ -118,14 +120,14 @@ def test_the_delivered_min_version_is_the_gates() -> None:
     assert min_version(CONFIG) == gate_version()
 
 
-def test_a_different_min_version_is_told_apart(tmp_path: Path) -> None:
+def test_a_different_min_version_is_told_apart(
+    tmp_path: Path, belt: support.Belt
+) -> None:
     """A planted belt whose `min_version` is not the gate's differs from it."""
     gate = gate_version()
-    planted = tmp_path / "config.toml"
     text = CONFIG.read_text(encoding="utf-8")
     line = f'min_version = "{gate}"\n'
     assert text.count(line) == 1
-    planted.write_text(
-        text.replace(line, 'min_version = "2026.1.1"\n'), encoding="utf-8"
-    )
-    assert min_version(planted) != gate
+    stub = text.replace(line, 'min_version = "2026.1.1"\n')
+    planted = belt(tmp_path / "tree", stubs={"config.toml": stub})
+    assert min_version(planted / "config.toml") != gate
