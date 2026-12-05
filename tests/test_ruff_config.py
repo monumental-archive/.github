@@ -1,5 +1,9 @@
 """Planted rows for the delivered ruff config's subprocess rules (#1838).
 
+Two more rows pin the mutation pragma's width (#2428): a trailing
+`# pragma: no mutate -- <reason>` is left out of E501's count, and
+code before it is not.
+
 The config turns off S404, S603 and S606: all three are bandit's audit
 prompts, and none can be passed by code that hands a process an argument
 it was given, or that becomes another program with `os.exec*` (#2313),
@@ -67,6 +71,28 @@ def run() -> None:
     subprocess.run(["git", "status"], check=True)
 '''
 
+# A mutation pragma whose reason runs past column 88, after code that
+# fits: the one-line form #1872 records an equivalent mutant in. Built
+# by concatenation, or this file's own line would be red on E501.
+REASON = "  # pragma: no mutate -- the key is always present in every table read"
+PRAGMA = f'''"""A planted helper."""
+
+
+def read(table: dict[str, str]) -> str:
+    """Read a key with a default.
+
+    Returns:
+        The key's value.
+
+    """
+    return table.get("a", ""){REASON}
+'''
+
+# The same pragma after code that is itself past column 88: the
+# exemption covers the comment, never the code before it.
+WIDE_KEY = "k" * 80
+PRAGMA_WIDE = PRAGMA.replace('"a"', f'"{WIDE_KEY}"')
+
 
 def check(source: str, *, env: support.Env) -> subprocess.CompletedProcess[str]:
     """Run ruff with the delivered config on one planted file.
@@ -118,3 +144,18 @@ def test_exec_with_an_absolute_path_needs_no_comment(env: support.Env) -> None:
     done = check(EXEC, env=env)
     assert done.returncode == 0, done.stdout + done.stderr
     assert "start-process-with-no-shell" not in done.stdout
+
+
+# A pragma's reason is left out of a line's width; the code is not.
+def test_a_pragma_reason_runs_past_the_line_limit(env: support.Env) -> None:
+    """E501 leaves a trailing `# pragma:` out of the width (#2428)."""
+    done = check(PRAGMA, env=env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "line-too-long" not in done.stdout
+
+
+def test_code_before_a_pragma_is_still_held_to_the_limit(env: support.Env) -> None:
+    """E501: code past column 88 before a pragma is a finding."""
+    done = check(PRAGMA_WIDE, env=env)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "line-too-long" in done.stdout
