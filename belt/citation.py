@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime as dt
+import itertools
 import re
 import shutil
 import subprocess
@@ -86,7 +87,7 @@ def supplied(config: dict[str, object], key: str) -> str:
         Its value, or "" when it is absent or not a string.
 
     """
-    value = config.get(key, "")
+    value = config.get(key)
     return value if isinstance(value, str) else ""
 
 
@@ -102,7 +103,7 @@ def last_commit_date() -> str:
         [GIT, "log", "-1", "--format=%cs"],
         capture_output=True,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     if done.returncode == 0:
         return done.stdout.strip()
@@ -129,12 +130,8 @@ def concept_doi(lines: list[str]) -> str:
         That line's last word, or "" when there is none.
 
     """
-    started = False
-    for line in lines:
-        started = started or line.startswith("identifiers:")
-        if started and "value:" in line:
-            return line.split()[-1]
-    return ""
+    after = itertools.dropwhile(lambda line: not line.startswith("identifiers:"), lines)
+    return next((line.split()[-1] for line in after if "value:" in line), "")
 
 
 def keep(text: str, kept: Kept) -> Kept:
@@ -220,7 +217,7 @@ def derive() -> Render | None:
             "REUSE.toml declares no licence expression — fill it first (lint:licence)",
         )
         return None
-    person = supplied(config, "SPDX-PackageSupplier").split(" <", 1)[0]
+    person = supplied(config, "SPDX-PackageSupplier").partition(" <")[0]
     if not person:
         findings.finding(
             "",

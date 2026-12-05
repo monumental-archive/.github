@@ -23,7 +23,6 @@ only, with git and diff on PATH.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import os
 import re
 import shutil
@@ -53,7 +52,7 @@ def read(path: Path) -> str:
 
     """
     try:
-        return path.read_bytes().decode("utf-8")
+        return path.read_bytes().decode()
     except (OSError, UnicodeDecodeError) as err:
         msg = f"{path}: cannot be read as UTF-8: {err}"
         raise ValueError(msg) from err
@@ -125,8 +124,7 @@ def compare() -> int:
             )
             return EXIT_RED
     finally:
-        with contextlib.suppress(FileNotFoundError):
-            Path(name).unlink()
+        Path(name).unlink()
     print("lint:citation: CITATION.cff agrees with REUSE.toml")
     return 0
 

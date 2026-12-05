@@ -9,6 +9,7 @@ docs/ from git (#2013): an untracked docs/ is a missing one.
 
 import itertools
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import citations
+from belt import citations, decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -335,3 +336,155 @@ def test_the_canon_reaches_the_helper(
         f"{TASK}: on the canon, and the input this leg walks is missing: docs/"
         in done.stderr
     )
+
+
+# The leg's survivors, killed in this process (#1872).
+STUB = """\
+import json, os, sys
+with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+sys.stdout.write(os.environ["STUB_OUT"])
+sys.exit(int(os.environ["STUB_RC"]))
+"""
+
+
+class Stub:
+    """A stand-in gh or git that logs its arguments and answers as told."""
+
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Write the stand-in as `root/bin/gh`."""
+        self.monkeypatch = monkeypatch
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        self.path = bin_dir / "gh"
+        self.path.write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
+        self.path.chmod(0o755)
+        self.log = root / "log"
+        monkeypatch.setenv("STUB_LOG", str(self.log))
+        self.net = citations.Network(str(self.path), git=str(self.path))
+
+    def serve(self, out: str, status: int = 0) -> None:
+        """Have the stand-in print `out` and exit `status`."""
+        self.monkeypatch.setenv("STUB_OUT", out)
+        self.monkeypatch.setenv("STUB_RC", str(status))
+
+    def asked(self) -> list[object]:
+        """Read every argument list it was given, in order.
+
+        Returns:
+            One list per call.
+
+        """
+        lines = self.log.read_text(encoding="utf-8").splitlines()
+        return [decoded.load_json(line) for line in lines]
+
+
+@fixture
+def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stub:
+    """Give a row its own stand-in.
+
+    Returns:
+        The stand-in.
+
+    """
+    return Stub(tmp_path, monkeypatch)
+
+
+LISTING = ["api", f"orgs/{OWNER}/repos", "--paginate", "--jq", ".[].name"]
+
+
+def test_the_listing_is_every_name_gh_prints(stub: Stub) -> None:
+    """One ask, paginated; blank lines dropped."""
+    stub.serve(".github\n\nstele\n")
+    assert stub.net.org_repos(OWNER) == [".github", "stele"]
+    assert stub.asked() == [LISTING]
+
+
+@pytest.mark.parametrize("status", [1, 2])
+def test_a_listing_gh_fails_is_none(status: int, stub: Stub) -> None:
+    """Any failing exit is no listing, never an exception."""
+    stub.serve(".github\n", status)
+    assert stub.net.org_repos(OWNER) is None
+
+
+def test_the_tags_are_the_release_refs_ls_remote_prints(stub: Stub) -> None:
+    """Peeled refs and other refs name no tag."""
+    sha = "0" * 40
+    stub.serve(
+        f"{sha}\trefs/tags/v1.0.0\n{sha}\trefs/tags/v1.0.0^{{}}\n"
+        f"{sha}\trefs/tags/v2.1\n{sha}\trefs/heads/v3\n"
+    )
+    assert stub.net.repo_tags(OWNER, "stele") == {"v1.0.0", "v2.1"}
+    url = f"https://github.com/{OWNER}/stele"
+    assert stub.asked() == [["ls-remote", "--tags", url, "v[0-9]*"]]
+
+
+def test_a_tag_listing_that_fails_is_no_tags(stub: Stub) -> None:
+    """A failing ls-remote reads as no tags, never an exception."""
+    stub.serve("", 128)
+    assert stub.net.repo_tags(OWNER, "stele") == set()
+
+
+@pytest.mark.parametrize("status", [0, 1, 2])
+def test_a_run_resolves_when_gh_answers(
+    status: int, stub: Stub, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Exit 0 alone resolves; gh's own output is kept off the stream."""
+    stub.serve("42\n", status)
+    assert stub.net.run_resolves(OWNER, "stele", "42") == (status == 0)
+    endpoint = f"repos/{OWNER}/stele/actions/runs/42"
+    assert stub.asked() == [["api", endpoint, "--jq", ".id"]]
+    assert not capfd.readouterr().out
+
+
+def test_gh_on_path_is_the_network(stub: Stub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No stand-in given: the gh PATH finds, under the environment's owner."""
+    monkeypatch.setenv("PATH", str(stub.path.parent))
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    assert citations.connect(None) == (citations.Network(str(stub.path)), OWNER)
+
+
+def test_the_org_is_asked_under_its_owner(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """The listing, the tags and the run, each under the owner."""
+    org = Org(tags={"stele": {"v0.2.2"}}, runs={"stele/42"})
+    run = f"https://github.com/{OWNER}/stele/actions/runs/42"
+    tree = repo({"docs/a.md": f"At stele@v0.2.2, run {run}.\n"})
+    status = citations.main([], net=org, top=tree)
+    assert (status, capfd.readouterr().err) == (0, "")
+    want = [f"repos {OWNER}", f"tags {OWNER}/stele", f"run {OWNER}/stele/42"]
+    assert org.asked == want
+
+
+def test_a_doc_that_is_not_utf8_is_read(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A byte that is not UTF-8 is replaced; its citations still resolve."""
+    tree = repo(DOC)
+    (tree / "docs/a.md").write_bytes(b"# A\n\xff at stele@v0.2.2\n")
+    org = Org(tags={"stele": {"v0.2.2"}})
+    status = citations.main([], net=org, top=tree)
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert "1 org release citation(s)" in out
+
+
+def test_the_argv_handed_is_the_one_parsed(
+    capfd: pytest.CaptureFixture[str], repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process's own arguments are not the command's."""
+    monkeypatch.setattr(sys, "argv", ["belt", "--extra"])
+    tree = repo(DOC)
+    status = citations.main([], net=Org(), top=tree)
+    assert (status, capfd.readouterr().err) == (0, "")
+
+
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog and its description."""
+    with pytest.raises(SystemExit) as ended:
+        citations.main(["--help"])
+    assert ended.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    usage = "usage: belt citations [-h] Resolve docs/'s citations "
+    assert said.startswith(usage), said

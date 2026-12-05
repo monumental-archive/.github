@@ -20,7 +20,8 @@ offender is named in one finding, surface by surface in the order
 above, files in the order given; else one line with the count.
 
 Usage:
-  belt canon-pins OWNER/REPO YAML... -- LEFTHOOK... -- RENOVATE... -- WORKFLOW...
+  belt canon-pins OWNER/REPO [--yaml YAML...] [--lefthook LEFTHOOK...]
+    [--renovate RENOVATE...] [--workflows WORKFLOW...]
 
 Each file is read as bytes, as grep reads it; lines split on "\n"
 alone, as grep's. Exit 0 with one line, 1 with every offender named, 2 on a usage
@@ -38,7 +39,6 @@ from belt.arguments import repository
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# The four lists, split by three separators.
 # POSIX [[:space:]] within one line.
 SPACE = r"[ \t\r\f\v]"
 VERSIONED = re.compile(r"@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+")
@@ -59,7 +59,7 @@ def read(path: Path) -> str:
 
     """
     try:
-        return path.read_bytes().decode("utf-8", errors="surrogateescape")
+        return path.read_bytes().decode(errors="surrogateescape")
     except OSError as err:
         msg = f"{path}: cannot be read: {err}"
         raise ValueError(msg) from err
@@ -110,12 +110,10 @@ class Lint:
     def workflow(self, name: str, text: str) -> None:
         """Count a workflow's canon checkouts; name it when it has any."""
         checkouts = sum(1 for _ in self.checkout.finditer(text))
-        if not checkouts:
-            return
-        self.found += checkouts
-        self.bad.append(
-            f"{name}({checkouts} canon checkout(s) — use $/.github/actions/canon)"
-        )
+        if checkouts:
+            self.bad.append(
+                f"{name}({checkouts} canon checkout(s) — use $/.github/actions/canon)"
+            )
 
     def report(self) -> int:
         """Print the verdict.
@@ -125,9 +123,6 @@ class Lint:
             EXIT_RED otherwise.
 
         """
-        if not self.found:
-            print("lint:canon-pins: no canon references, skipped")
-            return 0
         if self.bad:
             listed = "".join(f" {each}" for each in self.bad)
             findings.finding(
@@ -141,6 +136,9 @@ class Lint:
                 ],
             )
             return EXIT_RED
+        if not self.found:
+            print("lint:canon-pins: no canon references, skipped")
+            return 0
         print(f"lint:canon-pins: {self.found} canon references, all versioned")
         return 0
 
@@ -168,21 +166,21 @@ def main(argv: list[str]) -> int:
         description="Check every canon reference on the four surfaces",
     )
     parser.add_argument("canon", type=repository, metavar="OWNER/REPO")
-    parser.add_argument("--yaml", nargs="*", default=list[str](), metavar="YAML")
-    parser.add_argument(
-        "--lefthook", nargs="*", default=list[str](), metavar="LEFTHOOK"
-    )
-    parser.add_argument(
-        "--renovate", nargs="*", default=list[str](), metavar="RENOVATE"
-    )
+    parser.add_argument("--yaml", nargs="*", default=list[str]())
+    parser.add_argument("--lefthook", nargs="*", default=list[str]())
+    parser.add_argument("--renovate", nargs="*", default=list[str]())
     parser.add_argument(
         "--workflows", nargs="*", default=list[str](), metavar="WORKFLOW"
     )
     args = parser.parse_args(argv, namespace=Args())
     lint = Lint(args.canon)
-    lists = (args.yaml, args.lefthook, args.renovate, args.workflows)
-    checks = (lint.yaml, lint.lefthook, lint.renovate, lint.workflow)
-    for check, names in zip(checks, lists, strict=True):
+    surfaces = (
+        (lint.yaml, args.yaml),
+        (lint.lefthook, args.lefthook),
+        (lint.renovate, args.renovate),
+        (lint.workflow, args.workflows),
+    )
+    for check, names in surfaces:
         for name in names:
             try:
                 check(name, read(Path(name)))
