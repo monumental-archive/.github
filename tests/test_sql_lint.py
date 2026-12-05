@@ -469,8 +469,54 @@ def test_sqlfluff_is_handed_the_mode_the_config_and_the_files(
     same((status, err), (0, ""))
     same(
         planted.argv.read_text(encoding="utf-8").splitlines(),
-        [mode, "--config", str(BELT / "sqlfluff.cfg"), "db/up.sql"],
+        [
+            mode,
+            "--config",
+            str(BELT / "sqlfluff.cfg"),
+            "--ignore-local-config",
+            "db/up.sql",
+        ],
     )
+
+
+# A column named for a keyword: RF04's finding and no other (measured
+# on sqlfluff 4.5.0 under the delivered config).
+KEYWORD_COLUMN = "CREATE TABLE t (\n    year INT\n);\n"
+RF04 = "L:   2 | P:   5 | RF04 | Keywords should not be used as identifiers."
+
+
+@pytest.mark.parametrize(
+    ("escape", "sql"),
+    [
+        # A repository's own config: read by sqlfluff over the one it
+        # was handed, until --ignore-local-config.
+        ({".sqlfluff": "[sqlfluff]\nexclude_rules = RF04\n"}, KEYWORD_COLUMN),
+        # An ignore comment, coded and bare: honoured until disable_noqa.
+        ({}, KEYWORD_COLUMN.replace("INT", "INT  -- noqa: RF04")),
+        ({}, KEYWORD_COLUMN.replace("INT", "INT  -- noqa")),
+    ],
+)
+def test_a_repository_escape_is_not_honoured(
+    escape: dict[str, str], sql: str, planted: Planted, run: Run
+) -> None:
+    """Each escape over RF04's finding (#2415): the finding is read."""
+    for name, text in escape.items():
+        planted.sql(name, text)
+    planted.sql("db/up.sql", sql)
+    status, out, err = run("lint")
+    same(status, sql_lint.EXIT_RED)
+    assert RF04 in out, out
+    same(err.splitlines(), [FINDINGS_ABOVE])
+
+
+def test_postgres_icu_locale_is_no_finding(planted: Planted, run: Run) -> None:
+    """`und-x-icu` is PostgreSQL's own locale name, not RF05's (#2415)."""
+    planted.sql(
+        "db/up.sql", 'CREATE TABLE t (\n    body TEXT COLLATE "und-x-icu"\n);\n'
+    )
+    status, out, err = run("lint")
+    same((status, err), (0, ""))
+    assert "RF05" not in out, out
 
 
 def test_no_sqlfluff_is_red_by_name(planted: Planted, run: Run) -> None:

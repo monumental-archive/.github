@@ -74,7 +74,13 @@ def sqlfluff(mode: str, linted: list[str], skipped: int) -> int:
 
     """
     config = str(belt() / "sqlfluff.cfg")
-    argv = [typed_std.on_path("sqlfluff"), *MODES[mode], "--config", config]
+    argv = [
+        typed_std.on_path("sqlfluff"),
+        *MODES[mode],
+        "--config",
+        config,
+        "--ignore-local-config",
+    ]
     try:
         status = subprocess.run([*argv, *linted], check=False).returncode
     except FileNotFoundError:

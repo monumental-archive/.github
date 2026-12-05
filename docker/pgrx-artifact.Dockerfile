@@ -26,9 +26,13 @@ COPY staged/${TARGETARCH}/image/ /
 
 # Data-only: there is no process to run and no shell to run it with. USER
 # is set anyway so that if someone does `docker run` this by mistake, the
-# refusal happens as nobody rather than root. (HEALTHCHECK, by contrast,
-# cannot exist without an executable — see .trivyignore.)
+# refusal happens as nobody rather than root.
 USER 65534:65534
+
+# A health check needs something to execute, and this image is the
+# deliberate absence of anything executable: it says so in the
+# instruction's own form, which trivy's DS-0026 reads (#2415).
+HEALTHCHECK NONE
 
 # Deliberately no LABEL: metadata comes as --label/--annotation from the
 # release's one resolved facts map (docs/release.md, "Image metadata: one

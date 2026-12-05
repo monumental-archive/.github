@@ -7,5 +7,5 @@ trap 'rc=$?; rm -rf "${scratch}"; [[ -n ${org_done:-} || ${rc} -ne 0 ]] || rc=1;
 # symlinks (the canon's self-* workflow links), GNU cpio does not —
 # rsync -l recreates them identically on both.
 org_tracked | rsync -a0 --files-from=- . "${scratch}"
-trivy fs --scanners misconfig,secret --exit-code 1 "${scratch}"
+trivy fs --scanners misconfig,secret --ignorefile "" --exit-code 1 "${scratch}"
 org_done=1
