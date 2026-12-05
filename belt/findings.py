@@ -174,10 +174,7 @@ def _append(task: str, line: str) -> None:
     file = str(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open(
-            "a",
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is the default; case-blind
-        ) as out:
+        with path.open("a") as out:
             out.write(f"{line}\n")
     except OSError as err:
         _say(f"{task}: the finding was not recorded in {file}: {err}")

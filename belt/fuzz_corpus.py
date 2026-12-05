@@ -192,7 +192,6 @@ def locked() -> bool:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
-        check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
     )
     if probe.returncode == 0:
         return True
@@ -259,7 +258,6 @@ def replayed(targets: list[str], scratch: Path) -> bool:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
         )
         if run.returncode:
             findings.finding(
@@ -286,17 +284,11 @@ def main(argv: list[str]) -> int:
     parser.parse_args(argv)
     if not guarded() or not locked():
         return 1
-    build = subprocess.run(
-        [cargo(), "fuzz", "build", "-s", "none"],
-        check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
-    )
+    build = subprocess.run([cargo(), "fuzz", "build", "-s", "none"])
     if build.returncode:
         return build.returncode
     listed = subprocess.run(
-        [cargo(), "fuzz", "list"],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
+        [cargo(), "fuzz", "list"], stdout=subprocess.PIPE, text=True
     )
     if listed.returncode:
         return listed.returncode

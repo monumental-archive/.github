@@ -62,12 +62,7 @@ def logged(
     """
     with log.open("wb") as out:
         status = subprocess.run(
-            argv,
-            cwd=cwd,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            env=env,
-            check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
+            argv, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, env=env
         ).returncode
     if status == 0:
         return True
@@ -84,13 +79,7 @@ def _output(argv: list[str], cwd: str = ".") -> str | None:
         What it printed; None when it failed.
 
     """
-    done = subprocess.run(
-        argv,
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
-    )
+    done = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, text=True)
     return done.stdout if done.returncode == 0 else None
 
 
