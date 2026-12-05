@@ -1327,34 +1327,6 @@ def test_a_config_without_a_nursery_block_silences_nothing(
     assert biome_config.silence_nursery(config, set(), DELIVERED, {}) == 0
 
 
-@pytest.mark.parametrize(
-    ("config", "said"),
-    [
-        pytest.param({"linter": []}, "linter", id="linter"),
-        pytest.param({"linter": {"rules": []}}, "linter.rules", id="rules"),
-        pytest.param(
-            {"linter": {"rules": {"nursery": []}}},
-            "linter.rules.nursery",
-            id="nursery",
-        ),
-    ],
-)
-def test_a_level_that_is_not_an_object_is_refused_by_name(
-    config: dict[str, object], said: str
-) -> None:
-    """The level of the nursery block's walk that is the wrong shape is named."""
-    with pytest.raises(decoded.UndecodableError) as raised:
-        biome_config.nursery_block(config)
-    assert str(raised.value) == f"{said} is not an object"
-
-
-def test_the_nursery_block_is_the_config_s_own() -> None:
-    """The block handed back is the one in the config, not a copy."""
-    block: dict[str, object] = {"aRule": "on"}
-    config: dict[str, object] = {"linter": {"rules": {"nursery": block}}}
-    assert biome_config.nursery_block(config) is block
-
-
 def test_an_enforced_rule_the_table_does_not_map_stays_on() -> None:
     """A rule in the block but not in the table has no domain to silence."""
     config: dict[str, object] = {"linter": {"rules": {"nursery": {"aRule": "on"}}}}

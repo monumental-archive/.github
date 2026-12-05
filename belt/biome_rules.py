@@ -27,7 +27,7 @@ Stdlib only, and biome on PATH.
 
 The version, the table and the config's nursery block are read by
 their owners' one reader each (#2448): belt/biome_domains.py's
-`version` and `domains`, belt/biome_config.py's `nursery_block`.
+`version`, `domains` and `nursery_block`.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ import shutil
 import urllib.error
 from pathlib import Path
 
-from belt import biome_config, biome_domains, decoded, findings, typed_std
+from belt import biome_domains, decoded, findings, typed_std
 
 EXIT_RED = 1
 # The belt's biome, as PATH answers it.
@@ -126,7 +126,7 @@ def named_rules(config: str) -> set[str]:
 
     """
     doc = decoded.as_object(decoded.load_json(config), "the config")
-    return set(biome_config.nursery_block(doc))
+    return set(biome_domains.nursery_block(doc))
 
 
 class Args(argparse.Namespace):

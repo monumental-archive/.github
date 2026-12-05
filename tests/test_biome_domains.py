@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import biome_domains
+from belt import biome_domains, decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -662,3 +662,31 @@ def test_a_missing_biome_has_no_version(tmp_path: Path) -> None:
 def test_the_version_is_read(planted: Planted) -> None:
     """`Version: 2.5.7` is the version 2.5.7."""
     assert biome_domains.version(str(planted.stubs / "biome")) == VERSION
+
+
+@pytest.mark.parametrize(
+    ("config", "said"),
+    [
+        pytest.param({"linter": []}, "linter", id="linter"),
+        pytest.param({"linter": {"rules": []}}, "linter.rules", id="rules"),
+        pytest.param(
+            {"linter": {"rules": {"nursery": []}}},
+            "linter.rules.nursery",
+            id="nursery",
+        ),
+    ],
+)
+def test_a_level_that_is_not_an_object_is_refused_by_name(
+    config: dict[str, object], said: str
+) -> None:
+    """The level of the nursery block's walk that is the wrong shape is named."""
+    with pytest.raises(decoded.UndecodableError) as raised:
+        biome_domains.nursery_block(config)
+    assert str(raised.value) == f"{said} is not an object"
+
+
+def test_the_nursery_block_is_the_config_s_own() -> None:
+    """The block handed back is the one in the config, not a copy."""
+    block: dict[str, object] = {"aRule": "on"}
+    config: dict[str, object] = {"linter": {"rules": {"nursery": block}}}
+    assert biome_domains.nursery_block(config) is block

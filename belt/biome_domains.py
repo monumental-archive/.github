@@ -30,10 +30,9 @@ This module owns the readers of what the belt holds biome to, and
 every belt module reads them here (#2448): `domains` and `nursery`
 are the two tables' one reader each, typed rows that refuse a
 malformed row by name (`TableError`), and `version` is the one reader
-of `biome --version` (`VersionError`). belt/biome_config.py's
-generator and belt/biome_rules.py's audit read them too. The org
-config's nursery block has its one reader in belt/biome_config.py,
-`nursery_block`, which `drift` calls.
+of `biome --version` (`VersionError`), and `nursery_block` is the
+one reader of the org config's nursery block. belt/biome_config.py's
+generator and belt/biome_rules.py's audit read them too.
 
 Usage:
   belt biome-domains DOMAINS NURSERY CONFIG
@@ -52,7 +51,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import biome_config, decoded, findings, tracked
+from belt import decoded, findings, tracked
 
 EXIT_RED = 1
 # The kind of domain row whose trigger packages are compared.
@@ -321,6 +320,20 @@ def domain_problems(biome: str, table: list[Domain]) -> list[str]:
     return problems
 
 
+def nursery_block(config: dict[str, object]) -> dict[str, object]:
+    """Read a biome config's nursery block, `linter.rules.nursery`.
+
+    Returns:
+        The block itself, so a caller may switch it in place; empty when
+        the config has none at any depth. A level that is not an object
+        is refused by `decoded`, naming which.
+
+    """
+    linter = decoded.as_object(config.get("linter", {}), "linter")
+    rules = decoded.as_object(linter.get("rules", {}), "linter.rules")
+    return decoded.as_object(rules.get("nursery", {}), "linter.rules.nursery")
+
+
 def drift(config: Path, table: list[Nursery]) -> list[str]:
     """Name the rules only one of the org config and the nursery table has.
 
@@ -331,7 +344,7 @@ def drift(config: Path, table: list[Nursery]) -> list[str]:
 
     """
     doc = decoded.as_object(decoded.load_json(config.read_bytes()), str(config))
-    named = Counter(list(biome_config.nursery_block(doc)))
+    named = Counter(list(nursery_block(doc)))
     recorded = Counter(row.rule for row in table)
     return [
         *(f"enforced but unmapped: {rule}" for rule in sorted(named - recorded)),

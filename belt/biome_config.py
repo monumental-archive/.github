@@ -50,10 +50,9 @@ the tracked tree: every package.json outside vendor/, from which a
 domain the repository has and did not claim is refused (#695), and
 every project belt/tsconfig.py selects.
 
-The tables are read by belt/biome_domains.py's typed readers, which own
-them (#2448); a malformed row ends the run as a finding naming it. The
-org config's nursery block has its one reader here, `nursery_block`,
-for this generator, `lint:biome-domains` and `audit:biome-rules` alike.
+The tables, and the org config's nursery block, are read by
+belt/biome_domains.py's readers, which own them (#2448); a malformed
+row ends the run as a finding naming it.
 """
 
 import argparse
@@ -155,20 +154,6 @@ def read_nursery(path: Path) -> dict[str, str]:
 
     """
     return {row.rule: row.domain for row in biome_domains.nursery(path)}
-
-
-def nursery_block(config: dict[str, object]) -> dict[str, object]:
-    """Read a biome config's nursery block, `linter.rules.nursery`.
-
-    Returns:
-        The block itself, so a caller may switch it in place; empty when
-        the config has none at any depth. A level that is not an object
-        is refused by `decoded`, naming which.
-
-    """
-    linter = as_object(config.get("linter", {}), "linter")
-    rules = as_object(linter.get("rules", {}), "linter.rules")
-    return as_object(rules.get("nursery", {}), "linter.rules.nursery")
 
 
 def declaration(
@@ -283,7 +268,7 @@ def silence_nursery(
         which.
 
     """
-    block = nursery_block(config)
+    block = biome_domains.nursery_block(config)
     silenced = 0
     for rule in block:
         domain = nursery.get(rule, biome_domains.NO_DOMAIN)
