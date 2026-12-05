@@ -9,7 +9,7 @@ them, in order:
 
   a tracked Cargo.toml with no cargo on PATH is red: rust is a build
   input there, and skipping would be the vacuous success;
-  cargo's own account of the workspace (belt/rust_task.py's
+  cargo's own account of the workspace (belt/cargo_workspace.py's
   `workspace`) is gate_surface.py's surface, CLIPPY_EXCLUDE held out,
   checked against the stub; its finding is the task's;
   green says how many crates the gate compiles.
