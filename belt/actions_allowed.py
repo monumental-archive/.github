@@ -177,7 +177,7 @@ def live_setting(owner: str) -> dict[str, object] | None:
     try:
         live: object = decoded.load_json(done.stdout)
     except decoded.UndecodableError:
-        live = None
+        live = None  # pragma: no mutate -- "" fails is_object exactly as None does
     if not decoded.is_object(live) or not decoded.is_strings(
         live.get("patterns_allowed")
     ):

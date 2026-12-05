@@ -4,7 +4,8 @@ A row per branch, each asserting its message: a clean workflow passes
 with nothing written in the tree, a finding is actionlint's report and
 then the one finding naming the fix, both `-ignore` patterns reach
 actionlint (the `$/` self-reference and the ubuntu-26.04 label pass), no
-workflow named, ORG_CANON_DIR empty or unset, no actionlint on PATH,
+workflow named, a runner label near the ignored one still red (the
+ignore is anchored), ORG_CANON_DIR empty or unset, no actionlint on PATH,
 and the help. A stand-in actionlint holds what the helper hands it:
 SHELLCHECK_OPTS, its own flags kept, naming a directory whose one
 entry is the `.org-canon` link to the canon tree. The shellcheck that
@@ -142,12 +143,24 @@ def test_a_finding_names_the_fix(
     assert err.splitlines() == fix
 
 
-@pytest.mark.usefixtures("actions_lint_state")
-def test_the_two_ignores_are_anchored() -> None:
-    """Each pattern names its exception and no other."""
-    assert actions_lint.SELF_REF == 'specifying action "\\$/'
-    runner = 'label "ubuntu-26\\.04(-arm)?" is unknown'
-    assert runner == actions_lint.RUNNER
+@pytest.mark.parametrize(
+    "label", ["ubuntu-26.04-large", "ubuntu-26x04", "my-ubuntu-26.04"]
+)
+def test_a_label_near_the_ignored_one_stays_red(
+    label: str,
+    actions_lint_state: ActionsLint,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The runner ignore is anchored: a longer or look-alike label is red."""
+    rel = actions_lint_state.plant(CLEAN.replace("ubuntu-26.04", label))
+    actions_lint_state.enter(monkeypatch)
+    status = actions_lint.main([rel])
+    out, err = capfd.readouterr()
+    assert status == actions_lint.EXIT_RED
+    assert f'label "{label}" is unknown' in out
+    fix: list[str] = [FIX]
+    assert err.splitlines() == fix
 
 
 @pytest.mark.parametrize(

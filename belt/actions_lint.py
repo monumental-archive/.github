@@ -84,7 +84,7 @@ def main(argv: list[str]) -> int:
                     *args.workflows,
                 ],
                 env=os.environ | {"SHELLCHECK_OPTS": opts},
-                check=False,
+                check=False,  # pragma: no mutate -- None, or no check at all, is False too
             )
         except FileNotFoundError:
             findings.finding("", "actionlint is not on PATH")
