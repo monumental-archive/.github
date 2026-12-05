@@ -70,7 +70,7 @@ def not_digits(field: str) -> bool:
         True for a field that is not a number.
 
     """
-    return not (field.isascii() and field.isdigit())
+    return not (field.isascii() and field.isdecimal())
 
 
 STRANGER = st.text(

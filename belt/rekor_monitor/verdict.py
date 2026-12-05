@@ -125,7 +125,7 @@ def judge(code: str, report: Report, *, saved: bool) -> tuple[bool, str]:
         Whether the leg is red, and why.
 
     """
-    if not code.isdigit():
+    if not code.isdecimal():
         return True, KILLED
     if not saved or report.missing:
         # Saved, yet unreadable here, is red too: its findings cannot be

@@ -962,7 +962,7 @@ class Mint:
 
         """
         recid = concept_doi.rsplit(".", 1)[-1]
-        if not recid.isascii() or not recid.isdigit():
+        if not recid.isascii() or not recid.isdecimal():
             msg = (
                 f"CITATION.cff concept DOI '{concept_doi}' does not end"
                 " in a Zenodo record id"

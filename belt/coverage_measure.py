@@ -490,7 +490,7 @@ def pgrx_surface() -> Surface:
         if record != "crate" or kind != "pgrx":
             continue
         surface.names.append(rust_task.name_of(spec))
-        majors.update(int(m) for m in found.split(",") if m.isdigit())
+        majors.update(int(m) for m in found.split(",") if m.isdecimal())
         surface.dirs.append(directory)
     surface.majors = [str(m) for m in sorted(majors)]
     return surface
@@ -628,7 +628,7 @@ def lcov_percent(report: Path) -> str:
     found = hit = 0
     for line in text.splitlines():
         key, _, value = line.partition(":")
-        if key in {"LF", "LH"} and value.strip().isdigit():
+        if key in {"LF", "LH"} and value.strip().isdecimal():
             if key == "LF":
                 found += int(value)
             else:
