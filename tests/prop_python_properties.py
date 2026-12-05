@@ -113,16 +113,18 @@ def sharded(spec: str) -> bool:
 # The command line every run takes.
 @given(st.integers(1, 16), st.integers(1, 6))
 def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) -> None:
-    """`-c` the delivered config, the plugin, the profile; workers capped."""
+    """Every belt run's arguments, the plugin, the profile; workers capped."""
     names = [Path(f"prop_{i}.py") for i in range(files)]
     argv = property_runner.arguments("gate", names, None, count)
-    assert argv[:4] == [
+    assert argv[:6] == [
         "-c",
-        str(property_runner.CONFIG),
+        str(support.MISE / "pytest.toml"),
         "--rootdir",
         str(Path.cwd()),
+        "-o",
+        f"pythonpath={support.CANON}",
     ]
-    assert argv[4:6] == ["-p", property_runner.PLUGIN]
+    assert argv[6:8] == ["-p", property_runner.PLUGIN]
     assert "--hypothesis-profile=gate" in argv
     assert argv[-files:] == [str(n) for n in names]
     if count > 1:

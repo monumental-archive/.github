@@ -35,11 +35,10 @@ import pytest
 
 from belt import decoded, shard, shard_runner
 from belt.testing.typed_pytest import fixture
+from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    from tests import support
 
 
 # The stand-ins, one Python script per runner. Each reads its fixture
@@ -99,6 +98,9 @@ files = os.environ["STUB_FILES"].split()
 args = sys.argv[1:]
 given = [a for a in args if not a.startswith("-") and (a in files or a == "tests")]
 if "--collect-only" in args:
+    if "STUB_LISTED" in os.environ:
+        with open(os.environ["STUB_LISTED"], "w") as listed:
+            listed.write("\0".join(args))
     chosen = [f for f in files if any(f == g or f.startswith(g + "/") for g in given)]
     print("".join(f"{f}::test_one\n{f}::test_two\n" for f in chosen), end="")
     print(f"\n{2 * len(chosen)} tests collected in 0.01s")
@@ -453,6 +455,26 @@ def test_options_stay_and_paths_become_files(
         "tests/test_b.py",
     ]
     assert want == words(out)
+
+
+def test_the_pytest_listing_carries_every_belt_runs_arguments(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The listing is a belt pytest run: the belt's config, root and tree, last."""
+    listed = runner.base / "listed"
+    fixture = {"STUB_FILES": " ".join(TEST_FILES), "STUB_LISTED": str(listed)}
+    runner.enter(monkeypatch, "1/2", fixture)
+    status = shard_runner.main(["--", "pytest", "-q", "tests"])
+    assert status == 0, capfd.readouterr().err
+    assert listed.read_text(encoding="utf-8").split("\0") == [
+        "-q",
+        "tests",
+        "--collect-only",
+        "-q",
+        *("-c", str(support.MISE / "pytest.toml")),
+        *("--rootdir", str(runner.base)),
+        *("-o", f"pythonpath={support.CANON}"),
+    ]
 
 
 def test_pytest_a_shard_dealt_nothing_runs_true(

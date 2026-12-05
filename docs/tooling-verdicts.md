@@ -3198,6 +3198,15 @@ and mutation, and that command's code is tested in process too
   …` command to run under coverage from that venv; any other command
   measures no Python. The start-up hook that carried coverage into
   children is gone with the children.
+- **Arguments.** Every pytest run the belt makes carries one list
+  (`belt/pytest_run.py`, #2401): `-c` the belt's `pytest.toml`,
+  `--rootdir` the working directory, `-o pythonpath=` the tree the
+  belt package sits in. `measured` appends it after the command's own,
+  floor or none, so a repository's `test` names only its own
+  arguments and its test files import the belt's typed `fixture`.
+  mutmut's run takes the config alone and the tree at the END of its
+  process's path: pytest's `pythonpath` goes to the head, ahead of
+  `mutants/`, and in the canon would let every mutant live.
 - **Mutation.** mutmut mutates a copy of `belt/` (`setup.cfg`'s
   `[mutmut]`), keeps its own map of which tests reach each function
   from one baseline run, and judges each mutant by those alone, so the

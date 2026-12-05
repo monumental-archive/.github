@@ -153,7 +153,7 @@ THREE = """
 depends = ["test:py", "test:ts", { task = "test:rs", optional = true }]
 
 [tasks."test:py"]
-run = "python3 -I belt measured pytest -c mise/pytest.toml tests"
+run = "python3 -I belt measured pytest tests"
 
 [tasks."test:ts"]
 run = "python3 -I belt measured pnpm exec vitest run"
@@ -531,7 +531,7 @@ def test_the_matrix_stays_under_githubs_limit(planted_state: Planted) -> None:
         (
             (
                 '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}/belt" measured pytest -c mise/pytest.toml tests'
+                ' "${ORG_CANON_DIR:?}/belt" measured pytest tests'
             ),
             "pytest",
         ),

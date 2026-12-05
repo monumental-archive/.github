@@ -27,9 +27,11 @@ fixture directly is a type error here, as it is a failure at run time.
 A form no overload names (`autouse=`, `params=` with a scope) is "no
 overload variant", red until an overload is added here.
 
-The tree the belt package sits in is on pytest's path for a run and on
-mypy's (`belt/python_types.py`), so a repository's test file needs one
-line, `from belt.testing.typed_pytest import fixture`.
+The tree the belt package sits in is on pytest's path for every run
+the belt makes (belt/pytest_run.py, #2401; the end of mutmut's, in its
+bootstrap) and on mypy's (`belt/python_types.py`), so a repository's
+test file needs one line, `from belt.testing.typed_pytest import
+fixture`.
 """
 
 from typing import TYPE_CHECKING, Concatenate, Literal, Protocol, cast, overload
