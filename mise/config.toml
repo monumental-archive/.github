@@ -3295,6 +3295,13 @@ dir = "{{cwd}}"
 #      version that was never released — edtf v1.3.2 and v1.3.3. A
 #      stream has no release, so its signature is the last thing before
 #      the name
+#   9. exactly one job is named `level`, and every other publish and
+#      attest job is reachable from it through transitive needs
+#      (#2397). The job starts the caller's level workflow, so it must
+#      follow everything that writes evidence: a class added later and
+#      left off its needs would have the levels re-judged while that
+#      class was still publishing. An orchestrator with no such job is
+#      the defect #2397 was, a publish path that never re-judges
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/release-phases"
 
 [tasks."lint:signer-pin"]

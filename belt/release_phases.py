@@ -1,6 +1,6 @@
 """lint:release-phases: the release graph's commitment barrier (#349).
 
-The task's comment in mise/config.toml has the reasons and the eight
+The task's comment in mise/config.toml has the reasons and the nine
 rules; this is its logic (#2191). Each orchestrator named is read
 through belt/workflow_yaml.py, yq: its jobs as the document holds them,
 and each job's `# phase:` marker from the comments yq keeps on the
@@ -37,6 +37,7 @@ COMMIT_POINT = "commit-point"
 TESTS_COMMIT_POINT = re.compile(r"needs\.commit-point\.result == .success.")
 TAGGER = "./.github/workflows/tag-images.yml"
 SIGNER = "monumental-archive/signer/.github/workflows/sign.yml@"
+LEVEL = "level"
 REMEDY = [
     "every publish/attest job must reach commit-point (#349 finding 1);",
     "see the PHASES header in the orchestrator named above",
@@ -158,23 +159,21 @@ def graph(document: dict[str, object], comments: list[workflow_yaml.Comments]) -
     return Graph(jobs=jobs, missing=missing, strays=strays)
 
 
-def reaches_commit_point(start: Job, needs: dict[str, list[str]]) -> bool:
-    """Say whether a job reaches commit-point through transitive needs.
+def reached(start: str, needs: dict[str, list[str]]) -> set[str]:
+    """Name every job one job reaches through transitive needs.
 
     Returns:
-        True when some chain of needs from it names commit-point.
+        The ids on some chain of needs from it, itself not among them.
 
     """
     seen: set[str] = set()
-    queue = [start.name]
+    queue = [start]
     while queue:
         for edge in needs.get(queue.pop(0), []):
-            if edge == COMMIT_POINT:
-                return True
             if edge not in seen:
                 seen.add(edge)
                 queue.append(edge)
-    return False
+    return seen
 
 
 def barrier(found: Graph) -> list[str]:
@@ -251,7 +250,9 @@ def consequence(job: Job, found: Graph) -> list[str]:
             bad.append(f"publish job {job.name} does not need commit-point directly")
         if not job.tests_commit_point:
             bad.append(f"publish job {job.name} never tests needs.commit-point.result")
-    if job.phase in {"publish", "attest"} and not reaches_commit_point(job, needs):
+    if job.phase in {"publish", "attest"} and COMMIT_POINT not in reached(
+        job.name, needs
+    ):
         bad.append(
             f"{job.phase} job {job.name} cannot reach commit-point through needs"
         )
@@ -276,6 +277,30 @@ def consequence(job: Job, found: Graph) -> list[str]:
     return bad
 
 
+def rejudged(found: Graph) -> list[str]:
+    """Judge the level job: rule 9 (#2397).
+
+    Returns:
+        Its problems: no such job, or each publish or attest job it
+        does not reach through needs, in file order.
+
+    """
+    needs = {j.name: j.needs for j in found.jobs}
+    if LEVEL not in needs:
+        return [
+            f"no {LEVEL} job — nothing re-judges the levels after this publish (#2397)"
+        ]
+    behind = reached(LEVEL, needs)
+    return [
+        f"{LEVEL} cannot reach {job.phase} job {job.name} through needs"
+        " — the levels would be re-judged before it finishes (#2397)"
+        for job in found.jobs
+        if job.phase in {"publish", "attest"}
+        and job.name != LEVEL
+        and job.name not in behind
+    ]
+
+
 def problems(found: Graph) -> list[str]:
     """Judge one orchestrator against every rule.
 
@@ -286,7 +311,7 @@ def problems(found: Graph) -> list[str]:
     bad = barrier(found)
     for job in found.jobs:
         bad += consequence(job, found)
-    return bad
+    return bad + rejudged(found)
 
 
 class Args(argparse.Namespace):
