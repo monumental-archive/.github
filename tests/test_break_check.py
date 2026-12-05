@@ -22,12 +22,16 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import break_check, workflow_yaml
+from belt import break_check, decoded, workflow_yaml
 from belt.testing.typed_pytest import fixture
 from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 BELT = support.MISE
 CI = BELT.parent / ".github" / "workflows" / "ci.yml"
@@ -223,17 +227,21 @@ class Planted:
         (self.exits / crate).write_text(str(status), encoding="utf-8")
 
     def run_check(
-        self, title: str | None = "feat: x", body: str = ""
+        self, title: str | None = "feat: x", body: str | None = ""
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         """Run the command in the planted tree, as the task does.
+
+        A None title or body leaves its variable unset.
 
         Returns:
             Its status and output, and the stubs' call log.
 
         """
-        env = self.env | {"PR_BODY": body}
+        env = dict(self.env)
         if title is not None:
             env["PR_TITLE"] = title
+        if body is not None:
+            env["PR_BODY"] = body
         self.monkeypatch.chdir(self.tree)
         for name in list(os.environ):
             self.monkeypatch.delenv(name)
@@ -623,6 +631,210 @@ def test_a_base_cargo_cannot_read_ends_with_its_status(planted: Planted) -> None
     assert_lines(measurements(log), [])
 
 
+def test_an_unset_body_declares_nothing(planted: Planted) -> None:
+    """No PR_BODY at all reads as an empty body: measured, not declared."""
+    planted.crates([package("core")], [package("core")])
+    done, _ = planted.run_check("feat: x", None)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout == (
+        f"{LABEL}: measuring core against HEAD^1\n{LABEL}: core: no break\n"
+    )
+
+
+def test_a_removed_unpublished_crate_is_no_break(planted: Planted) -> None:
+    """A `publish = false` crate was never judged, so removing it breaks nothing."""
+    planted.crates([package("core"), package("private", publish=[])], [package("core")])
+    done, log = planted.run_check()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout == (
+        f"{LABEL}: measuring core against HEAD^1\n{LABEL}: core: no break\n"
+    )
+    assert_lines(measurements(log), [measured("core")])
+
+
+def test_every_break_is_kept(planted: Planted) -> None:
+    """A removed crate, a lost feature and a lost line: each named."""
+    planted.crates(
+        [package("gone"), package("ext", majors=(14, 15))],
+        [package("ext", majors=(15,))],
+        base_files={"schema.snapshot.sql": f"{FN_A}{FN_B}"},
+        head_files={"schema.snapshot.sql": FN_A},
+    )
+    done, _ = planted.run_check()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert_lines(
+        done.stderr.splitlines(),
+        [
+            (
+                f"{LABEL}: gone: judged in the base and not in the head —"
+                " crate removed or renamed"
+            ),
+            f"{LABEL}: ext: feature pg14 removed",
+            f"{LABEL}: schema.snapshot.sql: lost CREATE FUNCTION b();",
+            REMEDY,
+        ],
+    )
+
+
+def test_every_snapshot_is_held(planted: Planted) -> None:
+    """One snapshot gone does not stop the next being read."""
+    planted.crates(
+        [],
+        [],
+        base_files={
+            "a/schema.snapshot.sql": FN_A,
+            "b/schema.snapshot.sql": f"{FN_A}{FN_B}",
+        },
+        head_files={"a/schema.snapshot.sql": None, "b/schema.snapshot.sql": FN_A},
+    )
+    done, _ = planted.run_check()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert_lines(
+        done.stderr.splitlines(),
+        [
+            f"{LABEL}: a/schema.snapshot.sql: tracked in the base and not in the head",
+            f"{LABEL}: b/schema.snapshot.sql: lost CREATE FUNCTION b();",
+            REMEDY,
+        ],
+    )
+
+
+def test_a_git_that_fails_ends_the_run(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refusal from git is raised, never read as empty output."""
+    monkeypatch.chdir(planted.tree)
+    with pytest.raises(subprocess.CalledProcessError):
+        break_check.git("rev-parse", "--verify", "no-such-ref")
+
+
+def test_a_line_is_flushed_as_it_is_said(
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """Each of the task's lines is out before any command's own output."""
+    out = flushed()
+    break_check.say("measuring core against HEAD^1")
+    assert out.at == [f"{LABEL}: measuring core against HEAD^1\n"]
+
+
+def test_help_says_what_it_holds(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` at 80 columns: the usage and what it holds, exit 0."""
+    monkeypatch.setenv("COLUMNS", "80")
+    with pytest.raises(SystemExit) as ended:
+        break_check.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert_lines(
+        out.splitlines(),
+        [
+            "usage: belt break-check [-h]",
+            "",
+            "Hold a pull request's title to what the change breaks",
+            "",
+            "options:",
+            "  -h, --help  show this help message and exit",
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "split"),
+    [
+        pytest.param(b"", [], id="empty"),
+        pytest.param(b"a\n", ["a"], id="one line"),
+        pytest.param(b"a\nb\n", ["a", "b"], id="two lines"),
+        pytest.param(b"a\nb", ["a", "b"], id="no final newline"),
+        pytest.param(b"a\n\n", ["a", ""], id="a blank last line"),
+    ],
+)
+def test_lines_are_awk_records(text: bytes, split: list[str]) -> None:
+    """A final newline ends the last record; it does not start one."""
+    assert break_check.lines(text) == split
+
+
+def member(name: str, features: object = None, *, member_id: str = "") -> object:
+    """Write one package record of a metadata document.
+
+    Returns:
+        The record; `features` absent when None.
+
+    """
+    record: dict[str, object] = {"name": name, "id": member_id or name}
+    if features is not None:
+        record["features"] = features
+    return record
+
+
+@pytest.mark.parametrize(
+    ("document", "keys"),
+    [
+        pytest.param(
+            {
+                "packages": [member("core", {"b": [], "a": []})],
+                "workspace_members": ["core"],
+            },
+            ["a", "b"],
+            id="sorted",
+        ),
+        pytest.param(
+            {"packages": [member("core", {"a": []})]}, [], id="no members listed"
+        ),
+        pytest.param(
+            {"packages": [member("core")], "workspace_members": ["core"]},
+            [],
+            id="no features",
+        ),
+        pytest.param(
+            {
+                "packages": [member("core", {"a": []}, member_id="dep")],
+                "workspace_members": ["core"],
+            },
+            [],
+            id="a namesake outside the workspace",
+        ),
+        pytest.param(
+            {
+                "packages": [
+                    member("core", {"a": []}, member_id="one"),
+                    member("core", {"b": []}, member_id="two"),
+                ],
+                "workspace_members": ["one", "two"],
+            },
+            ["a", "b"],
+            id="each member of the name, as jq lists them",
+        ),
+    ],
+)
+def test_features(document: object, keys: list[str]) -> None:
+    """A member's `[features]` keys, from the workspace's members only."""
+    assert break_check.features(document, "core") == keys
+
+
+@pytest.mark.parametrize(
+    ("document", "message"),
+    [
+        pytest.param([], "the metadata is not an object", id="not an object"),
+        pytest.param(
+            {"packages": [], "workspace_members": {}}, "members is not a list"
+        ),
+        pytest.param({"packages": {}}, "packages is not a list", id="packages"),
+        pytest.param({"packages": [1]}, "packages[0] is not an object", id="a package"),
+        pytest.param(
+            {"packages": [member("core", [])], "workspace_members": ["core"]},
+            "core is not an object",
+            id="features",
+        ),
+    ],
+)
+def test_a_malformed_document_is_named(document: object, message: str) -> None:
+    """Each part that is the wrong shape is refused by name."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        break_check.features(document, "core")
+    assert str(refused.value) == message
+
+
 # ci.yml runs the task on every pull request, in the test leg.
 def test_the_step() -> None:
     """In the gate job, before "Run the gate", with no author condition."""
@@ -655,7 +867,18 @@ DECLARATIONS: dict[str, tuple[str, str, bool]] = {
     "nothing": ("feat: x", "", False),
     "lower-case footer": ("feat: x", "breaking change: x is gone.", False),
     "a bang in the description": ("feat: x! y", "", False),
+    "the first colon ends the header": ("feat!: a: b", "", True),
+    "a later colon is description": ("feat: a!: b", "", False),
 }
+
+
+@pytest.mark.parametrize(
+    ("title", "body", "breaking"),
+    [pytest.param(*row, id=name) for name, row in DECLARATIONS.items()],
+)
+def test_the_reading(title: str, body: str, *, breaking: bool) -> None:
+    """Each declaration read without stele, as the gate reads it."""
+    assert break_check.declared(title, body) is breaking
 
 
 class TheReaderAgrees:

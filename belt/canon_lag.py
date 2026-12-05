@@ -83,7 +83,7 @@ def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> Done:
         [typed_std.on_path(argv[0], env), *argv[1:]],
         stdout=subprocess.PIPE,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
         env=None if env is None else dict(env),
     )
     return Done(done.returncode, done.stdout)
@@ -150,11 +150,11 @@ def age(canon: str, tag: str, env: Mapping[str, str] | None = None) -> int | Non
     if done.status:
         return None
     try:
-        commit = decoded.as_object(decoded.load_json(done.out), "the commit")
-        inner = decoded.as_object(commit.get("commit"), "commit")
-        committer = decoded.as_object(inner.get("committer"), "committer")
-        date = decoded.as_str(committer.get("date"), "date")
-        stamp = datetime.strptime(date, STAMP).replace(tzinfo=UTC)
+        match decoded.load_json(done.out):
+            case {"commit": {"committer": {"date": str(date)}}}:
+                stamp = datetime.strptime(date, STAMP).replace(tzinfo=UTC)
+            case _:
+                return None
     except decoded.UndecodableError, ValueError:
         return None
     seconds = int(time.time() - stamp.timestamp())

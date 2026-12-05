@@ -75,8 +75,15 @@ def main(argv: list[str]) -> int:
         description="Judge every caller's grant against its callee's requirement",
     )
     parser.add_argument("canon_dir", metavar="CANON_DIR")
-    parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(argv, namespace=Args())
+    parser.add_argument(
+        "workflows",  # pragma: no mutate -- nothing reads args.workflows, only its count
+        nargs="+",
+        metavar="WORKFLOW",
+    )
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     if not args.canon_dir:
         parser.error("the canon directory is empty")
     if shutil.which("stele") is None:

@@ -296,6 +296,33 @@ def test_a_pass_is_quiet(
     same(out.splitlines(), ["lint:caller-permissions: stele: PASS"])
 
 
+def test_every_workflow_named_is_taken(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two workflows: one call, judging the tree's callers."""
+    first, second = planted.plant("ci.yml"), planted.plant("release.yml")
+    planted.enter(monkeypatch)
+    status = caller_permissions.main([CANON, first, second])
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same(out.splitlines(), ["lint:caller-permissions: stele: PASS"])
+    same(planted.logged(), [CALL])
+
+
+def test_help_says_what_it_judges(capfd: pytest.CaptureFixture[str]) -> None:
+    """`--help`: the usage and what the command judges, exit 0."""
+    with pytest.raises(SystemExit) as ended:
+        caller_permissions.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    lines = out.splitlines()
+    assert (
+        lines[0]
+        == "usage: belt caller-permissions [-h] CANON_DIR WORKFLOW [WORKFLOW ...]"
+    )
+    assert "Judge every caller's grant against its callee's requirement" in lines
+
+
 @pytest.mark.parametrize(
     ("argv", "error"),
     [

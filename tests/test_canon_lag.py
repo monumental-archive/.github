@@ -22,7 +22,7 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
     from pathlib import Path
 
 CANON = "acme/.github"
@@ -34,6 +34,19 @@ DAY = 24 * HOUR
 ENV = {"PATH": "/nowhere"}
 
 
+def commit_at(date: str) -> str:
+    """Write the commit object GitHub answers, committed at `date`.
+
+    Returns:
+        Its JSON.
+
+    """
+    committer: dict[str, object] = {"date": date}
+    inner: dict[str, object] = {"committer": committer}
+    body: dict[str, object] = {"commit": inner}
+    return json.dumps(body)
+
+
 def commit(seconds_ago: int) -> str:
     """Write the commit object GitHub answers, committed `seconds_ago` before now.
 
@@ -42,10 +55,7 @@ def commit(seconds_ago: int) -> str:
 
     """
     when = datetime.fromtimestamp(time.time() - seconds_ago, UTC)
-    committer: dict[str, object] = {"date": when.strftime("%Y-%m-%dT%H:%M:%SZ")}
-    inner: dict[str, object] = {"committer": committer}
-    body: dict[str, object] = {"commit": inner}
-    return json.dumps(body)
+    return commit_at(when.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
 
 class Forge:
@@ -253,12 +263,61 @@ def test_an_age_is_read_with_the_env_given(forge: Forge) -> None:
     assert forge.calls == [(["gh", "api", f"repos/{CANON}/commits/v1.2.0"], ENV)]
 
 
+class Clock:
+    """The clock `age` reads, stopped at one second."""
+
+    def __init__(self, now: float) -> None:
+        """Stop the clock at `now`."""
+        self.now = now
+
+    def time(self) -> float:
+        """Read the stopped clock.
+
+        Returns:
+            The second it stopped at.
+
+        """
+        return self.now
+
+
+@fixture
+def east(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Run the row five hours east of UTC, the C library told of it."""
+    monkeypatch.setenv("TZ", "Etc/GMT-5")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.usefixtures("east")
+def test_a_date_is_read_as_utc_wherever_the_task_runs(forge: Forge) -> None:
+    """GitHub's `Z` is UTC, not the machine's local time."""
+    forge.dated("v1.2.0", HOUR)
+    seconds = canon_lag.age(CANON, "v1.2.0")
+    assert seconds is not None
+    assert HOUR <= seconds <= HOUR + 60
+
+
+def test_a_commit_this_second_is_zero_old(
+    forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No time at all since the commit is an age, zero, not a failed read."""
+    forge.commits["v1.2.0"] = commit_at("2026-12-05T12:00:00Z")
+    monkeypatch.setattr(canon_lag, "time", Clock(1796472000.0))
+    assert canon_lag.age(CANON, "v1.2.0") == 0
+
+
 @pytest.mark.parametrize(
     "answer",
     [
         pytest.param(None, id="the read fails"),
         pytest.param("not json", id="not JSON"),
+        pytest.param("[]", id="not an object"),
         pytest.param('{"commit": {}}', id="no committer"),
+        pytest.param(
+            '{"commit": {"committer": {"date": 0}}}', id="a date not a string"
+        ),
         pytest.param(
             '{"commit": {"committer": {"date": "yesterday"}}}', id="no ISO date"
         ),
@@ -342,6 +401,38 @@ def test_measured_and_unmeasured_are_both_kept(forge: Forge) -> None:
     )
 
 
+@pytest.mark.usefixtures("forge")
+def test_unmeasured_versions_are_said_in_version_order() -> None:
+    """v1.9.0 before v1.10.0: by number, not as text."""
+    measured = canon_lag.measure(CANON, TAGS, {"v1.10.0", "v1.9.0"})
+    assert measured.unmeasured == [
+        "v1.9.0(no successor tag resolved)",
+        "v1.10.0(no successor tag resolved)",
+    ]
+
+
+def test_a_version_after_one_with_no_successor_is_measured(forge: Forge) -> None:
+    """An unmeasured version does not end the measuring."""
+    forge.dated("v1.2.0", 2 * DAY)
+    measured = canon_lag.measure(CANON, TAGS, {"v0.9.0", "v1.1.0"})
+    assert (measured.oldest // HOUR, measured.past, measured.unmeasured) == (
+        48,
+        True,
+        ["v0.9.0(no successor tag resolved)"],
+    )
+
+
+def test_a_version_after_a_failed_age_is_measured(forge: Forge) -> None:
+    """A failed age does not end the measuring."""
+    forge.dated("v1.2.0", 2 * DAY)
+    measured = canon_lag.measure(CANON, TAGS, {"v1.0.0", "v1.1.0"})
+    assert (measured.oldest // HOUR, measured.past, measured.unmeasured) == (
+        48,
+        True,
+        [f"v1.0.0(age lookup failed: repos/{CANON}/commits/v1.1.0)"],
+    )
+
+
 # The one start.
 
 
@@ -366,3 +457,19 @@ def test_run_without_env_is_the_process_s(
     monkeypatch.setenv("PATH", f"{tmp_path}:{support.environment()['PATH']}")
     monkeypatch.setenv("X", "from-process")
     assert canon_lag.run(["tool"]) == canon_lag.Done(0, "from-process\n")
+
+
+def test_run_finds_the_tool_on_env_s_path_not_the_process_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tool on both PATHs: the one `env` names runs."""
+    for where in ("process", "env"):
+        (tmp_path / where).mkdir()
+        tool = tmp_path / where / "tool"
+        tool.write_text(f"#!/bin/sh\necho {where}\n", encoding="utf-8")
+        tool.chmod(0o755)
+    monkeypatch.setenv(
+        "PATH", f"{tmp_path / 'process'}:{support.environment()['PATH']}"
+    )
+    env = support.environment(PATH=str(tmp_path / "env"))
+    assert canon_lag.run(["tool"], env) == canon_lag.Done(0, "env\n")

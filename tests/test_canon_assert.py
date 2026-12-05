@@ -352,6 +352,18 @@ def test_an_untracked_identity_is_not_the_canon(
     same(planted.logged(), [])
 
 
+def test_the_skip_is_flushed_as_it_is_said(
+    planted: Planted,
+    monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """Off the canon, the skip line is flushed before anything else runs."""
+    planted.enter(monkeypatch)
+    out = flushed()
+    same(canon_assert.main(["evidence"]), 0)
+    same(out.at, [f"{SKIPPED[0]}\n"])
+
+
 @pytest.mark.parametrize(
     "row",
     [
@@ -502,3 +514,33 @@ def test_no_target_is_a_usage_error(
         "belt canon-assert: error: the following arguments are required: TARGET",
     )
     same(planted.logged(), [])
+
+
+HELP = [
+    "usage: belt canon-assert [-h] [--needs PATH] [--advice LINE]",
+    "                         TARGET [ARGUMENT ...]",
+    "",
+    "Run one of the canon's stele audits over the org",
+    "",
+    "positional arguments:",
+    "  TARGET",
+    "  ARGUMENT       after --: stele's own arguments",
+    "",
+    "options:",
+    "  -h, --help     show this help message and exit",
+    "  --needs PATH   a tracked input the assertion reads; repeat for each",
+    "  --advice LINE  a line of the finding a red adds, naming the fix; repeat for",
+    "                 each",
+]
+
+
+def test_help_names_every_argument(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` at 80 columns: the usage, what it does, each argument; exit 0."""
+    monkeypatch.setenv("COLUMNS", "80")
+    with pytest.raises(SystemExit) as ended:
+        canon_assert.main(["--help"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, err), (0, ""))
+    same(out.splitlines(), HELP)
