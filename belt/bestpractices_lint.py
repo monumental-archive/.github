@@ -128,7 +128,10 @@ def main(argv: list[str]) -> int:
         prog="belt bestpractices-lint", description=__doc__.splitlines()[0]
     )
     parser.add_argument("files", nargs="+", metavar="FILE", help="a tracked file")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     try:
         canon_url = (
             f"https://github.com/{identity.field('owner')}/{identity.field('repo')}/"

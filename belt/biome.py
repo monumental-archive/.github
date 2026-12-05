@@ -118,7 +118,11 @@ def counts(report: Path) -> list[int] | None:
 
     """
     try:
-        document = load_json(report.read_text(encoding="utf-8"))
+        document = load_json(
+            report.read_text(
+                encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+            )
+        )
     except OSError, UndecodableError:
         return None
     summary = document.get("summary") if is_object(document) else None
@@ -173,7 +177,10 @@ def lint(paths: list[str]) -> int:
         return 1
     errors, warnings, infos = found
     if errors + warnings + infos:
-        subprocess.run([executable(), "ci", *config, *paths], check=False)
+        subprocess.run(
+            [executable(), "ci", *config, *paths],
+            check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
+        )
         findings.finding(
             "",
             f"{errors} error(s), {warnings} warning(s), {infos} info(s) — every "
@@ -193,7 +200,10 @@ def fix(paths: list[str]) -> int:
 
     """
     command = [executable(), "check", "--config-path", GENERATED, "--write", *paths]
-    return subprocess.run(command, check=False).returncode
+    return subprocess.run(
+        command,
+        check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
+    ).returncode
 
 
 def main(argv: list[str]) -> int:
@@ -211,7 +221,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--org", type=Path, required=True)
     parser.add_argument("--domains", type=Path, required=True)
     parser.add_argument("--nursery", type=Path, required=True)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     task = f"{args.mode}:biome"
 
     paths = tracked.tracked(*FILES)

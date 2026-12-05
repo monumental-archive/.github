@@ -254,7 +254,13 @@ def audit(path: str, repo: str, readme: str) -> int:
         The process exit status.
 
     """
-    text = Path(readme).read_text(encoding="utf-8") if readme else ""
+    text = (
+        Path(readme).read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+        )
+        if readme
+        else ""
+    )
     ident, problem = project(text)
     if problem is not None:
         findings.finding(repo, "cannot tell which entry to compare", [problem])
@@ -302,5 +308,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("file", help="the repository's .bestpractices.json")
     parser.add_argument("repo", help="the repository, for the findings")
     parser.add_argument("readme", help="the tracked README, or empty for none")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     return audit(args.file, args.repo, args.readme)
