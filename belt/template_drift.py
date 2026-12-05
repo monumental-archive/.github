@@ -119,7 +119,7 @@ def version_key(tag: str) -> list[tuple[int, int, str]]:
     key: list[tuple[int, int, str]] = []
     for found in RUNS.finditer(tag):
         run = typed_std.group(found) or ""
-        key.append((0, int(run), "") if run.isdigit() else (1, 0, run))
+        key.append((0, int(run), "") if run.isdecimal() else (1, 0, run))
     return key
 
 

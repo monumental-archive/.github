@@ -93,7 +93,7 @@ def check(
     use = features() if own == "default" else own.split()
     # One `-p` per spec: msrv_plan.py joins them with single spaces.
     flags = f"-p {specs.replace(' ', ' -p ')}".split()
-    major = "".join(c for c in own if c.isdigit())
+    major = "".join(c for c in own if c.isdecimal())
     say(f"compiling at {toolchain}: {specs}")
     at = ["--manifest-path", root]
     argv = ["cargo", "check", "--locked", *at, *use, *flags]

@@ -70,7 +70,7 @@ def test_majors_are_the_pg_features(
         "dependencies": [{"name": n} for n in data.draw(st.permutations(names))],
     }
     expected = sorted(
-        int(f[2:]) for f in features if f[2:].isdigit() and f.startswith("pg")
+        int(f[2:]) for f in features if f[2:].isdecimal() and f.startswith("pg")
     )
     assert gs.majors(gs.package(pkg)) == (expected if pgrx else list[int]())
 

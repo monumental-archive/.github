@@ -275,7 +275,7 @@ def publish(
         for rel, answer in index.items():
             dest = served / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
-            if answer.isdigit():
+            if answer.isdecimal():
                 dest.with_name(dest.name + ".status").write_text(answer)
             else:
                 shutil.copy(INDEX / answer, dest)

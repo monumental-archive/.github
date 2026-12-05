@@ -391,7 +391,7 @@ def findings(gcc: str, path: Path, run: Run) -> list[str]:
     for line in gcc.splitlines():
         # gcc format is <file>:<line>:<col>: <level>: <msg>
         parts = line.split(":", 3)
-        if len(parts) < GCC_FIELDS or not parts[1].isdigit():
+        if len(parts) < GCC_FIELDS or not parts[1].isdecimal():
             continue
         note = f" [{FOLDED_NOTE}]" if run.style == FOLDED and not out else ""
         # -2: the shebang this wrapper added, and line 1 is offset 0.
@@ -543,8 +543,9 @@ def parse_entry(raw: str, kind: Kind | None = None) -> Entry | str:
             f"tab-separated — this line has {len(fields)} field(s)"
         )
     file, step, count, note = fields
-    # ASCII only: str.isdigit takes `²`, which int() refuses (#1555).
-    if not (count.isascii() and count.isdigit()) or int(count) <= CEILING:
+    # ASCII only: str.isdecimal takes `٣` and the other decimal digits
+    # no count spells (#1555 was `²`, which isdigit took and int() refused).
+    if not (count.isascii() and count.isdecimal()) or int(count) <= CEILING:
         return f"'{count}' is not a line count over the {CEILING}-line ceiling"
     if not note.startswith("#") or not ISSUE_RE.search(note):
         return (

@@ -194,7 +194,7 @@ def seconds(duration: str) -> int:
     total = 0.0
     number = ""
     for c in duration:
-        if c.isdigit() or c == ".":
+        if c.isdecimal() or c == ".":
             number += c
             continue
         value = float(number) if number else 0.0

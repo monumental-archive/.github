@@ -220,7 +220,7 @@ def requested_majors(request: str) -> list[str]:
         msg = "no PG majors requested — a release that builds nothing is not a release"
         raise RefusalError(msg)
     for pg in majors:
-        if not (pg.isascii() and pg.isdigit()):
+        if not (pg.isascii() and pg.isdecimal()):
             msg = f"{pg} is not a PG major"
             raise RefusalError(msg)
     if len(majors) != len(set(majors)):
