@@ -188,6 +188,58 @@ CASES: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
         CLEAN,
         [],
     ),
+    # The leg's survivors (#1872).
+    "a tab is no indent, so a step behind one is at column 0": (
+        {"a.yml": HEAD + MARK + "\t     - uses: actions/cache@v5\n"},
+        1,
+        [],
+        red(
+            (f"{WF}/a.yml:6", cold_attested.NO_STEP),
+            (f"{WF}/a.yml:7", cold_attested.NO_MARKER),
+        ),
+    ),
+    "a key at the step's own indent closes the step": (
+        {"a.yml": HEAD + MISE + "      Xy: 1\n" + OFF},
+        1,
+        [],
+        red((f"{WF}/a.yml:6", default("mise-action"))),
+    ),
+    "a dedent closes a marked step before its own line is read": (
+        {"a.yml": HEAD + MARK + CACHE + "    uses: actions/cache@v5\n"},
+        1,
+        [],
+        red((f"{WF}/a.yml:10", cold_attested.NO_MARKER)),
+    ),
+    "a marker on a file's first line authorises its step": (
+        {"a.yml": MARK + CACHE},
+        0,
+        CLEAN,
+        [],
+    ),
+    "a blank first line is no marker": (
+        {"a.yml": "\n" + HEAD + CHECKOUT},
+        0,
+        CLEAN,
+        [],
+    ),
+    "a marker after blank lines starts its own block": (
+        {"a.yml": HEAD + CHECKOUT + "\n\n" + MARK + CACHE},
+        0,
+        CLEAN,
+        [],
+    ),
+    "a marker after another comment block ended starts its own": (
+        {"a.yml": HEAD + "      # a note\n" + CHECKOUT + MARK + CACHE + "\n"},
+        0,
+        CLEAN,
+        [],
+    ),
+    "a marker a line that is not a step ends introduces no step": (
+        {"a.yml": "# unattested-path: x\non: push\n"},
+        1,
+        [],
+        red((f"{WF}/a.yml:1", cold_attested.NO_STEP)),
+    ),
     "a carriage return is a blank": (
         {"a.yml": HEAD + MARK + "\r\n" + CACHE},
         1,
@@ -389,3 +441,16 @@ def test_a_workflow_not_utf8_is_a_read_error(
     same(status, cold_attested.EXIT_ERROR)
     same(out, "")
     assert err.startswith(f"{TASK}: {WF}/a.yml: cannot be read as UTF-8: "), err
+
+
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog, its description, and its one argument (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        cold_attested.main(["--help"])
+    same(ended.value.code, 0)
+    said = " ".join(capfd.readouterr().out.split())
+    usage = (
+        "usage: belt cold-attested [-h] WORKFLOW [WORKFLOW ...]"
+        " Check every workflow named "
+    )
+    assert said.startswith(usage), said

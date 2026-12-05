@@ -51,7 +51,7 @@ def read(path: Path) -> str:
 
     """
     try:
-        return path.read_bytes().decode("utf-8")
+        return path.read_bytes().decode()
     except (OSError, UnicodeDecodeError) as err:
         msg = f"{path}: cannot be read as UTF-8: {err}"
         raise ValueError(msg) from err

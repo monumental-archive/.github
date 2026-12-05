@@ -120,7 +120,6 @@ class Network:
         done = subprocess.run(
             [self.gh, "api", endpoint, "--jq", ".id"],
             capture_output=True,
-            text=True,
             check=False,
         )
         return done.returncode == 0
@@ -129,16 +128,17 @@ class Network:
 def alternation(repos: list[str]) -> str:
     """Join live repository names into one regex alternation.
 
-    Longest first, so a name that prefixes another cannot win the
-    shorter match. No literal list of repos in the belt: an imported
-    repo is walked the Monday it exists.
+    In any order: a name that prefixes another cannot win the shorter
+    match, since every pattern then needs a character no name holds
+    (`@`, a space, `/`), and the regex backtracks to the longer name.
+    No literal list of repos in the belt: an imported repo is walked the
+    Monday it exists.
 
     Returns:
         The alternation, each name escaped.
 
     """
-    ordered = sorted(repos, key=len, reverse=True)
-    return "|".join(re.escape(name) for name in ordered)
+    return "|".join(re.escape(name) for name in repos)
 
 
 def cited_pairs(texts: list[str], owner: str, names: str) -> list[tuple[str, str]]:
@@ -187,7 +187,7 @@ def documents(top: Path) -> list[str] | None:
             ["a canon-only audit reds on a missing input, never skips (#738)."],
         )
         return None
-    docs = tracked.tracked(":!vendor/**", "docs/*.md", root=top)
+    docs = tracked.tracked("docs/*.md", root=top)
     if not docs:
         findings.finding(
             "",
@@ -241,7 +241,7 @@ def connect(net: Reads | None) -> tuple[Reads, str] | None:
             findings.finding("", "gh missing")
             return None
         net = Network(gh)
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
     if not owner:
         findings.finding("", OWNER_UNSET)
         return None
