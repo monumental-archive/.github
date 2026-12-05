@@ -2753,10 +2753,12 @@ a placement. A flat eslint config is a JS module that imports its plugins
 from the repo's own `node_modules`, and typescript-eslint's type-aware
 rules need the repo's TypeScript program; no central pin can supply
 either, and eslint's peerDependency contract would make a canon bump a
-simultaneous breaking change to every JS repo. `lint:eslint` and
-`lint:knip` belong in the belt as *tasks* on the `lint:fuzz-build`
-pattern — canon-written, skip-clean, assert-with-remedy — while the
-binaries stay build inputs. Biome and eslint are complements, not rivals:
+simultaneous breaking change to every JS repo. So the binaries, the
+config and the plugins are the repo's. The eslint *task* is the repo's
+too: a `lint:eslint` and `fix:eslint` it writes, which the gate and
+`fix` collect by name like any `lint:*` and `fix:*`, and which follow
+the belt's task rules (#2496 for a fixer). The knip task is the belt's
+(#466). Biome and eslint are complements, not rivals:
 biome does have type-aware rules since v2 (the `types` and `project`
 domains, behind its Scanner), but far fewer than typescript-eslint, and
 none of eslint's plugin ecosystem. Configure both, switch the overlaps
