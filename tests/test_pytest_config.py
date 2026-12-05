@@ -111,7 +111,7 @@ def test_a_config_the_run_cannot_honour_is_refused(
 ) -> None:
     """A key a strict config refuses, or a requirement unmet: exit 4."""
     pytester.makepyfile(test_row="def test_a():\n    pass\n")
-    base = CONFIG.read_text(encoding="utf-8")
+    base = CONFIG.read_text()
     for key in ("required_plugins", "minversion"):
         if extra.startswith(key):
             base = (
@@ -119,7 +119,7 @@ def test_a_config_the_run_cannot_honour_is_refused(
                 + "\n"
             )
     config = pytester.path / "planted.toml"
-    config.write_text(base + extra, encoding="utf-8")
+    config.write_text(base + extra)
     result = run(pytester, config)
     assert result.ret == USAGE
     result.stderr.fnmatch_lines([line])

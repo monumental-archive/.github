@@ -104,7 +104,7 @@ class Helper:
     def config(self, text: str) -> None:
         """Plant a belt config in the tree, as the canon carries one."""
         (self.tree / "mise").mkdir(exist_ok=True)
-        (self.tree / "mise" / "config.toml").write_text(text, encoding="utf-8")
+        (self.tree / "mise" / "config.toml").write_text(text)
         self.git("add", "--", "mise/config.toml")
 
     def plant(self, name: str, text: str | bytes) -> str:
@@ -120,7 +120,7 @@ class Helper:
         if isinstance(text, bytes):
             path.write_bytes(text)
         else:
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         return rel
 
     def enter(
@@ -311,7 +311,6 @@ def test_a_file_outside_the_workflows_schedules_nothing(
         env=env | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(done.returncode, audit_scheduled.EXIT_RED)
     same(done.stderr.splitlines(), unscheduled(" audit:fuzz"))

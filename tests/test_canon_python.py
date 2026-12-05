@@ -86,31 +86,30 @@ class InstallTheBeltsPython:
         self.plant(config=VERSION, lock=VERSION)
         stubs = self.tmp / "stubs"
         stubs.mkdir()
-        (stubs / "mise").write_text(STUB, encoding="utf-8")
+        (stubs / "mise").write_text(STUB)
         (stubs / "mise").chmod(0o755)
         self.path = f"{stubs}{os.pathsep}{os.environ['PATH']}"
         self.log = self.tmp / "mise.log"
         self.env_file = self.tmp / "github-env"
-        self.env_file.write_text("", encoding="utf-8")
+        self.env_file.write_text("")
         self.workspace = self.tmp / "work"
         self.runner_temp = self.tmp / "runner-temp"
         self.runner_temp.mkdir()
         self.where = self.tmp / "installs" / "python" / VERSION
         (self.where / "bin").mkdir(parents=True)
         self.python = self.where / "bin" / "python3"
-        self.python.write_text("#!/bin/sh\n", encoding="utf-8")
+        self.python.write_text("#!/bin/sh\n")
         self.python.chmod(0o755)
 
     def plant(self, *, config: str | None, lock: str) -> None:
         """Write the tree's belt config and lock, pinning the given versions."""
         pin = f'python = "{config}"\n' if config is not None else ""
         (self.root / "mise" / "config.toml").write_text(
-            f'[tools]\n"aqua:astral-sh/uv" = "0.13.7"\n{pin}', encoding="utf-8"
+            f'[tools]\n"aqua:astral-sh/uv" = "0.13.7"\n{pin}'
         )
         (self.root / "mise" / "mise.lock").write_text(
             '[[tools."aqua:astral-sh/uv"]]\nversion = "0.13.7"\n\n'
             f'[[tools.python]]\nversion = "{lock}"\nbackend = "core:python"\n',
-            encoding="utf-8",
         )
 
     def install(
@@ -138,7 +137,6 @@ class InstallTheBeltsPython:
             ),
             capture_output=True,
             text=True,
-            check=False,
             timeout=60,
         )
 
@@ -149,7 +147,7 @@ class InstallTheBeltsPython:
             Every call, or "" when mise was never run.
 
         """
-        return self.log.read_text(encoding="utf-8") if self.log.exists() else ""
+        return self.log.read_text() if self.log.exists() else ""
 
 
 @fixture
@@ -175,7 +173,7 @@ def test_the_interpreters_path_is_exported(
         done.stdout
         == f"the belt's python {VERSION}: {install_the_belts_python.python}\n"
     )
-    assert install_the_belts_python.env_file.read_text(encoding="utf-8") == (
+    assert install_the_belts_python.env_file.read_text() == (
         f"ORG_PYTHON={install_the_belts_python.python}\n"
         f"ORG_CANON_DIR={install_the_belts_python.workspace / '.org-canon'}\n"
     )
@@ -203,7 +201,7 @@ def test_the_canon_tree_is_exported_beside_the_interpreter(
     """ORG_CANON_DIR is the workspace's `.org-canon`, the action's path."""
     done = install_the_belts_python.install()
     assert done.returncode == 0, done.stdout + done.stderr
-    exported = install_the_belts_python.env_file.read_text("utf-8").splitlines()
+    exported = install_the_belts_python.env_file.read_text().splitlines()
     assert f"ORG_CANON_DIR={install_the_belts_python.workspace}/.org-canon" in exported
 
 
@@ -215,7 +213,7 @@ def test_no_workspace_exports_nothing(
     assert done.returncode == 1, done.stdout + done.stderr
     assert "GITHUB_WORKSPACE" in done.stderr
     assert not install_the_belts_python.calls()
-    assert not install_the_belts_python.env_file.read_text(encoding="utf-8")
+    assert not install_the_belts_python.env_file.read_text()
 
 
 def test_a_failed_install_is_red_by_name(
@@ -228,7 +226,7 @@ def test_a_failed_install_is_red_by_name(
         f"::error::python.sh: mise could not install python {VERSION}"
         f" from {install_the_belts_python.root / 'mise' / 'mise.lock'}\n"
     )
-    assert not install_the_belts_python.env_file.read_text(encoding="utf-8")
+    assert not install_the_belts_python.env_file.read_text()
 
 
 def test_a_lock_without_the_version_is_red_by_name(
@@ -245,7 +243,7 @@ def test_a_lock_without_the_version_is_red_by_name(
         " cannot be checked\n"
     )
     assert not install_the_belts_python.calls()
-    assert not install_the_belts_python.env_file.read_text(encoding="utf-8")
+    assert not install_the_belts_python.env_file.read_text()
 
 
 def test_a_config_without_a_python_pin_is_red_by_name(
@@ -273,14 +271,14 @@ def test_an_install_with_no_interpreter_is_red_by_name(
         done.stderr == f"::error::python.sh: {install_the_belts_python.python}"
         " is not an executable interpreter\n"
     )
-    assert not install_the_belts_python.env_file.read_text(encoding="utf-8")
+    assert not install_the_belts_python.env_file.read_text()
 
 
 @pytest.mark.usefixtures("install_the_belts_python")
 def test_the_shipped_pin_is_in_the_shipped_lock() -> None:
     """The real belt: the script's own two checks pass on it."""
-    config = (CANON / "mise" / "config.toml").read_text(encoding="utf-8")
-    lock = (CANON / "mise" / "mise.lock").read_text(encoding="utf-8")
+    config = (CANON / "mise" / "config.toml").read_text()
+    lock = (CANON / "mise" / "mise.lock").read_text()
     pins = [ln for ln in config.splitlines() if ln.startswith('python = "')]
     assert len(pins) == 1, pins
     version = pins[0].split('"')[1]
@@ -297,7 +295,7 @@ def starters(root: pathlib.Path = CANON) -> list[pathlib.Path]:
 
     """
     paths = [root / p for p in support.tracked(root, "*.sh")]
-    return sorted(p for p in paths if starts_helpers(p.read_text("utf-8")))
+    return sorted(p for p in paths if starts_helpers(p.read_text()))
 
 
 def starts_helpers(text: str) -> bool:
@@ -335,7 +333,6 @@ def run_without(
             env=environ,
             capture_output=True,
             text=True,
-            check=False,
             timeout=60,
         )
 
@@ -353,7 +350,7 @@ def test_the_scripts_are_found(tmp_path: Path, env: support.Env) -> None:
         "plain.sh": "#!/usr/bin/env bash\necho plain\n",
     }
     for name, text in scripts.items():
-        (tmp_path / name).write_text(text, encoding="utf-8")
+        (tmp_path / name).write_text(text)
     git = support.tool("git")
     for argv in (["init", "-q"], ["add", "--", *scripts]):
         subprocess.run(

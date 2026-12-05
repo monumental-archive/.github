@@ -44,7 +44,6 @@ def run(
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
-        check=False,
         timeout=60,
     )
 
@@ -72,7 +71,7 @@ class SourceAttestResolve:
         self.runner = self.tmp / "runner"
         self.runner.mkdir()
         self.github_env = self.tmp / "github-env"
-        self.github_env.write_text("", "utf-8")
+        self.github_env.write_text("")
 
     def resolve(
         self, script: Path, stage: str, repo: str = "someone/consumer"
@@ -119,7 +118,7 @@ def test_an_actions_path_names_the_pinned_ref(
     )
     done = source_attest_resolve.resolve(plant(root, canon=canon), "claims")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert source_attest_resolve.github_env.read_text("utf-8") == (
+    assert source_attest_resolve.github_env.read_text() == (
         f"SA_WORK={source_attest_resolve.runner}/source-attest\n"
         f"SA_CANON_ROOT={root}\n"
         "SA_CANON_REF=v1.2.3\n"
@@ -170,9 +169,7 @@ def test_the_canon_calling_itself_names_the_running_commit(
         plant(root, canon=canon), "claims", "monumental-archive/.github"
     )
     assert done.returncode == 0, done.stdout + done.stderr
-    assert f"SA_CANON_REF={'c' * 40}\n" in source_attest_resolve.github_env.read_text(
-        "utf-8"
-    )
+    assert f"SA_CANON_REF={'c' * 40}\n" in source_attest_resolve.github_env.read_text()
 
 
 def test_a_tree_without_the_policy_is_refused(
@@ -244,8 +241,8 @@ class SourceAttestChain:
         self.bin.mkdir()
         self.tools = self.tmp / "tools"
         self.log = self.tmp / "stub.log"
-        self.log.write_text("", "utf-8")
-        (self.bin / "mise").write_text(MISE, "utf-8")
+        self.log.write_text("")
+        (self.bin / "mise").write_text(MISE)
         (self.bin / "mise").chmod(0o755)
         for name in ("stele", "cosign"):
             self.tool(name, RECORDER)
@@ -259,7 +256,7 @@ class SourceAttestChain:
         """
         path = self.tools / name / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, "utf-8")
+        path.write_text(text)
         path.chmod(0o755)
         return path
 
@@ -291,7 +288,6 @@ class SourceAttestChain:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            check=False,
             timeout=60,
         )
 
@@ -302,7 +298,7 @@ class SourceAttestChain:
             One argv per call, the tool's name first.
 
         """
-        text = self.log.read_text("utf-8")
+        text = self.log.read_text()
         return [block.split("\n") for block in text.split("\n\n") if block.strip()]
 
 
@@ -378,7 +374,7 @@ def test_stele_runs_with_the_belt_cosign_first(
     done = source_attest_chain.chain("false")
     assert (done.returncode, done.stderr) == (0, "")
     cosign = source_attest_chain.tools / "cosign" / "cosign"
-    assert source_attest_chain.log.read_text("utf-8") == f"{cosign}\n"
+    assert source_attest_chain.log.read_text() == f"{cosign}\n"
 
 
 @pytest.mark.parametrize("name", ["stele", "cosign"])

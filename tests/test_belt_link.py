@@ -63,7 +63,7 @@ class TheBeltClaimsItsDirectory:
         self.repo = self.tmp / "repo"
         self.repo.mkdir()
         self.git("init", "-q", ".")
-        (self.repo / "mise.toml").write_text("[tools]\n", encoding="utf-8")
+        (self.repo / "mise.toml").write_text("[tools]\n")
 
     def git(self, *args: str) -> None:
         """Run git in the repository, checked."""
@@ -73,7 +73,7 @@ class TheBeltClaimsItsDirectory:
         """Write and stage a file at `rel`."""
         path = self.repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("[tools]\n", encoding="utf-8")
+        path.write_text("[tools]\n")
         self.git("add", "--", rel)
 
     def lint(self) -> subprocess.CompletedProcess[str]:
