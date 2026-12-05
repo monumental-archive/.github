@@ -9,7 +9,9 @@ pinned binary, so a renamed rule, a moved domain or a changed trigger
 reddens instead of rotting into a domain that silently stops being
 claimable.
 
-  no biome on PATH: red, by name;
+  no biome on PATH, or a `biome --version` that is not `Version: X.Y.Z`:
+  red, by name;
+  a table row of the wrong shape: red, its file, line and text named;
   a domain row whose rule biome does not know, whose rule now reports
   another domain, or (identity rows) whose trigger packages changed:
   red, each row named;
@@ -22,8 +24,16 @@ claimable.
 
 The trigger names are compared without their versions: a dependency
 spec bumping its floor is biome tightening a rule, not the table going
-wrong. `rows` is the tables' one reader: belt/biome_config.py's
-generator reads them with it too.
+wrong.
+
+This module owns the readers of what the belt holds biome to, and
+every belt module reads them here (#2448): `domains` and `nursery`
+are the two tables' one reader each, typed rows that refuse a
+malformed row by name (`TableError`), and `version` is the one reader
+of `biome --version` (`VersionError`). belt/biome_config.py's
+generator and belt/biome_rules.py's audit read them too. The org
+config's nursery block has its one reader in belt/biome_config.py,
+`nursery_block`, which `drift` calls.
 
 Usage:
   belt biome-domains DOMAINS NURSERY CONFIG
@@ -40,12 +50,17 @@ import shutil
 import subprocess
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
-from belt import decoded, findings, tracked
+from belt import biome_config, decoded, findings, tracked
 
 EXIT_RED = 1
 # The kind of domain row whose trigger packages are compared.
 IDENTITY = "identity"
+# The kind of domain row the org fixes for every repository.
+ORG = "org"
+# What `biome --version` prints its version as.
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 # A trigger's version floor, as `biome explain` prints it.
 FLOOR = re.compile(r"@>=.*$")
 # The line that opens a rule's trigger list, and each entry's indent.
@@ -70,27 +85,156 @@ NURSERY_ADVICE = (
 NAME_AT = 2
 
 
-def rows(path: Path) -> list[list[str]]:
+class TableError(ValueError):
+    """A table row of the wrong shape: `<path>:<line>: <what>: <the row>`."""
+
+    def __init__(self, path: Path, line: int, what: str, row: str) -> None:
+        """Name the row, where it stands and what is wrong with it."""
+        super().__init__(f"{path}:{line}: {what}: {row}")
+
+
+class VersionError(ValueError):
+    """`biome --version` did not say which biome this is."""
+
+
+class Domain(NamedTuple):
+    """One row of the domain table."""
+
+    name: str
+    kind: str
+    rule: str
+    triggers: tuple[str, ...]
+
+
+class Nursery(NamedTuple):
+    """One row of the nursery table."""
+
+    rule: str
+    domain: str
+
+
+def _rows(path: Path) -> list[tuple[int, str]]:
     """Read a delivered tab-separated table, comments and blanks dropped.
 
     Returns:
-        Each row's fields, in file order.
+        Each row's line number and text, in file order.
 
     """
     return [
-        line.split("\t")
-        for raw in path.read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
-        ).splitlines()
+        (number, line)
+        for number, raw in enumerate(
+            path.read_text(
+                encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+            ).splitlines(),
+            start=1,
+        )
         if (line := raw.partition("#")[0].strip())
     ]
+
+
+def _fields(path: Path, number: int, line: str) -> list[str]:
+    """Split one row at its tabs, refusing an empty field.
+
+    Returns:
+        The fields.
+
+    Raises:
+        TableError: a field is empty.
+
+    """
+    fields = line.split("\t")
+    if "" in fields:
+        raise TableError(path, number, "a column is empty", line)
+    return fields
+
+
+def domains(path: Path) -> list[Domain]:
+    """Read the domain table: an identity row has four columns, an org row three.
+
+    Returns:
+        Its rows, in file order.
+
+    Raises:
+        TableError: a row of another shape or kind, the first named.
+
+    """
+    read: list[Domain] = []
+    for number, line in _rows(path):
+        match _fields(path, number, line):
+            case [name, "identity", rule, triggers]:
+                read.append(Domain(name, IDENTITY, rule, tuple(triggers.split(","))))
+            case [name, "org", rule]:
+                read.append(Domain(name, ORG, rule, ()))
+            case [_, "identity", *_]:
+                raise TableError(path, number, "an identity row has four columns", line)
+            case [_, "org", *_]:
+                raise TableError(path, number, "an org row has three columns", line)
+            case _:
+                raise TableError(
+                    path, number, "the second column is identity or org", line
+                )
+    return read
+
+
+def nursery(path: Path) -> list[Nursery]:
+    """Read the nursery table: a rule and its domain, NO_DOMAIN for none.
+
+    Returns:
+        Its rows, in file order.
+
+    Raises:
+        TableError: a row not of two columns, the first named.
+
+    """
+    read: list[Nursery] = []
+    for number, line in _rows(path):
+        match _fields(path, number, line):
+            case [rule, domain]:
+                read.append(Nursery(rule, domain))
+            case _:
+                raise TableError(path, number, "a nursery row has two columns", line)
+    return read
+
+
+def version(biome: str) -> str:
+    """Ask biome its version: `biome --version` prints `Version: X.Y.Z`.
+
+    Returns:
+        The version.
+
+    Raises:
+        VersionError: biome cannot be started, exits non-zero, or
+        prints anything else.
+
+    """
+    try:
+        ran = subprocess.run(
+            [biome, "--version"],
+            capture_output=True,
+            text=True,
+            check=False,  # pragma: no mutate -- None and no check are False too
+        )
+    except OSError as err:
+        msg = f"biome --version cannot start: {err.strerror}"
+        raise VersionError(msg) from err
+    if ran.returncode:
+        msg = f"biome --version exited {ran.returncode}"
+        raise VersionError(msg)
+    match ran.stdout.split():
+        case [_, said] if VERSION.fullmatch(said):
+            return said
+        case _:
+            msg = (
+                f'biome --version printed "{ran.stdout.strip()}", not "Version: X.Y.Z"'
+            )
+            raise VersionError(msg)
 
 
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
     domains: Path
-    nursery: Path
+    nursery_table: Path
     config: Path
 
 
@@ -147,7 +291,7 @@ def triggers_of(explained: str) -> str:
     return ",".join(found)
 
 
-def domain_problems(biome: str, rows: list[list[str]]) -> list[str]:
+def domain_problems(biome: str, table: list[Domain]) -> list[str]:
     """Hold each domain row against biome.
 
     Returns:
@@ -155,28 +299,29 @@ def domain_problems(biome: str, rows: list[list[str]]) -> list[str]:
 
     """
     problems: list[str] = []
-    for row in rows:
-        domain, kind, rule = [*row, "", ""][:3]
-        explained = explain(biome, rule)
+    for row in table:
+        explained = explain(biome, row.rule)
         if explained is None:
-            problems.append(f"{domain}: biome does not know the rule {rule}")
+            problems.append(f"{row.name}: biome does not know the rule {row.rule}")
             continue
         said = domain_of(explained)
-        if said != domain:
-            problems.append(f'{domain}: {rule} now reports domain "{said or NONE}"')
+        if said != row.name:
+            problems.append(
+                f'{row.name}: {row.rule} now reports domain "{said or NONE}"'
+            )
             continue
-        if kind != IDENTITY:
+        if row.kind != IDENTITY:
             continue
-        triggers = "\t".join(row[3:])
+        triggers = ",".join(row.triggers)
         found = triggers_of(explained)
         if found != triggers:
             problems.append(
-                f'{domain}: triggers are now "{found}", the table says "{triggers}"'
+                f'{row.name}: triggers are now "{found}", the table says "{triggers}"'
             )
     return problems
 
 
-def drift(config: Path, rows: list[list[str]]) -> list[str]:
+def drift(config: Path, table: list[Nursery]) -> list[str]:
     """Name the rules only one of the org config and the nursery table has.
 
     Returns:
@@ -186,10 +331,8 @@ def drift(config: Path, rows: list[list[str]]) -> list[str]:
 
     """
     doc = decoded.as_object(decoded.load_json(config.read_bytes()), str(config))
-    linter = decoded.as_object(doc.get("linter", {}), "linter")
-    rules = decoded.as_object(linter.get("rules", {}), "linter.rules")
-    named = Counter(list(decoded.as_object(rules.get("nursery", {}), "nursery")))
-    recorded = Counter(row[0] for row in rows)
+    named = Counter(list(biome_config.nursery_block(doc)))
+    recorded = Counter(row.rule for row in table)
     return [
         *(f"enforced but unmapped: {rule}" for rule in sorted(named - recorded)),
         *(
@@ -199,7 +342,7 @@ def drift(config: Path, rows: list[list[str]]) -> list[str]:
     ]
 
 
-def nursery_problems(biome: str, rows: list[list[str]]) -> list[str]:
+def nursery_problems(biome: str, table: list[Nursery]) -> list[str]:
     """Hold each nursery row against biome.
 
     Returns:
@@ -207,57 +350,40 @@ def nursery_problems(biome: str, rows: list[list[str]]) -> list[str]:
 
     """
     problems: list[str] = []
-    for rule, *rest in rows:
-        domain = "\t".join(rest)
-        explained = explain(biome, rule)
+    for row in table:
+        explained = explain(biome, row.rule)
         if explained is None:
-            problems.append(f"{rule}: biome does not know it")
+            problems.append(f"{row.rule}: biome does not know it")
             continue
         said = domain_of(explained) or NO_DOMAIN
-        if said != domain:
+        if said != row.domain:
             problems.append(
-                f'{rule}: biome says domain "{said}", the table says "{domain}"'
+                f'{row.rule}: biome says domain "{said}", the table says "{row.domain}"'
             )
     return problems
 
 
-def version_of(biome: str) -> str:
-    """Ask biome its version: the second word `biome --version` prints.
-
-    Returns:
-        The version, or "" when it printed fewer words.
-
-    """
-    ran = subprocess.run(
-        [biome, "--version"],
-        capture_output=True,
-        text=True,
-        check=False,  # pragma: no mutate -- None and no check are False too
-    )
-    words = ran.stdout.split()
-    return words[1] if len(words) > 1 else ""
-
-
-def judge_nursery(biome: str, args: Args, domains: int) -> int:
+def judge_nursery(biome: str, said: str, args: Args, counted: int) -> int:
     """Hold the nursery table against the org config and biome.
 
-    The domain table has agreed, with `domains` rows.
+    The domain table has agreed with biome `said`, with `counted` rows.
 
     Returns:
-        0 when it agrees or is not tracked, EXIT_RED on a finding.
+        0 when it agrees or is not tracked, EXIT_RED on a finding. A
+        nursery row of the wrong shape raises TableError, for the caller
+        to record.
 
     """
     task = findings.task_name()
-    version = version_of(biome)
-    if not tracked.has(str(args.nursery)):
+    if not tracked.has(str(args.nursery_table)):
         print(
-            f"{task}: {domains} domains agree with biome {version}; no nursery table",
+            f"{task}: {counted} domains agree with biome {said}; no nursery table",
             flush=True,
         )
         return 0
-    nursery = rows(args.nursery)
+    table = nursery(args.nursery_table)
     try:
-        differ = drift(args.config, nursery)
+        differ = drift(args.config, table)
     except decoded.UndecodableError as err:
         findings.finding(str(args.config), str(err))
         return EXIT_RED
@@ -268,7 +394,7 @@ def judge_nursery(biome: str, args: Args, domains: int) -> int:
             [*differ, DRIFT_ADVICE],
         )
         return EXIT_RED
-    problems = nursery_problems(biome, nursery)
+    problems = nursery_problems(biome, table)
     if problems:
         findings.finding(
             "",
@@ -277,8 +403,8 @@ def judge_nursery(biome: str, args: Args, domains: int) -> int:
         )
         return EXIT_RED
     print(
-        f"{task}: {domains} domains and {len(nursery)} nursery rules"
-        f" agree with biome {version}",
+        f"{task}: {counted} domains and {len(table)} nursery rules"
+        f" agree with biome {said}",
         flush=True,
     )
     return 0
@@ -297,7 +423,7 @@ def main(argv: list[str]) -> int:
         description="Hold the org's biome domain tables against the pinned biome",
     )
     parser.add_argument("domains", type=Path, metavar="DOMAINS")
-    parser.add_argument("nursery", type=Path, metavar="NURSERY")
+    parser.add_argument("nursery_table", type=Path, metavar="NURSERY")
     parser.add_argument("config", type=Path, metavar="CONFIG")
     args = parser.parse_args(
         argv,
@@ -307,13 +433,18 @@ def main(argv: list[str]) -> int:
     if biome is None:
         findings.finding("", "biome missing from the belt")
         return EXIT_RED
-    domains = rows(args.domains)
-    problems = domain_problems(biome, domains)
-    if problems:
-        findings.finding(
-            "",
-            "the table no longer matches the pinned biome",
-            [*problems, DOMAINS_ADVICE],
-        )
+    try:
+        said = version(biome)
+        table = domains(args.domains)
+        problems = domain_problems(biome, table)
+        if problems:
+            findings.finding(
+                "",
+                "the table no longer matches the pinned biome",
+                [*problems, DOMAINS_ADVICE],
+            )
+            return EXIT_RED
+        return judge_nursery(biome, said, args, len(table))
+    except (TableError, VersionError) as err:
+        findings.finding("", str(err))
         return EXIT_RED
-    return judge_nursery(biome, args, len(domains))

@@ -49,6 +49,11 @@ judges against a different config (#758). Its two inputs are read from
 the tracked tree: every package.json outside vendor/, from which a
 domain the repository has and did not claim is refused (#695), and
 every project belt/tsconfig.py selects.
+
+The tables are read by belt/biome_domains.py's typed readers, which own
+them (#2448); a malformed row ends the run as a finding naming it. The
+org config's nursery block has its one reader here, `nursery_block`,
+for this generator, `lint:biome-domains` and `audit:biome-rules` alike.
 """
 
 import argparse
@@ -57,8 +62,7 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, tsconfig
-from belt.biome_domains import NO_DOMAIN, rows
+from belt import biome_domains, findings, tsconfig
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -127,17 +131,17 @@ def read_domains(path: Path) -> Domains:
 
     Returns:
         Identity domains mapped to their trigger packages, and the
-        org-fixed domains in file order.
+        org-fixed domains in file order. A row of the wrong shape
+        raises biome_domains' TableError, naming it.
 
     """
     identity: dict[str, list[str]] = {}
     org: list[str] = []
-    for domain, kind, _rule, *rest in rows(path):
-        if kind == "identity":
-            triggers = rest[0] if rest else ""
-            identity[domain] = [p for p in triggers.split(",") if p]
+    for row in biome_domains.domains(path):
+        if row.kind == biome_domains.IDENTITY:
+            identity[row.name] = list(row.triggers)
         else:
-            org.append(domain)
+            org.append(row.name)
     return Domains(identity=identity, org=org)
 
 
@@ -146,9 +150,25 @@ def read_nursery(path: Path) -> dict[str, str]:
 
     Returns:
         Rule name mapped to its domain, or to NO_DOMAIN when it has none.
+        A row of the wrong shape raises biome_domains' TableError,
+        naming it.
 
     """
-    return dict(rows(path))
+    return {row.rule: row.domain for row in biome_domains.nursery(path)}
+
+
+def nursery_block(config: dict[str, object]) -> dict[str, object]:
+    """Read a biome config's nursery block, `linter.rules.nursery`.
+
+    Returns:
+        The block itself, so a caller may switch it in place; empty when
+        the config has none at any depth. A level that is not an object
+        is refused by `decoded`, naming which.
+
+    """
+    linter = as_object(config.get("linter", {}), "linter")
+    rules = as_object(linter.get("rules", {}), "linter.rules")
+    return as_object(rules.get("nursery", {}), "linter.rules.nursery")
 
 
 def declaration(
@@ -243,7 +263,7 @@ def omissions(
 
 
 def silence_nursery(
-    linter: dict[str, object],
+    config: dict[str, object],
     claimed: set[str],
     domains: Domains,
     nursery: dict[str, str],
@@ -254,22 +274,22 @@ def silence_nursery(
     NOT stop a nursery rule the org named "on" — biome offers no bulk
     switch for nursery, so every one of the 87 is named, and a named rule
     wins. This closes that in the one place the org can: the generated
-    config, where the repository's identity is already known. `linter`
-    is the generated config's `linter` object, switched in place.
+    config, where the repository's identity is already known. `config`
+    is the generated config, its nursery block switched in place.
 
     Returns:
-        How many rules were switched off. A `rules` or `nursery` that
-        is not an object is refused by `decoded`, naming which.
+        How many rules were switched off. A `linter`, `rules` or
+        `nursery` that is not an object is refused by `decoded`, naming
+        which.
 
     """
-    rules = as_object(linter.get("rules", {}), "linter.rules")
-    block = as_object(rules.get("nursery", {}), "linter.rules.nursery")
+    block = nursery_block(config)
     silenced = 0
     for rule in block:
-        domain = nursery.get(rule, NO_DOMAIN)
+        domain = nursery.get(rule, biome_domains.NO_DOMAIN)
         # No domain, or a domain the org fixes for every repo, means the
         # rule is not a statement about what this repository is.
-        if domain in {NO_DOMAIN, *domains.org} or domain in claimed:
+        if domain in {biome_domains.NO_DOMAIN, *domains.org} or domain in claimed:
             continue
         block[rule] = SILENCED
         silenced += 1
@@ -342,7 +362,7 @@ def generate(
     linter = as_object(config.get("linter", {}), "linter")
     linter["domains"] = written
     config["linter"] = linter
-    silenced = silence_nursery(linter, claimed, domains, nursery)
+    silenced = silence_nursery(config, claimed, domains, nursery)
     entries = node_overrides(resolved or {})
     if entries:
         overrides = as_array(config.get("overrides", []), "overrides")
@@ -381,6 +401,40 @@ def read_resolved(shown: Mapping[str, str]) -> dict[str, object]:
     return resolved
 
 
+def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str] | None:
+    """Read the domains a repository's declaration at `path` claims.
+
+    Returns:
+        The claimed domains, none when there is no declaration; None
+        after a finding, when it is not JSON or says more than it may.
+
+    """
+    if not path.is_file():
+        return set()
+    try:
+        document = load_json(
+            path.read_text(
+                encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+            )
+        )
+    except UndecodableError as bad:
+        complain(
+            f"{path} is not valid JSON",
+            [str(bad)],
+            "it declares only this repository's biome domains",
+        )
+        return None
+    claimed, problems = declaration(document, identity)
+    if problems:
+        complain(
+            f"{path} says more than a repository may say",
+            problems,
+            "the org's rules are delivered; this file carries linter.domains only",
+        )
+        return None
+    return claimed
+
+
 def run(
     args: Args, manifests: list[Path], shown: Mapping[str, str] | None = None
 ) -> int:
@@ -392,29 +446,15 @@ def run(
         A process exit status.
 
     """
-    domains = read_domains(args.domains)
-    nursery = read_nursery(args.nursery)
-    claimed: set[str] = set()
-    if args.declaration.is_file():
-        try:
-            document = load_json(
-                args.declaration.read_text(
-                    encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
-                )
-            )
-        except UndecodableError as bad:
-            return complain(
-                f"{args.declaration} is not valid JSON",
-                [str(bad)],
-                "it declares only this repository's biome domains",
-            )
-        claimed, problems = declaration(document, domains.identity)
-        if problems:
-            return complain(
-                f"{args.declaration} says more than a repository may say",
-                problems,
-                "the org's rules are delivered; this file carries linter.domains only",
-            )
+    try:
+        domains = read_domains(args.domains)
+        nursery = read_nursery(args.nursery)
+    except biome_domains.TableError as bad:
+        findings.finding("", str(bad))
+        return 1
+    claimed = read_claims(args.declaration, domains.identity)
+    if claimed is None:
+        return 1
 
     unclaimed = omissions(claimed, domains.identity, declared_packages(manifests))
     if unclaimed:
