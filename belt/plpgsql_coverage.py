@@ -362,7 +362,6 @@ def psql(client: tuple[str, ...], conninfo: str, sql: str) -> list[list[str]]:
         ],
         capture_output=True,
         text=True,
-        check=False,
     )
     if done.returncode != 0:
         raise ReadError(done.stderr.strip() or f"psql exited {done.returncode}")
@@ -393,7 +392,7 @@ def lint_function(
                 raise ReadError(msg)
             line, level, encoded = row
             try:
-                message = base64.b64decode(encoded, validate=True).decode("utf-8")
+                message = base64.b64decode(encoded, validate=True).decode()
             except ValueError as exc:
                 msg = f"unreadable finding: {row!r}"
                 raise ReadError(msg) from exc
@@ -454,7 +453,7 @@ def read_source(client: tuple[str, ...], conninfo: str, oid: str) -> str:
     rows = psql(client, conninfo, SOURCE_SQL.format(oid=oid))
     try:
         (encoded,) = rows[0]
-        return base64.b64decode(encoded, validate=True).decode("utf-8")
+        return base64.b64decode(encoded, validate=True).decode()
     except (IndexError, ValueError) as exc:
         msg = f"unreadable source: {rows!r}"
         raise ReadError(msg) from exc
@@ -503,7 +502,7 @@ def read_function(
         executed=figures[3],
         branch_free=figures[1] == 1 and figures[4] == 0,
         ran=tuple(int(row[0]) for row in ran_rows),
-        source=hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        source=hashlib.sha256(source.encode()).hexdigest(),
         findings=findings,
         suppressions=suppressions_in(source),
     )
@@ -611,7 +610,7 @@ def collect(conninfo: str, client: tuple[str, ...] = PSQL) -> int:
     handle, _ = tempfile.mkstemp(
         prefix=REPORT_PREFIX, suffix=REPORT_SUFFIX, dir=directory
     )
-    with os.fdopen(handle, "w", encoding="utf-8") as report:
+    with os.fdopen(handle, "w") as report:
         report.write(text)
     return 0
 
@@ -789,7 +788,7 @@ def ran_field(document: dict[str, object], where: str) -> tuple[int, ...]:
     return found
 
 
-def decode(text: str) -> Report | Failed:
+def decode(source: bytes) -> Report | Failed:
     """Decode a report file: the one place its JSON is read.
 
     Returns:
@@ -800,7 +799,7 @@ def decode(text: str) -> Report | Failed:
 
     """
     try:
-        decoded = load_json(text)
+        decoded = load_json(source)
     except UndecodableError as exc:
         msg = f"not JSON ({exc})"
         raise NotAReportError(msg) from exc
@@ -1060,7 +1059,7 @@ def read_reports(paths: list[Path]) -> list[Report | Failed] | None:
     for path in paths:
         which = "the report" if len(paths) == 1 else f"the report {path.name}"
         try:
-            decoded.append(decode(path.read_text(encoding="utf-8")))
+            decoded.append(decode(path.read_bytes()))
         except NotAReportError as exc:
             findings.finding(LEG, f"{which} is not a coverage report: {exc}")
             bad = True
@@ -1177,8 +1176,13 @@ def branch_words(branched: Decimal | None, databases: int) -> str:
     )
 
 
-def print_totals(label: str, reports: list[Report], merged: list[Merged]) -> None:
-    """Print the per-function figures, the totals and the two legs."""
+def totalled(label: str, reports: list[Report], merged: list[Merged]) -> list[str]:
+    """Print the per-function figures and the totals; take the two legs.
+
+    Returns:
+        The leg lines.
+
+    """
     databases = len(reports)
     if databases == 1:
         branched = one_database(
@@ -1204,10 +1208,54 @@ def print_totals(label: str, reports: list[Report], merged: list[Merged]) -> Non
             f" databases ({TRACKING})",
             file=sys.stderr,
         )
-    print(f"plpgsql {stmt_pct}")
+    legs = [f"plpgsql {stmt_pct}"]
     if branched is not None:
         held = percent(branched) if databases == 1 else NOT_HELD
-        print(f"plpgsql-branches {held}")
+        legs.append(f"plpgsql-branches {held}")
+    return legs
+
+
+class RefusedError(Exception):
+    """No report was written, or one is refused; the finding is written."""
+
+
+def leg_lines(label: str, report_path: str) -> list[str]:
+    """Take the two legs from every report, merged, or refuse by name (#2444).
+
+    Returns:
+        The leg lines; none with no PL/pgSQL function.
+
+    Raises:
+        RefusedError: no report was written or one is refused, after
+            the finding.
+
+    """
+    paths = reports_at(Path(report_path))
+    if not paths:
+        findings.finding(
+            LEG,
+            "the test task wrote no report — its teardown"
+            f" must call belt plpgsql-coverage collect while {ENV} is set",
+        )
+        raise RefusedError
+    decoded = read_reports(paths)
+    if decoded is None:
+        raise RefusedError
+    reports = [r for r in decoded if isinstance(r, Report)]
+    for line in once(x for r in reports for x in suppressed_lines(label, r)):
+        print(line, file=sys.stderr)
+    merged, lines = judged(decoded)
+    for line in lines:
+        findings.finding(LEG, line)
+    if lines:
+        raise RefusedError
+    if not merged:
+        print(
+            f"{label}: plpgsql: the database holds no PL/pgSQL function",
+            file=sys.stderr,
+        )
+        return []
+    return totalled(label, reports, merged)
 
 
 def totals(label: str, report_path: str) -> int:
@@ -1218,32 +1266,12 @@ def totals(label: str, report_path: str) -> int:
         1 when no report was written or one is refused.
 
     """
-    paths = reports_at(Path(report_path))
-    if not paths:
-        findings.finding(
-            LEG,
-            "the test task wrote no report — its teardown"
-            f" must call belt plpgsql-coverage collect while {ENV} is set",
-        )
+    try:
+        legs = leg_lines(label, report_path)
+    except RefusedError:
         return 1
-    decoded = read_reports(paths)
-    if decoded is None:
-        return 1
-    reports = [r for r in decoded if isinstance(r, Report)]
-    for line in once(x for r in reports for x in suppressed_lines(label, r)):
-        print(line, file=sys.stderr)
-    merged, lines = judged(decoded)
-    for line in lines:
-        findings.finding(LEG, line)
-    if lines:
-        return 1
-    if not merged:
-        print(
-            f"{label}: plpgsql: the database holds no PL/pgSQL function",
-            file=sys.stderr,
-        )
-        return 0
-    print_totals(label, reports, merged)
+    for line in legs:
+        print(line)
     return 0
 
 

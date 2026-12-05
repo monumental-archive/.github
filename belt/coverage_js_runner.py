@@ -283,9 +283,7 @@ def runner(tracked: Sequence[str]) -> str | None:
     manifest = read_manifest(decoded.load_json(Path("package.json").read_bytes()))
     lockfile = next((name for name in LOCKFILES if name in tracked), None)
     lock = (
-        Path(lockfile).read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-        )
+        Path(lockfile).read_text()
         if lockfile
         else ""  # pragma: no mutate -- no vitest in any other text either
     )
@@ -300,6 +298,28 @@ def runner(tracked: Sequence[str]) -> str | None:
     if other is not None:
         return f"unsupported {other}"
     return None
+
+
+class UnreadManifestError(Exception):
+    """The root package.json could not be read; the finding is written."""
+
+
+def runner_line(tracked: Sequence[str]) -> str | None:
+    """Name the tree's runner, as `runner` prints it (#2444).
+
+    Returns:
+        The runner line, or None.
+
+    Raises:
+        UnreadManifestError: the root package.json is not readable JSON,
+            after the finding naming it.
+
+    """
+    try:
+        return runner(tracked)
+    except (OSError, decoded.UndecodableError) as exc:
+        findings.finding("package.json", str(exc))
+        raise UnreadManifestError from exc
 
 
 class Args(argparse.Namespace):
@@ -342,9 +362,8 @@ def main(argv: list[str]) -> int:
     if args.mode == "measured-run":
         return answer_measured(args.directory, args.tracked, args.command)
     try:
-        line = runner(args.tracked)
-    except (OSError, decoded.UndecodableError) as exc:
-        findings.finding("package.json", str(exc))
+        line = runner_line(args.tracked)
+    except UnreadManifestError:
         return 1
     if line is not None:
         print(line)

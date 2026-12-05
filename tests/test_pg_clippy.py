@@ -64,7 +64,7 @@ AT = "--manifest-path Cargo.toml"
 # test_rust_lint.py's stub's.
 FETCH_FAILED = 7
 METADATA_FAILED = 4
-PIN_MISSING = 6
+PIN_MISSING = 1
 FETCH = f"cargo fetch --locked {AT} [  ]"
 METADATA = f"cargo metadata --no-deps --format-version 1 --locked {AT} [  ]"
 REGISTER = ["prepare 17", "mise ls aqua:theseus-rs/postgresql-binaries --json"]
@@ -100,8 +100,8 @@ class Planted:
         """Plant the tree, the belt and the stubs."""
         self.plant_belt = belt
         self.make_env = env
-        # `belt pgrx-postgres`, which the registration calls in process.
-        monkeypatch.setattr(pgrx_postgres, "main", planted.stub_pin)
+        # pgrx_postgres.py's `resolved`, which the registration calls in process.
+        monkeypatch.setattr(pgrx_postgres, "resolved", planted.stub_pin)
         planted.plant_ladder(monkeypatch)
         monkeypatch.setattr(pgrx_env, "check", planted.stub_check)
         monkeypatch.setattr(pgrx_env, "major_env", planted.stub_major)
@@ -336,7 +336,7 @@ def test_a_missing_postgres_pin_keeps_its_status(
     planted_state: Planted, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """pgrx_postgres.py reds a declared major with no pin (#1940)."""
-    planted_state.enter(monkeypatch, STUB_PIN_STATUS=str(PIN_MISSING))
+    planted_state.enter(monkeypatch, STUB_PIN_MISSING="1")
     status = pg_clippy.main([])
     assert status == PIN_MISSING
     planted_state.assert_logged(FETCH, METADATA, *REGISTER)

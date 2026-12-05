@@ -31,8 +31,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import cargo_workspace, pgrx_env
 from belt import mutants_rust as helper
-from belt import pgrx_env
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -789,34 +789,38 @@ def test_a_missing_cargo_mutants_is_red_with_its_install(planted: Planted) -> No
 def test_a_failing_cargo_metadata_stops_the_leg(planted: Planted) -> None:
     """Cargo's own words are the finding; nothing is listed or judged."""
     planted.plant(package("alpha", str(planted.tree)))
-    ran = planted.run_leg(PLANT_METADATA_STATUS="101")
-    assert ran.returncode == 1
-    assert not ran.stdout
-    assert not ran.stderr
-    assert calls(ran.log) == [METADATA]
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        planted.run_leg(PLANT_METADATA_STATUS="101")
+    assert failed.value.status == support.CARGO_FAILED
+    assert planted.capfd.readouterr() == ("", "")
+    assert calls(planted.log.read_text("utf-8").splitlines()) == [METADATA]
 
 
-@pytest.mark.parametrize(
-    ("text", "said"),
-    [
-        ("{", ["cargo metadata did not give JSON", "  "]),
-        ("[]", ["cargo metadata is not a JSON object"]),
-    ],
-    ids=["not JSON", "not an object"],
-)
-def test_metadata_naming_no_workspace_is_red_by_name(
-    planted: Planted, text: str, said: list[str]
+def test_metadata_that_is_not_json_is_raised_after_its_finding(
+    planted: Planted,
 ) -> None:
-    """A document that names no workspace never reads as an empty one."""
+    """Not JSON: the read's finding, then 1 for the launcher (#2444)."""
     planted.plant(package("alpha", str(planted.tree)))
-    planted.files["metadata.json"].write_text(text, encoding="utf-8")
-    ran = planted.run_leg()
-    assert ran.returncode == 1
-    lines = ran.stderr.splitlines()
-    assert len(lines) == len(said)
-    for line, start in zip(lines, said, strict=True):
-        assert line.startswith(start if start.startswith(" ") else f"{TASK}: {start}")
-    assert calls(ran.log) == [METADATA]
+    planted.files["metadata.json"].write_text("{", encoding="utf-8")
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        planted.run_leg()
+    assert failed.value.status == 1
+    head, detail = planted.capfd.readouterr().err.splitlines()
+    assert head == f"{TASK}: cargo metadata did not give JSON"
+    assert detail.startswith("  ")
+    assert calls(planted.log.read_text("utf-8").splitlines()) == [METADATA]
+
+
+def test_metadata_naming_no_workspace_is_raised(planted: Planted) -> None:
+    """Not an object never reads as an empty workspace (#2444)."""
+    planted.plant(package("alpha", str(planted.tree)))
+    planted.files["metadata.json"].write_text("[]", encoding="utf-8")
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        planted.run_leg()
+    assert failed.value.status == 1
+    err = planted.capfd.readouterr().err
+    assert err == f"{TASK}: cargo metadata is not a JSON object\n"
+    assert calls(planted.log.read_text("utf-8").splitlines()) == [METADATA]
 
 
 def test_a_workspace_with_no_crate_is_red_by_name(planted: Planted) -> None:

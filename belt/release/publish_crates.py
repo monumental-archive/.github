@@ -177,7 +177,7 @@ def checked(
 
     """
     done = subprocess.run(
-        argv, env=dict(env), cwd=cwd, capture_output=capture, text=True, check=False
+        argv, env=dict(env), cwd=cwd, capture_output=capture, text=True
     )
     if done.returncode != 0:
         raise CommandError(argv, done.returncode)
@@ -329,16 +329,14 @@ def workspace(env: Mapping[str, str], cwd: Path) -> tuple[Path, list[tuple[str, 
     Returns:
         The target directory, and each member crates.io receives.
 
+    A read that fails ends the step at the launcher (#2444).
+
     Raises:
-        CommandError: cargo's account could not be read; its status.
         RefusalError: cargo metadata is not its shape, naming the field.
 
     """
     # cargo is the caller's pinned toolchain, resolved on PATH.
-    try:
-        metadata = cargo_workspace.workspace("cargo", cwd=cwd, env=env)
-    except cargo_workspace.WorkspaceError as failed:
-        raise CommandError(["cargo", "metadata"], failed.status) from failed
+    metadata = cargo_workspace.workspace("cargo", cwd=cwd, env=env)
     try:
         named = decoded.as_object(metadata, "cargo metadata").get("target_directory")
         target = decoded.as_str(named, "cargo metadata's target_directory")
@@ -403,7 +401,7 @@ def run(env: Mapping[str, str], cwd: Path, fetch: Fetch = http) -> int:
     workflow_command.mask(token)
     publish = ["cargo", "publish", "--workspace", "--locked", "--no-verify", *excludes]
     return subprocess.run(
-        publish, env={**env, "CARGO_REGISTRY_TOKEN": token}, cwd=cwd, check=False
+        publish, env={**env, "CARGO_REGISTRY_TOKEN": token}, cwd=cwd
     ).returncode
 
 

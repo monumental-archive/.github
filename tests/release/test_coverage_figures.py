@@ -324,35 +324,34 @@ exit 1
 # call for them here is red by name.
 # The statuses the stand-in fails with: `pgrx-majors` refused, a leg
 # asked for outside mise, a measurement the row forbids.
-MAJORS_FAILED = 5
+MAJORS_FAILED = 3
 OUTSIDE_MISE = 98
 MEASURED_WHEN_FORBIDDEN = 97
 
 
-def measure(argv: list[str]) -> int:
-    """Stand in for `belt coverage-measure`'s `main`.
+def measure(_label: str, selector: str = "all") -> list[str]:
+    """Stand in for `coverage_measure.lines` (#2444).
 
     Returns:
-        Its status.
+        The selector's lines.
+
+    Raises:
+        coverage_measure.RedError: the row's refusal, with its status.
 
     """
-    selector = argv[1]
     if selector == "pgrx-majors":
         if os.environ.get("STUB_MAJORS_FAIL"):
-            return MAJORS_FAILED
-        for major in os.environ.get("STUB_MAJORS", "").split():
-            print(major)
-        return 0
+            raise coverage_measure.RedError(MAJORS_FAILED)
+        return os.environ.get("STUB_MAJORS", "").split()
     if selector != "pgrx":
         print("coverage-measure measured outside mise: no run to read", file=sys.stderr)
-        return OUTSIDE_MISE
+        raise coverage_measure.RedError(OUTSIDE_MISE)
     with (Path(os.environ["STUB_DIR"]) / "measured.log").open("a") as log:
         log.write("pgrx\n")
     if os.environ.get("STUB_NO_MEASURE"):
         print("the stub measurement (pgrx) was called", file=sys.stderr)
-        return MEASURED_WHEN_FORBIDDEN
-    sys.stdout.write(os.environ["STUB_PGRX_LEGS"])
-    return 0
+        raise coverage_measure.RedError(MEASURED_WHEN_FORBIDDEN)
+    return os.environ["STUB_PGRX_LEGS"].splitlines()
 
 
 # `mise run coverage:check`, the command's own measurement of the gate's
@@ -396,7 +395,7 @@ class Derive:
         self.monkeypatch = monkeypatch
         self.base = Path(str(tmp_path))
         belt_dir = belt(self.base / "canon")
-        monkeypatch.setattr(coverage_measure, "main", measure)
+        monkeypatch.setattr(coverage_measure, "lines", measure)
         self.stubs = self.base / "stubs"
         self.stubs.mkdir()
         for path, text in ((self.stubs / "gh", GH), (self.stubs / "mise", MISE)):

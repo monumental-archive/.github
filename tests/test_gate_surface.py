@@ -520,14 +520,6 @@ def test_an_excluded_member_is_reported_as_excluded() -> None:
     assert [(c.name, c.excluded) for c in crates] == [("a", False), ("b", True)]
 
 
-def test_a_document_that_is_no_object_is_refused() -> None:
-    """The shrunk example, `[]`: refused by name, not raised as a crash (#1555)."""
-    not_an_object: list[object] = []
-    with pytest.raises(gate_surface.NotAWorkspaceError) as refused:
-        gate_surface.surface(not_an_object, set())
-    assert str(refused.value) == "cargo metadata is not a JSON object"
-
-
 def test_fields_of_the_wrong_type_read_as_absent() -> None:
     """A package, member id or field of the wrong type is no crate (#1555)."""
     good = metadata(member("a"))

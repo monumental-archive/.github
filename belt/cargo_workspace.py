@@ -30,10 +30,14 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+NOT_AN_OBJECT = "cargo metadata is not a JSON object"
+
+
 class WorkspaceError(Exception):
     """cargo's account of the workspace could not be read.
 
-    `status` is cargo's own when cargo failed, else 1 after the finding.
+    `status` is cargo's own when cargo failed, else 1 after the finding
+    that says what cargo printed instead of its account.
     """
 
     def __init__(self, status: int) -> None:
@@ -48,7 +52,7 @@ def workspace(
     *,
     cwd: str | Path | None = None,
     env: Mapping[str, str] | None = None,
-) -> object:
+) -> dict[str, object]:
     """Read cargo's account of the workspace.
 
     The workspace's own packages, from the lockfile as it is: `where`
@@ -56,11 +60,13 @@ def workspace(
     finds the one at `cwd`. cargo's stderr is this process's.
 
     Returns:
-        The decoded document, for the caller to narrow.
+        The decoded document, a JSON object as cargo prints it.
 
     Raises:
         WorkspaceError: cargo failed (its status), or printed what is
-            not JSON (1, after the finding that says so).
+            not JSON or not an object (1, after the finding that says
+            so): either names no workspace, and must never read as one
+            with no crates (#1555).
 
     """
     done = subprocess.run(
@@ -72,7 +78,11 @@ def workspace(
     if done.returncode != 0:
         raise WorkspaceError(done.returncode)
     try:
-        return decoded.load_json(done.stdout)
+        document = decoded.load_json(done.stdout)
     except decoded.UndecodableError as bad:
         findings.finding("", "cargo metadata did not give JSON", [str(bad)])
         raise WorkspaceError(1) from bad
+    if not decoded.is_object(document):
+        findings.finding("", NOT_AN_OBJECT)
+        raise WorkspaceError(1)
+    return document

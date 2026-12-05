@@ -763,15 +763,35 @@ def load(path: Path) -> tuple[Record | None, int]:
     """
     if not path.exists():
         return None, 0
-    record, problems = parse(
-        path.read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-        )
-    )
+    record, problems = parse(path.read_text())
     if record is None:
         complain(problems, path)
         return None, 1
     return record, 0
+
+
+class UnheldError(Exception):
+    """The committed floor does not hold to the derived-state law, said."""
+
+
+def floor_of(path: Path, leg: str) -> Decimal | None:
+    """Take the floor the audit enforces for one leg (#2444).
+
+    Returns:
+        The leg's floor; None when the repository has adopted no floor,
+        or the floor has no line for the leg.
+
+    Raises:
+        UnheldError: the committed file does not hold to the
+            derived-state law — every line of it, whichever was asked
+            for — after its findings.
+
+    """
+    record, status = load(path)
+    if status:
+        raise UnheldError
+    held = record.floors.get(leg) if record else None
+    return held.floor if held else None
 
 
 def read(path: Path, leg: str | None = None) -> int:
@@ -785,14 +805,19 @@ def read(path: Path, leg: str | None = None) -> int:
         derived-state law — every line of it, whichever was asked for.
 
     """
+    if leg is not None:
+        try:
+            floor = floor_of(path, leg)
+        except UnheldError:
+            return 1
+        if floor is not None:
+            print(floor)
+        return 0
     record, status = load(path)
     if record is None:
         return status
-    if leg is None:
-        for name in record.legs:
-            print(f"{name} {record.floors[name].floor}")
-    elif leg in record.floors:
-        print(record.floors[leg].floor)
+    for name in record.legs:
+        print(f"{name} {record.floors[name].floor}")
     return 0
 
 
@@ -921,16 +946,11 @@ def write(
             return 0
         path.write_text(
             render(adopted, provenance),
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
         )
         print(f"{NAME}: adopted {path}: {noted}")
         return 0
 
-    record, problems = parse(
-        path.read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-        )
-    )
+    record, problems = parse(path.read_text())
     if record is None:
         if not adopt:
             complain(problems, path)
@@ -947,7 +967,6 @@ def write(
         # the ratchet below.
         path.write_text(
             render(adopted, provenance),
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
         )
         print(f"{NAME}: rewrote {path}: {noted}")
         return 0
@@ -967,7 +986,6 @@ def write(
     )
     path.write_text(
         render(floors, provenance if moved else record.derived),
-        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
     )
     for line in said:
         print(f"{NAME}: {line}")
@@ -1028,6 +1046,23 @@ def derive(path: Path, source: str, provenance: str, *, adopt: bool) -> int:
     return write(path, dict(every), provenance, adopt=adopt, unheld=unheld(source))
 
 
+def gate_legs(path: Path) -> tuple[str, ...]:
+    """Take the gate-measured legs the record names (#2444).
+
+    Returns:
+        The legs, in the record's order; none when there is no floor.
+
+    Raises:
+        UnheldError: the file does not hold to its own record, after
+            its findings.
+
+    """
+    record, status = load(path)
+    if status:
+        raise UnheldError
+    return record.legs if record else ()
+
+
 def recorded_legs(path: Path) -> int:
     """Print the gate-measured legs the record names, one per line.
 
@@ -1036,10 +1071,13 @@ def recorded_legs(path: Path) -> int:
         does not hold to its own record.
 
     """
-    record, status = load(path)
-    for leg in record.legs if record else ():
+    try:
+        legs = gate_legs(path)
+    except UnheldError:
+        return 1
+    for leg in legs:
         print(leg)
-    return status
+    return 0
 
 
 def owner(leg: str) -> str:

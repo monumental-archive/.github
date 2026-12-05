@@ -16,20 +16,17 @@ Imported, never run; stdlib only.
 
 from __future__ import annotations
 
-import contextlib
-import io
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import cargo_workspace, findings, gate_surface, pgrx_env, pgrx_postgres
+from belt import cargo_workspace, gate_surface, pgrx_env, pgrx_postgres
 from belt.tree import MISE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
     from belt.gate_surface import Crate
 
@@ -60,7 +57,7 @@ def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:
         Its exit status.
 
     """
-    return subprocess.run(argv, env=env, check=False).returncode
+    return subprocess.run(argv, env=env).returncode
 
 
 def output(argv: Sequence[str], stdin: str = "") -> tuple[int, str]:
@@ -70,38 +67,8 @@ def output(argv: Sequence[str], stdin: str = "") -> tuple[int, str]:
         Its exit status and its standard output.
 
     """
-    done = subprocess.run(
-        argv, input=stdin, stdout=subprocess.PIPE, text=True, check=False
-    )
+    done = subprocess.run(argv, input=stdin, stdout=subprocess.PIPE, text=True)
     return done.returncode, done.stdout
-
-
-def call(
-    command: Callable[[list[str]], int], argv: list[str], stdin: str = ""
-) -> tuple[int, str]:
-    """Call a belt command's `main` in this process, reading what it prints.
-
-    A belt helper never starts another as a process (#2177): the call is
-    this process's, so coverage and mutation see it. `stdin` is what the
-    command reads, its stderr is this process's, and a `SystemExit` (an
-    argparse usage error) is its status.
-
-    Returns:
-        Its status and its standard output.
-
-    """
-    out = io.StringIO()
-    saved = sys.stdin
-    sys.stdin = io.StringIO(stdin)
-    try:
-        with contextlib.redirect_stdout(out):
-            try:
-                status = command(argv)
-            except SystemExit as exc:
-                status = exc.code if isinstance(exc.code, int) else 1
-    finally:
-        sys.stdin = saved
-    return status, out.getvalue()
 
 
 def features() -> list[str]:
@@ -149,13 +116,14 @@ def register(majors: Sequence[int]) -> tuple[int, dict[str, str]]:
     except pgrx_env.RefusedError:
         return 1, {}
     listed, installed = output([
-        shutil.which("mise") or "mise",
+        "mise",
         "ls",
         POSTGRES,
         "--json",
     ])
-    checked, _ = call(pgrx_postgres.main, ["--majors", spelled], installed)
-    return checked or listed, prepared
+    if pgrx_postgres.resolved(spelled, installed) is None:
+        return 1, prepared
+    return listed, prepared
 
 
 def at_major(major: str, argv: Sequence[str], prepared: Mapping[str, str]) -> int:
@@ -197,7 +165,6 @@ def installed_components(toolchain: str = "") -> list[str]:
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
-        check=False,
     )
     return done.stdout.splitlines() if done.returncode == 0 else []
 
@@ -222,7 +189,7 @@ def held() -> set[str]:
     return set(os.environ.get("CLIPPY_EXCLUDE", "").split())
 
 
-def surface(cargo: str, where: Sequence[str] = ()) -> tuple[int, list[Crate]]:
+def surface(cargo: str, where: Sequence[str] = ()) -> list[Crate]:
     """Derive the workspace's compile surface, the belt's one derivation (#813).
 
     gate_surface.py reads cargo's own account — `workspace_members`, not
@@ -230,19 +197,11 @@ def surface(cargo: str, where: Sequence[str] = ()) -> tuple[int, list[Crate]]:
     lint:rust, fix:rust, lint:pg-clippy, test:pgrx and lint:msrv cannot
     disagree about which crates exist or what kind each one is. `where`
     is cargo's `--manifest-path` naming the workspace; empty, cargo
-    finds the one at the working directory.
+    finds the one at the working directory. A read that fails ends the
+    command at the launcher (#2444).
 
     Returns:
-        The status (cargo's, or 1 after the finding when the document
-        names no workspace) and the crates; none on a failure.
+        The crates.
 
     """
-    try:
-        document = cargo_workspace.workspace(cargo, where)
-    except cargo_workspace.WorkspaceError as failed:
-        return failed.status, []
-    try:
-        return 0, gate_surface.surface(document, held())
-    except gate_surface.NotAWorkspaceError as bad:
-        findings.finding("", str(bad))
-        return 1, []
+    return gate_surface.surface(cargo_workspace.workspace(cargo, where), held())

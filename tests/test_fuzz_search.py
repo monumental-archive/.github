@@ -1874,18 +1874,15 @@ def test_the_figure_is_read_from_the_line_totals(
     assert measure.rust_figure() == says
 
 
-def test_metadata_that_is_no_object_names_no_build_directory(
+def test_metadata_that_is_no_object_is_the_reads_refusal(
     measure: Measure,
 ) -> None:
-    """Cargo printing a JSON list: the finding, never a traceback."""
+    """Cargo printing a JSON list: the read's finding, never a traceback (#2444)."""
     measure.rust()
     measure.env["STUB_METADATA"] = "list"
     assert measure.rust_figure() == (
         None,
-        (
-            "audit:fuzz: cargo metadata named no target_directory for fuzz/ —"
-            " nowhere to build into\n"
-        ),
+        "audit:fuzz: cargo metadata is not a JSON object\n",
     )
 
 

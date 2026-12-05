@@ -307,11 +307,7 @@ def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
     return built
 
 
-class NotAWorkspaceError(Exception):
-    """cargo metadata's document is not an object, so it names no workspace."""
-
-
-def surface(document: object, held: set[str]) -> list[Crate]:
+def surface(document: dict[str, object], held: set[str]) -> list[Crate]:
     """Derive the gate's compile surface from cargo's account of the workspace.
 
     The one derivation (#813, #2455): every task that asks which crates
@@ -321,15 +317,7 @@ def surface(document: object, held: set[str]) -> list[Crate]:
         One crate per workspace member, in cargo's order; `excluded`
         when its name is in `held` (CLIPPY_EXCLUDE's words).
 
-    Raises:
-        NotAWorkspaceError: the document is not a JSON object. cargo
-            prints an object; any other document names no workspace,
-            and must not read as one with no crates (#1555).
-
     """
-    if not decoded.is_object(document):
-        msg = "cargo metadata is not a JSON object"
-        raise NotAWorkspaceError(msg)
     meta = metadata(document)
     # The directory is carried because `cargo pgrx test` runs in the
     # crate's own directory rather than taking a `-p`, and a task that
@@ -368,7 +356,7 @@ def invariant(
             "surface cannot be checked against a stub that is not there"
         )
         return [missing]
-    inputs, unreadable = stub_inputs(stub.read_text(encoding="utf-8"))
+    inputs, unreadable = stub_inputs(stub.read_text())
     if unreadable:
         return [f"{stub}: {line}" for line in unreadable]
     built = published(inputs, surface)

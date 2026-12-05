@@ -273,7 +273,7 @@ def reasons(root: Path) -> int:
         otherwise.
 
     """
-    text = (root / ADOPTION).read_text(encoding="utf-8", errors="replace")
+    text = (root / ADOPTION).read_text(errors="replace")
     found = unexplained(text)
     for number, key, entry in found:
         findings.finding(
@@ -374,7 +374,7 @@ def read_records(root: Path) -> list[Record]:
     return [
         record
         for path in tracked(*SOURCES, root=root)
-        for record in records_in(path, (root / path).read_text(encoding="utf-8"))
+        for record in records_in(path, (root / path).read_text())
     ]
 
 
@@ -388,9 +388,7 @@ def skips(root: Path) -> list[str]:
     return [
         f"{path}:{line}:{content}"
         for path in tracked(*SOURCES, root=root)
-        for line, content in enumerate(
-            lines_of((root / path).read_text(encoding="utf-8")), start=1
-        )
+        for line, content in enumerate(lines_of((root / path).read_text()), start=1)
         if SKIP in content
     ]
 
@@ -597,7 +595,7 @@ def judge_run(verdict: Verdict, run: Run) -> None:
     verdict.killed += killed
     verdict.survived += missed
     if missed > 0:
-        text = (run.out / "mutants.out" / "missed.txt").read_text(encoding="utf-8")
+        text = (run.out / "mutants.out" / "missed.txt").read_text()
         verdict.survivors.extend(line for line in lines_of(text) if line)
 
 
@@ -637,7 +635,7 @@ def summary(row: str) -> None:
     if not folder:
         return
     Path(folder).mkdir(parents=True, exist_ok=True)
-    (Path(folder) / "rust.tsv").write_text(f"{row}\n", encoding="utf-8")
+    (Path(folder) / "rust.tsv").write_text(f"{row}\n")
 
 
 def report(verdict: Verdict, named: tuple[int, int]) -> int:
@@ -718,7 +716,6 @@ class Leg:
             [self.cargo, "mutants", "--list", *flags],
             stdout=subprocess.PIPE,
             text=True,
-            check=False,
             env=dict(env),
         )
         if done.returncode != 0:
@@ -763,7 +760,6 @@ class Leg:
                 *self.excludes,
                 *flags,
             ],
-            check=False,
             env=dict(env),
         ).returncode
         self.log.append(Run(name, plan, names, out, status))
@@ -800,7 +796,7 @@ def pinned_icu(major: str, env: Mapping[str, str]) -> bool:
 
 
 def extensions(
-    leg: Leg, document: object, pgrx: list[str], *, provisioned: bool
+    leg: Leg, document: dict[str, object], pgrx: list[str], *, provisioned: bool
 ) -> None:
     """Run each extension under its default major, with `pg_test`.
 
@@ -843,7 +839,7 @@ def extensions(
         )
 
 
-def mutated(leg: Leg, document: object) -> None:
+def mutated(leg: Leg, document: dict[str, object]) -> None:
     """Run the workspace's plain members, then each extension at its major.
 
     The plain members compile at the default major `provision` names,
@@ -852,15 +848,10 @@ def mutated(leg: Leg, document: object) -> None:
     leg still runs the rest.
 
     Raises:
-        StoppedError: no crate, a document that names no workspace, or a
-            step that cannot go on, as said.
+        StoppedError: no crate, or a step that cannot go on, as said.
 
     """
-    try:
-        crates = gate_surface.surface(document, set())
-    except gate_surface.NotAWorkspaceError as bad:
-        findings.finding("", str(bad))
-        raise StoppedError from bad
+    crates = gate_surface.surface(document, set())
     plain = [crate.name for crate in crates if crate.kind == "plain"]
     pgrx = [crate.name for crate in crates if crate.kind == "pgrx"]
     if not plain and not pgrx:
@@ -920,16 +911,10 @@ def mutate_all(named: tuple[int, int], found: Sequence[Record]) -> Verdict:
     Returns:
         The verdict, judged while the runs' outputs still exist.
 
-    Raises:
-        StoppedError: cargo's account of the workspace could not be read.
-
     """
     cargo = tools()
     sys.stdout.flush()
-    try:
-        document = cargo_workspace.workspace(cargo)
-    except cargo_workspace.WorkspaceError as failed:
-        raise StoppedError from failed
+    document = cargo_workspace.workspace(cargo)
     excludes = [flag for r in found for flag in ("--exclude-re", r.pattern)]
     with tempfile.TemporaryDirectory() as scratch:
         leg = Leg(cargo, named, excludes, Path(scratch))

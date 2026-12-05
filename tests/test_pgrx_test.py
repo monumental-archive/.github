@@ -39,6 +39,7 @@ from typing import ClassVar
 import pytest
 
 from belt import (
+    cargo_workspace,
     coverage_floor,
     gate_cache_key,
     pgrx_env,
@@ -143,9 +144,8 @@ def major_env(major, env):
 PGRX_POSTGRES_STUB = """PACKAGE = "aqua:theseus-rs/postgresql-binaries"
 
 
-def main(argv):
-    print("plan")
-    return 0
+def resolved(majors, text):
+    return ["plan"]
 """
 
 MAJORS = [17, 18]
@@ -341,7 +341,7 @@ class Planted:
         lines = Path(f"{self.log}.icu").read_text(encoding="utf-8").splitlines()
         return lines[:1] + sorted(lines[1:])
 
-    def run_pgrx(self, *args: str, **env: str) -> Result:
+    def run_pgrx(self, **env: str) -> Result:
         """Run test:pgrx in process, for pg18 unless a row names otherwise.
 
         Returns:
@@ -351,7 +351,7 @@ class Planted:
         self.log.write_text("", encoding="utf-8")
         environ(self.monkeypatch, self.env | {"ORG_PGRX_MAJOR": "18"} | env)
         self.capfd.readouterr()
-        status = pgrx_test.main(list(args))
+        status = pgrx_test.main([])
         out, err = self.capfd.readouterr()
         return Result(status, out, err, self.log.read_text("utf-8").splitlines())
 
@@ -625,12 +625,16 @@ def test_measure_runs_every_major_instrumented_and_holds_nothing(
 ) -> None:
     """`measure`: the `pgrx` selector's run, with a floor and none held."""
     planted.floor()
-    done = planted.run_pgrx("measure", ORG_PGRX_MAJOR="")
-    assert done.returncode == 0, done.stderr
-    lines = [ln for ln in done.stdout.splitlines() if ln.startswith("pgrx-pg")]
+    planted.log.write_text("", encoding="utf-8")
+    env = planted.env | {"ORG_PGRX_MAJOR": ""}
+    environ(planted.monkeypatch, env)
+    planted.capfd.readouterr()
+    lines = pgrx_test.measure(env)
     assert lines == ["pgrx-pg17 77.77777777777777", "pgrx-pg18 77.77777777777777"]
-    assert "below its derived floor" not in done.stderr
-    assert len(suites(done.log)) == SUITES
+    out, err = planted.capfd.readouterr()
+    assert not [ln for ln in out.splitlines() if ln.startswith("pgrx-pg")]
+    assert "below its derived floor" not in err
+    assert len(suites(planted.log.read_text("utf-8").splitlines())) == SUITES
 
 
 def test_a_plain_suite_that_fails_is_its_status(planted: Planted) -> None:
@@ -865,9 +869,10 @@ def test_an_extension_with_no_directory_is_refused(planted: Planted) -> None:
 
 def test_a_failed_metadata_is_cargos_status(planted: Planted) -> None:
     """A failed derivation never reads as a workspace with no extension (#813)."""
-    done = planted.run_pgrx(PLANT_METADATA_FAIL="1")
-    assert done.returncode == METADATA_FAILED
-    assert "skipped" not in done.stdout
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        planted.run_pgrx(PLANT_METADATA_FAIL="1")
+    assert failed.value.status == METADATA_FAILED
+    assert "skipped" not in planted.capfd.readouterr().out
 
 
 def test_metadata_naming_no_target_is_refused(planted: Planted) -> None:
@@ -881,9 +886,11 @@ def test_metadata_naming_no_target_is_refused(planted: Planted) -> None:
 def test_metadata_that_is_not_json_is_the_reads_refusal(planted: Planted) -> None:
     """The read's own decoder refuses it, before anything else reads it."""
     planted.metadata.write_text("not json", encoding="utf-8")
-    done = planted.run_pgrx()
-    assert done.returncode == 1
-    assert done.stderr.startswith(f"{LABEL}: cargo metadata did not give JSON\n")
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        planted.run_pgrx()
+    assert failed.value.status == 1
+    err = planted.capfd.readouterr().err
+    assert err.startswith(f"{LABEL}: cargo metadata did not give JSON\n")
 
 
 def test_a_failed_fetch_is_its_status(planted: Planted) -> None:
@@ -946,14 +953,6 @@ def test_with_no_task_named_the_findings_are_test_pgrx(planted: Planted) -> None
     del planted.env["MISE_TASK_NAME"]
     done = planted.run_pgrx(ORG_PGRX_MAJOR="16")
     assert done.stderr == f"{LABEL}: asked for pg16; the crate declares [17,18]\n"
-
-
-def test_an_unknown_mode_is_a_usage_error(planted: Planted) -> None:
-    """`test` or `measure`, argparse's refusal for anything else."""
-    with pytest.raises(SystemExit) as stopped:
-        planted.run_pgrx("audit")
-    assert stopped.value.code == support.USAGE
-    assert "invalid choice: 'audit'" in planted.capfd.readouterr().err
 
 
 class FannedPlan(Planted):

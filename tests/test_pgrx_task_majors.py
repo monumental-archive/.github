@@ -12,18 +12,17 @@ highest major, and the union, `16,17`, is what is registered.
 `cargo`, `git`, `mise` and `rustup` are stubs on PATH that log what
 they were asked, and the belt code the helpers call in process stands
 in by monkeypatch, logging what it was given: gate_surface.py's
-`surface` answers the planted crates, `pgrx-postgres` a plan,
-`msrv-plan` the planted plan. belt/pgrx_env.py's derivation is the real one, with only
-what needs a Mac or a Postgres replaced: the check logs, and a major's
-ICU headers and Postgres are a mark the stub cargo prints. Every row asserts the whole
+`surface` answers the planted crates, pgrx_postgres.py's `resolved` a
+plan, msrv_plan.py's `checks` the planted plan. belt/pgrx_env.py's
+derivation is the real one, with only what needs a Mac or a Postgres
+replaced: the check logs, and a major's ICU headers and Postgres are a
+mark the stub cargo prints. Every row asserts the whole
 log and the whole output, so a row cannot pass by stopping early.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
 import os
-import re
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -43,7 +42,8 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
+    from collections.abc import Set as AbstractSet
 
     import pytest
 
@@ -77,39 +77,48 @@ MISE_STUB = """#!/usr/bin/env bash
 printf 'mise %s\\n' "$*" >> "${PLANT_LOG}"
 echo '[]'
 """
-PG_CONFIG = "pg\t16\t/pg16/pg_config\npg\t17\t/pg17/pg_config\n"
-ANSWERS = {"msrv-plan": "PLANT_PLAN"}
+PG_CONFIG = ["pg\t16\t/pg16/pg_config", "pg\t17\t/pg17/pg_config"]
 
 
-def stand_in(command: str) -> Callable[[list[str]], int]:
-    """Stand in for a belt command the helpers call in process.
+def log(line: str) -> None:
+    """Append one line to the stubs' log."""
+    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as out:
+        out.write(f"{line}\n")
 
-    It reads its stdin to the end before it logs, so a pipeline's
-    stages log in the order the pipeline runs them, then answers what
-    the row planted; `msrv-plan --failed` exits 1.
+
+def compile_failed(root: str, toolchain: str, specs: Sequence[str]) -> None:
+    """Stand in for msrv_plan.compile_failed: log the group that failed."""
+    log(f"failed {toolchain} {' '.join(specs)} --root {root}")
+
+
+def checks(
+    inputs: msrv_plan.Inputs,
+    held: AbstractSet[str],
+    extensions: Sequence[tuple[gate_surface.Crate, int]],
+) -> msrv_plan.Plan:
+    """Stand in for msrv_plan.checks: log, then the planted plan.
 
     Returns:
-        The command's `main`.
+        PLAN.
 
     """
+    pgrx = ",".join(f"{crate.name}:{major}" for crate, major in extensions)
+    log(
+        f"plan --root {inputs.root} --exclude {' '.join(sorted(held))}"
+        f" --pgrx {pgrx} --floor {inputs.floor}"
+    )
+    return PLAN
 
-    def main(argv: list[str]) -> int:
-        failed = argv[:1] == ["--failed"]
-        if not failed:
-            sys.stdin.read()
-        with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
-            log.write(f"belt {command} {' '.join(argv)}\n")
-        if failed:
-            return 1
-        answer = ANSWERS.get(command)
-        sys.stdout.write(
-            Path(os.environ[answer]).read_text(encoding="utf-8")
-            if answer
-            else PG_CONFIG
-        )
-        return 0
 
-    return main
+def resolved(majors: str, _text: str) -> list[str]:
+    """Stand in for pgrx_postgres.resolved: log, then a plan.
+
+    Returns:
+        The plan.
+
+    """
+    log(f"belt pgrx-postgres --majors {majors}")
+    return PG_CONFIG
 
 
 def checked(majors: str, _env: object) -> dict[str, str]:
@@ -156,9 +165,12 @@ def surfaced(_document: object, held: set[str]) -> list[gate_surface.Crate]:
     return SURFACE
 
 
-PLAN = (
-    "check\t1.82.0\t--no-default-features --features pg17\tfirst@0.1.0\n"
-    "check\t1.82.0\t--no-default-features --features pg16\tsecond@0.1.0\n"
+PLAN = msrv_plan.Plan(
+    (),
+    (
+        msrv_plan.Check("1.82.0", ("first@0.1.0",), 17),
+        msrv_plan.Check("1.82.0", ("second@0.1.0",), 16),
+    ),
 )
 METADATA = "cargo metadata --no-deps --format-version 1 --locked"
 REGISTER = [
@@ -195,8 +207,6 @@ class TwoExtensions:
         self.belt = self.plant_belt(self.tmp / "belt")
         self.log = self.tmp / "log"
         self.log.touch()
-        plan = self.tmp / "plan"
-        plan.write_text(PLAN, encoding="utf-8")
         environ = self.make_env()
         self.env = environ | {
             "PATH": f"{bins}:{environ['PATH']}",
@@ -204,7 +214,6 @@ class TwoExtensions:
             "ORG_FINDINGS": "",
             "BASH_ENV": str(BELT / "findings.sh"),
             "PLANT_LOG": str(self.log),
-            "PLANT_PLAN": str(plan),
         }
 
     def run_task(
@@ -225,11 +234,9 @@ class TwoExtensions:
         for name, value in (self.env | {"MISE_TASK_NAME": task}).items():
             monkeypatch.setenv(name, value)
         monkeypatch.setattr(gate_surface, "surface", surfaced)
-        for module, command in (
-            (pgrx_postgres, "pgrx-postgres"),
-            (msrv_plan, "msrv-plan"),
-        ):
-            monkeypatch.setattr(module, "main", stand_in(command))
+        monkeypatch.setattr(pgrx_postgres, "resolved", resolved)
+        monkeypatch.setattr(msrv_plan, "checks", checks)
+        monkeypatch.setattr(msrv_plan, "compile_failed", compile_failed)
         # The org's ladder, one flag and no contradiction for the log.
         monkeypatch.setattr(clippy_ladder, "GROUPS", ("-D", "warnings"))
         monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
@@ -245,15 +252,13 @@ class TwoExtensions:
         return status, out, err
 
     def logged(self) -> list[str]:
-        """Read the stubs' log, the msrv scratch directory masked.
+        """Read the stubs' log.
 
         Returns:
             One line per call, in order.
 
         """
-        text = self.log.read_text(encoding="utf-8")
-        masked = re.sub(r"\S*/toolchains\.json", "<tmp>/toolchains.json", text)
-        return masked.splitlines()
+        return self.log.read_text(encoding="utf-8").splitlines()
 
 
 HELPERS: dict[str, Callable[[], int]] = {
@@ -372,9 +377,8 @@ def test_lint_msrv_registers_every_extensions_major(
         f"cargo metadata --format-version 1 --locked {at} --all-features",
         "belt gate-surface --exclude ",
         (
-            "belt msrv-plan --toolchains <tmp>/toolchains.json --exclude "
-            f" --pgrx first:17,second:16 --floor {two_extensions.belt}/rust-floor.toml"
-            " --root Cargo.toml"
+            "plan --root Cargo.toml --exclude  --pgrx first:17,second:16"
+            f" --floor {two_extensions.belt}/rust-floor.toml"
         ),
         *REGISTER,
         f"{check} --features pg17 -p first@0.1.0 [-Iicu-pg17] {{1.82.0}}",
@@ -403,8 +407,8 @@ def test_lint_msrv_red_compile_says_the_rule_and_keeps_its_status(
     two_extensions.env["PLANT_CHECK_FAILS"] = "1"
     status, out, err = two_extensions.run_task("lint:msrv", monkeypatch, capfd)
     assert status == support.CARGO_FAILED, err
-    failed = [line for line in two_extensions.logged() if "--failed" in line]
-    want: list[str] = ["belt msrv-plan --failed 1.82.0 first@0.1.0 --root Cargo.toml"]
+    failed = [line for line in two_extensions.logged() if line.startswith("failed")]
+    want: list[str] = ["failed 1.82.0 first@0.1.0 --root Cargo.toml"]
     assert want == failed
     said = ["lint:msrv: compiling at 1.82.0: first@0.1.0"]
     assert said == out.splitlines()

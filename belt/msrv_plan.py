@@ -83,7 +83,7 @@ stays unverified at it until #813 widens the surface.
 
 A DEPENDENCY THAT NEEDS MORE THAN IT DECLARES IS NOT TAKEN. The derived
 number stays where the declarations put it, and the compile at that number
-fails: that red is the rule working, and `compile_failure` says so rather
+fails: that red is the rule working, and `compile_failed` says so rather
 than letting the remedy read as "raise the promise". The pull request that
 brought the dependency stays red until it declares what it needs, the
 floor passes it, or another version is chosen. There is no opt-out and no
@@ -95,10 +95,11 @@ on the declared `rust-version`: raising one past 1.83 turns on
 five functions `const fn`. Those are fixed in code, never suppressed.
 """
 
-import argparse
+from __future__ import annotations
+
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import findings as writer
 from belt.decoded import (
@@ -110,7 +111,13 @@ from belt.decoded import (
     load_json,
     load_toml,
 )
-from belt.typed_std import stdin_text
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from collections.abc import Set as AbstractSet
+    from pathlib import Path
+
+    from belt.gate_surface import Crate
 
 # The floor file's one key, and the shape of a Debian rustc package version
 # it holds: an optional epoch, then the upstream major.minor the floor is.
@@ -130,17 +137,6 @@ KNOWN_KINDS = (None, "build", "dev")
 # third shape reaching here means cargo grew one, and a check that guessed
 # at it would be verifying a promise it had not read.
 VERSION_PARTS = (2, 3)
-
-
-class Args(argparse.Namespace):
-    """The parsed command line, typed."""
-
-    toolchains: Path | None
-    floor: Path | None
-    exclude: str
-    pgrx: str
-    root: str
-    failed: list[str] | None
 
 
 @dataclass(frozen=True)
@@ -190,6 +186,46 @@ class Toolchain:
     version: str
     active: bool
     installed: bool
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """What one workspace's plan is made from."""
+
+    # cargo's account of the whole locked graph, decoded.
+    metadata: dict[str, object]
+    # `mise ls rust --json`, as mise printed it.
+    listing: str
+    # The canon's mise/rust-floor.toml.
+    floor: Path
+    # The workspace's manifest, each finding's subject (#2011).
+    root: str
+
+
+@dataclass(frozen=True)
+class Check:
+    """One compile the plan owes: crates at one pinned toolchain.
+
+    `major` is None where the crates compile with the gate's own
+    features; a pgrx extension, whose pgNN features contradict each
+    other, compiles alone at its major (#813).
+    """
+
+    toolchain: str
+    specs: tuple[str, ...]
+    major: int | None
+
+
+@dataclass(frozen=True)
+class Plan:
+    """One workspace's plan: what it cannot verify, and what it compiles."""
+
+    notes: tuple[str, ...]
+    checks: tuple[Check, ...]
+
+
+class RefusedError(Exception):
+    """The plan is refused; the finding is written."""
 
 
 def package(raw: object, where: str) -> Package:
@@ -301,7 +337,7 @@ def members(metadata: object) -> list[Package]:
     return found
 
 
-def read_floor(text: str) -> Floor:
+def read_floor(source: bytes) -> Floor:
     """Read Debian stable's rustc from the floor file.
 
     Returns:
@@ -313,7 +349,7 @@ def read_floor(text: str) -> Floor:
             a version that is not a Debian rustc package's.
 
     """
-    debian = as_str(load_toml(text).get(FLOOR_KEY), FLOOR_KEY)
+    debian = as_str(load_toml(source).get(FLOOR_KEY), FLOOR_KEY)
     match = DEBIAN_RUSTC.fullmatch(debian)
     if match is None:
         msg = f'{FLOOR_KEY} = "{debian}" is not a Debian rustc package version'
@@ -491,7 +527,7 @@ def derivations(
 
 def promises(
     packages: list[Package],
-    exclude: set[str],
+    exclude: AbstractSet[str],
 ) -> tuple[dict[tuple[int, int, int], list[str]], list[str], list[str]]:
     """Group the gate's compile surface by the minimum each member promises.
 
@@ -579,26 +615,6 @@ def remedy(
     ]
 
 
-def features(declared: str) -> dict[str, str]:
-    """Read which members need feature flags of their own, and which.
-
-    A pgrx extension cannot be compiled with `--all-features`: its pgNN
-    features contradict each other. `gate_surface.py` derives which
-    members those are and at which major, and hands the pairs here, so
-    this file never has to know what pgrx is (#813).
-
-    Returns:
-        Each such member mapped to the cargo flags that compile it.
-
-    """
-    chosen: dict[str, str] = {}
-    for pair in declared.split(","):
-        name, _, major = pair.partition(":")
-        if name.strip() and digits(major.strip()):
-            chosen[name.strip()] = f"--no-default-features --features pg{major.strip()}"
-    return chosen
-
-
 def rule_remedy() -> list[str]:
     """Say how a promise that differs from the rule is mended.
 
@@ -619,58 +635,55 @@ def rule_remedy() -> list[str]:
     ]
 
 
-def compile_failure(toolchain: str, specs: str) -> list[str]:
+def compile_failed(root: str, toolchain: str, specs: Sequence[str]) -> None:
     """Say what a red compile at the derived number means.
 
     The check above has already held each promise to the derived number,
     so the toolchain that failed IS that number. Raising the promise is
     the remedy a reader reaches for, and the one the rule refuses.
-
-    Returns:
-        The lines of the finding.
-
+    `root` is the workspace's manifest, the finding's subject (#2011).
     """
-    return [
-        f"{specs} failed to compile at {toolchain},",
-        "  the rust-version the rule derives",
-        "  the crate may not raise it: the number is the higher of Debian",
-        "  stable's rustc and the highest rust-version its normal and build",
-        "  dependencies declare, and its own code never moves it",
-        "  a dependency that fails to compile here declares less than it",
-        "  needs, and is held back: keep the version it replaced, or choose",
-        "  another, until it declares what it needs or the floor passes it",
-    ]
+    writer.finding(
+        root,
+        f"{' '.join(specs)} failed to compile at {toolchain},",
+        [
+            "the rust-version the rule derives",
+            "the crate may not raise it: the number is the higher of Debian",
+            "stable's rustc and the highest rust-version its normal and build",
+            "dependencies declare, and its own code never moves it",
+            "a dependency that fails to compile here declares less than it",
+            "needs, and is held back: keep the version it replaced, or choose",
+            "another, until it declares what it needs or the floor passes it",
+        ],
+    )
 
 
-def read_inputs(
-    listing_file: Path,
-) -> tuple[object, list[Package], list[Toolchain]] | None:
-    """Decode cargo metadata on stdin and `mise ls rust` from its file.
+def read_inputs(inputs: Inputs) -> tuple[list[Package], list[Toolchain]]:
+    """Decode the workspace's members and `mise ls rust`'s listing.
 
     Returns:
-        The metadata document, the workspace's members and the toolchain
-        entries, or None having said on stderr which document was refused
-        and why.
+        The workspace's members and the toolchain entries.
+
+    Raises:
+        RefusedError: a document was refused, after the finding saying
+            which and why.
 
     """
     try:
-        metadata = load_json(stdin_text())
-        listing = load_json(listing_file.read_text(encoding="utf-8"))
+        listing = load_json(inputs.listing)
     except UndecodableError as bad:
-        writer.finding(
-            "", "cargo metadata or `mise ls rust` did not give JSON", [str(bad)]
-        )
-        return None
+        writer.finding("", "`mise ls rust` did not give JSON", [str(bad)])
+        raise RefusedError from bad
     try:
-        workspace = members(metadata)
+        workspace = members(inputs.metadata)
     except UndecodableError as bad:
         writer.finding("cargo metadata", str(bad))
-        return None
+        raise RefusedError from bad
     try:
-        return metadata, workspace, toolchains(listing)
+        return workspace, toolchains(listing)
     except UndecodableError as bad:
         writer.finding("`mise ls rust`", str(bad))
-        return None
+        raise RefusedError from bad
 
 
 def rule(
@@ -693,7 +706,7 @@ def rule(
 
     """
     try:
-        floor = read_floor(floor_file.read_text(encoding="utf-8"))
+        floor = read_floor(floor_file.read_bytes())
     except (OSError, UndecodableError) as bad:
         writer.finding(f"the floor file {floor_file}", str(bad))
         return False
@@ -711,83 +724,70 @@ def rule(
     return not found
 
 
-def main(argv: list[str]) -> int:
-    """Emit the check plan for one workspace, or the disagreement.
+def checks(
+    inputs: Inputs, held: AbstractSet[str], extensions: Sequence[tuple[Crate, int]]
+) -> Plan:
+    """Plan one workspace's checks (#2444).
+
+    `held` is what CLIPPY_EXCLUDE holds out of the gate; `extensions`
+    each pgrx extension at the major it is built at (belt/pgrx_env.py).
 
     Returns:
-        A process exit status.
+        The plan.
+
+    Raises:
+        RefusedError: a document, a minimum, the rule or the pins
+            refused, after the finding.
 
     """
-    parser = argparse.ArgumentParser(
-        prog="belt msrv-plan", description="the org's MSRV verification plan"
-    )
-    parser.add_argument("--toolchains", type=Path)
-    parser.add_argument("--floor", type=Path)
-    parser.add_argument("--exclude", default="")
-    parser.add_argument("--pgrx", default="")
-    # The workspace's manifest, named as the subject of each finding about
-    # its members, so a tree of several workspaces says which (#2011).
-    parser.add_argument("--root", default="")
-    parser.add_argument("--failed", nargs=2, metavar=("TOOLCHAIN", "SPECS"))
-    args = parser.parse_args(argv, namespace=Args())
-
-    if args.failed:
-        head, *rest = compile_failure(*args.failed)
-        writer.finding(args.root, head, [line.removeprefix("  ") for line in rest])
-        return 1
-    if args.toolchains is None or args.floor is None:
-        parser.error("--toolchains and --floor are required to plan")
-
-    inputs = read_inputs(args.toolchains)
-    if inputs is None:
-        return 1
-    metadata, workspace, pinned_toolchains = inputs
-
-    exclude = set(args.exclude.split())
-    groups, unreachable, unreadable = promises(workspace, exclude)
+    workspace, pinned_toolchains = read_inputs(inputs)
+    groups, unreachable, unreadable = promises(workspace, held)
     if unreadable:
         writer.finding(
-            args.root, "a declared minimum this check cannot compare", unreadable
+            inputs.root, "a declared minimum this check cannot compare", unreadable
         )
-        return 1
-    if not rule(metadata, workspace, args.floor, args.root):
-        return 1
-    return plan(groups, unreachable, pinned_toolchains, features(args.pgrx), args.root)
+        raise RefusedError
+    if not rule(inputs.metadata, workspace, inputs.floor, inputs.root):
+        raise RefusedError
+    majors = {crate.spec: major for crate, major in extensions}
+    return plan(groups, unreachable, pinned_toolchains, majors, inputs.root)
 
 
 def plan(
     groups: dict[tuple[int, int, int], list[str]],
     unreachable: list[str],
     pinned_toolchains: list[Toolchain],
-    extensions: dict[str, str],
+    majors: Mapping[str, int],
     root: str = "",
-) -> int:
-    """Emit one check per declared minimum, or the pins that disagree.
+) -> Plan:
+    """Plan one check per declared minimum, or name the pins that disagree.
+
+    `majors` is each pgrx extension's major, by spec: an extension is
+    compiled alone at it, the rest of its group with the gate's own
+    features.
 
     Returns:
-        A process exit status.
+        The plan: a note per promise the gate cannot reach, then the
+        checks, by minimum.
+
+    Raises:
+        RefusedError: a minimum's toolchain is not pinned, after the
+            finding.
 
     """
     pinned, absent = pins(pinned_toolchains)
-    records = [f"note\t{line}" for line in unreachable]
+    planned: list[Check] = []
     findings: list[str] = []
     for version, specs in sorted(groups.items()):
         toolchain = pinned.get(version)
         if toolchain is None:
             findings.extend(remedy(version, specs, [*pinned.values(), *absent]))
             continue
-        plain = [spec for spec in specs if spec.split("@")[0] not in extensions]
+        plain = tuple(spec for spec in specs if spec not in majors)
         if plain:
-            # `default`, never an empty field: a plan is a tab-separated
-            # record, and a bash `read` with IFS=tab collapses a run of
-            # whitespace separators, so an empty field would shift every
-            # field after it left by one. Its consumer, msrv_lint.py
-            # (#1911), reads `default` as the gate's own features.
-            records.append(f"check\t{toolchain}\tdefault\t{' '.join(plain)}")
-        records.extend(
-            f"check\t{toolchain}\t{extensions[spec.split('@')[0]]}\t{spec}"
-            for spec in specs
-            if spec.split("@")[0] in extensions
+            planned.append(Check(toolchain, plain, None))
+        planned.extend(
+            Check(toolchain, (spec,), majors[spec]) for spec in specs if spec in majors
         )
     if findings:
         if absent:
@@ -795,7 +795,5 @@ def plan(
         writer.finding(
             root, "the declared minimum and the pinned toolchain disagree", findings
         )
-        return 1
-
-    print("\n".join(records))
-    return 0
+        raise RefusedError
+    return Plan(tuple(unreachable), tuple(planned))

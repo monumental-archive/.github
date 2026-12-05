@@ -5,8 +5,8 @@ named by ORG_BELT_DIR. belt/pgrx_env.py's check and per-major
 provisioning are stand-ins that log and answer from the row's
 variables, so a row says what each call was given and what it
 returned without a Mac or a Postgres; its derivation of the majors is the real one.
-`mise` is a stub on PATH and ORG_PYTHON a stub interpreter; both log
-what they were asked.
+`mise` is a stub on PATH and pgrx_postgres.py's `resolved` a
+stand-in; both log what they were asked.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -15,23 +15,19 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import (
+    cargo_workspace,
     gate_surface,
     pgrx_env,
     pgrx_postgres,
     rust_task,
     tree,
-    typed_std,
 )
 from belt.testing.typed_pytest import fixture
 from tests import support
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 # Statuses the planted commands exit with, each its own: a command's
 # and a compile under at_major's.
@@ -60,24 +56,20 @@ exit "${PLANT_CARGO_STATUS:-0}"
 """
 
 
-def stand_in(command: str) -> Callable[[list[str]], int]:
-    """Stand in for a belt command `rust_task` calls in process.
+def resolved(majors: str, text: str) -> list[str] | None:
+    """Stand in for pgrx_postgres.resolved, which `register` calls in process.
 
-    It logs `belt <command> <argv> <stdin>` beside the planted stubs and
-    answers PLANT_PYTHON_STATUS.
+    It logs `belt pgrx-postgres --majors <majors> <listing>` beside the
+    planted stubs and refuses when PLANT_CHECK_REFUSED is set.
 
     Returns:
-        The command's `main`.
+        A plan; None, as after its finding, when the row refuses.
 
     """
-
-    def main(argv: list[str]) -> int:
-        line = f"belt {command} {' '.join(argv)} <{typed_std.stdin_text().rstrip()}>\n"
-        with Path(os.environ["PLANT_DIR"], "log").open("a", encoding="utf-8") as log:
-            log.write(line)
-        return int(os.environ.get("PLANT_PYTHON_STATUS", "0"))
-
-    return main
+    line = f"belt pgrx-postgres --majors {majors} <{text.rstrip()}>\n"
+    with Path(os.environ["PLANT_DIR"], "log").open("a", encoding="utf-8") as log:
+        log.write(line)
+    return None if os.environ.get("PLANT_CHECK_REFUSED") else ["planned"]
 
 
 def log(line: str) -> None:
@@ -130,7 +122,7 @@ class Planted:
     ) -> None:
         """Plant the belt, the stubs and the row's environment."""
         self.make_env = env
-        monkeypatch.setattr(pgrx_postgres, "main", stand_in("pgrx-postgres"))
+        monkeypatch.setattr(pgrx_postgres, "resolved", resolved)
         monkeypatch.setattr(pgrx_env, "check", checked)
         monkeypatch.setattr(pgrx_env, "major_env", at)
         self.tmp = tmp_path
@@ -265,8 +257,7 @@ def test_the_surface_is_gate_surfaces_reading_of_cargos_metadata(
     """Cargo's one read, its crates typed, CLIPPY_EXCLUDE's held out."""
     os.environ["CLIPPY_EXCLUDE"] = "held"
     os.environ["PLANT_CARGO_OUT"] = MEMBERS
-    status, crates = rust_task.surface(str(planted.tmp / "bin" / "cargo"))
-    assert status == 0
+    crates = rust_task.surface(str(planted.tmp / "bin" / "cargo"))
     assert [(c.spec, c.kind, c.majors, c.dir, c.excluded) for c in crates] == [
         ("a@1.0.0", "plain", (), "a", False),
         ("ext@2.0.0", "pgrx", (16, 17), "ext", False),
@@ -276,20 +267,22 @@ def test_the_surface_is_gate_surfaces_reading_of_cargos_metadata(
     assert want == planted.logged()
 
 
-def test_a_failed_cargo_is_the_surfaces_status(planted: Planted) -> None:
-    """Cargo's own status, and no crate."""
+def test_a_failed_cargo_is_raised_with_its_status(planted: Planted) -> None:
+    """Cargo's own status rides the read's error to the launcher (#2444)."""
     os.environ["PLANT_CARGO_STATUS"] = str(FAILED)
-    none: list[gate_surface.Crate] = []
-    assert rust_task.surface(str(planted.tmp / "bin" / "cargo")) == (FAILED, none)
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        rust_task.surface(str(planted.tmp / "bin" / "cargo"))
+    assert failed.value.status == FAILED
 
 
-def test_a_document_that_names_no_workspace_is_red(
+def test_a_document_that_names_no_workspace_is_raised(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Not an object: 1 after the finding, never an empty workspace."""
+    """Not an object: the read's finding and 1, never an empty workspace."""
     os.environ["PLANT_CARGO_OUT"] = "[]"
-    none: list[gate_surface.Crate] = []
-    assert rust_task.surface(str(planted.tmp / "bin" / "cargo")) == (1, none)
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        rust_task.surface(str(planted.tmp / "bin" / "cargo"))
+    assert failed.value.status == 1
     assert capfd.readouterr().err.endswith(": cargo metadata is not a JSON object\n")
 
 
@@ -339,12 +332,12 @@ def test_a_failed_prepare_registers_nothing(planted: Planted) -> None:
 
 @pytest.mark.usefixtures("planted")
 def test_registrations_status_is_the_check_else_the_listing() -> None:
-    """pgrx-postgres's status first, as pipefail read the pipe."""
-    rows = {("0", "5"): 5, ("3", "0"): 3, ("3", "5"): 5}
-    for (listing, check), want in rows.items():
+    """A refused check is 1 first; else the listing's own status."""
+    rows = {("0", "y"): 1, ("3", ""): 3, ("3", "y"): 1}
+    for (listing, refused), want in rows.items():
         os.environ |= {
             "PLANT_MISE_STATUS": listing,
-            "PLANT_PYTHON_STATUS": check,
+            "PLANT_CHECK_REFUSED": refused,
         }
         status, _ = rust_task.register([17])
         assert want == status

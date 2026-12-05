@@ -45,22 +45,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import coverage_floor, coverage_measure, findings, rust_task, typed_std
+from belt import coverage_floor, coverage_measure, findings
 from belt.release import coverage_figures as figures
 
 LABEL = figures.LABEL
 NO_FORGE = "no GH_TOKEN or GITHUB_REPOSITORY"
 # coverage:check's own output is the log's, as `>&2` made it.
 STDERR = 2
-
-
-class ChildError(Exception):
-    """A measurement failed; its status is the step's."""
-
-    def __init__(self, status: int) -> None:
-        """Keep the measurement's status."""
-        super().__init__(status)
-        self.status = status
 
 
 def forge(path: str) -> bytes:
@@ -75,9 +66,8 @@ def forge(path: str) -> bytes:
     """
     sys.stderr.flush()
     done = subprocess.run(
-        [typed_std.on_path("gh"), "api", path],
+        ["gh", "api", path],
         stdout=subprocess.PIPE,
-        check=False,
     )
     if done.returncode:
         msg = f"gh api {path} exited {done.returncode}"
@@ -112,22 +102,6 @@ def read(sha: str, leg: str = "") -> str:
     return legs
 
 
-def measuring(*args: str) -> str:
-    """Call `belt coverage-measure` in this process and read what it printed.
-
-    Returns:
-        Its stdout, trailing newlines dropped, as `$(…)` reads it.
-
-    Raises:
-        ChildError: it failed.
-
-    """
-    status, out = rust_task.call(coverage_measure.main, [LABEL, *args])
-    if status:
-        raise ChildError(status)
-    return out.rstrip("\n")
-
-
 def measured(sha: str) -> str | None:
     """Measure the gate's legs the way the gate does (#1667).
 
@@ -144,15 +118,14 @@ def measured(sha: str) -> str | None:
     sys.stderr.flush()
     with tempfile.TemporaryDirectory() as reports:
         done = subprocess.run(
-            [typed_std.on_path("mise"), "run", "coverage:check"],
+            ["mise", "run", "coverage:check"],
             stdout=STDERR,
             env=os.environ | {"ORG_COVERAGE_REPORTS": reports},
-            check=False,
         )
         if done.returncode:
             findings.finding("", f"coverage:check failed measuring {sha} (above)")
             return None
-        return (Path(reports) / figures.FILE).read_text(encoding="utf-8")
+        return (Path(reports) / figures.FILE).read_text()
 
 
 def extension(sha: str) -> str:
@@ -162,7 +135,7 @@ def extension(sha: str) -> str:
         The `pgrx-pgNN` leg lines; empty where there is no extension.
 
     """
-    majors = measuring("pgrx-majors").split()
+    majors = coverage_measure.lines(LABEL, "pgrx-majors")
     if not majors:
         return ""
     read_legs = [read(sha, f"pgrx-pg{major}") for major in majors]
@@ -176,14 +149,14 @@ def extension(sha: str) -> str:
         " measuring every major",
         file=sys.stderr,
     )
-    return measuring("pgrx")
+    return "\n".join(coverage_measure.lines(LABEL, "pgrx"))
 
 
 def emit(files: str) -> None:
     """State the files the release commit carries, where a step reads it."""
     outputs = os.environ.get("GITHUB_OUTPUT")
     if outputs:
-        with Path(outputs).open("a", encoding="utf-8") as out:
+        with Path(outputs).open("a") as out:
             out.write(f"files={files}\n")
 
 
@@ -201,7 +174,7 @@ def derive(version: str) -> int:
         emit("")
         return 0
     sha = subprocess.run(
-        [typed_std.on_path("git"), "rev-parse", "HEAD"],
+        ["git", "rev-parse", "HEAD"],
         stdout=subprocess.PIPE,
         text=True,
         check=True,
@@ -211,7 +184,7 @@ def derive(version: str) -> int:
         return 1
     try:
         pgrx = extension(sha)
-    except ChildError as failed:
+    except coverage_measure.RedError as failed:
         return failed.status
     source = f"{legs}\n{pgrx}\n"
     status = coverage_floor.derive(

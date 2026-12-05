@@ -81,7 +81,6 @@ from belt import (
     rust_api,
     squash_message,
     tracked,
-    typed_std,
 )
 from belt.rust_task import NO_CARGO
 
@@ -134,9 +133,7 @@ def git(*args: str) -> bytes:
         Its standard output.
 
     """
-    return subprocess.run(
-        [typed_std.on_path("git"), *args], capture_output=True, check=True
-    ).stdout
+    return subprocess.run(["git", *args], capture_output=True, check=True).stdout
 
 
 def parents() -> int:
@@ -147,19 +144,6 @@ def parents() -> int:
 
     """
     return len(git("rev-list", "--parents", "-n", "1", "HEAD").split()) - 1
-
-
-def cargo_metadata(cargo: str, where: Path | None) -> tuple[int, object]:
-    """Read cargo's account of the workspace at `where`.
-
-    Returns:
-        The status, and the decoded document when it is 0.
-
-    """
-    try:
-        return 0, cargo_workspace.workspace(cargo, cwd=where)
-    except cargo_workspace.WorkspaceError as failed:
-        return failed.status, None
 
 
 def features(document: object, crate: str) -> list[str]:
@@ -228,7 +212,7 @@ def measure(
     say(f"measuring {name} against HEAD^1")
     status = subprocess.run(
         [
-            typed_std.on_path("cargo-semver-checks"),
+            "cargo-semver-checks",
             "check-release",
             "-p",
             name,
@@ -238,7 +222,6 @@ def measure(
             "minor",
         ],
         env={**os.environ, "CARGO_TARGET_DIR": str(target)},
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     ).returncode
     if status == CLEAN:
         verdict.said.append(f"{name}: no break")
@@ -282,24 +265,24 @@ def snapshots(verdict: Verdict) -> None:
             verdict.said.append(f"{snapshot}: every line of the base kept")
 
 
-def workspaces(cargo: str, scratch: Path) -> tuple[int, object, object]:
+def workspaces(cargo: str, scratch: Path) -> tuple[object, object]:
     """Read cargo's account of the head and of HEAD^1's tree.
 
-    The base tree is `git archive HEAD^1`, in the scratch directory.
+    The base tree is `git archive HEAD^1`, in the scratch directory. A
+    read that fails ends the command at the launcher (#2444).
 
     Returns:
-        cargo's status, then the base's document (None when the base
-        has no Cargo.toml) and the head's.
+        The base's document (None when the base has no Cargo.toml) and
+        the head's.
 
     """
     base = scratch / "base"  # pragma: no mutate -- a scratch name only this reads
     base.mkdir()
     archives.extract(git("archive", "HEAD^1"), base)
-    status, head = cargo_metadata(cargo, None)
-    if status != 0 or not (base / "Cargo.toml").is_file():
-        return status, None, head
-    status, base_document = cargo_metadata(cargo, base)
-    return status, base_document, head
+    head = cargo_workspace.workspace(cargo)
+    if not (base / "Cargo.toml").is_file():
+        return None, head
+    return cargo_workspace.workspace(cargo, cwd=base), head
 
 
 def say_verdict(verdict: Verdict) -> int:
@@ -327,14 +310,15 @@ def say_verdict(verdict: Verdict) -> int:
 def judge(cargo: str, scratch: Path) -> int:
     """Measure the head against HEAD^1, and say the verdict.
 
+    A workspace cargo cannot read ends the command at the launcher,
+    with cargo's own status (#2444).
+
     Returns:
-        0 when nothing broke undeclared and every crate was measured;
-        cargo's own status when it cannot read a workspace.
+        0 when nothing broke undeclared and every crate was measured,
+        else 1.
 
     """
-    status, base_document, head = workspaces(cargo, scratch)
-    if status != 0:
-        return status
+    base_document, head = workspaces(cargo, scratch)
     base_members = [] if base_document is None else rust_api.population(base_document)
     head_members = rust_api.population(head)
     judged_base, judged_head = judged(base_members), judged(head_members)

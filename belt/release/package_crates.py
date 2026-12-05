@@ -35,7 +35,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import cargo_workspace, decoded, findings, typed_std
+from belt import cargo_workspace, decoded, findings
 from belt.release import crates_io_members
 
 PACKAGE = Path("target") / "package"
@@ -58,8 +58,7 @@ def cargo(*args: str) -> None:
 
     """
     done = subprocess.run(
-        [typed_std.on_path("cargo"), *args],
-        check=False,
+        ["cargo", *args],
     )
     if done.returncode != 0:
         raise CargoFailedError(done.returncode)
@@ -99,18 +98,13 @@ def changed_unverified(verified: dict[Path, str]) -> list[str]:
 def published() -> list[tuple[str, str]]:
     """Read the members crates.io receives, as the publisher does.
 
+    A read that fails ends the step at the launcher (#2444).
+
     Returns:
         (name, version) per member, in cargo metadata's order.
 
-    Raises:
-        CargoFailedError: cargo metadata failed; it said why.
-
     """
-    try:
-        document = cargo_workspace.workspace("cargo")
-    except cargo_workspace.WorkspaceError as failed:
-        raise CargoFailedError(failed.status) from failed
-    return crates_io_members.members(document)
+    return crates_io_members.members(cargo_workspace.workspace("cargo"))
 
 
 def package(flags: str) -> list[str]:

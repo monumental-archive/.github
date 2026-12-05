@@ -74,7 +74,8 @@ and that suite is `test:pgrx`, which measures each major's run itself
 and holds it to the floor in the gate. `all` therefore leaves the
 extension crates out of the rust leg (their lines would read as zero)
 and names the `pgrx-pgNN` legs `test:pgrx` owns; the `pgrx` selector
-runs `belt pgrx-test measure` for every declared major and prints
+runs test:pgrx's measurement (belt/pgrx_test.py's `test`, in this
+process) for every declared major and prints
 its `pgrx-pgNN <percent>` lines, for `coverage:adopt` and the release
 path, which derive the floor. `pgrx-majors` (#1692) prints the majors
 it measures, one per line, measuring nothing.
@@ -154,7 +155,6 @@ LLVM_WHEN = "(installed with the toolchain, before tasks run — never mid-run)"
 # What --ignore-filename-regex reads specially: cargo-llvm-cov reads it in
 # Rust's regex syntax, and each is escaped to match itself.
 REGEX_META = str.maketrans({c: f"\\{c}" for c in "[]\\.*^$+?(){}|"})
-PGRX_LINE = re.compile(r"pgrx-pg[0-9]+ [0-9.]+")
 NO_SOURCE = re.compile(r"No source for code: '([^']*)'")
 TS_FIGURE = re.compile(r"[0-9.]+")
 EXIT_RED = 1
@@ -199,17 +199,17 @@ def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None
         argv,
         stdout=sys.stderr,
         env=env,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     if done.returncode != 0:
         raise RedError(done.returncode)
 
 
-def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> str:
+def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> bytes:
     """Run a tool and read what it prints; its stderr is this process's.
 
     Returns:
-        Its standard output.
+        Its standard output, as the tool wrote it: a report goes to its
+        loader as bytes (#2478).
 
     Raises:
         RedError: the tool failed, with its status.
@@ -219,9 +219,7 @@ def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> str:
         argv,
         stdin=subprocess.DEVNULL,  # pragma: no mutate -- go cover and llvm-cov read none
         stdout=subprocess.PIPE,
-        text=True,
         env=env,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     if done.returncode != 0:
         raise RedError(done.returncode)
@@ -235,15 +233,13 @@ def quiet(argv: Sequence[str]) -> str:
         What it printed; empty when it is missing or failed.
 
     """
-    found = shutil.which(argv[0])
-    if found is None:
+    if shutil.which(argv[0]) is None:
         return ""
     done = subprocess.run(
-        [found, *argv[1:]],
+        argv,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     return done.stdout if done.returncode == 0 else ""
 
@@ -342,10 +338,10 @@ def tree_facts() -> Tree:
     js = tracked.tracked(*JS_FILES) if in_tree else []
     ts_runner = ""
     if js:
-        status, ts_runner = rust_task.call(coverage_js_runner.main, ["runner", *js])
-        if status != 0:
-            raise RedError
-        ts_runner = ts_runner.strip()
+        try:
+            ts_runner = coverage_js_runner.runner_line(js) or ""
+        except coverage_js_runner.UnreadManifestError as unread:
+            raise RedError from unread
     # The leg measures the repository's own `test` task (#1357 item 2),
     # so a vitest tree with no `test` task has no suite the gate runs: it
     # skips clean, as a Python tree with no `test` task does.
@@ -353,8 +349,10 @@ def tree_facts() -> Tree:
     # The legs the floor's record names (#1666). A floor that cannot be
     # read prints none, and its refusal is coverage:check's to say.
     with contextlib.redirect_stderr(io.StringIO()):
-        _, legs = rust_task.call(coverage_floor.main, ["legs"])
-    recorded = legs.split()
+        try:
+            recorded = list(coverage_floor.gate_legs(coverage_floor.DEFAULT_PATH))
+        except coverage_floor.UnheldError:
+            recorded = []
     # Discovery (ORG_COVERAGE_DISCOVER, coverage:adopt) probes plpgsql
     # wherever a `test` task exists: the suite's run is how a PL/pgSQL leg
     # is first found and recorded.
@@ -417,22 +415,19 @@ def pgrx_surface() -> Surface:
         The extensions' crate names, majors (sorted, once each) and
         directories relative to the workspace root, and cargo's roots.
 
+    A read of cargo's account that fails ends the command at the
+    launcher (#2444).
+
     Raises:
-        RedError: cargo is missing or failed, or named no workspace.
+        RedError: cargo is missing.
 
     """
     cargo = shutil.which("cargo")
     if cargo is None:
         finding(rust_task.NO_CARGO)
         raise RedError
-    try:
-        document = cargo_workspace.workspace(cargo)
-        crates = gate_surface.surface(document, set())
-    except cargo_workspace.WorkspaceError as failed:
-        raise RedError from failed
-    except gate_surface.NotAWorkspaceError as bad:
-        finding(str(bad))
-        raise RedError from bad
+    document = cargo_workspace.workspace(cargo)
+    crates = gate_surface.surface(document, set())
     surface = Surface(
         workspace_root=str(at(document, "workspace_root") or ""),
         target_directory=str(at(document, "target_directory") or ""),
@@ -574,9 +569,7 @@ def lcov_percent(report: Path) -> str:
 
     """
     try:
-        text = report.read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is the 3.15 default, and codec names are case-blind
-        )
+        text = report.read_text()
     except OSError:
         return ""
     found = hit = 0
@@ -650,7 +643,9 @@ def go_leg(leg: Leg) -> list[str]:
         words[COVER_TOTAL].removesuffix("%")
         for words in (
             line.split()
-            for line in read([go, "tool", "cover", f"-func={profile}"]).splitlines()
+            for line in read([go, "tool", "cover", f"-func={profile}"])
+            .decode()
+            .splitlines()
         )
         if len(words) > COVER_TOTAL and words[0].startswith("total:")
     ]
@@ -744,8 +739,8 @@ def rust_leg(leg: Leg, *, export: bool = False) -> list[str]:
 def pgrx_leg() -> list[str]:
     """Call test:pgrx's own measurement of every declared major (belt/pgrx_test.py).
 
-    In this process, with no major asked for. Its leg lines are kept;
-    everything else it prints goes to stderr.
+    In this process, with no major asked for. Its leg lines are its
+    value; everything it prints goes to stderr, so stdout stays data.
 
     Returns:
         The `pgrx-pgNN <percent>` lines.
@@ -754,17 +749,14 @@ def pgrx_leg() -> list[str]:
         RedError: the measurement failed, with its status.
 
     """
-    with overriding({"ORG_PGRX_MAJOR": ""}):
-        status, out = rust_task.call(pgrx_test.main, ["measure"])
-    kept: list[str] = []
-    for line in out.splitlines():
-        if PGRX_LINE.fullmatch(line):
-            kept.append(line)
-        else:
-            say(line)
-    if status != 0:
-        raise RedError(status)
-    return kept
+    with (
+        overriding({"ORG_PGRX_MAJOR": ""}),
+        contextlib.redirect_stdout(sys.stderr),
+    ):
+        try:
+            return pgrx_test.measure(dict(os.environ))
+        except pgrx_test.RefusedError as refused:
+            raise RedError(refused.status) from refused
 
 
 def rust_branches_leg() -> list[str]:
@@ -878,7 +870,6 @@ def py_report(python: str, *args: str) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     out = done.stdout.removesuffix("\n")
     if done.returncode == 0:
@@ -1038,7 +1029,7 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
     else:
         data = coverage_merge.merged_files([task / "lcov.info" for task in tasks])
         document = coverage_merge.summary(data)
-        upload.write_text(coverage_merge.write_lcov(data), encoding="utf-8")
+        upload.write_text(coverage_merge.write_lcov(data))
     lines = number(at(document, "total", "lines", "pct"))
     branches = number(at(document, "total", "branches", "pct"))
     # A total over nothing reads "Unknown", not a number.
@@ -1060,13 +1051,12 @@ def plpgsql_leg(leg: Leg) -> list[str]:
         RedError: it refused.
 
     """
-    status, out = rust_task.call(
-        plpgsql_coverage.main,
-        ["totals", leg.label, str(Path(leg.run) / "plpgsql-coverage")],
-    )
-    if status != 0:
-        raise RedError
-    return out.splitlines()
+    try:
+        return plpgsql_coverage.leg_lines(
+            leg.label, str(Path(leg.run) / "plpgsql-coverage")
+        )
+    except plpgsql_coverage.RefusedError as refused:
+        raise RedError from refused
 
 
 def measure(leg: Leg) -> list[str]:
@@ -1151,7 +1141,6 @@ def upload(leg: Leg) -> list[str]:
     # measurement instead of measuring the same commit again.
     (out / FIGURES).write_text(
         "".join(f"{line}\n" for line in measured),
-        "utf-8",  # pragma: no mutate -- UTF-8 is the 3.15 default, and codec names are case-blind
     )
     files = [str(out / name) for name in REPORTS if (out / name).is_file()]
     legs = [words[0] for words in map(str.split, measured) if words]
@@ -1237,6 +1226,21 @@ def task_named(label: str) -> contextlib.AbstractContextManager[None]:
     return overriding({"MISE_TASK_NAME": os.environ.get("MISE_TASK_NAME") or label})
 
 
+def lines(label: str, selector: str = "all") -> list[str]:
+    """Measure the selected legs, as the task named `label` (#2444).
+
+    What `main` prints, for a belt module that needs the measurement in
+    this process; a measurement that stops raises RedError, its reason
+    printed.
+
+    Returns:
+        The selector's lines.
+
+    """
+    with task_named(label):
+        return selected(label, selector)
+
+
 class Args(argparse.Namespace):
     """The arguments, typed as parsed."""
 
@@ -1263,10 +1267,9 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     try:
-        with task_named(args.label):
-            lines = selected(args.label, args.selector)
+        measured = lines(args.label, args.selector)
     except RedError as err:
         return err.status
-    for line in lines:
+    for line in measured:
         print(line)
     return 0

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_run, gate_cache_key
+from belt import cargo_workspace, coverage_run, gate_cache_key
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -228,14 +228,25 @@ def test_no_task_name_stays_unset(
     assert "MISE_TASK_NAME" not in os.environ
 
 
-@pytest.mark.parametrize("failing", ["STUB_METADATA_FAILS", "STUB_SHOW_ENV_FAILS"])
 @pytest.mark.usefixtures("stubs")
-def test_a_failing_cargo_prints_nothing(
-    failing: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_a_failing_show_env_prints_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Cargo's own failure is red, and no half environment is printed."""
-    monkeypatch.setenv(failing, "1")
+    monkeypatch.setenv("STUB_SHOW_ENV_FAILS", "1")
     assert coverage_run.main(["rust-env", TASK]) == 1
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("stubs")
+def test_a_failing_workspace_read_is_raised_with_its_status(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Cargo's status rides to the launcher (#2444); nothing is printed."""
+    monkeypatch.setenv("STUB_METADATA_FAILS", "1")
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        coverage_run.main(["rust-env", TASK])
+    assert failed.value.status == support.CARGO_FAILED
     assert not capsys.readouterr().out
 
 
@@ -243,10 +254,13 @@ def test_a_failing_cargo_prints_nothing(
 def test_a_metadata_that_is_no_object_is_named(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A metadata answer that is not an object: red, naming it."""
+    """A metadata answer that is not an object: the read's finding and 1."""
     monkeypatch.setenv("STUB_METADATA_ARRAY", "1")
-    assert coverage_run.main(["rust-env", TASK]) == 1
-    assert capsys.readouterr() == ("", f"{TASK}: cargo metadata is not an object\n")
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        coverage_run.main(["rust-env", TASK])
+    assert failed.value.status == 1
+    expected = f"{TASK}: cargo metadata is not a JSON object\n"
+    assert capsys.readouterr() == ("", expected)
 
 
 @pytest.mark.parametrize(

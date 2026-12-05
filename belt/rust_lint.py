@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
+    cargo_workspace,
     clippy_ladder,
     findings,
     rust_suppressions,
@@ -91,7 +92,7 @@ def clippy_pass(argv: Sequence[str]) -> tuple[int, str]:
     ) as proc:
         if proc.stdout is not None:
             for raw in proc.stdout:
-                line = raw.decode("utf-8", "backslashreplace")
+                line = raw.decode(errors="backslashreplace")
                 sys.stdout.write(line)
                 sys.stdout.flush()
                 kept.append(line)
@@ -190,7 +191,6 @@ def format_check(cargo: str, root: str) -> int:
         stderr=subprocess.STDOUT,
         text=True,
         errors="backslashreplace",
-        check=False,
     )
     # Both of rustfmt's config failure modes are WARNINGS that exit 0
     # (measured): an unknown key, and a nightly-only option on a stable
@@ -530,9 +530,12 @@ def lint_root(cargo: str, root: str, flags: list[str]) -> tuple[int, list[str]]:
     status = format_check(cargo, root)
     if status != 0:
         return status, []
-    status, listed = surface(cargo, ("--manifest-path", root))
-    if status != 0:
-        return status, []
+    # Every root is linted past a red one, a root cargo cannot read
+    # among them: its status, and the next root.
+    try:
+        listed = surface(cargo, ("--manifest-path", root))
+    except cargo_workspace.WorkspaceError as failed:
+        return failed.status, []
     if not listed:
         findings.finding(
             root, "a Cargo.toml is tracked but cargo metadata names no workspace member"
@@ -672,9 +675,10 @@ def fix_root(cargo: str, root: str, flags: list[str]) -> int:
     # Same derivation as the gate leg, for the same reason: this leg's
     # mirror of #726 is the POPULATION, and a population computed twice
     # is two populations (#813).
-    status, found = surface(cargo, ("--manifest-path", root))
-    if status != 0:
-        return status
+    try:
+        found = surface(cargo, ("--manifest-path", root))
+    except cargo_workspace.WorkspaceError as failed:
+        return failed.status
     pairs, majors = pgrx_pairs(found)
     return fix_workspace(cargo, root, found, pairs, (majors, flags))
 
