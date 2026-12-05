@@ -735,12 +735,12 @@ jobs:
   # The stream has moved, so the levels are re-judged now (#2397): on
   # a stream the level judge reads the digest the rolling tag names,
   # and `tag` is the job that moves it. The job starts the caller's
-  # own `level.yml` by dispatch, one of the two events `github.token`
+  # level workflow by dispatch, one of the two events `github.token`
   # may raise, so the level run is its own run, with its own
-  # concurrency group and its own report job. It runs no caller code
-  # and holds `actions: write` alone. A consequence of the publish, so
-  # it sits behind the commit point like the tag it follows; the
-  # report job needs it, which a `record` job may not be (#349).
+  # concurrency group and its own report job. `lint:release-phases`
+  # holds every publish and attest job to this job's `needs:`. It runs
+  # no caller code and holds `actions: write` alone; the workflow is
+  # named, not its file, as in publish.yml.
   # phase: publish
   level:
     name: Re-judge the levels
@@ -761,7 +761,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: >-
-          gh workflow run level.yml --repo "${GITHUB_REPOSITORY}"
+          gh workflow run slsa-levels --repo "${GITHUB_REPOSITORY}"
           --ref "${DEFAULT_BRANCH}"
 
       # This job's findings records, for the report job (#1933).

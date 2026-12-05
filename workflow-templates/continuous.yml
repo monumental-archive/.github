@@ -1,7 +1,7 @@
 # The continuous archetype: digest publish on merge, weekly rebuild, no
 # tags, no versions. For repositories whose artifact's "version" is its
 # pin set (monumental-archive-db). The shared workflow's last act is to
-# start this repository's `level.yml`, so the levels are re-judged
+# start this repository's level workflow, so the levels are re-judged
 # when the stream moves (#2397).
 ---
 name: continuous

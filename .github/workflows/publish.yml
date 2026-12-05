@@ -65,7 +65,10 @@
 # `lint:release-phases` enforces the shape: exactly one marker per job,
 # one commit-point whose needs equal `guard` plus every prove job —
 # equality, so a proof added without wiring reddens instead of silently
-# not gating — and no publish or attest job whose needs bypass it. The shape exists because it was
+# not gating — no publish or attest job whose needs bypass it, and
+# one `level` job that every publish and attest job is behind, so the
+# levels are re-judged once and last (#2397). The shape exists because
+# it was
 # violated: on lab v0.20.0 the SBOM/triage gate failed at 18:26:58 and
 # npm publish started eleven seconds later, because nothing publish-side
 # depended on it — the graph raced and the org had merely been winning.
@@ -1949,6 +1952,51 @@ jobs:
       version: ${{ needs.guard.outputs.version }}
     secrets:
       zenodo-token: ${{ secrets.zenodo-token }}
+
+  # The release is attached, so the levels are re-judged now (#2368,
+  # #2397): the job starts the caller's level workflow by dispatch, one
+  # of the two events `github.token` may raise, so the level run is its
+  # own run, with its own concurrency group and its own report job. It
+  # needs every job that follows `attach`, so the judge reads the
+  # release once nothing is still writing evidence about it, and it
+  # runs whenever the release went public, whatever a later job did:
+  # the board says what is published. `lint:release-phases` holds every
+  # publish and attest job to this job's `needs:`, so a class added
+  # above wires itself in or reddens. A rehearsal attaches nothing and
+  # starts nothing. It runs no caller code and holds `actions: write`
+  # alone; the workflow is named, not its file, because the canon's own
+  # stub is `self-level.yml`.
+  # phase: publish
+  level:
+    name: Re-judge the levels
+    needs:
+      - commit-point
+      - attach
+      - vsa
+      - vsa-wasm
+      - vsa-binaries
+      - vsa-go
+      - vsa-source
+      - vsa-extensions
+      - vsa-image
+      - vsa-extension-images
+      - doi
+    if: ${{
+        !cancelled() && needs.commit-point.result == 'success'
+        && needs.attach.result == 'success' && !inputs.dry-run
+      }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts the caller's level workflow
+    steps:
+      - name: Re-judge the levels now the release is attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: >-
+          gh workflow run slsa-levels --repo "${GITHUB_REPOSITORY}"
+          --ref "${DEFAULT_BRANCH}"
 
   # A tag is immutable, so a publish that dies spends its version number
   # and leaves the draft `belt tag-release` cut sitting there — the

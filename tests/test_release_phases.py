@@ -1,6 +1,6 @@
 """Table tests for lint:release-phases and its helper (#349, #1280, #2191).
 
-The barrier's eight rules are belt/release_phases.py. Every row but two
+The barrier's nine rules are belt/release_phases.py. Every row but two
 calls its `main` in this process, in a planted tree, and asserts the
 exit status and the whole of stdout and stderr: a planted row scored
 on exit alone can pass for the wrong reason (another rule tripping
@@ -84,6 +84,13 @@ jobs:
 TAG_NEEDS
     if: ${{ needs.commit-point.result == 'success' }}
     uses: ./.github/workflows/tag-images.yml # zizmor: ignore[self-repository]
+  # phase: publish
+  level:
+    needs:
+      - commit-point
+      - attach
+      - tag-extension-images
+    if: ${{ needs.commit-point.result == 'success' }}
 """
 
 # The continuous shape: no attach, a signing job, and the tag job.
@@ -116,6 +123,13 @@ jobs:
 TAG_NEEDS
     if: ${{ needs.commit-point.result == 'success' }}
     uses: ./.github/workflows/tag-images.yml # zizmor: ignore[self-repository]
+  # phase: publish
+  level:
+    needs:
+      - commit-point
+      - sign
+      - tag
+    if: ${{ needs.commit-point.result == 'success' }}
 """
 
 # The fixture graph with its tag job wired correctly: every red row
@@ -284,7 +298,7 @@ def test_a_red_graph_is_red_through_the_task(tree: Tree) -> None:
     tree.plant(fixture_graph("commit-point", "sign", graph=STREAM), CONTINUOUS)
     done = tree.task()
     same(done.returncode, release_phases.EXIT_RED)
-    same(done.stdout.splitlines(), intact(6, CONTINUOUS))
+    same(done.stdout.splitlines(), intact(7, CONTINUOUS))
     same(
         done.stderr.splitlines(),
         red(
@@ -300,11 +314,11 @@ def test_a_red_graph_is_red_through_the_task(tree: Tree) -> None:
     [
         pytest.param(PUBLISH, REAL_PUBLISH, None, id="the canon's publish graph"),
         pytest.param(CONTINUOUS, REAL_CONTINUOUS, None, id="the canon's stream graph"),
-        pytest.param(PUBLISH, GOOD, 6, id="a tag job needing attach"),
+        pytest.param(PUBLISH, GOOD, 7, id="a tag job needing attach"),
         pytest.param(
             CONTINUOUS,
             fixture_graph("commit-point", "sign", graph=STREAM),
-            6,
+            7,
             id="a stream tag job needing its signer",
         ),
         pytest.param(
@@ -313,7 +327,7 @@ def test_a_red_graph_is_red_through_the_task(tree: Tree) -> None:
                 "    needs:\n      - guard\n      - repro-gate\n",
                 "    needs: [guard, repro-gate]\n",
             ),
-            6,
+            7,
             id="needs as a flow list",
         ),
         pytest.param(
@@ -321,7 +335,7 @@ def test_a_red_graph_is_red_through_the_task(tree: Tree) -> None:
             planted(
                 "  # phase: admit\n", "  # Prose above the marker.\n  # phase: admit\n"
             ),
-            6,
+            7,
             id="a marker under prose",
         ),
     ],
@@ -503,6 +517,43 @@ RED = [
         ],
         id="a job needing a record",
     ),
+    pytest.param(
+        planted(
+            "  # phase: publish\n  level:\n    needs:\n      - commit-point\n"
+            "      - attach\n      - tag-extension-images\n"
+            "    if: ${{ needs.commit-point.result == 'success' }}\n",
+            "",
+        ),
+        ["no level job — nothing re-judges the levels after this publish (#2397)"],
+        id="no level job",
+    ),
+    pytest.param(
+        planted(
+            "      - attach\n      - tag-extension-images\n",
+            "      - attach\n",
+        ),
+        [
+            (
+                "level cannot reach publish job tag-extension-images through needs"
+                " — the levels would be re-judged before it finishes (#2397)"
+            )
+        ],
+        id="a publish job the level job does not follow",
+    ),
+    pytest.param(
+        planted(
+            "      - vsa-extension-images\n      - doi\n",
+            "      - vsa-extension-images\n",
+            REAL_PUBLISH,
+        ),
+        [
+            (
+                "level cannot reach attest job doi through needs"
+                " — the levels would be re-judged before it finishes (#2397)"
+            )
+        ],
+        id="the canon's level job without doi",
+    ),
 ]
 
 
@@ -535,14 +586,6 @@ STREAM_RED = (
             fixture_graph("commit-point", "assemble", graph=STREAM),
             id="a non-signer",
         ),
-        pytest.param(
-            planted(
-                "      - assemble\n      - commit-point\n      - sign\n",
-                "      - assemble\n      - commit-point\n",
-                REAL_CONTINUOUS,
-            ),
-            id="the canon's stream tag job without sign",
-        ),
     ],
 )
 def test_a_stream_tag_job_not_after_its_signer_is_red(
@@ -554,6 +597,31 @@ def test_a_stream_tag_job_not_after_its_signer_is_red(
     same(status, release_phases.EXIT_RED)
     same(out, [])
     same(err, red(STREAM_RED, name=CONTINUOUS))
+
+
+def test_the_canons_stream_tag_job_without_sign_is_red(tree: Tree) -> None:
+    """The real stream graph, the tag job's sign edge dropped.
+
+    The level job follows `sign` only through `tag`, so the same cut
+    takes the signer out from behind it and both rules name it.
+    """
+    text = planted(
+        "      - assemble\n      - commit-point\n      - sign\n",
+        "      - assemble\n      - commit-point\n",
+        REAL_CONTINUOUS,
+    )
+    status, out, err = tree.judged(tree.plant(text, CONTINUOUS))
+    same(status, release_phases.EXIT_RED)
+    same(out, [])
+    same(
+        err,
+        red(
+            STREAM_RED,
+            "level cannot reach attest job sign through needs"
+            " — the levels would be re-judged before it finishes (#2397)",
+            name=CONTINUOUS,
+        ),
+    )
 
 
 @pytest.mark.parametrize(
