@@ -289,9 +289,9 @@ def levels(tree: Tree) -> list[str]:
 
     """
     stub = next(
-        (w for w in tree.workflows if LEVEL_CALL.search(tree.workflow_text(w))), ""
+        (w for w in tree.workflows if LEVEL_CALL.search(tree.workflow_text(w))), None
     )
-    if not stub:
+    if stub is None:
         return []
     raw = f"https://raw.githubusercontent.com/{tree.org_path}/levels"
     name = tree.org_path.partition("/")[2]
@@ -589,7 +589,7 @@ def registries(tree: Tree, canon: Path) -> list[str]:
                 " ('crates <name>')"
             )
             raise RefusedError(msg)
-        shields += [
+        shields = [
             (
                 f"[![crates.io](https://img.shields.io/crates/v/{crate}.svg)]"
                 f"(https://crates.io/crates/{crate})"
@@ -679,8 +679,8 @@ def statics(tree: Tree) -> list[str]:
         if key != "static":
             continue
         rest = rest.strip()
-        label, eq, message = rest.partition("=")
-        if not path or not eq or not label or not message:
+        label, _, message = rest.partition("=")
+        if not label or not message:
             msg = (
                 "malformed static line — want 'static <path> <label>=<message>':"
                 f" static {path} {rest}"
@@ -737,7 +737,7 @@ def block(config: dict[str, object]) -> list[str]:
     lines += coverage(tree)
     cited = has("CITATION.cff")
     lines += doi(tree, cited=cited) + release(tree)
-    canon = os.environ.get("ORG_CANON_DIR", "")
+    canon = os.environ.get("ORG_CANON_DIR")
     if not canon:
         raise RefusedError(identity.NO_BELT)
     published = registries(tree, Path(canon))

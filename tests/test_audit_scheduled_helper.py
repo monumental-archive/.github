@@ -15,6 +15,7 @@ belt's real config: mise is a stand-in first on PATH
 (support.mise_stub) listing what the row names.
 """
 
+import itertools
 import os
 import subprocess
 import sys
@@ -375,3 +376,130 @@ def test_unenumerable_own_tasks_are_red(
             "  audit set, which would read as 'this repository defines none'",
         ],
     )
+
+
+def test_own_tasks_some_unrun_are_red_each_named(
+    helper_state: Helper,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A workflow runs one own task of three: red, the other two named."""
+    rel = helper_state.plant("a.yml", "run: mise run audit:third\n")
+    helper_state.enter(monkeypatch, "audit:custom", "audit:other", "audit:third")
+    status = audit_scheduled.main([rel])
+    out, err = capfd.readouterr()
+    same((status, out), (audit_scheduled.EXIT_RED, ""))
+    same(
+        err.splitlines(),
+        [
+            (
+                "lint:audit-scheduled: repo-defined audit task(s) no workflow"
+                " runs: audit:custom audit:other"
+            ),
+            "  wire the own-audits stub (workflow-templates/own-audits.yml), which",
+            (
+                "  calls repo-own-audits.yml and runs every audit:* this repository"
+                " defines,"
+            ),
+            "  or run each from a workflow here — or delete the task. A check",
+            "  nobody runs is a claim, not a check (#358 seam 1, #704).",
+        ],
+    )
+
+
+def test_no_own_task_never_asks_for_the_canon(
+    helper_state: Helper,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Workflows and no own task: the identity is never read, so none is owed."""
+    rel = helper_state.plant("a.yml", "run: true\n")
+    helper_state.enter(monkeypatch)
+    monkeypatch.setenv("ORG_CANON_DIR", str(helper_state.tmp))
+    status = audit_scheduled.main([rel])
+    out, err = capfd.readouterr()
+    same((status, err), (0, ""))
+    same(out.splitlines(), [NONE_OWN])
+
+
+def test_the_config_is_asked_of_the_working_tree(
+    helper_state: Helper,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A GIT_DIR naming another repository does not hide the tree's config."""
+    helper_state.config('[tasks."lint:x"]\nrun = "x"\n')
+    other = helper_state.tmp / "other"
+    other.mkdir()
+    git = support.tool("git")
+    subprocess.run([git, "init", "-q"], cwd=other, env=helper_state.env, check=True)
+    helper_state.enter(monkeypatch)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    status = audit_scheduled.main([])
+    _out, err = capfd.readouterr()
+    same(status, audit_scheduled.EXIT_RED)
+    broken = (
+        "lint:audit-scheduled: zero belt audit tasks enumerated — the grep is broken"
+    )
+    same(err.splitlines(), [broken])
+
+
+def test_a_bad_call_names_the_command(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The usage error names `belt audit-scheduled`."""
+    with pytest.raises(SystemExit) as ended:
+        audit_scheduled.main(["--x"])
+    _out, err = capfd.readouterr()
+    same(ended.value.code, 2)
+    assert err.startswith("usage: belt audit-scheduled "), err
+
+
+def test_each_line_is_flushed_as_it_is_printed(
+    helper_state: Helper,
+    monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """The belt half's line and the no-own line each reach the log at once."""
+    helper_state.config(CONFIG)
+    rel = helper_state.plant(
+        "x.yml", "run: mise run audit:fuzz\nrun: mise run audit:fuzz-long\n"
+    )
+    helper_state.enter(monkeypatch)
+    out = flushed()
+    status = audit_scheduled.main([rel])
+    same(status, 0)
+    belt = "lint:audit-scheduled: 2 belt audit task(s), every one scheduled\n"
+    same(out.at, [belt, f"{belt}{NONE_OWN}\n"])
+
+
+@pytest.mark.parametrize(
+    ("callers", "line"),
+    [
+        pytest.param(
+            {"own.yml": "    uses: ./.github/workflows/repo-own-audits.yml\n"},
+            "1 repo-defined audit task(s), collected by repo-own-audits.yml",
+            id="collected",
+        ),
+        pytest.param(
+            {"a.yml": "run: mise run audit:custom\n"},
+            "1 repo-defined audit task(s), each run by a workflow here",
+            id="each run",
+        ),
+    ],
+)
+def test_the_own_half_line_is_flushed(
+    helper_state: Helper,
+    monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
+    callers: dict[str, str],
+    line: str,
+) -> None:
+    """The own half's green line reaches the log as it is printed."""
+    names = list(itertools.starmap(helper_state.plant, callers.items()))
+    helper_state.enter(monkeypatch, "audit:custom")
+    out = flushed()
+    status = audit_scheduled.main(names)
+    same(status, 0)
+    same(out.at[-1:], [f"lint:audit-scheduled: {line}\n"])
+    same(out.getvalue(), f"lint:audit-scheduled: {line}\n")

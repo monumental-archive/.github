@@ -14,15 +14,19 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import subprocess
 import sys
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import audit_drafts
+from belt.release import forge
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from tests import support
@@ -402,3 +406,359 @@ def test_no_gh_is_a_refusal(walk: Walk, monkeypatch: pytest.MonkeyPatch) -> None
     status, _, err = walk.run()
     assert status == 1
     assert err == f"{TASK}: gh missing\n"
+
+
+# The readers, the probe and the walk one by one, in process (#1872).
+ENDPOINT = "repos/example/canon/releases"
+
+
+class Forge:
+    """A stand-in for `forge.gh`: the calls it saw, one fixed answer."""
+
+    def __init__(self, status: int, stdout: str) -> None:
+        """Answer every call with this status and output."""
+        self.status = status
+        self.stdout = stdout
+        self.calls: list[tuple[str, ...]] = []
+
+    def gh(
+        self, *args: str, capture: bool = True, stdin: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Record the call; answer it.
+
+        Returns:
+            The fixed answer.
+
+        """
+        del capture, stdin
+        self.calls.append(args)
+        return subprocess.CompletedProcess(list(args), self.status, self.stdout, "")
+
+
+def answer(monkeypatch: pytest.MonkeyPatch, status: int, stdout: str) -> Forge:
+    """Stand a Forge in for `forge.gh`.
+
+    Returns:
+        The stand-in.
+
+    """
+    stand_in = Forge(status, stdout)
+    monkeypatch.setattr(forge, "gh", stand_in.gh)
+    return stand_in
+
+
+def test_a_listing_is_read_whole_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One paginated, slurped call; every page's objects, in order."""
+    stand_in = answer(monkeypatch, 0, '[[{"a": 1}], [{"b": 2}, {"c": 3}]]')
+    got = audit_drafts.listed(ENDPOINT)
+    want: list[dict[str, object]] = [{"a": 1}, {"b": 2}, {"c": 3}]
+    assert got == want
+    calls: list[tuple[str, ...]] = [("api", ENDPOINT, "--paginate", "--slurp")]
+    assert stand_in.calls == calls
+
+
+@pytest.mark.parametrize(
+    ("status", "stdout", "cause"),
+    [
+        pytest.param(1, "", None, id="the call failed"),
+        pytest.param(0, "{}", f"{ENDPOINT} is not a list", id="not a list"),
+        pytest.param(0, "[1]", f"{ENDPOINT} is not a list", id="a page not a list"),
+        pytest.param(0, "[[1]]", f"{ENDPOINT} is not an object", id="an item"),
+    ],
+)
+def test_an_unreadable_listing_is_blind_naming_it(
+    monkeypatch: pytest.MonkeyPatch, status: int, stdout: str, cause: str | None
+) -> None:
+    """Every refusal names the endpoint, and the decoder's own words name it."""
+    answer(monkeypatch, status, stdout)
+    with pytest.raises(audit_drafts.BlindError) as blind:
+        audit_drafts.listed(ENDPOINT)
+    assert str(blind.value) == ENDPOINT
+    context = blind.value.__context__
+    assert (None if context is None else str(context)) == cause
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        pytest.param({"tag_name": "v1", "draft": True}, id="no creation time"),
+        pytest.param(
+            {"draft": True, "created_at": "2026-01-01T00:00:00Z"}, id="no tag"
+        ),
+        pytest.param(
+            {"tag_name": "v1", "created_at": "2026-01-01T00:00:00Z", "body": 1},
+            id="a body not text",
+        ),
+    ],
+)
+def test_a_release_of_the_wrong_shape_is_blind_naming_the_endpoint(
+    monkeypatch: pytest.MonkeyPatch, item: dict[str, object]
+) -> None:
+    """The refusal and the decoder's words both name the listing."""
+
+    def listed(_endpoint: str) -> list[dict[str, object]]:
+        return [item]
+
+    monkeypatch.setattr(audit_drafts, "listed", listed)
+    with pytest.raises(audit_drafts.BlindError) as blind:
+        audit_drafts.releases("example/canon")
+    assert str(blind.value) == ENDPOINT
+    assert str(blind.value.__context__) == f"{ENDPOINT} is not a string"
+
+
+def test_the_probe_asks_for_a_marked_draft_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The create call, every argument: a draft, its name, its marked body."""
+    calls: list[tuple[str, ...]] = []
+
+    def api(what: str, *args: str, stdin: str | None = None) -> str:
+        del stdin
+        calls.append((what, *args))
+        return "4242"
+
+    def releases(_repo: str) -> list[audit_drafts.Release]:
+        tag = calls[0][5].removeprefix("tag_name=")
+        return [audit_drafts.Release(tag=tag, draft=True, created=0, recorded=True)]
+
+    monkeypatch.setattr(forge, "api", api)
+
+    def quietly(*_args: str) -> bool:
+        return True
+
+    monkeypatch.setattr(forge, "quietly", quietly)
+    monkeypatch.setattr(audit_drafts, "releases", releases)
+    audit_drafts.probe(PROBE_REPO, "20260102030405")
+    tag = f"audit-visibility-probe-20260102030405-{os.getpid()}"
+    want: list[tuple[str, ...]] = [
+        (
+            f"create the visibility probe in {PROBE_REPO}",
+            f"repos/{PROBE_REPO}/releases",
+            "-X",
+            "POST",
+            "-f",
+            f"tag_name={tag}",
+            "-f",
+            "name=audit:drafts visibility probe",
+            "-f",
+            f"body={audit_drafts.PROBE_BODY}",
+            "-F",
+            "draft=true",
+            "--jq",
+            ".id",
+        )
+    ]
+    assert calls == want
+
+
+@pytest.mark.parametrize(
+    "faults",
+    [
+        pytest.param(("probe-refused",), id="not made"),
+        pytest.param(("blind",), id="not seen"),
+        pytest.param(("delete-refused",), id="not deleted"),
+    ],
+)
+def test_a_failed_probe_names_its_repository(
+    walk: Walk, faults: tuple[str, ...]
+) -> None:
+    """Each way the probe fails raises naming the repository it ran in."""
+    for fault in faults:
+        walk.switch(fault)
+    with pytest.raises(audit_drafts.BlindError) as blind:
+        audit_drafts.probe(PROBE_REPO, "s")
+    assert str(blind.value) == PROBE_REPO
+
+
+def test_a_blind_token_says_all_of_it(walk: Walk) -> None:
+    """The whole finding a filtered listing earns, word for word."""
+    walk.switch("blind")
+    with pytest.raises(audit_drafts.BlindError):
+        audit_drafts.probe(PROBE_REPO, "s")
+    _out, err = walk.capfd.readouterr()
+    tag = f"audit-visibility-probe-s-{os.getpid()}"
+    assert err.splitlines() == [
+        f"{TASK}: this token cannot see draft releases.",
+        f"  The probe draft {PROBE_REPO}@{tag} was created and GitHub's own",
+        "  release listing did not return it — the listing is being filtered, and",
+        "  an empty listing from a filtered token is indistinguishable from a",
+        "  clean org (#604). Refusing to report a count nobody could trust.",
+        "  Fix the token grant (Contents: read on every audited repository), not",
+        "  this check: no permission bit is a proof of visibility, so there is",
+        "  nothing here to loosen.",
+    ]
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        pytest.param(
+            [draft("v1.0.0", dt.timedelta(days=9), "notes")], id="another draft"
+        ),
+        pytest.param(None, id="a listing that errors"),
+    ],
+)
+def test_only_the_probe_itself_is_a_sighting(
+    walk: Walk, listing: list[dict[str, object]] | None
+) -> None:
+    """Another draft, or a listing that errors, never proves visibility.
+
+    gh's own complaint about the failed listing goes to stderr first.
+    """
+    walk.switch("blind")
+    walk.releases("canon", listing)
+    with pytest.raises(audit_drafts.BlindError):
+        audit_drafts.probe(PROBE_REPO, "s")
+    _out, err = walk.capfd.readouterr()
+    blind = f"{TASK}: this token cannot see draft releases."
+    assert blind in err.splitlines(), err
+
+
+def test_a_blind_listing_is_asked_three_times_two_pauses_between(
+    walk: Walk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read-after-write hygiene: a pause between attempts, none after the last."""
+    pauses: list[float] = []
+    monkeypatch.setattr(audit_drafts, "PAUSE", 0.5)
+    monkeypatch.setattr(audit_drafts, "time", SimpleNamespace(sleep=pauses.append))
+    walk.switch("blind")
+    with pytest.raises(audit_drafts.BlindError):
+        audit_drafts.probe(PROBE_REPO, "s")
+    assert pauses == [0.5, 0.5]
+
+
+@pytest.mark.parametrize(
+    ("repos", "cause"),
+    [
+        pytest.param(None, None, id="unreadable"),
+        pytest.param([], None, id="empty"),
+        pytest.param([{"fork": False}], f"{OWNER} is not a string", id="unnamed"),
+    ],
+)
+def test_a_population_it_cannot_take_names_the_org(
+    walk: Walk, repos: list[dict[str, object]] | None, cause: str | None
+) -> None:
+    """Each refusal of the org listing raises naming the org."""
+    walk.org(repos)
+    with pytest.raises(audit_drafts.BlindError) as blind:
+        audit_drafts.population(OWNER)
+    assert str(blind.value) == OWNER
+    context = blind.value.__context__
+    decoder = None if isinstance(context, audit_drafts.BlindError) else context
+    assert (None if decoder is None else str(decoder)) == cause
+
+
+MOMENT = dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
+
+
+def at(moment: dt.datetime) -> str:
+    """Write a moment as the forge writes it.
+
+    Returns:
+        ISO 8601, UTC, with a Z.
+
+    """
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_the_probe_is_stamped_with_the_walk_moment(walk: Walk) -> None:
+    """The probe's tag carries the moment to the second, then the pid."""
+    walk.switch("blind")
+    status = audit_drafts.walk(OWNER, PROBE_REPO, MOMENT)
+    _out, err = walk.capfd.readouterr()
+    assert status == 1
+    tag = f"audit-visibility-probe-20260102030405-{os.getpid()}"
+    assert f"  The probe draft {PROBE_REPO}@{tag} was created" in err, err
+
+
+def test_a_release_before_a_draft_does_not_end_the_repository(walk: Walk) -> None:
+    """A published release listed first: the old draft after it is judged."""
+    walk.releases(
+        "canon",
+        [
+            {"tag_name": "v1.0.0", "draft": False, "created_at": at(MOMENT)},
+            draft("v1.1.0", dt.timedelta(days=3, hours=1), "notes"),
+        ],
+    )
+    status, _out, err = walk.run()
+    assert status == 1
+    assert "  canon@v1.1.0 — draft for 3d, no draft-record\n" in err, err
+
+
+def test_each_draft_is_counted(walk: Walk) -> None:
+    """Two recorded and two in flight are two of each, not one."""
+    marked = "<!-- draft-record: burn -->"
+    walk.releases(
+        "canon",
+        [
+            draft("v1.0.0", dt.timedelta(days=40), marked),
+            draft("v1.1.0", dt.timedelta(days=30), marked),
+            draft("v1.2.0", dt.timedelta(hours=2)),
+            draft("v1.3.0", dt.timedelta(hours=1)),
+        ],
+    )
+    status, out, err = walk.run()
+    assert status == 0, err
+    assert out == (
+        f"{TASK}: visibility proven in {PROBE_REPO}, 1 repo(s) walked,"
+        " 4 draft(s): 2 recorded, 2 in flight\n"
+    )
+
+
+def test_a_draft_exactly_a_day_old_is_still_in_flight(walk: Walk) -> None:
+    """The grace includes its last second."""
+    walk.releases(
+        "canon",
+        [
+            {
+                "tag_name": "v1.0.0",
+                "draft": True,
+                "created_at": at(MOMENT - dt.timedelta(seconds=audit_drafts.GRACE)),
+            }
+        ],
+    )
+    status = audit_drafts.walk(OWNER, PROBE_REPO, MOMENT)
+    out, err = walk.capfd.readouterr()
+    assert status == 0, err
+    assert out.endswith("1 draft(s): 0 recorded, 1 in flight\n"), out
+
+
+@pytest.mark.usefixtures("walk")
+def test_the_count_is_flushed_as_it_is_printed(
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """The walk's one line reaches the log before anything after it."""
+    out = flushed()
+    assert audit_drafts.main([]) == 0
+    assert out.at[-1:] == [out.getvalue()]
+    assert out.getvalue().startswith(f"{TASK}: visibility proven in {PROBE_REPO}")
+
+
+def test_the_help_names_the_command_and_what_it_does(
+    walk: Walk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, for `belt audit-drafts`, the docstring's head."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        audit_drafts.main(["--help"])
+    out, _err = walk.capfd.readouterr()
+    assert ended.value.code == 0
+    assert out == (
+        "usage: belt audit-drafts [-h]\n\n"
+        "Every draft release org-wide explains itself, or the walk says which.\n\n"
+        "options:\n  -h, --help  show this help message and exit\n"
+    )
+
+
+@pytest.mark.usefixtures("walk")
+def test_the_walk_is_timed_in_utc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The command hands the walk an aware moment, in UTC."""
+    moments: list[dt.datetime] = []
+
+    def record(_owner: str, _repo: str, now: dt.datetime) -> int:
+        moments.append(now)
+        return 0
+
+    monkeypatch.setattr(audit_drafts, "walk", record)
+    assert audit_drafts.main([]) == 0
+    assert [m.tzinfo for m in moments] == [dt.UTC]

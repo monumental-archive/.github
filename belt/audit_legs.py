@@ -227,7 +227,7 @@ def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
         except decoded.UndecodableError as err:
             msg = f"{FUZZ_MANIFEST}: {err}"
             raise decoded.UndecodableError(msg) from None
-        found += [
+        found = [
             {"kind": "rust", "target": name, "leg": leg_name(name)} for name in names
         ]
     modules = [
@@ -353,7 +353,8 @@ def refine(
     """
     reasons = dict(reasons)
     for job, (holds, empty) in REFINES.get(workflow, {}).items():
-        if reasons.get(job, "").startswith("applies") and not holds(root, tracked):
+        applying = job in reasons and reasons[job].startswith("applies")
+        if applying and not holds(root, tracked):
             reasons[job] = f"skipped: {empty}"
     return reasons
 

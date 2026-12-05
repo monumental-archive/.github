@@ -1235,3 +1235,192 @@ def test_a_shield_outside_the_block_is_red(
             ),
         ),
     )
+
+
+# The helpers one by one, and each printed line flushed (#1872).
+def test_a_refusal_reads_as_its_message() -> None:
+    """The exception's text is the finding's message, not its detail."""
+    same(str(badges.RefusedError("the message", "a detail")), "the message")
+
+
+def test_tracked_is_asked_of_the_working_tree(
+    planted: Planted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A GIT_DIR naming another repository does not hide the tree's files."""
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run([GIT, "init", "-q"], cwd=other, env=planted.env, check=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert badges.has("REUSE.toml")
+
+
+@pytest.mark.usefixtures("planted")
+def test_a_tracked_file_gone_from_disk_reads_empty() -> None:
+    """A file the working tree deleted reads as no text."""
+    same(badges.read("deleted.md"), "")
+
+
+@pytest.mark.usefixtures("planted")
+def test_no_state_file_is_no_lines() -> None:
+    """No tracked .badge-states: no line at all."""
+    same(badges.States.load(), badges.States(()))
+
+
+def test_a_level_shield_names_everything_after_the_owner(planted: Planted) -> None:
+    """The levels path is the download location less its owner."""
+    planted.write("l.yml", "    uses: x/workflows/level.yml@v1\n      tracks: build\n")
+    tree = badges.Tree("o/r/x", badges.States(()), ["l.yml"])
+    raw = "https://raw.githubusercontent.com/o/r/x/levels"
+    enc = f"{raw}/r/x/build.shield.json".replace(":", "%3A").replace("/", "%2F")
+    same(
+        badges.levels(tree),
+        [
+            (
+                f"[![SLSA build](https://img.shields.io/endpoint?url={enc})]"
+                f"({raw}/r/x/build.report.json)"
+            )
+        ],
+    )
+
+
+def test_the_doi_is_read_line_by_line(render: Render) -> None:
+    """A field after the concept DOI is not read as it."""
+    citation = "identifiers:\n  - type: doi\n    value: 10.5281/zenodo.1\ntitle: x\n"
+    block = clean(render({"CITATION.cff": citation}))
+    doi = (
+        "[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.1.svg)]"
+        "(https://doi.org/10.5281/zenodo.1)"
+    )
+    assert doi in block
+
+
+def test_each_stub_states_its_classes_unquoted(planted: Planted) -> None:
+    """Both stubs' `classes:`, each without its quotes, space-joined."""
+    planted.write(PUBLISH, '      classes: "rust-crate"\n')
+    planted.write(".github/workflows/self-publish.yml", "      classes: 'oci-image'\n")
+    same(badges.classes(), " rust-crate oci-image")
+
+
+def test_a_crate_image_is_read_from_either_stub(planted: Planted) -> None:
+    """Only self-publish.yml, single-quoted, nested: its basename, lowercased."""
+    planted.write(
+        ".github/workflows/self-publish.yml",
+        "      extension-crate-dir: 'crates/pg/Edtf-Pg'  # the crate\n",
+    )
+    same(badges.crate_images(), ["edtf-pg"])
+
+
+@pytest.mark.usefixtures("planted")
+def test_the_org_is_read_from_the_canon_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The canon handed in is the one read, ORG_CANON_DIR or not."""
+    monkeypatch.delenv("ORG_CANON_DIR")
+    want = badges.Org(
+        identity.field("owner", CANON), identity.field("shield-ghcr", CANON)
+    )
+    same(badges.Org.load(CANON), want)
+
+
+def test_the_registries_read_the_canon_named(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An image's org comes from the canon handed in, ORG_CANON_DIR or not."""
+    planted.write(PUBLISH, publish("oci-image"))
+    monkeypatch.delenv("ORG_CANON_DIR")
+    tree = badges.Tree(f"monumental-archive/{DB}", badges.States(()), [])
+    same(badges.registries(tree, CANON), [ghcr(DB)])
+
+
+def test_a_ghcr_state_with_no_image_class_renders_nothing(render: Render) -> None:
+    """A crate and no image: the `ghcr` line has nothing to add to."""
+    files = {PUBLISH: publish("rust-crate"), ".badge-states": "crates c\nghcr x\n"}
+    same(ghcr_lines(clean(render(files))), list[str]())
+
+
+def test_an_image_and_an_extension_render_both(render: Render) -> None:
+    """oci-image's repository image, then the extension's crate image."""
+    extra = "      extension-crate-dir: crates/ext\n"
+    files = {PUBLISH: publish("oci-image pgrx-extension", extra)}
+    same(ghcr_lines(clean(render(files))), [ghcr(DB), ghcr("ext")])
+
+
+def test_a_static_message_keeps_its_equals_signs(render: Render) -> None:
+    """The label ends at the first `=`; the message keeps any after it."""
+    files = {"docs/size.md": "x\n", ".badge-states": "static docs/size.md k=a=b\n"}
+    block = clean(render(files))
+    assert "[![k](https://img.shields.io/badge/k-a=b-blue)](docs/size.md)" in block
+
+
+def test_the_workflows_are_listed_from_the_working_tree(
+    render: Render, tmp_path: Path, planted: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A GIT_DIR naming another repository does not hide the level stub."""
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run([GIT, "init", "-q"], cwd=other, env=planted.env, check=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    stub = "jobs:\n  l:\n    uses: x/workflows/level.yml@v1\n      tracks: build\n"
+    block = clean(render({".github/workflows/l.yml": stub}))
+    same(len([line for line in block if line.startswith("[![SLSA build]")]), 1)
+
+
+def test_a_pending_checklist_leaves_its_dot_empty(render: Render) -> None:
+    """`bestpractices pending` is no checklist: the fair dot stays empty."""
+    block = clean(render({".badge-states": "bestpractices pending\n"}))
+    same(block[-1], FAIR_NONE)
+
+
+def test_fix_flushes_each_line_as_it_is_printed(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The skip, then the render: each line reaches the log at once."""
+    planted.git("rm", "-q", "--cached", "REUSE.toml")
+    out = flushed()
+    same(badges.main(["fix"]), 0)
+    skipped = f"{FIX}: no REUSE.toml, no badge surface, skipped\n"
+    same(out.at[-1:], [skipped])
+    planted.git("add", "--", "REUSE.toml")
+    same(badges.main(["fix"]), 0)
+    rendered = f"{FIX}: rendered 2 line(s) into README.md\n"
+    same(out.at[-1:], [f"{skipped}{rendered}"])
+    same(out.getvalue(), f"{skipped}{rendered}")
+
+
+def test_lint_flushes_each_line_as_it_is_printed(
+    linted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """Agreement, the not-adopted skip, the no-sources skip: each flushed."""
+    out = flushed()
+    same(badges.main(["lint"]), 0)
+    lines = [f"{LINT}: badge block agrees with the derivation\n"]
+    same(out.at[-1:], ["".join(lines)])
+    linted.write("README.md", "# x\n")
+    same(badges.main(["lint"]), 0)
+    lines.append(
+        f"{LINT}: no badges:begin marker, machinery not adopted here yet, skipped\n"
+    )
+    same(out.at[-1:], ["".join(lines)])
+    linted.git("rm", "-q", "-f", "--cached", "README.md")
+    same(badges.main(["lint"]), 0)
+    lines.append(f"{LINT}: no README or REUSE.toml, skipped\n")
+    same(out.at[-1:], ["".join(lines)])
+    same(out.getvalue(), "".join(lines))
+
+
+def test_the_help_names_the_command_its_halves_and_its_purpose(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, for `belt badges` and its two halves."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        badges.main(["--help"])
+    out, _err = capfd.readouterr()
+    same(ended.value.code, 0)
+    same(
+        out,
+        "usage: belt badges [-h] {fix,lint}\n\n"
+        "Render or check the README badge block\n\n"
+        "positional arguments:\n  {fix,lint}\n\n"
+        "options:\n  -h, --help  show this help message and exit\n",
+    )
