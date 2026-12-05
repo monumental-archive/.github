@@ -353,7 +353,7 @@ def test_a_clash_is_red() -> None:
                 str(index), "utf-8"
             )
         got = coverage_merge.merge(sorted((base / "rows").iterdir()), base / "run")
-        want: list[str] = ["covmeta.x: two rows wrote it with different contents"]
+        want: list[str] = ["covmeta.x: rows r0 and r1 wrote it with different contents"]
         assert want == got
 
 
@@ -532,12 +532,14 @@ def test_a_rust_row_with_no_tracefile_still_makes_the_directory() -> None:
         assert [p.name for p in (base / "run").iterdir()] == ["rust"]
 
 
+# Each clash says what clashed: two rows, one row twice, or a row and
+# the run directory. Before #1872 every one read "two rows wrote it".
 @pytest.mark.parametrize(
     ("files", "clash"),
     [
         pytest.param(
             {"r0/coverage.rc": "a", "r1/coverage.rc": "b"},
-            "coverage.rc",
+            "coverage.rc: rows r0 and r1 wrote it with different contents",
             id="rc file",
         ),
         pytest.param(
@@ -545,7 +547,7 @@ def test_a_rust_row_with_no_tracefile_still_makes_the_directory() -> None:
                 "r0/plpgsql-coverage/db.json": "{}",
                 "r1/plpgsql-coverage/db.json": "[]",
             },
-            "db.json",
+            "db.json: rows r0 and r1 wrote it with different contents",
             id="plpgsql directory",
         ),
         pytest.param(
@@ -553,7 +555,7 @@ def test_a_rust_row_with_no_tracefile_still_makes_the_directory() -> None:
                 "r0/plpgsql-coverage/r0.json": "{}",
                 "r0/plpgsql-coverage.json": "[]",
             },
-            "r0.json",
+            "r0.json: row r0 wrote it twice, with different contents",
             id="plpgsql single",
         ),
     ],
@@ -563,7 +565,7 @@ def test_every_clash_is_red_by_name(files: dict[str, str], clash: str) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         base = Path(scratch)
         got = coverage_merge.merge(plant(base, files), base / "run")
-        want: list[str] = [f"{clash}: two rows wrote it with different contents"]
+        want: list[str] = [clash]
         assert want == got
 
 
@@ -576,7 +578,10 @@ def test_a_single_report_never_overwrites_the_run() -> None:
         (base / "run" / "plpgsql-coverage.json").write_text("[]", "utf-8")
         got = coverage_merge.merge(rows, base / "run")
         want: list[str] = [
-            "plpgsql-coverage.json: two rows wrote it with different contents"
+            (
+                "plpgsql-coverage.json: the run directory already held it,"
+                " and row r0 wrote other bytes"
+            )
         ]
         assert want == got
 
@@ -592,7 +597,9 @@ def test_a_clash_is_found_by_content_not_by_size_and_time() -> None:
         for path in (rows[0] / "go" / "covmeta.x", held):
             os.utime(path, (0, 0))
         got = coverage_merge.merge(rows, base / "run")
-        want: list[str] = ["covmeta.x: two rows wrote it with different contents"]
+        want: list[str] = [
+            "covmeta.x: the run directory already held it, and row r0 wrote other bytes"
+        ]
         assert want == got
 
 
@@ -609,7 +616,10 @@ def test_a_clash_on_the_command_line_is_red(
         1,
         (
             "",
-            "coverage:merge: covmeta.x: two rows wrote it with different contents\n",
+            (
+                "coverage:merge: covmeta.x:"
+                " rows r0 and r1 wrote it with different contents\n"
+            ),
         ),
     )
 

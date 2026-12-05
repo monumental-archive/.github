@@ -41,8 +41,10 @@ the whole suite:
                 one file, so a reader of one reports nothing and the
                 floor's record reds the leg that reported nothing.
 
-A file two rows wrote under one name with different contents (other
-than the merged ones) is red by name: nothing is overwritten unseen.
+A file that lands under a name already holding other bytes (other
+than the merged ones) is red by name, saying what clashed: two rows,
+one row twice, or a row and what the run directory already held.
+Nothing is overwritten unseen.
 
 stdlib only.
 """
@@ -172,27 +174,49 @@ def summary(data: Lcov) -> dict[str, object]:
     }
 
 
-def place(source: Path, target: Path, red: list[str]) -> None:
-    """Copy one file in, unless the same name already holds other bytes."""
-    if target.exists():
-        if not filecmp.cmp(
-            source,
-            target,
-            shallow=False,  # pragma: no mutate -- filecmp reads it only for its truth, and None is false
-        ):
-            red.append(f"{target.name}: two rows wrote it with different contents")
-        return
-    target.parent.mkdir(exist_ok=True)
-    shutil.copyfile(source, target)
+class Gathering:
+    """The files placed so far, each by the row that wrote it, and the defects."""
+
+    def __init__(self) -> None:
+        """Start with nothing placed and nothing red."""
+        self.red: list[str] = []
+        self.wrote: dict[Path, str] = {}
+
+    def place(self, source: Path, target: Path, row: str) -> None:
+        """Copy one of `row`'s files in, unless its name holds other bytes."""
+        if target.exists():
+            if not filecmp.cmp(
+                source,
+                target,
+                shallow=False,  # pragma: no mutate -- filecmp reads it only for its truth, and None is false
+            ):
+                self.red.append(f"{target.name}: {self.clash(target, row)}")
+            return
+        target.parent.mkdir(exist_ok=True)
+        shutil.copyfile(source, target)
+        self.wrote[target] = row
+
+    def clash(self, target: Path, row: str) -> str:
+        """Say what wrote `target` before `row`.
+
+        Returns:
+            The clash, in words.
+
+        """
+        if target not in self.wrote:
+            return f"the run directory already held it, and row {row} wrote other bytes"
+        if self.wrote[target] == row:
+            return f"row {row} wrote it twice, with different contents"
+        return f"rows {self.wrote[target]} and {row} wrote it with different contents"
 
 
-def gather(row: Path, run: Path, red: list[str]) -> None:
+def gather(row: Path, run: Path, gathering: Gathering) -> None:
     """Copy one row's side-by-side files in: the rc file, Python and Go data."""
     if (row / "coverage.rc").is_file():
-        place(row / "coverage.rc", run / "coverage.rc", red)
+        gathering.place(row / "coverage.rc", run / "coverage.rc", row.name)
     for sub in ("python", "go"):
         for file in (f for f in sorted((row / sub).glob("*")) if f.is_file()):
-            place(file, run / sub / file.name, red)
+            gathering.place(file, run / sub / file.name, row.name)
     if (row / "rust").is_dir():
         (run / "rust").mkdir(exist_ok=True)
 
@@ -228,7 +252,7 @@ def merged_files(paths: list[Path]) -> Lcov:
     return data
 
 
-def plpgsql(rows: list[Path], run: Path, red: list[str]) -> None:
+def plpgsql(rows: list[Path], run: Path, gathering: Gathering) -> None:
     """Gather every row's PL/pgSQL reports into one directory."""
     singles = [row / "plpgsql-coverage.json" for row in rows]
     singles = [p for p in singles if p.is_file()]
@@ -237,13 +261,16 @@ def plpgsql(rows: list[Path], run: Path, red: list[str]) -> None:
         mine = row / "plpgsql-coverage"
         for file in sorted(mine.iterdir()) if mine.is_dir() else []:
             if file.is_file():
-                place(file, into / file.name, red)
+                gathering.place(file, into / file.name, row.name)
     for single in singles:
-        place(single, into / f"{single.parent.name}.json", red)
+        name = single.parent.name
+        gathering.place(single, into / f"{name}.json", name)
     if len(singles) == 1 and not any(
         (row / "plpgsql-coverage").is_dir() for row in rows
     ):
-        place(singles[0], run / "plpgsql-coverage.json", red)
+        gathering.place(
+            singles[0], run / "plpgsql-coverage.json", singles[0].parent.name
+        )
 
 
 def merge(rows: list[Path], run: Path) -> list[str]:
@@ -253,10 +280,10 @@ def merge(rows: list[Path], run: Path) -> list[str]:
         One line per defect; empty when the run directory is whole.
 
     """
-    red: list[str] = []
+    gathering = Gathering()
     run.mkdir(parents=True, exist_ok=True)
     for row in rows:
-        gather(row, run, red)
+        gather(row, run, gathering)
     tasks = sorted({p.parent.name for row in rows for p in row.glob(TS_REPORTS)})
     for task in tasks:
         reports = [row / "typescript" / task / "lcov.info" for row in rows]
@@ -278,8 +305,8 @@ def merge(rows: list[Path], run: Path) -> list[str]:
             write_lcov(rust),
             "utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
         )
-    plpgsql(rows, run, red)
-    return red
+    plpgsql(rows, run, gathering)
+    return gathering.red
 
 
 class Args(argparse.Namespace):

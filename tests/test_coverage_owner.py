@@ -467,6 +467,34 @@ def test_a_pid_another_user_holds_is_live() -> None:
         assert coverage_owner.live(str(run))
 
 
+def test_no_run_named_is_not_live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty name is no run, never the directory it is read from (#1872).
+
+    Fails before #1872, when `Path("")` read as `.` and so as live.
+    """
+    monkeypatch.chdir(tmp_path)
+    assert not coverage_owner.live("")
+
+
+@pytest.mark.usefixtures("_as_test")
+def test_an_empty_claim_is_taken_over(
+    claim_state: ClaimState, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An owner file naming no run: not live, claimed for this run."""
+    claim_state.target.mkdir(parents=True)
+    (claim_state.target / coverage_owner.OWNER).write_text("\n", encoding="utf-8")
+    status = coverage_owner.main([
+        "claim",
+        str(claim_state.target),
+        str(claim_state.run_dir),
+    ])
+    _out, err = capfd.readouterr()
+    assert status == 0, err
+    assert f"{claim_state.run_dir}\n" == owner(claim_state.target)
+
+
 def test_liveness_is_asked_without_a_signal(
     tmp_path: Path, alive: subprocess.Popen[bytes]
 ) -> None:

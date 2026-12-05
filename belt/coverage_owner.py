@@ -87,13 +87,14 @@ def live(run: str) -> bool:
     """Say whether a run directory is a run in progress.
 
     Returns:
-        False when the directory is gone, or is `org-coverage-<pid>`
-        and no process holds that pid; True otherwise. A pid another
-        user holds is live, as `ps -p` reads it in the sweep.
+        False when no run is named, when the directory is gone, or when
+        it is `org-coverage-<pid>` and no process holds that pid; True
+        otherwise. A pid another user holds is live, as `ps -p` reads
+        it in the sweep.
 
     """
     path = Path(run)
-    if not path.is_dir():
+    if not run or not path.is_dir():
         return False
     named = PID_NAMED.fullmatch(path.name)
     if named is None:
@@ -141,7 +142,7 @@ def claim(target: Path, run: str) -> str | None:
             if owner.exists()
             else ""  # pragma: no mutate -- no claim is an empty one
         )
-        if held and held != run and live(held):
+        if held != run and live(held):
             return held
         tag(target)
         owner.write_text(
