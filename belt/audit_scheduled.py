@@ -111,14 +111,17 @@ def belt_half(lines: list[str]) -> int:
     return 0
 
 
-def own_half(own: list[str], lines: list[str], canon: str, *, any_flow: bool) -> int:
+def own_half(own: list[str], lines: list[str], canon: str | None) -> int:
     """Hold this repository's own audit tasks to a workflow.
+
+    `canon` is the canon's OWNER/REPO, None when no workflow is named:
+    the canon is read only when there is a workflow to search.
 
     Returns:
         0 when every one is run or collected, EXIT_RED otherwise.
 
     """
-    if not any_flow:
+    if canon is None:
         findings.finding(
             "",
             "repo-defined audit task(s) and NO workflows at all:",
@@ -195,12 +198,11 @@ def main(argv: list[str]) -> int:
     own = own_audits.tasks()
     if own is None:
         return EXIT_RED
-    canon = ""
+    canon: str | None = None
     if own and args.workflows:
-        named = canon_of()
-        if named is None:
+        canon = canon_of()
+        if canon is None:
             return EXIT_RED
-        canon = named
     try:
         lines = [line for name in args.workflows for line in read(Path(name))]
         # The belt half applies where git tracks a belt config (#2013).
@@ -212,4 +214,4 @@ def main(argv: list[str]) -> int:
     if not own:
         print(f"{NAME}: this repository defines no audit:* of its own", flush=True)
         return status
-    return own_half(own, lines, canon, any_flow=bool(args.workflows)) or status
+    return own_half(own, lines, canon) or status
