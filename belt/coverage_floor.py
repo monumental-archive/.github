@@ -340,6 +340,19 @@ def comment_field(line: str) -> tuple[str, str] | None:
     return (key.strip(), value.strip()) if sep else None
 
 
+def leg_record(key: str) -> tuple[str, str] | None:
+    """Read a comment's key as `<leg> measured` or `<leg> reset`, the one reading.
+
+    Returns:
+        The leg and its field, or None for any other key.
+
+    """
+    leg, _, field = key.partition(
+        " ",  # pragma: no mutate -- a leg and its field hold no space: first is last
+    )
+    return (leg, field) if field in LEG_KEYS and LEG_NAME.fullmatch(leg) else None
+
+
 def fields(text: str) -> Fields:
     """Split a floor file into its comment record and its leg lines.
 
@@ -359,13 +372,11 @@ def fields(text: str) -> Fields:
         if stated is None:
             continue
         key, value = stated
-        leg, _, rest = key.partition(
-            " ",  # pragma: no mutate -- a leg and its field hold no space: first is last
-        )
         if key in KEYS:
             split.record[key] = value
-        elif rest in LEG_KEYS and LEG_NAME.fullmatch(leg):
-            split.leg_records.setdefault(leg, {}).setdefault(rest, []).append(value)
+        elif (record := leg_record(key)) is not None:
+            leg, field = record
+            split.leg_records.setdefault(leg, {}).setdefault(field, []).append(value)
     return split
 
 
@@ -615,9 +626,10 @@ def leg_words(line: str) -> list[str]:
     if stated is None:
         return []
     key, value = stated
+    record = leg_record(key)
+    if record is not None:
+        return [record[0]]
     named = {LEGS_KEY: value.split(), DROPPED_KEY: value.split()[:1]}
-    if key.rpartition(" ")[2] in LEG_KEYS and " " in key:
-        return key.split()[:1]
     return named.get(key, [])
 
 
