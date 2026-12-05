@@ -107,7 +107,7 @@ def published() -> list[tuple[str, str]]:
 
     """
     try:
-        document = cargo_workspace.workspace(typed_std.on_path("cargo"))
+        document = cargo_workspace.workspace("cargo")
     except cargo_workspace.WorkspaceError as failed:
         raise CargoFailedError(failed.status) from failed
     return crates_io_members.members(document)

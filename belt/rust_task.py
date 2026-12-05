@@ -53,17 +53,6 @@ def belt() -> Path:
     return Path(os.environ.get("ORG_BELT_DIR") or MISE)
 
 
-def name_of(spec: str) -> str:
-    """Take a package spec's name, as bash's `${spec%@*}` does.
-
-    Returns:
-        The text before the last `@`; the whole spec when it has none.
-
-    """
-    head, at, _ = spec.rpartition("@")
-    return head if at else spec
-
-
 def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:
     """Run a command with this process's streams.
 
@@ -130,22 +119,21 @@ def features() -> list[str]:
     return (os.environ.get("CLIPPY_FEATURES") or "--all-features").split()
 
 
-def pgrx_pairs(crates: Sequence[Crate]) -> tuple[list[list[str]], str]:
-    """Take each extension's major, and the majors to register (#1795).
+def pgrx_pairs(crates: Sequence[Crate]) -> tuple[list[tuple[Crate, int]], list[int]]:
+    """Take each extension at its major, and the majors to register (#1795).
 
     From the belt's one derivation, belt/pgrx_env.py: every task builds
     each extension at its highest major.
 
     Returns:
-        `[spec, major]` per extension, and the majors.
+        `(crate, major)` per extension, and the majors, ascending.
 
     """
     highest = pgrx_env.highest(crates)
-    pairs = [[spec, str(major)] for spec, major in highest]
-    return pairs, pgrx_env.union(highest)
+    return highest, pgrx_env.union(highest)
 
 
-def register(majors: str) -> tuple[int, dict[str, str]]:
+def register(majors: Sequence[int]) -> tuple[int, dict[str, str]]:
     """Ready this machine to build the extensions, before anything compiles.
 
     The SDK, and the ICU headers and Postgres pin of every major the
@@ -155,8 +143,9 @@ def register(majors: str) -> tuple[int, dict[str, str]]:
         The status, and the SDK correction for the compiles after it.
 
     """
+    spelled = ",".join(str(major) for major in majors)
     try:
-        prepared = pgrx_env.check(majors, os.environ)
+        prepared = pgrx_env.check(spelled, os.environ)
     except pgrx_env.RefusedError:
         return 1, {}
     listed, installed = output([
@@ -165,7 +154,7 @@ def register(majors: str) -> tuple[int, dict[str, str]]:
         POSTGRES,
         "--json",
     ])
-    checked, _ = call(pgrx_postgres.main, ["--majors", majors], installed)
+    checked, _ = call(pgrx_postgres.main, ["--majors", spelled], installed)
     return checked or listed, prepared
 
 

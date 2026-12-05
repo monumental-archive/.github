@@ -207,7 +207,7 @@ def packages() -> list[dict[str, object]]:
 
     """
     try:
-        found = cargo_workspace.workspace(typed_std.on_path("cargo"))
+        found = cargo_workspace.workspace("cargo")
     except cargo_workspace.WorkspaceError as failed:
         raise ToolFailedError(failed.status) from failed
     document = decoded.as_object(found, "cargo metadata")

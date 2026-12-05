@@ -36,8 +36,12 @@ from belt import clippy_ladder, findings, rust_task, rust_workspaces
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from belt.gate_surface import Crate
 
-def derive(cargo: str, where: Sequence[str]) -> tuple[int, list[list[str]], str]:
+
+def derive(
+    cargo: str, where: Sequence[str]
+) -> tuple[int, list[tuple[Crate, int]], list[int]]:
     """Derive one workspace's extensions, each at its highest major.
 
     One step per derivation: a failed one is never read as a workspace
@@ -46,15 +50,15 @@ def derive(cargo: str, where: Sequence[str]) -> tuple[int, list[list[str]], str]
     belt/pgrx_env.py, written once for every task that builds one (#1795).
 
     Returns:
-        The status, `[spec, major]` per extension, and the majors.
+        The status, `(crate, major)` per extension, and the majors.
 
     """
     status = rust_task.run([cargo, "fetch", "--locked", *where])
     if status != 0:
-        return status, [], ""
+        return status, [], []
     status, found = rust_task.surface(cargo, where)
     if status != 0:
-        return status, [], ""
+        return status, [], []
     pairs, majors = rust_task.pgrx_pairs(found)
     return 0, pairs, majors
 
@@ -104,7 +108,7 @@ def workspace(cargo: str, root: str) -> Linted:
 def lint_each(
     cargo: str,
     root: str,
-    pairs: list[list[str]],
+    pairs: list[tuple[Crate, int]],
     prepared: Mapping[str, str],
 ) -> Linted:
     """Run clippy on each extension at its own major, then say so.
@@ -118,19 +122,19 @@ def lint_each(
     """
     where = ("--manifest-path", root)
     linted = ""
-    for spec, major in pairs:
-        linted += f" {rust_task.name_of(spec)}(pg{major})"
+    for crate, major in pairs:
+        linted += f" {crate.name}(pg{major})"
         # `--no-deps` is load-bearing: without it clippy also lints the
         # workspace's other crates under --no-default-features, where
         # their lint expectations do not fire. In a subshell holding its
         # own major's ICU headers and Postgres, so none reaches the next.
         status = rust_task.at_major(
-            major,
+            str(major),
             [
                 cargo,
                 "clippy",
                 "-p",
-                spec,
+                crate.spec,
                 *where,
                 "--no-deps",
                 "--all-targets",

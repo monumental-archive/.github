@@ -51,7 +51,6 @@ from belt.rust_task import (
     features,
     has,
     installed_components,
-    name_of,
     pgrx_pairs,
     register,
     run,
@@ -544,7 +543,11 @@ def lint_root(cargo: str, root: str, flags: list[str]) -> tuple[int, list[str]]:
 
 
 def fix_extensions(
-    cargo: str, root: str, pairs: list[list[str]], majors: str, flags: list[str]
+    cargo: str,
+    root: str,
+    pairs: list[tuple[Crate, int]],
+    majors: list[int],
+    flags: list[str],
 ) -> int:
     """Fix each pgrx extension at its own highest major.
 
@@ -561,19 +564,19 @@ def fix_extensions(
     if status != 0:
         return status
     fixed = ""
-    for spec, major, *_ in pairs:
-        fixed += f" {name_of(spec)}(pg{major})"
+    for crate, major in pairs:
+        fixed += f" {crate.name}(pg{major})"
         # --allow-dirty for the reason the workspace pass carries it, and
         # doubly so here: the workspace pass ran first and wrote.
         status = at_major(
-            major,
+            str(major),
             [
                 cargo,
                 "clippy",
                 "--fix",
                 "--allow-dirty",
                 "-p",
-                name_of(spec),
+                crate.name,
                 "--no-deps",
                 "--all-targets",
                 "--locked",
@@ -680,8 +683,8 @@ def fix_workspace(
     cargo: str,
     root: str,
     crates: list[Crate],
-    pairs: list[list[str]],
-    build: tuple[str, list[str]],
+    pairs: list[tuple[Crate, int]],
+    build: tuple[list[int], list[str]],
 ) -> int:
     """Fix the workspace in one pass, then each extension in its own.
 
@@ -718,8 +721,8 @@ def fix_workspace(
             excluded.append(crate.name)
         elif crate.kind != "pgrx":
             fixing.append(crate.name)
-    for spec, *_ in pairs:
-        excludes += ["--exclude", name_of(spec)]
+    for crate, _ in pairs:
+        excludes += ["--exclude", crate.name]
     status = run([
         cargo,
         "clippy",

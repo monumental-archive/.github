@@ -109,15 +109,6 @@ class RefusedError(Exception):
 
 
 @dataclass(frozen=True)
-class Crate:
-    """One pgrx extension: its directory, its name, its majors."""
-
-    dir: str
-    name: str
-    majors: tuple[int, ...]
-
-
-@dataclass(frozen=True)
 class Run:
     """One suite this invocation owes: a crate at one major."""
 
@@ -135,7 +126,7 @@ class Run:
 class Plan:
     """What the derivation found: the extensions, their majors, cargo's target."""
 
-    crates: tuple[Crate, ...]
+    crates: tuple[gate_surface.Crate, ...]
     declared: tuple[int, ...]
     root: str
 
@@ -172,7 +163,7 @@ def derive(cargo: str) -> Plan:
     except gate_surface.NotAWorkspaceError as bad:
         writer.finding("", str(bad))
         raise RefusedError from bad
-    crates: list[Crate] = []
+    crates: list[gate_surface.Crate] = []
     for crate in surface:
         if crate.excluded or crate.kind != "pgrx":
             continue
@@ -181,7 +172,7 @@ def derive(cargo: str) -> Plan:
                 "", f"{crate.spec} is a pgrx extension cargo reports no directory for"
             )
             raise RefusedError
-        crates.append(Crate(dir=crate.dir, name=crate.name, majors=crate.majors))
+        crates.append(crate)
     try:
         found = decoded.as_object(document, "cargo metadata")
         root = decoded.as_str(found.get("target_directory"), "target_directory")
@@ -262,7 +253,7 @@ def ready_to_measure(env: Mapping[str, str]) -> None:
         raise RefusedError
 
 
-def runs_of(crates: tuple[Crate, ...], only: str) -> list[Run]:
+def runs_of(crates: tuple[gate_surface.Crate, ...], only: str) -> list[Run]:
     """List the suites this invocation owes, every crate at each major.
 
     Returns:
@@ -593,7 +584,7 @@ class Owed:
     cargo: str
     plan: Plan
     runs: tuple[Run, ...]
-    majors: str
+    majors: tuple[int, ...]
     floor: bool
     measured: bool
 
@@ -633,7 +624,7 @@ def owed(mode: str, env: Mapping[str, str]) -> Owed | None:
         cargo=cargo,
         plan=plan,
         runs=tuple(runs_of(plan.crates, only)),
-        majors=only or declared,
+        majors=(int(only),) if only else plan.declared,
         floor=floor,
         measured=measured,
     )

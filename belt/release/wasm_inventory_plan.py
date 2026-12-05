@@ -22,7 +22,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import cargo_workspace, decoded, findings, typed_std, workflow_command
+from belt import cargo_workspace, decoded, findings, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -47,7 +47,7 @@ def packages(crate_dir: str) -> list[str] | int:
     manifest = Path(crate_dir) / "Cargo.toml"
     try:
         document = cargo_workspace.workspace(
-            typed_std.on_path("cargo"), ("--manifest-path", str(manifest))
+            "cargo", ("--manifest-path", str(manifest))
         )
     except cargo_workspace.WorkspaceError as failed:
         return failed.status

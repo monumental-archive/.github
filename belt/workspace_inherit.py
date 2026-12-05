@@ -368,7 +368,7 @@ def account(manifest: str) -> tuple[int, object]:
     """
     path = ["--manifest-path", manifest]
     done = subprocess.run(
-        [CARGO, "fetch", "--locked", *path], capture_output=True, check=False, text=True
+        [CARGO, "fetch", "--locked", *path], capture_output=True, text=True
     )
     if done.returncode != 0:
         said = done.stderr.strip().splitlines()
