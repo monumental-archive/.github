@@ -266,7 +266,10 @@ def expand(text: str, seen: set[str]) -> list[tuple[str, str]]:
 DEFINITION = re.compile(r"(?ms)^(\w+)\(\) \{\n(.*?)^\}|^(\w+)\(\) \{ (.*?); \}$")
 SOURCED = re.compile(r"(?m)^\s*\.\s+\S*?([\w-]+\.sh)\b")
 
-_DELIVERED: dict[str, str] = {}
+# Each cache below holds what one belt held, keyed by that belt (BELT),
+# so a row that plants its own belt never reads the real belt's answers
+# and clears nothing by hand (#2459).
+_DELIVERED: dict[Path, dict[str, str]] = {}
 
 
 def delivered() -> dict[str, str]:
@@ -280,7 +283,8 @@ def delivered() -> dict[str, str]:
         Function name to its body.
 
     """
-    if not _DELIVERED:
+    if BELT not in _DELIVERED:
+        functions: dict[str, str] = {}
         line = support.config_lines(BELT / "config.toml", "env", "BASH_ENV")
         todo = found(r"\{\{ env\.ORG_BELT_DIR \}\}/([\w-]+\.sh)", line["BASH_ENV"])
         read: set[str] = set()
@@ -294,8 +298,9 @@ def delivered() -> dict[str, str]:
             for m in DEFINITION.finditer(text):
                 name = typed_std.group(m, 1) or typed_std.group(m, 3) or ""
                 code = typed_std.group(m, 2) or typed_std.group(m, 4) or ""
-                _DELIVERED[name] = code
-    return _DELIVERED
+                functions[name] = code
+        _DELIVERED[BELT] = functions
+    return _DELIVERED[BELT]
 
 
 def delivered_calls(line: str) -> list[str]:
@@ -333,17 +338,18 @@ def ran(name: str, seen: set[str]) -> list[tuple[str, str]]:
     return out
 
 
-_SOURCES: dict[str, str] = {}
+_SOURCES: dict[Path, dict[str, str]] = {}
 
 
 def _source(name: str) -> str:
-    if name not in _SOURCES:
+    sources = _SOURCES.setdefault(BELT, {})
+    if name not in sources:
         home = PACKAGE if name.endswith(".py") else BELT
-        _SOURCES[name] = (home / name).read_text("utf-8")
-    return _SOURCES[name]
+        sources[name] = (home / name).read_text("utf-8")
+    return sources[name]
 
 
-_CODE: dict[str, python_runs.Runs] = {}
+_CODE: dict[Path, dict[str, python_runs.Runs]] = {}
 
 
 def python_code(name: str) -> python_runs.Runs:
@@ -353,12 +359,13 @@ def python_code(name: str) -> python_runs.Runs:
         What it runs: its commands, its scripts, its subprocess strings.
 
     """
-    if name not in _CODE:
-        _CODE[name] = python_runs.python_code(_source(name), name)
-    return _CODE[name]
+    code = _CODE.setdefault(BELT, {})
+    if name not in code:
+        code[name] = python_runs.python_code(_source(name), name)
+    return code[name]
 
 
-_IMPORTS: dict[str, list[str]] = {}
+_IMPORTS: dict[Path, dict[str, list[str]]] = {}
 
 
 def belt_imports(name: str) -> list[str]:
@@ -372,7 +379,8 @@ def belt_imports(name: str) -> list[str]:
         File names in the belt, the helper's own first.
 
     """
-    if name not in _IMPORTS:
+    imports = _IMPORTS.setdefault(BELT, {})
+    if name not in imports:
         out = [name]
         todo = [name]
         while todo:
@@ -381,8 +389,8 @@ def belt_imports(name: str) -> list[str]:
                 if imported not in out:
                     out.append(imported)
                     todo.append(imported)
-        _IMPORTS[name] = out
-    return _IMPORTS[name]
+        imports[name] = out
+    return imports[name]
 
 
 # The belt's venv check (#1788): `belt tool-python LABEL COMMAND` finds
@@ -867,6 +875,11 @@ def test_a_helper_calls_what_its_belt_import_spawns() -> None:
     assert first_call(expand(text, set()), ["yq"]) == 1
 
 
+# A planted belt's config: its BASH_ENV delivers no function, so
+# `delivered()` reads the planted belt and finds nothing (#2459).
+PLANTED_CONFIG = '[env]\nBASH_ENV = ""\n'
+
+
 def test_a_helper_calls_what_a_belt_script_it_runs_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -893,13 +906,10 @@ def test_a_helper_calls_what_a_belt_script_it_runs_calls(
             'subprocess.run(["bash", "-c", f". {HERE}; f"], check=True)\n',
             "utf-8",
         )
+        (belt_dir / "config.toml").write_text(PLANTED_CONFIG, "utf-8")
         here = sys.modules[__name__]
         monkeypatch.setattr(here, "BELT", belt_dir)
         monkeypatch.setattr(here, "PACKAGE", belt_dir / "belt")
-        for key in list(_SOURCES):
-            monkeypatch.delitem(_SOURCES, key)
-        for key in list(_CODE):
-            monkeypatch.delitem(_CODE, key)
         planted: list[str] = ["planted.sh"]
         assert planted == python_code("runs.py").scripts
         runs = expand(
@@ -927,13 +937,10 @@ def test_a_name_in_a_message_is_charged_nothing(
             'subprocess.run(["git", "status"], check=True)\n',
             "utf-8",
         )
+        (belt_dir / "config.toml").write_text(PLANTED_CONFIG, "utf-8")
         here = sys.modules[__name__]
         monkeypatch.setattr(here, "BELT", belt_dir)
         monkeypatch.setattr(here, "PACKAGE", belt_dir / "belt")
-        for key in list(_SOURCES):
-            monkeypatch.delitem(_SOURCES, key)
-        for key in list(_CODE):
-            monkeypatch.delitem(_CODE, key)
         says = expand(
             '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" says',
             set(),
@@ -953,13 +960,10 @@ def test_a_list_a_wrapper_runs_is_a_call(monkeypatch: pytest.MonkeyPatch) -> Non
             'go(["hadolint", "x"])\n',
             "utf-8",
         )
+        (belt_dir / "config.toml").write_text(PLANTED_CONFIG, "utf-8")
         here = sys.modules[__name__]
         monkeypatch.setattr(here, "BELT", belt_dir)
         monkeypatch.setattr(here, "PACKAGE", belt_dir / "belt")
-        for key in list(_SOURCES):
-            monkeypatch.delitem(_SOURCES, key)
-        for key in list(_CODE):
-            monkeypatch.delitem(_CODE, key)
         wraps = expand(
             '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" wraps',
             set(),
