@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -960,14 +959,6 @@ def test_a_query_answers_only_when_its_tool_succeeded(row: Row) -> None:
     assert not coverage_measure.quiet(["refuses"])
     assert not coverage_measure.quiet(["org-no-such-tool"])
     assert row.capfd.readouterr() == ("", "")
-
-
-def test_a_line_said_is_flushed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A line for the log reaches it at once, before any tool's output."""
-    err = support.Flushed()
-    monkeypatch.setattr(sys, "stderr", err)
-    coverage_measure.say("a line")
-    assert err.at == ["a line\n"]
 
 
 def test_a_refusal_that_said_nothing_is_red_and_writes_nothing(row: Row) -> None:

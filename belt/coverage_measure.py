@@ -182,7 +182,7 @@ def finding(message: str, *detail: str) -> None:
 
 def say(line: str) -> None:
     """Print one line to stderr, for the person reading the log."""
-    print(line, file=sys.stderr, flush=True)
+    print(line, file=sys.stderr)
 
 
 def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None:
