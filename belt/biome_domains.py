@@ -79,8 +79,10 @@ def rows(path: Path) -> list[list[str]]:
     """
     return [
         line.split("\t")
-        for raw in path.read_text(encoding="utf-8").splitlines()
-        if (line := raw.split("#", 1)[0].strip())
+        for raw in path.read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+        ).splitlines()
+        if (line := raw.partition("#")[0].strip())
     ]
 
 
@@ -100,7 +102,10 @@ def explain(biome: str, rule: str) -> str | None:
 
     """
     ran = subprocess.run(
-        [biome, "explain", rule], capture_output=True, text=True, check=False
+        [biome, "explain", rule],
+        capture_output=True,
+        text=True,
+        check=False,  # pragma: no mutate -- None and no check are False too
     )
     return None if ran.returncode else ran.stdout
 
@@ -224,7 +229,10 @@ def version_of(biome: str) -> str:
 
     """
     ran = subprocess.run(
-        [biome, "--version"], capture_output=True, text=True, check=False
+        [biome, "--version"],
+        capture_output=True,
+        text=True,
+        check=False,  # pragma: no mutate -- None and no check are False too
     )
     words = ran.stdout.split()
     return words[1] if len(words) > 1 else ""
@@ -291,7 +299,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("domains", type=Path, metavar="DOMAINS")
     parser.add_argument("nursery", type=Path, metavar="NURSERY")
     parser.add_argument("config", type=Path, metavar="CONFIG")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args() only types the namespace
+    )
     biome = shutil.which("biome")
     if biome is None:
         findings.finding("", "biome missing from the belt")

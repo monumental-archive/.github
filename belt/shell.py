@@ -37,8 +37,8 @@ SHFMT = ["shfmt", "-i", "2", "-bn", "-ci", "-sr", "-s"]
 # The org's shellcheck settings, read from the belt directory this file is
 # itself delivered in (#696) — one definition for every surface that can
 # reach it, rather than a second copy of `--enable=all` drifting beside
-# it. It also closes a smaller hole: lint:shell-embedded lints its blocks
-# as temporary files, and until this file was passed, shellcheck was free
+# it. It also closes a smaller hole: lint:shell-embedded hands its blocks
+# to shellcheck on standard input, and until this file was passed, it was free
 # to discover $HOME/.shellcheckrc and lower the level on a developer's
 # machine while CI stayed strict.
 ORG_RCFILE = MISE / "shellcheckrc"

@@ -142,6 +142,44 @@ def test_no_dockerfile_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> No
     assert "the following arguments are required: DOCKERFILE" in err, err
 
 
+def test_the_help_says_what_the_command_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the description."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        dockerfile_bases.main(["--help"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, err), (0, ""))
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0].startswith("usage: belt dockerfile-bases "), said[0]
+    assert "Print the external base references a Dockerfile names" in said
+
+
+def test_a_byte_that_is_not_utf8_is_read_past(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A Latin-1 comment does not stop the read: the base is still named."""
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_bytes(b"# Latin-1 \xa9\nFROM " + PINNED.encode() + b"\n")
+    status = dockerfile_bases.main([str(dockerfile)])
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same((out, err), (f"{PINNED}\n", ""))
+
+
+def test_each_reference_is_flushed_as_it_is_printed(
+    tmp_path: Path, flushed: Callable[[], support.Flushed]
+) -> None:
+    """Each line reaches the reader before the next is printed."""
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(f"FROM {PINNED}\nFROM {BASE}\n", encoding="utf-8")
+    out = flushed()
+    same(dockerfile_bases.main([str(dockerfile)]), 0)
+    same(out.at, [f"{PINNED}\n", f"{PINNED}\n{BASE}\n"])
+
+
 class Tree:
     """A planted git tree the lint reads."""
 

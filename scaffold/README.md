@@ -128,6 +128,11 @@ it and never will; see the entry below.
 - `mise.toml` — repo-specific tools/tasks; the belt arrives through the
   `.config/mise/` link, so a repository tracks nothing there
 
+- `.miserc.toml` — the tree's own mise ceiling (#2439): mise loads no
+  config from above the tree, so a worktree nested inside its main
+  checkout runs only its own tasks and tools, however mise is started.
+  mise reads it before any config, so the belt cannot deliver it
+
 - `mise-tasks/test` — the repository's `test` task, as a file (#2189):
   task shell lives in files, each opening `#!/usr/bin/env bash` then
   `set -euo pipefail`, and no mise config carries shell in a `run`. The

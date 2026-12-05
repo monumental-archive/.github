@@ -288,7 +288,7 @@ def test_plain_lines_join_and_are_counted(body: list[str]) -> None:
 @example("ci.yml\tbuild\t²\t# #1")
 def test_any_line_is_read(raw: str) -> None:
     """An Entry over the ceiling, or a message."""
-    got = es.parse_entry(raw)
+    got = es.parse_entry(raw, 1)
     if isinstance(got, str):
         assert got
     else:
@@ -305,14 +305,14 @@ def test_any_line_is_read(raw: str) -> None:
 def test_an_entry_reads_back(file: str, step: str, count: int, issue: int) -> None:
     """Written as the file spells it, read back as written."""
     note = f"# #{issue}"
-    got = es.parse_entry(f"{file}\t{step}\t{count}\t{note}")
+    got = es.parse_entry(f"{file}\t{step}\t{count}\t{note}", 1)
     # The ceiling's own issue is no remover: a note naming it must say
     # `unassigned` (the rule's own refusal, not a parse failure).
     umbrella = es.WORKFLOW.umbrella.search(note) is not None
     if count <= es.CEILING or umbrella:
         assert isinstance(got, str)
     else:
-        assert got == es.Entry(file, step, count, 0)
+        assert got == es.Entry(file, step, count, 1)
 
 
 # Shell-shaped text: the characters scrub treats specially, plus ordinary
