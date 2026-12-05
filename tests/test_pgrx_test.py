@@ -626,9 +626,10 @@ def test_measure_runs_every_major_instrumented_and_holds_nothing(
     """`measure`: the `pgrx` selector's run, with a floor and none held."""
     planted.floor()
     planted.log.write_text("", encoding="utf-8")
-    environ(planted.monkeypatch, planted.env | {"ORG_PGRX_MAJOR": ""})
+    env = planted.env | {"ORG_PGRX_MAJOR": ""}
+    environ(planted.monkeypatch, env)
     planted.capfd.readouterr()
-    lines = pgrx_test.measure(dict(os.environ))
+    lines = pgrx_test.measure(env)
     assert lines == ["pgrx-pg17 77.77777777777777", "pgrx-pg18 77.77777777777777"]
     out, err = planted.capfd.readouterr()
     assert not [ln for ln in out.splitlines() if ln.startswith("pgrx-pg")]

@@ -32,7 +32,6 @@ gate and not to them is named here.
 
 import ast
 import copy
-import itertools
 import re
 import subprocess
 import sys
@@ -68,31 +67,33 @@ EXEMPT = ("repo-mutants",)
 TASK = re.compile(r"mise run (audit:[\w:-]+)")
 FLOOR_LEG = re.compile(r"belt\"? coverage-floor read --leg ([\w-]+)")
 # The same read made in process by a belt module the task starts
-# (#2191): `coverage_floor.main` handed `["read", "--leg", <leg>]`, its
-# words literals or module names bound to them.
-READ, LEG_FLAG = "read", "--leg"
+# (#2191, #2444): `coverage_floor.floor_of(<path>, <leg>)`, the leg a
+# literal or a module name bound to one.
+FLOOR_OF = "floor_of"
+LEG_ARG = 1
 
 
 def module_floor_legs(source: str) -> frozenset[str]:
     """Read the floor legs a belt module asks coverage_floor for.
 
     Returns:
-        Each leg named after `--leg` in a list or tuple that also holds
-        `read`.
+        The leg of each `coverage_floor.floor_of` call that names one.
 
     """
     tree = ast.parse(source)
     names = python_runs.constants(tree)
     out: set[str] = set()
     for node in ast.walk(tree):
-        if not isinstance(node, ast.List | ast.Tuple):
-            continue
-        words = [python_runs.literal(e, names) for e in node.elts]
-        if READ not in words:
-            continue
-        out |= {
-            leg for flag, leg in itertools.pairwise(words) if flag == LEG_FLAG and leg
-        }
+        match node:
+            case ast.Call(
+                func=ast.Attribute(value=ast.Name(id="coverage_floor"), attr=attr),
+                args=args,
+            ) if attr == FLOOR_OF and len(args) > LEG_ARG:
+                leg = python_runs.literal(args[LEG_ARG], names)
+                if leg:
+                    out.add(leg)
+            case _:
+                pass
     return frozenset(out)
 
 
@@ -433,16 +434,19 @@ def test_a_floor_no_task_reads_is_named() -> None:
 @pytest.mark.parametrize(
     ("source", "legs"),
     [
-        ('X = ["read", "--leg", "rust-branches"]\n', {"rust-branches"}),
-        ('LEG = "go-branches"\nX = ("read", "--leg", LEG)\n', {"go-branches"}),
-        ('X = ["write", "--leg", "rust-branches"]\n', set()),
-        ('X = ["read", "--leg"]\n', set()),
-        ('X = ["read", "--leg", name]\n', set()),
+        ('X = coverage_floor.floor_of(P, "rust-branches")\n', {"rust-branches"}),
+        (
+            'LEG = "go-branches"\nX = coverage_floor.floor_of(P, LEG)\n',
+            {"go-branches"},
+        ),
+        ('X = coverage_floor.gate_legs(P, "rust-branches")\n', set()),
+        ("X = coverage_floor.floor_of(P)\n", set()),
+        ("X = coverage_floor.floor_of(P, name)\n", set()),
     ],
-    ids=["literal", "module name", "not a read", "no leg", "computed"],
+    ids=["literal", "module name", "not floor_of", "no leg", "computed"],
 )
 def test_a_module_names_the_floor_it_reads(source: str, legs: set[str]) -> None:
-    """A belt module's in-process `read --leg <leg>` is a leg its task reads."""
+    """A belt module's in-process `floor_of(<path>, <leg>)` is a leg its task reads."""
     assert set(module_floor_legs(source)) == legs
 
 
