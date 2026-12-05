@@ -1,6 +1,7 @@
 # The continuous archetype: digest publish on merge, weekly rebuild, no
 # tags, no versions. For repositories whose artifact's "version" is its
-# pin set (monumental-archive-db).
+# pin set (monumental-archive-db). Each publish then starts `level.yml`
+# to re-judge the levels.
 ---
 name: continuous
 
@@ -33,4 +34,26 @@ jobs:
       artifact-metadata: write # this repository's artifact storage records, read and write
       issues: write # the callee's report job: its workflow's red-check issue (#1887)
       actions: read # the callee's report job: the run's job list and job logs (#1887)
+
+  # The last job, the one the versioned publish stub carries (#2368,
+  # #2397): the rolling tag has moved, and the tag's digest is what the
+  # level judge reads on a stream, so the levels are re-judged now.
+  # `needs:` with no `if:` runs it only when the publish succeeded. A
+  # `workflow_dispatch` is one of the two events `github.token` may
+  # raise, so the level run is its own run, with its own concurrency
+  # group and its own report job.
+  level:
+    name: Re-judge the levels
+    needs: publish
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: write # starts this repository's level workflow
+    steps:
+      - name: Re-judge the levels now the stream has moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: >-
+          gh workflow run level.yml --repo "${GITHUB_REPOSITORY}"
+          --ref "${DEFAULT_BRANCH}"
 ...
