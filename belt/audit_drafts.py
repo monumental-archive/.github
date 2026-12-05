@@ -54,6 +54,7 @@ nobody can classify by looking.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import os
 import shutil
@@ -118,7 +119,7 @@ def listed(endpoint: str) -> list[dict[str, object]]:
     if done.returncode != 0:
         raise BlindError(endpoint)
     try:
-        pages = decoded.as_array(decoded.load_json(done.stdout or ""), endpoint)
+        pages = decoded.as_array(decoded.load_json(done.stdout), endpoint)
         return [
             decoded.as_object(item, endpoint)
             for page in pages
@@ -147,18 +148,37 @@ def releases(repo: str) -> list[Release]:
             created = dt.datetime.fromisoformat(
                 decoded.as_str(item.get("created_at"), endpoint)
             )
-            body = item.get("body") or ""
+            body = item.get("body")
             found.append(
                 Release(
                     tag=decoded.as_str(item.get("tag_name"), endpoint),
                     draft=item.get("draft") is True,
                     created=int(created.timestamp()),
-                    recorded=MARKER in decoded.as_str(body, endpoint),
+                    recorded=body is not None
+                    and MARKER in decoded.as_str(body, endpoint),
                 )
             )
         except decoded.UndecodableError, ValueError:
             raise BlindError(endpoint) from None
     return found
+
+
+def sighted(repo: str, tag: str) -> bool:
+    """Look for the probe in the release listing, pausing between asks.
+
+    A listing that cannot be read is no sighting.
+
+    Returns:
+        True once the listing returns the probe as a draft.
+
+    """
+    for attempt in range(ATTEMPTS):
+        with contextlib.suppress(BlindError):
+            if any(r.draft and r.tag == tag for r in releases(repo)):
+                return True
+        if attempt < ATTEMPTS - 1:
+            time.sleep(PAUSE)
+    return False
 
 
 def probe(repo: str, stamp: str) -> None:
@@ -206,16 +226,7 @@ def probe(repo: str, stamp: str) -> None:
             ],
         )
         raise BlindError(repo) from None
-    seen = False
-    for attempt in range(ATTEMPTS):
-        try:
-            seen = any(r.draft and r.tag == tag for r in releases(repo))
-        except BlindError:
-            seen = False
-        if seen:
-            break
-        if attempt < ATTEMPTS - 1:
-            time.sleep(PAUSE)
+    seen = sighted(repo, tag)
     delete = f"repos/{repo}/releases/{made}"
     deleted = forge.quietly("-X", "DELETE", delete)
     by_hand = f"  gh api -X DELETE {delete}"

@@ -433,3 +433,110 @@ def test_a_bad_call_is_a_usage_error(
     same(ended.value.code, bash_portability.EXIT_ERROR)
     assert err.startswith("usage: belt bash-portability "), err
     same(err.splitlines()[-1], f"belt bash-portability: error: {error}")
+
+
+# The expansion's pieces one by one, each failing fast if wrong (#1872).
+def test_a_file_that_cannot_be_read_is_named(tmp_path: Path) -> None:
+    """A directory read as a file: the refusal names it."""
+    with pytest.raises(ValueError, match="cannot be read") as refused:
+        bash_portability.read(tmp_path)
+    assert str(refused.value).startswith(f"{tmp_path}: cannot be read: "), refused
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        pytest.param("ab", "ab", id="plain text"),
+        pytest.param("\\tc", "\tc", id="an escape, then a c"),
+        pytest.param("\\177\\200", "\x7f\udc80", id="the last ASCII, the first byte"),
+        pytest.param("\\1234", "S4", id="an octal escape stops at three digits"),
+        pytest.param("\\xff", "\udcff", id="a hex escape is a byte"),
+        pytest.param("\\U0010FFFF", "\U0010ffff", id="the last code point"),
+    ],
+)
+def test_the_expansion_of_each_form(text: str, want: str) -> None:
+    """Each form expands as bash 5's `printf %b` expands it."""
+    same(bash_portability.expand(text), want)
+
+
+def test_digits_are_read_from_where_they_start() -> None:
+    """The run begins at the offset, not at the text's start."""
+    same(bash_portability.digits("xx1019", 2, bash_portability.OCTAL, 3), "101")
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        pytest.param("\\t", ("\t", 2, False), id="a simple escape"),
+        pytest.param("\\q", ("\\q", 2, False), id="an unknown escape"),
+        pytest.param("\\0101", ("A", 5, False), id="a zero-led octal"),
+        pytest.param("\\101", ("A", 4, False), id="an octal"),
+        pytest.param("\\u00e9", ("é", 6, False), id="a code point"),
+    ],
+)
+def test_an_escape_ends_after_what_it_read(
+    text: str, want: tuple[str, int, bool]
+) -> None:
+    """The expansion and the offset just past the escape."""
+    same(bash_portability.escape(text, 1), want)
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        pytest.param("mapfile x", "\n  a.sh: 1:mapfile x", id="no final newline"),
+        pytest.param(
+            "mapfile x\n\nmapfile y",
+            "\n  a.sh: 1:mapfile x\n3:mapfile y",
+            id="a blank line inside",
+        ),
+    ],
+)
+def test_the_last_line_counts_without_a_newline(text: str, want: str) -> None:
+    """Only an empty last line, a final newline's, is dropped."""
+    same(bash_portability.hits("a.sh", text), want)
+
+
+def test_a_path_that_is_no_file_does_not_end_the_decoding(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory first, then a file not UTF-8: the file is still named."""
+    (planted.tree / "d.sh").mkdir()
+    rel = planted.plant("a.sh", b"#!/bin/bash\n\xff\n")
+    planted.enter(monkeypatch)
+    with pytest.raises(ValueError, match="cannot be read as UTF-8") as refused:
+        bash_portability.traps(["d.sh", rel])
+    assert str(refused.value).startswith(f"{rel}: cannot be read as UTF-8:"), refused
+
+
+def test_no_scripts_named_is_none(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Workflows alone, no --scripts: the workflows are counted, clean."""
+    rel = planted.plant("a.yml", "on: push\n")
+    planted.enter(monkeypatch)
+    status = bash_portability.main(["--workflows", rel])
+    out, err = capfd.readouterr()
+    same((status, err), (0, ""))
+    same(out.splitlines()[-1], clean(1))
+
+
+def test_the_help_names_the_command_and_its_lists(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, with each list's metavar."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        bash_portability.main(["--help"])
+    out, _err = capfd.readouterr()
+    same(ended.value.code, 0)
+    same(
+        out,
+        "usage: belt bash-portability [-h] [--workflows [WORKFLOW ...]]"
+        " [--scripts [SCRIPT ...]]\n\n"
+        "Check the workflows and shell files, then their EXIT traps\n\n"
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  --workflows [WORKFLOW ...]\n"
+        "  --scripts [SCRIPT ...]\n",
+    )

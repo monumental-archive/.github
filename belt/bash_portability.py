@@ -88,7 +88,7 @@ def read(path: Path) -> str:
 
     """
     try:
-        return path.read_bytes().decode("utf-8", errors="surrogateescape")
+        return path.read_bytes().decode(errors="surrogateescape")
     except OSError as err:
         msg = f"{path}: cannot be read: {err}"
         raise ValueError(msg) from err
@@ -160,7 +160,7 @@ def expand(text: str) -> str:
         char = text[at]
         if char != "\\" or at + 1 == len(text):
             out.append(char)
-            at += 1
+            at += 1  # pragma: no mutate -- `at = 1` re-reads one character for ever: it only loops
             continue
         spelled, at, stop = escape(text, at + 1)
         out.append(spelled)
@@ -218,7 +218,7 @@ def traps(names: list[str]) -> int:
         if not path.is_file():
             continue
         try:
-            path.read_bytes().decode("utf-8")
+            path.read_bytes().decode()
         except (OSError, UnicodeDecodeError) as err:
             msg = f"{name}: cannot be read as UTF-8: {err}"
             raise ValueError(msg) from err
@@ -252,7 +252,10 @@ def main(argv: list[str]) -> int:
         "--workflows", nargs="*", default=list[str](), metavar="WORKFLOW"
     )
     parser.add_argument("--scripts", nargs="*", default=list[str](), metavar="SCRIPT")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     flows, scripts = args.workflows, args.scripts
     files = flows + scripts
     try:
