@@ -109,7 +109,7 @@ def gh(*args: str) -> str | None:
         What gh printed, or None when it failed.
 
     """
-    done = subprocess.run(
+    done = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
         [typed_std.on_path("gh"), *args],
         capture_output=True,
         check=False,
@@ -244,7 +244,7 @@ def ask(agent: str, *args: str) -> Answer:
     ]
     with tempfile.NamedTemporaryFile(suffix=".headers") as dump:
         try:
-            done = subprocess.run(
+            done = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
                 [*command, "-D", dump.name, "-w", "\n%{http_code}", *args],
                 capture_output=True,
                 check=False,
@@ -1092,7 +1092,7 @@ def walk(owner: str) -> int:
         agent=f"{owner}/.github {TASK} (https://github.com/{owner}/.github)",
         fresh=f"fresh={int(time.time())}",
     )
-    listing = subprocess.run(
+    listing = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
         [
             typed_std.on_path("gh"),
             "api",
