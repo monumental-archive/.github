@@ -397,11 +397,7 @@ def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str] | None:
     if not path.is_file():
         return set()
     try:
-        document = load_json(
-            path.read_text(
-                encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
-            )
-        )
+        document = load_json(path.read_bytes())
     except UndecodableError as bad:
         complain(
             f"{path} is not valid JSON",

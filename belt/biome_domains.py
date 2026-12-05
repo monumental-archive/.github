@@ -122,9 +122,7 @@ def _rows(path: Path) -> list[tuple[int, str]]:
     return [
         (number, line)
         for number, raw in enumerate(
-            path.read_text(
-                encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
-            ).splitlines(),
+            path.read_text().splitlines(),
             start=1,
         )
         if (line := raw.partition("#")[0].strip())
@@ -211,7 +209,6 @@ def version(biome: str) -> str:
             [biome, "--version"],
             capture_output=True,
             text=True,
-            check=False,  # pragma: no mutate -- None and no check are False too
         )
     except OSError as err:
         msg = f"biome --version cannot start: {err.strerror}"
