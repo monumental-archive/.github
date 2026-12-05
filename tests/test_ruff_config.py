@@ -104,16 +104,15 @@ def check(source: str, *, env: support.Env) -> subprocess.CompletedProcess[str]:
     """
     with tempfile.TemporaryDirectory() as tmp:
         # A package, or the clean row is red on implicit-namespace-package.
-        (Path(tmp) / "__init__.py").write_text("", encoding="utf-8")
+        (Path(tmp) / "__init__.py").write_text("")
         planted = Path(tmp) / "helper.py"
-        planted.write_text(source, encoding="utf-8")
+        planted.write_text(source)
         return subprocess.run(
             [RUFF, "check", "--config", str(CONFIG), "--no-cache", str(planted)],
             cwd=tmp,
             env=env(),
             capture_output=True,
             text=True,
-            check=False,
         )
 
 

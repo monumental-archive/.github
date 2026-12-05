@@ -108,8 +108,8 @@ def plant_belt(tree: Path) -> Path:
     """
     belt = tree / "mise"
     belt.mkdir(parents=True)
-    (belt / "config.toml").write_text(belt_config(), encoding="utf-8")
-    (belt / "clippy.toml").write_text("", encoding="utf-8")
+    (belt / "config.toml").write_text(belt_config())
+    (belt / "clippy.toml").write_text("")
     return belt
 
 
@@ -177,7 +177,7 @@ class Planted:
         where = tree or self.repo
         stated = where / STATEMENT
         stated.parent.mkdir(parents=True, exist_ok=True)
-        stated.write_text(canon_statement(), encoding="utf-8")
+        stated.write_text(canon_statement())
         return plant_belt(where)
 
     def link(
@@ -197,7 +197,7 @@ class Planted:
         (conf / "belt.toml").symlink_to(target)
         if stated:
             (conf / "belt-dir.toml").write_text(
-                support.belt_statement(self.cache.parent, SHA), encoding="utf-8"
+                support.belt_statement(self.cache.parent, SHA)
             )
         return conf
 
@@ -318,10 +318,10 @@ def test_the_canons_tree_derives_everything_under_mise_env(
     """
     planted.own_tree()
     belt = planted.repo / "mise"
-    (belt / "config.toml").write_text(derived_config(), encoding="utf-8")
+    (belt / "config.toml").write_text(derived_config())
     python = planted.tmp / "mise-data" / "installs" / "python" / PYTHON / "bin"
     python.mkdir(parents=True)
-    (python / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    (python / "python3").write_text("#!/bin/sh\n")
     (python / "python3").chmod(0o755)
     planted.unset_python = True
     want = {
@@ -388,7 +388,7 @@ def test_a_link_to_a_tree_that_is_no_belt_answers_nothing(planted: Planted) -> N
     """A link to a config that is no belt, unstated: no belt, machine unread."""
     other = planted.tmp / "other"
     other.mkdir()
-    (other / "config.toml").write_text("[tools]\n", encoding="utf-8")
+    (other / "config.toml").write_text("[tools]\n")
     planted.link(str(other / "config.toml"), stated=False)
     planted.machine_link()
     planted.assert_answers(None)

@@ -154,7 +154,7 @@ class Planted:
         for name, text in files.items():
             path = self.tree / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         self.git("add", "-A")
 
     def run_task(self, task: str) -> subprocess.CompletedProcess[str]:
@@ -171,7 +171,6 @@ class Planted:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     def selected(self) -> list[str]:
@@ -288,9 +287,7 @@ class Zizmor(Planted):
         super().__init__(tmp_path, env=env, task_run=task_run)
         self.args = self.bin / "args"
         stub = self.bin / "zizmor"
-        stub.write_text(
-            f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{self.args}"\necho "[]"\n', "utf-8"
-        )
+        stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{self.args}"\necho "[]"\n')
         stub.chmod(0o755)
         self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
 
@@ -333,7 +330,7 @@ def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
         *zizmor_ignores.COMMAND,
         *files,
     ]
-    assert zizmor.args.read_text("utf-8").splitlines() == expected
+    assert zizmor.args.read_text().splitlines() == expected
 
 
 def test_zizmor_no_workflow_and_no_action_skips_clean(zizmor: Zizmor) -> None:
@@ -549,9 +546,9 @@ def test_the_fixer_lowers_a_top_level_action_entry(planted: Planted) -> None:
         done.stdout
         == "fix:workflow-shell: 1 entry(ies) lowered, 0 removed; it never adds one\n"
     )
-    assert (planted.tree / DEBT).read_text(
-        "utf-8"
-    ) == "actions/x/action.yml\tBig\t16\t# canon helper: #1\n"
+    assert (
+        planted.tree / DEBT
+    ).read_text() == "actions/x/action.yml\tBig\t16\t# canon helper: #1\n"
 
 
 def test_action_definitions_at_any_depth_and_nothing_else(planted: Planted) -> None:
@@ -569,7 +566,7 @@ def test_action_definitions_at_any_depth_and_nothing_else(planted: Planted) -> N
         ".github/dependabot.yml": "",
     })
     (planted.tree / "untracked").mkdir()
-    (planted.tree / "untracked" / "action.yml").write_text("", "utf-8")
+    (planted.tree / "untracked" / "action.yml").write_text("")
     expected = [
         ".github/actions/y/action.yml",
         ".github/workflows/ci.yml",
@@ -620,7 +617,7 @@ class AllowlistAudit(Planted):
         }
         live = json.dumps(answer)
         stub = self.bin / "gh"
-        stub.write_text("#!/usr/bin/env bash\nprintf '%s' \"${STUB_LIVE}\"\n", "utf-8")
+        stub.write_text("#!/usr/bin/env bash\nprintf '%s' \"${STUB_LIVE}\"\n")
         stub.chmod(0o755)
         self.env |= {
             "STUB_LIVE": live,
@@ -671,7 +668,7 @@ def test_a_widened_live_setting_is_drift_by_name(
 @pytest.mark.parametrize("task", ["lint:actions-allowed", "audit:actions-allowlist"])
 def test_the_lint_and_the_audit_read_one_list(task: str) -> None:
     """Neither task file spells a pattern of its own."""
-    text = support.task_file(task).read_text(encoding="utf-8")
+    text = support.task_file(task).read_text()
     assert re.search(r'/belt" actions-allowed (lint|audit) --owner ', text)
     assert "mise-action@" not in text
 

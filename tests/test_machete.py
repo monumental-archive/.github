@@ -61,8 +61,8 @@ class Machete:
         root = self.tree / where
         (root / "src").mkdir(parents=True)
         name = where.replace("/", "-") if where != "." else "root"
-        (root / "Cargo.toml").write_text(manifest.format(name=name), encoding="utf-8")
-        (root / "src" / "lib.rs").write_text("", encoding="utf-8")
+        (root / "Cargo.toml").write_text(manifest.format(name=name))
+        (root / "src" / "lib.rs").write_text("")
         if track:
             self.git("add", "--", where)
 
@@ -80,7 +80,6 @@ class Machete:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 

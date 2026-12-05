@@ -37,7 +37,7 @@ def test_a_listing_past_the_pipe_buffer_is_read_whole(
         tree = root / "repo"
         tree.mkdir()
         environ = env(root / "home", ORG_BELT_DIR=str(BELT))
-        (tree / "LICENSE").write_text("0BSD\n", encoding="utf-8")
+        (tree / "LICENSE").write_text("0BSD\n")
         for i in range(FILES):
             (tree / f"{NAME}{i:05}").touch()
         subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
@@ -51,7 +51,6 @@ def test_a_listing_past_the_pipe_buffer_is_read_whole(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
         assert done.returncode == 0, done.stderr
         assert done.stdout == "lint:licence: ok\n"

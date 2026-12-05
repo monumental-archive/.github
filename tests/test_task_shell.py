@@ -51,7 +51,6 @@ def test_the_opening_stops_at_the_first_failure(
         env=env() | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert "reached" not in done.stdout
     assert done.returncode != 0
@@ -69,7 +68,7 @@ def test_the_opening_stops_at_the_first_failure(
 )
 def test_every_belt_task_file_opens_strict(path: Path) -> None:
     """The bash shebang, then `set -euo pipefail` before any command."""
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = path.read_text().splitlines()
     assert lines[0] == "#!/usr/bin/env bash"
     code = [x for x in lines[1:] if x.strip() and not x.lstrip().startswith("#")]
     assert code[0] == "set -euo pipefail"
@@ -109,7 +108,7 @@ def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
     (conf / "belt.toml").symlink_to(belt_dir / "config.toml")
     task = repo / "mise-tasks" / "t"
     task.parent.mkdir()
-    task.write_text(OPENING + "false | cat\necho reached\n", encoding="utf-8")
+    task.write_text(OPENING + "false | cat\necho reached\n")
     task.chmod(0o755)
     (tmp / "config").mkdir()
     subprocess.run(
@@ -135,7 +134,6 @@ def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
-        check=False,
         timeout=120,
     )
     out = done.stdout + done.stderr

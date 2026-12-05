@@ -161,9 +161,7 @@ def live_setting(owner: str) -> dict[str, object] | None:
         findings.finding("", "gh missing")
         return None
     endpoint = f"orgs/{owner}/actions/permissions/selected-actions"
-    done = subprocess.run(
-        [gh, "api", endpoint], capture_output=True, text=True, check=False
-    )
+    done = subprocess.run([gh, "api", endpoint], capture_output=True, text=True)
     if done.returncode != 0:
         findings.finding(
             "",

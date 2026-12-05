@@ -44,14 +44,14 @@ def test_an_untracked_checkout_is_not_scanned(
         tree.mkdir()
         environ = env(root / "home")
         subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
-        (tree / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+        (tree / "Dockerfile").write_text("FROM scratch\n")
         subprocess.run([GIT, "add", "Dockerfile"], cwd=tree, env=environ, check=True)
         toolbelt = tree / ".org-toolbelt"
         toolbelt.mkdir()
-        (toolbelt / "Dockerfile").write_text("FROM ubuntu\n", encoding="utf-8")
+        (toolbelt / "Dockerfile").write_text("FROM ubuntu\n")
         bindir = root / "bin"
         bindir.mkdir()
-        (bindir / "trivy").write_text(TRIVY, encoding="utf-8")
+        (bindir / "trivy").write_text(TRIVY)
         (bindir / "trivy").chmod(0o755)
         log = root / "trivy.log"
         environ["PATH"] = f"{bindir}{os.pathsep}{environ['PATH']}"
@@ -63,7 +63,6 @@ def test_an_untracked_checkout_is_not_scanned(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
         assert done.returncode == 0, done.stderr
-        assert log.read_text(encoding="utf-8") == "./Dockerfile\n"
+        assert log.read_text() == "./Dockerfile\n"

@@ -72,7 +72,7 @@ def hook_command() -> str:
         AssertionError: the job is not where the hook file puts it.
 
     """
-    lines = HOOKS.read_text(encoding="utf-8").splitlines()
+    lines = HOOKS.read_text().splitlines()
     start = lines.index("      run: &belt >-") + 1
     body = []
     for line in lines[start:]:
@@ -125,7 +125,6 @@ class HookFixture:
         (self.home / ".gitconfig").write_text(
             f'[url "file://{self.bare}"]\n'
             f"\tinsteadOf = https://github.com/{OWNER_REPO}\n",
-            encoding="utf-8",
         )
         work = self.tmp / "canon"
         self.git(self.tmp, "init", "-q", "-b", "main", str(work))
@@ -133,9 +132,9 @@ class HookFixture:
         self.shas: list[str] = []
         for n in ("1", "2"):
             (work / "mise" / "config.toml").write_text(
-                f"# belt {n}\n" + self.belt_tasks.replace("{n}", n), "utf-8"
+                f"# belt {n}\n" + self.belt_tasks.replace("{n}", n)
             )
-            (work / "mise" / "mise.lock").write_text(f"# lock {n}\n", "utf-8")
+            (work / "mise" / "mise.lock").write_text(f"# lock {n}\n")
             self.git(work, "add", "-A")
             self.git(work, "commit", "-q", "-m", f"belt {n}")
             self.shas.append(self.git(work, "rev-parse", "HEAD").stdout.strip())
@@ -187,7 +186,6 @@ class HookFixture:
         (wf / name).write_text(
             "jobs:\n  ci:\n"
             f"    uses: {OWNER_REPO}/.github/workflows/ci.yml@{sha} # v1.0.0\n",
-            encoding="utf-8",
         )
         if name == "gate.yml":
             self.git(where, "add", ".github/workflows/gate.yml")
@@ -239,7 +237,7 @@ class HookFixture:
 
         """
         path = (tree or self.consumer) / STATEMENT
-        return path.read_text("utf-8") if path.exists() else None
+        return path.read_text() if path.exists() else None
 
     def stated(self, sha: str) -> str:
         """Name the statement a consumer pinned at `sha` should carry.
@@ -280,7 +278,7 @@ class HookFixture:
 
         """
         exclude = self.consumer / ".git" / "info" / "exclude"
-        text = exclude.read_text("utf-8") if exclude.exists() else ""
+        text = exclude.read_text() if exclude.exists() else ""
         return [ln for ln in text.splitlines() if ln == ".config/mise/"]
 
     def commit_all(self) -> None:
@@ -319,9 +317,9 @@ def test_the_first_run_makes_the_tree_and_both_links(hook_fixture: HookFixture) 
     head = hook_fixture.git(tree, "rev-parse", "HEAD").stdout.strip()
     assert head == hook_fixture.shas[0]
     assert hook_fixture.links() == hook_fixture.linked(hook_fixture.shas[0])
-    assert (hook_fixture.consumer / ".config/mise/conf.d/belt.toml").read_text(
-        "utf-8"
-    ) == "# belt 1\n"
+    assert (
+        hook_fixture.consumer / ".config/mise/conf.d/belt.toml"
+    ).read_text() == "# belt 1\n"
     assert hook_fixture.statement() == hook_fixture.stated(hook_fixture.shas[0])
     assert hook_fixture.excluded() == EXCLUDED
 
@@ -418,7 +416,7 @@ def test_fifty_pairs_racing_on_the_links_all_succeed(hook_fixture: HookFixture) 
                 (hook_fixture.consumer / rel).symlink_to(target)
         stated.unlink(missing_ok=True)
         if pair % 2:
-            stated.write_text(hook_fixture.stated(hook_fixture.shas[1]), "utf-8")
+            stated.write_text(hook_fixture.stated(hook_fixture.shas[1]))
         with ThreadPoolExecutor(max_workers=2) as pool:
             runs = list(pool.map(lambda _: hook_fixture.hook(), range(2)))
         for done in runs:
@@ -459,7 +457,7 @@ def test_a_sibling_whose_suffix_is_not_a_pid_is_left(hook_fixture: HookFixture) 
     ]
     for name in planted:
         where = conf / "conf.d" if name.startswith("belt") else conf
-        (where / name).write_text("not the hook's\n", encoding="utf-8")
+        (where / name).write_text("not the hook's\n")
     done = hook_fixture.hook()
     assert (done.returncode, done.stderr) == (0, "")
     assert hook_fixture.links() == hook_fixture.linked(hook_fixture.shas[0])
@@ -485,9 +483,7 @@ def test_a_fetch_that_is_not_the_pin_is_refused(hook_fixture: HookFixture) -> No
     """The remote answers with another commit: red, nothing linked."""
     stubs = hook_fixture.tmp / "stubs"
     stubs.mkdir()
-    (stubs / "git").write_text(
-        WRONG_FETCH.replace("{git}", support.tool("git")), encoding="utf-8"
-    )
+    (stubs / "git").write_text(WRONG_FETCH.replace("{git}", support.tool("git")))
     (stubs / "git").chmod(0o755)
     done = hook_fixture.hook(PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}")
     assert done.returncode == 1, done.stdout
@@ -563,9 +559,7 @@ def test_lefthook_runs_the_job_as_written(hook_fixture: HookFixture) -> None:
     """Through lefthook itself: its templating leaves the command whole."""
     if LEFTHOOK is None:
         pytest.skip("lefthook is not installed")
-    (hook_fixture.consumer / "lefthook.yml").write_text(
-        HOOKS.read_text(encoding="utf-8"), encoding="utf-8"
-    )
+    (hook_fixture.consumer / "lefthook.yml").write_text(HOOKS.read_text())
     argv = [support.tool("lefthook"), "run", "post-checkout"]
     done = run(argv, hook_fixture.consumer, hook_fixture.env())
     assert done.returncode == 0, done.stdout + done.stderr
@@ -614,9 +608,7 @@ class EveryHookLinksFirst(HookFixture):
         # Staged, as a commit has it: lefthook skips a pre-commit with
         # nothing staged.
         self.git(self.tree, "add", ".github")
-        (self.tree / "lefthook.yml").write_text(
-            HOOKS.read_text(encoding="utf-8"), encoding="utf-8"
-        )
+        (self.tree / "lefthook.yml").write_text(HOOKS.read_text())
         self.mark = self.tmp / "mark"
 
     def link_to_a(self) -> None:
@@ -648,7 +640,7 @@ class EveryHookLinksFirst(HookFixture):
         """
         if not self.mark.exists():
             return []
-        return sorted(self.mark.read_text("utf-8").splitlines())
+        return sorted(self.mark.read_text().splitlines())
 
     def tasks(self) -> list[str]:
         """List the tasks mise finds in the worktree, inside the ceiling.
@@ -710,7 +702,6 @@ def test_commit_msg_relinks_first(every_hook_links_first: EveryHookLinksFirst) -
     msg = every_hook_links_first.tmp / "COMMIT_EDITMSG"
     msg.write_text(
         "fix: a subject\n\nSigned-off-by: A Person <a@example.invalid>\n",
-        encoding="utf-8",
     )
     done = every_hook_links_first.lefthook("commit-msg", str(msg))
     every_hook_links_first.assert_ran_from_b(done, "commits:check")

@@ -75,7 +75,7 @@ def pin(key: str) -> str:
         The version.
 
     """
-    belt = decoded.load_toml((BELT / "config.toml").read_text("utf-8"))
+    belt = decoded.load_toml((BELT / "config.toml").read_text())
     tools = decoded.as_object(belt["tools"], "the belt's [tools]")
     return decoded.as_str(tools[key.strip('"')], f"the belt's {key} pin")
 
@@ -95,10 +95,10 @@ class LockedFromTheLinkedLock:
         self.tmp = tmp_path
         pinned = self.tmp / "cache" / "org-belt" / ("a" * 40)
         tree = pinned / "mise"
-        config = (BELT / "config.toml").read_text("utf-8")
+        config = (BELT / "config.toml").read_text()
         line = f'{UV_KEY} = "{pin(UV_KEY)}"\n'
         assert line in config
-        lock = (BELT / "mise.lock").read_text("utf-8")
+        lock = (BELT / "mise.lock").read_text()
         # The whole belt; the config and the lock are the row's own, and
         # locks() rewrites the lock in place.
         self.plant_belt(
@@ -115,7 +115,7 @@ class LockedFromTheLinkedLock:
         conf = self.repo / ".config" / "mise" / "conf.d"
         conf.mkdir(parents=True)
         run([support.tool("git"), "init", "-q", "."], self.repo, self.env(), check=True)
-        (self.repo / "mise.toml").write_text(f"[tools]\n{line}", "utf-8")
+        (self.repo / "mise.toml").write_text(f"[tools]\n{line}")
         (conf / "belt.toml").symlink_to(tree / "config.toml")
         (conf.parent / "mise.lock").symlink_to(tree / "mise.lock")
         self.locks(belt=self.belt_lock, root=self.uv_entry)
@@ -143,10 +143,8 @@ class LockedFromTheLinkedLock:
 
     def locks(self, *, belt: str, root: str) -> None:
         """Write the cache tree's lock and the repository's root lock."""
-        (self.tree / "mise.lock").write_text(belt, "utf-8")
-        (self.repo / "mise.lock").write_text(
-            f"lockfile_version = 4\n\n{root}\n", "utf-8"
-        )
+        (self.tree / "mise.lock").write_text(belt)
+        (self.repo / "mise.lock").write_text(f"lockfile_version = 4\n\n{root}\n")
 
     def install(self, key: str) -> subprocess.CompletedProcess[str]:
         """Ask a locked mise what installing one tool would do.

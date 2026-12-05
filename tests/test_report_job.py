@@ -247,9 +247,7 @@ def plant(report: str) -> list[str]:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / WORKFLOWS).mkdir(parents=True)
-        (root / WORKFLOWS / "planted.yml").write_text(
-            PLANTED.format(report=report), encoding="utf-8"
-        )
+        (root / WORKFLOWS / "planted.yml").write_text(PLANTED.format(report=report))
         return problems(root)
 
 
@@ -292,13 +290,12 @@ def test_stub_without_grants() -> None:
         text = PLANTED.format(report=REPORT.format(needs="      - one\n      - two"))
         (root / WORKFLOWS / "callee.yml").write_text(
             text.replace("schedule:\n    - cron: 0 6 * * 1", "workflow_call: {}"),
-            encoding="utf-8",
         )
         stub = (
             '---\nname: stub\n"on":\n  schedule:\n    - cron: 0 6 * * 1\n'
             "jobs:\n  call:\n    uses: ./.github/workflows/callee.yml\n"
         )
-        (root / WORKFLOWS / "stub.yml").write_text(stub, encoding="utf-8")
+        (root / WORKFLOWS / "stub.yml").write_text(stub)
         same(
             problems(root),
             [

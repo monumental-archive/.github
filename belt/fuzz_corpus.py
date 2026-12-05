@@ -134,18 +134,19 @@ def said(text: str) -> None:
     sys.stderr.write(text.rstrip("\n") + "\n")
 
 
-def workspace() -> str:
-    """Ask whether fuzz/Cargo.toml declares itself a workspace root.
+def rootless() -> bool:
+    """Ask whether fuzz/Cargo.toml parses and declares no workspace root.
 
     Returns:
-        "declared", "absent", or "unparsed" for a manifest TOML refuses.
+        True when it parses with no `workspace` key; False when it has
+        one, or when TOML refuses it, which the probe then reports.
 
     """
     try:
         table = decoded.load_toml(Path(MANIFEST).read_bytes())
     except decoded.UndecodableError:
-        return "unparsed"
-    return "declared" if "workspace" in table else "absent"
+        return False
+    return "workspace" not in table
 
 
 def guarded() -> bool:
@@ -168,7 +169,7 @@ def guarded() -> bool:
             f"{LOCK} is not committed — an unlocked fuzz build is not deterministic",
         )
         return False
-    if workspace() == "absent":
+    if rootless():
         findings.finding(
             "",
             f"{MANIFEST} declares no [workspace] table — its resolution depends"
@@ -191,7 +192,6 @@ def locked() -> bool:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
-        check=False,
     )
     if probe.returncode == 0:
         return True
@@ -258,7 +258,6 @@ def replayed(targets: list[str], scratch: Path) -> bool:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            check=False,
         )
         if run.returncode:
             findings.finding(
@@ -268,7 +267,7 @@ def replayed(targets: list[str], scratch: Path) -> bool:
                 FIX,
             )
             said(run.stdout)
-            clean = False
+            clean = False  # pragma: no mutate -- None is as false to `not`
     return clean
 
 
@@ -285,11 +284,11 @@ def main(argv: list[str]) -> int:
     parser.parse_args(argv)
     if not guarded() or not locked():
         return 1
-    build = subprocess.run([cargo(), "fuzz", "build", "-s", "none"], check=False)
+    build = subprocess.run([cargo(), "fuzz", "build", "-s", "none"])
     if build.returncode:
         return build.returncode
     listed = subprocess.run(
-        [cargo(), "fuzz", "list"], stdout=subprocess.PIPE, text=True, check=False
+        [cargo(), "fuzz", "list"], stdout=subprocess.PIPE, text=True
     )
     if listed.returncode:
         return listed.returncode

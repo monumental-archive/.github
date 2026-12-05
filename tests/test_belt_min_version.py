@@ -38,7 +38,7 @@ def min_version(config: Path) -> str:
         Its value.
 
     """
-    loaded = decoded.load_toml(config.read_text(encoding="utf-8"))
+    loaded = decoded.load_toml(config.read_text())
     return decoded.as_str(loaded["min_version"], "min_version")
 
 
@@ -54,7 +54,7 @@ def gate_version() -> str:
 
     """
     seen = False
-    for line in CI.read_text(encoding="utf-8").splitlines():
+    for line in CI.read_text().splitlines():
         seen = seen or STEP.search(line) is not None
         if seen and PIN.search(line):
             return line.split()[1]
@@ -96,7 +96,7 @@ def mise_env(
     conf.mkdir(parents=True)
     (conf / "belt.toml").symlink_to(belt(tmp_path / "tree") / "config.toml")
     if scratch is not None:
-        (conf / "scratch.toml").write_text(scratch, encoding="utf-8")
+        (conf / "scratch.toml").write_text(scratch)
     home = tmp_path / "home"
     home.mkdir()
     environ = env(
@@ -117,7 +117,6 @@ def mise_env(
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
-        check=False,
         timeout=120,
     )
     return done.returncode, done.stderr
@@ -155,7 +154,7 @@ def test_a_different_min_version_is_told_apart(
 ) -> None:
     """A planted belt whose `min_version` is not the gate's differs from it."""
     gate = gate_version()
-    text = CONFIG.read_text(encoding="utf-8")
+    text = CONFIG.read_text()
     line = f'min_version = "{gate}"\n'
     assert text.count(line) == 1
     stub = text.replace(line, 'min_version = "2026.1.1"\n')
