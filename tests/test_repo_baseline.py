@@ -437,6 +437,7 @@ def test_a_launched_check_names_its_findings_by_the_command(
     org-settings.yml's baseline-drift step names no task, so the finding
     writer falls back to the command the launcher was given.
     """
+    monkeypatch.chdir(support.CANON)
     forge = Forge()
     forge.settings(REPO, has_wiki=True)
     monkeypatch.setattr(rb, "gh", forge)
