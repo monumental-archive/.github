@@ -104,8 +104,8 @@ it and never will; see the entry below.
   does not need to for `noNodejsModules`, the one that bites a Node
   service: the belt reads `compilerOptions.types` from each tracked
   `tsconfig.json`, and a project whose types hold `node` has the rule
-  off under its own directory (#2116). Declare Node's types in the
-  tsconfig and write nothing here.
+  off for the files it lists (#2116, #2490). Declare Node's types in
+  the tsconfig and write nothing here.
 
 - `renovate.json` — extends the org preset
 

@@ -12,6 +12,9 @@ generated repository declarations, manifests and nursery tables:
   manifest and section.
 - Idempotence (I): generating over a generated config changes nothing,
   and the org's own rules are never mutated.
+- Invariance (V): noNodejsModules is off for a file exactly when some
+  project lists it and every project that lists it is Node, in
+  whichever tsconfig and whichever spelling tsc printed (#2490).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -162,3 +165,40 @@ def test_twice_is_once(claimed: set[str], nursery: dict[str, str]) -> None:
         assert written[domain] == ("all" if domain in claimed else "none")
     for domain in DOMAINS.org:
         assert written[domain] == "all"
+
+
+# A file is Node exactly when every project listing it is Node (#2490).
+FILE = st.sampled_from(["a.ts", "x/b.ts", "x/y/c.ts", "q[1].ts"])
+TSCONFIG = st.sampled_from(["tsconfig.json", "x/tsconfig.json", "x/y/tsconfig.json"])
+
+
+def spelled(tsconfig: str, path: str) -> str:
+    """Spell a root path as tsc does, relative to the tsconfig's directory.
+
+    Returns:
+        The entry `files` would hold, `./` or `../` as tsc writes it.
+
+    """
+    depth = tsconfig.count("/")
+    return "./" + "../" * depth + path if depth else f"./{path}"
+
+
+@given(st.dictionaries(TSCONFIG, st.tuples(st.booleans(), st.sets(FILE)), max_size=3))
+def test_off_exactly_where_every_lister_is_node(
+    projects: dict[str, tuple[bool, set[str]]],
+) -> None:
+    """Each file's verdict follows from who lists it, however it is spelled."""
+    resolved: dict[str, object] = {
+        name: {
+            "compilerOptions": {"types": ["node"] if node else []},
+            "files": [spelled(name, f) for f in files],
+        }
+        for name, (node, files) in projects.items()
+    }
+    found = bc.node_files(resolved)
+    listers = {
+        f: [node for node, files in projects.values() if f in files]
+        for f in {f for _, files in projects.values() for f in files}
+    }
+    assert found.files == sorted(f for f, nodes in listers.items() if all(nodes))
+    assert found.projects == sum(node for node, _ in projects.values())

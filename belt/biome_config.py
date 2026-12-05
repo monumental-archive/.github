@@ -38,9 +38,13 @@ already states which projects run on Node, in each `tsconfig.json`'s
 `compilerOptions.types`, so the belt reads it there: every tracked
 tsconfig is resolved by belt/tsconfig.py (`tsc --showConfig`, refused
 by name when tsc cannot parse it, #2133), and a project whose resolved
-`types` names `node` gets one `overrides` entry switching the rule off
-under the tsconfig's directory. No tsconfig text is parsed here, and
-the repository writes nothing.
+`types` names `node` is a Node project. Its files are the ones tsc
+lists in the resolved document's `files`, not the tsconfig's directory:
+directories nest and file lists do not (#2490). The rule goes off for
+a file only when every project that lists it is Node, in one
+`overrides` entry naming each such file literally; a file no project
+lists keeps the rule, since nothing has said where it runs. No
+tsconfig text is parsed here, and the repository writes nothing.
 
 `write_config` is the one derivation site, for `lint:biome` and
 `fix:biome` both (belt/biome.py): the fixer and the check see one
@@ -58,6 +62,7 @@ row ends the run as a finding naming it.
 import argparse
 import copy
 import json
+import posixpath
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -107,6 +112,12 @@ NODE_TYPES = "node"
 # The one rule a Node project has switched off, as biome's config names it.
 NODE_RULE = ("correctness", "noNodejsModules")
 
+# biome reads `includes` as globs, so each character a glob gives meaning
+# to is written with a backslash before it, and a path matches only
+# itself (measured on 2.5.7: an unescaped `app/[id]/page.ts` is refused
+# as a configuration error).
+LITERAL = str.maketrans({c: f"\\{c}" for c in "\\*?[]{}!"})
+
 
 class Args(argparse.Namespace):
     """The parsed command line, typed."""
@@ -116,6 +127,13 @@ class Args(argparse.Namespace):
     nursery: Path
     out: Path
     declaration: Path = Path("biome.json")
+
+
+class NodeFiles(NamedTuple):
+    """The files noNodejsModules is off for, and the projects naming them."""
+
+    files: list[str]
+    projects: int
 
 
 class Domains(NamedTuple):
@@ -297,29 +315,73 @@ def is_node_project(resolved: object, name: str) -> bool:
     return is_strings(types) and NODE_TYPES in types
 
 
-def node_overrides(resolved: Mapping[str, object]) -> list[dict[str, object]]:
-    """Write one override per Node project, scoped to its tsconfig's directory.
+def listed_files(resolved: object, name: str) -> set[str]:
+    """Read the files one resolved tsconfig lists, as paths from the root.
 
-    `resolved` maps each tracked tsconfig's path to its resolved document.
-    The directory is the tsconfig's own, whatever its `include` says: a
-    file outside it keeps the rule, which is the safe direction.
+    tsc prints each entry of `files` relative to the tsconfig's own
+    directory (`./a.ts`, `../shared/x.ts`); each is joined to that
+    directory and normalised, so `../shared/x.ts` under `apps/a` is
+    `apps/shared/x.ts`.
 
     Returns:
-        The entries, in tsconfig order; none when no project is Node.
+        The paths; none when the document has no `files`.
+
+    Raises:
+        UndecodableError: `files` is not a list of strings, naming the
+            tsconfig.
 
     """
-    group, rule = NODE_RULE
-    entries: list[dict[str, object]] = []
+    files = as_object(resolved, name).get("files", [])
+    if not is_strings(files):
+        msg = f"{name} files is not a list of strings"
+        raise UndecodableError(msg)
+    directory = str(PurePosixPath(name).parent)
+    return {posixpath.normpath(posixpath.join(directory, f)) for f in files}
+
+
+def node_files(resolved: Mapping[str, object]) -> NodeFiles:
+    """Find the files every project that lists them calls Node.
+
+    `resolved` maps each tracked tsconfig's path to its resolved
+    document. A file a Node project and a browser project both list
+    keeps the rule, and so does a file no project lists.
+
+    Returns:
+        The files, sorted, and how many projects are Node.
+
+    """
+    node: set[str] = set()
+    other: set[str] = set()
+    projects = 0
     for name, document in resolved.items():
-        if not is_node_project(document, name):
-            continue
-        directory = PurePosixPath(name).parent
-        pattern = "**" if str(directory) == "." else f"{directory}/**"
-        entries.append({
-            "includes": [pattern],
+        if is_node_project(document, name):
+            node |= listed_files(document, name)
+            projects += 1
+        else:
+            other |= listed_files(document, name)
+    return NodeFiles(files=sorted(node - other), projects=projects)
+
+
+def node_overrides(resolved: Mapping[str, object]) -> list[dict[str, object]]:
+    """Write the override switching the rule off for the Node files.
+
+    `resolved` is as `node_files` reads it. Each path is written
+    literally, so no directory pattern is written anywhere.
+
+    Returns:
+        One entry naming every Node file, or none when there is none.
+
+    """
+    files = node_files(resolved).files
+    if not files:
+        return []
+    group, rule = NODE_RULE
+    return [
+        {
+            "includes": [f.translate(LITERAL) for f in files],
             "linter": {"rules": {group: {rule: SILENCED}}},
-        })
-    return entries
+        }
+    ]
 
 
 def generate(
@@ -332,9 +394,10 @@ def generate(
     """Merge the org's rules with the repository's identity.
 
     `resolved` maps each tracked tsconfig to its `tsc --showConfig`
-    document; a Node project among them gets its override appended to
-    the org's. biome applies every override a file matches (measured on
-    2.5.7), so the org's test-file entry and a Node project's compose.
+    document; the files only Node projects list get one override,
+    appended to the org's. biome applies every override a file matches
+    (measured on 2.5.7), so the org's test-file entry and the Node
+    entry compose.
 
     Returns:
         The config biome is actually run against, and how many nursery
@@ -449,7 +512,7 @@ def run(
 
     try:
         resolved = read_resolved(shown or {})
-        node = len(node_overrides(resolved))
+        node = node_files(resolved)
     except UndecodableError as bad:
         return complain(
             "a resolved tsconfig.json is not the shape the belt reads",
@@ -479,7 +542,8 @@ def run(
     named = ", ".join(sorted(claimed)) if claimed else "none"
     print(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "
-        f"noNodejsModules off in {node} Node project(s)",
+        f"noNodejsModules off for {len(node.files)} file(s) "
+        f"in {node.projects} Node project(s)",
         flush=True,
     )
     return 0
