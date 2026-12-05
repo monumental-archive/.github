@@ -24,9 +24,11 @@ exits 0 when clean.
 A tracked path missing from the working tree is not a build input and
 is passed over, as the task's other per-file checks pass it over.
 
-A crate-level allow or expect of a whole clippy GROUP is refused before
-any of that, line by line, with its own message: the grep `lint:rust`
-ran in its body until the body's line debt asked for it here (#1857).
+A crate-level allow or expect of a whole clippy GROUP is refused
+alongside all of that, line by line, with its own message: the grep
+`lint:rust` ran in its body until the body's line debt asked for it
+here (#1857). Every path meets both checks and every finding is said
+before the one red (#2500).
 
 The source scan is a small lexer, not a line grep: rustfmt breaks a
 long `#![cfg_attr(…)]` across lines, and a doc comment, a string or a
@@ -48,7 +50,7 @@ RAW_OPEN = re.compile(r'(#*)"')
 IDENT = re.compile(r"[A-Za-z0-9_]+")
 MANIFEST = "Cargo.toml"
 # A crate-level allow or expect of a whole clippy group: line by line,
-# the grep this replaced, and refused first with its own message.
+# the grep this replaced, and refused with its own message.
 GROUPS = (
     "all|pedantic|nursery|cargo|restriction|style|complexity|perf"
     "|correctness|suspicious"
@@ -319,6 +321,10 @@ def main(argv: list[str]) -> int:
 def check(names: list[str]) -> int:
     """Check the named paths and report what clippy cannot see.
 
+    Every path is judged by both checks, and every finding is said
+    before the one red (#2500): a group suppression, or a file that
+    cannot be decoded, hides nothing found in the others.
+
     Returns:
         A process exit status: 0 clean, 1 on any finding or refusal.
 
@@ -331,21 +337,20 @@ def check(names: list[str]) -> int:
             + "".join(f" {name}" for name in blanket),
             [line.removeprefix("  ") for line in GROUP_MESSAGE],
         )
-        return 1
+    undecodable = False
     found: list[str] = []
     for name in names:
         try:
             found.extend(findings(Path(name)))
         except UndecodableError as error:
             writer.finding(name, str(error))
-            return 1
-    if not found:
-        return 0
-    writer.finding("", "suppression clippy's allow_attributes cannot see:", found)
-    head, *rest = REMEDY
-    writer.finding(
-        "",
-        head.removeprefix("lint:rust: "),
-        [line.removeprefix("  ") for line in rest],
-    )
-    return 1
+            undecodable = True
+    if found:
+        writer.finding("", "suppression clippy's allow_attributes cannot see:", found)
+        head, *rest = REMEDY
+        writer.finding(
+            "",
+            head.removeprefix("lint:rust: "),
+            [line.removeprefix("  ") for line in rest],
+        )
+    return 1 if blanket or undecodable or found else 0
