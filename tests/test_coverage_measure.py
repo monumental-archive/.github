@@ -79,8 +79,8 @@ class Row:
         path.chmod(0o755)
 
     def tracks(self, *names: str) -> None:
-        """Answer `has` for exactly these paths."""
-        self.monkeypatch.setattr(coverage_measure, "has", Tracks(names))
+        """Answer `tracked.has` for exactly these paths."""
+        self.monkeypatch.setattr(tracked, "has", Tracks(names))
 
     def facts(
         self,
@@ -160,7 +160,7 @@ class Answers[T]:
 
 
 class Tracks:
-    """Stand in for `has`: exactly these paths are tracked."""
+    """Stand in for `tracked.has`: exactly these paths are tracked."""
 
     def __init__(self, names: tuple[str, ...]) -> None:
         """Hold the paths."""
@@ -582,13 +582,14 @@ def test_the_probe_skips_another_runner_by_name(row: Row) -> None:
 
 
 def test_a_git_that_cannot_answer_is_red_by_name(row: Row) -> None:
-    """Outside any repository: refused, never read as no manifest."""
+    """Outside any repository: the one error, never read as no manifest."""
     row.facts()
     row.monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(row.tmp))
-    status, out, err = row.main("probe")
-    assert status == 1
-    assert not out
-    assert "git could not say whether go.mod is tracked (exit 128)" in err
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not say whether go\.mod is tracked \(exit 128\): fatal: ",
+    ):
+        row.main("probe")
 
 
 def test_the_tree_facts_read_the_tree(row: Row, track: support.Track) -> None:
@@ -891,31 +892,6 @@ def test_the_task_name_is_put_back(row: Row) -> None:
     assert "MISE_TASK_NAME" not in os.environ
 
 
-def test_a_failed_listing_is_gits_words_and_red(row: Row) -> None:
-    """A tracked-file listing git refuses: its stderr, then red."""
-    row.monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(row.tmp))
-
-    def broke(*_specs: str) -> list[str]:
-        raise tracked_error()
-
-    row.monkeypatch.setattr(tracked, "tracked", broke)
-    with pytest.raises(coverage_measure.RedError):
-        coverage_measure.listed("*.py")
-    assert row.capfd.readouterr().err == "fatal: not a git repository\n"
-
-
-def tracked_error() -> Exception:
-    """Build git's refusal as subprocess raises it.
-
-    Returns:
-        The error.
-
-    """
-    return subprocess.CalledProcessError(
-        128, ["git"], stderr=b"fatal: not a git repository\n"
-    )
-
-
 # coverage-branches: the audit's own refusal.
 
 
@@ -958,19 +934,6 @@ def test_a_query_answers_only_when_its_tool_succeeded(row: Row) -> None:
     assert coverage_measure.quiet(["answers", "x"]) == "answer\n"
     assert not coverage_measure.quiet(["refuses"])
     assert not coverage_measure.quiet(["org-no-such-tool"])
-    assert row.capfd.readouterr() == ("", "")
-
-
-def test_a_refusal_that_said_nothing_is_red_and_writes_nothing(row: Row) -> None:
-    """Git's refusal with no stderr kept: red, and nothing written for it."""
-
-    def broke(*_specs: str) -> list[str]:
-        raise subprocess.CalledProcessError(128, ["git"])
-
-    row.monkeypatch.setattr(tracked, "tracked", broke)
-    row.capfd.readouterr()
-    with pytest.raises(coverage_measure.RedError):
-        coverage_measure.listed("*.py")
     assert row.capfd.readouterr() == ("", "")
 
 

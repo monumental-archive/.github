@@ -1162,12 +1162,7 @@ def main(argv: list[str]) -> int:
     parser.parse_args(argv)
     # The ratcheted floors are this leg's own data, and the task's guard
     # no longer stands in for them (#738).
-    try:
-        floors = tracked.has(FLOORS)
-    except tracked.GitUnanswerableError as err:
-        findings.finding("", str(err))
-        return 1
-    if not floors:
+    if not tracked.has(FLOORS):
         findings.finding(
             "",
             f"on the canon, and the input this leg reads is missing: {FLOORS}",

@@ -152,7 +152,10 @@ shared lives here and nowhere else. Five layers:
   Whether a repository has a file is asked the same way:
   `org_tracked_has` (`has()` in `belt/tracked.py`), never `[[ -f ]]`,
   and a git that cannot answer ends the task rather than reading as
-  absent (#2013).
+  absent (#2013). In Python both functions raise the one
+  `GitUnanswerableError`, carrying git's status and words; no command
+  catches it, and `belt/launcher.py` ends the task with it as one
+  finding (#2453).
 - Belt linters guard for applicability and skip clean: a linter that
   cannot skip cannot run in every org repository.
 - Idiomatic code is the default: every tool is used the way it is

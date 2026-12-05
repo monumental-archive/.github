@@ -10,7 +10,11 @@ the whole package (tests/test_launcher.py holds them to that). The
 module's `main(argv)` is called with the arguments after the command,
 and its status is the process's, but for one rule: a `main` that
 returns 0 after a finding was written in this process exits 1, so a
-finding is always red (#2280). `sys.argv[0]` becomes the command, so
+finding is always red (#2280). A git that cannot list the tracked
+files, or say whether a path is one, ends the command here as one
+finding in git's own words and status 1 (#2453): no command catches
+`tracked.GitUnanswerableError`, and every other exception keeps its
+traceback. `sys.argv[0]` becomes the command, so
 a helper that names itself (the finding writer's fallback task name)
 names what was typed. An unknown command, or none, exits 2 with the
 usage line, by argparse.
@@ -24,7 +28,7 @@ import importlib.util
 import sys
 from typing import Protocol, runtime_checkable
 
-from belt import findings
+from belt import findings, tracked
 
 PACKAGES = (
     "belt",
@@ -57,8 +61,9 @@ def launch(argv: list[str]) -> int:
     handed to the command's own parser as typed, `--` included.
 
     Returns:
-        The command's status, 1 for a 0 after a finding was written;
-        argparse's 2 when there is no such command.
+        The command's status, 1 for a 0 after a finding was written or
+        when git could not answer; argparse's 2 when there is no such
+        command.
 
     """
     parser = argparse.ArgumentParser(
@@ -70,7 +75,11 @@ def launch(argv: list[str]) -> int:
     if module is None:
         parser.error(f"unknown command {command!r}")
     sys.argv = [command, *rest]
-    status = module.main(rest)
+    try:
+        status = module.main(rest)
+    except tracked.GitUnanswerableError as err:
+        findings.finding("", str(err))
+        return 1
     if status == 0 and findings.written():
         return 1
     return status
