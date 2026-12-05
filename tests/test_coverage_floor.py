@@ -578,19 +578,34 @@ def test_a_band_of_zero_is_a_band() -> None:
         ("", []),
         ("# legs: go fuzz-a", ["go", "fuzz-a"]),
         ("# dropped: fuzz-a fuzz-b why", ["fuzz-a"]),
-        ("# fuzz-a measured: 1", ["fuzz-a"]),
-        ("# fuzz-a reset: why: this", ["fuzz-a"]),
-        ("# fuzz-a x measured: 1", ["fuzz-a"]),
-        ("# go fuzz-b measured: 1", ["go"]),
-        ("# measured: 1", []),
-        ("# fuzz-a note: x", []),
         ("# fuzz-a measured", []),
-        ("#Xfuzz-a measured: 1", ["Xfuzz-a"]),
     ],
 )
 def test_the_legs_a_line_names(line: str, named: list[str]) -> None:
-    """A bare line's first word, a record's leg, or the legs a key lists."""
+    """A bare line's first word, or the legs a `legs:` or `dropped:` key lists."""
     assert named == cf.leg_words(line)
+
+
+# Each comment key `fields` reads as a leg's record, and the leg it records.
+@pytest.mark.parametrize(
+    ("line", "records"),
+    [
+        ("# fuzz-a measured: 1", {"fuzz-a": {"measured": ["1"]}}),
+        ("# fuzz-a reset: why: this", {"fuzz-a": {"reset": ["why: this"]}}),
+        ("# fuzz-a x measured: 1", {}),
+        ("# go fuzz-b measured: 1", {}),
+        ("# fuzz-a  measured: 1", {}),
+        ("# fuzz-A measured: 1", {}),
+        ("# measured: 1", {}),
+        ("# fuzz-a note: x", {}),
+        ("#Xfuzz-a measured: 1", {}),
+    ],
+)
+def test_a_leg_record_has_one_reading(
+    line: str, records: dict[str, dict[str, list[str]]]
+) -> None:
+    """A line is a leg's record to the parser and to the fuzz check, or to neither."""
+    assert (records, [*records]) == (cf.fields(line).leg_records, cf.leg_words(line))
 
 
 def test_drift_names_the_derivation_and_the_remedy() -> None:
