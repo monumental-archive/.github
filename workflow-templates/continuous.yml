@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   publish:
-    uses: monumental-archive/.github/.github/workflows/continuous.yml@8dbf48380cd738d173b6f2aa99565b2bcb5a08ee # v1.79.2
+    uses: monumental-archive/.github/.github/workflows/continuous.yml@ba6c174f959ca1413a1dcc55f59f5d55d8a7e324 # v1.80.0
     with:
       smoke-test: scripts/image-smoke.sh
     permissions:
