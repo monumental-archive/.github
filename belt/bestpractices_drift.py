@@ -62,7 +62,7 @@ def project(readme: str) -> tuple[str | None, str | None]:
 
     """
     live = COMMENT.sub("", readme)
-    ids = sorted({group(m, 1) or "" for m in SHIELD.finditer(live)}, key=int)
+    ids = sorted({m.group(1) for m in SHIELD.finditer(live)}, key=int)
     if len(ids) > 1:
         return None, f"README shields name more than one entry: {', '.join(ids)}"
     return (ids[0] if ids else None), None

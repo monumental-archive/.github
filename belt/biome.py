@@ -40,7 +40,7 @@ import tempfile
 from pathlib import Path
 
 from belt import biome_config, biome_suppressions, findings, tracked
-from belt.decoded import UndecodableError, as_object, load_json
+from belt.decoded import UndecodableError, is_object, load_json
 
 FILES = (
     ":!vendor/**",
@@ -118,9 +118,11 @@ def counts(report: Path) -> list[int] | None:
 
     """
     try:
-        document = as_object(load_json(report.read_text(encoding="utf-8")), "report")
-        summary = as_object(document.get("summary"), "summary")
+        document = load_json(report.read_text(encoding="utf-8"))
     except OSError, UndecodableError:
+        return None
+    summary = document.get("summary") if is_object(document) else None
+    if not is_object(summary):
         return None
     found = [summary.get(severity) for severity in SEVERITIES]
     numbers = [
