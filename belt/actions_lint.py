@@ -62,7 +62,10 @@ def main(argv: list[str]) -> int:
         prog="belt actions-lint", description="Run actionlint on the workflows named"
     )
     parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
     canon = os.environ.get("ORG_CANON_DIR", "")
     if not canon:
         findings.finding(
