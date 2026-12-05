@@ -32,7 +32,9 @@ And these are asked for by name:
 - `task_run`: how mise runs a belt task's file (#1934, #2189), for a
   row that runs the task itself;
 - `flushed`: a `support.Flushed` stood in for standard output, so a row
-  can hold a line to being flushed as it is printed (#1872).
+  can hold a line to being flushed as it is printed (#1872);
+- `alive`: a child process, sleeping, for a row that needs a live pid
+  other than the runner's own (#1872).
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
 # The fixture tests run pytest on planted trees (tests/test_conftest.py,
 # tests/test_pytest_config.py).
@@ -320,3 +322,22 @@ def flushed(monkeypatch: pytest.MonkeyPatch) -> Callable[[], support.Flushed]:
         return out
 
     return install
+
+
+@fixture
+def alive() -> Iterator[subprocess.Popen[bytes]]:
+    """Start a process that lives until the row ends (#1872).
+
+    A run named for a live pid. The runner's own pid is live too, but a
+    probe that sent a real signal would signal the runner, and the row
+    could not say how it ended; this child it can.
+
+    Yields:
+        The child, sleeping; killed at teardown.
+
+    """
+    with subprocess.Popen([support.tool("sleep"), "600"]) as child:
+        try:
+            yield child
+        finally:
+            child.kill()

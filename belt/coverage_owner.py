@@ -111,10 +111,16 @@ def tag(target: Path) -> None:
     """Leave cargo's cache directory tag in `target`, unless it holds one."""
     path = target / TAG
     if path.is_file():
-        first = path.read_text(encoding="utf-8", errors="replace").partition("\n")[0]
+        first = path.read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+            errors="replace",
+        ).partition("\n")[0]
         if first == SIGNATURE:
             return
-    path.write_text(TAG_TEXT, encoding="utf-8")
+    path.write_text(
+        TAG_TEXT,
+        encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+    )
 
 
 def claim(target: Path, run: str) -> str | None:
@@ -126,13 +132,22 @@ def claim(target: Path, run: str) -> str | None:
     """
     target.mkdir(parents=True, exist_ok=True)
     owner = target / OWNER
-    with (target / LOCK).open("a", encoding="utf-8") as lock:
+    with (target / LOCK).open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        held = owner.read_text(encoding="utf-8").strip() if owner.exists() else ""
+        held = (
+            owner.read_text(
+                encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+            ).strip()
+            if owner.exists()
+            else ""  # pragma: no mutate -- no claim is an empty one
+        )
         if held and held != run and live(held):
             return held
         tag(target)
-        owner.write_text(f"{run}\n", encoding="utf-8")
+        owner.write_text(
+            f"{run}\n",
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+        )
     return None
 
 
@@ -149,7 +164,7 @@ def clean(target: Path, env: Mapping[str, str]) -> int:
         CLEAN,
         stderr=subprocess.PIPE,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
         env={**env, "CARGO_TARGET_DIR": str(target)},
     )
     sys.stderr.write(done.stderr)
@@ -192,7 +207,10 @@ def parse(argv: list[str] | None) -> Args:
     one.add_argument("run", help="this run's directory (ORG_COVERAGE_RUN)")
     out = sub.add_parser("clean", help="clean the workspace out of a build directory")
     out.add_argument("target", type=Path, help="the build directory measured into")
-    return parser.parse_args(argv, namespace=Args())
+    return parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
 
 
 def main(argv: list[str]) -> int:

@@ -9,6 +9,7 @@ clean` as a warning is red, one that cleaned is not.
 """
 
 import os
+import signal
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -181,10 +182,12 @@ def test_a_missing_gate_named_run_is_taken_over(
 
 @pytest.mark.usefixtures("_as_test")
 def test_a_live_other_run_is_refused_by_name(
-    claim_state: ClaimState, capfd: pytest.CaptureFixture[str]
+    claim_state: ClaimState,
+    alive: subprocess.Popen[bytes],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The test's own pid, its directory present: 1, and nothing written."""
-    other = claim_state.tmp / f"org-coverage-{os.getpid()}"
+    """A live pid, its directory present: 1, and nothing written."""
+    other = claim_state.tmp / f"org-coverage-{alive.pid}"
     other.mkdir()
     claim_state.plant(other)
     status = coverage_owner.main([
@@ -334,11 +337,30 @@ def test_a_valid_tag_is_kept(tag_state: Tag, capfd: pytest.CaptureFixture[str]) 
 
 
 @pytest.mark.usefixtures("_as_test")
-def test_a_refusal_writes_no_tag(
+def test_a_tag_that_is_not_utf8_is_replaced(
     tag_state: Tag, capfd: pytest.CaptureFixture[str]
 ) -> None:
+    """Bytes no text decodes are no signature, and never stop the claim."""
+    tag_state.target.mkdir(parents=True)
+    (tag_state.target / coverage_owner.TAG).write_bytes(b"\xff\xfe\n")
+    status = coverage_owner.main([
+        "claim",
+        str(tag_state.target),
+        str(tag_state.run_dir),
+    ])
+    _out, err = capfd.readouterr()
+    assert status == 0, err
+    assert tag_state.tag() == CARGO_TAG
+
+
+@pytest.mark.usefixtures("_as_test")
+def test_a_refusal_writes_no_tag(
+    tag_state: Tag,
+    alive: subprocess.Popen[bytes],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     """Another live run's directory is left exactly as it holds it."""
-    other = tag_state.tmp / f"org-coverage-{os.getpid()}"
+    other = tag_state.tmp / f"org-coverage-{alive.pid}"
     other.mkdir()
     tag_state.target.mkdir(parents=True)
     (tag_state.target / coverage_owner.OWNER).write_text(f"{other}\n")
@@ -443,3 +465,96 @@ def test_a_pid_another_user_holds_is_live() -> None:
         run = Path(tmp) / "org-coverage-1"
         run.mkdir()
         assert coverage_owner.live(str(run))
+
+
+def test_liveness_is_asked_without_a_signal(
+    tmp_path: Path, alive: subprocess.Popen[bytes]
+) -> None:
+    """Asking leaves the process as it was: it ends by the row's own signal."""
+    run = tmp_path / f"org-coverage-{alive.pid}"
+    run.mkdir()
+    assert coverage_owner.live(str(run))
+    alive.terminate()
+    assert alive.wait() == -signal.SIGTERM
+
+
+@pytest.mark.usefixtures("_as_test")
+def test_a_claim_that_cannot_be_made_is_red_by_name(
+    claim_state: ClaimState, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A build directory under a file: the reason named, and 1."""
+    blocker = claim_state.tmp / "file"
+    blocker.write_text("", encoding="utf-8")
+    target = blocker / "target"
+    status = coverage_owner.main(["claim", str(target), str(claim_state.run_dir)])
+    assert (status, capfd.readouterr()) == (
+        1,
+        (
+            "",
+            f"test: could not claim {target}: [Errno 20] Not a directory: '{target}'\n",
+        ),
+    )
+
+
+def test_clean_names_the_directory_as_a_path(
+    cargo: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A trailing slash is the same directory: cargo is handed it bare."""
+    log = cargo("ok")
+    status = coverage_owner.main(["clean", f"{TARGET}/"])
+    _out, err = capfd.readouterr()
+    assert status == 0, err
+    expected: list[str] = [f"llvm-cov clean --workspace | CARGO_TARGET_DIR={TARGET}"]
+    assert expected == logged(log)
+
+
+@pytest.mark.parametrize(
+    ("argv", "said"),
+    [
+        pytest.param(
+            ["--help"],
+            "usage: belt coverage-owner [-h] {claim,clean} ..."
+            " Claim a coverage build directory for one measurement run (#2062)."
+            " positional arguments: {claim,clean}"
+            " claim claim a build directory for a run"
+            " clean clean the workspace out of a build directory"
+            " options: -h, --help show this help message and exit",
+            id="command",
+        ),
+        pytest.param(
+            ["claim", "--help"],
+            "usage: belt coverage-owner claim [-h] target run"
+            " positional arguments:"
+            " target the build directory measured into"
+            " run this run's directory (ORG_COVERAGE_RUN)"
+            " options: -h, --help show this help message and exit",
+            id="claim",
+        ),
+        pytest.param(
+            ["clean", "--help"],
+            "usage: belt coverage-owner clean [-h] target"
+            " positional arguments:"
+            " target the build directory measured into"
+            " options: -h, --help show this help message and exit",
+            id="clean",
+        ),
+    ],
+)
+def test_help_names_each_command(
+    argv: list[str], said: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Its prog, its description, and each subcommand's own (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        coverage_owner.main(argv)
+    assert ended.value.code == 0
+    assert " ".join(capfd.readouterr().out.split()) == said
+
+
+def test_a_command_is_required(capfd: pytest.CaptureFixture[str]) -> None:
+    """No subcommand is argparse's usage exit, never a claim."""
+    with pytest.raises(SystemExit) as ended:
+        coverage_owner.main([])
+    assert ended.value.code == support.USAGE
+    assert capfd.readouterr().err.endswith(
+        "error: the following arguments are required: command\n"
+    )

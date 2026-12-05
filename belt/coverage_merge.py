@@ -71,24 +71,24 @@ def read_lcov(text: str) -> Lcov:
 
     """
     out: Lcov = {}
-    lines: dict[int, int] = {}
-    branches: dict[tuple[str, str, str], int] = {}
-    source = ""
+    source = ""  # pragma: no mutate -- None is as false: no file is open
     for raw in text.splitlines():
         record, _, value = raw.partition(":")
         if record == "SF":
             source = value
-            lines, branches = out.setdefault(source, ({}, {}))
+            out.setdefault(source, ({}, {}))
         elif record == "DA" and source:
+            lines = out[source][0]
             number, hits = value.split(",")[:2]
             lines[int(number)] = lines.get(int(number), 0) + int(float(hits))
         elif record == "BRDA" and source:
+            branches = out[source][1]
             line, block, branch, taken = value.split(",")[:4]
             count = 0 if taken == "-" else int(float(taken))
             key = (line, block, branch)
             branches[key] = branches.get(key, 0) + count
         elif record == "end_of_record":
-            source = ""
+            source = ""  # pragma: no mutate -- None is as false: no file is open
     return out
 
 
@@ -175,10 +175,14 @@ def summary(data: Lcov) -> dict[str, object]:
 def place(source: Path, target: Path, red: list[str]) -> None:
     """Copy one file in, unless the same name already holds other bytes."""
     if target.exists():
-        if not filecmp.cmp(source, target, shallow=False):
+        if not filecmp.cmp(
+            source,
+            target,
+            shallow=False,  # pragma: no mutate -- filecmp reads it only for its truth, and None is false
+        ):
             red.append(f"{target.name}: two rows wrote it with different contents")
         return
-    target.parent.mkdir(parents=True, exist_ok=True)
+    target.parent.mkdir(exist_ok=True)
     shutil.copyfile(source, target)
 
 
@@ -187,8 +191,7 @@ def gather(row: Path, run: Path, red: list[str]) -> None:
     if (row / "coverage.rc").is_file():
         place(row / "coverage.rc", run / "coverage.rc", red)
     for sub in ("python", "go"):
-        files = sorted((row / sub).glob("*")) if (row / sub).is_dir() else []
-        for file in (f for f in files if f.is_file()):
+        for file in (f for f in sorted((row / sub).glob("*")) if f.is_file()):
             place(file, run / sub / file.name, red)
     if (row / "rust").is_dir():
         (run / "rust").mkdir(exist_ok=True)
@@ -214,7 +217,14 @@ def merged_files(paths: list[Path]) -> Lcov:
     """
     data: Lcov = {}
     for path in paths:
-        merge_lcov(data, read_lcov(path.read_text("utf-8")))
+        merge_lcov(
+            data,
+            read_lcov(
+                path.read_text(
+                    "utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+                )
+            ),
+        )
     return data
 
 
@@ -253,14 +263,21 @@ def merge(rows: list[Path], run: Path) -> list[str]:
         typescript = merged_files([path for path in reports if path.is_file()])
         into = run / "typescript" / task
         into.mkdir(parents=True, exist_ok=True)
-        (into / "lcov.info").write_text(write_lcov(typescript), "utf-8")
+        (into / "lcov.info").write_text(
+            write_lcov(typescript),
+            "utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+        )
         (into / "coverage-summary.json").write_text(
-            json.dumps(summary(typescript), sort_keys=True), "utf-8"
+            json.dumps(summary(typescript), sort_keys=True),
+            "utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
         )
     rust = merged(rows, "rust-lcov.info")
     if rust is not None:
         (run / "rust").mkdir(exist_ok=True)
-        (run / "rust-lcov.info").write_text(write_lcov(rust), "utf-8")
+        (run / "rust-lcov.info").write_text(
+            write_lcov(rust),
+            "utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+        )
     plpgsql(rows, run, red)
     return red
 
@@ -284,7 +301,10 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("rows", metavar="ROWS_DIR")
     parser.add_argument("run", metavar="RUN_DIR")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     rows_dir, run = Path(args.rows), Path(args.run)
     rows = (
         sorted(p for p in rows_dir.iterdir() if p.is_dir()) if rows_dir.is_dir() else []
