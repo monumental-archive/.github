@@ -732,6 +732,48 @@ jobs:
     with:
       images: ${{ needs.assemble.outputs.images }}
 
+  # The stream has moved, so the levels are re-judged now (#2397): on
+  # a stream the level judge reads the digest the rolling tag names,
+  # and `tag` is the job that moves it. The job starts the caller's
+  # own `level.yml` by dispatch, one of the two events `github.token`
+  # may raise, so the level run is its own run, with its own
+  # concurrency group and its own report job. It runs no caller code
+  # and holds `actions: write` alone. A consequence of the publish, so
+  # it sits behind the commit point like the tag it follows; the
+  # report job needs it, which a `record` job may not be (#349).
+  # phase: publish
+  level:
+    name: Re-judge the levels
+    needs:
+      - commit-point
+      - tag
+    if: ${{
+        !cancelled() && needs.commit-point.result == 'success'
+        && needs.tag.result == 'success'
+      }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts the caller's level workflow
+    steps:
+      - name: Re-judge the levels now the stream has moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: >-
+          gh workflow run level.yml --repo "${GITHUB_REPOSITORY}"
+          --ref "${DEFAULT_BRANCH}"
+
+      # This job's findings records, for the report job (#1933).
+      - name: Hand the findings to the report job
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: findings-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/findings/
+          if-no-files-found: ignore
+          retention-days: 1
+
   # Every scheduled workflow ends here (#1887), with one issue per red
   # job (#1966): for each red job of a run on the default branch, one
   # issue titled "red: <job> (<workflow>)" and labelled red-check holds
@@ -750,6 +792,7 @@ jobs:
       - assemble
       - sign
       - tag
+      - level
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
