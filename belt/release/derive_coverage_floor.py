@@ -45,7 +45,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import coverage_floor, coverage_measure, findings, typed_std
+from belt import coverage_floor, coverage_measure, findings
 from belt.release import coverage_figures as figures
 
 LABEL = figures.LABEL
@@ -66,9 +66,8 @@ def forge(path: str) -> bytes:
     """
     sys.stderr.flush()
     done = subprocess.run(
-        [typed_std.on_path("gh"), "api", path],
+        ["gh", "api", path],
         stdout=subprocess.PIPE,
-        check=False,
     )
     if done.returncode:
         msg = f"gh api {path} exited {done.returncode}"
@@ -119,15 +118,14 @@ def measured(sha: str) -> str | None:
     sys.stderr.flush()
     with tempfile.TemporaryDirectory() as reports:
         done = subprocess.run(
-            [typed_std.on_path("mise"), "run", "coverage:check"],
+            ["mise", "run", "coverage:check"],
             stdout=STDERR,
             env=os.environ | {"ORG_COVERAGE_REPORTS": reports},
-            check=False,
         )
         if done.returncode:
             findings.finding("", f"coverage:check failed measuring {sha} (above)")
             return None
-        return (Path(reports) / figures.FILE).read_text(encoding="utf-8")
+        return (Path(reports) / figures.FILE).read_text()
 
 
 def extension(sha: str) -> str:
@@ -158,7 +156,7 @@ def emit(files: str) -> None:
     """State the files the release commit carries, where a step reads it."""
     outputs = os.environ.get("GITHUB_OUTPUT")
     if outputs:
-        with Path(outputs).open("a", encoding="utf-8") as out:
+        with Path(outputs).open("a") as out:
             out.write(f"files={files}\n")
 
 
@@ -176,7 +174,7 @@ def derive(version: str) -> int:
         emit("")
         return 0
     sha = subprocess.run(
-        [typed_std.on_path("git"), "rev-parse", "HEAD"],
+        ["git", "rev-parse", "HEAD"],
         stdout=subprocess.PIPE,
         text=True,
         check=True,

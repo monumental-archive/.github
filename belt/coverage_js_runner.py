@@ -283,9 +283,7 @@ def runner(tracked: Sequence[str]) -> str | None:
     manifest = read_manifest(decoded.load_json(Path("package.json").read_bytes()))
     lockfile = next((name for name in LOCKFILES if name in tracked), None)
     lock = (
-        Path(lockfile).read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-        )
+        Path(lockfile).read_text()
         if lockfile
         else ""  # pragma: no mutate -- no vitest in any other text either
     )

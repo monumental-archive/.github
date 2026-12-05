@@ -91,7 +91,7 @@ def index_status(crate: str) -> str:
     """
     done = subprocess.run(
         [
-            shutil.which("curl") or "curl",
+            "curl",
             "--silent",
             "--output",
             os.devnull,
@@ -105,7 +105,6 @@ def index_status(crate: str) -> str:
         ],
         stdout=subprocess.PIPE,
         text=True,
-        check=False,
     )
     return done.stdout or "000"
 

@@ -60,7 +60,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from belt import cargo_workspace, coverage_owner, decoded, findings, gate_cache_key
+from belt import cargo_workspace, coverage_owner, findings, gate_cache_key
 
 # What the Rust environment asks cargo, after its workspace.
 SHOW_ENV = ("cargo", "llvm-cov", "show-env", "--sh")
@@ -117,12 +117,7 @@ def rust_env(label: str) -> dict[str, str]:
     except OSError as err:
         sys.stderr.write(f"cargo: {err}\n")
         raise RustEnvError from err
-    try:
-        answer = decoded.as_object(document, "cargo metadata")
-    except decoded.UndecodableError as err:
-        findings.finding("", str(err))
-        raise RustEnvError from err
-    found = answer.get("target_directory")
+    found = document.get("target_directory")
     target = found if isinstance(found, str) else ""
     if not target:
         named = os.environ.get("MISE_TASK_NAME")
@@ -149,7 +144,6 @@ def rust_env(label: str) -> dict[str, str]:
         SHOW_ENV,
         stdout=subprocess.PIPE,
         text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
         env=os.environ | derived,
     )
     if shown.returncode != 0:

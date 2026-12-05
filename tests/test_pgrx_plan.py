@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, gate_surface, pgrx_plan, tracked
+from belt import cargo_workspace, pgrx_plan, tracked
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -248,11 +248,16 @@ def test_an_account_that_is_not_an_object_is_red(
     """An array names no workspace, and is not read as one with no crates."""
     planted.answer("[]")
     planted.enter(monkeypatch)
-    with pytest.raises(
-        gate_surface.NotAWorkspaceError, match=r"^cargo metadata is not a JSON object$"
-    ):
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
         said(capfd)
-    assert capfd.readouterr() == ("", "stub cargo: reading the workspace\n")
+    assert failed.value.status == 1
+    assert capfd.readouterr() == (
+        "",
+        (
+            "stub cargo: reading the workspace\n"
+            "pgrx-plan: cargo metadata is not a JSON object\n"
+        ),
+    )
 
 
 def test_an_argument_is_a_usage_error(

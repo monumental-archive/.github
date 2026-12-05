@@ -35,7 +35,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import cargo_workspace, decoded, findings, typed_std
+from belt import cargo_workspace, decoded, findings
 from belt.release import crates_io_members
 
 PACKAGE = Path("target") / "package"
@@ -58,8 +58,7 @@ def cargo(*args: str) -> None:
 
     """
     done = subprocess.run(
-        [typed_std.on_path("cargo"), *args],
-        check=False,
+        ["cargo", *args],
     )
     if done.returncode != 0:
         raise CargoFailedError(done.returncode)

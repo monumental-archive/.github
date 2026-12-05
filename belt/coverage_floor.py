@@ -763,11 +763,7 @@ def load(path: Path) -> tuple[Record | None, int]:
     """
     if not path.exists():
         return None, 0
-    record, problems = parse(
-        path.read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-        )
-    )
+    record, problems = parse(path.read_text())
     if record is None:
         complain(problems, path)
         return None, 1
@@ -950,16 +946,11 @@ def write(
             return 0
         path.write_text(
             render(adopted, provenance),
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
         )
         print(f"{NAME}: adopted {path}: {noted}")
         return 0
 
-    record, problems = parse(
-        path.read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-        )
-    )
+    record, problems = parse(path.read_text())
     if record is None:
         if not adopt:
             complain(problems, path)
@@ -976,7 +967,6 @@ def write(
         # the ratchet below.
         path.write_text(
             render(adopted, provenance),
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
         )
         print(f"{NAME}: rewrote {path}: {noted}")
         return 0
@@ -996,7 +986,6 @@ def write(
     )
     path.write_text(
         render(floors, provenance if moved else record.derived),
-        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
     )
     for line in said:
         print(f"{NAME}: {line}")

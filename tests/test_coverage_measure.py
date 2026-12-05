@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import (
+    cargo_workspace,
     coverage_branches,
     coverage_floor,
     coverage_measure,
@@ -470,15 +471,15 @@ def test_only_line_counts_are_lines(tmp_path: Path) -> None:
 
 
 class PgrxMeasure:
-    """Stand in for `pgrx_test.test`: print, record, answer or refuse."""
+    """Stand in for `pgrx_test.measure`: print, record, answer or refuse."""
 
     def __init__(self, status: int) -> None:
         """Hold the status it refuses with; 0 answers."""
         self.status = status
-        self.seen: list[tuple[str, str | None]] = []
+        self.seen: list[str | None] = []
 
-    def __call__(self, mode: str, env: Mapping[str, str]) -> list[str]:
-        """Record the mode and the major asked for, then print a line.
+    def __call__(self, env: Mapping[str, str]) -> list[str]:
+        """Record the major asked for, then print a line.
 
         Returns:
             One leg line.
@@ -487,7 +488,7 @@ class PgrxMeasure:
             pgrx_test.RefusedError: the status it holds, when not 0.
 
         """
-        self.seen.append((mode, env.get("ORG_PGRX_MAJOR")))
+        self.seen.append(env.get("ORG_PGRX_MAJOR"))
         print("pgrx-test: 2 suite run(s)")
         if self.status:
             raise pgrx_test.RefusedError(self.status)
@@ -498,13 +499,13 @@ def test_pgrx_keeps_its_leg_lines_and_says_the_rest(row: Row) -> None:
     """Only the leg lines reach stdout; no major is asked for."""
     row.tracks("Cargo.toml")
     stand_in = PgrxMeasure(0)
-    row.monkeypatch.setattr(pgrx_test, "test", stand_in)
+    row.monkeypatch.setattr(pgrx_test, "measure", stand_in)
     row.monkeypatch.setenv("ORG_PGRX_MAJOR", "18")
     status, out, err = row.main("pgrx")
     assert status == 0, err
     assert out == "pgrx-pg17 90.5\n"
     assert err == "pgrx-test: 2 suite run(s)\n"
-    assert stand_in.seen == [("measure", "")]
+    assert stand_in.seen == [""]
     assert os.environ["ORG_PGRX_MAJOR"] == "18"
 
 
@@ -512,7 +513,7 @@ def test_a_failed_pgrx_measurement_is_its_status(row: Row) -> None:
     """The measurement's red is the selector's."""
     row.tracks("Cargo.toml")
     failed = 5
-    row.monkeypatch.setattr(pgrx_test, "test", PgrxMeasure(failed))
+    row.monkeypatch.setattr(pgrx_test, "measure", PgrxMeasure(failed))
     assert row.main("pgrx")[0] == failed
 
 
@@ -1196,13 +1197,14 @@ def test_the_surface_reads_cargos_account(
 
 
 def test_a_document_that_names_no_workspace_is_red(row: Row) -> None:
-    """Not an object: refused by name for the launcher, never no extension."""
+    """Not an object: the read's finding and 1, never no extension."""
     row.tracks("Cargo.toml")
     row.stub("cargo", "echo '[]'\n")
-    with pytest.raises(
-        gate_surface.NotAWorkspaceError, match=r"^cargo metadata is not a JSON object$"
-    ):
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
         row.main("pgrx-majors")
+    assert failed.value.status == 1
+    err = row.capfd.readouterr().err
+    assert err == f"{LABEL}: cargo metadata is not a JSON object\n"
 
 
 def test_a_workspace_with_no_crates_has_no_extensions(row: Row) -> None:

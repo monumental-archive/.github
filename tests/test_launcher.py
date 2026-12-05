@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import cargo_workspace, findings, gate_surface, launcher, tracked
+from belt import cargo_workspace, findings, launcher, tracked
 from belt.testing import property_runner
 from tests import support
 
@@ -128,6 +128,11 @@ def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
             f"{USAGE}belt: error: unknown command 'gate-surface'\n",
             id="the surface is typed, no longer a command (#2455)",
         ),
+        pytest.param(
+            ["msrv-plan"],
+            f"{USAGE}belt: error: unknown command 'msrv-plan'\n",
+            id="the plan is typed, no longer a command (#2444)",
+        ),
     ],
 )
 def test_a_call_that_names_no_command_is_a_usage_error(
@@ -152,6 +157,17 @@ def test_a_command_gets_its_arguments_and_its_name(
     assert ended.value.code == support.USAGE
     assert sys.argv == ["python-types", "--no-such-flag"]
     assert capsys.readouterr().err == TYPES_REFUSED
+
+
+def test_measure_is_no_mode_of_pgrx_test(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """coverage-measure measures in process (#2444): a mode is a usage error."""
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        launcher.launch(["pgrx-test", "measure"])
+    assert ended.value.code == support.USAGE
+    assert "unrecognized arguments: measure" in capsys.readouterr().err
 
 
 def test_a_release_command_is_found_in_its_package(
@@ -290,16 +306,6 @@ def test_a_failed_workspace_read_is_its_status_and_nothing_written(
     assert launcher.launch(["planted"]) == support.CARGO_FAILED
     assert capsys.readouterr() == ("", "")
     assert findings.written() == 0
-
-
-def test_a_document_that_names_no_workspace_is_one_finding(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The refusal is reported once, here, as one finding (#2444)."""
-    raising(monkeypatch, gate_surface.NotAWorkspaceError("x"))
-    assert launcher.launch(["planted"]) == 1
-    assert capsys.readouterr() == ("", "planted: x\n")
-    assert findings.written() == 1
 
 
 def test_any_other_error_keeps_its_traceback(monkeypatch: pytest.MonkeyPatch) -> None:

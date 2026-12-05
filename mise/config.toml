@@ -2140,7 +2140,7 @@ dir = "{{cwd}}"
 # this check moves with it. The names say clippy and the meaning is
 # wider — a wart worth keeping, because the alternative is a second list
 # that drifts. A member excluded there while declaring a minimum is
-# UNVERIFIED, and msrv_plan.py prints it as such on every run instead of
+# UNVERIFIED, and msrv_plan.py notes it as such on every run instead of
 # leaving the hole silent; #813 is what removes the exclusion, and this
 # check widens with it needing no edit.
 #

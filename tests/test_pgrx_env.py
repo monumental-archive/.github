@@ -439,7 +439,7 @@ def test_no_target_directory_is_red(
     metadata = postgres_case.root / "metadata.json"
     rows = {
         "{}": [f"{TASK}: cargo metadata reported no target_directory"],
-        "[]": [f"{TASK}: cargo metadata reported no target_directory"],
+        "[]": [f"{TASK}: cargo metadata is not a JSON object"],
         '{"target_directory": ""}': [
             f"{TASK}: cargo metadata reported no target_directory"
         ],
@@ -659,11 +659,14 @@ def test_unreadable_metadata_is_red(
     provision_state: Provision, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A cargo failing is its own words; metadata of no shape is named."""
+    provision_state.metadata('{"packages": 3}')
+    refused(lambda: pgrx_env.provision(os.environ))
+    err = capsys.readouterr().err.splitlines()
+    assert err == [f"{TASK}: cargo metadata: packages is not a list"]
     provision_state.metadata("[]")
     refused(lambda: pgrx_env.provision(os.environ))
     err = capsys.readouterr().err.splitlines()
-    assert len(err) == 1
-    assert err[0].startswith(f"{TASK}: cargo metadata: ")
+    assert err == [f"{TASK}: cargo metadata is not a JSON object"]
     stubs(provision_state.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
     refused(lambda: pgrx_env.provision(os.environ))
     assert not capsys.readouterr().err
@@ -1222,8 +1225,7 @@ def test_default_major_is_the_one_pg_feature() -> None:
 
 def test_metadata_of_the_wrong_shape_is_refused_by_name() -> None:
     """Each field the default major reads, where it is."""
-    rows: tuple[tuple[object, str], ...] = (
-        ([], "the metadata is not an object"),
+    rows: tuple[tuple[dict[str, object], str], ...] = (
         ({"packages": {}}, "packages is not a list"),
         ({"packages": [3]}, "packages[0] is not an object"),
         ({"packages": [{"name": 3}]}, "packages[0].name is not a string"),

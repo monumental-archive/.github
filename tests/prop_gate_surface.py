@@ -10,16 +10,15 @@ generated cargo packages and publish stubs:
   blank lines and quoting surround them; the crates the publish path
   builds do not depend on the order or spacing of `classes` and
   `exclude`, and an excluded crate is never built by a workspace class.
-- Refusal (R): whatever JSON cargo metadata hands over, `surface`
-  gives the crates or refuses by name, never another exception
-  (#1555: a non-object document, or a package or field of the wrong
-  type, raised).
+- Refusal (R): whatever object cargo metadata hands over, `surface`
+  gives the crates, never an exception (#1555: a package or field of
+  the wrong type raised). A document that is no object is refused by
+  the read, belt/cargo_workspace.py, before it gets here (#2444).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import pytest
 from hypothesis import example
 from hypothesis import strategies as st
 
@@ -190,23 +189,17 @@ METADATA: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries(
 )
 
 
-DOCUMENT: st.SearchStrategy[object] = st.one_of(JSON, METADATA)
-# An array for a document, and a package that is not an object.
-NO_DOCUMENT: list[object] = []
+DOCUMENT: st.SearchStrategy[dict[str, object]] = st.one_of(
+    st.dictionaries(st.text(), JSON), METADATA
+)
+# A package that is not an object.
 NUMBER_PACKAGE: dict[str, object] = {"packages": [1], "workspace_members": []}
 
 
-# Any metadata document: the surface, or a refusal by name.
+# Any metadata object: the surface, never a crash.
 @given(DOCUMENT)
-@example(NO_DOCUMENT)
 @example(NUMBER_PACKAGE)
-def test_surface_answers_any_document(doc: object) -> None:
-    """Crates, or NotAWorkspaceError when the document is no object."""
-    if not isinstance(doc, dict):
-        with pytest.raises(
-            gs.NotAWorkspaceError, match=r"^cargo metadata is not a JSON object$"
-        ):
-            gs.surface(doc, set())
-        return
+def test_surface_answers_any_document(doc: dict[str, object]) -> None:
+    """Crates, each named, whatever the object holds."""
     crates = gs.surface(doc, set())
     assert all(crate.name and crate.spec for crate in crates)

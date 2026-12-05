@@ -29,7 +29,7 @@ from belt import cargo_workspace, gate_surface, tracked
 from belt import findings as writer
 
 
-def planned(document: object) -> list[str]:
+def planned(document: dict[str, object]) -> list[str]:
     """Collect the majors every pgrx member of a workspace declares.
 
     Returns:

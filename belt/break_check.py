@@ -81,7 +81,6 @@ from belt import (
     rust_api,
     squash_message,
     tracked,
-    typed_std,
 )
 from belt.rust_task import NO_CARGO
 
@@ -134,9 +133,7 @@ def git(*args: str) -> bytes:
         Its standard output.
 
     """
-    return subprocess.run(
-        [typed_std.on_path("git"), *args], capture_output=True, check=True
-    ).stdout
+    return subprocess.run(["git", *args], capture_output=True, check=True).stdout
 
 
 def parents() -> int:
@@ -215,7 +212,7 @@ def measure(
     say(f"measuring {name} against HEAD^1")
     status = subprocess.run(
         [
-            typed_std.on_path("cargo-semver-checks"),
+            "cargo-semver-checks",
             "check-release",
             "-p",
             name,
@@ -225,7 +222,6 @@ def measure(
             "minor",
         ],
         env={**os.environ, "CARGO_TARGET_DIR": str(target)},
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     ).returncode
     if status == CLEAN:
         verdict.said.append(f"{name}: no break")

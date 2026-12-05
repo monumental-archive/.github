@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, gate_surface, pgrx_env
+from belt import cargo_workspace, pgrx_env
 from belt import mutants_rust as helper
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -815,10 +815,11 @@ def test_metadata_naming_no_workspace_is_raised(planted: Planted) -> None:
     """Not an object never reads as an empty workspace (#2444)."""
     planted.plant(package("alpha", str(planted.tree)))
     planted.files["metadata.json"].write_text("[]", encoding="utf-8")
-    with pytest.raises(
-        gate_surface.NotAWorkspaceError, match=r"^cargo metadata is not a JSON object$"
-    ):
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
         planted.run_leg()
+    assert failed.value.status == 1
+    err = planted.capfd.readouterr().err
+    assert err == f"{TASK}: cargo metadata is not a JSON object\n"
     assert calls(planted.log.read_text("utf-8").splitlines()) == [METADATA]
 
 

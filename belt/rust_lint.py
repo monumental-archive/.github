@@ -92,7 +92,7 @@ def clippy_pass(argv: Sequence[str]) -> tuple[int, str]:
     ) as proc:
         if proc.stdout is not None:
             for raw in proc.stdout:
-                line = raw.decode("utf-8", "backslashreplace")
+                line = raw.decode(errors="backslashreplace")
                 sys.stdout.write(line)
                 sys.stdout.flush()
                 kept.append(line)
@@ -191,7 +191,6 @@ def format_check(cargo: str, root: str) -> int:
         stderr=subprocess.STDOUT,
         text=True,
         errors="backslashreplace",
-        check=False,
     )
     # Both of rustfmt's config failure modes are WARNINGS that exit 0
     # (measured): an unknown key, and a nightly-only option on a stable

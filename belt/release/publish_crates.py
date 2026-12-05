@@ -177,7 +177,7 @@ def checked(
 
     """
     done = subprocess.run(
-        argv, env=dict(env), cwd=cwd, capture_output=capture, text=True, check=False
+        argv, env=dict(env), cwd=cwd, capture_output=capture, text=True
     )
     if done.returncode != 0:
         raise CommandError(argv, done.returncode)
@@ -401,7 +401,7 @@ def run(env: Mapping[str, str], cwd: Path, fetch: Fetch = http) -> int:
     workflow_command.mask(token)
     publish = ["cargo", "publish", "--workspace", "--locked", "--no-verify", *excludes]
     return subprocess.run(
-        publish, env={**env, "CARGO_REGISTRY_TOKEN": token}, cwd=cwd, check=False
+        publish, env={**env, "CARGO_REGISTRY_TOKEN": token}, cwd=cwd
     ).returncode
 
 

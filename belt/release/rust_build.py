@@ -147,7 +147,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from belt import cargo_workspace, decoded, findings, typed_std, workflow_command
+from belt import cargo_workspace, decoded, findings, workflow_command
 
 
 class ToolFailedError(Exception):
@@ -174,10 +174,9 @@ def run(argv: list[str]) -> str:
 
     """
     done = subprocess.run(
-        [typed_std.on_path(argv[0]), *argv[1:]],
+        argv,
         stdout=subprocess.PIPE,
         text=True,
-        check=False,
     )
     if done.returncode != 0:
         raise ToolFailedError(done.returncode)
@@ -191,7 +190,7 @@ def build(argv: list[str], env: dict[str, str]) -> None:
         ToolFailedError: it exited non-zero.
 
     """
-    done = subprocess.run([typed_std.on_path(argv[0]), *argv[1:]], env=env, check=False)
+    done = subprocess.run(argv, env=env)
     if done.returncode != 0:
         raise ToolFailedError(done.returncode)
 

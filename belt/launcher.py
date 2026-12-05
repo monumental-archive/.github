@@ -15,9 +15,9 @@ files, or say whether a path is one, ends the command here as one
 finding in git's own words and status 1 (#2453): no command catches
 `tracked.GitUnanswerableError`. A failed read of cargo's account of the
 workspace ends it here too (#2444): `cargo_workspace.WorkspaceError` is
-its status, written nothing (cargo's own stderr, or the finding that it
-gave no JSON, has said why), and `gate_surface.NotAWorkspaceError` is
-one finding and 1. Every other exception keeps its traceback.
+its status, written nothing (cargo's own stderr, or the finding that
+its output names no workspace, has said why). Every other exception
+keeps its traceback.
 `sys.argv[0]` becomes the command, so a helper that names itself (the
 finding writer's fallback task name) names what was typed. An unknown
 command, or none, exits 2 with the usage line, by argparse.
@@ -31,7 +31,7 @@ import importlib.util
 import sys
 from typing import Protocol, runtime_checkable
 
-from belt import cargo_workspace, findings, gate_surface, tracked
+from belt import cargo_workspace, findings, tracked
 
 PACKAGES = (
     "belt",
@@ -65,9 +65,9 @@ def launch(argv: list[str]) -> int:
 
     Returns:
         The command's status, 1 for a 0 after a finding was written or
-        when git could not answer or cargo's document named no
-        workspace, cargo's own when its account could not be read;
-        argparse's 2 when there is no such command.
+        when git could not answer, the read's own when cargo's account
+        of the workspace could not be read; argparse's 2 when there is
+        no such command.
 
     """
     parser = argparse.ArgumentParser(
@@ -86,9 +86,6 @@ def launch(argv: list[str]) -> int:
         return 1
     except cargo_workspace.WorkspaceError as failed:
         return failed.status
-    except gate_surface.NotAWorkspaceError as err:
-        findings.finding("", str(err))
-        return 1
     if status == 0 and findings.written():
         return 1
     return status

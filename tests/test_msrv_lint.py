@@ -11,7 +11,8 @@ helper's own. One row runs the task's own file, for the guard and the
 script contract.
 
 `PLANT_FAIL` names the one step that fails: `cargo-<subcommand>`,
-`mise-<what>`, a helper's file name, or `prepare`.
+`mise-<what>`, `plan`, `pgrx-postgres` or `prepare`; `PLANT_GRAPH` is
+what cargo's graph read prints in place of its planted object.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -20,7 +21,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -42,14 +42,14 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
+    from collections.abc import Set as AbstractSet
 
 # The calls and lines rows count: a run that registers nothing, and one
-# that ends in the remedy; what a plan with a blank line says, what a red
-# root leaves said, and what two roots compiled say.
+# that ends in the remedy; what a red root leaves said, and what two
+# roots compiled say.
 UNREGISTERED_CALLS = 6
 REMEDY_CALLS = 7
-SAID_FOR_A_BLANK = 2
 SAID_FOR_A_RED_ROOT = 2
 SAID_FOR_TWO_ROOTS = 3
 
@@ -64,7 +64,8 @@ line="cargo $*"
 [[ -z ${RUSTFLAGS+set} ]] || line="${line} (${RUSTFLAGS})"
 printf '%s\n' "${line}" >> "${PLANT_LOG}"
 [[ ${PLANT_FAIL:-} != "cargo-$1" ]] || exit 101
-[[ $1 != metadata ]] || echo '{"planted": true}'
+planted='{"planted": true}'
+[[ $1 != metadata ]] || printf '%s\n' "${PLANT_GRAPH:-${planted}}"
 exit 0
 """
 MISE_STUB = r"""#!/usr/bin/env bash
@@ -72,47 +73,10 @@ printf 'mise %s\n' "$*" >> "${PLANT_LOG}"
 [[ ${PLANT_FAIL:-} != "mise-$2" ]] || exit 3
 echo '[]'
 """
-# The belt code lint:msrv calls in process stands in: each logs `belt
-# <command> <arguments> <what it was handed>` and refuses when
-# PLANT_FAIL names it; `msrv-plan --failed` says the remedy instead.
+# The belt code lint:msrv calls in process stands in: each logs what it
+# was handed and refuses when PLANT_FAIL names it; the compile failure's
+# finding says the remedy.
 PG_CONFIG = ["pg\t17\t/pg17/pg_config"]
-
-
-def failed(argv: list[str]) -> int:
-    """Stand in for msrv_plan's `main`, which lint:msrv calls for a remedy.
-
-    Returns:
-        1, after the remedy.
-
-    """
-    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
-        log.write(f"belt msrv-plan {' '.join(argv)} <>\n")
-    sys.stderr.write(f"lint:msrv: remedy for {argv[1]}\n")
-    return 1
-
-
-def checks(
-    metadata: str, files: tuple[Path, Path], *, exclude: str, pgrx: str, root: str
-) -> list[str]:
-    """Stand in for msrv_plan.checks: log, refuse, or the planted plan.
-
-    Returns:
-        The plan PLANT_PLAN holds.
-
-    Raises:
-        msrv_plan.RefusedError: PLANT_FAIL names `msrv-plan`.
-
-    """
-    toolchains, floor = files
-    line = (
-        f"belt msrv-plan --toolchains {toolchains} --exclude {exclude}"
-        f" --pgrx {pgrx} --floor {floor} --root {root} <{metadata.rstrip()}>"
-    )
-    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
-        log.write(f"{line}\n")
-    if os.environ.get("PLANT_FAIL") == "msrv-plan":
-        raise msrv_plan.RefusedError
-    return Path(os.environ["PLANT_PLAN"]).read_text(encoding="utf-8").splitlines()
 
 
 def pinned(majors: str, text: str) -> list[str] | None:
@@ -161,9 +125,9 @@ PLAIN = [gate_surface.Crate("plain", "plain@0.1.0", (), "plain", excluded=False)
 EXTENSION = [
     gate_surface.Crate("ext", "ext@0.2.0", (15, 16, 17), "ext", excluded=False)
 ]
-CHECK = "check\t1.85.0\tdefault\tplain@0.1.0 other@0.1.0\n"
-PG_CHECK = "check\t1.85.0\t--no-default-features --features pg17\text@0.2.0\n"
-NOTE = "note\tunverified: gone@0.1.0 (CLIPPY_EXCLUDE)\n"
+CHECK = msrv_plan.Check("1.85.0", ("plain@0.1.0", "other@0.1.0"), None)
+PG_CHECK = msrv_plan.Check("1.85.0", ("ext@0.2.0",), 17)
+NOTE = "unverified: gone@0.1.0 (CLIPPY_EXCLUDE)"
 META = '<{"planted": true}>'
 ROOT = "--manifest-path Cargo.toml"
 FETCH = f"cargo fetch --locked {ROOT}"
@@ -220,8 +184,8 @@ class Planted:
         self.tree = self.tmp / "repo"
         self.manifests(WORKSPACE)
         self.crates: list[gate_surface.Crate] = []
-        self.plan = self.tmp / "plan"
-        self.plant(PLAIN, CHECK)
+        self.plan = msrv_plan.Plan((), ())
+        self.plant(PLAIN, planned_as(CHECK))
         environ = self.make_env()
         self.env = environ | {
             "PATH": f"{self.bins}:{environ['PATH']}",
@@ -230,7 +194,6 @@ class Planted:
             "MISE_TASK_NAME": TASK,
             "BASH_ENV": str(BELT / "findings.sh"),
             "PLANT_LOG": str(self.log),
-            "PLANT_PLAN": str(self.plan),
         }
 
     def manifests(self, fuzz: str) -> None:
@@ -239,27 +202,57 @@ class Planted:
         (self.tree / "Cargo.toml").write_text(WORKSPACE, encoding="utf-8")
         (self.tree / "fuzz" / "Cargo.toml").write_text(fuzz, encoding="utf-8")
 
-    def plant(self, surface: list[gate_surface.Crate], plan: str) -> None:
-        """Hold the surface gate_surface.py answers; write msrv_plan.py's plan."""
+    def plant(self, surface: list[gate_surface.Crate], plan: msrv_plan.Plan) -> None:
+        """Hold the surface gate_surface.py answers and msrv_plan.py's plan."""
         self.crates = surface
-        self.plan.write_text(plan, encoding="utf-8")
+        self.plan = plan
 
-    def surfaced(self, document: object, held: set[str]) -> list[gate_surface.Crate]:
-        """Stand in for gate_surface.surface: log, refuse, or the planted crates.
+    def log_line(self, line: str) -> None:
+        """Append one line to the stubs' log."""
+        with self.log.open("a", encoding="utf-8") as log:
+            log.write(f"{line}\n")
+
+    def checks(
+        self,
+        inputs: msrv_plan.Inputs,
+        held: AbstractSet[str],
+        extensions: Sequence[tuple[gate_surface.Crate, int]],
+    ) -> msrv_plan.Plan:
+        """Stand in for msrv_plan.checks: log, refuse, or the planted plan.
+
+        Returns:
+            The planted plan.
+
+        Raises:
+            msrv_plan.RefusedError: PLANT_FAIL names `plan`.
+
+        """
+        pgrx = ",".join(f"{crate.name}:{major}" for crate, major in extensions)
+        self.log_line(
+            f"plan --root {inputs.root} --exclude {' '.join(sorted(held))}"
+            f" --pgrx {pgrx} --floor {inputs.floor} --listing {inputs.listing.strip()}"
+            f" <{json.dumps(inputs.metadata)}>"
+        )
+        if os.environ.get("PLANT_FAIL") == "plan":
+            raise msrv_plan.RefusedError
+        return self.plan
+
+    def compile_failed(self, root: str, toolchain: str, specs: Sequence[str]) -> None:
+        """Stand in for msrv_plan.compile_failed: log, then the remedy."""
+        self.log_line(f"failed {toolchain} {' '.join(specs)} --root {root}")
+        sys.stderr.write(f"lint:msrv: remedy for {toolchain}\n")
+
+    def surfaced(
+        self, document: dict[str, object], held: set[str]
+    ) -> list[gate_surface.Crate]:
+        """Stand in for gate_surface.surface: log, then the planted crates.
 
         Returns:
             The planted crates.
 
-        Raises:
-            gate_surface.NotAWorkspaceError: PLANT_FAIL names it.
-
         """
         line = f"belt gate-surface --exclude {' '.join(sorted(held))}"
-        with self.log.open("a", encoding="utf-8") as log:
-            log.write(f"{line} <{json.dumps(document)}>\n")
-        if os.environ.get("PLANT_FAIL") == "gate-surface":
-            msg = "cargo metadata is not a JSON object"
-            raise gate_surface.NotAWorkspaceError(msg)
+        self.log_line(f"{line} <{json.dumps(document)}>")
         return self.crates
 
     def enter(
@@ -279,8 +272,8 @@ class Planted:
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.setattr(gate_surface, "surface", self.surfaced)
-        monkeypatch.setattr(msrv_plan, "main", failed)
-        monkeypatch.setattr(msrv_plan, "checks", checks)
+        monkeypatch.setattr(msrv_plan, "checks", self.checks)
+        monkeypatch.setattr(msrv_plan, "compile_failed", self.compile_failed)
         monkeypatch.setattr(pgrx_postgres, "resolved", pinned)
         monkeypatch.setattr(pgrx_env, "check", checked)
         monkeypatch.setattr(pgrx_env, "major_env", at)
@@ -291,15 +284,14 @@ class Planted:
         monkeypatch.setattr(rust_workspaces, "resolved", resolved)
 
     def logged(self) -> list[str]:
-        """Read the stubs' log, the scratch directory masked.
+        """Read the stubs' log, the belt masked.
 
         Returns:
             One line per call, in order.
 
         """
         text = self.log.read_text(encoding="utf-8")
-        masked = re.sub(r"\S*/toolchains\.json", "<tmp>/toolchains.json", text)
-        return masked.replace(str(self.belt), "<belt>").splitlines()
+        return text.replace(str(self.belt), "<belt>").splitlines()
 
 
 @fixture
@@ -328,10 +320,20 @@ def planned(pgrx: str = "") -> list[str]:
 
     """
     plan = (
-        "belt msrv-plan --toolchains <tmp>/toolchains.json --exclude "
-        f" --pgrx {pgrx} --floor <belt>/rust-floor.toml --root Cargo.toml {META}"
+        f"plan --root Cargo.toml --exclude  --pgrx {pgrx}"
+        f" --floor <belt>/rust-floor.toml --listing [] {META}"
     )
     return [PINS, FETCH, METADATA, f"belt gate-surface --exclude  {META}", plan]
+
+
+def planned_as(*checks: msrv_plan.Check, notes: tuple[str, ...] = ()) -> msrv_plan.Plan:
+    """Name the plan msrv_plan.py answers for a row.
+
+    Returns:
+        The plan: its notes, then its checks.
+
+    """
+    return msrv_plan.Plan(notes, checks)
 
 
 def test_one_group_compiles_at_its_toolchain_and_is_counted(
@@ -374,7 +376,7 @@ def test_a_note_is_said_and_nothing_verified_says_so(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Every minimum excluded: the note, then both lines, and green."""
-    planted.plant(PLAIN, NOTE)
+    planted.plant(PLAIN, planned_as(notes=(NOTE,)))
     planted.enter(monkeypatch)
     status = msrv_lint.main([])
     captured = capfd.readouterr()
@@ -393,7 +395,7 @@ def test_an_extension_is_registered_and_compiled_at_its_major(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Its own flags in place of the gate's, prepared, at its major."""
-    planted.plant(PLAIN + EXTENSION, CHECK + PG_CHECK)
+    planted.plant(PLAIN + EXTENSION, planned_as(CHECK, PG_CHECK))
     planted.enter(monkeypatch)
     status = msrv_lint.main([])
     captured = capfd.readouterr()
@@ -427,7 +429,7 @@ def test_an_extension_the_plan_never_compiles_registers_nothing(
     planted: Planted, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An extension on the surface but no pg check in the plan: no prepare."""
-    planted.plant(PLAIN + EXTENSION, CHECK)
+    planted.plant(PLAIN + EXTENSION, planned_as(CHECK))
     planted.enter(monkeypatch)
     status = msrv_lint.main([])
     assert status == 0
@@ -438,51 +440,20 @@ def test_an_extension_the_plan_never_compiles_registers_nothing(
 def test_a_red_compile_says_the_rule_and_keeps_cargos_status(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """msrv_plan.py --failed for the group, cargo's 101, and nothing after."""
-    planted.plant(PLAIN, CHECK + CHECK)
+    """msrv_plan.py's finding for the group, cargo's 101, and nothing after."""
+    planted.plant(PLAIN, planned_as(CHECK, CHECK))
     planted.env["PLANT_FAIL"] = "cargo-check"
     planted.enter(monkeypatch)
     status = msrv_lint.main([])
     captured = capfd.readouterr()
     said, err = captured.out.splitlines(), captured.err.splitlines()
     assert status == support.CARGO_FAILED
-    failed = (
-        "belt msrv-plan --failed 1.85.0 plain@0.1.0 other@0.1.0 --root Cargo.toml <>"
-    )
+    failed = "failed 1.85.0 plain@0.1.0 other@0.1.0 --root Cargo.toml"
     assert failed == planted.logged()[-1]
     assert len(planted.logged()) == REMEDY_CALLS
     compiling = lines("lint:msrv: compiling at 1.85.0: plain@0.1.0 other@0.1.0")
     assert compiling == said
     assert lines("lint:msrv: remedy for 1.85.0") == err
-
-
-def test_an_unreadable_record_is_red_by_its_kind(
-    planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A kind the plan never writes is a finding, and nothing compiles."""
-    planted.plant(PLAIN, "verdict\tx\n" + CHECK)
-    planted.enter(monkeypatch)
-    status = msrv_lint.main([])
-    captured = capfd.readouterr()
-    said, err = captured.out.splitlines(), captured.err.splitlines()
-    assert (status, said) == (1, NONE)
-    unreadable = (
-        "lint:msrv: Cargo.toml: unreadable plan record from belt msrv-plan: verdict"
-    )
-    assert lines(unreadable) == err
-    assert planned() == planted.logged()
-
-
-def test_a_blank_plan_line_is_skipped(
-    planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """An empty record is no record, as the body's `read` loop had it."""
-    planted.plant(PLAIN, "\n" + CHECK)
-    planted.enter(monkeypatch)
-    status = msrv_lint.main([])
-    said = capfd.readouterr().out.splitlines()
-    assert status == 0
-    assert len(said) == SAID_FOR_A_BLANK
 
 
 def test_no_cargo_is_red(
@@ -517,16 +488,19 @@ def test_no_mise_is_red(
     assert planted.logged() == NONE
 
 
-def test_a_graph_that_names_no_workspace_is_raised(
+def test_a_graph_that_names_no_workspace_is_red_and_the_next_root_runs(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The refusal rides to the launcher (#2444); nothing is planned."""
-    planted.env["PLANT_FAIL"] = "gate-surface"
-    planted.enter(monkeypatch)
-    with pytest.raises(gate_surface.NotAWorkspaceError):
-        msrv_lint.main([])
-    assert not capfd.readouterr().out
-    assert planned()[:4] == planted.logged()
+    """Not an object: the finding and 1 for the root, every root still run."""
+    planted.env["PLANT_GRAPH"] = "[]"
+    planted.enter(monkeypatch, roots=("Cargo.toml", "fuzz/Cargo.toml"))
+    status = msrv_lint.main([])
+    captured = capfd.readouterr()
+    assert (status, captured.out) == (1, "")
+    refused = "lint:msrv: cargo metadata is not a JSON object"
+    assert lines(refused, refused) == captured.err.splitlines()
+    fetched = [line for line in planted.logged() if line.startswith("cargo fetch")]
+    assert fetched == [FETCH, "cargo fetch --locked --manifest-path fuzz/Cargo.toml"]
 
 
 def test_each_step_that_fails_stops_the_run_with_its_status(
@@ -537,7 +511,7 @@ def test_each_step_that_fails_stops_the_run_with_its_status(
         "mise-rust": (3, 1),
         "cargo-fetch": (101, 2),
         "cargo-metadata": (101, 3),
-        "msrv-plan": (1, 5),
+        "plan": (1, 5),
     }
     for step, (code, calls) in rows.items():
         planted.log.write_text("", encoding="utf-8")
@@ -575,7 +549,7 @@ def test_a_failed_registration_stops_before_any_compile(
 ) -> None:
     """A refused check is 1, the Postgres check's its own; nothing compiled."""
     step, code, last = row
-    planted.plant(PLAIN + EXTENSION, PG_CHECK)
+    planted.plant(PLAIN + EXTENSION, planned_as(PG_CHECK))
     planted.log.write_text("", encoding="utf-8")
     planted.env["PLANT_FAIL"] = step
     planted.enter(monkeypatch)
@@ -589,9 +563,9 @@ def test_a_workspace_manifest_reaches_every_cargo_call(
     planted: Planted, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`workspace` at a manifest: the fetch, the graph and each compile name it."""
-    planted.plant(PLAIN, CHECK)
+    planted.plant(PLAIN, planned_as(CHECK))
     planted.enter(monkeypatch)
-    status, checked = msrv_lint.workspace("fuzz/Cargo.toml", planted.tmp / "pins")
+    status, checked = msrv_lint.workspace("fuzz/Cargo.toml", "[]")
     assert (status, checked) == (0, 1)
     at = "--manifest-path fuzz/Cargo.toml"
     logged = planted.logged()
@@ -729,14 +703,6 @@ def test_a_marked_root_keeps_the_rustflags_it_had(
         compile_at("fuzz/Cargo.toml", "-Dwarnings --cfg fuzzing"),
     ]
     assert want == fuzzing.compiles()
-
-
-# The plan's records, as the compile loop reads them.
-def test_a_short_record_is_padded_to_four_fields() -> None:
-    """A note has two fields; the rest of a record rides in its last."""
-    got = msrv_lint.records("note\tsaid\n\ncheck\t1.85.0\tdefault\ta b\tc\n")
-    want = [["note", "said", "", ""], ["check", "1.85.0", "default", "a b\tc"]]
-    assert want == got
 
 
 class Task:

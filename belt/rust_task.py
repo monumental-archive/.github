@@ -57,7 +57,7 @@ def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:
         Its exit status.
 
     """
-    return subprocess.run(argv, env=env, check=False).returncode
+    return subprocess.run(argv, env=env).returncode
 
 
 def output(argv: Sequence[str], stdin: str = "") -> tuple[int, str]:
@@ -67,9 +67,7 @@ def output(argv: Sequence[str], stdin: str = "") -> tuple[int, str]:
         Its exit status and its standard output.
 
     """
-    done = subprocess.run(
-        argv, input=stdin, stdout=subprocess.PIPE, text=True, check=False
-    )
+    done = subprocess.run(argv, input=stdin, stdout=subprocess.PIPE, text=True)
     return done.returncode, done.stdout
 
 
@@ -118,7 +116,7 @@ def register(majors: Sequence[int]) -> tuple[int, dict[str, str]]:
     except pgrx_env.RefusedError:
         return 1, {}
     listed, installed = output([
-        shutil.which("mise") or "mise",
+        "mise",
         "ls",
         POSTGRES,
         "--json",
@@ -167,7 +165,6 @@ def installed_components(toolchain: str = "") -> list[str]:
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
-        check=False,
     )
     return done.stdout.splitlines() if done.returncode == 0 else []
 

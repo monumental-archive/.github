@@ -127,7 +127,6 @@ def captured(argv: list[str], env: Mapping[str, str]) -> tuple[int, str]:
         env=dict(env),
         stdout=subprocess.PIPE,
         text=True,
-        check=False,
     )
     return done.returncode, done.stdout
 
@@ -504,7 +503,7 @@ def clang(env: Mapping[str, str]) -> dict[str, str]:
     return named
 
 
-def account(env: Mapping[str, str]) -> object:
+def account(env: Mapping[str, str]) -> dict[str, object]:
     """Read cargo's account of the workspace under `env`.
 
     Returns:
@@ -512,7 +511,7 @@ def account(env: Mapping[str, str]) -> object:
 
     Raises:
         RefusedError: cargo is not on `env`'s PATH, failed, or printed
-            what is not JSON (named).
+            what names no workspace (named).
 
     """
     cargo = shutil.which("cargo", path=env.get("PATH"))
@@ -537,10 +536,7 @@ def cargo_target(env: Mapping[str, str]) -> str:
     """
     target = env.get("CARGO_TARGET_DIR", "")
     if not target:
-        document = account(env)
-        value = (
-            document.get("target_directory") if decoded.is_object(document) else None
-        )
+        value = account(env).get("target_directory")
         if not isinstance(value, str) or not value:
             writer.finding("", "cargo metadata reported no target_directory")
             raise RefusedError
@@ -632,7 +628,7 @@ def make_clone(source: str, holder: Path) -> Path:
             argv = ["cp", "-cRp", f"{source}/.", str(made)]
         else:
             argv = ["cp", "-Rp", "--reflink=auto", f"{source}/.", str(made)]
-        if subprocess.run(argv, check=False).returncode != 0:
+        if subprocess.run(argv).returncode != 0:
             remove(made)
             writer.finding(
                 "", f"could not clone the pinned Postgres {source} to {made}"
@@ -783,7 +779,7 @@ def read_package(item: object, where: str) -> Package:
     )
 
 
-def read_metadata(value: object) -> tuple[Package, ...]:
+def read_metadata(value: Mapping[str, object]) -> tuple[Package, ...]:
     """Decode `cargo metadata --format-version 1` for the packages' defaults.
 
     A field of another shape is refused by name, through `decoded`'s
@@ -793,7 +789,7 @@ def read_metadata(value: object) -> tuple[Package, ...]:
         Every package, in cargo's order; none when `packages` is absent.
 
     """
-    packages = decoded.as_object(value, "the metadata").get("packages", [])
+    packages = value.get("packages", [])
     return tuple(
         read_package(item, f"packages[{index}]")
         for index, item in enumerate(decoded.as_array(packages, "packages"))
@@ -851,8 +847,6 @@ def provision(env: Mapping[str, str]) -> str:
         raise RefusedError from bad
     majors: list[int] = []
     defaults: list[str] = []
-    # read_metadata refused any document that is not an object, so this
-    # names a workspace.
     for crate in gate_surface.surface(document, set()):
         if not crate.majors:
             continue

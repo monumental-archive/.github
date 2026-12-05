@@ -275,13 +275,15 @@ def test_a_failed_cargo_is_raised_with_its_status(planted: Planted) -> None:
     assert failed.value.status == FAILED
 
 
-def test_a_document_that_names_no_workspace_is_raised(planted: Planted) -> None:
-    """Not an object: refused by name, never an empty workspace."""
+def test_a_document_that_names_no_workspace_is_raised(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Not an object: the read's finding and 1, never an empty workspace."""
     os.environ["PLANT_CARGO_OUT"] = "[]"
-    with pytest.raises(
-        gate_surface.NotAWorkspaceError, match=r"^cargo metadata is not a JSON object$"
-    ):
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
         rust_task.surface(str(planted.tmp / "bin" / "cargo"))
+    assert failed.value.status == 1
+    assert capfd.readouterr().err.endswith(": cargo metadata is not a JSON object\n")
 
 
 def crate(spec: str, majors: tuple[int, ...], *, excluded: bool) -> gate_surface.Crate:

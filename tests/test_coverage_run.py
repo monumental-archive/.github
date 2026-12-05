@@ -254,10 +254,13 @@ def test_a_failing_workspace_read_is_raised_with_its_status(
 def test_a_metadata_that_is_no_object_is_named(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A metadata answer that is not an object: red, naming it."""
+    """A metadata answer that is not an object: the read's finding and 1."""
     monkeypatch.setenv("STUB_METADATA_ARRAY", "1")
-    assert coverage_run.main(["rust-env", TASK]) == 1
-    assert capsys.readouterr() == ("", f"{TASK}: cargo metadata is not an object\n")
+    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+        coverage_run.main(["rust-env", TASK])
+    assert failed.value.status == 1
+    expected = f"{TASK}: cargo metadata is not a JSON object\n"
+    assert capsys.readouterr() == ("", expected)
 
 
 @pytest.mark.parametrize(

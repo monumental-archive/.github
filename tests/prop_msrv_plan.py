@@ -10,7 +10,7 @@ generated versions, workspaces and toolchain listings:
   as `²` passed `isdigit` and `int()` raised).
 - Invariance (V): the order of the members never changes which
   members are grouped under which promise; only active, installed
-  toolchains are pins; the `--pgrx` pairs read the same in any order.
+  toolchains are pins.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -133,12 +133,3 @@ def test_only_active_installed_toolchains_pin(listing: list[ToolchainDoc]) -> No
         e["version"] for e in listing if e["active"] and not e["installed"]
     )
     assert absent_sorted == uninstalled
-
-
-@given(st.data(), st.dictionaries(NAME, st.integers(10, 30), max_size=4))
-def test_pgrx_pairs_in_any_order(data: st.DataObject, pairs: dict[str, int]) -> None:
-    """Each member's flags name its major."""
-    items = data.draw(st.permutations(list(pairs.items())))
-    declared = ",".join(f" {n}:{m} " for n, m in items)
-    flags = {n: f"--no-default-features --features pg{m}" for n, m in pairs.items()}
-    assert mp.features(declared) == flags

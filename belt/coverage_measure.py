@@ -199,17 +199,17 @@ def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None
         argv,
         stdout=sys.stderr,
         env=env,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     if done.returncode != 0:
         raise RedError(done.returncode)
 
 
-def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> str:
+def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> bytes:
     """Run a tool and read what it prints; its stderr is this process's.
 
     Returns:
-        Its standard output.
+        Its standard output, as the tool wrote it: a report goes to its
+        loader as bytes (#2478).
 
     Raises:
         RedError: the tool failed, with its status.
@@ -219,9 +219,7 @@ def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> str:
         argv,
         stdin=subprocess.DEVNULL,  # pragma: no mutate -- go cover and llvm-cov read none
         stdout=subprocess.PIPE,
-        text=True,
         env=env,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     if done.returncode != 0:
         raise RedError(done.returncode)
@@ -235,15 +233,13 @@ def quiet(argv: Sequence[str]) -> str:
         What it printed; empty when it is missing or failed.
 
     """
-    found = shutil.which(argv[0])
-    if found is None:
+    if shutil.which(argv[0]) is None:
         return ""
     done = subprocess.run(
-        [found, *argv[1:]],
+        argv,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     return done.stdout if done.returncode == 0 else ""
 
@@ -573,9 +569,7 @@ def lcov_percent(report: Path) -> str:
 
     """
     try:
-        text = report.read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is the 3.15 default, and codec names are case-blind
-        )
+        text = report.read_text()
     except OSError:
         return ""
     found = hit = 0
@@ -649,7 +643,9 @@ def go_leg(leg: Leg) -> list[str]:
         words[COVER_TOTAL].removesuffix("%")
         for words in (
             line.split()
-            for line in read([go, "tool", "cover", f"-func={profile}"]).splitlines()
+            for line in read([go, "tool", "cover", f"-func={profile}"])
+            .decode()
+            .splitlines()
         )
         if len(words) > COVER_TOTAL and words[0].startswith("total:")
     ]
@@ -758,7 +754,7 @@ def pgrx_leg() -> list[str]:
         contextlib.redirect_stdout(sys.stderr),
     ):
         try:
-            return pgrx_test.test("measure", dict(os.environ))
+            return pgrx_test.measure(dict(os.environ))
         except pgrx_test.RefusedError as refused:
             raise RedError(refused.status) from refused
 
@@ -874,7 +870,6 @@ def py_report(python: str, *args: str) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     out = done.stdout.removesuffix("\n")
     if done.returncode == 0:
@@ -1034,7 +1029,7 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
     else:
         data = coverage_merge.merged_files([task / "lcov.info" for task in tasks])
         document = coverage_merge.summary(data)
-        upload.write_text(coverage_merge.write_lcov(data), encoding="utf-8")
+        upload.write_text(coverage_merge.write_lcov(data))
     lines = number(at(document, "total", "lines", "pct"))
     branches = number(at(document, "total", "branches", "pct"))
     # A total over nothing reads "Unknown", not a number.
@@ -1146,7 +1141,6 @@ def upload(leg: Leg) -> list[str]:
     # measurement instead of measuring the same commit again.
     (out / FIGURES).write_text(
         "".join(f"{line}\n" for line in measured),
-        "utf-8",  # pragma: no mutate -- UTF-8 is the 3.15 default, and codec names are case-blind
     )
     files = [str(out / name) for name in REPORTS if (out / name).is_file()]
     legs = [words[0] for words in map(str.split, measured) if words]

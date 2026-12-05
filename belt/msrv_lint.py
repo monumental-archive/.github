@@ -30,13 +30,11 @@ stdlib only.
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
+    cargo_workspace,
     decoded,
     findings,
     gate_surface,
@@ -51,10 +49,6 @@ if TYPE_CHECKING:
 
 TASK = "lint:msrv"
 NO_MISE = "mise missing — the toolchain pins this reads are mise's"
-UNREADABLE = "unreadable plan record from belt msrv-plan"
-# Fields of an msrv_plan.py record: kind, toolchain or note, own flags,
-# specs.
-FIELDS = 4
 
 
 def say(line: str) -> None:
@@ -62,58 +56,51 @@ def say(line: str) -> None:
     print(f"{TASK}: {line}", flush=True)
 
 
-def records(plan: str) -> list[list[str]]:
-    """Split msrv_plan.py's records into their four fields.
-
-    Returns:
-        Each record's fields, padded; a line with no kind is skipped,
-        as the body's `read` loop skipped it.
-
-    """
-    rows = [line.split("\t", FIELDS - 1) for line in plan.splitlines()]
-    return [[*row, *[""] * (FIELDS - len(row))] for row in rows if row[0]]
-
-
-def check(
-    toolchain: str,
-    own: str,
-    specs: str,
-    root: str,
-    prepared: Mapping[str, str],
-) -> int:
+def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
     """Compile one group at the toolchain it names, at its pgrx major.
 
     A crate with feature flags of its own gets them INSTEAD of the
-    gate's, never as well: they contradict each other. A pgrx group's
-    own flags are `--no-default-features --features pgNN`, so their
-    digits are its one major, compiled in a subshell holding that
-    major's ICU headers and Postgres (#1774, #1940); `default` has none
-    and adds none. A red compile is at the DERIVED number, which the
-    plan has already held each promise to, so msrv_plan.py says what
-    that means (#1850) and the remedy never reads as "raise the
-    promise"; the status stays cargo's own.
+    gate's, never as well: they contradict each other. A pgrx group is
+    `--no-default-features --features pgNN` at its one major, compiled
+    in a subshell holding that major's ICU headers and Postgres (#1774,
+    #1940); the rest compile with the gate's own features. A red
+    compile is at the DERIVED number, which the plan has already held
+    each promise to, so msrv_plan.py says what that means (#1850) and
+    the remedy never reads as "raise the promise"; the status stays
+    cargo's own.
 
     Returns:
         cargo's status.
 
     """
-    use = features() if own == "default" else own.split()
-    # One `-p` per spec: msrv_plan.py joins them with single spaces.
-    flags = f"-p {specs.replace(' ', ' -p ')}".split()
-    major = "".join(c for c in own if c.isdecimal())
-    say(f"compiling at {toolchain}: {specs}")
-    at = ["--manifest-path", root]
-    argv = ["cargo", "check", "--locked", *at, *use, *flags]
+    if each.major is None:
+        own, major = features(), ""
+    else:
+        own = ["--no-default-features", "--features", f"pg{each.major}"]
+        major = str(each.major)
+    say(f"compiling at {each.toolchain}: {' '.join(each.specs)}")
+    argv = [
+        "cargo",
+        "check",
+        "--locked",
+        "--manifest-path",
+        root,
+        *own,
+        *(flag for spec in each.specs for flag in ("-p", spec)),
+    ]
     status = rust_task.at_major(
-        major, argv, {**prepared, "RUSTUP_TOOLCHAIN": toolchain}
+        major, argv, {**prepared, "RUSTUP_TOOLCHAIN": each.toolchain}
     )
     if status != 0:
-        failed = ["--failed", toolchain, specs, "--root", root]
-        msrv_plan.main(failed)
+        msrv_plan.compile_failed(root, each.toolchain, each.specs)
     return status
 
 
-def planned(root: str, toolchains: Path) -> tuple[int, str, str, list[int]]:
+# What a workspace that could not be planned hands on: nothing to compile.
+UNPLANNED = msrv_plan.Plan((), ())
+
+
+def planned(root: str, listing: str) -> tuple[int, msrv_plan.Plan, list[int]]:
     """Read one workspace and plan its checks.
 
     `cargo fetch --locked` first, the lint:rust precedent, so nothing
@@ -121,73 +108,67 @@ def planned(root: str, toolchains: Path) -> tuple[int, str, str, list[int]]:
     msrv_plan.py derives each promise from what the dependencies declare
     (#1850), resolved with the gate's features, so an optional
     dependency the gate compiles is read and one it never enables is
-    not.
+    not. `listing` is `mise ls rust --json`, read once for every root.
 
     Returns:
         The status: the first failure's, else 0; the plan, and the
-        extensions and majors belt/pgrx_env.py derived.
+        majors its extensions are built at.
 
     """
     at = ["--manifest-path", root]
-    cargo = shutil.which("cargo") or "cargo"
+    cargo = "cargo"
     status = run([cargo, "fetch", "--locked", *at])
     if status != 0:
-        return status, "", "", []
+        return status, UNPLANNED, []
     graph = [cargo, "metadata", "--format-version", "1", "--locked", *at, *features()]
     status, metadata = output(graph)
     if status != 0:
-        return status, "", "", []
+        return status, UNPLANNED, []
     try:
         document = decoded.load_json(metadata)
     except decoded.UndecodableError as bad:
         findings.finding("", "cargo metadata did not give JSON", [str(bad)])
-        return 1, "", "", []
-    surface = gate_surface.surface(document, rust_task.held())
+        return 1, UNPLANNED, []
+    if not decoded.is_object(document):
+        findings.finding("", cargo_workspace.NOT_AN_OBJECT)
+        return 1, UNPLANNED, []
+    held = rust_task.held()
     # belt/pgrx_env.py says, once, which major each extension is built at:
     # its highest, the same major lint:pg-clippy and fix:rust build it
     # at (#813, #1795). A pgrx crate cannot be compiled with
-    # --all-features, so its own flags ride the plan rather than this
+    # --all-features, so its own major rides the plan rather than this
     # task guessing.
-    pairs, majors = rust_task.pgrx_pairs(surface)
-    pgrx = ",".join(f"{crate.name}:{major}" for crate, major in pairs)
+    pairs, majors = rust_task.pgrx_pairs(gate_surface.surface(document, held))
+    inputs = msrv_plan.Inputs(document, listing, belt() / "rust-floor.toml", root)
     try:
-        plan = msrv_plan.checks(
-            metadata,
-            (toolchains, belt() / "rust-floor.toml"),
-            exclude=os.environ.get("CLIPPY_EXCLUDE", ""),
-            pgrx=pgrx,
-            root=root,
-        )
+        plan = msrv_plan.checks(inputs, held, pairs)
     except msrv_plan.RefusedError:
-        return 1, "", "", []
-    return 0, "\n".join(plan), pgrx, majors
+        return 1, UNPLANNED, []
+    return 0, plan, majors
 
 
-def compile_plan(plan: str, root: str, prepared: Mapping[str, str]) -> tuple[int, int]:
-    """Say each note and compile each check, in the plan's order.
+def compile_plan(
+    plan: msrv_plan.Plan, root: str, prepared: Mapping[str, str]
+) -> tuple[int, int]:
+    """Say each note, then compile each check, in the plan's order.
 
     Returns:
         The status: the first failure's, else 0; and how many groups
         were compiled.
 
     """
+    for note in plan.notes:
+        say(note)
     checked = 0
-    for kind, first, own, rest in records(plan):
-        match kind:
-            case "note":
-                say(first)
-            case "check":
-                checked += 1
-                status = check(first, own, rest, root, prepared)
-                if status != 0:
-                    return status, checked
-            case _:
-                findings.finding(root, f"{UNREADABLE}: {kind}")
-                return 1, checked
+    for each in plan.checks:
+        checked += 1
+        status = check(each, root, prepared)
+        if status != 0:
+            return status, checked
     return 0, checked
 
 
-def workspace(root: str, toolchains: Path) -> tuple[int, int]:
+def workspace(root: str, listing: str) -> tuple[int, int]:
     """Plan one workspace's declared minimums and compile each.
 
     `root` is the workspace's manifest, as rust_workspaces.py names it.
@@ -197,20 +178,20 @@ def workspace(root: str, toolchains: Path) -> tuple[int, int]:
         were compiled.
 
     """
-    status, plan, pgrx, majors = planned(root, toolchains)
+    status, plan, majors = planned(root, listing)
     if status != 0:
         return status, 0
     # Only when an extension is in the plan, so a repo without one pays
     # nothing.
     prepared: dict[str, str] = {}
-    if pgrx and "--features pg" in plan:
+    if any(each.major is not None for each in plan.checks):
         status, prepared = rust_task.register(majors)
         if status != 0:
             return status, 0
     return compile_plan(plan, root, prepared)
 
 
-def every_root(roots: Sequence[str], toolchains: Path) -> tuple[int, int]:
+def every_root(roots: Sequence[str], listing: str) -> tuple[int, int]:
     """Run every workspace, an earlier red stopping none after it.
 
     Returns:
@@ -224,7 +205,7 @@ def every_root(roots: Sequence[str], toolchains: Path) -> tuple[int, int]:
         # A cargo-fuzz crate is compiled with `--cfg fuzzing`, as
         # cargo-fuzz builds it (#2093).
         with rust_workspaces.built_as(root):
-            red, compiled = workspace(root, toolchains)
+            red, compiled = workspace(root, listing)
         status = status or red
         checked += compiled
     return status, checked
@@ -242,15 +223,12 @@ def verified(mise: str) -> tuple[int, int]:
     roots = rust_workspaces.resolved()
     if roots is None:
         return 1, 0
-    with tempfile.TemporaryDirectory() as tmp:
-        toolchains = Path(tmp) / "toolchains.json"
-        # Read once, before any workspace: the pins are the machine's,
-        # not a workspace's.
-        status, listed = output([mise, "ls", "rust", "--json"])
-        if status != 0:
-            return status, 0
-        toolchains.write_text(listed, encoding="utf-8")
-        return every_root(roots, toolchains)
+    # Read once, before any workspace: the pins are the machine's, not a
+    # workspace's.
+    status, listed = output([mise, "ls", "rust", "--json"])
+    if status != 0:
+        return status, 0
+    return every_root(roots, listed)
 
 
 def main(argv: list[str]) -> int:
