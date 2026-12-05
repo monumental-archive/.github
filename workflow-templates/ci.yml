@@ -54,7 +54,7 @@ jobs:
       # measured on stele's standup, where this template's silence was
       # the one gate finding).
       contents: read # this repository's contents, read-only
-    uses: monumental-archive/.github/.github/workflows/ci.yml@9fdefe587cbc19098f24abe7d2f799e64ff9717a # v1.80.1
+    uses: monumental-archive/.github/.github/workflows/ci.yml@48312abd173378afb979267cf94ce99587d03daa # v1.81.0
     secrets:
       # The coverage badge feed: a repository that ships a measured
       # language tracks a .coverage-floor (lint:test-adoption, #1910),

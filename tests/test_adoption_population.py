@@ -286,6 +286,16 @@ REFUSALS: tuple[tuple[str, object, str], ...] = (
         "members[0].repo is absent or not a non-empty string",
     ),
     (
+        "repo empty",
+        document({**member(), "repo": ""}),
+        "members[0].repo is absent or not a non-empty string",
+    ),
+    (
+        "repo not a string",
+        document({**member(), "repo": 7}),
+        "members[0].repo is absent or not a non-empty string",
+    ),
+    (
         "tracks not a list of strings",
         document(member(), {**member("b"), "tracks": [1]}),
         "members[1] (b).tracks is not a list of strings",

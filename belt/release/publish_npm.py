@@ -71,7 +71,7 @@ def version_key(version: str) -> tuple[int, ...]:
         The version's numeric parts.
 
     """
-    return tuple(int(typed_std.group(m) or "0") for m in re.finditer(r"\d+", version))
+    return tuple(int(typed_std.required(m)) for m in re.finditer(r"\d+", version))
 
 
 def npm(

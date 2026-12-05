@@ -91,10 +91,10 @@ def template_pins(path: Path, text: str, canon: str) -> tuple[list[str], list[st
     shas: list[str] = []
     for line in lines:
         match = SHA.search(line)
-        sha = typed_std.group(match, 1) if match else None
-        if sha is None:
+        if match is None:
             bad.append(f"{path}(pin is not a full 40-hex SHA)")
             continue
+        sha = typed_std.required(match, 1)
         shas.append(sha)
         if git("merge-base", "--is-ancestor", sha, "HEAD").returncode != 0:
             bad.append(f"{path}({sha[:8]} not an ancestor of HEAD)")

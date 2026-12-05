@@ -144,7 +144,7 @@ from typing import TYPE_CHECKING
 
 from belt import findings
 from belt.decoded import UndecodableError, as_array, as_object, load_json
-from belt.typed_std import group
+from belt.typed_std import required
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -412,7 +412,7 @@ def suppresses(options: str) -> bool:
 
     """
     for setting in SETTING.finditer(options):
-        name, value = group(setting, "name") or "", group(setting, "value") or ""
+        name, value = required(setting, "name"), required(setting, "value")
         on = value.lower() in {"true", "on", "yes", "1"}
         if on == (name.lower() == "without_warnings"):
             return True
@@ -431,7 +431,7 @@ def suppressions_in(source: str) -> tuple[Suppression, ...]:
     found: list[Suppression] = []
     for index, raw in enumerate(lines):
         found_options = OPTIONS.search(raw)
-        options = group(found_options, "options") if found_options else None
+        options = required(found_options, "options") if found_options else None
         if options is None or not suppresses(options):
             continue
         above = lines[index - 1].strip() if index else ""

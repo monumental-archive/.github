@@ -40,7 +40,7 @@ from belt import decoded, typed_std, workflow_yaml
 from belt import findings as writer
 from belt.shell import DISABLE, ORG_RCFILE, SHFMT, disables
 from belt.tree import ROOT
-from belt.typed_std import group
+from belt.typed_std import required
 
 # How each value is linted (#1396, #1846), by the style yq reports. A
 # literal block (`|`, any chomping or indentation indicator, any header
@@ -127,7 +127,7 @@ def unfollowed(path: Path, run: Run, script: str) -> list[str]:
     out: list[str] = []
     for offset, line in enumerate(script.splitlines()):
         found = CANON_SOURCE_RE.match(line)
-        sourced = group(found, 1) if found else None
+        sourced = required(found, 1) if found else None
         if sourced and not (canon / sourced).is_file():
             out.append(
                 f"{path}:{place(run, offset)}: sources .org-canon/{sourced}, which"

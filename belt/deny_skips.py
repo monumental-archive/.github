@@ -25,7 +25,7 @@ import re
 
 from belt import findings
 from belt.decoded import UndecodableError, as_array, as_object, load_toml
-from belt.typed_std import group
+from belt.typed_std import required
 
 SKIP_KEYS = ("skip", "skip-tree")
 # The line that opens a skip array, under `[bans]` or dotted at the top.
@@ -78,7 +78,7 @@ def variant_without(
     for index, line in enumerate(lines):
         opened = ARRAY_OPEN.match(line)
         if opened:
-            inside = group(opened, 1)
+            inside = required(opened, 1)
             continue
         if inside is not None and ARRAY_CLOSE.match(line):
             inside = None

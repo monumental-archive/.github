@@ -36,7 +36,7 @@ import subprocess
 from pathlib import Path
 
 from belt import decoded, findings, typed_std
-from belt.typed_std import group
+from belt.typed_std import required
 
 # A live shield on the entry: the metal badge or the Baseline one.
 SHIELD = re.compile(
@@ -62,7 +62,7 @@ def project(readme: str) -> tuple[str | None, str | None]:
 
     """
     live = COMMENT.sub("", readme)
-    ids = sorted({m.group(1) for m in SHIELD.finditer(live)}, key=int)
+    ids = sorted({required(m, 1) for m in SHIELD.finditer(live)}, key=int)
     if len(ids) > 1:
         return None, f"README shields name more than one entry: {', '.join(ids)}"
     return (ids[0] if ids else None), None
@@ -78,7 +78,7 @@ def site_key(key: str) -> str:
     found = BASELINE.fullmatch(key)
     if found is None:
         return key
-    family, control, item, field = (group(found, n) or "" for n in range(1, 5))
+    family, control, item, field = (required(found, n) for n in range(1, 5))
     return f"OSPS-{family.upper()}-{control}.{item}_{field}"
 
 
@@ -148,7 +148,7 @@ def drift(answers: dict[str, str | None], entry: dict[str, str | None]) -> list[
         match = FIELD.fullmatch(key)
         if match is None:
             continue
-        criterion, field = group(match, 1) or "", group(match, 2) or ""
+        criterion, field = required(match, 1), required(match, 2)
         have = entry.get(key)
         if field == "justification":
             if (have or "") != (want or ""):

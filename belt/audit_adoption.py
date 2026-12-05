@@ -60,7 +60,7 @@ def workflows(owner: str, repo: str) -> set[str] | None:
         ],
         capture_output=True,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- None, or no check at all, is False too
     )
     if done.returncode != 0:
         return None
