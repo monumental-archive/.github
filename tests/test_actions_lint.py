@@ -4,10 +4,12 @@ A row per branch, each asserting its message: a clean workflow passes
 with nothing written in the tree, a finding is actionlint's report and
 then the one finding naming the fix, both `-ignore` patterns reach
 actionlint (the `$/` self-reference and the ubuntu-26.04 label pass), no
-workflow named, no ORG_CANON_DIR, and no actionlint on PATH. The
-`.org-canon` link and the shellcheck it serves are held end to end by
-tests/test_action_lints.py; the untracked-file rows by
-tests/test_workflow_files.py.
+workflow named, ORG_CANON_DIR empty or unset, no actionlint on PATH,
+and the help. A stand-in actionlint holds what the helper hands it:
+SHELLCHECK_OPTS, its own flags kept, naming a directory whose one
+entry is the `.org-canon` link to the canon tree. The shellcheck that
+link serves is held end to end by tests/test_action_lints.py; the
+untracked-file rows by tests/test_workflow_files.py.
 
 The rows that run actionlint use the belt's, so this file runs under the
 belt's tools (`mise run test`, or `mise x --`).
@@ -45,6 +47,15 @@ CLEAN = (
     "    runs-on: ubuntu-26.04\n    steps:\n"
     "      - uses: $/.github/actions/canon\n      - run: echo ok\n"
 )
+# A stand-in actionlint: it records the SHELLCHECK_OPTS it was given
+# and what its --source-path directory holds: the `.org-canon` link, by
+# name, and where it leads. Then it passes.
+RECORDER = f"""#!{support.tool("bash")}
+printf '%s\\n' "${{SHELLCHECK_OPTS-unset}}" > "$RECORDED/opts"
+src="${{SHELLCHECK_OPTS##*--source-path=}}"
+ls -A "$src" > "$RECORDED/names"
+readlink "$src/.org-canon" > "$RECORDED/link" || :
+"""
 FIX = (
     "lint:actions: actionlint findings above — fixed by hand; fix:actions only"
     " re-pins uses: (pinact)"
@@ -181,6 +192,63 @@ def test_no_canon_tree_is_refused(
     assert err.splitlines() == refused
 
 
+def test_an_unset_canon_tree_is_refused(
+    actions_lint_state: ActionsLint,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """ORG_CANON_DIR absent, not only empty: exit 2, named."""
+    rel = actions_lint_state.plant(CLEAN)
+    actions_lint_state.enter(monkeypatch)
+    monkeypatch.delenv("ORG_CANON_DIR")
+    status = actions_lint.main([rel])
+    _out, err = capfd.readouterr()
+    assert (status, err) == (
+        actions_lint.EXIT_ERROR,
+        (
+            "lint:actions: ORG_CANON_DIR is unset — no canon tree for shellcheck"
+            " to follow\n"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("given", "prefix"),
+    [
+        pytest.param(None, "", id="unset"),
+        pytest.param("-x -S style", "-x -S style", id="set"),
+    ],
+)
+def test_shellcheck_is_pointed_at_the_canon_link(
+    given: str | None,
+    prefix: str,
+    actions_lint_state: ActionsLint,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """SHELLCHECK_OPTS keeps its own flags, then names the link's directory."""
+    rel = actions_lint_state.plant(CLEAN)
+    recorded = actions_lint_state.tree / "recorded"
+    recorded.mkdir()
+    stub = recorded / "actionlint"
+    stub.write_text(RECORDER, encoding="utf-8")
+    stub.chmod(0o755)
+    actions_lint_state.enter(monkeypatch, RECORDED=str(recorded))
+    if given is None:
+        monkeypatch.delenv("SHELLCHECK_OPTS", raising=False)
+    else:
+        monkeypatch.setenv("SHELLCHECK_OPTS", given)
+    monkeypatch.setattr(actions_lint, "ACTIONLINT", str(stub))
+    status = actions_lint.main([rel])
+    assert (status, capfd.readouterr()) == (0, ("", ""))
+    opts = (recorded / "opts").read_text(encoding="utf-8")
+    head, _, src = opts.partition(" --source-path=")
+    assert (head, src.startswith("/"), src.endswith("\n")) == (prefix, True, True)
+    names = (recorded / "names").read_text(encoding="utf-8")
+    link = (recorded / "link").read_text(encoding="utf-8")
+    assert (names, link) == (".org-canon\n", f"{CANON_DIR}\n")
+
+
 def test_no_actionlint_is_refused(
     actions_lint_state: ActionsLint,
     capfd: pytest.CaptureFixture[str],
@@ -200,3 +268,18 @@ def test_no_actionlint_is_refused(
     assert status == actions_lint.EXIT_ERROR
     missing_tool: list[str] = ["lint:actions: actionlint is not on PATH"]
     assert err.splitlines() == missing_tool
+
+
+def test_the_help_says_what_the_command_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the description."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        actions_lint.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0].startswith("usage: belt actions-lint "), said[0]
+    assert "Run actionlint on the workflows named" in said

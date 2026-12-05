@@ -4,12 +4,16 @@ The logic was lint:actions-allowed's and audit:actions-allowlist's task
 bodies over mise/actions-allowed.sh's list. Each row calls the
 command's `main` in this process and asserts the status and every line
 it prints. The lint: every pattern shape permits what it names and
-nothing more, local references are not judged, a `uses:` behind a `#`
-is not one, a forbidden reference is named with the allowed list, and
-an unreadable file is a finding. The audit, against a stub `gh`: gh
-absent, the read failing, an answer with no patterns, the setting
-matching in any order, and each drift and their sum. The rows that run
-the task files are tests/test_action_lints.py's.
+nothing more, the first `@` ends the repository, local references are
+not judged and do not end their file, a `uses:` behind a `#` is not
+one, a byte that is not UTF-8 is read past, a forbidden reference is
+named with the allowed list, and an unreadable file is a finding. The
+audit, against a stub `gh`: gh absent, the read failing, an answer
+with no patterns, the setting matching in any order, and each drift
+and their sum; drift itself reads patterns that are no list as none.
+The parser: each usage error, and the help naming each reader and
+option. The rows that run the task files are
+tests/test_action_lints.py's.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -92,6 +96,12 @@ def test_a_pattern_with_neither_suffix_permits_nothing() -> None:
     assert not actions_allowed.permitted("jdx/mise-action@v1", ["jdx/mise-action"])
 
 
+def test_the_first_at_ends_the_repository() -> None:
+    """A ref holding a second `@` is judged by the name before the first."""
+    allowed = actions_allowed.patterns(OWNER)
+    assert actions_allowed.permitted(f"jdx/mise-action@{SHA}@x", allowed)
+
+
 @fixture
 def lint_dir(
     tmp_path: Path, as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
@@ -164,6 +174,40 @@ def test_a_forbidden_reference_is_named_with_the_list(
         "  widen the org setting deliberately, or use an allowed action",
     ]
     assert (got[0], got[1], got[2].splitlines()) == (actions_allowed.EXIT_RED, "", want)
+
+
+def test_a_local_reference_does_not_end_its_file(
+    lint_dir: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A reference after a local one is still judged."""
+    got = lint(
+        lint_dir,
+        capfd,
+        **{"a.yml": workflow("uses: ./.github/actions/x", f"uses: evil/thing@{SHA}")},
+    )
+    named = (
+        f"{LINT}: uses: an action the org allowlist forbids: a.yml(evil/thing@{SHA})"
+    )
+    assert (got[0], got[1], got[2].splitlines()[:2]) == (
+        actions_allowed.EXIT_RED,
+        "",
+        [named, ALLOWED],
+    )
+
+
+def test_a_byte_that_is_not_utf8_is_read_past(
+    lint_dir: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Undecodable bytes are escaped, never a traceback, and the file is judged."""
+    text = workflow(f"uses: actions/checkout@{SHA}").encode() + b"# \xff\n"
+    (lint_dir / "a.yml").write_bytes(text)
+    status = actions_allowed.main(["lint", "--owner", OWNER, "a.yml"])
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (
+        0,
+        f"{LINT}: 1 action reference(s), all permitted\n",
+        "",
+    )
 
 
 def test_an_unreadable_file_is_red_by_name(
@@ -347,10 +391,24 @@ def test_each_drift_is_named(
     assert audit(capfd) == (actions_allowed.EXIT_RED, "", want)
 
 
+def test_patterns_that_are_not_strings_are_compared_as_none() -> None:
+    """Drift reads a `patterns_allowed` that is no list as no patterns."""
+    live: dict[str, object] = {
+        "patterns_allowed": 7,
+        "github_owned_allowed": True,
+        "verified_allowed": False,
+    }
+    assert actions_allowed.drift(live, OWNER) == (
+        "patterns differ — live: [] belt: [codecov/codecov-action@*"
+        f" {OWNER}/* jdx/mise-action@* ossf/scorecard-action@*]"
+    )
+
+
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
         ([], "the following arguments are required: reader"),
+        (["lint", "a.yml"], "the following arguments are required: --owner"),
         (["lint", "--owner", OWNER], "the following arguments are required: FILE"),
         (["audit"], "the following arguments are required: --owner"),
     ],
@@ -363,3 +421,49 @@ def test_a_usage_error_exits_2(
         actions_allowed.main(argv)
     assert exited.value.code == USAGE
     assert f"error: {error}" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("argv", "usage", "lines"),
+    [
+        pytest.param(
+            [],
+            "usage: belt actions-allowed ",
+            [
+                "Judge uses: against the org Actions allowlist, or audit it",
+                "lint judge every uses: in the files named",
+                "audit compare with the live org setting",
+            ],
+            id="command",
+        ),
+        pytest.param(
+            ["lint"],
+            "usage: belt actions-allowed lint ",
+            ["--owner OWNER the canon owner"],
+            id="lint",
+        ),
+        pytest.param(
+            ["audit"],
+            "usage: belt actions-allowed audit ",
+            ["--owner OWNER the canon owner"],
+            id="audit",
+        ),
+    ],
+)
+def test_the_help_names_each_reader_and_option(
+    argv: list[str],
+    usage: str,
+    lines: list[str],
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """--help: the usage, the description, each reader and option with its help."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as exited:
+        actions_allowed.main([*argv, "--help"])
+    out, err = capfd.readouterr()
+    assert (exited.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0].startswith(usage), said[0]
+    assert [line for line in lines if line not in said] == []
