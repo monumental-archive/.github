@@ -35,7 +35,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from belt import decoded, findings, gate_cache_key, tracked, typed_std
+from belt import cargo_workspace, decoded, findings, gate_cache_key, tracked, typed_std
 
 CARGO = "cargo"
 GO = "go"
@@ -153,19 +153,13 @@ def build_dir(tools: Toolchain) -> Path | None:
         The directory; None after a finding when cargo names none.
 
     """
-    metadata = _output([
-        CARGO,
-        "metadata",
-        "--no-deps",
-        "--format-version",
-        "1",
-        "--locked",
-        "--manifest-path",
-        "fuzz/Cargo.toml",
-    ])
-    if metadata is None:
+    try:
+        document = cargo_workspace.workspace(
+            CARGO, ("--manifest-path", "fuzz/Cargo.toml")
+        )
+    except cargo_workspace.WorkspaceError:
         return None
-    match decoded.load_json(metadata):
+    match document:
         case {"target_directory": str(named)} if named:
             digest = gate_cache_key.directory_digest(tools.verbose)
             return Path(named) / f"coverage-{digest}"

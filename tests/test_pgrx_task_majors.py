@@ -10,10 +10,10 @@ the derivation from belt/pgrx_env.py: each extension is built at its own
 highest major, and the union, `16,17`, is what is registered.
 
 `cargo`, `git`, `mise` and `rustup` are stubs on PATH that log what
-they were asked, and the belt commands the helpers call in process
-stand in by monkeypatch, logging what they were given: `gate-surface`
-answers the planted surface, `pgrx-postgres` a plan, `msrv-plan` the
-planted plan. belt/pgrx_env.py's derivation is the real one, with only
+they were asked, and the belt code the helpers call in process stands
+in by monkeypatch, logging what it was given: gate_surface.py's
+`surface` answers the planted crates, `pgrx-postgres` a plan,
+`msrv-plan` the planted plan. belt/pgrx_env.py's derivation is the real one, with only
 what needs a Mac or a Postgres replaced: the check logs, and a major's
 ICU headers and Postgres are a mark the stub cargo prints. Every row asserts the whole
 log and the whole output, so a row cannot pass by stopping early.
@@ -78,7 +78,7 @@ printf 'mise %s\\n' "$*" >> "${PLANT_LOG}"
 echo '[]'
 """
 PG_CONFIG = "pg\t16\t/pg16/pg_config\npg\t17\t/pg17/pg_config\n"
-ANSWERS = {"gate-surface": "PLANT_SURFACE", "msrv-plan": "PLANT_PLAN"}
+ANSWERS = {"msrv-plan": "PLANT_PLAN"}
 
 
 def stand_in(command: str) -> Callable[[list[str]], int]:
@@ -134,11 +134,28 @@ def at(major: str, _env: object) -> dict[str, str]:
     return {"BINDGEN_EXTRA_CLANG_ARGS": f"-Iicu-pg{major}"}
 
 
-SURFACE = (
-    "crate\tfirst@0.1.0\tpgrx\t15,16,17\tfirst\n"
-    "crate\tplain@0.1.0\tplain\t-\tplain\n"
-    "crate\tsecond@0.1.0\tpgrx\t14,15,16\tsecond\n"
-)
+SURFACE = [
+    gate_surface.Crate(name, f"{name}@0.1.0", majors, name, excluded=False)
+    for name, majors in (
+        ("first", (15, 16, 17)),
+        ("plain", ()),
+        ("second", (14, 15, 16)),
+    )
+]
+
+
+def surfaced(_document: object, held: set[str]) -> list[gate_surface.Crate]:
+    """Stand in for gate_surface.surface: log what it was given, answer SURFACE.
+
+    Returns:
+        The planted surface.
+
+    """
+    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
+        log.write(f"belt gate-surface --exclude {' '.join(sorted(held))}\n")
+    return SURFACE
+
+
 PLAN = (
     "check\t1.82.0\t--no-default-features --features pg17\tfirst@0.1.0\n"
     "check\t1.82.0\t--no-default-features --features pg16\tsecond@0.1.0\n"
@@ -178,8 +195,6 @@ class TwoExtensions:
         self.belt = self.plant_belt(self.tmp / "belt")
         self.log = self.tmp / "log"
         self.log.touch()
-        surface = self.tmp / "surface"
-        surface.write_text(SURFACE, encoding="utf-8")
         plan = self.tmp / "plan"
         plan.write_text(PLAN, encoding="utf-8")
         environ = self.make_env()
@@ -189,7 +204,6 @@ class TwoExtensions:
             "ORG_FINDINGS": "",
             "BASH_ENV": str(BELT / "findings.sh"),
             "PLANT_LOG": str(self.log),
-            "PLANT_SURFACE": str(surface),
             "PLANT_PLAN": str(plan),
         }
 
@@ -210,8 +224,8 @@ class TwoExtensions:
             monkeypatch.delenv(name)
         for name, value in (self.env | {"MISE_TASK_NAME": task}).items():
             monkeypatch.setenv(name, value)
+        monkeypatch.setattr(gate_surface, "surface", surfaced)
         for module, command in (
-            (gate_surface, "gate-surface"),
             (pgrx_postgres, "pgrx-postgres"),
             (msrv_plan, "msrv-plan"),
         ):

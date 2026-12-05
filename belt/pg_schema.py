@@ -181,7 +181,7 @@ def generate(each: pg_snapshots.Snapshot, out: Path, prepared: dict[str, str]) -
     """
     major = each.major
     return rust_task.at_major(
-        major,
+        str(major),
         [
             "cargo",
             "pgrx",
@@ -219,7 +219,7 @@ def body(mode: str) -> int:
     if shutil.which("cargo-pgrx") is None:
         findings.finding("", NO_CARGO_PGRX)
         return 1
-    status, prepared = rust_task.register(",".join(each.major for each in owned))
+    status, prepared = rust_task.register([each.major for each in owned])
     if status != 0:
         return status
     return generated(mode, owned, prepared)

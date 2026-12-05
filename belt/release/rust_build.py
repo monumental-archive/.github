@@ -147,7 +147,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, typed_std, workflow_command
+from belt import cargo_workspace, decoded, findings, typed_std, workflow_command
 
 
 class ToolFailedError(Exception):
@@ -202,13 +202,15 @@ def packages() -> list[dict[str, object]]:
     Returns:
         Each package's object, as cargo lists them.
 
+    Raises:
+        ToolFailedError: cargo's account could not be read.
+
     """
-    document = decoded.as_object(
-        decoded.load_json(
-            run(["cargo", "metadata", "--no-deps", "--format-version", "1"])
-        ),
-        "cargo metadata",
-    )
+    try:
+        found = cargo_workspace.workspace("cargo")
+    except cargo_workspace.WorkspaceError as failed:
+        raise ToolFailedError(failed.status) from failed
+    document = decoded.as_object(found, "cargo metadata")
     return [
         decoded.as_object(p, f"packages[{i}]")
         for i, p in enumerate(decoded.as_array(document.get("packages"), "packages"))

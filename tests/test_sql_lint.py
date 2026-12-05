@@ -658,10 +658,10 @@ def test_a_failed_cargo_is_its_status(planted: Planted, snapshots: Snapshots) ->
     same(snapshots([]), (support.CARGO_FAILED, "", ""))
 
 
-def test_unreadable_metadata_is_gate_surfaces_red(
+def test_unreadable_metadata_is_the_reads_red(
     planted: Planted, snapshots: Snapshots
 ) -> None:
-    """A document gate-surface cannot read: its finding and its status."""
+    """A document that is not JSON: cargo_workspace.py's finding, status 1."""
     planted.member("crates/ext", pgrx=True)
     planted.packages.clear()
     planted.metadata.write_text("not json\n", encoding="utf-8")

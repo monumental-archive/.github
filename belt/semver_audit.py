@@ -65,12 +65,11 @@ import os
 import shutil
 import subprocess
 
-from belt import crates_index, decoded, findings, pgrx_env, rust_api, rust_task
+from belt import cargo_workspace, crates_index, findings, pgrx_env, rust_api, rust_task
 from belt.rust_task import NO_CARGO
 
 LABEL = "audit:semver"
 JUDGE = ("cargo-semver-checks", "check-release", "-p")
-METADATA = ("metadata", "--no-deps", "--format-version", "1", "--locked")
 FOUND = "200"
 ABSENT = "404"
 
@@ -259,10 +258,10 @@ def main(argv: list[str]) -> int:
     if cargo is None:
         findings.finding("", NO_CARGO)
         return 1
-    done = subprocess.run([cargo, *METADATA], stdout=subprocess.PIPE, check=False)
-    if done.returncode != 0:
-        return done.returncode
-    members = rust_api.population(decoded.load_json(done.stdout))
+    try:
+        members = rust_api.population(cargo_workspace.workspace(cargo))
+    except cargo_workspace.WorkspaceError as failed:
+        return failed.status
     postgres = Postgres(members)
     verdicts = [v for m in members for v in verdicts_of(m, postgres)]
     if not verdicts:

@@ -123,6 +123,11 @@ def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
             f"{USAGE}belt: error: unknown command 'tree'\n",
             id="a module with no main",
         ),
+        pytest.param(
+            ["gate-surface"],
+            f"{USAGE}belt: error: unknown command 'gate-surface'\n",
+            id="the surface is typed, no longer a command (#2455)",
+        ),
     ],
 )
 def test_a_call_that_names_no_command_is_a_usage_error(

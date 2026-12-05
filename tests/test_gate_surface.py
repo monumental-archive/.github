@@ -14,8 +14,6 @@ the six mutations named in the class docstrings, so a reader can repeat
 them rather than trust this line.
 """
 
-import io
-import json
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -27,9 +25,6 @@ from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-# The fields of a surface record: kind, spec, class, majors, name.
-FIELDS = 5
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:gate-surface"
@@ -129,13 +124,15 @@ def directory_of(pkg: dict[str, object], root: str) -> str:
 
 
 def crate(name: str, majors: tuple[int, ...] = ()) -> gate_surface.Crate:
-    """Build one surface record of the shared three-crate workspace.
+    """Build one crate of the shared three-crate workspace's surface.
 
     Returns:
-        The record `published` and `invariant` consume.
+        The crate `published` and `invariant` consume.
 
     """
-    return gate_surface.Crate(name, f"{name}@1.3.1", majors, f"crates/{name}")
+    return gate_surface.Crate(
+        name, f"{name}@1.3.1", majors, f"crates/{name}", excluded=False
+    )
 
 
 PG_FEATURES: dict[str, list[str]] = {
@@ -287,7 +284,7 @@ def surface() -> list[gate_surface.Crate]:
     """Build the three-crate workspace these rows share.
 
     Returns:
-        The surface records `published` consumes.
+        The surface `published` consumes.
 
     """
     return [crate("core"), crate("wasm"), crate("ext", (17,))]
@@ -497,118 +494,41 @@ def test_a_missing_stub_is_a_finding(invariant_test: InvariantTest) -> None:
     assert "does not exist" in findings[0]
 
 
-# The whole check. Mutation: emit the plan even when a finding stands.
-@fixture
-def fed(monkeypatch: pytest.MonkeyPatch) -> Callable[[object], None]:
-    """Put one workspace's metadata, as JSON, on stdin, as the task pipes it.
-
-    Returns:
-        A function that feeds one document; None feeds a truncated one.
-
-    """
-
-    def feed(doc: object) -> None:
-        text = json.dumps(doc) if doc is not None else "{"
-        monkeypatch.setattr("sys.stdin", io.StringIO(text))
-
-    return feed
-
-
-def test_a_plain_workspace_is_all_crate_records(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
-) -> None:
+# The one derivation, read in process by every Rust task (#2455).
+def test_a_plain_workspace_is_all_plain_crates() -> None:
     """Every repo in the org that is not edtf or release-lab."""
-    fed(metadata(member("a"), member("b")))
-    status = gate_surface.main(["--exclude", ""])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    records: list[str] = [
-        "crate\ta@1.3.1\tplain\t-\tcrates/a",
-        "crate\tb@1.3.1\tplain\t-\tcrates/b",
+    crates = gate_surface.surface(metadata(member("a"), member("b")), set())
+    assert crates == [
+        gate_surface.Crate("a", "a@1.3.1", (), "crates/a", excluded=False),
+        gate_surface.Crate("b", "b@1.3.1", (), "crates/b", excluded=False),
     ]
-    assert out.splitlines() == records
+    assert [c.kind for c in crates] == ["plain", "plain"]
 
 
-def test_an_extension_carries_its_majors(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
-) -> None:
+def test_an_extension_carries_its_majors() -> None:
     """What test:pgrx iterates and lint:pg-clippy picks from."""
-    fed(metadata(member("ext", features=PG_FEATURES, pgrx=True)))
-    status = gate_surface.main(["--exclude", ""])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out.strip() == "crate\text@1.3.1\tpgrx\t15,16,17,18\tcrates/ext"
+    doc = metadata(member("ext", features=PG_FEATURES, pgrx=True))
+    (ext,) = gate_surface.surface(doc, set())
+    assert ext.majors == (15, 16, 17, 18)
+    assert ext.kind == "pgrx"
+    assert ext.dir == "crates/ext"
 
 
-def test_an_excluded_member_is_reported_as_excluded(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
-) -> None:
+def test_an_excluded_member_is_reported_as_excluded() -> None:
     """Held out, and never silently absent from the population."""
-    fed(metadata(member("a"), member("b")))
-    status = gate_surface.main(["--exclude", "b"])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert "excluded\tb@1.3.1\tplain\t-\tcrates/b" in out
-    assert "crate\ta@1.3.1\tplain\t-\tcrates/a" in out
+    crates = gate_surface.surface(metadata(member("a"), member("b")), {"b"})
+    assert [(c.name, c.excluded) for c in crates] == [("a", False), ("b", True)]
 
 
-def test_the_invariant_reds_and_emits_no_plan(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
-) -> None:
-    """A consumer must not act on a surface the check just refused."""
-    published = stub(
-        "    with:",
-        "      classes: rust-crate",
-    )
-    fed(metadata(member("a"), member("b")))
-    status = gate_surface.main(["--exclude", "b", "--publish", str(published)])
-    out, err = capfd.readouterr()
-    assert status == 1
-    assert not out
-    assert "b@1.3.1" in err
-
-
-def test_no_record_field_is_ever_empty(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
-) -> None:
-    """Bash collapses a run of tabs, so an empty field shifts the rest.
-
-    Measured: a plain crate's empty major list made its DIRECTORY
-    arrive as its majors in `lint:msrv`, which then handed cargo a
-    package spec as a positional argument. `-` is the placeholder,
-    and this row is what stops it being deleted as noise.
-    """
-    fed(
-        metadata(
-            member("plain"),
-            member("ext", features={"pg17": []}, pgrx=True),
-        )
-    )
-    _status = gate_surface.main(["--exclude", ""])
-    out = capfd.readouterr().out
-    for line in out.splitlines():
-        fields = line.split("\t")
-        assert len(fields) == FIELDS, line
-        for field in fields:
-            assert field, line
-
-
-def test_metadata_that_is_not_an_object_is_red(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
-) -> None:
-    """The shrunk example, `[]`: refused by name, not raised (#1555)."""
+def test_a_document_that_is_no_object_is_refused() -> None:
+    """The shrunk example, `[]`: refused by name, not raised as a crash (#1555)."""
     not_an_object: list[object] = []
-    fed(not_an_object)
-    status = gate_surface.main(["--exclude", ""])
-    out, err = capfd.readouterr()
-    assert status == 1
-    assert not out
-    assert "is not a JSON object" in err
+    with pytest.raises(gate_surface.NotAWorkspaceError) as refused:
+        gate_surface.surface(not_an_object, set())
+    assert str(refused.value) == "cargo metadata is not a JSON object"
 
 
-def test_fields_of_the_wrong_type_read_as_absent(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
-) -> None:
+def test_fields_of_the_wrong_type_read_as_absent() -> None:
     """A package, member id or field of the wrong type is no crate (#1555)."""
     good = metadata(member("a"))
     packages = decoded.as_array(good["packages"], "packages")
@@ -619,30 +539,6 @@ def test_fields_of_the_wrong_type_read_as_absent(
         "workspace_members": [[], *ids],
         "workspace_root": 5,
     }
-    fed(doc)
-    status = gate_surface.main(["--exclude", ""])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert len(out.splitlines()) == 1
-
-
-def test_no_standard_input_is_red(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A process started with no stdin is refused by name, not raised."""
-    monkeypatch.setattr("sys.stdin", None)
-    status = gate_surface.main([])
-    err = capfd.readouterr().err
-    assert status == 1
-    assert err == f"{TASK}: no standard input: the process was started without one\n"
-
-
-def test_metadata_that_is_not_json_is_red(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
-) -> None:
-    """A broken cargo must not read as a workspace with no crates."""
-    fed(None)
-    status = gate_surface.main(["--exclude", ""])
-    err = capfd.readouterr().err
-    assert status == 1
-    assert "did not give JSON" in err
+    crates = gate_surface.surface(doc, set())
+    assert [c.name for c in crates] == ["a"]
+    assert not crates[0].dir

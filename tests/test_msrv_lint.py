@@ -18,6 +18,7 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -76,7 +77,6 @@ echo '[]'
 # `belt <command> <arguments> <its stdin>` and fails with 5 when
 # PLANT_FAIL names it; `msrv-plan --failed` says the remedy instead.
 ANSWERS = {
-    "gate-surface": "PLANT_SURFACE",
     "pgrx-postgres": "",
     "msrv-plan": "PLANT_PLAN",
 }
@@ -140,8 +140,10 @@ def at(major: str, env: Mapping[str, str]) -> dict[str, str]:
     return {"BINDGEN_EXTRA_CLANG_ARGS": f"-Iicu-pg{major}-{env['PLANT_PREPARED']}"}
 
 
-PLAIN = "crate\tplain@0.1.0\tplain\t-\tplain\n"
-EXTENSION = "crate\text@0.2.0\tpgrx\t15,16,17\text\n"
+PLAIN = [gate_surface.Crate("plain", "plain@0.1.0", (), "plain", excluded=False)]
+EXTENSION = [
+    gate_surface.Crate("ext", "ext@0.2.0", (15, 16, 17), "ext", excluded=False)
+]
 CHECK = "check\t1.85.0\tdefault\tplain@0.1.0 other@0.1.0\n"
 PG_CHECK = "check\t1.85.0\t--no-default-features --features pg17\text@0.2.0\n"
 NOTE = "note\tunverified: gone@0.1.0 (CLIPPY_EXCLUDE)\n"
@@ -200,7 +202,7 @@ class Planted:
         # unmarked one under fuzz/ unless a row plants the marker.
         self.tree = self.tmp / "repo"
         self.manifests(WORKSPACE)
-        self.surface = self.tmp / "surface"
+        self.crates: list[gate_surface.Crate] = []
         self.plan = self.tmp / "plan"
         self.plant(PLAIN, CHECK)
         environ = self.make_env()
@@ -211,7 +213,6 @@ class Planted:
             "MISE_TASK_NAME": TASK,
             "BASH_ENV": str(BELT / "findings.sh"),
             "PLANT_LOG": str(self.log),
-            "PLANT_SURFACE": str(self.surface),
             "PLANT_PLAN": str(self.plan),
         }
 
@@ -221,10 +222,28 @@ class Planted:
         (self.tree / "Cargo.toml").write_text(WORKSPACE, encoding="utf-8")
         (self.tree / "fuzz" / "Cargo.toml").write_text(fuzz, encoding="utf-8")
 
-    def plant(self, surface: str, plan: str) -> None:
-        """Write the surface gate_surface.py answers and the plan msrv_plan.py does."""
-        self.surface.write_text(surface, encoding="utf-8")
+    def plant(self, surface: list[gate_surface.Crate], plan: str) -> None:
+        """Hold the surface gate_surface.py answers; write msrv_plan.py's plan."""
+        self.crates = surface
         self.plan.write_text(plan, encoding="utf-8")
+
+    def surfaced(self, document: object, held: set[str]) -> list[gate_surface.Crate]:
+        """Stand in for gate_surface.surface: log, refuse, or the planted crates.
+
+        Returns:
+            The planted crates.
+
+        Raises:
+            gate_surface.NotAWorkspaceError: PLANT_FAIL names it.
+
+        """
+        line = f"belt gate-surface --exclude {' '.join(sorted(held))}"
+        with self.log.open("a", encoding="utf-8") as log:
+            log.write(f"{line} <{json.dumps(document)}>\n")
+        if os.environ.get("PLANT_FAIL") == "gate-surface":
+            msg = "cargo metadata is not a JSON object"
+            raise gate_surface.NotAWorkspaceError(msg)
+        return self.crates
 
     def enter(
         self,
@@ -242,7 +261,7 @@ class Planted:
             monkeypatch.delenv(name)
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
-        monkeypatch.setattr(gate_surface, "main", stand_in("gate-surface"))
+        monkeypatch.setattr(gate_surface, "surface", self.surfaced)
         monkeypatch.setattr(msrv_plan, "main", stand_in("msrv-plan"))
         monkeypatch.setattr(pgrx_postgres, "main", stand_in("pgrx-postgres"))
         monkeypatch.setattr(pgrx_env, "check", checked)
@@ -488,7 +507,7 @@ def test_each_step_that_fails_stops_the_run_with_its_status(
         "mise-rust": (3, 1),
         "cargo-fetch": (101, 2),
         "cargo-metadata": (101, 3),
-        "gate-surface": (5, 4),
+        "gate-surface": (1, 4),
         "msrv-plan": (5, 5),
     }
     for step, (code, calls) in rows.items():
@@ -535,21 +554,6 @@ def test_a_failed_registration_stops_before_any_compile(
     said = capfd.readouterr().out.splitlines()
     assert (code, NONE) == (status, said)
     assert last == planted.logged()[-1]
-
-
-def test_an_extension_naming_no_major_is_red_before_the_plan(
-    planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """pgrx_env.py's union refuses it by name; msrv_plan.py never runs."""
-    planted.plant("crate\text@0.2.0\tpgrx\tnext\text\n", PG_CHECK)
-    planted.enter(monkeypatch)
-    status = msrv_lint.main([])
-    captured = capfd.readouterr()
-    said, err = captured.out.splitlines(), captured.err.splitlines()
-    assert (status, said) == (1, NONE)
-    refused = "lint:msrv: ext@0.2.0 names no Postgres major: 'next'"
-    assert lines(refused) == err
-    assert planned()[:4] == planted.logged()
 
 
 def test_a_workspace_manifest_reaches_every_cargo_call(

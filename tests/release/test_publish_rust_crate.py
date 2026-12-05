@@ -710,4 +710,4 @@ def test_metadata_not_cargo_s_shape_is_refused_by_field(
     assert run.stderr == (
         "::error::publish-crates: cargo metadata's packages is not a list\n"
     )
-    assert run.cargo == ["metadata --format-version 1 --no-deps --locked"]
+    assert run.cargo == ["metadata --no-deps --format-version 1 --locked"]

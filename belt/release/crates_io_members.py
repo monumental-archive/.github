@@ -19,33 +19,31 @@ The key, as cargo metadata reports it (measured, cargo 1.97.1):
   publish = false       []             none
   publish = ["x", ...]  ["x", ...]     those registries only
 
-The caller runs `cargo metadata` (METADATA, from the workspace root)
-and hands its output here; the Publish step reads the same document for
+The caller reads cargo's account of the workspace
+(belt/cargo_workspace.py's `workspace`, from the workspace root) and
+hands the document here; the Publish step reads the same document for
 its target directory, so one run answers both.
 """
 
 from belt import decoded
 
-# `cargo metadata`'s arguments: the members only, the lockfile as is.
-METADATA = ("metadata", "--format-version", "1", "--no-deps", "--locked")
-
 REGISTRY = "crates-io"
 
 
-def members(metadata: str) -> list[tuple[str, str]]:
+def members(metadata: object) -> list[tuple[str, str]]:
     """Name the workspace members whose `publish` key names crates.io.
 
     Output that is not cargo metadata's shape is decoded's refusal,
     naming the field: never an empty set.
 
     Args:
-        metadata: `cargo metadata` output, as METADATA asks for it.
+        metadata: cargo's decoded account of the workspace.
 
     Returns:
         Each such member's name and version, in cargo metadata's order.
 
     """
-    doc = decoded.as_object(decoded.load_json(metadata), "cargo metadata")
+    doc = decoded.as_object(metadata, "cargo metadata")
     workspace = decoded.as_array(
         doc.get("workspace_members"), "cargo metadata's workspace_members"
     )

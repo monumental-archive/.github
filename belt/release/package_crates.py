@@ -35,7 +35,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, typed_std
+from belt import cargo_workspace, decoded, findings, typed_std
 from belt.release import crates_io_members
 
 PACKAGE = Path("target") / "package"
@@ -106,15 +106,11 @@ def published() -> list[tuple[str, str]]:
         CargoFailedError: cargo metadata failed; it said why.
 
     """
-    done = subprocess.run(
-        [typed_std.on_path("cargo"), *crates_io_members.METADATA],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if done.returncode != 0:
-        raise CargoFailedError(done.returncode)
-    return crates_io_members.members(done.stdout)
+    try:
+        document = cargo_workspace.workspace("cargo")
+    except cargo_workspace.WorkspaceError as failed:
+        raise CargoFailedError(failed.status) from failed
+    return crates_io_members.members(document)
 
 
 def package(flags: str) -> list[str]:

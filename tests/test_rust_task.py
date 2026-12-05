@@ -54,7 +54,8 @@ exit "${PLANT_RUSTUP_STATUS:-0}"
 """
 CARGO_STUB = r"""#!/usr/bin/env bash
 printf 'cargo %s\n' "$*" >> "${PLANT_DIR}/log"
-echo '{"meta": 1}'
+meta='{"meta": 1}'
+printf '%s\n' "${PLANT_CARGO_OUT:-${meta}}"
 exit "${PLANT_CARGO_STATUS:-0}"
 """
 
@@ -129,7 +130,6 @@ class Planted:
     ) -> None:
         """Plant the belt, the stubs and the row's environment."""
         self.make_env = env
-        monkeypatch.setattr(gate_surface, "main", stand_in("gate-surface"))
         monkeypatch.setattr(pgrx_postgres, "main", stand_in("pgrx-postgres"))
         monkeypatch.setattr(pgrx_env, "check", checked)
         monkeypatch.setattr(pgrx_env, "major_env", at)
@@ -195,14 +195,6 @@ def test_the_belt_is_org_belt_dir_else_the_trees_own(planted: Planted) -> None:
 
 
 @pytest.mark.usefixtures("planted")
-def test_a_specs_name_is_before_its_last_at() -> None:
-    """`${spec%@*}`: the last `@` only, and a spec with none is whole."""
-    rows = {"plain@0.1.0": "plain", "odd@1@2": "odd@1", "bare": "bare", "@1": ""}
-    for spec, name in rows.items():
-        assert name == rust_task.name_of(spec)
-
-
-@pytest.mark.usefixtures("planted")
 def test_features_are_clippy_features_else_all() -> None:
     """CLIPPY_FEATURES split into words; --all-features unset or empty."""
     assert rust_task.features() == ALL
@@ -252,56 +244,84 @@ def test_a_component_is_had_when_a_line_starts_with_its_name() -> None:
     assert not rust_task.has([], "clippy")
 
 
+# A workspace of three members: a plain crate, an extension at 16 and
+# 17, and one CLIPPY_EXCLUDE may hold out.
+MEMBERS = (
+    '{"workspace_root": "/w", "workspace_members": ["a", "ext", "held"],'
+    ' "packages": ['
+    '{"id": "a", "name": "a", "version": "1.0.0",'
+    ' "manifest_path": "/w/a/Cargo.toml"},'
+    '{"id": "ext", "name": "ext", "version": "2.0.0",'
+    ' "features": {"pg16": [], "pg17": []}, "dependencies": [{"name": "pgrx"}],'
+    ' "manifest_path": "/w/ext/Cargo.toml"},'
+    '{"id": "held", "name": "held", "version": "3.0.0",'
+    ' "manifest_path": "/w/held/Cargo.toml"}]}'
+)
+
+
 def test_the_surface_is_gate_surfaces_reading_of_cargos_metadata(
     planted: Planted,
 ) -> None:
-    """No-deps metadata on the helper's stdin, CLIPPY_EXCLUDE passed."""
+    """Cargo's one read, its crates typed, CLIPPY_EXCLUDE's held out."""
     os.environ["CLIPPY_EXCLUDE"] = "held"
-    assert rust_task.surface(str(planted.tmp / "bin" / "cargo")) == (0, "")
-    want = [
-        "cargo metadata --no-deps --format-version 1 --locked",
-        'belt gate-surface --exclude held <{"meta": 1}>',
+    os.environ["PLANT_CARGO_OUT"] = MEMBERS
+    status, crates = rust_task.surface(str(planted.tmp / "bin" / "cargo"))
+    assert status == 0
+    assert [(c.spec, c.kind, c.majors, c.dir, c.excluded) for c in crates] == [
+        ("a@1.0.0", "plain", (), "a", False),
+        ("ext@2.0.0", "pgrx", (16, 17), "ext", False),
+        ("held@3.0.0", "plain", (), "held", True),
     ]
+    want = ["cargo metadata --no-deps --format-version 1 --locked"]
     assert want == planted.logged()
 
 
-def test_the_surfaces_status_is_the_helpers_else_cargos(planted: Planted) -> None:
-    """gate-surface's status first, as pipefail read the pipe."""
-    cargo = str(planted.tmp / "bin" / "cargo")
-    rows = {("0", "5"): 5, ("3", "0"): 3, ("3", "5"): 5}
-    for (meta, helper), want in rows.items():
-        os.environ |= {
-            "PLANT_CARGO_STATUS": meta,
-            "PLANT_PYTHON_STATUS": helper,
-        }
-        status, _ = rust_task.surface(cargo)
-        assert want == status
+def test_a_failed_cargo_is_the_surfaces_status(planted: Planted) -> None:
+    """Cargo's own status, and no crate."""
+    os.environ["PLANT_CARGO_STATUS"] = str(FAILED)
+    none: list[gate_surface.Crate] = []
+    assert rust_task.surface(str(planted.tmp / "bin" / "cargo")) == (FAILED, none)
+
+
+def test_a_document_that_names_no_workspace_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Not an object: 1 after the finding, never an empty workspace."""
+    os.environ["PLANT_CARGO_OUT"] = "[]"
+    none: list[gate_surface.Crate] = []
+    assert rust_task.surface(str(planted.tmp / "bin" / "cargo")) == (1, none)
+    assert capfd.readouterr().err.endswith(": cargo metadata is not a JSON object\n")
+
+
+def crate(spec: str, majors: tuple[int, ...], *, excluded: bool) -> gate_surface.Crate:
+    """Build one crate of a surface.
+
+    Returns:
+        The crate.
+
+    """
+    name = spec.partition("@")[0]
+    return gate_surface.Crate(name, spec, majors, name, excluded=excluded)
 
 
 @pytest.mark.usefixtures("planted")
 def test_pairs_are_each_extension_and_its_major() -> None:
     """Each extension at its highest major, and their union."""
-    surface = (
-        "crate\ta@1\tpgrx\t16,17\ta\n"
-        "crate\tplain@1\tplain\t-\tplain\n"
-        "crate\tb@2\tpgrx\t16\tb\n"
-    )
+    surface = [
+        crate("a@1", (16, 17), excluded=False),
+        crate("plain@1", (), excluded=False),
+        crate("held@1", (18,), excluded=True),
+        crate("b@2", (16,), excluded=False),
+    ]
     got = rust_task.pgrx_pairs(surface)
-    assert got == (0, [["a@1", "17"], ["b@2", "16"]], "16,17")
-
-
-@pytest.mark.usefixtures("planted")
-def test_a_failed_union_is_its_status() -> None:
-    """The union's red rides back as 1, so its caller stops."""
-    got = rust_task.pgrx_pairs("crate\ta@1\tpgrx\tnext\ta\n")
-    assert got == (1, [["a@1", "next"]], "")
+    assert got == ([(surface[0], 17), (surface[3], 16)], [16, 17])
 
 
 def test_registering_prepares_then_checks_every_majors_postgres(
     planted: Planted,
 ) -> None:
     """The SDK correction, the listing on pgrx-postgres's stdin."""
-    assert rust_task.register("16,17") == (0, {"PLANT_SDK": "sdk"})
+    assert rust_task.register([16, 17]) == (0, {"PLANT_SDK": "sdk"})
     want = [
         "prepare 16,17",
         "mise ls aqua:theseus-rs/postgresql-binaries --json",
@@ -313,7 +333,7 @@ def test_registering_prepares_then_checks_every_majors_postgres(
 def test_a_failed_prepare_registers_nothing(planted: Planted) -> None:
     """A refused check is 1, no correction, and no Postgres looked at."""
     os.environ["PLANT_PREPARE_STATUS"] = "4"
-    assert rust_task.register("17") == (1, {})
+    assert rust_task.register([17]) == (1, {})
     assert planted.logged() == PREPARED
 
 
@@ -326,7 +346,7 @@ def test_registrations_status_is_the_check_else_the_listing() -> None:
             "PLANT_MISE_STATUS": listing,
             "PLANT_PYTHON_STATUS": check,
         }
-        status, _ = rust_task.register("17")
+        status, _ = rust_task.register([17])
         assert want == status
 
 

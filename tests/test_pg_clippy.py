@@ -274,43 +274,13 @@ def test_a_red_surface_is_never_a_workspace_with_no_extension(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """gate_surface.py refuses the metadata: its status, not the skip."""
+    """The read refuses the metadata: its status, not the skip."""
     planted_state.metadata.write_text("not json", encoding="utf-8")
     planted_state.enter(monkeypatch)
     status = pg_clippy.main([])
     out, err = capfd.readouterr()
     assert status == 1
     assert err.startswith("lint:pg-clippy: cargo metadata did not give JSON\n"), err
-    planted_state.assert_logged(FETCH, METADATA)
-    assert not out
-
-
-def no_number(_records: str) -> list[tuple[str, str]]:
-    """Stand in for pgrx_env.highest: a major no build could take.
-
-    Returns:
-        One extension, its major not a number.
-
-    """
-    return [("ext@0.1.0", "pg17")]
-
-
-def test_a_major_that_is_not_a_number_is_red(
-    planted_state: Planted,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """pgrx_env.py's union refuses it by name (#1795).
-
-    The derivation names a major no build could take, which
-    gate_surface.py never writes.
-    """
-    monkeypatch.setattr(pgrx_env, "highest", no_number)
-    planted_state.enter(monkeypatch)
-    status = pg_clippy.main([])
-    out, err = capfd.readouterr()
-    assert status == 1
-    assert err == "lint:pg-clippy: ext@0.1.0 names no Postgres major: 'pg17'\n"
     planted_state.assert_logged(FETCH, METADATA)
     assert not out
 

@@ -60,10 +60,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from belt import coverage_owner, decoded, findings, gate_cache_key
+from belt import cargo_workspace, coverage_owner, decoded, findings, gate_cache_key
 
-# What the Rust environment asks cargo.
-METADATA = ("cargo", "metadata", "--no-deps", "--format-version", "1", "--locked")
+# What the Rust environment asks cargo, after its workspace.
 SHOW_ENV = ("cargo", "llvm-cov", "show-env", "--sh")
 # The shape of a run's directory: the belt's `[env]` names it so.
 RUN_NAME = re.compile(r"org-coverage-[0-9]+")
@@ -85,31 +84,6 @@ def sweep(run: str) -> None:
 
 class RustEnvError(Exception):
     """The Rust environment could not be derived; the reason is printed."""
-
-
-def output(argv: tuple[str, ...]) -> str:
-    """Run a command, its stderr the caller's.
-
-    Returns:
-        What it printed.
-
-    Raises:
-        RustEnvError: it could not start, or it failed.
-
-    """
-    try:
-        done = subprocess.run(
-            argv,
-            stdout=subprocess.PIPE,
-            text=True,
-            check=False,  # pragma: no mutate -- a None or absent check is False too
-        )
-    except OSError as err:
-        sys.stderr.write(f"{argv[0]}: {err}\n")
-        raise RustEnvError from err
-    if done.returncode != 0:
-        raise RustEnvError
-    return done.stdout
 
 
 def exports(text: str) -> dict[str, str]:
@@ -138,9 +112,15 @@ def rust_env(label: str) -> dict[str, str]:
         RustEnvError: a step failed; its reason is printed.
 
     """
-    metadata = output(METADATA)
     try:
-        answer = decoded.as_object(decoded.load_json(metadata), "cargo metadata")
+        document = cargo_workspace.workspace("cargo")
+    except OSError as err:
+        sys.stderr.write(f"cargo: {err}\n")
+        raise RustEnvError from err
+    except cargo_workspace.WorkspaceError as failed:
+        raise RustEnvError from failed
+    try:
+        answer = decoded.as_object(document, "cargo metadata")
     except decoded.UndecodableError as err:
         findings.finding("", str(err))
         raise RustEnvError from err

@@ -194,14 +194,12 @@ def test_an_unpublished_excluded_crate_is_not_counted(
     assert judged(capfd) == (0, GREEN.format(1), "")
 
 
-def test_cargo_failing_is_red_with_the_checks_status(
+def test_cargo_failing_is_red_with_cargos_status(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No metadata on a red cargo: the check refuses it, as the pipe did."""
+    """No metadata on a red cargo: cargo's own status, cargo's words alone."""
     tree.cargo("", status=101)
-    status, out, err = judged(capfd)
-    assert (status, out) == (1, "")
-    assert err.startswith("lint:gate-surface: cargo metadata did not give JSON\n")
+    assert judged(capfd) == (support.CARGO_FAILED, "", "")
 
 
 def test_cargo_red_after_good_metadata_keeps_cargos_status(

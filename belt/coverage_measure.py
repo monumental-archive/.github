@@ -100,6 +100,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
+    cargo_workspace,
     coverage_floor,
     coverage_js_runner,
     coverage_merge,
@@ -417,43 +418,32 @@ def pgrx_surface() -> Surface:
         directories relative to the workspace root, and cargo's roots.
 
     Raises:
-        RedError: cargo is missing or failed, or gate-surface refused.
+        RedError: cargo is missing or failed, or named no workspace.
 
     """
     cargo = shutil.which("cargo")
     if cargo is None:
         finding(rust_task.NO_CARGO)
         raise RedError
-    status, metadata = rust_task.output([
-        cargo,
-        "metadata",
-        "--no-deps",
-        "--format-version",
-        "1",
-        "--locked",
-    ])
-    if status != 0:
-        raise RedError
-    # gate-surface reads the same document, and refuses by name one that
-    # is not JSON, so past it the document decodes.
-    status, records = rust_task.call(gate_surface.main, [], metadata)
-    if status != 0:
-        raise RedError
-    document = decoded.load_json(metadata)
+    try:
+        document = cargo_workspace.workspace(cargo)
+        crates = gate_surface.surface(document, set())
+    except cargo_workspace.WorkspaceError as failed:
+        raise RedError from failed
+    except gate_surface.NotAWorkspaceError as bad:
+        finding(str(bad))
+        raise RedError from bad
     surface = Surface(
         workspace_root=str(at(document, "workspace_root") or ""),
         target_directory=str(at(document, "target_directory") or ""),
     )
     majors: set[int] = set()
-    # No crates prints one empty line; a record is its head, spec, kind,
-    # majors and directory, every field written (`-` for an empty one).
-    for line in filter(None, records.splitlines()):
-        record, spec, kind, found, directory = line.split("\t")
-        if record != "crate" or kind != "pgrx":
+    for crate in crates:
+        if crate.kind != "pgrx":
             continue
-        surface.names.append(rust_task.name_of(spec))
-        majors.update(int(m) for m in found.split(",") if m.isdecimal())
-        surface.dirs.append(directory)
+        surface.names.append(crate.name)
+        majors.update(crate.majors)
+        surface.dirs.append(crate.dir)
     surface.majors = [str(m) for m in sorted(majors)]
     return surface
 
@@ -544,7 +534,7 @@ def ignored(surface: Surface) -> list[str]:
     """
     out: list[str] = []
     for directory in surface.dirs:
-        if not directory or directory == "-":
+        if not directory:
             continue
         if directory == ".":
             root = surface.workspace_root.translate(REGEX_META)

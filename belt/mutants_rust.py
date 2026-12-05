@@ -99,7 +99,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, gate_surface, pgrx_env, shard, typed_std
+from belt import (
+    cargo_workspace,
+    decoded,
+    findings,
+    gate_surface,
+    pgrx_env,
+    shard,
+    typed_std,
+)
 from belt.tracked import has, tracked
 
 if TYPE_CHECKING:
@@ -791,28 +799,6 @@ def pinned_icu(major: str, env: Mapping[str, str]) -> bool:
     return True
 
 
-def surface(document: object) -> tuple[list[str], list[str]]:
-    """Split the workspace members into plain crates and pgrx extensions.
-
-    Returns:
-        The plain members' names, then the extensions', in cargo's order.
-
-    Raises:
-        StoppedError: the metadata is not a JSON object, as said.
-
-    """
-    if not decoded.is_object(document):
-        # cargo prints an object; any other document names no workspace,
-        # and must not read as one with no crates (#1555).
-        findings.finding("", "cargo metadata is not a JSON object")
-        raise StoppedError
-    plain: list[str] = []
-    pgrx: list[str] = []
-    for package in gate_surface.members(gate_surface.metadata(document)):
-        (pgrx if gate_surface.majors(package) else plain).append(package.name)
-    return plain, pgrx
-
-
 def extensions(
     leg: Leg, document: object, pgrx: list[str], *, provisioned: bool
 ) -> None:
@@ -866,10 +852,17 @@ def mutated(leg: Leg, document: object) -> None:
     leg still runs the rest.
 
     Raises:
-        StoppedError: no crate, or a step that cannot go on, as said.
+        StoppedError: no crate, a document that names no workspace, or a
+            step that cannot go on, as said.
 
     """
-    plain, pgrx = surface(document)
+    try:
+        crates = gate_surface.surface(document, set())
+    except gate_surface.NotAWorkspaceError as bad:
+        findings.finding("", str(bad))
+        raise StoppedError from bad
+    plain = [crate.name for crate in crates if crate.kind == "plain"]
+    pgrx = [crate.name for crate in crates if crate.kind == "pgrx"]
     if not plain and not pgrx:
         findings.finding(LANGUAGE, f"{ADOPTION} tracked but no crate in the workspace")
         raise StoppedError
@@ -891,32 +884,6 @@ def mutated(leg: Leg, document: object) -> None:
             leg.mutate("workspace", flags, at(default, env))
     if pgrx:
         extensions(leg, document, pgrx, provisioned=provisioned)
-
-
-def workspace(cargo: str) -> object:
-    """Read the workspace's `cargo metadata`.
-
-    Returns:
-        The decoded document.
-
-    Raises:
-        StoppedError: cargo failed, or did not give JSON, as said.
-
-    """
-    sys.stdout.flush()
-    done = subprocess.run(
-        [cargo, "metadata", "--no-deps", "--format-version", "1", "--locked"],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if done.returncode != 0:
-        raise StoppedError
-    try:
-        return decoded.load_json(done.stdout)
-    except decoded.UndecodableError as err:
-        findings.finding("", "cargo metadata did not give JSON", [str(err)])
-        raise StoppedError from err
 
 
 def tools() -> str:
@@ -953,9 +920,16 @@ def mutate_all(named: tuple[int, int], found: Sequence[Record]) -> Verdict:
     Returns:
         The verdict, judged while the runs' outputs still exist.
 
+    Raises:
+        StoppedError: cargo's account of the workspace could not be read.
+
     """
     cargo = tools()
-    document = workspace(cargo)
+    sys.stdout.flush()
+    try:
+        document = cargo_workspace.workspace(cargo)
+    except cargo_workspace.WorkspaceError as failed:
+        raise StoppedError from failed
     excludes = [flag for r in found for flag in ("--exclude-re", r.pattern)]
     with tempfile.TemporaryDirectory() as scratch:
         leg = Leg(cargo, named, excludes, Path(scratch))

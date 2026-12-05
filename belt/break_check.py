@@ -75,6 +75,7 @@ from typing import TYPE_CHECKING
 
 from belt import (
     archives,
+    cargo_workspace,
     decoded,
     findings,
     rust_api,
@@ -101,7 +102,6 @@ REMEDY = (
 UNMEASURED = (
     "red — a crate above could not be measured, and an unmeasured crate is never a pass"
 )
-METADATA = ("metadata", "--no-deps", "--format-version", "1", "--locked")
 SNAPSHOT = "schema.snapshot.sql"
 # cargo-semver-checks' statuses: no break, and a break.
 CLEAN = 0
@@ -153,18 +153,13 @@ def cargo_metadata(cargo: str, where: Path | None) -> tuple[int, object]:
     """Read cargo's account of the workspace at `where`.
 
     Returns:
-        cargo's status, and the decoded document when it is 0.
+        The status, and the decoded document when it is 0.
 
     """
-    done = subprocess.run(
-        [cargo, *METADATA],
-        cwd=where,
-        stdout=subprocess.PIPE,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
-    )
-    if done.returncode != 0:
-        return done.returncode, None
-    return 0, decoded.load_json(done.stdout)
+    try:
+        return 0, cargo_workspace.workspace(cargo, cwd=where)
+    except cargo_workspace.WorkspaceError as failed:
+        return failed.status, None
 
 
 def features(document: object, crate: str) -> list[str]:

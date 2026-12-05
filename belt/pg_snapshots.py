@@ -20,9 +20,9 @@ field ever empty:
 
 Nothing at all when no Cargo.toml is tracked or no member is an
 extension; the caller says which of those it was. Exit 1 on a finding
-(cargo missing, an extension with no directory, gate-surface's own),
-cargo's status when `cargo metadata` fails: a red derivation must never
-read as a workspace with no extension.
+(cargo missing, an extension with no directory, a document that names
+no workspace), cargo's status when `cargo metadata` fails: a red
+derivation must never read as a workspace with no extension.
 
 Stdlib only.
 """
@@ -33,13 +33,11 @@ import argparse
 import shutil
 from dataclasses import dataclass
 
-from belt import findings, gate_surface, selections
-from belt.rust_task import NO_CARGO, call, name_of, output
+from belt import findings, rust_task, selections
+from belt.rust_task import NO_CARGO
 
 EXIT_RED = 1
 SNAPSHOT = "schema.snapshot.sql"
-# gate_surface.py's record: its head, spec, kind, majors and directory.
-FIELDS = 5
 
 
 @dataclass(frozen=True)
@@ -48,7 +46,7 @@ class Snapshot:
 
     path: str
     name: str
-    major: str
+    major: int
     dir: str
 
 
@@ -78,38 +76,26 @@ def derive() -> tuple[int, list[Snapshot]]:
     if cargo is None:
         findings.finding("", NO_CARGO)
         return EXIT_RED, []
-    # One step each: a failed cargo is its own status, never an empty
-    # document gate-surface reads as a workspace with no extension.
-    status, meta = output([
-        cargo,
-        "metadata",
-        "--no-deps",
-        "--format-version",
-        "1",
-        "--locked",
-    ])
-    if status != 0:
-        return status, []
-    status, surface = call(gate_surface.main, [], meta)
+    # A failed cargo is its own status, never an empty document read as
+    # a workspace with no extension.
+    status, surface = rust_task.surface(cargo)
     if status != 0:
         return status, []
     owned: list[Snapshot] = []
-    for line in surface.splitlines():
-        fields = line.split("\t")
-        if len(fields) != FIELDS or fields[2] != "pgrx":
+    for crate in surface:
+        if crate.kind != "pgrx":
             continue
-        _, spec, _, majors, directory = fields
-        if directory == "-":
+        if not crate.dir:
             findings.finding(
-                "", f"{spec} is a pgrx extension cargo reports no directory for"
+                "", f"{crate.spec} is a pgrx extension cargo reports no directory for"
             )
             return EXIT_RED, []
         owned.append(
             Snapshot(
-                path=snapshot_path(directory),
-                name=name_of(spec),
-                major=majors.rsplit(",", 1)[-1],
-                dir=directory,
+                path=snapshot_path(crate.dir),
+                name=crate.name,
+                major=crate.majors[-1],
+                dir=crate.dir,
             )
         )
     return 0, owned

@@ -51,7 +51,6 @@ from belt.rust_task import (
     features,
     has,
     installed_components,
-    name_of,
     pgrx_pairs,
     register,
     run,
@@ -60,6 +59,8 @@ from belt.rust_task import (
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from belt.gate_surface import Crate
 
 WHOLE_FILE = re.compile(rb"^[ \t\v\f\r]*#!\[rustfmt::skip", re.MULTILINE)
 NARROW = re.compile(rb"^[ \t\v\f\r]*#\[rustfmt::skip", re.MULTILINE)
@@ -75,20 +76,6 @@ CONF = (
     "*/rustfmt.toml",
     "*/.rustfmt.toml",
 )
-# A record's fields: excluded or crate, the spec, plain or pgrx.
-RECORD, SPEC, KIND = 0, 1, 2
-
-
-def records(text: str) -> list[list[str]]:
-    """Split gate_surface.py's records into fields.
-
-    Returns:
-        Each record's fields; a line naming no spec is skipped, as the
-        bodies' `read` loops skipped it.
-
-    """
-    rows = [line.split("\t") for line in text.splitlines()]
-    return [row for row in rows if len(row) > SPEC and row[SPEC]]
 
 
 def clippy_pass(argv: Sequence[str]) -> tuple[int, str]:
@@ -333,7 +320,7 @@ class Population:
 
 
 def lint_members(
-    cargo: str, root: str, rows: list[list[str]], flags: list[str]
+    cargo: str, root: str, crates: list[Crate], flags: list[str]
 ) -> Population:
     """Lint every member as its own package, past a red one (#726).
 
@@ -368,13 +355,12 @@ def lint_members(
     """
     seen = Population()
     words = features()
-    for row in rows:
-        spec = row[SPEC]
-        name = name_of(spec)
-        if row[RECORD] == "excluded":
+    for crate in crates:
+        name = crate.name
+        if crate.excluded:
             seen.excluded.append(name)
             continue
-        if row[KIND : KIND + 1] == ["pgrx"]:
+        if crate.kind == "pgrx":
             seen.extensions.append(name)
             continue
         seen.linted.append(name)
@@ -382,7 +368,7 @@ def lint_members(
             cargo,
             "clippy",
             "-p",
-            spec,
+            crate.spec,
             "--no-deps",
             "--all-targets",
             *words,
@@ -547,17 +533,21 @@ def lint_root(cargo: str, root: str, flags: list[str]) -> tuple[int, list[str]]:
     status, listed = surface(cargo, ("--manifest-path", root))
     if status != 0:
         return status, []
-    if not listed.strip():
+    if not listed:
         findings.finding(
             root, "a Cargo.toml is tracked but cargo metadata names no workspace member"
         )
         return 1, []
-    seen = lint_members(cargo, root, records(listed), flags)
+    seen = lint_members(cargo, root, listed, flags)
     return verdict(seen, root), seen.red
 
 
 def fix_extensions(
-    cargo: str, root: str, pairs: list[list[str]], majors: str, flags: list[str]
+    cargo: str,
+    root: str,
+    pairs: list[tuple[Crate, int]],
+    majors: list[int],
+    flags: list[str],
 ) -> int:
     """Fix each pgrx extension at its own highest major.
 
@@ -574,19 +564,19 @@ def fix_extensions(
     if status != 0:
         return status
     fixed = ""
-    for spec, major, *_ in pairs:
-        fixed += f" {name_of(spec)}(pg{major})"
+    for crate, major in pairs:
+        fixed += f" {crate.name}(pg{major})"
         # --allow-dirty for the reason the workspace pass carries it, and
         # doubly so here: the workspace pass ran first and wrote.
         status = at_major(
-            major,
+            str(major),
             [
                 cargo,
                 "clippy",
                 "--fix",
                 "--allow-dirty",
                 "-p",
-                name_of(spec),
+                crate.name,
                 "--no-deps",
                 "--all-targets",
                 "--locked",
@@ -685,18 +675,16 @@ def fix_root(cargo: str, root: str, flags: list[str]) -> int:
     status, found = surface(cargo, ("--manifest-path", root))
     if status != 0:
         return status
-    status, pairs, majors = pgrx_pairs(found)
-    if status != 0:
-        return status
-    return fix_workspace(cargo, root, records(found), pairs, (majors, flags))
+    pairs, majors = pgrx_pairs(found)
+    return fix_workspace(cargo, root, found, pairs, (majors, flags))
 
 
 def fix_workspace(
     cargo: str,
     root: str,
-    rows: list[list[str]],
-    pairs: list[list[str]],
-    build: tuple[str, list[str]],
+    crates: list[Crate],
+    pairs: list[tuple[Crate, int]],
+    build: tuple[list[int], list[str]],
 ) -> int:
     """Fix the workspace in one pass, then each extension in its own.
 
@@ -727,15 +715,14 @@ def fix_workspace(
     excludes: list[str] = []
     fixing: list[str] = []
     excluded: list[str] = []
-    for row in rows:
-        name = name_of(row[SPEC])
-        if row[RECORD] == "excluded":
-            excludes += ["--exclude", name]
-            excluded.append(name)
-        elif row[KIND : KIND + 1] != ["pgrx"]:
-            fixing.append(name)
-    for spec, *_ in pairs:
-        excludes += ["--exclude", name_of(spec)]
+    for crate in crates:
+        if crate.excluded:
+            excludes += ["--exclude", crate.name]
+            excluded.append(crate.name)
+        elif crate.kind != "pgrx":
+            fixing.append(crate.name)
+    for crate, _ in pairs:
+        excludes += ["--exclude", crate.name]
     status = run([
         cargo,
         "clippy",

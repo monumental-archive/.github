@@ -61,6 +61,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
+    cargo_workspace,
     coverage_floor,
     coverage_owner,
     coverage_run,
@@ -68,25 +69,16 @@ from belt import (
     gate_cache_key,
     gate_surface,
     pgrx_env,
+    rust_task,
 )
 from belt import findings as writer
-from belt.rust_task import (
-    NO_CARGO,
-    call,
-    has,
-    installed_components,
-    name_of,
-    output,
-    register,
-)
+from belt.rust_task import NO_CARGO, has, installed_components, register
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 LABEL = "test:pgrx"
 EXIT_RED = 1
-# gate_surface.py's record: its head, spec, kind, majors and directory.
-FIELDS = 5
 FANNED = "ORG_PGRX_FANNED"
 LLVM_TOOLS = (
     "the extension is measured here and llvm-tools is missing — declare it with the",
@@ -117,15 +109,6 @@ class RefusedError(Exception):
 
 
 @dataclass(frozen=True)
-class Crate:
-    """One pgrx extension: its directory, its name, its majors."""
-
-    dir: str
-    name: str
-    majors: tuple[int, ...]
-
-
-@dataclass(frozen=True)
 class Run:
     """One suite this invocation owes: a crate at one major."""
 
@@ -143,7 +126,7 @@ class Run:
 class Plan:
     """What the derivation found: the extensions, their majors, cargo's target."""
 
-    crates: tuple[Crate, ...]
+    crates: tuple[gate_surface.Crate, ...]
     declared: tuple[int, ...]
     root: str
 
@@ -171,36 +154,28 @@ def derive(cargo: str) -> Plan:
         RefusedError: cargo, the surface or the metadata refused, named.
 
     """
-    status, meta = output([
-        cargo,
-        "metadata",
-        "--no-deps",
-        "--format-version",
-        "1",
-        "--locked",
-    ])
-    if status != 0:
-        raise RefusedError(status)
-    exclude = os.environ.get("CLIPPY_EXCLUDE", "")
-    status, surface = call(gate_surface.main, ["--exclude", exclude], meta)
-    if status != 0:
-        raise RefusedError(status)
-    crates: list[Crate] = []
-    for line in surface.splitlines():
-        fields = line.split("\t")
-        if len(fields) != FIELDS or fields[0] != "crate" or fields[2] != "pgrx":
+    try:
+        document = cargo_workspace.workspace(cargo)
+    except cargo_workspace.WorkspaceError as failed:
+        raise RefusedError(failed.status) from failed
+    try:
+        surface = gate_surface.surface(document, rust_task.held())
+    except gate_surface.NotAWorkspaceError as bad:
+        writer.finding("", str(bad))
+        raise RefusedError from bad
+    crates: list[gate_surface.Crate] = []
+    for crate in surface:
+        if crate.excluded or crate.kind != "pgrx":
             continue
-        _, spec, _, majors, directory = fields
-        if directory == "-":
+        if not crate.dir:
             writer.finding(
-                "", f"{spec} is a pgrx extension cargo reports no directory for"
+                "", f"{crate.spec} is a pgrx extension cargo reports no directory for"
             )
             raise RefusedError
-        numbers = tuple(int(m) for m in majors.split(","))
-        crates.append(Crate(dir=directory, name=name_of(spec), majors=numbers))
+        crates.append(crate)
     try:
-        document = decoded.as_object(decoded.load_json(meta), "cargo metadata")
-        root = decoded.as_str(document.get("target_directory"), "target_directory")
+        found = decoded.as_object(document, "cargo metadata")
+        root = decoded.as_str(found.get("target_directory"), "target_directory")
     except decoded.UndecodableError as bad:
         writer.finding("", f"cargo metadata: {bad}")
         raise RefusedError from bad
@@ -278,7 +253,7 @@ def ready_to_measure(env: Mapping[str, str]) -> None:
         raise RefusedError
 
 
-def runs_of(crates: tuple[Crate, ...], only: str) -> list[Run]:
+def runs_of(crates: tuple[gate_surface.Crate, ...], only: str) -> list[Run]:
     """List the suites this invocation owes, every crate at each major.
 
     Returns:
@@ -609,7 +584,7 @@ class Owed:
     cargo: str
     plan: Plan
     runs: tuple[Run, ...]
-    majors: str
+    majors: tuple[int, ...]
     floor: bool
     measured: bool
 
@@ -649,7 +624,7 @@ def owed(mode: str, env: Mapping[str, str]) -> Owed | None:
         cargo=cargo,
         plan=plan,
         runs=tuple(runs_of(plan.crates, only)),
-        majors=only or declared,
+        majors=(int(only),) if only else plan.declared,
         floor=floor,
         measured=measured,
     )

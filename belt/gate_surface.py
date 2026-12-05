@@ -11,7 +11,9 @@ ONE DERIVATION, FOUR CONSUMERS. `lint:rust`, `lint:msrv`, `lint:pg-clippy`
 and `test:pgrx` all need the same answer — which members are pgrx
 extensions, which Postgres majors each declares, and which members the
 gate holds out — and four copies of that answer would drift. So it is
-computed once, here, from cargo's own account of the workspace.
+computed once, here (`surface`), from cargo's own account of the
+workspace (belt/cargo_workspace.py's one read of it), and handed to them
+as typed crates in the same process: no record between them (#2455).
 
 A PGRX EXTENSION IS DERIVED, NEVER DECLARED. The old shape was a repo
 naming the crate in `CLIPPY_EXCLUDE` and every belt task believing it,
@@ -31,7 +33,7 @@ trusted (`lint:gate-surface`), which is the same shape as #820's MSRV
 agreement check and prevents the same failure: a green run that quietly
 covered less than it claimed.
 
-THE INVARIANT, WITH `--publish`. Every crate the publish path builds must
+THE INVARIANT (`invariant`). Every crate the publish path builds must
 be compiled by the gate. The publish path's crates are read from the
 stub's own `with:` block — `rust-crate`/`rust-binary` take every member
 except the declared `exclude`, `pgrx-extension` takes
@@ -46,13 +48,11 @@ a `with:` block it cannot read is a finding, never a shrug, because a stub
 this cannot parse is a publish surface nobody checked.
 """
 
-import argparse
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from belt import decoded, typed_std
-from belt import findings as writer
 from belt.release import matrix
 from belt.tree import ROOT
 
@@ -176,12 +176,22 @@ def metadata(value: dict[str, object]) -> Metadata:
 
 @dataclass(frozen=True)
 class Crate:
-    """One record of the gate's compile surface."""
+    """One crate of the gate's compile surface.
+
+    `dir` is relative to the workspace root, empty when cargo reported
+    no manifest path; `excluded` says CLIPPY_EXCLUDE holds it out.
+    """
 
     name: str
     spec: str
     majors: tuple[int, ...]
     dir: str
+    excluded: bool
+
+    @property
+    def kind(self) -> str:
+        """Name the crate's kind: `pgrx` when it declares majors."""
+        return "pgrx" if self.majors else "plain"
 
 
 def members(meta: Metadata) -> list[Package]:
@@ -297,80 +307,44 @@ def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
     return built
 
 
-class Args(argparse.Namespace):
-    """The command line, typed where argparse writes it."""
-
-    exclude: str
-    publish: Path | None
+class NotAWorkspaceError(Exception):
+    """cargo metadata's document is not an object, so it names no workspace."""
 
 
-def main(argv: list[str]) -> int:
-    """Emit the gate's compile surface, and check it covers the publish path.
+def surface(document: object, held: set[str]) -> list[Crate]:
+    """Derive the gate's compile surface from cargo's account of the workspace.
+
+    The one derivation (#813, #2455): every task that asks which crates
+    the gate compiles, and what kind each one is, reads these.
 
     Returns:
-        A process exit status.
+        One crate per workspace member, in cargo's order; `excluded`
+        when its name is in `held` (CLIPPY_EXCLUDE's words).
+
+    Raises:
+        NotAWorkspaceError: the document is not a JSON object. cargo
+            prints an object; any other document names no workspace,
+            and must not read as one with no crates (#1555).
 
     """
-    parser = argparse.ArgumentParser(
-        prog="belt gate-surface", description="the gate's crate surface"
-    )
-    parser.add_argument("--exclude", default="")
-    parser.add_argument("--publish", type=Path)
-    args = parser.parse_args(argv, namespace=Args())
-
-    try:
-        document = decoded.load_json(typed_std.stdin_text())
-    except typed_std.NoStdinError as bad:
-        writer.finding("", str(bad))
-        return 1
-    except decoded.UndecodableError as bad:
-        writer.finding("", "cargo metadata did not give JSON", [str(bad)])
-        return 1
     if not decoded.is_object(document):
-        # cargo prints an object; any other document names no workspace,
-        # and must not read as one with no crates (#1555: it raised).
-        writer.finding("", "cargo metadata is not a JSON object")
-        return 1
-
+        msg = "cargo metadata is not a JSON object"
+        raise NotAWorkspaceError(msg)
     meta = metadata(document)
-    held = set(args.exclude.split())
-    surface = [
+    # The directory is carried because `cargo pgrx test` runs in the
+    # crate's own directory rather than taking a `-p`, and a task that
+    # re-derived it from the name would be the second derivation this
+    # file exists to prevent.
+    return [
         Crate(
             name=pkg.name,
             spec=f"{pkg.name}@{pkg.version}",
             majors=tuple(majors(pkg)),
             dir=directory(pkg, meta.root),
+            excluded=pkg.name in held,
         )
         for pkg in members(meta)
     ]
-
-    # The directory rides the record because `cargo pgrx test` runs in the
-    # crate's own directory rather than taking a `-p`, and a task that
-    # re-derived it from the name would be the second derivation this
-    # file exists to prevent.
-    # NO FIELD IS EVER EMPTY, and `-` is why. The consumers are bash
-    # `read` loops with IFS set to tab, and tab is a WHITESPACE separator:
-    # bash collapses a run of them, so an empty field does not arrive as
-    # empty — it vanishes and every field after it shifts left by one.
-    # Measured the hard way, on a plain crate whose empty major list made
-    # its directory arrive as its majors.
-    records: list[str] = []
-    for crate in surface:
-        kind = "pgrx" if crate.majors else "plain"
-        names = ",".join(str(m) for m in crate.majors) or "-"
-        head = "excluded" if crate.name in held else "crate"
-        records.append(
-            f"{head}\t{crate.spec}\t{kind}\t{names}\t{crate.dir or '-'}",
-        )
-
-    if args.publish is not None:
-        findings = invariant(args.publish, surface, held)
-        if findings:
-            writer.finding("", "the publish path is not what the gate checks", findings)
-            return 1
-
-    print("\n".join(records))
-    return 0
 
 
 def invariant(
