@@ -81,10 +81,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt dco", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    known = subprocess.run(
-        ["git", "rev-parse", "--verify", BASE],
-        capture_output=True,
-    )
+    known = subprocess.run(["git", "rev-parse", "--verify", BASE], capture_output=True)
     if known.returncode != 0:
         print(f"{NAME}: no {BASE}, skipped")
         return 0
