@@ -79,7 +79,7 @@ def deny(
     """
 
     def write(text: str | None) -> None:
-        (tmp_path / "deny.toml").write_text(text or "", encoding="utf-8")
+        (tmp_path / "deny.toml").write_text(text or "")
         environ = env(MISE_TASK_NAME="lint:deny", ORG_FINDINGS="")
         for name, value in environ.items():
             monkeypatch.setenv(name, value)
@@ -183,7 +183,7 @@ def test_the_scaffold_is_green(
 ) -> None:
     """The stub every repository copies passes the rule it is held to."""
     assert_green(
-        (BELT.parent / "scaffold" / "deny.toml").read_text(encoding="utf-8"),
+        (BELT.parent / "scaffold" / "deny.toml").read_text(),
         capfd=capfd,
         deny=deny,
     )
@@ -238,7 +238,7 @@ def test_each_finding_is_recorded(
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "deny.toml"
         text = f'[advisories]\nignore = ["{ADVISORY}"]\n'
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         records = Path(tmp) / "findings.jsonl"
         environ = env(MISE_TASK_NAME="lint:deny", ORG_FINDINGS=str(records))
         for name, value in environ.items():
@@ -246,7 +246,7 @@ def test_each_finding_is_recorded(
         monkeypatch.chdir(tmp)
         status = da.refused("deny.toml")
         _out, _err = capfd.readouterr()
-        lines = records.read_text(encoding="utf-8").splitlines()
+        lines = records.read_text().splitlines()
     assert status == 1
     detail = [line.strip() for line in refused(ADVISORY).splitlines()[1:]]
     want: list[object] = [
@@ -354,7 +354,7 @@ class AuditDeny:
             "stele": STELE_STUB,
         }.items():
             stub = self.bin / name
-            stub.write_text(body.replace("{bash}", BASH), encoding="utf-8")
+            stub.write_text(body.replace("{bash}", BASH))
             stub.chmod(0o755)
         for tool in TOOLS:
             (self.bin / tool).symlink_to(support.tool(tool))
@@ -368,7 +368,7 @@ class AuditDeny:
     def plant(self) -> None:
         """Track a Cargo.toml, a Cargo.lock and a deny.toml."""
         for name in ("Cargo.toml", "Cargo.lock", "deny.toml"):
-            (self.root / name).write_text("# planted\n", encoding="utf-8")
+            (self.root / name).write_text("# planted\n")
         self.git("add", "Cargo.toml", "Cargo.lock", "deny.toml")
 
     def in_process(self, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -416,11 +416,7 @@ class AuditDeny:
             MISE_TASK_NAME=TASK,
         )
         done = self.in_process(env)
-        calls = (
-            self.log.read_text(encoding="utf-8").splitlines()
-            if self.log.exists()
-            else []
-        )
+        calls = self.log.read_text().splitlines() if self.log.exists() else []
         return done, calls
 
 
@@ -501,10 +497,7 @@ def test_stele_is_handed_the_scan_the_vex_and_the_lock(audit_deny: AuditDeny) ->
     assert args[args.index("--subject") + 1] == "Cargo.lock"
     scan = args[args.index("--scan") + 1]
     assert not Path(scan).exists(), "the scan outlived the task"
-    assert (
-        Path(f"{audit_deny.log}.scan").read_text(encoding="utf-8")
-        == '{"type":"diagnostic"}\n'
-    )
+    assert Path(f"{audit_deny.log}.scan").read_text() == '{"type":"diagnostic"}\n'
 
 
 def test_no_lock_prints_the_skip_line(
@@ -524,7 +517,6 @@ def test_no_lock_prints_the_skip_line(
         env=env() | overrides | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert (done.returncode, done.stdout) == (
         0,
