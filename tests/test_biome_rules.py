@@ -16,7 +16,6 @@ import json
 import subprocess
 import sys
 import threading
-import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, NoReturn, override
 
@@ -27,6 +26,7 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
+    import urllib.request
     from collections.abc import Callable
     from pathlib import Path
 

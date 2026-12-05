@@ -177,7 +177,11 @@ def judge(version: str, schema: bytes, args: Args) -> int:
     task = findings.task_name()
     defs = definitions(schema)
     upstream = shipped_rules(defs)
-    named = named_rules(args.config.read_text(encoding="utf-8"))
+    named = named_rules(
+        args.config.read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+        )
+    )
     missing = [rule for rule in upstream if rule not in named]
     if missing:
         findings.finding(
@@ -187,7 +191,11 @@ def judge(version: str, schema: bytes, args: Args) -> int:
         )
         return EXIT_RED
     if args.table.is_file():
-        recorded = named_domains(args.table.read_text(encoding="utf-8"))
+        recorded = named_domains(
+            args.table.read_text(
+                encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+            )
+        )
         unnamed = [d for d in shipped_domains(defs) if d not in recorded]
         if unnamed:
             findings.finding(
@@ -212,7 +220,10 @@ def asked(task: str) -> str | int:
     """
     try:
         ran = subprocess.run(
-            [BIOME, "--version"], capture_output=True, text=True, check=False
+            [BIOME, "--version"],
+            capture_output=True,
+            text=True,
+            check=False,  # pragma: no mutate -- None and no check are False too
         )
     except FileNotFoundError:
         findings.finding("", "biome is not on PATH")
@@ -245,7 +256,10 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("config", type=Path, metavar="CONFIG")
     parser.add_argument("table", type=Path, metavar="TABLE")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args() only types the namespace
+    )
     if not args.config.is_file():
         print(f"{task}: no belt biome config, skipped", flush=True)
         return 0

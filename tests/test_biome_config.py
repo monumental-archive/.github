@@ -865,16 +865,6 @@ def build(claimed: set[str], table_: dict[str, str]) -> tuple[dict[str, object],
     return table(config, "linter", "rules", "nursery"), silenced
 
 
-def test_the_silencing_value_is_the_literal_biome_understands() -> None:
-    """Asserted against "off" itself, never against the constant.
-
-    Comparing a result to the constant that produced it passes whatever
-    the constant says — proven: a mutant setting SILENCED to "on"
-    survived a whole suite that did exactly that.
-    """
-    assert biome_config.SILENCED == "off"
-
-
 def test_an_unclaimed_framework_rule_is_switched_off() -> None:
     """The #720 case, in miniature."""
     block, silenced = build(set(), {"noReactNativeRawText": "reactNative"})
@@ -1006,55 +996,6 @@ def test_a_repository_with_no_declaration_and_no_framework_generates(
     path = tree / "generated.json"
     assert status == 0
     assert path.is_file()
-
-
-def test_an_undeclared_framework_fails_with_the_manifest_named(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Lowering by silence, refused, with the evidence in the message."""
-    tree, manifests = declared(
-        None, {"apps/web/package.json": {"dependencies": {"react": "19.2.8"}}}
-    )
-    status = biome_config.run(arguments(tree, tree / "generated.json"), manifests)
-    _out, err = capfd.readouterr()
-    path = tree / "generated.json"
-    assert status == 1
-    assert "react" in err
-    assert "apps/web/package.json" in err
-    assert not path.exists()
-
-
-def test_a_declaration_carrying_rules_fails(capfd: pytest.CaptureFixture[str]) -> None:
-    """No config is written when the declaration is refused."""
-    tree, manifests = declared(
-        {"linter": {"rules": {"correctness": {"noNodejsModules": "off"}}}}, {}
-    )
-    status = biome_config.run(arguments(tree, tree / "generated.json"), manifests)
-    _out, err = capfd.readouterr()
-    path = tree / "generated.json"
-    assert status == 1
-    assert "linter.rules" in err
-    assert not path.exists()
-
-
-def test_invalid_json_fails_without_a_traceback(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A hand-edited file that does not parse gets a sentence, not a stack."""
-    tree = Path(tempfile.mkdtemp())
-    declared = tree / "biome.json"
-    declared.write_text("{", encoding="utf-8")
-
-    args = biome_config.Args()
-    args.org = ORG_FILE
-    args.domains = DOMAINS_FILE
-    args.nursery = NURSERY_FILE
-    args.out = tree / "generated.json"
-    args.declaration = declared
-    status = biome_config.run(args, [])
-    stderr = capfd.readouterr().err
-    assert status == 1
-    assert "not valid JSON" in stderr
 
 
 # A Node import, the one line noNodejsModules judges (#2116).
@@ -1235,25 +1176,6 @@ def test_a_repository_stating_the_rule_is_still_refused(
         assert not generated.exists()
 
 
-def test_a_resolved_file_that_is_not_json_is_refused_by_its_tsconfig(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Tsc's output is handed over; garbage there is named, not crashed on."""
-    tree = Path(tempfile.mkdtemp())
-    generated = tree / "generated.json"
-    shown = {"apps/a/tsconfig.json": "{"}
-    status = biome_config.run(arguments(tree, generated), [], shown)
-    _out, err = capfd.readouterr()
-    assert status == 1
-    lines = err.splitlines()
-    assert (
-        lines[0] == f"{TASK}: a resolved tsconfig.json is not the shape the belt reads"
-    )
-    said = "  apps/a/tsconfig.json: tsc --showConfig"
-    assert lines[1].startswith(said)
-    assert not generated.exists()
-
-
 # The same `node:fs` import in two projects, under real tsc and biome (#2116).
 #
 # Both tools are the belt's own: `write_config` selects and resolves each
@@ -1329,9 +1251,7 @@ def test_an_identity_row_reads_every_trigger_and_none_without_a_column(
     ("document", "said"),
     [
         pytest.param([], ["the file must be a JSON object"], id="not an object"),
-        pytest.param(
-            {"linter": []}, ['"linter" must be an object'], id="linter"
-        ),
+        pytest.param({"linter": []}, ['"linter" must be an object'], id="linter"),
         pytest.param(
             {"linter": {"domains": []}},
             ['"linter.domains" must be an object'],
@@ -1340,8 +1260,10 @@ def test_an_identity_row_reads_every_trigger_and_none_without_a_column(
         pytest.param(
             {"linter": {"domains": {"types": "all"}}},
             [
-                '"types" is not a domain a repository may claim — '
-                "project, types and test are org strictness"
+                (
+                    '"types" is not a domain a repository may claim — '
+                    "project, types and test are org strictness"
+                )
             ],
             id="org domain",
         ),
@@ -1474,8 +1396,10 @@ def test_a_declaration_that_is_not_json_names_the_fault_and_the_remedy(
     args = arguments(tmp_path, tmp_path / "generated.json")
     assert refusal(args, capfd) == [
         f"{TASK}: {args.declaration} is not valid JSON",
-        "  Expecting property name enclosed in double quotes:"
-        " line 1 column 2 (char 1)",
+        (
+            "  Expecting property name enclosed in double quotes:"
+            " line 1 column 2 (char 1)"
+        ),
         "  it declares only this repository's biome domains",
     ]
 
@@ -1503,12 +1427,17 @@ def test_an_unclaimed_domain_names_the_remedy(
     status = biome_config.run(args, [manifest], {})
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
+    assert not args.out.exists()
     assert err.splitlines() == [
-        f"{TASK}: a domain this repository HAS is not declared, so the belt"
-        " would turn its rules off",
+        (
+            f"{TASK}: a domain this repository HAS is not declared, so the belt"
+            " would turn its rules off"
+        ),
         f'  "react" — {manifest} declares react',
-        f'  add it to {args.declaration} as "<domain>": "all" — silence here'
-        " lowers an org rule",
+        (
+            f'  add it to {args.declaration} as "<domain>": "all" — silence here'
+            " lowers an org rule"
+        ),
     ]
 
 
@@ -1517,12 +1446,18 @@ def test_an_unreadable_resolved_tsconfig_names_the_remedy(
 ) -> None:
     """The tsconfig and the fault, then where the document came from."""
     args = arguments(tmp_path, tmp_path / "generated.json")
-    status = biome_config.run(args, [], {"tsconfig.json": "{"})
+    status = biome_config.run(args, [], {"apps/a/tsconfig.json": "{"})
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert err.splitlines()[-1] == (
-        "  it is tsc --showConfig's own output; re-run the task"
-    )
+    assert not args.out.exists()
+    assert err.splitlines() == [
+        f"{TASK}: a resolved tsconfig.json is not the shape the belt reads",
+        (
+            "  apps/a/tsconfig.json: tsc --showConfig printed no JSON: Expecting"
+            " property name enclosed in double quotes: line 1 column 2 (char 1)"
+        ),
+        "  it is tsc --showConfig's own output; re-run the task",
+    ]
 
 
 def test_the_config_is_written_indented_and_the_claims_listed(

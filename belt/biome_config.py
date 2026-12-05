@@ -203,7 +203,11 @@ def declared_packages(manifests: list[Path]) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for manifest in manifests:
         try:
-            document = load_json(manifest.read_text(encoding="utf-8"))
+            document = load_json(
+                manifest.read_text(
+                    encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+                )
+            )
         except OSError, UndecodableError:
             continue
         if not is_object(document):
@@ -394,7 +398,11 @@ def run(
     claimed: set[str] = set()
     if args.declaration.is_file():
         try:
-            document = load_json(args.declaration.read_text(encoding="utf-8"))
+            document = load_json(
+                args.declaration.read_text(
+                    encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+                )
+            )
         except UndecodableError as bad:
             return complain(
                 f"{args.declaration} is not valid JSON",
@@ -429,7 +437,14 @@ def run(
             "it is tsc --showConfig's own output; re-run the task",
         )
     try:
-        org = as_object(load_json(args.org.read_text(encoding="utf-8")), "the document")
+        org = as_object(
+            load_json(
+                args.org.read_text(
+                    encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+                )
+            ),
+            "the document",
+        )
         config, silenced = generate(org, claimed, domains, nursery, resolved)
     except UndecodableError as bad:
         return complain(
@@ -437,7 +452,10 @@ def run(
             [str(bad)],
             "it is the belt's delivered config; restore it from the canon",
         )
-    args.out.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    args.out.write_text(
+        json.dumps(config, indent=2) + "\n",
+        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+    )
     named = ", ".join(sorted(claimed)) if claimed else "none"
     print(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "
