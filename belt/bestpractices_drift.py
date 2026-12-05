@@ -259,7 +259,7 @@ def audit(path: str, repo: str, readme: str) -> int:
             encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
         )
         if readme
-        else ""
+        else ""  # pragma: no mutate -- no shield in any other text either
     )
     ident, problem = project(text)
     if problem is not None:

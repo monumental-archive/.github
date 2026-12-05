@@ -145,7 +145,7 @@ def lint(paths: list[str]) -> int:
     """
     config = ["--config-path", GENERATED]
     with tempfile.TemporaryDirectory() as work:
-        report = Path(work) / "report.json"
+        report = Path(work) / "report.json"  # pragma: no mutate -- only biome reads it
         subprocess.run(
             [
                 executable(),
