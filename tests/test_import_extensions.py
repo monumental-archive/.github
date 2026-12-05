@@ -61,15 +61,13 @@ def plant(base: Path, ts: str, mts: str, *, env: support.Env) -> Path:
         ("biome.json.stub", "biome.json"),
     ):
         (tree / dest).write_text(
-            (SCAFFOLD / name).read_text(encoding="utf-8"),
-            encoding="utf-8",
+            (SCAFFOLD / name).read_text(),
         )
-    (tree / "package.json").write_text(PACKAGE, encoding="utf-8")
-    (tree / "src" / "helper.ts").write_text(HELPER, encoding="utf-8")
-    (tree / "src" / "hm.mts").write_text(HM, encoding="utf-8")
+    (tree / "package.json").write_text(PACKAGE)
+    (tree / "src" / "helper.ts").write_text(HELPER)
+    (tree / "src" / "hm.mts").write_text(HM)
     (tree / "src" / "main.ts").write_text(
         MAIN.replace("@TS@", ts).replace("@MTS@", mts),
-        encoding="utf-8",
     )
     environ = env()
     for argv in ([GIT, "init", "-q"], [GIT, "add", "-A"]):
@@ -108,7 +106,6 @@ def run(tree: Path, task: str, *, env: support.Env) -> subprocess.CompletedProce
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
-        check=False,
         timeout=600,
     )
 

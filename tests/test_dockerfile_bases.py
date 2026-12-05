@@ -328,6 +328,41 @@ def test_from_digests_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> No
     assert "unrecognized arguments: Dockerfile" in err, err
 
 
+def test_from_digests_help_says_what_it_holds(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the description."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        from_digests.main(["--help"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, err), (0, ""))
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    same(said[0], "usage: belt from-digests [-h]")
+    assert "Every FROM in a tracked Dockerfile is digest-pinned" in said, said
+
+
+@pytest.mark.parametrize(
+    ("files", "line"),
+    [
+        pytest.param({"README.md": "x\n"}, SKIPPED[0], id="skipped"),
+        pytest.param({"Dockerfile": f"FROM {PINNED}\n"}, f"{TASK}: ok", id="ok"),
+    ],
+)
+def test_from_digests_flushes_its_one_line(
+    tree: Tree,
+    flushed: Callable[[], support.Flushed],
+    files: dict[str, str],
+    line: str,
+) -> None:
+    """The skip and the pass are each flushed as printed."""
+    tree.plant(files)
+    out = flushed()
+    same(from_digests.main([]), 0)
+    same(out.at[-1:], [f"{line}\n"])
+
+
 TASK_ROWS = [
     pytest.param((f"FROM {PINNED}\n", 0, [f"{TASK}: ok"], []), id="pass"),
     pytest.param(

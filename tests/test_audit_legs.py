@@ -148,7 +148,7 @@ def task_guard(name: str, tasks: reading.Tasks) -> Guard:
     text = "\n".join(t for _, t in lines)
     floors = frozenset(reading.found(FLOOR_LEG, text)).union(
         *(
-            module_floor_legs((support.PACKAGE / kind[3:]).read_text("utf-8"))
+            module_floor_legs((support.PACKAGE / kind[3:]).read_text())
             for kind, _ in lines
             if kind.startswith("py:")
         )
@@ -651,7 +651,7 @@ def git_tree(files: dict[str, str], *, env: support.Env) -> Path:
     root = Path(tempfile.mkdtemp(prefix="audit-legs-"))
     for path, text in files.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
-        (root / path).write_text(text, "utf-8")
+        (root / path).write_text(text)
     environ = env()
     subprocess.run([GIT, "-C", str(root), "init", "-q"], check=True, env=environ)
     subprocess.run([GIT, "-C", str(root), "add", "-A"], check=True, env=environ)
@@ -1049,7 +1049,7 @@ def test_the_list_names_every_target_and_its_leg(env: support.Env) -> None:
     """Every Rust and Go target of one tree, each with its leg name."""
     root = git_tree(PLANTED_TARGETS, env=env)
     (root / "internal" / "policy" / "y_test.go").write_text(
-        "package policy\n\nfunc FuzzUntracked(f *testing.F) {}\n", "utf-8"
+        "package policy\n\nfunc FuzzUntracked(f *testing.F) {}\n"
     )
     listed: list[Record] = [
         (
@@ -1106,7 +1106,7 @@ class Refusals:
 
         """
         table = Path(tempfile.mkdtemp(dir=self.tmp)) / "audit-legs.toml"
-        table.write_text(text, encoding="utf-8")
+        table.write_text(text)
         return table
 
 
@@ -1161,9 +1161,7 @@ def test_a_well_formed_table_decodes() -> None:
     """Absent fields take their defaults."""
     with tempfile.TemporaryDirectory() as d:
         table = Path(d) / "t.toml"
-        table.write_text(
-            '[w.a]\nwhen = ["x"]\nfloor = "go-branches"\n[w.b]\n', encoding="utf-8"
-        )
+        table.write_text('[w.a]\nwhen = ["x"]\nfloor = "go-branches"\n[w.b]\n')
         got = audit_legs.load_table(table)
     want: Table = {
         "w": {

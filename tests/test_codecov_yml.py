@@ -45,7 +45,7 @@ def lint(
         for rel, text in files.items():
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         subprocess.run([GIT, "init", "-q"], cwd=root, env=environ, check=True)
         if files:
             subprocess.run(
@@ -58,7 +58,6 @@ def lint(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -150,7 +149,7 @@ def test_an_untracked_file_is_green(
         root = Path(tmp)
         environ = env()
         subprocess.run([GIT, "init", "-q"], cwd=root, env=environ, check=True)
-        (root / "codecov.yml").write_text(EDTF, encoding="utf-8")
+        (root / "codecov.yml").write_text(EDTF)
         as_mise = task_run(NAME)
         done = subprocess.run(
             as_mise.argv,
@@ -158,7 +157,6 @@ def test_an_untracked_file_is_green(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
     assert done.returncode == 0, done.stderr
     assert done.stdout == GREEN

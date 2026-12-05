@@ -66,8 +66,7 @@ def signed_off(sha: str) -> bool:
         True when a `Signed-off-by:` line carries `<author email>`.
 
     """
-    email = git("log", "-1", "--format=%ae", sha).rstrip("\n")
-    body = git("log", "-1", "--format=%B", sha)
+    email, _, body = git("log", "-1", "--format=%ae%n%B", sha).partition("\n")
     return any(
         line.lower().startswith(TRAILER) and f"<{email}>" in line
         for line in body.split("\n")
@@ -85,7 +84,9 @@ def main(argv: list[str]) -> int:
         prog="belt dco", description=__doc__.splitlines()[0]
     ).parse_args(argv)
     known = subprocess.run(
-        [GIT, "rev-parse", "--verify", "-q", BASE], capture_output=True, check=False
+        [GIT, "rev-parse", "--verify", BASE],
+        capture_output=True,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     if known.returncode != 0:
         print(f"{NAME}: no {BASE}, skipped")

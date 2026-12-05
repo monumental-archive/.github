@@ -135,7 +135,6 @@ def run_step(
             env=environ,
             capture_output=True,
             text=True,
-            check=False,
             cwd=work,
         )
         return Run(

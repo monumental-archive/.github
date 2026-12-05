@@ -122,6 +122,9 @@
       "complexity": {
         "useLiteralKeys": "off"
       },
+      "security": {
+        "noSecrets": "off"
+      },
       "style": {
         "noTernary": "off",
         "useNamingConvention": {

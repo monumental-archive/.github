@@ -16,6 +16,7 @@ The rows that run actionlint use the belt's, so this file runs under the
 belt's tools (`mise run test`, or `mise x --`).
 """
 
+import os
 from typing import TYPE_CHECKING
 
 import pytest
@@ -90,7 +91,7 @@ class ActionsLint:
 
         """
         rel = ".github/workflows/w.yml"
-        (self.tree / rel).write_text(text, encoding="utf-8")
+        (self.tree / rel).write_text(text)
         return rel
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
@@ -244,21 +245,21 @@ def test_shellcheck_is_pointed_at_the_canon_link(
     recorded = actions_lint_state.tree / "recorded"
     recorded.mkdir()
     stub = recorded / "actionlint"
-    stub.write_text(RECORDER, encoding="utf-8")
+    stub.write_text(RECORDER)
     stub.chmod(0o755)
     actions_lint_state.enter(monkeypatch, RECORDED=str(recorded))
     if given is None:
         monkeypatch.delenv("SHELLCHECK_OPTS", raising=False)
     else:
         monkeypatch.setenv("SHELLCHECK_OPTS", given)
-    monkeypatch.setattr(actions_lint, "ACTIONLINT", str(stub))
+    monkeypatch.setenv("PATH", f"{recorded}{os.pathsep}{os.environ['PATH']}")
     status = actions_lint.main([rel])
     assert (status, capfd.readouterr()) == (0, ("", ""))
-    opts = (recorded / "opts").read_text(encoding="utf-8")
+    opts = (recorded / "opts").read_text()
     head, _, src = opts.partition(" --source-path=")
     assert (head, src.startswith("/"), src.endswith("\n")) == (prefix, True, True)
-    names = (recorded / "names").read_text(encoding="utf-8")
-    link = (recorded / "link").read_text(encoding="utf-8")
+    names = (recorded / "names").read_text()
+    link = (recorded / "link").read_text()
     assert (names, link) == (".org-canon\n", f"{CANON_DIR}\n")
 
 
@@ -270,11 +271,10 @@ def test_no_actionlint_is_refused(
 ) -> None:
     """Actionlint not found: exit 2, named, never a pass."""
     rel = actions_lint_state.plant(CLEAN)
-    missing = str(actions_lint_state.tree / "no-such-actionlint")
     environ = env(MISE_TASK_NAME=TASK, ORG_FINDINGS="", ORG_CANON_DIR=str(CANON_DIR))
-    monkeypatch.setattr(actions_lint, "ACTIONLINT", missing)
     for name, value in environ.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PATH", str(actions_lint_state.tree / "nothing"))
     monkeypatch.chdir(actions_lint_state.tree)
     status = actions_lint.main([rel])
     _out, err = capfd.readouterr()

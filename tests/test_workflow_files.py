@@ -151,7 +151,7 @@ class Planted:
         """
         path = self.tree / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         if track:
             self.git("add", "--", name)
         return name
@@ -170,7 +170,6 @@ class Planted:
             env=self.env | task_env(task) | extra | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -245,11 +244,11 @@ def test_fix_gate_stub_leaves_an_untracked_stub_alone(untracked: Untracked) -> N
     untracked.plant(STRAY, STALE_STUB, track=False)
     done = untracked.task("fix:gate-stub")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert (untracked.tree / STRAY).read_text(encoding="utf-8") == STALE_STUB
+    assert (untracked.tree / STRAY).read_text() == STALE_STUB
     untracked.git("add", "--", STRAY)
     done = untracked.task("fix:gate-stub")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert WANT_GROUP in (untracked.tree / STRAY).read_text(encoding="utf-8")
+    assert WANT_GROUP in (untracked.tree / STRAY).read_text()
 
 
 @pytest.mark.parametrize(("task", "line"), SKIPPED.items())

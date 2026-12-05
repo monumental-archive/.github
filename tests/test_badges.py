@@ -39,7 +39,7 @@ DB = "monumental-archive-db"
 ORG = "https://github.com/monumental-archive"
 
 POLICY = decoded.as_object(
-    decoded.load_json((CANON / "slsa" / "assert-policy.json").read_text("utf-8")),
+    decoded.load_json((CANON / "slsa" / "assert-policy.json").read_text()),
     "assert-policy.json",
 )
 CONTINUOUS = decoded.as_object(
@@ -47,8 +47,8 @@ CONTINUOUS = decoded.as_object(
     "evidence.continuous",
 )
 CONT_PATH = decoded.as_str(CONTINUOUS["stubPath"], "evidence.continuous.stubPath")
-CONT_STUB = (CANON / "workflow-templates" / "continuous.yml").read_text("utf-8")
-PUBLISH_STUB = (CANON / "workflow-templates" / "publish.yml").read_text("utf-8")
+CONT_STUB = (CANON / "workflow-templates" / "continuous.yml").read_text()
+PUBLISH_STUB = (CANON / "workflow-templates" / "publish.yml").read_text()
 PUBLISH = ".github/workflows/publish.yml"
 
 README = f"# {DB}\n\n{badges.BEGIN}\nstale\n{badges.END}\n\nProse.\n"
@@ -150,7 +150,7 @@ class Planted:
         """Write one file, tracked unless asked otherwise."""
         path = self.tree / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         if track:
             self.git("add", "--", rel)
 
@@ -166,7 +166,7 @@ class Planted:
             Its text.
 
         """
-        return (self.tree / rel).read_text(encoding="utf-8")
+        return (self.tree / rel).read_text()
 
 
 @fixture
@@ -280,7 +280,6 @@ def test_the_task_files_start_the_belt(
         env=env(ORG_PYTHON=sys.executable) | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same((done.returncode, done.stdout, done.stderr), (0, f"{want}\n", ""))
 
@@ -691,9 +690,7 @@ def test_a_floor_no_workflow_feeds_is_refused_with_a_remedy_that_parses(
         workflow_yaml.document(CANON / "workflow-templates" / "ci.yml")
     )["ci"]
     stub = tmp_path / "gate.yml"
-    stub.write_text(
-        "jobs:\n  ci:\n" + "".join(f"{ln}\n" for ln in REMEDY), encoding="utf-8"
-    )
+    stub.write_text("jobs:\n  ci:\n" + "".join(f"{ln}\n" for ln in REMEDY))
     pasted = workflow_yaml.jobs(workflow_yaml.document(stub))["ci"]
     same(template["secrets"], pasted["secrets"])
 
@@ -944,7 +941,7 @@ def fake_canon(tmp_path: Path, policy: object, *, identity_toml: bool) -> Path:
     canon = tmp_path / "canon"
     (canon / "slsa").mkdir(parents=True)
     (canon / "slsa" / "assert-policy.json").write_text(
-        policy if isinstance(policy, str) else json.dumps(policy), encoding="utf-8"
+        policy if isinstance(policy, str) else json.dumps(policy)
     )
     if identity_toml:
         (canon / "security").mkdir()

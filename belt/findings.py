@@ -111,7 +111,10 @@ def record(task: str, subject: str, message: str, detail: Iterable[str]) -> str:
         "message": message,
         "detail": lines,
     }
-    return json.dumps(fields, ensure_ascii=False)
+    return json.dumps(
+        fields,
+        ensure_ascii=False,  # pragma: no mutate -- None is as false
+    )
 
 
 def _text(s: str) -> str:
@@ -124,7 +127,7 @@ def _text(s: str) -> str:
         The text, every character encodable as UTF-8.
 
     """
-    return s.encode("utf-8", "backslashreplace").decode("utf-8")
+    return s.encode(errors="backslashreplace").decode()
 
 
 def _say(text: str) -> None:
@@ -139,7 +142,7 @@ def _say(text: str) -> None:
     body = text.lstrip()
     if body.startswith("::"):
         text = f"{text[: len(text) - len(body)]}\\{body}"
-    print(text, file=sys.stderr, flush=True)
+    print(text, file=sys.stderr)
 
 
 def records_file() -> Path | None:
@@ -154,8 +157,8 @@ def records_file() -> Path | None:
     named = os.environ.get("ORG_FINDINGS")
     if named is not None:
         return Path(named) if named else None
-    temp = os.environ.get("RUNNER_TEMP", "")
-    job = os.environ.get("GITHUB_JOB", "")
+    temp = os.environ.get("RUNNER_TEMP")
+    job = os.environ.get("GITHUB_JOB")
     if not (temp and job):
         return None
     if not _drawn:
@@ -171,7 +174,7 @@ def _append(task: str, line: str) -> None:
     file = str(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as out:
+        with path.open("a") as out:
             out.write(f"{line}\n")
     except OSError as err:
         _say(f"{task}: the finding was not recorded in {file}: {err}")

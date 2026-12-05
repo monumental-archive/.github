@@ -66,7 +66,7 @@ def probe(tree: Path) -> None:
     """Write the probe task's file into a planted belt, executable."""
     path = tree / "mise" / "tasks" / "lint" / "probe"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(PROBE, encoding="utf-8")
+    path.write_text(PROBE)
     path.chmod(0o755)
 
 
@@ -108,7 +108,6 @@ def stub(tree: Path, sha: str, name: str = "gate.yml") -> None:
     (wf / name).write_text(
         "jobs:\n  ci:\n"
         f"    uses: {OWNER_REPO}/.github/workflows/ci.yml@{sha} # v1.0.0\n",
-        encoding="utf-8",
     )
 
 
@@ -184,9 +183,7 @@ class Planted:
         conf = tree / ".config" / "mise" / "conf.d"
         conf.mkdir(parents=True, exist_ok=True)
         (conf / "belt.toml").symlink_to(where / "mise" / "config.toml")
-        (conf / "belt-dir.toml").write_text(
-            support.belt_statement(where, sha), encoding="utf-8"
-        )
+        (conf / "belt-dir.toml").write_text(support.belt_statement(where, sha))
 
     def mise(
         self, where: Path, *args: str, **extra: str
@@ -340,9 +337,7 @@ def test_the_canons_own_tree_runs(planted: Planted, belt: support.Belt) -> None:
     own = support.config_lines(CANON / statement, "env", "ORG_BELT_DIR")
     planted.pin(planted.repo, B)
     planted.link(planted.repo, A)
-    (planted.repo / statement).write_text(
-        f"[env]\n{own['ORG_BELT_DIR']}\n", encoding="utf-8"
-    )
+    (planted.repo / statement).write_text(f"[env]\n{own['ORG_BELT_DIR']}\n")
     planted.assert_runs(planted.repo)
 
 

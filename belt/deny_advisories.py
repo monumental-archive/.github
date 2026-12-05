@@ -62,7 +62,7 @@ def refused(config: str) -> int:
     """
     source = Path(config)
     try:
-        named = advisories(load_toml(source.read_text(encoding="utf-8")))
+        named = advisories(load_toml(source.read_bytes()))
     except UndecodableError as error:
         findings.finding(str(source), str(error))
         return 1

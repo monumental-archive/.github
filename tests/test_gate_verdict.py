@@ -32,7 +32,7 @@ def step_script() -> str:
             nothing to run reads as a passing one.
 
     """
-    lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+    lines = WORKFLOW.read_text().splitlines()
     starts = [i for i, line in enumerate(lines) if line.strip() == STEP]
     if len(starts) != 1:
         msg = f"expected one {STEP!r} in {WORKFLOW}, found {len(starts)}"
@@ -97,7 +97,6 @@ def verdict(
         ),
         capture_output=True,
         text=True,
-        check=False,
         timeout=60,
     )
 

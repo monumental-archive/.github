@@ -8,8 +8,9 @@ The config turns off S404, S603 and S606: all three are bandit's audit
 prompts, and none can be passed by code that hands a process an argument
 it was given, or that becomes another program with `os.exec*` (#2313),
 so each was a suppression comment at every site, or a design bent around
-the rule. What stays on is what code CAN pass: `shell=True` and a
-partial executable path.
+the rule. S607 is off too: a tool is started by its bare name, found on
+the child's PATH, and no full path to it can be written (#2460). What
+stays on is what code CAN pass: `shell=True` (S602).
 
 Each row runs the pinned ruff on a planted file with the DELIVERED
 config, and a red row asserts the rule's NAME in the output, not only
@@ -103,20 +104,19 @@ def check(source: str, *, env: support.Env) -> subprocess.CompletedProcess[str]:
     """
     with tempfile.TemporaryDirectory() as tmp:
         # A package, or the clean row is red on implicit-namespace-package.
-        (Path(tmp) / "__init__.py").write_text("", encoding="utf-8")
+        (Path(tmp) / "__init__.py").write_text("")
         planted = Path(tmp) / "helper.py"
-        planted.write_text(source, encoding="utf-8")
+        planted.write_text(source)
         return subprocess.run(
             [RUFF, "check", "--config", str(CONFIG), "--no-cache", str(planted)],
             cwd=tmp,
             env=env(),
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
-# The rules code can pass stay on; the three it cannot are off.
+# The shell rule stays on; the rules code cannot pass are off.
 def test_shell_true_is_red_by_name(env: support.Env) -> None:
     """S602: a command line through a shell is a finding."""
     done = check(SHELL, env=env)
@@ -124,11 +124,11 @@ def test_shell_true_is_red_by_name(env: support.Env) -> None:
     assert "subprocess-popen-with-shell-equals-true" in done.stdout
 
 
-def test_a_partial_path_is_red_by_name(env: support.Env) -> None:
-    """S607: an executable found by name on PATH is a finding."""
+def test_a_partial_path_needs_no_comment(env: support.Env) -> None:
+    """S607 is off: a tool started by its bare name is clean (#2460)."""
     done = check(PARTIAL, env=env)
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert "start-process-with-partial-path" in done.stdout
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "start-process-with-partial-path" not in done.stdout
 
 
 def test_a_given_argument_needs_no_comment(env: support.Env) -> None:
