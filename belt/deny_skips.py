@@ -73,14 +73,14 @@ def variant_without(
     # so `foo` never takes `foo-bar`'s line nor `foo@1` take `foo@2`'s.
     table = re.compile(rf'^\s*\{{\s*crate\s*=\s*"{re.escape(spec)}"')
     string = re.compile(rf'^\s*"{re.escape(spec)}"\s*,?\s*(?:#.*)?$')
-    inside = False
+    inside = False  # pragma: no mutate -- None is as false: only truth is read
     seen = 0
     for index, line in enumerate(lines):
         opened = ARRAY_OPEN.match(line)
         if opened:
             inside = required(opened, 1) == key
         elif ARRAY_CLOSE.match(line):
-            inside = False
+            inside = False  # pragma: no mutate -- None is as false: only truth is read
         elif inside and (table.match(line) or string.match(line)):
             if seen == occurrence:
                 return lines[:index] + lines[index + 1 :]
