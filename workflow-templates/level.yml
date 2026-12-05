@@ -19,9 +19,11 @@
 name: slsa-levels
 
 "on":
-  # The publish workflow starts this one by dispatch as its last job,
-  # once the evidence is attached (#2368): a release is when build
-  # evidence materially changes, so the badge moves with it.
+  # The publish starts this one by dispatch once its evidence is in
+  # place: the versioned caller as its last job (#2368), the shared
+  # continuous workflow once the stream's tag has moved (#2397). A
+  # publish is when build evidence materially changes, so the badge
+  # moves with it.
   schedule:
     # Mondays 05:00 UTC — before the canon's 05:30 sweep reads this
     # branch. A level degrades with no release at all (a ruleset
