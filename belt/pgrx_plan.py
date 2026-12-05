@@ -24,13 +24,12 @@ consumer uses. No major is written here.
 import argparse
 import json
 import shutil
-import subprocess
 
-from belt import decoded, gate_surface, tracked
+from belt import cargo_workspace, gate_surface, tracked
 from belt import findings as writer
 
 
-def planned(text: str) -> list[str] | None:
+def planned(document: object) -> list[str] | None:
     """Collect the majors every pgrx member of a workspace declares.
 
     Returns:
@@ -39,19 +38,11 @@ def planned(text: str) -> list[str] | None:
 
     """
     try:
-        document = decoded.load_json(text)
-    except decoded.UndecodableError as bad:
-        writer.finding("", "cargo metadata did not give JSON", [str(bad)])
+        crates = gate_surface.surface(document, set())
+    except gate_surface.NotAWorkspaceError as bad:
+        writer.finding("", str(bad))
         return None
-    if not decoded.is_object(document):
-        writer.finding("", "cargo metadata is not a JSON object")
-        return None
-    meta = gate_surface.metadata(document)
-    found = {
-        major
-        for pkg in gate_surface.members(meta)
-        for major in gate_surface.majors(pkg)
-    }
+    found = {major for crate in crates for major in crate.majors}
     return [str(major) for major in sorted(found)]
 
 
@@ -80,15 +71,11 @@ def main(argv: list[str]) -> int:
             "", "cargo is not on this runner, so the fan-out cannot be planned"
         )
         return 1
-    done = subprocess.run(
-        [cargo, "metadata", "--no-deps", "--format-version", "1", "--locked"],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if done.returncode:
-        return done.returncode
-    majors = planned(done.stdout)
+    try:
+        document = cargo_workspace.workspace(cargo)
+    except cargo_workspace.WorkspaceError as failed:
+        return failed.status
+    majors = planned(document)
     if majors is None:
         return 1
     print(json.dumps(majors, separators=(",", ":")))

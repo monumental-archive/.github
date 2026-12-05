@@ -33,7 +33,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, gate_cache_key, tracked
+from belt import cargo_workspace, decoded, findings, gate_cache_key, tracked
 
 CARGO = "cargo"
 GO = "go"
@@ -152,21 +152,13 @@ def build_dir(tools: Toolchain) -> Path | None:
         The directory; None after a finding when cargo names none.
 
     """
-    metadata = _output([
-        CARGO,
-        "metadata",
-        "--no-deps",
-        "--format-version",
-        "1",
-        "--locked",
-        "--manifest-path",
-        "fuzz/Cargo.toml",
-    ])
-    if metadata is None:
+    try:
+        document = cargo_workspace.workspace(
+            CARGO, ("--manifest-path", "fuzz/Cargo.toml")
+        )
+    except cargo_workspace.WorkspaceError:
         return None
-    named = decoded.as_object(decoded.load_json(metadata), "metadata").get(
-        "target_directory"
-    )
+    named = decoded.as_object(document, "metadata").get("target_directory")
     if not isinstance(named, str) or not named:
         findings.finding(
             "",

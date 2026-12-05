@@ -10,19 +10,14 @@ generated cargo packages and publish stubs:
   blank lines and quoting surround them; the crates the publish path
   builds do not depend on the order or spacing of `classes` and
   `exclude`, and an excluded crate is never built by a workspace class.
-- Refusal (R): whatever JSON cargo metadata hands over, `main` prints
-  the surface (0) or refuses by name (1), never a traceback (#1555: a
-  non-object document, or a package or field of the wrong type,
-  raised).
+- Refusal (R): whatever JSON cargo metadata hands over, `surface`
+  gives the crates or refuses by name, never another exception
+  (#1555: a non-object document, or a package or field of the wrong
+  type, raised).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
-
-import contextlib
-import io
-import json
-import sys
 
 import pytest
 from hypothesis import example
@@ -30,10 +25,6 @@ from hypothesis import strategies as st
 
 from belt import gate_surface as gs
 from belt.testing.typed_hypothesis import given
-
-# The task that runs the helper, whose name its findings carry (#1934).
-TASK = "lint:gate-surface"
-
 
 NAME = st.from_regex(r"[a-z][a-z0-9_-]{0,8}", fullmatch=True)
 FEATURE = st.one_of(
@@ -132,7 +123,9 @@ def test_published_does_not_depend_on_spelling(
     excluded: list[str],
 ) -> None:
     """Order and spaces of the lists change nothing; exclusions hold."""
-    surface = [gs.Crate(r["name"], r["name"], (), r["dir"]) for r in records]
+    surface = [
+        gs.Crate(r["name"], r["name"], (), r["dir"], excluded=False) for r in records
+    ]
 
     def spell(items: list[str]) -> str:
         return ",".join(f" {i} " for i in data.draw(st.permutations(items)))
@@ -207,22 +200,13 @@ NUMBER_PACKAGE: dict[str, object] = {"packages": [1], "workspace_members": []}
 @given(DOCUMENT)
 @example(NO_DOCUMENT)
 @example(NUMBER_PACKAGE)
-def test_main_answers_any_document(doc: object) -> None:
-    """0, or 1 with the reason on stderr."""
-    out, err = io.StringIO(), io.StringIO()
-    old = sys.stdin
-    sys.stdin = io.StringIO(json.dumps(doc))
-    try:
-        with (
-            pytest.MonkeyPatch.context() as patched,
-            contextlib.redirect_stdout(out),
-            contextlib.redirect_stderr(err),
+def test_surface_answers_any_document(doc: object) -> None:
+    """Crates, or NotAWorkspaceError when the document is no object."""
+    if not isinstance(doc, dict):
+        with pytest.raises(
+            gs.NotAWorkspaceError, match=r"^cargo metadata is not a JSON object$"
         ):
-            patched.setenv("MISE_TASK_NAME", TASK)
-            patched.setenv("ORG_FINDINGS", "")
-            status = gs.main([])
-    finally:
-        sys.stdin = old
-    assert status in {0, 1}
-    if status:
-        assert f"{TASK}: " in err.getvalue()
+            gs.surface(doc, set())
+        return
+    crates = gs.surface(doc, set())
+    assert all(crate.name and crate.spec for crate in crates)

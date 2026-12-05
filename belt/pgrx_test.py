@@ -61,6 +61,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
+    cargo_workspace,
     coverage_floor,
     coverage_owner,
     coverage_run,
@@ -68,25 +69,16 @@ from belt import (
     gate_cache_key,
     gate_surface,
     pgrx_env,
+    rust_task,
 )
 from belt import findings as writer
-from belt.rust_task import (
-    NO_CARGO,
-    call,
-    has,
-    installed_components,
-    name_of,
-    output,
-    register,
-)
+from belt.rust_task import NO_CARGO, has, installed_components, register
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 LABEL = "test:pgrx"
 EXIT_RED = 1
-# gate_surface.py's record: its head, spec, kind, majors and directory.
-FIELDS = 5
 FANNED = "ORG_PGRX_FANNED"
 LLVM_TOOLS = (
     "the extension is measured here and llvm-tools is missing — declare it with the",
@@ -171,36 +163,28 @@ def derive(cargo: str) -> Plan:
         RefusedError: cargo, the surface or the metadata refused, named.
 
     """
-    status, meta = output([
-        cargo,
-        "metadata",
-        "--no-deps",
-        "--format-version",
-        "1",
-        "--locked",
-    ])
-    if status != 0:
-        raise RefusedError(status)
-    exclude = os.environ.get("CLIPPY_EXCLUDE", "")
-    status, surface = call(gate_surface.main, ["--exclude", exclude], meta)
-    if status != 0:
-        raise RefusedError(status)
+    try:
+        document = cargo_workspace.workspace(cargo)
+    except cargo_workspace.WorkspaceError as failed:
+        raise RefusedError(failed.status) from failed
+    try:
+        surface = gate_surface.surface(document, rust_task.held())
+    except gate_surface.NotAWorkspaceError as bad:
+        writer.finding("", str(bad))
+        raise RefusedError from bad
     crates: list[Crate] = []
-    for line in surface.splitlines():
-        fields = line.split("\t")
-        if len(fields) != FIELDS or fields[0] != "crate" or fields[2] != "pgrx":
+    for crate in surface:
+        if crate.excluded or crate.kind != "pgrx":
             continue
-        _, spec, _, majors, directory = fields
-        if directory == "-":
+        if not crate.dir:
             writer.finding(
-                "", f"{spec} is a pgrx extension cargo reports no directory for"
+                "", f"{crate.spec} is a pgrx extension cargo reports no directory for"
             )
             raise RefusedError
-        numbers = tuple(int(m) for m in majors.split(","))
-        crates.append(Crate(dir=directory, name=name_of(spec), majors=numbers))
+        crates.append(Crate(dir=crate.dir, name=crate.name, majors=crate.majors))
     try:
-        document = decoded.as_object(decoded.load_json(meta), "cargo metadata")
-        root = decoded.as_str(document.get("target_directory"), "target_directory")
+        found = decoded.as_object(document, "cargo metadata")
+        root = decoded.as_str(found.get("target_directory"), "target_directory")
     except decoded.UndecodableError as bad:
         writer.finding("", f"cargo metadata: {bad}")
         raise RefusedError from bad

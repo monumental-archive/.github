@@ -14,15 +14,15 @@ metadata's. The callers' rows (test_build_rust_crate.py,
 test_publish_rust_crate.py) run it under a stub `cargo`.
 """
 
-import json
-
 import pytest
 
 from belt import decoded
 from belt.release import crates_io_members
 
 
-def metadata(packages: dict[str, list[str] | None], members: tuple[str, ...]) -> str:
+def metadata(
+    packages: dict[str, list[str] | None], members: tuple[str, ...]
+) -> dict[str, object]:
     """Write cargo metadata for a workspace with these `publish` keys.
 
     Args:
@@ -30,7 +30,7 @@ def metadata(packages: dict[str, list[str] | None], members: tuple[str, ...]) ->
         members: which of them are workspace members.
 
     Returns:
-        The document, as cargo prints it.
+        The document, decoded.
 
     """
     ids = {n: f"path+file:///work/{n}#0.1.0" for n in packages}
@@ -42,7 +42,7 @@ def metadata(packages: dict[str, list[str] | None], members: tuple[str, ...]) ->
         "packages": listed,
         "workspace_members": [ids[n] for n in members],
     }
-    return json.dumps(document)
+    return document
 
 
 # Each shape of the key, alone in a workspace: does it ship.
@@ -80,17 +80,6 @@ def test_members_that_publish_to_crates_io_in_metadata_order() -> None:
         metadata(packages, ("fx-unset", "fx-false", "fx-crates-io", "fx-elsewhere"))
     )
     assert shipped == [("fx-unset", "0.1.0"), ("fx-crates-io", "0.1.0")]
-
-
-def test_the_command_reads_members_only_and_the_lockfile_as_is() -> None:
-    """The callers' cargo run: no dependencies, and --locked."""
-    assert crates_io_members.METADATA == (
-        "metadata",
-        "--format-version",
-        "1",
-        "--no-deps",
-        "--locked",
-    )
 
 
 # One workspace member, `fx`, as cargo writes it: each row breaks a field.
@@ -141,7 +130,7 @@ REFUSED: list[tuple[str, str]] = [
 def test_a_document_not_cargo_s_shape_is_refused(document: str, said: str) -> None:
     """Never read as an empty member set."""
     with pytest.raises(decoded.UndecodableError) as refused:
-        crates_io_members.members(document)
+        crates_io_members.members(decoded.load_json(document))
     assert str(refused.value) == said
 
 
@@ -151,4 +140,4 @@ def test_a_package_outside_the_workspace_is_not_read() -> None:
         '{"workspace_members": [], "packages":'
         ' [{"name": null, "version": 1, "id": "fx-id", "publish": "x"}]}'
     )
-    assert crates_io_members.members(document) == []
+    assert crates_io_members.members(decoded.load_json(document)) == []

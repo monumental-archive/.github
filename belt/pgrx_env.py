@@ -50,7 +50,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, gate_cache_key, gate_surface, pgrx_postgres
+from belt import cargo_workspace, decoded, gate_cache_key, gate_surface, pgrx_postgres
 from belt import findings as writer
 
 if TYPE_CHECKING:
@@ -63,7 +63,6 @@ CFLAGS = "CFLAGS"
 # 2000-01-01 00:00 UTC: older than any build, so a watched path dated
 # with it never reads as changed (#1940).
 OLD = 946684800
-MAJOR = re.compile(r"[1-9][0-9]*", re.ASCII)
 # A feature that selects a Postgres major: `pg17`.
 FEATURE = re.compile(r"^pg[0-9]+$")
 ICU_FLAG = re.compile(r"icu4c@([0-9]+)", re.ASCII)
@@ -133,7 +132,7 @@ def captured(argv: list[str], env: Mapping[str, str]) -> tuple[int, str]:
     return done.returncode, done.stdout
 
 
-def highest(records: str) -> list[tuple[str, str]]:
+def highest(crates: Iterable[gate_surface.Crate]) -> list[tuple[str, int]]:
     """Take the major each extension is built at, derived once (#1795).
 
     The tasks that compile one extension per major they name
@@ -145,40 +144,27 @@ def highest(records: str) -> list[tuple[str, str]]:
     one.
 
     Returns:
-        `(spec, highest major)` per extension in gate_surface.py's
-        records, the major the last of the record's comma-separated
-        majors (gate_surface.py writes them ascending). A record that is
-        excluded, or a crate that is not an extension, gives nothing.
+        `(spec, highest major)` per extension of the gate's surface,
+        the last of its majors (gate_surface.py derives them
+        ascending). An excluded crate, or one that is not an
+        extension, gives nothing.
 
     """
-    pairs: list[tuple[str, str]] = []
-    for line in records.splitlines():
-        record, spec, kind, majors = [*line.split("\t"), "", "", ""][:4]
-        if record == "crate" and kind == "pgrx":
-            pairs.append((spec, majors.rsplit(",", 1)[-1]))
-    return pairs
+    return [
+        (crate.spec, crate.majors[-1])
+        for crate in crates
+        if not crate.excluded and crate.majors
+    ]
 
 
-def union(pairs: Iterable[tuple[str, str]]) -> str:
+def union(pairs: Iterable[tuple[str, int]]) -> str:
     """Take the majors those builds need, each once, ascending.
-
-    A major that is not a number reds by name rather than reaching pgrx
-    as a feature it has never heard of.
 
     Returns:
         The majors, comma-separated; empty for no extension.
 
-    Raises:
-        RefusedError: a major is not a number, named.
-
     """
-    wanted: set[int] = set()
-    for spec, major in pairs:
-        if not MAJOR.fullmatch(major):
-            writer.finding("", f"{spec} names no Postgres major: '{major}'")
-            raise RefusedError
-        wanted.add(int(major))
-    return ",".join(str(major) for major in sorted(wanted))
+    return ",".join(str(major) for major in sorted({major for _, major in pairs}))
 
 
 def sdk(env: Mapping[str, str]) -> dict[str, str]:
@@ -516,6 +502,26 @@ def clang(env: Mapping[str, str]) -> dict[str, str]:
     return named
 
 
+def account(env: Mapping[str, str]) -> object:
+    """Read cargo's account of the workspace under `env`.
+
+    Returns:
+        The decoded document.
+
+    Raises:
+        RefusedError: cargo is not on `env`'s PATH, failed, or printed
+            what is not JSON (named).
+
+    """
+    cargo = shutil.which("cargo", path=env.get("PATH"))
+    if cargo is None:
+        raise RefusedError
+    try:
+        return cargo_workspace.workspace(cargo, env=env)
+    except cargo_workspace.WorkspaceError as failed:
+        raise RefusedError from failed
+
+
 def cargo_target(env: Mapping[str, str]) -> str:
     """Name the absolute cargo target directory of the command about to run.
 
@@ -529,16 +535,7 @@ def cargo_target(env: Mapping[str, str]) -> str:
     """
     target = env.get("CARGO_TARGET_DIR", "")
     if not target:
-        status, text = captured(
-            ["cargo", "metadata", "--no-deps", "--format-version", "1"], env
-        )
-        if status != 0:
-            raise RefusedError
-        try:
-            document = decoded.load_json(text)
-        except decoded.UndecodableError as bad:
-            writer.finding("", "cargo metadata did not give JSON", [str(bad)])
-            raise RefusedError from bad
+        document = account(env)
         value = (
             document.get("target_directory") if decoded.is_object(document) else None
         )
@@ -844,26 +841,21 @@ def provision(env: Mapping[str, str]) -> str:
             pin, named.
 
     """
-    status, text = captured(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"], env
-    )
-    if status != 0:
-        raise RefusedError
+    document = account(env)
     try:
-        document = decoded.load_json(text)
         packages = read_metadata(document)
     except decoded.UndecodableError as bad:
         writer.finding("", f"cargo metadata: {bad}")
         raise RefusedError from bad
-    meta = gate_surface.metadata(decoded.as_object(document, "the metadata"))
     majors: list[int] = []
     defaults: list[str] = []
-    for package in gate_surface.members(meta):
-        declared = gate_surface.majors(package)
-        if not declared:
+    # read_metadata refused any document that is not an object, so this
+    # names a workspace.
+    for crate in gate_surface.surface(document, set()):
+        if not crate.majors:
             continue
-        majors += declared
-        default = default_major(packages, package.name).removeprefix("pg")
+        majors += crate.majors
+        default = default_major(packages, crate.name).removeprefix("pg")
         if default and default not in defaults:
             defaults.append(default)
     if not majors:

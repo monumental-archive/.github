@@ -133,7 +133,7 @@ def test_the_plan_and_its_notice(capfd: pytest.CaptureFixture[str], lay: Lay) ->
     )
     log = (work.parent / "cargo.log").read_text("utf-8")
     assert log == (
-        "metadata --no-deps --format-version 1"
+        "metadata --no-deps --format-version 1 --locked"
         " --manifest-path crates/edtf-wasm/Cargo.toml\n"
     )
 

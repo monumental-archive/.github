@@ -19,11 +19,10 @@ Exit status: 0 planned, 1 refused, else cargo's own failing status.
 import argparse
 import json
 import os
-import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, typed_std, workflow_command
+from belt import cargo_workspace, decoded, findings, typed_std, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -46,25 +45,15 @@ def packages(crate_dir: str) -> list[str] | int:
 
     """
     manifest = Path(crate_dir) / "Cargo.toml"
-    done = subprocess.run(
-        [
-            typed_std.on_path("cargo"),
-            "metadata",
-            "--no-deps",
-            "--format-version",
-            "1",
-            "--manifest-path",
-            str(manifest),
-        ],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if done.returncode != 0:
-        return done.returncode
+    try:
+        document = cargo_workspace.workspace(
+            typed_std.on_path("cargo"), ("--manifest-path", str(manifest))
+        )
+    except cargo_workspace.WorkspaceError as failed:
+        return failed.status
     want = str(manifest.resolve())
     try:
-        meta = decoded.as_object(decoded.load_json(done.stdout), "cargo metadata")
+        meta = decoded.as_object(document, "cargo metadata")
         found = [
             decoded.as_object(p, "cargo metadata .packages[]")
             for p in decoded.as_array(meta.get("packages"), "cargo metadata .packages")

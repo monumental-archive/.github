@@ -68,7 +68,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from belt import crates_index, decoded, findings, typed_std, workflow_command
+from belt import (
+    cargo_workspace,
+    crates_index,
+    decoded,
+    findings,
+    typed_std,
+    workflow_command,
+)
 from belt.release import crates_io_members
 
 if TYPE_CHECKING:
@@ -316,26 +323,41 @@ def exchange_token(env: Mapping[str, str], fetch: Fetch) -> str:
     )
 
 
-def run(env: Mapping[str, str], cwd: Path, fetch: Fetch = http) -> int:
-    """Publish what is not yet on crates.io.
-
-    An unread index and a failed exchange raise RefusalError from the
-    helpers above; a checksum mismatch is printed per crate and exits 1.
+def workspace(env: Mapping[str, str], cwd: Path) -> tuple[Path, list[tuple[str, str]]]:
+    """Read cargo's account of the workspace: its target, and what ships.
 
     Returns:
-        The exit code: cargo publish's own, or 0 when nothing was left.
+        The target directory, and each member crates.io receives.
 
     Raises:
+        CommandError: cargo's account could not be read; its status.
         RefusalError: cargo metadata is not its shape, naming the field.
 
     """
     # cargo is the caller's pinned toolchain, resolved on PATH.
-    metadata = checked(["cargo", *crates_io_members.METADATA], env, cwd, capture=True)
-    target_dir = Path(answer_field(metadata, "target_directory", "cargo metadata"))
     try:
-        shipping = crates_io_members.members(metadata)
+        metadata = cargo_workspace.workspace("cargo", cwd=cwd, env=env)
+    except cargo_workspace.WorkspaceError as failed:
+        raise CommandError(["cargo", "metadata"], failed.status) from failed
+    try:
+        named = decoded.as_object(metadata, "cargo metadata").get("target_directory")
+        target = decoded.as_str(named, "cargo metadata's target_directory")
+        return Path(target), crates_io_members.members(metadata)
     except decoded.UndecodableError as err:
         raise RefusalError(str(err)) from err
+
+
+def run(env: Mapping[str, str], cwd: Path, fetch: Fetch = http) -> int:
+    """Publish what is not yet on crates.io.
+
+    An unread workspace, index or exchange raises from the helpers
+    above; a checksum mismatch is printed per crate and exits 1.
+
+    Returns:
+        The exit code: cargo publish's own, or 0 when nothing was left.
+
+    """
+    target_dir, shipping = workspace(env, cwd)
 
     held: list[tuple[str, str, str]] = []
     pending = 0

@@ -430,12 +430,12 @@ def test_majors_are_sorted_once_each_and_names_kept(
         "cargo",
         'echo \'{"workspace_root": "/w", "target_directory": "/w/target"}\'\n',
     )
-    records = (
-        "crate\text@1.0.0\tpgrx\t17,18\tcrates/ext\n"
-        "crate\tlib@1.0.0\tlib\t\tcrates/lib\n"
-        "crate\troot@1.0.0\tpgrx\t9,18\t."
-    )
-    monkeypatch.setattr(rust_task, "call", Answer((0, f"{records}\n")))
+    crates = [
+        gate_surface.Crate("ext", "ext@1.0.0", (17, 18), "crates/ext", excluded=False),
+        gate_surface.Crate("lib", "lib@1.0.0", (), "crates/lib", excluded=False),
+        gate_surface.Crate("root", "root@1.0.0", (9, 18), ".", excluded=False),
+    ]
+    monkeypatch.setattr(gate_surface, "surface", Answer(crates))
     surface = coverage_measure.pgrx_surface()
     assert surface.majors == ["9", "17", "18"]
     assert surface.names == ["ext", "root"]
@@ -444,26 +444,10 @@ def test_majors_are_sorted_once_each_and_names_kept(
     assert surface.target_directory == "/w/target"
 
 
-def test_a_major_int_refuses_is_skipped(
-    row: Row, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`²` is a digit `int()` refuses: no major, the extension kept (#2422)."""
-    row.tracks("Cargo.toml")
-    row.stub(
-        "cargo",
-        'echo \'{"workspace_root": "/w", "target_directory": "/w/target"}\'\n',
-    )
-    records = "crate\text@1.0.0\tpgrx\t²,17\tcrates/ext"
-    monkeypatch.setattr(rust_task, "call", Answer((0, f"{records}\n")))
-    surface = coverage_measure.pgrx_surface()
-    assert surface.majors == ["17"]
-    assert surface.names == ["ext"]
-
-
 def test_each_extension_leaves_the_report_its_metacharacters_escaped() -> None:
     """A nested extension by directory, the root one by its targets."""
     surface = coverage_measure.Surface(
-        dirs=["crates/a+b", ".", "-", ""], workspace_root="/w(1)"
+        dirs=["crates/a+b", ".", ""], workspace_root="/w(1)"
     )
     assert coverage_measure.ignored(surface) == [
         "--ignore-filename-regex",
@@ -1220,37 +1204,43 @@ def test_llvm_tools_on_the_stable_pin_is_not_the_nightlys(row: Row) -> None:
 def test_the_surface_reads_cargos_account(
     row: Row, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cargo's own account, locked, handed whole to gate-surface; no roots, none."""
+    """Cargo's own account, locked, derived whole, none held; no roots, none."""
     row.tracks("Cargo.toml")
     log = row.tmp / "cargo.log"
     row.stub("cargo", f"echo \"$*\" > {log}\necho '{{}}'\n")
-    seen: list[tuple[object, list[str], str]] = []
+    seen: list[tuple[object, set[str]]] = []
 
-    def call(command: object, argv: list[str], stdin: str = "") -> tuple[int, str]:
-        seen.append((command, argv, stdin))
-        return 0, ""
+    def surfaced(document: object, held: set[str]) -> list[gate_surface.Crate]:
+        seen.append((document, held))
+        return []
 
-    monkeypatch.setattr(rust_task, "call", call)
+    monkeypatch.setattr(gate_surface, "surface", surfaced)
     surface = coverage_measure.pgrx_surface()
     assert log.read_text("utf-8") == "metadata --no-deps --format-version 1 --locked\n"
-    assert seen == [(gate_surface.main, [], "{}\n")]
+    assert seen == [({}, set())]
     assert (surface.workspace_root, surface.target_directory) == ("", "")
 
 
-def test_a_workspace_with_no_crates_has_no_extensions(
-    row: Row, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Gate-surface's one empty line for no crates: no extension, no major."""
+def test_a_document_that_names_no_workspace_is_red(row: Row) -> None:
+    """Not an object: red after the finding, never no extension."""
+    row.tracks("Cargo.toml")
+    row.stub("cargo", "echo '[]'\n")
+    status, out, err = row.main("pgrx-majors")
+    assert (status, out) == (1, "")
+    assert err == f"{LABEL}: cargo metadata is not a JSON object\n"
+
+
+def test_a_workspace_with_no_crates_has_no_extensions(row: Row) -> None:
+    """No member: no extension, no major."""
     row.tracks("Cargo.toml")
     row.stub("cargo", 'echo \'{"workspace_root": "/w"}\'\n')
-    monkeypatch.setattr(rust_task, "call", Answer((0, "\n")))
     surface = coverage_measure.pgrx_surface()
     assert (surface.names, surface.majors, surface.dirs) == ([], [], [])
 
 
 def test_an_extension_after_one_with_no_directory_is_left_out() -> None:
-    """A `-` directory is skipped, and the extensions after it still go."""
-    surface = coverage_measure.Surface(dirs=["-", "crates/a"], workspace_root="/w")
+    """An empty directory is skipped, and the extensions after it still go."""
+    surface = coverage_measure.Surface(dirs=["", "crates/a"], workspace_root="/w")
     assert coverage_measure.ignored(surface) == [
         "--ignore-filename-regex",
         "^/w/crates/a/",

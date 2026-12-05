@@ -8,8 +8,9 @@ cargo answers `locate-project` with the manifest it was given, and
 `metadata` with the planted document for the `--manifest-path` it was
 given, and logs every call; mise lists one pinned rust, 1.85.0. The
 belt is the real one, and so are belt.rust_workspaces, belt.msrv_lint
-and belt.msrv_plan; `gate-surface` stands in by monkeypatch and answers
-no extension. The floor is the canon's own mise/rust-floor.toml, 1.85.
+and belt.msrv_plan; gate_surface.py's `surface` stands in by
+monkeypatch and answers no extension. The floor is the canon's own
+mise/rust-floor.toml, 1.85.
 
 Before #2011 the body read `cargo metadata` at the root alone, so the
 fuzz crate was held to nothing: each row fails there.
@@ -23,7 +24,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 from belt import gate_surface, msrv_lint, rust_workspaces
@@ -69,15 +69,14 @@ exit 99
 """
 
 
-def no_extension(_argv: list[str]) -> int:
-    """Stand in for gate-surface: read the metadata, answer no extension.
+def no_extension(_document: object, _held: set[str]) -> list[gate_surface.Crate]:
+    """Stand in for gate_surface.surface: no extension.
 
     Returns:
-        0, as the real one does for a tree with no pgrx crate.
+        No crate, as the real one gives a tree with no pgrx crate.
 
     """
-    sys.stdin.read()
-    return 0
+    return []
 
 
 def document(name: str, promise: str | None) -> str:
@@ -167,7 +166,7 @@ class TwoRoots:
             monkeypatch.delenv(name)
         for name, value in (self.make_env() | self.overrides | plant).items():
             monkeypatch.setenv(name, value)
-        monkeypatch.setattr(gate_surface, "main", no_extension)
+        monkeypatch.setattr(gate_surface, "surface", no_extension)
         # cargo as the helpers resolved it at import, before PATH had the stub.
         monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bins / "cargo"))
         capfd.readouterr()

@@ -878,8 +878,8 @@ def test_metadata_naming_no_target_is_refused(planted: Planted) -> None:
     assert done.stderr.startswith(f"{LABEL}: cargo metadata: target_directory")
 
 
-def test_metadata_that_is_not_json_is_gate_surfaces_refusal(planted: Planted) -> None:
-    """The surface's own decoder refuses it, before anything else reads it."""
+def test_metadata_that_is_not_json_is_the_reads_refusal(planted: Planted) -> None:
+    """The read's own decoder refuses it, before anything else reads it."""
     planted.metadata.write_text("not json", encoding="utf-8")
     done = planted.run_pgrx()
     assert done.returncode == 1

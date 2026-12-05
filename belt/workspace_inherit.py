@@ -24,8 +24,8 @@ purpose. A key nobody takes is dead in a way a partly-taken key is not.
 
 Runs once per workspace in the tree (#2004): the roots are
 belt/rust_workspaces.py's `resolved()`, and for each root `R` this runs
-`cargo fetch --locked --manifest-path R` and `cargo metadata --no-deps
---format-version 1 --locked --manifest-path R`, then reads the declared
+`cargo fetch --locked --manifest-path R`, then reads cargo's account of
+`R` (belt/cargo_workspace.py's `workspace`, #2455), then the declared
 keys from the root manifest cargo names for `R`. Every root is judged
 even when an earlier one is red, and each line names its root. A
 cargo-fuzz crate is its own workspace, so a root workspace alone left
@@ -41,15 +41,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
+from belt import cargo_workspace, rust_workspaces
 from belt import findings as writer
-from belt import rust_workspaces
 from belt.decoded import (
     UndecodableError,
     as_array,
     as_object,
     as_str,
     is_strings,
-    load_json,
     load_toml,
 )
 
@@ -304,7 +303,7 @@ def metadata(document: object) -> tuple[Path, list[Member]]:
     return root, members
 
 
-def check(text: str, where: str) -> int:
+def check(document: object, where: str) -> int:
     """Run the check over one workspace's cargo metadata document.
 
     `where` is the root manifest the document is cargo's account of,
@@ -315,7 +314,7 @@ def check(text: str, where: str) -> int:
 
     """
     try:
-        root, members = metadata(load_json(text))
+        root, members = metadata(document)
     except UndecodableError as exc:
         writer.finding(where, f"cargo metadata is unreadable ({exc})")
         return 1
@@ -355,29 +354,31 @@ def check(text: str, where: str) -> int:
     return 1
 
 
-def account(manifest: str) -> str | None:
+def account(manifest: str) -> tuple[int, object]:
     """Fetch one workspace's dependencies and read cargo's account of it.
 
+    A refused fetch is the finding that carries cargo's text. A refused
+    read is cargo's own stderr, as cargo wrote it, then the finding
+    naming the manifest (#2455): the read is belt/cargo_workspace.py's.
+
     Returns:
-        The `cargo metadata` document; None when cargo refused, after
-        the finding that carries cargo's text.
+        0 and the decoded document; 1 and nothing when cargo refused,
+        after the finding.
 
     """
     path = ["--manifest-path", manifest]
-    out = ""
-    for command in (
-        ["fetch", "--locked"],
-        ["metadata", "--no-deps", "--format-version", "1", "--locked"],
-    ):
-        done = subprocess.run(
-            [CARGO, *command, *path], capture_output=True, check=False, text=True
-        )
-        if done.returncode != 0:
-            said = done.stderr.strip().splitlines()
-            writer.finding(manifest, f"cargo {command[0]} failed", said)
-            return None
-        out = done.stdout
-    return out
+    done = subprocess.run(
+        [CARGO, "fetch", "--locked", *path], capture_output=True, check=False, text=True
+    )
+    if done.returncode != 0:
+        said = done.stderr.strip().splitlines()
+        writer.finding(manifest, "cargo fetch failed", said)
+        return 1, None
+    try:
+        return 0, cargo_workspace.workspace(CARGO, path)
+    except cargo_workspace.WorkspaceError:
+        writer.finding(manifest, "cargo metadata failed")
+        return 1, None
 
 
 def main(argv: list[str]) -> int:
@@ -397,7 +398,7 @@ def main(argv: list[str]) -> int:
         return 1
     status = 0
     for manifest in roots:
-        text = account(manifest)
-        verdict = 1 if text is None else check(text, manifest)
+        failed, document = account(manifest)
+        verdict = failed or check(document, manifest)
         status = max(status, verdict)
     return status

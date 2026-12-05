@@ -995,10 +995,10 @@ def test_a_failing_fetch_keeps_its_status(
 def test_unreadable_metadata_is_red(
     planted_state: Planted, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Metadata that is not JSON: gate_surface.py's status, nothing linted.
+    """Metadata that is not JSON: the read's status, nothing linted.
 
-    The finding is gate_surface.py's, on its own stderr, which this
-    process does not capture; test_gate_surface.py asserts it.
+    The finding is belt/cargo_workspace.py's, which
+    test_cargo_workspace.py asserts.
     """
     planted_state.metadata.write_text("not json", encoding="utf-8")
     planted_state.enter(monkeypatch)
@@ -1437,21 +1437,6 @@ def test_a_failing_extension_fix_keeps_its_status(
     out = capfd.readouterr().out
     assert status == EXTENSION_FAILED
     assert "ext(pg17)" not in out
-
-
-def test_a_failing_union_keeps_its_status(
-    fix_branches: FixBranches, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The majors cannot be derived: no pass runs."""
-
-    def refused(_pairs: object) -> str:
-        raise pgrx_env.RefusedError
-
-    monkeypatch.setattr(pgrx_env, "union", refused)
-    fix_branches.enter(monkeypatch)
-    status = rust_lint.main(["fix"])
-    assert status == REFUSED
-    assert "--fix" not in "\n".join(fix_branches.logged())
 
 
 class EveryWorkspace(Planted):

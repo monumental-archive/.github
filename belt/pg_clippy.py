@@ -55,7 +55,8 @@ def derive(cargo: str, where: Sequence[str]) -> tuple[int, list[list[str]], str]
     status, found = rust_task.surface(cargo, where)
     if status != 0:
         return status, [], ""
-    return rust_task.pgrx_pairs(found)
+    pairs, majors = rust_task.pgrx_pairs(found)
+    return 0, pairs, majors
 
 
 class Linted(NamedTuple):

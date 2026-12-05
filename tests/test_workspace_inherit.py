@@ -289,11 +289,13 @@ WRONG_SHAPES: tuple[tuple[object, str], ...] = (
 
 
 # The guards, driven end to end over a real metadata document.
-def account(root: Path, manifest: str, packages: list[dict[str, object]]) -> str:
+def account(
+    root: Path, manifest: str, packages: list[dict[str, object]]
+) -> dict[str, object]:
     """Lay out a workspace root at `root`, and say cargo's account of it.
 
     Returns:
-        The metadata document, as cargo prints it.
+        The metadata document, decoded.
 
     """
     (root / "Cargo.toml").write_text(manifest, encoding="utf-8")
@@ -305,7 +307,7 @@ def account(root: Path, manifest: str, packages: list[dict[str, object]]) -> str
         "workspace_members": [p["id"] for p in packages],
         "packages": packages,
     }
-    return json.dumps(account)
+    return account
 
 
 def test_no_workspace_package_table_skips_clean(
@@ -374,7 +376,7 @@ def test_metadata_of_the_wrong_shape_stops_the_task_by_where(
 ) -> None:
     """A wrong-shaped account is refused naming where, never a crash."""
     said = f"{TASK}: Cargo.toml: cargo metadata is unreadable"
-    assert wi.check(json.dumps(document), "Cargo.toml") == 1
+    assert wi.check(document, "Cargo.toml") == 1
     err = capfd.readouterr().err
     assert f"{said} ({where})\n" == err
 
@@ -394,16 +396,12 @@ def test_a_manifest_of_the_wrong_shape_stops_the_task(
     )
 
 
-def test_unreadable_metadata_stops_the_task() -> None:
-    """A broken account is refused, never read as an empty one."""
-    assert wi.check("not json", "Cargo.toml") == 1
-
-
 # cargo for the two-root rows (#2004): locate-project names the fuzz
 # crate its own root and every other manifest the top's, unless
 # STUB_LOCATE_FAILS names the manifest; fetch passes
 # unless STUB_FETCH_FAILS names the manifest; metadata prints the
-# planted account of the root it is asked about.
+# planted account of the root it is asked about, unless
+# STUB_METADATA_FAILS names the manifest.
 CARGO = """\
 #!/usr/bin/env bash
 case "$1" in
@@ -423,7 +421,13 @@ case "$1" in
       exit 101
     fi
     ;;
-  metadata) cat "${STUB_ACCOUNTS}/${7//\\//_}.json" ;;
+  metadata)
+    if [[ $7 == "${STUB_METADATA_FAILS:-}" ]]; then
+      echo "error: planted: no account of $7" >&2
+      exit 101
+    fi
+    cat "${STUB_ACCOUNTS}/${7//\\//_}.json"
+    ;;
   *) exit 1 ;;
 esac
 """
@@ -478,13 +482,16 @@ class TwoRoots:
     def __init__(
         self,
         scratch: Path,
-        fetch_fails: str = "",
-        locate_fails: str = "",
+        failing: tuple[str, str] = ("", ""),
         *,
         env: support.Env,
         task_run: support.TaskRunner,
     ) -> None:
-        """Plant the tree, the stub and each root's account in `scratch`."""
+        """Plant the tree, the stub and each root's account in `scratch`.
+
+        `failing` names the cargo step that fails (FETCH, LOCATE or
+        METADATA) and the manifest it fails for; empty, none does.
+        """
         self.task_run = task_run
         self.make_env = env
         base = scratch.resolve()
@@ -510,9 +517,11 @@ class TwoRoots:
             MISE_TASK_NAME=TASK,
             ORG_FINDINGS="",
             STUB_ACCOUNTS=str(accounts),
-            STUB_FETCH_FAILS=fetch_fails,
-            STUB_LOCATE_FAILS=locate_fails,
+            **{f"STUB_{step}_FAILS": "" for step in ("FETCH", "LOCATE", "METADATA")},
         )
+        step, manifest = failing
+        if step:
+            self.env[f"STUB_{step}_FAILS"] = manifest
         self.env["PATH"] = f"{bindir}:{self.env.get('PATH', '')}"
 
     def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -580,9 +589,9 @@ def test_a_failing_cargo_is_red_with_its_text_and_the_rest_judged(
     task_run: support.TaskRunner,
 ) -> None:
     """Fetch refused for the top root: cargo's words; fuzz still judged."""
-    TwoRoots(tmp_path, fetch_fails="Cargo.toml", env=env, task_run=task_run).enter(
-        monkeypatch
-    )
+    TwoRoots(
+        tmp_path, failing=("FETCH", "Cargo.toml"), env=env, task_run=task_run
+    ).enter(monkeypatch)
     status = wi.main([])
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
@@ -590,6 +599,28 @@ def test_a_failing_cargo_is_red_with_its_text_and_the_rest_judged(
         f"{TASK}: Cargo.toml: cargo fetch failed\n"
         "  error: planted: failed to fetch for Cargo.toml\n"
     ) in err
+    assert INERT_IN_FUZZ in err
+
+
+def test_a_failing_read_is_cargos_words_then_the_finding(
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    task_run: support.TaskRunner,
+) -> None:
+    """The read refused for the top root: cargo's line, the finding; fuzz judged."""
+    TwoRoots(
+        tmp_path, failing=("METADATA", "Cargo.toml"), env=env, task_run=task_run
+    ).enter(monkeypatch)
+    status = wi.main([])
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        "error: planted: no account of Cargo.toml\n"
+        f"{TASK}: Cargo.toml: cargo metadata failed\n"
+        f"{TASK}: "
+    ), err
     assert INERT_IN_FUZZ in err
 
 
@@ -602,7 +633,7 @@ def test_roots_that_cannot_be_derived_are_red_and_nothing_judged(
 ) -> None:
     """locate-project refused: the derivation's finding, exit 1."""
     TwoRoots(
-        tmp_path, locate_fails="fuzz/Cargo.toml", env=env, task_run=task_run
+        tmp_path, failing=("LOCATE", "fuzz/Cargo.toml"), env=env, task_run=task_run
     ).enter(monkeypatch)
     status = wi.main([])
     out, err = capfd.readouterr()
@@ -626,7 +657,7 @@ def test_the_task_stops_when_the_derivation_fails(
 ) -> None:
     """locate-project refused: its finding, exit 1, the helper never run."""
     done = TwoRoots(
-        tmp_path, locate_fails="fuzz/Cargo.toml", env=env, task_run=task_run
+        tmp_path, failing=("LOCATE", "fuzz/Cargo.toml"), env=env, task_run=task_run
     ).task()
     assert (done.returncode, done.stdout) == (1, "")
     assert (

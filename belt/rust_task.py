@@ -25,11 +25,13 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import gate_surface, pgrx_env, pgrx_postgres
+from belt import cargo_workspace, findings, gate_surface, pgrx_env, pgrx_postgres
 from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
+
+    from belt.gate_surface import Crate
 
 POSTGRES = "aqua:theseus-rs/postgresql-binaries"
 PIN = 'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }'
@@ -128,23 +130,19 @@ def features() -> list[str]:
     return (os.environ.get("CLIPPY_FEATURES") or "--all-features").split()
 
 
-def pgrx_pairs(found: str) -> tuple[int, list[list[str]], str]:
+def pgrx_pairs(crates: Sequence[Crate]) -> tuple[list[list[str]], str]:
     """Take each extension's major, and the majors to register (#1795).
 
     From the belt's one derivation, belt/pgrx_env.py: every task builds
     each extension at its highest major.
 
     Returns:
-        The status, `[spec, major]` per extension, and the majors.
+        `[spec, major]` per extension, and the majors.
 
     """
-    highest = pgrx_env.highest(found)
-    pairs = [[spec, major] for spec, major in highest if spec]
-    try:
-        majors = pgrx_env.union(highest)
-    except pgrx_env.RefusedError:
-        return 1, pairs, ""
-    return 0, pairs, majors
+    highest = pgrx_env.highest(crates)
+    pairs = [[spec, str(major)] for spec, major in highest]
+    return pairs, pgrx_env.union(highest)
 
 
 def register(majors: str) -> tuple[int, dict[str, str]]:
@@ -225,7 +223,17 @@ def has(components: list[str], name: str) -> bool:
     return any(line.startswith(name) for line in components)
 
 
-def surface(cargo: str, where: Sequence[str] = ()) -> tuple[int, str]:
+def held() -> set[str]:
+    """Take the crates CLIPPY_EXCLUDE holds out of the gate.
+
+    Returns:
+        Its words.
+
+    """
+    return set(os.environ.get("CLIPPY_EXCLUDE", "").split())
+
+
+def surface(cargo: str, where: Sequence[str] = ()) -> tuple[int, list[Crate]]:
     """Derive the workspace's compile surface, the belt's one derivation (#813).
 
     gate_surface.py reads cargo's own account — `workspace_members`, not
@@ -236,19 +244,16 @@ def surface(cargo: str, where: Sequence[str] = ()) -> tuple[int, str]:
     finds the one at the working directory.
 
     Returns:
-        The status (the helper's when it failed, else cargo's, as
-        pipefail reads the pipe) and the records.
+        The status (cargo's, or 1 after the finding when the document
+        names no workspace) and the crates; none on a failure.
 
     """
-    meta_status, meta = output([
-        cargo,
-        "metadata",
-        "--no-deps",
-        "--format-version",
-        "1",
-        "--locked",
-        *where,
-    ])
-    exclude = os.environ.get("CLIPPY_EXCLUDE", "")
-    status, records = call(gate_surface.main, ["--exclude", exclude], meta)
-    return status or meta_status, records
+    try:
+        document = cargo_workspace.workspace(cargo, where)
+    except cargo_workspace.WorkspaceError as failed:
+        return failed.status, []
+    try:
+        return 0, gate_surface.surface(document, held())
+    except gate_surface.NotAWorkspaceError as bad:
+        findings.finding("", str(bad))
+        return 1, []

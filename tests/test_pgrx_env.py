@@ -37,12 +37,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, pgrx_env
+from belt import decoded, gate_surface, pgrx_env
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from tests import support
 
 # The task a finding names: here test:pgrx.
@@ -278,7 +276,7 @@ def test_the_build_sees_its_clone_and_an_empty_home(
     empty: list[str] = []
     assert empty == entries
     # cargo is asked for its target directory, and never to init.
-    asked = ["metadata --no-deps --format-version 1"]
+    asked = ["metadata --no-deps --format-version 1 --locked"]
     assert asked == postgres_case.cargo()
     # The pinned install itself is never written.
     pinned = postgres_case.root / "pg" / "16.16.0" / INSTALL
@@ -671,14 +669,27 @@ def test_unreadable_metadata_is_red(
     assert not capsys.readouterr().err
 
 
-# gate_surface.py's records: two extensions, one plain crate between
-# them, and an excluded extension that no task builds (#1795).
-TWO_EXTENSIONS = (
-    "crate\tfirst@0.1.0\tpgrx\t15,16,17\tfirst\n"
-    "crate\tplain@0.1.0\tplain\t-\tplain\n"
-    "crate\tsecond@0.1.0\tpgrx\t14,15,16\tsecond\n"
-    "excluded\theld@0.1.0\tpgrx\t18\theld\n"
-)
+def crate(
+    spec: str, majors: tuple[int, ...] = (), *, excluded: bool = False
+) -> gate_surface.Crate:
+    """Build one crate of gate_surface.py's surface.
+
+    Returns:
+        The crate, in a directory of its name.
+
+    """
+    name = spec.partition("@")[0]
+    return gate_surface.Crate(name, spec, majors, name, excluded=excluded)
+
+
+# Two extensions, one plain crate between them, and an excluded
+# extension that no task builds (#1795).
+TWO_EXTENSIONS = [
+    crate("first@0.1.0", (15, 16, 17)),
+    crate("plain@0.1.0"),
+    crate("second@0.1.0", (14, 15, 16)),
+    crate("held@0.1.0", (18,), excluded=True),
+]
 
 
 def test_two_extensions_each_at_its_own_highest() -> None:
@@ -687,47 +698,30 @@ def test_two_extensions_each_at_its_own_highest() -> None:
     The excluded extension and the plain crate give nothing.
     """
     pairs = pgrx_env.highest(TWO_EXTENSIONS)
-    want = [("first@0.1.0", "17"), ("second@0.1.0", "16")]
+    want = [("first@0.1.0", 17), ("second@0.1.0", 16)]
     assert want == pairs
     assert pgrx_env.union(pairs) == "16,17"
 
 
 def test_a_shared_highest_is_registered_once() -> None:
     """Two extensions at the same highest major name it once."""
-    surface = "crate\ta@1.0.0\tpgrx\t15,16,17\ta\ncrate\tb@1.0.0\tpgrx\t17\tb\n"
-    pairs = pgrx_env.highest(surface)
-    want = [("a@1.0.0", "17"), ("b@1.0.0", "17")]
+    pairs = pgrx_env.highest([crate("a@1.0.0", (15, 16, 17)), crate("b@1.0.0", (17,))])
+    want = [("a@1.0.0", 17), ("b@1.0.0", 17)]
     assert want == pairs
     assert pgrx_env.union(pairs) == "17"
 
 
 def test_majors_are_ordered_as_numbers() -> None:
     """9 before 10, as the majors themselves are ordered."""
-    assert pgrx_env.union([("a@1", "10"), ("b@1", "9")]) == "9,10"
+    assert pgrx_env.union([("a@1", 10), ("b@1", 9)]) == "9,10"
 
 
 def test_no_extension_yields_nothing() -> None:
-    """Plain crates, an excluded extension and a short line: nothing."""
-    surface = (
-        "crate\tplain@0.1.0\tplain\t-\tplain\n"
-        "excluded\theld@0.1.0\tpgrx\t18\theld\n"
-        "crate\n"
-    )
-    none: list[tuple[str, str]] = []
+    """Plain crates and an excluded extension: nothing."""
+    surface = [crate("plain@0.1.0"), crate("held@0.1.0", (18,), excluded=True)]
+    none: list[tuple[str, int]] = []
     assert none == pgrx_env.highest(surface)
     assert not pgrx_env.union([])
-
-
-def test_a_major_that_is_no_number_is_red_by_name(
-    as_task: Callable[[str], None], capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A major that is not a number stops the union, named."""
-    as_task(TASK)
-    for bad in ("pg16", "016", ""):
-        with pytest.raises(pgrx_env.RefusedError):
-            pgrx_env.union([("first@0.1.0", "17"), ("s@1", bad)])
-        want = [f"{TASK}: s@1 names no Postgres major: '{bad}'"]
-        assert want == capsys.readouterr().err.splitlines()
 
 
 def homebrew(icu: int) -> str:

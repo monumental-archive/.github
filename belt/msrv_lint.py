@@ -8,8 +8,8 @@ message; everything after the guard is here, so it comes under the
 coverage and mutation legs (CONTRIBUTING, "A helper's language").
 Behaviour, messages and exit statuses are the body's own, unchanged.
 
-The plan is belt/msrv_plan.py's and the compile surface
-belt/gate_surface.py's, each run as the body ran it; the steps every
+The plan is belt/msrv_plan.py's, run as the body ran it, and the
+compile surface belt/gate_surface.py's, read in process; the steps every
 Rust task's helper shares (the pgrx derivation and provisioning among
 them) are belt/rust_task.py's. The task's reasoning for the rule
 rides beside the task in mise/config.toml; the reasoning for each step
@@ -36,7 +36,14 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, gate_surface, msrv_plan, rust_task, rust_workspaces
+from belt import (
+    decoded,
+    findings,
+    gate_surface,
+    msrv_plan,
+    rust_task,
+    rust_workspaces,
+)
 from belt.rust_task import NO_CARGO, belt, call, features, output, run
 
 if TYPE_CHECKING:
@@ -130,18 +137,22 @@ def planned(root: str, toolchains: Path) -> tuple[int, str, str, str]:
     status, metadata = output(graph)
     if status != 0:
         return status, "", "", ""
-    exclude = os.environ.get("CLIPPY_EXCLUDE", "")
-    status, surface = call(gate_surface.main, ["--exclude", exclude], metadata)
-    if status != 0:
-        return status, "", "", ""
+    try:
+        document = decoded.load_json(metadata)
+    except decoded.UndecodableError as bad:
+        findings.finding("", "cargo metadata did not give JSON", [str(bad)])
+        return 1, "", "", ""
+    try:
+        surface = gate_surface.surface(document, rust_task.held())
+    except gate_surface.NotAWorkspaceError as bad:
+        findings.finding("", str(bad))
+        return 1, "", "", ""
     # belt/pgrx_env.py says, once, which major each extension is built at:
     # its highest, the same major lint:pg-clippy and fix:rust build it
     # at (#813, #1795). A pgrx crate cannot be compiled with
     # --all-features, so its own flags ride the plan rather than this
     # task guessing.
-    status, pairs, majors = rust_task.pgrx_pairs(surface)
-    if status != 0:
-        return status, "", "", ""
+    pairs, majors = rust_task.pgrx_pairs(surface)
     pgrx = ",".join(f"{rust_task.name_of(spec)}:{major}" for spec, major, *_ in pairs)
     status, plan = call(
         msrv_plan.main,
@@ -149,7 +160,7 @@ def planned(root: str, toolchains: Path) -> tuple[int, str, str, str]:
             "--toolchains",
             str(toolchains),
             "--exclude",
-            exclude,
+            os.environ.get("CLIPPY_EXCLUDE", ""),
             "--pgrx",
             pgrx,
             "--floor",
