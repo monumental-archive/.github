@@ -157,7 +157,7 @@ def plant(
     """
     for rel, text in files.items():
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tree / rel).write_text(text, encoding="utf-8")
+        (tree / rel).write_text(text)
     track(tree)
     return canon_lag.references(CANON, tree)
 
@@ -185,7 +185,7 @@ def test_the_tree_defaults_to_the_working_directory(
     tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No root: the tree the task runs in."""
-    (tmp_path / "a.yml").write_text(f"uses: {CANON}/x@{SHA} # v1.0.0\n", "utf-8")
+    (tmp_path / "a.yml").write_text(f"uses: {CANON}/x@{SHA} # v1.0.0\n")
     track(tmp_path)
     monkeypatch.chdir(tmp_path)
     assert canon_lag.references(CANON) == [("a.yml", "v1.0.0")]
@@ -439,9 +439,7 @@ def test_a_version_after_a_failed_age_is_measured(forge: Forge) -> None:
 def test_run_gives_the_status_and_output(tmp_path: Path) -> None:
     """A call's stdout is captured, its stderr left to the task, PATH from `env`."""
     tool = tmp_path / "tool"
-    tool.write_text(
-        '#!/bin/sh\necho "$1 $X"\necho said >&2\nexit 3\n', encoding="utf-8"
-    )
+    tool.write_text('#!/bin/sh\necho "$1 $X"\necho said >&2\nexit 3\n')
     tool.chmod(0o755)
     env = support.environment(PATH=str(tmp_path), X="from-env")
     assert canon_lag.run(["tool", "arg"], env) == canon_lag.Done(3, "arg from-env\n")
@@ -452,7 +450,7 @@ def test_run_without_env_is_the_process_s(
 ) -> None:
     """No `env`: the tool is found on, and run with, the process's own."""
     tool = tmp_path / "tool"
-    tool.write_text('#!/bin/sh\necho "$X"\n', encoding="utf-8")
+    tool.write_text('#!/bin/sh\necho "$X"\n')
     tool.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{support.environment()['PATH']}")
     monkeypatch.setenv("X", "from-process")
@@ -466,7 +464,7 @@ def test_run_finds_the_tool_on_env_s_path_not_the_process_s(
     for where in ("process", "env"):
         (tmp_path / where).mkdir()
         tool = tmp_path / where / "tool"
-        tool.write_text(f"#!/bin/sh\necho {where}\n", encoding="utf-8")
+        tool.write_text(f"#!/bin/sh\necho {where}\n")
         tool.chmod(0o755)
     monkeypatch.setenv(
         "PATH", f"{tmp_path / 'process'}:{support.environment()['PATH']}"

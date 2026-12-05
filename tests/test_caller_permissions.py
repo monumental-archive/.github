@@ -50,10 +50,10 @@ GIT = support.tool("git")
 CANON = str(support.CANON)
 STUB = """\
 import os, sys
-with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+with open(os.environ["STUB_LOG"], "a") as log:
     log.write("\\t".join(sys.argv[1:]) + "\\n")
 print("stub stele: walking", file=sys.stderr)
-with open(os.environ["STUB_DOC"], encoding="utf-8") as doc:
+with open(os.environ["STUB_DOC"]) as doc:
     sys.stdout.write(doc.read())
 sys.exit(int(os.environ["STUB_RC"]))
 """
@@ -107,7 +107,7 @@ class Planted:
         self.bin = Path(tempfile.mkdtemp())
         request.addfinalizer(functools.partial(shutil.rmtree, self.bin))
         stele = self.bin / "stele"
-        stele.write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
+        stele.write_text(f"#!{sys.executable}\n{STUB}")
         stele.chmod(0o755)
         self.log = self.bin / "log"
         self.doc = self.bin / "doc.json"
@@ -125,7 +125,7 @@ class Planted:
 
     def answer(self, doc: dict[str, object], status: int) -> None:
         """Set what the stub prints and exits with."""
-        self.doc.write_text(json.dumps(doc), encoding="utf-8")
+        self.doc.write_text(json.dumps(doc))
         self.env["STUB_RC"] = str(status)
 
     def git(self, *args: str) -> None:
@@ -148,7 +148,7 @@ class Planted:
         rel = f".github/workflows/{name}"
         path = self.tree / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("on: push\n", encoding="utf-8")
+        path.write_text("on: push\n")
         if track:
             self.git("add", "--", rel)
         return rel
@@ -162,7 +162,7 @@ class Planted:
         """
         if not self.log.exists():
             return []
-        return self.log.read_text(encoding="utf-8").splitlines()
+        return self.log.read_text().splitlines()
 
     def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Stand in the planted tree as the task's main meets it."""
@@ -186,7 +186,6 @@ class Planted:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 

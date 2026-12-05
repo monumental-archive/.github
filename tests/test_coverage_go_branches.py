@@ -161,7 +161,7 @@ def plant_tools(tmp: Path, gobco: str, go: str = "both") -> None:
         (real / "gobco", GOBCO),
         (stubs / "mise", MISE),
     ):
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         path.chmod(0o755)
     shims = {"binary": real / "gobco", "shim": stubs / "mise"}
     if gobco in shims:
@@ -181,13 +181,13 @@ def plant_tree(tree: Path, pkgs: str, *, go_mod: bool, floor: str | None) -> lis
     tracked = []
     for pkg in pkgs.split():
         (tree / pkg).mkdir()
-        (tree / pkg / f"{pkg}.go").write_text(f"package {pkg}\n", encoding="utf-8")
+        (tree / pkg / f"{pkg}.go").write_text(f"package {pkg}\n")
         tracked.append(f"{pkg}/{pkg}.go")
     if go_mod:
-        (tree / "go.mod").write_text("module example\n\ngo 1.27.0\n", encoding="utf-8")
+        (tree / "go.mod").write_text("module example\n\ngo 1.27.0\n")
         tracked.append("go.mod")
     if floor is not None:
-        (tree / ".coverage-floor").write_text(floor, encoding="utf-8")
+        (tree / ".coverage-floor").write_text(floor)
         tracked.append(".coverage-floor")
     return tracked
 
@@ -317,7 +317,6 @@ def run_task(
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     return done, tmp
 
@@ -373,7 +372,7 @@ def go_branch_case_run_task(
 
     """
     done, tmp = run_task(task, **plant, env=env, task_run=task_run)
-    calls = (tmp / "gobco.log").read_text(encoding="utf-8").splitlines()
+    calls = (tmp / "gobco.log").read_text().splitlines()
     return done, tmp, calls
 
 
@@ -475,9 +474,7 @@ def test_adopt_writes_a_derived_go_branches_line(
         "coverage-floor: adopted .coverage-floor: go 90 (measured 95.0),"
         " go-branches 82.0 (measured 84.0)\n"
     ) in done.stdout
-    parsed, problems = cf.parse(
-        (tmp / "tree" / ".coverage-floor").read_text(encoding="utf-8")
-    )
+    parsed, problems = cf.parse((tmp / "tree" / ".coverage-floor").read_text())
     assert problems == EMPTY
     if parsed is None:
         pytest.fail("the adopted .coverage-floor did not parse")
@@ -500,9 +497,7 @@ def test_adopt_cannot_lower_the_go_branches_line(
         "coverage:adopt:write: go-branches: measured 78.0% is below its floor 80.0%."
         in done.stderr
     )
-    assert (tmp / "tree" / ".coverage-floor").read_text(
-        encoding="utf-8"
-    ) == MAIN + BRANCH
+    assert (tmp / "tree" / ".coverage-floor").read_text() == MAIN + BRANCH
 
 
 @pytest.mark.usefixtures("go_branch_case")
@@ -557,7 +552,7 @@ def measure(
     as_task(TASK)
     status = coverage_go_branches.main([])
     out, err = capfd.readouterr()
-    calls = (tmp_path / "gobco.log").read_text(encoding="utf-8").splitlines()
+    calls = (tmp_path / "gobco.log").read_text().splitlines()
     return {"status": status, "out": out, "err": err, "tmp": tmp_path, "calls": calls}
 
 

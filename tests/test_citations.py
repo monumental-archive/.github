@@ -89,7 +89,7 @@ def plant(tree: Path, files: dict[str, str], *, env: support.Env) -> None:
     for name, text in files.items():
         path = tree / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
     subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
     if files:
         subprocess.run([GIT, "add", "--", *files], cwd=tree, env=environ, check=True)
@@ -136,7 +136,7 @@ def test_an_untracked_docs_is_missing(
         tree.mkdir()
         plant(tree, {"README.md": "x\n"}, env=env)
         (tree / "docs").mkdir()
-        (tree / "docs" / "a.md").write_text("x\n", encoding="utf-8")
+        (tree / "docs" / "a.md").write_text("x\n")
         status = citations.main([], net=Org(), top=tree)
         err = capfd.readouterr().err
     assert status == 1
@@ -312,7 +312,6 @@ def run_body(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -341,7 +340,7 @@ def test_the_canon_reaches_the_helper(
 # The leg's survivors, killed in this process (#1872).
 STUB = """\
 import json, os, sys
-with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+with open(os.environ["STUB_LOG"], "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
 sys.stdout.write(os.environ["STUB_OUT"])
 sys.exit(int(os.environ["STUB_RC"]))
@@ -357,7 +356,7 @@ class Stub:
         bin_dir = root / "bin"
         bin_dir.mkdir()
         self.path = bin_dir / "gh"
-        self.path.write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
+        self.path.write_text(f"#!{sys.executable}\n{STUB}")
         self.path.chmod(0o755)
         self.log = root / "log"
         monkeypatch.setenv("STUB_LOG", str(self.log))
@@ -375,7 +374,7 @@ class Stub:
             One list per call.
 
         """
-        lines = self.log.read_text(encoding="utf-8").splitlines()
+        lines = self.log.read_text().splitlines()
         return [decoded.load_json(line) for line in lines]
 
 

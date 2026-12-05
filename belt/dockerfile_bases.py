@@ -78,10 +78,7 @@ def bases(path: str) -> list[str]:
 
     """
     try:
-        text = Path(path).read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default, any case
-            errors="surrogateescape",
-        )
+        text = Path(path).read_text(errors="surrogateescape")
     except OSError:
         msg = (
             f"{path} is not readable — a missing Dockerfile is a refusal,"

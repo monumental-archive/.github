@@ -107,7 +107,7 @@ class Markers:
         """
         tmp = tempfile.mkdtemp(dir=self.tmp)
         root = Path(tmp)
-        (root / name).write_text(body, encoding="utf-8")
+        (root / name).write_text(body)
         return root
 
 
@@ -193,7 +193,7 @@ class Task:
         root = Path(tmp)
         for name, body in files.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text(body, encoding="utf-8")
+            (root / name).write_text(body)
         for args in (["init", "-q"], ["add", "."]):
             subprocess.run(
                 [GIT, *args], cwd=root, env=self.make_env(**GIT_CONFIG), check=True
@@ -228,7 +228,6 @@ def run_task(
         env=env(ORG_BELT_DIR=str(_HERE), **GIT_CONFIG) | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
