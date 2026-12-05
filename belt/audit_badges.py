@@ -320,7 +320,9 @@ class Uncommented(HTMLParser):
 
     def __init__(self) -> None:
         """Start an empty reading; references stay as written."""
-        super().__init__(convert_charrefs=False)
+        super().__init__(  # pragma: no mutate -- html.parser reads convert_charrefs only for its truth, and None is false
+            convert_charrefs=False,
+        )
         self.kept: list[str] = []
 
     @override
