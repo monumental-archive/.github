@@ -146,9 +146,7 @@ def run(
         planted = root / "entry.json"
         if entry is None:
             entry = published()
-        planted.write_text(
-            entry if isinstance(entry, str) else json.dumps(entry),
-        )
+        planted.write_text(entry if isinstance(entry, str) else json.dumps(entry))
         log = root / "log"
         log.touch()
         environ = env()

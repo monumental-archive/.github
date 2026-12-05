@@ -160,9 +160,7 @@ def lint(paths: list[str]) -> int:
         return 1
     errors, warnings, infos = found
     if errors + warnings + infos:
-        subprocess.run(
-            ["biome", "ci", *config, *paths],
-        )
+        subprocess.run(["biome", "ci", *config, *paths])
         findings.finding(
             "",
             f"{errors} error(s), {warnings} warning(s), {infos} info(s) — every "
@@ -182,9 +180,7 @@ def fix(paths: list[str]) -> int:
 
     """
     command = ["biome", "check", "--config-path", GENERATED, "--write", *paths]
-    return subprocess.run(
-        command,
-    ).returncode
+    return subprocess.run(command).returncode
 
 
 def main(argv: list[str]) -> int:

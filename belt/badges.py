@@ -813,9 +813,7 @@ def fix() -> int:
             " where the block belongs",
         )
         return EXIT_RED
-    Path(README).write_text(
-        spliced(text, lines),
-    )
+    Path(README).write_text(spliced(text, lines))
     count = sum(any(host in line for host in COUNTED) for line in lines)
     print(f"{FIX}: rendered {count} line(s) into README.md", flush=True)
     return 0
