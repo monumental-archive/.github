@@ -104,6 +104,75 @@ executable form:
    coverage figure and no mutation tool in the belt, so logic written
    in it can be tested but never measured.
 
+## Code standard
+
+The gate holds what a machine can check. This section is what review
+holds, in every repository, for every change.
+
+- **Judged as if written today.** The form of a change is the one
+  that would be chosen with nothing already there. That the code was
+  written that way before, or that a tool once asked for it, is no
+  reason to keep a form. Behaviour is the opposite: a change of form
+  keeps it, and a change of behaviour is decided in an issue, never
+  in passing.
+- **Correct by construction.** Where a type or a structure can make a
+  wrong state impossible, that is the fix, before a guard, a lint or
+  a test that catches the wrong state afterwards: a loader that takes
+  bytes alone, so that no caller can decode a document before it is
+  checked ([#2478]).
+- **Idiomatic.** Every tool is used the way it is designed to be
+  used, never wrapped or re-implemented, and there is one way to do
+  each thing, so nothing drifts. Idiom is the tool's designed
+  mechanism, not habit: where a rule of the canon measured against it
+  says otherwise, the rule wins.
+- **Written for its reader.** Code is the form a reviewer would
+  choose with no tool in the room. A shape made only to quiet a
+  mutator, a linter or a formatter is refused at review: a spelling
+  that changes nothing is removed, and a rule that demands one is
+  turned off with its reason in `docs/tooling-verdicts.md`.
+- **The class, not the instance.** Every defect has a cause that
+  produced it: a shape, a missing invariant, a tool used two ways, a
+  tool that does not fit. A fix removes that cause, so that the whole
+  class cannot recur and the reported instance falls out of it. A
+  patch to the instance alone stands only when the cause is named and
+  shown to be already gone, or outside the repository's code. When
+  one failure has already needed a fix, the next step is not a second
+  fix: name the cause, and replace or remove the mechanism that
+  allows it. Removing the possibility always beats managing it.
+- **The shape before a guard.** A class is removed by changing the
+  shape that produces it. A rule or a test that detects instances is
+  a guard: it manages the class, and is named as one. A change that
+  keeps the existing shape and adds a guard, switch, skip or
+  exception to it names the shape and says why it has to stay; "it
+  is what is there" is not a reason. A check whose subject is another
+  check (that a guard is still wired in, that a name has not drifted)
+  is never the fix: it means the first mechanism can fail silently,
+  so that mechanism is reshaped until it cannot. A guard's own tests
+  are not a guard on a guard.
+- **No guard on what the org writes itself.** A check is for drift
+  that happens without a bad decision. One that polices code or
+  config the org writes itself guards nothing, and a shape a type
+  removes needs no lint.
+- **No known gap.** A design never carries "not handled", "recorded
+  limit", "no consumer today" or "reopen when". A case the mechanism
+  cannot cover means the mechanism is wrong.
+- **Written for who uses it.** A product repository (`edtf`,
+  `iiif-server` and the like) is a tool other people use: nothing in
+  it may assume this org's names, paths or repositories, and a design
+  that satisfies only this org's current shape is a defect. The canon
+  and the belt are the org's own plumbing: they are held to the org's
+  repositories as they are, and machinery for a repository shape none
+  of them has is a defect.
+- **The files a change holds are left in their best form.** An
+  issue's list names the sites that were measured, not the edge of
+  the work. A sibling of a listed site, in the files the pull request
+  holds, is fixed with it. A site is left only when it is already the
+  code a reviewer would choose, and the pull request body names each
+  one left and why. A flaw that reaches other files, or changes
+  behaviour, is its own issue.
+
+[#2478]: https://github.com/monumental-archive/.github/issues/2478
+
 ## Testing standard
 
 Coverage measures execution, not verification: a line counts as
@@ -186,7 +255,6 @@ red on any identifier a `REUSE.toml` names without its
 [#1589]: https://github.com/monumental-archive/.github/issues/1589
 [#1981]: https://github.com/monumental-archive/.github/issues/1981
 [#1987]: https://github.com/monumental-archive/.github/issues/1987
-[#2478]: https://github.com/monumental-archive/.github/issues/2478
 
 ### No number can be bought
 
@@ -219,14 +287,11 @@ red on any identifier a `REUSE.toml` names without its
      Python statement and move the pragma off the mutant's line, the
      mutated argument goes on its own line with a trailing comma; no
      `# fmt: skip` and no other hand layout.
-- A rewrite is the code a reviewer would choose with no tool in the
-  room ([#2478]). Moving a value into a constant, adding an
-  indirection or rewriting an operator into a form the tool does not
-  mutate, only to hide it from the mutator, hides the question and is
-  refused at review. The same test judges code written to quiet a
-  linter or a formatter: a spelling that changes nothing is removed,
-  and a rule that demands one is turned off with its reason in
-  `docs/tooling-verdicts.md`.
+- A rewrite meets the [code standard](#code-standard): it is the
+  code a reviewer would choose with no tool in the room. Moving a
+  value into a constant, adding an indirection or rewriting an
+  operator into a form the tool does not mutate, only to hide it from
+  the mutator, hides the question and is refused at review.
 - A survivor that only a change of behaviour can clear is a bug the
   survivor found. Where code or a document the repository answers to
   already settles the right behaviour, the fix matches that source,
@@ -238,11 +303,6 @@ red on any identifier a `REUSE.toml` names without its
   why. The mutation run is the guard: a test that was needed leaves
   its mutants alive when it goes. What a test of behaviour asserts is
   never weakened to make a change pass.
-- An issue's list names the sites that were measured, not the edge of
-  the work. A sibling of a listed site, in the files the pull request
-  holds, is fixed with it. A site is left only when it is already the
-  code a reviewer would choose, and the pull request body names each
-  one left and why.
 - No `#[coverage(off)]`, `# pragma: no cover` or equivalent.
 - No deleting fail-closed guards to shrink the denominator.
 - No test that calls code without asserting on its result.
