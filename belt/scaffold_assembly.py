@@ -98,7 +98,10 @@ PACKAGE_JSON = """\
 {
   "name": "scaffold-probe",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  }
 }
 """
 HELPER = 'export const helped = (): string => "probe";\n'

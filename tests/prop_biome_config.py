@@ -79,17 +79,14 @@ def table(document: dict[str, object], *path: str) -> dict[str, object]:
 
 
 def draw_admissible(draw: st.DrawFn) -> dict[str, object]:
-    """Draw a declaration a repository may write, keys in any order.
+    """Draw a declaration a repository may write, domains in any order.
 
     Returns:
         The document.
 
     """
     domains = dict.fromkeys(draw(st.permutations(sorted(draw(CLAIMED)))), "all")
-    items: list[tuple[str, object]] = [("linter", {"domains": domains})]
-    if draw(st.booleans()):
-        items.append(("$schema", "https://biomejs.dev/schemas/x/schema.json"))
-    return dict(draw(st.permutations(items)))
+    return {"linter": {"domains": domains}}
 
 
 admissible = st.composite(draw_admissible)

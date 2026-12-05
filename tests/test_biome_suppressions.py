@@ -442,7 +442,10 @@ def test_help_says_what_it_checks(
     ]
 
 
-PACKAGE = '{\n  "name": "fixture",\n  "private": true,\n  "type": "module"\n}\n'
+PACKAGE = (
+    '{\n  "name": "fixture",\n  "private": true,\n  "type": "module",\n'
+    '  "engines": {\n    "node": ">=24"\n  }\n}\n'
+)
 ALL = (
     "/** biome-ignore-all lint/suspicious/noDebugger: planted */\n"
     "export const PLANT_ALL: number = 0;\n"
@@ -453,10 +456,10 @@ RANGE = (
     "// biome-ignore-end lint/suspicious/noConsole: planted\n"
 )
 ONE_LINE = (
-    "export function plantLine(): void {\n"
+    "export const plantLine = (): void => {\n"
     "  // biome-ignore lint/suspicious/noDebugger: planted\n"
     "  debugger;\n"
-    "}\n"
+    "};\n"
 )
 IN_STRING = (
     'export const PLANT_STRING: string = "// biome-ignore-all lint/x/y: planted";\n'

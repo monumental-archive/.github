@@ -189,7 +189,7 @@ def declaration(
     problems = [
         f'"{key}" — a repository states its domains and nothing else'
         for key in document
-        if key not in {"$schema", "linter"}
+        if key != "linter"
     ]
     linter = document.get("linter", {})
     if not is_object(linter):
@@ -275,7 +275,7 @@ def silence_nursery(
 
     A domain at "none" stops the rules of the eight stable groups and does
     NOT stop a nursery rule the org named "on" — biome offers no bulk
-    switch for nursery, so every one of the 87 is named, and a named rule
+    switch for nursery, so every one of them is named, and a named rule
     wins. This closes that in the one place the org can: the generated
     config, where the repository's identity is already known. `config`
     is the generated config, its nursery block switched in place.

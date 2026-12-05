@@ -7,7 +7,8 @@ only. A `biome-ignore` that suppresses nothing is reported
 (`suppressions/unused`); a file-wide `biome-ignore-all` and a range's
 `biome-ignore-start` / `biome-ignore-end` are not, so they outlive
 their reason silently and widen to hide new findings. Measured with
-the belt's biome 2.5.7 on a file with nothing to suppress.
+the belt's biome 2.5.7 on a file with nothing to suppress, and again
+on 2.6.9.
 
 `lint:biome` pipes this helper the tracked files it hands to biome,
 NUL-separated on stdin (`org_tracked`, #1986): no second tree walk.

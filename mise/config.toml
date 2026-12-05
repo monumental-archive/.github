@@ -361,8 +361,8 @@ yq = "4.54.3"
 ruff = "0.17.6"
 # The org's JS/TS/JSON layer (#82), at every rule biome has: `preset:
 # "all"` for the eight stable groups plus each nursery rule NAMED in
-# mise/biome-org.json. 514 rules at 2.5.7, not the 525 this comment
-# claimed until #445 measured them. `preset: "all"` does NOT include
+# mise/biome-org.json. 844 rules at 2.6.9 — 486 stable, 358 nursery —
+# counted from the pinned version's schema. `preset: "all"` does NOT include
 # nursery and no bulk switch does — naming them is the only mechanism
 # biome offers, so the list is an enable-list and fail-open in exactly
 # one direction (a rule ADDED by a version bump is silently absent).
@@ -383,7 +383,7 @@ ruff = "0.17.6"
 # the canon has 22 JSON files and no JavaScript, so its linter is
 # exercised first in a consumer, not in this gate (docs/tooling-verdicts.md)
 # — which is precisely how three defects rode along in it for three days.
-"github:biomejs/biome" = { version = "2.5.7", version_prefix = "@biomejs/biome@" }
+"github:biomejs/biome" = { version = "2.6.9", version_prefix = "@biomejs/biome@" }
 # TypeScript type checking (#445), the one thing on the belt that reasons
 # about what a value IS rather than how it is written — biome lints the
 # same files and never resolves a type.
@@ -1041,25 +1041,44 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/fix/markdown"
 # info/warn rule cannot sit in the tree unnoticed, which is what
 # `preset: "all"` is for.
 #
-# NURSERY IS ON, ruled here rather than left implicit (#695). 87 rules,
-# each named in mise/biome-org.json because biome offers no bulk switch,
-# and biome prints "not yet stable and may change in the future" beside
-# every one of them. That instability is real and it is also contained:
+# NURSERY IS ON, ruled here rather than left implicit (#695). 358 rules
+# at 2.6.9, each named in mise/biome-org.json because biome offers no
+# bulk switch, and biome prints "not yet stable and may change in the
+# future" beside every one of them. That instability is real and it is
+# also contained:
 # the version is pinned exact with `minimum_release_age` at 168h, so a
 # changed rule set can only arrive as a Renovate bump, which reddens THAT
 # pull request and never main. A gate that goes red on a version bump is
 # the gate working. `audit:biome-rules` covers the other direction —
 # rules biome adds and this config does not yet name.
 #
-# THE SORTING FAMILY IS RULED ONE ACTION AT A TIME, and all ten are named
+# A RULE THAT LEAVES NURSERY LEAVES THE BLOCK. 2.6 promoted 59 of the
+# names this config held, and biome refuses a name under a group that no
+# longer has it. `biome migrate` moves each to its new group still
+# named "on", and a named rule beats its domain being "none" — so the
+# migrated config would run React Native, Vue and Playwright rules in
+# every repository. Promoted, a rule is reached by `preset: "all"` and
+# governed by its domain; only a ruling (an "off", an option) keeps its
+# name, in the group it now lives in.
+#
+# `nursery/usePackageJsonCpu` IS OFF. It requires a `cpu` field in
+# every package.json and does not read the value: a package with no
+# native code has no true list to write, and the field has no wildcard,
+# so any answer is a false install restriction. Its sibling
+# `usePackageJsonEngines` stays on — the Node range a package needs is a
+# fact the package has.
+#
+# THE SORTING FAMILY IS RULED ONE ACTION AT A TIME, and all thirteen are named
 # so none is ever silently inherited from `preset: "all"` again (#695).
 # The org has answered this question twice already — taplo
 # (`reorder_keys` off) and yamllint (`key-ordering` disabled) — both
 # times with the same reason written down: alphabetical order destroys
 # semantic grouping. So `useSortedKeys`, `useSortedInterfaceMembers`,
 # `useSortedTypeFields`, `useSortedProperties`, `useSortedSelectionSet`,
-# `useSortedEnumMembers` and `useSortedAttributes` are OFF — each
-# alphabetises a structure whose order its author chose, and CSS
+# `useSortedEnumMembers`, `useSortedAttributes` and the three GraphQL
+# actions 2.6 added — `useGraphqlSortedArguments`,
+# `useGraphqlSortedDefinitions`, `useGraphqlSortedVariables` — are
+# OFF: each alphabetises a structure whose order its author chose, and CSS
 # property order in particular decides which declaration wins, so
 # `useSortedProperties` is a correctness argument as well as a
 # legibility one.
@@ -1138,9 +1157,12 @@ dir = "{{cwd}}"
 # writing a negative.
 #
 # So the repository writes `biome.json` containing `linter.domains` and
-# NOTHING else, values "all" and nothing else, over the eleven identity
-# domains and none of the three that are org strictness; the belt writes
-# every "none" itself. `biome_config.py` refuses the rest by name, and
+# NOTHING else, values "all" and nothing else, over the thirteen identity
+# domains and none of the four that are org strictness; the belt writes
+# every "none" itself. Not even `$schema`: its URL names a biome
+# version, the belt's pin is the one statement of that, and biome 2.6.9
+# reports a mismatched `$schema` as a diagnostic, so every copy went red
+# on the first bump. Without it nothing in the file names a version. `biome_config.py` refuses the rest by name, and
 # refuses SILENCE too — a repo whose own package.json declares `react`
 # must claim `react`, or this mechanism would turn react's rules off for
 # it. The generated config is what biome is actually run against, so
@@ -1270,6 +1292,11 @@ dir = "{{cwd}}"
 # the override holds the rules that judge production cost or shape,
 # and a test's steps are ordered on purpose; outside tests it stays on.
 #
+# 2026-12-06: `nursery/noExcessiveStatementsPerFunction` (new in 2.6)
+# joins it for the same reason. It counts a function's statements, and
+# on the org's TypeScript tree two thirds of its findings were `it`
+# bodies: the ordered steps of one test. In production code it stays on.
+#
 # ONE ENTRY in the delivered file. biome documents that "if a file can
 # match three patterns, only the first one is used", but 2.5.7 applies
 # every entry a file matches, in either order (measured at #2116: a
@@ -1296,66 +1323,42 @@ dir = "{{cwd}}"
 # matching any of the three globs, which is the same standing caveat as
 # every other biome rule here (#82).
 #
-# `nursery/noConditionalExpect` IS OFF ORG-WIDE, and this is the org
+# `suspicious/noConditionalExpect` IS OFF ORG-WIDE, and this is the org
 # accepting the loss of a detector rather than the loss of a true
-# positive (#788). Eight findings on monumental-archive at 43df3482,
-# eight false positives, re-derived site by site against the pinned
-# 2.5.7 rather than taken from the issue:
-#
-#   apps/door/src/submit.ts:176        PRODUCTION — the door's `assert`
-#                                      VERB read as a test assertion
-#   apps/door/test/matrix.test.ts:224  try/catch, BOTH branches assert
-#   apps/door/test/matrix.test.ts:227  "
-#   apps/door/test/matrix.test.ts:229  "
-#   apps/door/test/matrix.test.ts:324  " — the try ends in
-#                                      `throw new Error("unreachable")`
-#   apps/door/test/matrix.test.ts:325  "
-#   apps/door/test/boundary.test.ts:682  filtered universal assertion
-#   apps/door/test/replay.test.ts:925    "
+# positive (#788). On the org's TypeScript tree, every finding it made
+# at 2.5.7 was false, and one was in production code: a local `assert`
+# verb read as a test assertion.
 #
 # The rule cannot tell a FILTER from a BRANCH. "For every act with a
 # null payload, assert a tombstone exists" is vacuously true when no act
 # qualifies, which is the correct meaning; a branch that might never be
 # taken is the defect. Both are `if (…) expect(…)`. And where every
-# branch of a try/catch asserts, no path is silent — at 324 the `try`
-# ends in an unconditional `throw`, so the `catch` is guaranteed.
+# branch of a try/catch or an if/else asserts, no path is silent.
 #
-# A TEST-GLOB OVERRIDE CANNOT CONTAIN THIS, which is why it is not in
-# #783's entry: the first site is in `apps/door/src`. The `test` domain
-# is org-fixed at "all" and is enabled by a `vitest` devDependency, so
+# A TEST-GLOB OVERRIDE CANNOT CONTAIN THIS. The `test` domain is
+# org-fixed at "all" and is enabled by a test-runner devDependency, so
 # the rule reaches every file in the project, and the defect is not
 # file-shaped. Per-site suppression is refused for the other reason —
 # a rule wrong as a CLASS suppressed at every site is the waiver #694
-# refused, and the vacuous-assertion class it exists for was not found
-# anywhere on the tree.
+# refused.
 #
 # THE COST IS REAL AND IS PLANTED, not asserted. A genuinely vacuous
 # test — `try { await doThing() } catch (e) { expect(…) }`, which
 # passes having run no assertion at all when the call succeeds — is
-# reported with the rule on and SILENT with it off. The org is losing a
-# detector that had zero true positives and one production false
-# positive on the first real tree it met, and that trade is the whole
-# ruling; it is not a claim that the rule detects nothing.
+# reported with the rule on and SILENT with it off.
 #
-# THIS EXCLUSION HAS AN EXPIRY, the difference between an exception and
-# scar tissue: reported upstream as
-# https://github.com/biomejs/biome/issues/11455 — searched first
-# (`noConditionalExpect in:title` returned nothing), confirmed on the
-# pinned 2.5.7 with a minimal reproduction of both classes, and with
-# the control that renaming the imported `assert` to `applyVerb` clears
-# the production finding while changing nothing else. The rule returns
-# when biome (a) stops reporting a try/catch in which every branch
-# asserts and (b) stops reading a call whose callee is not an assertion
-# import as an assertion — its own sibling `noMisplacedAssertion`
-# already carries the import allowlist that would fix (b), and in the
-# same run is silent on the file this rule reports. `audit:biome-rules`
-# keeps the watch on the other direction.
+# THIS EXCLUSION HAS AN EXPIRY. The rule returns when biome (a) stops
+# reporting a branch in which every path asserts and (b) stops reading a
+# call whose callee is not an assertion import as an assertion. (b) is
+# met: https://github.com/biomejs/biome/issues/11455 closed 2026-08-26,
+# and re-measured on 2.6.9 (2026-12-06) the production finding is gone.
+# (a) is not: on 2.6.9 every finding on the same tree is a try/catch or
+# an if/else whose every branch asserts, or a type-narrowing guard
+# before an assertion.
 #
-# The rule is NAMED "off" rather than deleted from the block on
-# purpose: `preset: "all"` does not reach nursery, so the org's 87
-# names are an enable-list, and a deleted name is indistinguishable
-# from a rule nobody has ruled on. `lint:biome-domains` holds the block
-# against `biome-nursery-domains.tsv` in both directions.
+# The rule is stable since 2.6, so `preset: "all"` turns it on and the
+# NAMED "off" in `suspicious` is the ruling itself: delete it and the
+# rule returns.
 #
 # TWO SAFE FIXES WERE NOT SAFE, and the belt now says so in the config
 # rather than trusting biome's own classification (#758).
@@ -1411,27 +1414,19 @@ dir = "{{cwd}}"
 # rule's name. A repository that emits JavaScript with tsc does so from
 # its own build config with `rewriteRelativeImportExtensions`.
 #
-# `nursery/useConsistentTestIt` renamed `test.prop(...)` to
-# `it.prop(...)` and left `import { test } from "@fast-check/vitest"`
-# alone, so the module threw on load and two property tests stopped
-# existing — 22 files/337 tests became 21/335, with nothing saying a
-# fixer had removed coverage. Its FIX is off; the diagnostic stays on
-# (measured: still reported under `fix: "none"`).
+# `style/useConsistentTestIt` HAD ITS FIX OFF, and the ruling expired
+# with biome 2.6. At 2.5.7 it renamed `test.prop(...)` to `it.prop(...)`
+# and left `import { test } from "@fast-check/vitest"` alone, so the
+# module threw on load and two property tests stopped existing (#758,
+# biomejs/biome#11453). Probed on 2.6.9 with that same file, the fix
+# now renames the binding with the call:
 #
-# The defect is not the rule's preferred direction, and swapping it does
-# not help: with `options.function: "test"`, an `it` imported by name
-# from vitest is renamed to `test(...)` and ITS import is left alone
-# too. Measured both ways. The rule renames a call whose callee is an
-# imported binding without touching the binding, which is not a safe
-# application of a style opinion in either direction.
+#   import { test as it } from "@fast-check/vitest";
+#   ...
+#   it.prop([])("p", () => {});
 #
-# THIS EXCLUSION HAS AN EXPIRY: reported upstream as
-# https://github.com/biomejs/biome/issues/11453 — searched first, no
-# existing report, confirmed on the pinned 2.5.7 with the symmetric
-# reproduction above. When biome reclassifies the fix as unsafe or stops
-# firing on an imported binding, delete the `fix` key and let the fixer
-# do its job again. Without that link this is scar tissue nobody can
-# ever retire.
+# So the rule carries no name here: `preset: "all"` turns it on, fix
+# included, and the org-fixed `test` domain keeps it in every repo.
 #
 # `complexity/useLiteralKeys` IS OFF, and it is a mechanical
 # contradiction rather than a preference (#759).
@@ -1480,20 +1475,20 @@ dir = "{{cwd}}"
 # consumer.
 #
 # THE DOMAINS REACH NURSERY TOO, and did not at first (#720). biome's
-# `preset: "all"` excludes nursery, so the org names all 87 rules one by
-# one, and a NAMED rule beats its own domain being "none" — measured,
+# `preset: "all"` excludes nursery, so the org names every one, and a
+# NAMED rule beats its own domain being "none" — measured,
 # `noReactNativeRawText` fired on the React fixture with
 # `reactNative: "none"` set, and stopped only when the name was removed.
-# 56 of the 87 carry a domain, so the mechanism above was true of the
-# eight stable groups and false of the ninth. The generator now writes
-# "off" for a nursery rule whose domain the repo did not claim, reading
-# `biome-nursery-domains.tsv`; the 31 rules with no domain, and every
-# rule in the org-fixed domains, are untouched. Measured on the fixture:
+# 203 of the 358 carry a domain at 2.6.9, so the mechanism above was
+# true of the eight stable groups and false of the ninth. The generator
+# writes "off" for a nursery rule whose domain the repo did not claim,
+# reading `biome-nursery-domains.tsv`; the 155 rules with no domain, and
+# every rule in the org-fixed domains, are untouched. Measured on the
+# fixture at 2.5.7, when both rules below were nursery:
 # noReactNativeRawText 1 → 0, useExplicitType 33 → 33,
 # noConditionalExpect 8 → 8, and no measurable time added (20 generator
 # runs, 0.818s either way). That org-fixed-domain control is off since
-# #788, so the live one is `useConsistentTestIt` — `test` domain, 2 → 2
-# on the same fixture whether or not the repo claims react.
+# #788, and `useConsistentTestIt`, the next one, is stable since 2.6.
 #
 # One rule the domains cannot reach: `noNodejsModules` has NO domain at
 # all (`biome explain`), and whether a project runs on Node is a fact
@@ -1515,8 +1510,8 @@ dir = "{{cwd}}"
 # noNodejsModules 55 → 0, every diagnostic 583 → 528.
 #
 # The severity floor is belt-side because --error-on-warnings is NOT one:
-# 123 of the 514 rules default to `info`, and an info diagnostic prints
-# and exits 0. Proven with the org's own config — a magic number reports
+# 305 of the 844 rules default to `info` at 2.6.9, and an info
+# diagnostic prints and exits 0. Proven with the org's own config — a magic number reports
 # noMagicNumbers and the gate goes green. The JSON reporter's summary is
 # the honest gate: any diagnostic, any severity, fails. On failure the
 # run repeats under the human reporter, because JSON has no code frames
@@ -1568,7 +1563,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/fix/biome"
 # out of `biome explain`. A table nobody re-derives is a second list, and
 # the org has ruled against second lists everywhere else it found one
 # (tsc-flags.txt, the clippy enable-list). This is that ruling applied to
-# this file: fourteen `biome explain` calls, ~0.7s, and a renamed rule or
+# this file: one `biome explain` call per row, and a renamed rule or
 # a moved trigger reddens instead of rotting into a domain that silently
 # stops being claimable.
 #
@@ -1576,9 +1571,12 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/fix/biome"
 # in every consumer — the canon is where the file is edited, and paying
 # 0.7s in ten repos to re-check a file only one of them can change is
 # the cost with none of the benefit. The direction this cannot see —
-# biome growing a FIFTEENTH domain, which would sit outside the table
-# and stay on under `preset: "all"` — is the network half, and
-# `audit:biome-rules` holds it against the published schema weekly.
+# biome growing a domain, which would sit outside the table and stay on
+# under `preset: "all"` — is the network half: `audit:biome-rules`
+# explains every rule the published schema names, weekly, and holds the
+# domains they carry against the table. Carried, not declared: 2.6.9
+# declares `convex` with no rule in it, and a domain with no rule
+# switches nothing.
 [tasks."lint:biome-domains"]
 description = "The org's biome domain table still matches what biome says (canon only)"
 dir = "{{cwd}}"

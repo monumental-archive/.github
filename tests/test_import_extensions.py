@@ -31,7 +31,10 @@ GIT = support.tool("git")
 # biome colours its report whatever NO_COLOR says; the rows read words.
 STYLE = re.compile(r"\x1b\[[0-9;]*m")
 
-PACKAGE = '{\n  "name": "fixture",\n  "private": true,\n  "type": "module"\n}\n'
+PACKAGE = (
+    '{\n  "name": "fixture",\n  "private": true,\n  "type": "module",\n'
+    '  "engines": {\n    "node": ">=24"\n  }\n}\n'
+)
 HELPER = 'export const helped = (): string => "helper";\n'
 HM = 'export const moduled = (): string => "hm";\n'
 MAIN = """\
