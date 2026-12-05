@@ -41,6 +41,12 @@
       "semanticCommitType": "fix"
     },
     {
+      "description": "The belt's `min_version` is delivered to every consumer's mise (#2414), so moving it is a change to shipped bytes and mints `fix`, as the workflows' own mise bump does on the github-actions rule above. Selected by file, as the rust floor is: the regex manager that moves it is `custom.regex`.",
+      "matchFileNames": ["mise/config.toml"],
+      "matchDepNames": ["jdx/mise"],
+      "semanticCommitType": "fix"
+    },
+    {
       "description": "The PL/pgSQL coverage leg's test database (#2163), docker/plpgsql-coverage-image.toml: its topic is the image's short name, because the owned template would render the full `ghcr.io/monumental-archive/monumental-archive-db` past 72 columns (92). Selected by file, the base-image rule's precedent. It is a test input, never shipped, so it keeps the preset's `chore`.",
       "matchFileNames": ["docker/plpgsql-coverage-image.toml"],
       "commitMessageTopic": "monumental-archive-db"
@@ -82,6 +88,17 @@
       "datasourceTemplate": "deb",
       "registryUrlTemplate": "https://deb.debian.org/debian?suite=stable&components=main&binaryArch=amd64",
       "versioningTemplate": "deb"
+    },
+    {
+      "customType": "regex",
+      "description": "The belt's `min_version` is the mise the gate installs (#2414): the github-actions manager moves every `jdx/mise-action` step's `version:` as dependency `jdx/mise` from its GitHub releases, and this names the same dependency from the same releases, so both land on one branch (`renovate/jdx-mise-2026.x`) in one pull request. tests/test_belt_min_version.py holds the two equal.",
+      "managerFilePatterns": ["/^mise/config\\.toml$/"],
+      "matchStrings": [
+        "# renovate: mise-min-version\\nmin_version = \"(?<currentValue>[^\"]+)\""
+      ],
+      "depNameTemplate": "jdx/mise",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
     }
   ]
 }

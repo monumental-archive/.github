@@ -1,16 +1,18 @@
 """lint:belt-current: this machine's mise against the one CI runs.
 
-The belt keeps every tool at its pin and says nothing of mise itself,
-which moves only on `mise self-update`; the task's comment in
-mise/config.toml has the history (#1686). Whether the belt answering is
-the one this tree pins is said by every belt task (ORG_BELT_REFUSED,
-#1988), not here.
+The belt keeps every tool at its pin; mise itself moves only on
+`mise self-update`. The task's comment in mise/config.toml has the
+history (#1686), and the belt's `min_version` is how mise refuses an
+older self (#2414). Whether the belt answering is the one this tree
+pins is said by every belt task (ORG_BELT_REFUSED, #1988), not here.
 
 The version CI runs is DERIVED from a file already on disk, the canon's
 own ci.yml: the first `version:` line after a `jdx/mise-action@` step.
-There is no second literal to keep in step and nothing for Renovate to
-bump. This machine's is the first word of `mise --version`. Older is
-red, naming the self-update; newer is a note; the same is one line.
+The belt's `min_version` is the one other literal: Renovate moves it
+with the workflows', and tests/test_belt_min_version.py holds it to the
+version `wanted` reads. This machine's is the first word of
+`mise --version`. Older is red, naming the self-update; newer is a
+note; the same is one line.
 
 Usage:
   belt belt-current CI_WORKFLOW
