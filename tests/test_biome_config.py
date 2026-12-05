@@ -858,9 +858,7 @@ def build(claimed: set[str], table_: dict[str, str]) -> tuple[dict[str, object],
         The resulting block and the count reported.
 
     """
-    linter: dict[str, object] = {
-        "rules": {"nursery": dict.fromkeys(table_, "on")}
-    }
+    linter: dict[str, object] = {"rules": {"nursery": dict.fromkeys(table_, "on")}}
     silenced = biome_config.silence_nursery(linter, claimed, DELIVERED, table_)
     return table(linter, "rules", "nursery"), silenced
 
