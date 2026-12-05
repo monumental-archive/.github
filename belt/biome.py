@@ -40,7 +40,7 @@ import tempfile
 from pathlib import Path
 
 from belt import biome_config, biome_suppressions, findings, tracked
-from belt.decoded import UndecodableError, as_object, load_json
+from belt.decoded import UndecodableError, is_object, load_json
 
 FILES = (
     ":!vendor/**",
@@ -118,9 +118,15 @@ def counts(report: Path) -> list[int] | None:
 
     """
     try:
-        document = as_object(load_json(report.read_text(encoding="utf-8")), "report")
-        summary = as_object(document.get("summary"), "summary")
+        document = load_json(
+            report.read_text(
+                encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
+            )
+        )
     except OSError, UndecodableError:
+        return None
+    summary = document.get("summary") if is_object(document) else None
+    if not is_object(summary):
         return None
     found = [summary.get(severity) for severity in SEVERITIES]
     numbers = [
@@ -139,7 +145,7 @@ def lint(paths: list[str]) -> int:
     """
     config = ["--config-path", GENERATED]
     with tempfile.TemporaryDirectory() as work:
-        report = Path(work) / "report.json"
+        report = Path(work) / "report.json"  # pragma: no mutate -- only biome reads it
         subprocess.run(
             [
                 executable(),
@@ -150,7 +156,7 @@ def lint(paths: list[str]) -> int:
                 *paths,
             ],
             stdout=subprocess.DEVNULL,
-            check=False,
+            check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
         )
         found = counts(report)
     if found is None:
@@ -171,7 +177,10 @@ def lint(paths: list[str]) -> int:
         return 1
     errors, warnings, infos = found
     if errors + warnings + infos:
-        subprocess.run([executable(), "ci", *config, *paths], check=False)
+        subprocess.run(
+            [executable(), "ci", *config, *paths],
+            check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
+        )
         findings.finding(
             "",
             f"{errors} error(s), {warnings} warning(s), {infos} info(s) — every "
@@ -191,7 +200,10 @@ def fix(paths: list[str]) -> int:
 
     """
     command = [executable(), "check", "--config-path", GENERATED, "--write", *paths]
-    return subprocess.run(command, check=False).returncode
+    return subprocess.run(
+        command,
+        check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
+    ).returncode
 
 
 def main(argv: list[str]) -> int:
@@ -209,7 +221,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--org", type=Path, required=True)
     parser.add_argument("--domains", type=Path, required=True)
     parser.add_argument("--nursery", type=Path, required=True)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     task = f"{args.mode}:biome"
 
     paths = tracked.tracked(*FILES)

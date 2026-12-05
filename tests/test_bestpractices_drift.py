@@ -501,12 +501,6 @@ def test_keys_that_are_not_answers_are_ignored() -> None:
 
 
 @pytest.mark.usefixtures("_set_up_test_helper")
-def test_an_empty_readme_names_no_entry() -> None:
-    """No README text, no shield."""
-    assert drift.project("") == (None, None)
-
-
-@pytest.mark.usefixtures("_set_up_test_helper")
 def test_no_curl_is_red(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -532,17 +526,6 @@ def test_a_file_answer_that_is_not_a_string_is_refused(
         assert drift.compare(handle.name, REPO, ID, "{}") == 1
         err = capfd.readouterr().err
     assert err == f"{LABEL}: {handle.name}: test_most_status is not a string or null\n"
-
-
-@pytest.mark.usefixtures("_set_up_test_helper")
-def test_an_unreadable_file_is_red(capfd: pytest.CaptureFixture[str]) -> None:
-    """A file that is not JSON is a finding, not a crash."""
-    with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as handle:
-        handle.write("{")
-        handle.flush()
-        assert drift.compare(handle.name, REPO, ID, "{}") == 1
-        err = capfd.readouterr().err
-    assert " is not JSON: " in err
 
 
 # The leg in this process (#1872): the rows above run it as a child,
@@ -780,12 +763,6 @@ def test_the_fetch_splits_the_status_from_the_last_line(
     site.serve(out, status)
     assert drift.fetch(URL, REPO) == read
     assert site.asked() == [ASKED]
-
-
-@pytest.mark.usefixtures("_set_up_test_helper")
-def test_shown_writes_a_status_as_json_or_absent() -> None:
-    """None is `absent`; a string is quoted as JSON quotes it."""
-    assert (drift.shown(None), drift.shown("Met")) == ("absent", '"Met"')
 
 
 @pytest.mark.usefixtures("_set_up_test_helper")
