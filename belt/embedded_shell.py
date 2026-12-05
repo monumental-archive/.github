@@ -258,17 +258,21 @@ def runs_from(lines: list[str], values: list[workflow_yaml.Run]) -> Iterator[Run
 
 
 def shell_family(run: Run) -> bool:
-    """Say whether a value runs under a bash-family interpreter.
+    """Say whether a value runs under bash or sh, as actionlint reads it.
+
+    actionlint's `runShellcheck` (rule_shellcheck.go) lints a value whose
+    shell is `bash` or `sh`, or a command line starting with either, and
+    skips every other: `pwsh`, `zsh` and `dash` are not bash (#2465).
 
     Returns:
-        True for bash and sh values, the ones shfmt and shellcheck read.
+        True for the values shfmt and shellcheck read.
 
     """
-    return any(s in run.shell for s in ("bash", "sh"))
+    return run.shell in {"bash", "sh"} or run.shell.startswith(("bash ", "sh "))
 
 
 def linted(path: Path) -> Iterator[Run]:
-    """Yield every value shellcheck reads: bash-family, and not an alias.
+    """Yield every value shellcheck reads: bash or sh, and not an alias.
 
     An alias's text is its anchor's, linted where the anchor is, so it
     adds no second finding.
@@ -910,13 +914,22 @@ def config_root(path: Path) -> Path:
 def task_name(path: str) -> str | None:
     """Name the task a file in one of mise's task directories is.
 
+    The path is read as components: a task directory is the first run of
+    whole components equal to its own, and one that only ends in its
+    name is passed over (#2465).
+
     Returns:
         The task's name, or None for a file in no task directory.
 
     """
+    parts = path.split("/")
     for d in TASK_DIRS:
-        head, sep, rest = path.partition(f"{d}/")
-        if sep and (not head or head.endswith("/")) and rest:
+        own = d.split("/")
+        at = next(
+            (i for i in range(len(parts)) if parts[i : i + len(own)] == own), None
+        )
+        rest = "" if at is None else "/".join(parts[at + len(own) :])
+        if rest:
             name = rest.replace("/", ":")
             return name.removesuffix(f":{DEFAULT}") if name != DEFAULT else None
     return None

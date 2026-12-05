@@ -277,6 +277,15 @@ def test_lint_clean_says_how_many_files(
     assert out.splitlines()[0].startswith("biome-config: domains claimed: none;")
 
 
+def test_prose_is_not_a_secret(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
+    """A Getty AAT label is clean: gitleaks is the secret scanner (#2456)."""
+    tree.plant({"a.ts": 'export const a = "chasing (metalworking)";\n'})
+    status = tree.run("lint")
+    out, _err = capfd.readouterr()
+    assert status == 0, out
+    assert out.splitlines()[-1] == "lint:biome: clean across 1 files"
+
+
 def test_lint_red_counts_every_severity_and_shows_the_report(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:

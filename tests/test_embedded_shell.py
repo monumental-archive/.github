@@ -1548,6 +1548,10 @@ def test_an_undeclared_task_file_is_a_task_of_its_own(
         ("mise-tasks/_default", None),
         # The task directory is the first one in the path.
         ("mise-tasks/a/mise-tasks/b", "a:mise-tasks:b"),
+        # A component only ending in a task directory's name is passed
+        # over, and the search goes on along the path (#2465).
+        ("x-mise-tasks/a/mise-tasks/b", "b"),
+        ("x-mise-tasks/b", None),
     ],
 )
 def test_a_task_file_is_named_by_its_path(path: str, name: str | None) -> None:
@@ -2303,13 +2307,38 @@ def test_an_empty_value_is_skipped_and_the_rest_read() -> None:
     assert got == want
 
 
+# actionlint's test (`runShellcheck`): `bash` or `sh`, or a command line
+# starting with either; every other value, a name merely holding `sh`
+# among them, is not linted (#2465).
 @pytest.mark.parametrize(
-    ("shell", "read"), [("bash", True), ("sh", True), ("python", False)]
+    ("shell", "read"),
+    [
+        ("bash", True),
+        ("sh", True),
+        ("bash -e {0}", True),
+        ("sh -e {0}", True),
+        ("pwsh", False),
+        ("powershell", False),
+        ("zsh", False),
+        ("fish", False),
+        ("dash", False),
+        ("python", False),
+        ("cmd", False),
+        ("bashful", False),
+    ],
 )
-def test_bash_and_sh_values_are_read(*, shell: str, read: bool) -> None:
-    """The bash family is what shfmt and shellcheck read, nothing else."""
+def test_only_bash_and_sh_are_linted(*, shell: str, read: bool) -> None:
+    """The values shfmt and shellcheck read, as actionlint reads them."""
     run = es.Run(1, "", "x", "x\n", shell, None, alias=False)
     assert es.shell_family(run) is read
+
+
+def test_a_pwsh_step_draws_no_finding(parser: Parser) -> None:
+    """`Write-Output $env:X` is PowerShell: shellcheck never reads it."""
+    _, found = parser.check(
+        "w.yml", workflow("- shell: pwsh\n  run: Write-Output $env:X\n")
+    )
+    assert found == NOTHING
 
 
 def test_shfmt_answers_none_for_shell_it_cannot_parse() -> None:
