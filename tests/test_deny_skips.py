@@ -160,3 +160,94 @@ def test_no_skip_writes_no_variant(
     none: list[tuple[str, Path]] = []
     assert ds.variants(str(path), path.parent) == none
     assert capfd.readouterr() == ("", "")
+
+
+def test_no_bans_table_writes_no_variant(
+    deny: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A policy with no `[bans]` at all: no skip, nothing said."""
+    path = deny("[graph]\nall-features = true\n")
+    none: list[tuple[str, Path]] = []
+    assert ds.variants(str(path), path.parent) == none
+    assert capfd.readouterr() == ("", "")
+
+
+def test_an_entry_naming_no_crate_is_not_a_skip() -> None:
+    """A table whose crate is not text, or empty text, is not collected."""
+    config: dict[str, object] = {
+        "bans": {"skip": [{"crate": 1}, {"reason": "x"}, "", {"crate": "a@1"}]}
+    }
+    want: list[tuple[str, str]] = [("skip", "a@1")]
+    assert ds.entries(config) == want
+
+
+THRICE = """\
+[bans]
+skip = [
+  { crate = "a@1", reason = "first" },
+  { crate = "a@1", reason = "second" },
+  { crate = "a@1", reason = "third" },
+]
+"""
+
+
+def test_one_crate_skipped_three_times_is_three_variants(
+    capfd: pytest.CaptureFixture[str], deny: Callable[[str], Path]
+) -> None:
+    """The nth variant drops the nth entry and keeps the other two."""
+    got = variants(deny(THRICE))
+    assert capfd.readouterr() == ("", "")
+    reasons = [
+        (
+            spec,
+            [
+                decoded.as_object(entry, "skip")["reason"]
+                for entry in decoded.as_array(bans["skip"], "skip")
+            ],
+        )
+        for spec, bans in got
+    ]
+    want: list[tuple[str, list[object]]] = [
+        ("a@1", ["second", "third"]),
+        ("a@1", ["first", "third"]),
+        ("a@1", ["first", "second"]),
+    ]
+    assert reasons == want
+
+
+DENIED_FIRST = """\
+[bans]
+deny = [
+  { crate = "a@1" },
+]
+skip = [
+  { crate = "a@1", reason = "lag" },
+]
+"""
+
+
+def test_the_same_spec_denied_before_its_skip_is_kept(
+    capfd: pytest.CaptureFixture[str], deny: Callable[[str], Path]
+) -> None:
+    """A `deny` entry above the skip, spelled alike, is not a skip line."""
+    [(spec, bans)] = variants(deny(DENIED_FIRST))
+    assert capfd.readouterr() == ("", "")
+    assert spec == "a@1"
+    none: list[object] = []
+    assert bans["skip"] == none
+    denied: list[str] = ["a@1"]
+    assert crates(bans, "deny") == denied
+
+
+def test_a_closed_skip_array_takes_no_later_line() -> None:
+    """After `skip` closes, the same spec in `deny` is not a second skip."""
+    lines = [
+        "[bans]\n",
+        "skip = [\n",
+        '  { crate = "a@1", reason = "lag" },\n',
+        "]\n",
+        "deny = [\n",
+        '  { crate = "a@1" },\n',
+        "]\n",
+    ]
+    assert ds.variant_without(lines, "skip", "a@1", 1) is None

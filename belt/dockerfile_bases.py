@@ -78,7 +78,10 @@ def bases(path: str) -> list[str]:
 
     """
     try:
-        text = Path(path).read_text(encoding="utf-8", errors="surrogateescape")
+        text = Path(path).read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default, any case
+            errors="surrogateescape",
+        )
     except OSError:
         msg = (
             f"{path} is not readable — a missing Dockerfile is a refusal,"
@@ -90,7 +93,7 @@ def bases(path: str) -> list[str]:
     refs: list[str] = []
     for line in lines:
         said = words(line)[1:]
-        if said[:1] and said[0].startswith(PLATFORM):
+        if said and said[0].startswith(PLATFORM):
             said = said[1:]
         if not said:
             msg = f"{path}: a FROM line names no image: {line}"
@@ -120,7 +123,10 @@ def main(argv: list[str]) -> int:
         description="Print the external base references a Dockerfile names",
     )
     parser.add_argument("dockerfile", metavar="DOCKERFILE")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     try:
         refs = bases(args.dockerfile)
     except RefusedError as err:

@@ -47,7 +47,14 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import deny_advisories, deny_skips, findings, rust_workspaces, tracked
+from belt import (
+    deny_advisories,
+    deny_skips,
+    findings,
+    rust_workspaces,
+    tracked,
+    typed_std,
+)
 
 NO_CARGO = "Cargo.lock present but cargo missing — pin rust in mise.toml"
 NO_MANIFEST = (
@@ -78,7 +85,12 @@ def run(*argv: str, quiet: bool = False) -> int:
 
     """
     sink = subprocess.DEVNULL if quiet else None
-    return subprocess.run(list(argv), stdout=sink, stderr=sink, check=False).returncode
+    return subprocess.run(
+        list(argv),
+        stdout=sink,
+        stderr=sink,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
+    ).returncode
 
 
 def deny() -> tuple[str, str]:
@@ -88,7 +100,7 @@ def deny() -> tuple[str, str]:
         The argv's head.
 
     """
-    return shutil.which("cargo-deny") or "cargo-deny", "deny"
+    return typed_std.on_path("cargo-deny"), "deny"
 
 
 def lint_root(cargo_path: str, manifest: str) -> bool:
@@ -111,7 +123,7 @@ def lint_root(cargo_path: str, manifest: str) -> bool:
         or run(*deny(), *on, "--config", config, *checked) != 0
     ):
         return False
-    with tempfile.TemporaryDirectory(prefix="deny-skips-") as out:
+    with tempfile.TemporaryDirectory() as out:
         variants = deny_skips.variants(config, Path(out))
         if variants is None:
             return False
