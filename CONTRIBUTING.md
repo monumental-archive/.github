@@ -130,14 +130,39 @@ holds, in every repository, for every change.
   mutator, a linter or a formatter is refused at review: a spelling
   that changes nothing is removed, and a rule that demands one is
   turned off with its reason in `docs/tooling-verdicts.md`.
-- **The cause, not the symptom.** A fix removes what made the defect
-  possible. When one failure has already needed a fix, the next step
-  is not a second fix: name the cause, and replace or remove the
-  mechanism that allows it.
+- **The class, not the instance.** Every defect has a cause that
+  produced it: a shape, a missing invariant, a tool used two ways, a
+  tool that does not fit. A fix removes that cause, so that the whole
+  class cannot recur and the reported instance falls out of it. A
+  patch to the instance alone stands only when the cause is named and
+  shown to be already gone, or outside the repository's code. When
+  one failure has already needed a fix, the next step is not a second
+  fix: name the cause, and replace or remove the mechanism that
+  allows it. Removing the possibility always beats managing it.
+- **The shape before a guard.** A class is removed by changing the
+  shape that produces it. A rule or a test that detects instances is
+  a guard: it manages the class, and is named as one. A change that
+  keeps the existing shape and adds a guard, switch, skip or
+  exception to it names the shape and says why it has to stay; "it
+  is what is there" is not a reason. A check whose subject is another
+  check (that a guard is still wired in, that a name has not drifted)
+  is never the fix: it means the first mechanism can fail silently,
+  so that mechanism is reshaped until it cannot. A guard's own tests
+  are not a guard on a guard.
 - **No guard on what the org writes itself.** A check is for drift
   that happens without a bad decision. One that polices code or
   config the org writes itself guards nothing, and a shape a type
   removes needs no lint.
+- **No known gap.** A design never carries "not handled", "recorded
+  limit", "no consumer today" or "reopen when". A case the mechanism
+  cannot cover means the mechanism is wrong.
+- **Written for who uses it.** A product repository (`edtf`,
+  `iiif-server` and the like) is a tool other people use: nothing in
+  it may assume this org's names, paths or repositories, and a design
+  that satisfies only this org's current shape is a defect. The canon
+  and the belt are the org's own plumbing: they are held to the org's
+  repositories as they are, and machinery for a repository shape none
+  of them has is a defect.
 - **The files a change holds are left in their best form.** An
   issue's list names the sites that were measured, not the edge of
   the work. A sibling of a listed site, in the files the pull request
