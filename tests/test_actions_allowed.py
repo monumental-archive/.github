@@ -255,7 +255,7 @@ class Org:
         stub.write_text(
             '#!/bin/sh\n[ "$1 $2" = "api orgs/example-org/actions/permissions/'
             'selected-actions" ] || exit 9\n'
-            f"printf '%s' '{body}'\nexit {status}\n",
+            f"printf '%s' '{body}'\nexit {status}\n"
         )
         stub.chmod(0o755)
 

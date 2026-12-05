@@ -168,9 +168,7 @@ def lint(paths: list[str]) -> int:
         return 1
     errors, warnings, infos = found
     if errors + warnings + infos:
-        subprocess.run(
-            ["biome", "ci", *config, *paths],
-        )
+        subprocess.run(["biome", "ci", *config, *paths])
         findings.finding(
             "",
             f"{errors} error(s), {warnings} warning(s), {infos} info(s) — every "

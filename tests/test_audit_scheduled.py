@@ -72,7 +72,7 @@ class Scheduled:
     def workflow(self, name: str, task: str) -> None:
         """Plant a workflow whose one step runs one audit task."""
         (self.tree / ".github" / "workflows" / name).write_text(
-            f"jobs:\n  a:\n    steps:\n      - run: mise run audit:{task}\n",
+            f"jobs:\n  a:\n    steps:\n      - run: mise run audit:{task}\n"
         )
 
     def run_lint(
@@ -195,7 +195,7 @@ class OwnTasks:
     def caller(self, name: str, callee: str) -> None:
         """Plant a stub whose one job calls a canon workflow by pin."""
         (self.tree / ".github" / "workflows" / name).write_text(
-            f"jobs:\n  a:\n    uses: {CANON}/{callee}@{PIN}\n",
+            f"jobs:\n  a:\n    uses: {CANON}/{callee}@{PIN}\n"
         )
 
     def run_lint(

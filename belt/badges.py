@@ -876,9 +876,7 @@ def fix() -> int:
         return 0
     if lines is None:
         return EXIT_RED
-    Path(README).write_text(
-        spliced(text, lines),
-    )
+    Path(README).write_text(spliced(text, lines))
     count = sum(any(host in line for host in COUNTED) for line in lines)
     print(f"{FIX}: rendered {count} line(s) into README.md", flush=True)
     return 0
