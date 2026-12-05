@@ -138,16 +138,12 @@ class InventoryStepWiring:
         (stubs / "stele").write_text(
             "#!/usr/bin/env bash\n"
             f"printf '%s\\n' \"$@\" > {calls}\n"
-            + ("echo refused >&2; exit 1\n" if refuse else "echo '[\"\"]'\n"),
-            encoding="utf-8",
+            + ("echo refused >&2; exit 1\n" if refuse else "echo '[\"\"]'\n")
         )
         (stubs / "git").write_text(
-            "#!/usr/bin/env bash\n[[ $1 == log ]] && echo 1700000000\nexit 0\n",
-            encoding="utf-8",
+            "#!/usr/bin/env bash\n[[ $1 == log ]] && echo 1700000000\nexit 0\n"
         )
-        (stubs / "date").write_text(
-            "#!/usr/bin/env bash\necho 2023-11-14T22:13:20Z\n", encoding="utf-8"
-        )
+        (stubs / "date").write_text("#!/usr/bin/env bash\necho 2023-11-14T22:13:20Z\n")
         for stub in stubs.iterdir():
             stub.chmod(0o755)
         (root / ".org-canon").mkdir()
@@ -155,11 +151,11 @@ class InventoryStepWiring:
         for n in range(plans):
             leg = root / "plans" / f"sbom-plan-{n}"
             leg.mkdir(parents=True)
-            (leg / "plan.json").write_text("[]\n", encoding="utf-8")
+            (leg / "plan.json").write_text("[]\n")
         bins = root / ".bins"
         bins.mkdir()
         script = root / ".step.sh"
-        script.write_text(_block(), encoding="utf-8")
+        script.write_text(_block())
         home = root / ".home"
         home.mkdir()
         extra = {"BINARIES_DIR": str(bins)} if binaries else {}
@@ -183,9 +179,8 @@ class InventoryStepWiring:
             env=env,
             capture_output=True,
             text=True,
-            check=False,
         )
-        argv = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+        argv = calls.read_text().splitlines() if calls.exists() else []
         return result, argv, root
 
 
@@ -202,7 +197,7 @@ def inventory_step_wiring(tmp_path: Path, env: support.Env) -> InventoryStepWiri
 
 def _block() -> str:
     workflow = CANON / ".github/workflows/publish.yml"
-    lines = workflow.read_text(encoding="utf-8").splitlines()
+    lines = workflow.read_text().splitlines()
     name = f"- name: {STEP}"
     start = next(i for i, line in enumerate(lines) if line.strip() == name)
     run = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |")
@@ -233,7 +228,7 @@ def test_a_binaries_release_hands_stele_the_binaries(
     assert "--variants" not in argv
     assert argv[argv.index("--machinery-version") + 1] == "1.69.1"
     assert argv[argv.index("--created") + 1] == "2023-11-14T22:13:20Z"
-    output = (root / ".output").read_text(encoding="utf-8")
+    output = (root / ".output").read_text()
     assert output == 'list=[""]\n'
     assert "SBOM_CREATED=2023-11-14T22:13:20Z" in (root / ".env").read_text()
 

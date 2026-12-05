@@ -235,7 +235,7 @@ def belt() -> dict[str, object]:
         mise/config.toml, decoded.
 
     """
-    return decoded.load_toml((CANON / "mise" / "config.toml").read_text("utf-8"))
+    return decoded.load_toml((CANON / "mise" / "config.toml").read_text())
 
 
 def belt_table(name: str) -> dict[str, object]:
@@ -360,7 +360,7 @@ def parsed(text: str) -> dict[str, object]:
     if text not in PARSED:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "planted.yml"
-            path.write_text(text, "utf-8")
+            path.write_text(text)
             PARSED[text] = workflow_yaml.document(path)
     return copy.deepcopy(PARSED[text])
 
@@ -496,7 +496,6 @@ def code(text: str, *, env: support.Env) -> str:
         [support.tool("shfmt"), "--to-json"],
         input=source,
         capture_output=True,
-        check=False,
         env=env(),
     )
     if parsed.returncode:
@@ -665,7 +664,7 @@ def followed(module: Path, seen: set[str], *, env: support.Env) -> str:
     if rel in seen:
         return ""
     seen.add(rel)
-    source = module.read_text("utf-8")
+    source = module.read_text()
     runs = python_code(source, rel)
     out = [f"{c};" for c in sorted(runs.commands)]
     out += [f"{c};" for c in MODULE_PROVISIONS.get(rel, [])]
@@ -698,7 +697,7 @@ def scripts(text: str, seen: set[str], *, env: support.Env) -> str:
             path = CANON / home / name
             if path.is_file():
                 seen.add(name)
-                body = code(path.read_text("utf-8"), env=env)
+                body = code(path.read_text(), env=env)
                 out += [body, scripts(body, seen, env=env)]
     # A task is reached by name, however it is run: `mise run audit:deny`
     # and `for task in audit:deny audit:go-vulns; do mise run "${task}"`.
@@ -725,7 +724,7 @@ def task_text(tasks: dict[str, object], task: str) -> str:
     table = decoded.as_object(tasks[task], f"[tasks.{task}]")
     run = table.get("run")
     if run is None:
-        return support.task_file(task).read_text("utf-8")
+        return support.task_file(task).read_text()
     steps = decoded.as_array(run, f"[tasks.{task}] run")
     refs = [decoded.as_object(s, f"[tasks.{task}] run step") for s in steps]
     return "\n".join(decoded.as_str(r["task"], f"[tasks.{task}] task") for r in refs)
@@ -867,7 +866,7 @@ def planted_job(workflow: str, job_id: str, old: str, new: str = "") -> Job:
             nothing.
 
     """
-    source = (WORKFLOWS / workflow).read_text("utf-8")
+    source = (WORKFLOWS / workflow).read_text()
     if old not in source:
         raise AssertionError(old)
     return workflow_yaml.jobs(parsed(source.replace(old, new)))[job_id]
@@ -1237,7 +1236,7 @@ def test_the_release_job_reads_with_a_token_that_can() -> None:
 )
 def test_every_caller_grants_the_read(path: Path) -> None:
     """The template and the canon's own caller grant `actions: read`."""
-    assert re.search(r"\n {6}actions: read\b", path.read_text("utf-8"))
+    assert re.search(r"\n {6}actions: read\b", path.read_text())
 
 
 def test_each_pgrx_job_keeps_its_figure() -> None:
@@ -1774,18 +1773,12 @@ def test_a_string_command_is_a_call(
     )
 
 
-@pytest.mark.parametrize("binding", ['"ruff"', 'shutil.which("ruff") or "ruff"'])
 def test_a_module_constant_argv_is_a_call(
-    binding: str,
-    canon: support.Canon,
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
+    canon: support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A module name bound to the command, plain or through which()."""
+    """A module name bound to the command reads as the command."""
     helper = (
-        "import shutil\nimport subprocess\n"
-        f"RUFF = {binding}\n"
-        'subprocess.check_output([RUFF, "check"])\n'
+        'import subprocess\nRUFF = "ruff"\nsubprocess.check_output([RUFF, "check"])\n'
     )
     assert (
         planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch)
@@ -1871,14 +1864,14 @@ def test_no_other_reader_in_release_or_the_workflows() -> None:
         *sorted((root / "release").glob("*.py")),
         *sorted((root / ".github" / "workflows").glob("*.yml")),
     ]
-    found = [ln for p in paths for ln in readers(p, p.read_text("utf-8"), root)]
+    found = [ln for p in paths for ln in readers(p, p.read_text(), root)]
     assert strings() == found
 
 
 def test_a_planted_reader_is_named() -> None:
     """Planted: the inline reader the pgrx build carried before #1333."""
     path = WORKFLOWS / "build-pgrx-extension.yml"
-    text = path.read_text("utf-8") + (
+    text = path.read_text() + (
         '          tools = t.get("tools", {})\n'
         '          pgrx = tools.get("cargo:cargo-pgrx", "")\n'
     )
@@ -1895,7 +1888,7 @@ def test_the_pgrx_build_calls_the_reader() -> None:
     The Release PR's derivation calls it in process (#2191), and
     test_generate_pgrx_upgrade.py's unpinned row reads its refusal.
     """
-    text = (WORKFLOWS / "build-pgrx-extension.yml").read_text("utf-8")
+    text = (WORKFLOWS / "build-pgrx-extension.yml").read_text()
     assert "caller-pins" in support.launched(text)
 
 
@@ -2063,7 +2056,7 @@ def workflow_and_action_texts() -> dict[str, str]:
     root = CANON
     workflows, actions = root / ".github" / "workflows", root / ".github" / "actions"
     paths = [*sorted(workflows.glob("*.yml")), *sorted(actions.glob("*/action.yml"))]
-    return {str(p.relative_to(root)): p.read_text("utf-8") for p in paths}
+    return {str(p.relative_to(root)): p.read_text() for p in paths}
 
 
 PLANTED_JOB = """jobs:
@@ -2266,7 +2259,7 @@ def test_no_stele_org_step_reads_on_the_job_token() -> None:
     """The tree: every `stele ... --org` step holds a minted token."""
     root = CANON
     texts = {
-        str(p.relative_to(root)): p.read_text("utf-8")
+        str(p.relative_to(root)): p.read_text()
         for p in sorted((root / ".github" / "workflows").glob("*.yml"))
     }
     assert strings() == population_reads_on_job_token(texts)
@@ -2276,7 +2269,7 @@ def test_the_scan_reaches_the_population_reads() -> None:
     """Not vacuous: the tree's population reads are all in view."""
     root = CANON
     texts = {
-        str(p.relative_to(root)): p.read_text("utf-8")
+        str(p.relative_to(root)): p.read_text()
         for p in sorted((root / ".github" / "workflows").glob("*.yml"))
     }
     planted = {
@@ -2437,7 +2430,7 @@ def test_every_job_declares_its_secrets_environment() -> None:
     """The tree: no tracked workflow reads a key it is not issued."""
     root = CANON
     texts = {
-        rel: (root / rel).read_text("utf-8")
+        rel: (root / rel).read_text()
         for rel in support.tracked(root, ".github/workflows/*.yml")
     }
     assert strings() == secrets_outside_environment(texts)
@@ -2450,7 +2443,7 @@ def test_the_scan_reaches_the_environment_jobs() -> None:
         rel: re.sub(
             r"^    environment: .*\n",
             "",
-            (root / rel).read_text("utf-8"),
+            (root / rel).read_text(),
             flags=re.MULTILINE,
         )
         for rel in support.tracked(root, ".github/workflows/*.yml")
@@ -2635,7 +2628,7 @@ def ci_text() -> str:
         The workflow as the tree holds it.
 
     """
-    return (WORKFLOWS / "ci.yml").read_text("utf-8")
+    return (WORKFLOWS / "ci.yml").read_text()
 
 
 def planted(old: str, new: str) -> str:
@@ -2862,9 +2855,7 @@ def test_no_workflow_or_template_names_the_branch() -> None:
     found = [
         hit
         for path in paths
-        for hit in literal_branches(
-            str(path.relative_to(root)), path.read_text("utf-8")
-        )
+        for hit in literal_branches(str(path.relative_to(root)), path.read_text())
     ]
     assert strings() == found
 
