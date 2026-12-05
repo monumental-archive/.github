@@ -100,7 +100,7 @@ def providers(lock: str) -> set[str]:
     for match in PROVIDER.finditer(lock):
         # PROVIDER takes one of its two groups in every match.
         package = typed_std.group(match, 1) or typed_std.group(match, 2) or ""
-        found.add(package.rsplit("-", 1)[-1])
+        found.add(package.rpartition("-")[2])
     return found
 
 
@@ -279,8 +279,13 @@ def runner(tracked: Sequence[str]) -> str | None:
         return None
     manifest = read_manifest(decoded.load_json(Path("package.json").read_bytes()))
     lockfile = next((name for name in LOCKFILES if name in tracked), None)
-    lock = Path(lockfile).read_text(encoding="utf-8") if lockfile else ""
-    if RUNNER.search(lock):
+    lock = (
+        lockfile
+        and Path(lockfile).read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+        )
+    )
+    if lock and RUNNER.search(lock):
         found = providers(lock)
         provider = found.pop() if len(found) == 1 else ("both" if found else "none")
         return f"vitest {provider}"
@@ -322,13 +327,14 @@ def main(argv: list[str]) -> int:
     named.add_argument("tracked", nargs="*", metavar="TRACKED")
     measuring = modes.add_parser("measured-run", help="the command, measured")
     measuring.add_argument("directory", metavar="DIRECTORY")
-    measuring.add_argument(
-        "--tracked", nargs="*", default=list[str](), metavar="TRACKED"
-    )
+    measuring.add_argument("--tracked", nargs="*", default=list[str]())
     measuring.add_argument(
         "command", nargs="*", metavar="COMMAND", help="after --: the test command"
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     if args.mode == "measured-run":
         return answer_measured(args.directory, args.tracked, args.command)
     try:
