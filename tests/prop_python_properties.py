@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from hypothesis import settings
+from hypothesis import example, settings
 from hypothesis import strategies as st
 
 from belt import findings
@@ -134,10 +134,12 @@ def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) 
 
 
 @given(st.text(max_size=4))
+@example("²")
+@example("¹")
 def test_workers_are_a_positive_number_or_the_cores(named: str) -> None:
     """ORG_TEST_WORKERS when positive digits, else the cores, at most eight."""
     got = property_runner.workers({property_runner.WORKERS: named})
-    if named.isdigit() and int(named) > 0:
+    if named.isdecimal() and int(named) > 0:
         assert got == int(named)
     else:
         assert got == min(os.cpu_count() or 1, property_runner.MAX_WORKERS)

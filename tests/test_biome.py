@@ -386,3 +386,92 @@ def test_fix_s_status_is_biome_s(tree: Tree, capfd: pytest.CaptureFixture[str]) 
     out, _err = capfd.readouterr()
     assert status == REFUSED
     assert out.splitlines()[-1] == "stub biome: --config-path --write"
+
+
+# Counts that cancel under a sign flipped still fail (#1872).
+@pytest.mark.parametrize(
+    ("summary", "said"),
+    [
+        pytest.param({"errors": 1, "warnings": 0, "infos": 1}, "1 error(s), 0", id="+"),
+        pytest.param({"errors": 0, "warnings": 1, "infos": 1}, "0 error(s), 1", id="-"),
+    ],
+)
+def test_every_severity_adds_to_the_red(
+    summary: dict[str, int],
+    said: str,
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The three counts are summed; none is taken from another."""
+    tree.plant({"a.ts": SOURCE})
+    report: dict[str, object] = {"summary": summary}
+    tree.stub(json.dumps(report), 0)
+    status = tree.run("lint")
+    _out, err = capfd.readouterr()
+    assert status == 1
+    assert err.splitlines()[0].startswith(f"lint:biome: {said} warning(s)"), err
+
+
+def test_the_run_names_biome_by_its_path_on_path(tree: Tree) -> None:
+    """The biome PATH holds is the one run, by its full path."""
+    tree.stub("", 0)
+    assert biome.executable() == str(tree.root.parent / "tree-stubs" / "biome")
+
+
+def test_with_no_biome_on_path_the_run_names_it_bare(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start then fails by biome's own name."""
+    monkeypatch.setenv("PATH", str(tree.root / "nothing"))
+    assert biome.executable() == "biome"
+
+
+def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """Its prog and its one-line description."""
+    with pytest.raises(SystemExit) as exited:
+        biome.main(["--help"])
+    assert exited.value.code == 0
+    out, _err = capfd.readouterr()
+    assert out.startswith("usage: belt biome [-h] --org ORG --domains DOMAINS"), out
+    assert "biome against the org's generated config" in out.splitlines()
+
+
+FLAGS = {"--org": "biome-org.json", "--domains": "biome-domains.tsv"}
+FLAGS |= {"--nursery": "biome-nursery-domains.tsv"}
+
+
+@pytest.mark.parametrize(
+    ("argv", "said"),
+    [
+        pytest.param(
+            ["check", *(a for f, n in FLAGS.items() for a in (f, str(BELT / n)))],
+            "argument mode: invalid choice: 'check' (choose from 'lint', 'fix')",
+            id="mode",
+        ),
+        *(
+            pytest.param(
+                [
+                    "lint",
+                    *(a for f, n in FLAGS.items() if f != flag for a in (f, n)),
+                ],
+                f"the following arguments are required: {flag}",
+                id=flag,
+            )
+            for flag in FLAGS
+        ),
+    ],
+)
+def test_a_usage_error_is_argparse_s(
+    argv: list[str], said: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A mode not lint or fix, and each config flag missing.
+
+    In a tree biome has nothing to read, so a parser that let one
+    through would skip clean rather than touch the suite's checkout.
+    """
+    tree.plant({"README.md": "x\n"})
+    with pytest.raises(SystemExit) as exited:
+        biome.main(argv)
+    assert exited.value.code == support.USAGE
+    _out, err = capfd.readouterr()
+    assert err.splitlines()[-1] == f"belt biome: error: {said}"

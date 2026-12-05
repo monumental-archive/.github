@@ -508,7 +508,7 @@ def meet():
         if (meet / "broken").exists():
             OUTCOME.append("rendezvous broken")
             raise RuntimeError(OUTCOME[0])
-        met = sum(1 for p in meet.iterdir() if p.name.isdigit())
+        met = sum(1 for p in meet.iterdir() if p.name.isdecimal())
         if met >= parties:
             OUTCOME.append("")
             return
@@ -537,7 +537,7 @@ def pids(meet: dict[str, str]) -> set[str]:
 
     """
     where = Path(meet["PLANT_MEET"])
-    return {p.name for p in where.iterdir() if p.name.isdigit()}
+    return {p.name for p in where.iterdir() if p.name.isdecimal()}
 
 
 class FanOut:
@@ -829,20 +829,31 @@ def test_more_workers_than_one_spread_the_files(
     assert run_[run_.index("-n") + 1] == "2"
 
 
-@pytest.mark.parametrize("named", ["", "0", "x"])
+@pytest.mark.parametrize("named", ["", "0", "x", "²"])
 def test_workers_default_to_the_cores_at_most_eight(named: str) -> None:
-    """ORG_TEST_WORKERS unset, zero or not a number: the cores, capped."""
+    """ORG_TEST_WORKERS unset, zero or not a number: the cores, capped.
+
+    `²` is a digit `int()` refuses (#2422).
+    """
     cores = min(os.cpu_count() or 1, property_runner.MAX_WORKERS)
     assert property_runner.workers({property_runner.WORKERS: named}) == cores
 
 
+@pytest.mark.parametrize("environ", [{}, {"ORG_PROPERTY_SEED": "²"}])
 def test_an_audit_with_no_seed_chooses_and_prints_one(
-    labelled: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+    environ: dict[str, str],
+    labelled: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """No ORG_PROPERTY_SEED: a seed is drawn, printed, and handed to pytest."""
+    """No seed, or one that is no number: one is drawn, printed, handed on.
+
+    `²` is a digit `int()` refuses (#2422).
+    """
     stub = Pytest((0, []), (0, []))
     labelled("audit")
-    status = property_runner.run("audit", [Path("prop_x.py")], {}, pytest_main=stub)
+    status = property_runner.run(
+        "audit", [Path("prop_x.py")], environ, pytest_main=stub
+    )
     out = capfd.readouterr().out
     assert status == 0
     seed = re.fullmatch(

@@ -70,7 +70,7 @@ def not_digits(field: str) -> bool:
         True for a field that is not a number.
 
     """
-    return not (field.isascii() and field.isdigit())
+    return not (field.isascii() and field.isdecimal())
 
 
 STRANGER = st.text(
@@ -130,7 +130,7 @@ def test_targets(cls: str, data: st.DataObject) -> None:
         patched.setenv("MISE_TASK_NAME", "")
         patched.setenv("ORG_FINDINGS", "")
         patched.setattr(sys, "argv", ["matrix.py"])
-        code = matrix.main(["targets", cls, request])
+        code = matrix.main(["targets", cls, "--", request])
     out, err = stdout.getvalue(), stderr.getvalue()
     assert code == 0, err
     assert expected(out) == fields
@@ -148,7 +148,7 @@ def test_majors(majors: list[str], data: st.DataObject) -> None:
         patched.setenv("MISE_TASK_NAME", "")
         patched.setenv("ORG_FINDINGS", "")
         patched.setattr(sys, "argv", ["matrix.py"])
-        code = matrix.main(["pgrx-images", spaced(data, majors)])
+        code = matrix.main(["pgrx-images", "--", spaced(data, majors)])
     out, err = stdout.getvalue(), stderr.getvalue()
     assert code == 0, err
     assert expected(out) == majors
@@ -157,6 +157,8 @@ def test_majors(majors: list[str], data: st.DataObject) -> None:
 # V: the first field nobody tabled is the one the refusal names.
 @given(CLASS, STRANGER, st.data())
 @example("go-binary", "linux-386", None)
+@example("go-binary", "-=", None)
+@example("go-binary", "-:", None)
 def test_unknown_target(cls: str, stranger: str, data: st.DataObject | None) -> None:
     """Known fields around it do not hide it."""
     runners, hint = matrix.TARGETS[cls]
@@ -173,7 +175,7 @@ def test_unknown_target(cls: str, stranger: str, data: st.DataObject | None) -> 
         patched.setenv("MISE_TASK_NAME", "")
         patched.setenv("ORG_FINDINGS", "")
         patched.setattr(sys, "argv", ["matrix.py"])
-        code = matrix.main(["targets", cls, request])
+        code = matrix.main(["targets", cls, "--", request])
     out, err = stdout.getvalue(), stderr.getvalue()
     assert (code, out, err) == (
         1,

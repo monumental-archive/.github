@@ -236,14 +236,15 @@ def toolchains(listing: object) -> list[Toolchain]:
 def digits(text: str) -> bool:
     """Say whether text is a run of ASCII digits.
 
-    `str.isdigit` also accepts `²` and other digits `int()` refuses
-    (#1555: `1.2.²` raised ValueError), and no version spells one.
+    `str.isdecimal` alone also accepts `٣` and the other non-ASCII
+    decimal digits, and no version spells one (#1555: `1.2.²` passed
+    `isdigit` and `int()` raised ValueError).
 
     Returns:
         True for one or more of 0-9 and nothing else.
 
     """
-    return text.isascii() and text.isdigit()
+    return text.isascii() and text.isdecimal()
 
 
 def parse_version(raw: str) -> tuple[int, int, int] | None:

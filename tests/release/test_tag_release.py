@@ -490,3 +490,12 @@ def test_version_order_is_numeric() -> None:
         "v1.9.0",
         "v1.10.0",
     ]
+
+
+def test_a_digit_int_refuses_is_no_number_in_a_tag() -> None:
+    """`²` is a digit `int()` refuses: read as text, not a number (#2422)."""
+    assert tag_release.version_key("v1.²") == (1,)
+    assert sorted(["v1.0", "v1.²"], key=tag_release.version_key) == [
+        "v1.²",
+        "v1.0",
+    ]

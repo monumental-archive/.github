@@ -445,3 +445,38 @@ def test_no_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     assert err.splitlines()[-1] == (
         "belt bestpractices-lint: error: the following arguments are required: FILE"
     )
+
+
+def test_help_names_the_command_and_its_file(capfd: pytest.CaptureFixture[str]) -> None:
+    """The module's first line describes it; FILE is a tracked file."""
+    with pytest.raises(SystemExit) as exited:
+        bestpractices_lint.main(["--help"])
+    assert exited.value.code == 0
+    out, _err = capfd.readouterr()
+    said = " ".join(out.split())
+    assert said.startswith("usage: belt bestpractices-lint [-h] FILE [FILE ...] ")
+    assert " Hold each `.bestpractices.json` to what the badge app reads " in said
+    assert " FILE a tracked file " in said
+
+
+# The verdict on one file is False itself, by each rule (#1872).
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        pytest.param('{"OSPS-AC-01.01_status": "Met"}', ".bestpractices.json", id="ID"),
+        pytest.param('{"x": "' + "a" * 100_000 + '"}', ".bestpractices.json", id="big"),
+        pytest.param(planted({"dco_justification": None}), STUB_PATH, id="unsourced"),
+    ],
+)
+def test_a_red_file_is_judged_false(tree: Tree, text: str, name: str) -> None:
+    """Not merely falsy: the verdict is a bool."""
+    path = tree.plant(text, name)
+    tree.monkeypatch.chdir(tree.root)
+    assert bestpractices_lint.judged(path, CANON_URL) is False
+
+
+@pytest.mark.parametrize("canon_url", [CANON_URL, "X"])
+def test_a_missing_justification_cites_no_url(canon_url: str) -> None:
+    """No justification is no text at all, so it holds no URL, any URL."""
+    answers: dict[str, str | None] = {"dco_status": "Met"}
+    assert bestpractices_lint.unsourced(answers, canon_url) == ["dco"]

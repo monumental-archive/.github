@@ -116,7 +116,7 @@ def gh(*args: str) -> str | None:
     )
     if done.returncode != 0:
         return None
-    return done.stdout.decode("utf-8", "replace")
+    return done.stdout.decode(errors="replace")
 
 
 def exists(path: str) -> bool:
@@ -139,7 +139,7 @@ def unbase64(text: str | None) -> str:
     if not text:
         return ""
     try:
-        return base64.b64decode(text).decode("utf-8", "replace")
+        return base64.b64decode(text).decode(errors="replace")
     except ValueError:
         return ""
 
@@ -155,7 +155,7 @@ def cache_age(headers: str) -> tuple[int | None, int | None]:
     age: int | None = None
     life: int | None = None
     for raw in headers.splitlines():
-        line = raw.removesuffix("\r").lower()
+        line = raw.lower()
         if line.startswith("http/"):
             age, life = None, None
         found = AGE.fullmatch(line)
@@ -251,8 +251,8 @@ def ask(agent: str, *args: str) -> Answer:
             )
         except OSError:
             return Answer(code="", body="")
-        headers = Path(dump.name).read_bytes().decode("utf-8", "replace")
-    out = done.stdout.decode("utf-8", "replace")
+        headers = Path(dump.name).read_bytes().decode(errors="replace")
+    out = done.stdout.decode(errors="replace")
     body, _, code = out.rpartition("\n")
     stale, age = cache_age(headers)
     old = age if age is not None and age > AUDIT_WEEK else None
@@ -419,8 +419,8 @@ def link_target(body: str, url: str) -> str:
     for line in body.split("\n"):
         at = line.find(needle)
         if at >= 0:
-            target = line[at + len(needle) :].split(")", 1)[0]
-            return target.split("#", 1)[0].removeprefix("./")
+            target = line[at + len(needle) :].partition(")")[0]
+            return target.partition("#")[0].removeprefix("./")
     return ""
 
 
@@ -530,14 +530,13 @@ class Walk:
         for line in text.splitlines():
             if line.startswith("#"):
                 continue
-            parts = line.split(None, 1)
-            if not parts:
-                continue
-            state = parts[1].strip() if len(parts) > 1 else ""
-            if state == "pending":
-                say(f"{repo}: {parts[0]} pending a human step (declared)")
-            elif state == "exemplary":
-                say(f"{repo}: {parts[0]} exemplary, no data by construction (declared)")
+            match line.split():
+                case [name, "pending"]:
+                    say(f"{repo}: {name} pending a human step (declared)")
+                case [name, "exemplary"]:
+                    say(f"{repo}: {name} exemplary, no data by construction (declared)")
+                case _:
+                    pass
 
     def _shield(self, repo: str, url: str, urls: list[str], readme: str) -> None:
         """Judge one shield by its issuer."""
@@ -559,58 +558,53 @@ class Walk:
         bp = r"https://(?:www\.)?bestpractices\.dev/projects/.*"
         return [
             (
-                re.compile(re.escape(self.scorecard) + r"/.*/badge", re.DOTALL),
+                re.compile(re.escape(self.scorecard) + r"/.*/badge"),
                 self._score,
             ),
-            (re.compile(bp + r"/badge", re.DOTALL), self._best_practices),
-            (re.compile(bp + r"/baseline", re.DOTALL), self._baseline),
+            (re.compile(bp + r"/badge"), self._best_practices),
+            (re.compile(bp + r"/baseline"), self._baseline),
             (
-                re.compile(r"https://api\.reuse\.software/badge/.*", re.DOTALL),
+                re.compile(r"https://api\.reuse\.software/badge/.*"),
                 self._reuse,
             ),
             (
-                re.compile(r"https://img\.shields\.io/endpoint\?url=.*", re.DOTALL),
+                re.compile(r"https://img\.shields\.io/endpoint\?url=.*"),
                 self._level,
             ),
             (
                 re.compile(
                     re.escape(self.actions) + r"/.*/actions/workflows/.*/badge\.svg",
-                    re.DOTALL,
                 ),
                 self._workflow,
             ),
             (
-                re.compile(
-                    r"https://img\.shields\.io/badge/fair--software\.eu-.*", re.DOTALL
-                ),
+                re.compile(r"https://img\.shields\.io/badge/fair--software\.eu-.*"),
                 self._fair,
             ),
-            (re.compile(r"https://zenodo\.org/badge/DOI/.*", re.DOTALL), self._doi),
+            (re.compile(r"https://zenodo\.org/badge/DOI/.*"), self._doi),
             (
                 re.compile(
                     r"https://img\.shields\.io/(?:crates/v|docsrs)/.*",
-                    re.DOTALL,
                 ),
                 self._crate,
             ),
-            (re.compile(r"https://img\.shields\.io/npm/v/.*", re.DOTALL), self._npm),
-            (re.compile(re.escape(self.ghcr) + r".*", re.DOTALL), self._package),
+            (re.compile(r"https://img\.shields\.io/npm/v/.*"), self._npm),
+            (re.compile(re.escape(self.ghcr) + r".*"), self._package),
             (
                 re.compile(
                     re.escape(self.codecov) + r"/.*/graph/badge\.svg",
-                    re.DOTALL,
                 ),
                 self._coverage,
             ),
             (
-                re.compile(r"https://img\.shields\.io/github/v/release/.*", re.DOTALL),
+                re.compile(r"https://img\.shields\.io/github/v/release/.*"),
                 self._release,
             ),
             (
-                re.compile(r"https://img\.shields\.io/badge/licen.e-.*", re.DOTALL),
+                re.compile(r"https://img\.shields\.io/badge/licen.e-.*"),
                 self._licence,
             ),
-            (re.compile(r"https://img\.shields\.io/badge/.*", re.DOTALL), self._static),
+            (re.compile(r"https://img\.shields\.io/badge/.*"), self._static),
         ]
 
     def _score(self, repo: str, url: str, _urls: list[str], _readme: str) -> None:
@@ -622,7 +616,7 @@ class Walk:
         document = answer.json()
         score = scalar(document.get("score"))
         # The result dates itself; printed, never judged here (#1649).
-        dated = scalar(document.get("date")).split("T", 1)[0]
+        dated = scalar(document.get("date")).partition("T")[0]
         date = f"result of {dated}" if dated else ""
         floor = self._floor(repo)
         heard = answer.heard(score)
@@ -787,7 +781,7 @@ class Walk:
         branch is read from the API, never assumed main.
         """
         rest = url.removeprefix(f"{self.actions}/")
-        target = rest.split("/", 1)[0]
+        target = rest.partition("/")[0]
         name = rest.rsplit("/workflows/", 1)[1].removesuffix("/badge.svg")
         branch = (
             gh(
@@ -835,14 +829,17 @@ class Walk:
         here (#316 addendum E).
         """
         dots = url.split("fair--software.eu-", 1)[1].rsplit("-", 1)[0]
-        listed = "\n".join(urls)
-        registry = FULL_DOT if REGISTRY.search(listed) else EMPTY_DOT
+        registry = FULL_DOT if any(REGISTRY.search(url) for url in urls) else EMPTY_DOT
         citation = (
             FULL_DOT
             if exists(f"repos/{self.owner}/{repo}/contents/CITATION.cff")
             else EMPTY_DOT
         )
-        checklist = FULL_DOT if "bestpractices.dev/projects/" in listed else EMPTY_DOT
+        checklist = (
+            FULL_DOT
+            if any("bestpractices.dev/projects/" in url for url in urls)
+            else EMPTY_DOT
+        )
         expect = f"{FULL_DOT}%20{FULL_DOT}%20{registry}%20{citation}%20{checklist}"
         if dots != expect:
             self.fail(
@@ -871,7 +868,7 @@ class Walk:
 
     def _crate(self, repo: str, url: str, _urls: list[str], _readme: str) -> None:
         """Ask crates.io whether the crate exists."""
-        name = url.rsplit("/", 1)[-1].removesuffix(".svg")
+        name = url.rpartition("/")[2].removesuffix(".svg")
         answer = self.ask(f"https://crates.io/api/v1/crates/{name}")
         heard = answer.heard(answer.code)
         if heard == "200":
@@ -901,7 +898,7 @@ class Walk:
         endpoint 401s even for public containers, so this goes through
         gh; the cron token carries packages: read for it.
         """
-        image = url.removeprefix(self.ghcr).split("-blue", 1)[0].replace("--", "-")
+        image = url.removeprefix(self.ghcr).partition("-blue")[0].replace("--", "-")
         if not exists(f"orgs/{self.owner}/packages/container/{image}"):
             self.fail(
                 repo, f"ghcr: package '{image}' does not exist in the org registry"
@@ -922,9 +919,8 @@ class Walk:
         branch names it; otherwise the branch is the forge's default.
         """
         rest = url.removeprefix(f"{self.codecov}/")
-        branch = rest.split("/branch/", 1)[1] if "/branch/" in rest else ""
-        branch = branch.split("/", 1)[0]
-        name = rest.split("/", 1)[0]
+        branch = rest.partition("/branch/")[2].partition("/")[0]
+        name = rest.partition("/")[0]
         if not branch:
             branch = (
                 gh(
@@ -949,8 +945,8 @@ class Walk:
             )
             or ""
         ).strip()
-        sha = head.split("\t", 1)[0]
-        at = head.rsplit("\t", 1)[-1]
+        sha = head.partition("\t")[0]
+        at = head.rpartition("\t")[2]
         now = int(time.time())
         answer = self.ask(f"{self.codecov_api}/{name}/branches/{branch}")
         document = answer.json()
@@ -990,7 +986,7 @@ class Walk:
         no.
         """
         named = url.removeprefix("https://img.shields.io/github/v/release/")
-        named = named.split("?", 1)[0]
+        named = named.partition("?")[0]
         if named != f"{self.owner}/{repo}":
             self.fail(repo, f"release: the shield names {named}, not this repository")
         elif not exists(f"repos/{named}/releases/latest"):
@@ -1010,7 +1006,8 @@ class Walk:
         """
         expr = re.sub(r"^https://img\.shields\.io/badge/licen.e-", "", url)
         expr = expr.rsplit("-", 1)[0].replace("--", "-")
-        for escaped in ("%20", "%28", "%29", "(", ")"):
+        # A bare `)` would have ended the README's image, so only `(` comes bare.
+        for escaped in ("%20", "%28", "%29", "("):
             expr = expr.replace(escaped, " ")
         named = [ident for ident in expr.split() if ident not in {"OR", "AND", "WITH"}]
         missing = [
@@ -1109,7 +1106,7 @@ def walk(owner: str) -> int:
     )
     if listing.returncode != 0:
         return listing.returncode
-    for repo in listing.stdout.decode("utf-8", "replace").splitlines():
+    for repo in listing.stdout.decode(errors="replace").splitlines():
         run.repo(repo)
     if run.failed:
         findings.finding(

@@ -18,6 +18,7 @@ serves them by.
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
@@ -542,3 +543,303 @@ def test_an_unreadable_file_is_red(capfd: pytest.CaptureFixture[str]) -> None:
         assert drift.compare(handle.name, REPO, ID, "{}") == 1
         err = capfd.readouterr().err
     assert " is not JSON: " in err
+
+
+# The leg in this process (#1872): the rows above run it as a child,
+# which runs the tracked belt, so these call `main` itself, with a
+# stand-in curl first on PATH that logs every argument it was given.
+ASKED = [
+    "-s",
+    *("--retry", "3", "--retry-all-errors", "--retry-delay", "2"),
+    *("--max-time", "30"),
+    *("-H", f"User-Agent: audit:bestpractices ({REPO})"),
+    *("-w", "\n%{http_code}"),
+    URL,
+]
+FETCHER = """\
+import json, os, sys
+with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+sys.stdout.write(os.environ["STUB_OUT"])
+sys.exit(int(os.environ["STUB_RC"]))
+"""
+
+
+class Site:
+    """A planted repository and the stand-in curl that answers for the site."""
+
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Plant the canon's answers and the README; put the stub on PATH."""
+        self.root = root
+        self.monkeypatch = monkeypatch
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        self.curl = bin_dir / "curl"
+        self.curl.write_text(f"#!{sys.executable}\n{FETCHER}", encoding="utf-8")
+        self.curl.chmod(0o755)
+        self.log = root / "log"
+        (root / ".bestpractices.json").write_text(
+            json.dumps(ANSWERS, indent=2) + "\n", encoding="utf-8"
+        )
+        (root / "README.md").write_text(README, encoding="utf-8")
+        monkeypatch.setenv("PATH", str(bin_dir))
+        monkeypatch.setenv("STUB_LOG", str(self.log))
+        monkeypatch.chdir(root)
+        self.serve(json.dumps(published()) + "\n200")
+
+    def serve(self, out: str, status: int = 0) -> None:
+        """Have curl print `out` and exit `status`."""
+        self.monkeypatch.setenv("STUB_OUT", out)
+        self.monkeypatch.setenv("STUB_RC", str(status))
+
+    def asked(self) -> list[object]:
+        """Read every argument list curl was given, in order.
+
+        Returns:
+            One list per call.
+
+        """
+        if not self.log.exists():
+            return []
+        lines = self.log.read_text(encoding="utf-8").splitlines()
+        return [decoded.load_json(line) for line in lines]
+
+
+@fixture
+def site(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]
+) -> Site:
+    """Give a row a planted repository and site, run as the task.
+
+    Returns:
+        The site.
+
+    """
+    as_task("audit:bestpractices")
+    return Site(tmp_path, monkeypatch)
+
+
+def audited(site: Site, readme: str = "README.md") -> int:
+    """Run the leg's command as the task file does.
+
+    Returns:
+        Its status.
+
+    """
+    del site
+    return drift.main([".bestpractices.json", REPO, readme])
+
+
+def test_in_process_a_matching_entry_passes(
+    site: Site, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One ask, by curl, identified and retried; the match said."""
+    status = audited(site)
+    said = f"{LABEL}: the published entry matches .bestpractices.json\n"
+    assert (status, *capfd.readouterr()) == (0, said, "")
+    assert site.asked() == [ASKED]
+
+
+@pytest.mark.parametrize(
+    ("edit", "lines"),
+    [
+        pytest.param(
+            {"test_most_status": "Unmet"},
+            ['test_most: status "Unmet" on the site, "Met" in the file'],
+            id="a status",
+        ),
+        pytest.param(
+            {"test_most_status": None},
+            ['test_most: status absent on the site, "Met" in the file'],
+            id="a status absent",
+        ),
+        pytest.param(
+            {
+                "dynamic_analysis_status": "Unmet",
+                "dynamic_analysis_justification": "Not met.",
+            },
+            [
+                (
+                    'dynamic_analysis: status "Unmet" on the site, "Met" in the file;'
+                    " justification differs"
+                )
+            ],
+            id="both fields",
+        ),
+    ],
+)
+def test_in_process_a_drift_is_red_with_the_step(
+    edit: dict[str, object],
+    lines: list[str],
+    site: Site,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each criterion named, then the step the red asks for."""
+    site.serve(json.dumps(published(edit)) + "\n200")
+    status = audited(site)
+    said = f"{LABEL}: the published entry differs from .bestpractices.json:\n"
+    said += "".join(f"  {line}\n" for line in lines) + STEP
+    assert (status, *capfd.readouterr()) == (1, "", said)
+
+
+@pytest.mark.parametrize(
+    ("out", "code"),
+    [
+        pytest.param("busy\n503", "503", id="a refusal"),
+        pytest.param("", "none", id="nothing at all"),
+    ],
+)
+def test_in_process_an_issuer_that_does_not_answer_is_red_not_drift(
+    out: str, code: str, site: Site, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The status, or none, is named; no answer is judged."""
+    site.serve(out)
+    status = audited(site)
+    said = (
+        f"audit:bestpractices: {REPO}: {URL} did not answer — HTTP {code},"
+        " a question unanswered, not a drift\n"
+    )
+    assert (status, *capfd.readouterr()) == (1, "", said)
+
+
+def test_in_process_an_answer_not_an_object_is_red(
+    site: Site, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The site's answer is named as the site's."""
+    site.serve("[]\n200")
+    status = audited(site)
+    said = f"{LABEL}: the site's answer is not a JSON object\n"
+    assert (status, *capfd.readouterr()) == (1, "", said)
+
+
+def test_in_process_two_entries_on_one_readme_are_red(
+    site: Site, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Named under the repository, with both entries; nothing asked."""
+    (site.root / "README.md").write_text(
+        README + README.replace(ID, "16735"), encoding="utf-8"
+    )
+    status = audited(site)
+    said = (
+        f"audit:bestpractices: {REPO}: cannot tell which entry to compare\n"
+        f"  README shields name more than one entry: {ID}, 16735\n"
+    )
+    assert (status, *capfd.readouterr()) == (1, "", said)
+    assert site.asked() == []
+
+
+@pytest.mark.parametrize(
+    ("text", "readme"),
+    [
+        pytest.param("# example\n", "README.md", id="no shield"),
+        pytest.param(README, "", id="no README"),
+    ],
+)
+def test_in_process_no_shield_is_skipped_by_name(
+    text: str, readme: str, site: Site, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing to compare, said on stdout; nothing asked."""
+    (site.root / "README.md").write_text(text, encoding="utf-8")
+    status = audited(site, readme)
+    said = f"audit:bestpractices: {REPO}: {SKIPPED}\n"
+    assert (status, *capfd.readouterr()) == (0, said, "")
+    assert site.asked() == []
+
+
+def test_help_names_the_command_and_its_arguments(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Its prog, the module's first line, and each argument's help."""
+    with pytest.raises(SystemExit) as exited:
+        drift.main(["--help"])
+    assert exited.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said.startswith("usage: belt bestpractices-drift [-h] file repo readme ")
+    assert (
+        " Compare a published Best Practices entry with the file it is answered from. "
+    ) in said
+    assert (
+        " file the repository's .bestpractices.json"
+        " repo the repository, for the findings"
+        " readme the tracked README, or empty for none "
+    ) in said
+
+
+# The fetch, read back (#1872).
+@pytest.mark.parametrize(
+    ("out", "status", "read"),
+    [
+        pytest.param('{"a":\n"b"}\n200', 0, ("200", '{"a":\n"b"}'), id="a body"),
+        pytest.param("\n000", 7, ("000", ""), id="curl failed"),
+    ],
+)
+def test_the_fetch_splits_the_status_from_the_last_line(
+    out: str, status: int, read: tuple[str, str], site: Site
+) -> None:
+    """The status is after the last newline; the body keeps its own."""
+    site.serve(out, status)
+    assert drift.fetch(URL, REPO) == read
+    assert site.asked() == [ASKED]
+
+
+@pytest.mark.usefixtures("_set_up_test_helper")
+def test_shown_writes_a_status_as_json_or_absent() -> None:
+    """None is `absent`; a string is quoted as JSON quotes it."""
+    assert (drift.shown(None), drift.shown("Met")) == ("absent", '"Met"')
+
+
+@pytest.mark.usefixtures("_set_up_test_helper")
+def test_a_comment_inside_a_shield_is_cut_to_nothing() -> None:
+    """The comment is removed, not replaced, so the shield it split is live."""
+    readme = f"![b](https://www.bestpractices.dev/projects/{ID[:2]}<!-- x -->{ID[2:]}"
+    assert drift.project(readme + "/badge)\n") == (ID, None)
+
+
+@pytest.mark.usefixtures("_set_up_test_helper")
+def test_two_entries_are_named_in_number_order() -> None:
+    """9 before 10, as numbers sort."""
+    readme = "".join(
+        f"![b](https://bestpractices.dev/projects/{n}/badge)\n" for n in ("10", "9")
+    )
+    said = "README shields name more than one entry: 9, 10"
+    assert drift.project(readme) == (None, said)
+
+
+@pytest.mark.usefixtures("_set_up_test_helper")
+def test_drift_passes_over_a_key_that_is_not_an_answer() -> None:
+    """A key not `_status` or `_justification` ends nothing."""
+    answers: dict[str, str | None] = {"name": "x", "a_status": "Met"}
+    said = 'a: status absent on the site, "Met" in the file'
+    assert drift.drift(answers, {}) == [said]
+
+
+@pytest.mark.usefixtures("_set_up_test_helper")
+@pytest.mark.parametrize(
+    ("key", "named"),
+    [
+        pytest.param("test_most_status", "test_most_status", id="plain"),
+        pytest.param(
+            "osps_ac_01_01_justification", "OSPS-AC-01.01_justification", id="Baseline"
+        ),
+    ],
+)
+def test_published_refuses_a_site_answer_not_a_string(key: str, named: str) -> None:
+    """The refusal names the key under the site's name."""
+    entry: dict[str, object] = {named: 3}
+    said = f"the site's answer: {named} is not a string or null"
+    with pytest.raises(decoded.UndecodableError) as refused:
+        drift.published(entry, [key])
+    assert str(refused.value) == said
+
+
+@pytest.mark.usefixtures("_set_up_test_helper")
+def test_an_unreadable_file_is_named_by_its_path(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The file that is not JSON is the one named."""
+    with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as handle:
+        handle.write("{")
+        handle.flush()
+        assert drift.compare(handle.name, REPO, ID, "{}") == 1
+        err = capfd.readouterr().err
+    assert err.startswith(f"{LABEL}: {handle.name} is not JSON: "), err
