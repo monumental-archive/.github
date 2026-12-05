@@ -794,7 +794,9 @@ at 81 could not merge. `hard_line_length` is the knob that makes 72
 literal for everyone; it is deliberately unset (a human subject ending
 in a URL has an excuse). A bot's title is not held to the gate at all:
 the squash-message step skips a pull request a bot authored, because
-the bot regenerates its title and nobody present can fix it (#576).
+the bot regenerates its title and nobody present can fix it (#576),
+and in the merge queue `lint:commits` skips a squash commit whose
+author is a GitHub App, judging the entry's own commits alone (#2454).
 
 **Duplicate-version skips now expire** (#445). cargo-deny is silent about
 a `skip`/`skip-tree` entry that matches nothing, so an exception written
