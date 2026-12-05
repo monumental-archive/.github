@@ -105,17 +105,17 @@ class Reader:
             self.say(where, NO_CACHE)
         if self.instep and default and not self.auth:
             self.say(where, DEFAULT.format(self.dfltkind))
-        self.instep = False
-        self.has_dflt = False
-        self.has_false = False
-        self.has_cache = False
-        self.auth = False
+        self.instep = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+        self.has_dflt = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+        self.has_false = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+        self.has_cache = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+        self.auth = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
 
     def start(self) -> None:
         """Begin a file: close the last file's step, forget its block."""
         self.endstep()
         self.blkstart = 0
-        self.blkmark = False
+        self.blkmark = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
 
     def line(self, name: str, number: int, text: str) -> None:
         """Read one line of the file `name`."""
@@ -123,8 +123,8 @@ class Reader:
         if BLANK.fullmatch(text):
             if self.blkmark:
                 self.say(f"{name}:{self.blkstart}", NO_STEP)
-            self.blkstart = 0
-            self.blkmark = False
+            self.blkstart = 0  # pragma: no mutate -- None is falsy as 0 is; every read is a truth test
+            self.blkmark = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
             return
         if COMMENT.match(text):
             if not self.blkstart:
@@ -139,7 +139,7 @@ class Reader:
         if self.blkmark and not newauth:
             self.say(f"{name}:{self.blkstart}", NO_STEP)
         self.blkstart = 0
-        self.blkmark = False
+        self.blkmark = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
         if isstep:
             self.endstep()
             self.instep = True

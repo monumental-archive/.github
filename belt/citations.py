@@ -86,7 +86,7 @@ class Network:
             [self.gh, "api", f"orgs/{owner}/repos", "--paginate", "--jq", ".[].name"],
             capture_output=True,
             text=True,
-            check=False,
+            check=False,  # pragma: no mutate -- a None or absent check is False too
         )
         if done.returncode != 0:
             return None
@@ -104,7 +104,7 @@ class Network:
             [self.git, "ls-remote", "--tags", url, "v[0-9]*"],
             capture_output=True,
             text=True,
-            check=False,
+            check=False,  # pragma: no mutate -- a None or absent check is False too
         )
         found = (TAG_REF.search(line) for line in done.stdout.splitlines())
         return {m.group(1) for m in found if m is not None}
@@ -120,7 +120,7 @@ class Network:
         done = subprocess.run(
             [self.gh, "api", endpoint, "--jq", ".id"],
             capture_output=True,
-            check=False,
+            check=False,  # pragma: no mutate -- a None or absent check is False too
         )
         return done.returncode == 0
 

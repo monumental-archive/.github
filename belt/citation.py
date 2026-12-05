@@ -103,7 +103,7 @@ def last_commit_date() -> str:
         [GIT, "log", "-1", "--format=%cs"],
         capture_output=True,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     if done.returncode == 0:
         return done.stdout.strip()
