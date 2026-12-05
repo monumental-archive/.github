@@ -99,8 +99,11 @@ def providers(lock: str) -> set[str]:
     found: set[str] = set()
     for match in PROVIDER.finditer(lock):
         # PROVIDER takes one of its two groups in every match.
-        package = typed_std.group(match, 1) or typed_std.group(match, 2) or ""
-        found.add(package.rpartition("-")[2])
+        found.update(
+            package.removeprefix("@vitest/coverage-")
+            for package in (typed_std.group(match, 1), typed_std.group(match, 2))
+            if package
+        )
     return found
 
 
