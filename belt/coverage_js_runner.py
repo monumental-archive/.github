@@ -283,12 +283,13 @@ def runner(tracked: Sequence[str]) -> str | None:
     manifest = read_manifest(decoded.load_json(Path("package.json").read_bytes()))
     lockfile = next((name for name in LOCKFILES if name in tracked), None)
     lock = (
-        lockfile
-        and Path(lockfile).read_text(
+        Path(lockfile).read_text(
             encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
         )
+        if lockfile
+        else ""  # pragma: no mutate -- no vitest in any other text either
     )
-    if lock and RUNNER.search(lock):
+    if RUNNER.search(lock):
         found = providers(lock)
         provider = found.pop() if len(found) == 1 else ("both" if found else "none")
         return f"vitest {provider}"
