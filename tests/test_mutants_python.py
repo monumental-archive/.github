@@ -401,6 +401,101 @@ def test_a_shard_runs_its_share_of_the_modules(
     assert tsv == f"{shard}\t{mutants}\t{mutants}\t0\t0\tshard\n"
 
 
+# The ledger's verifier's shape (#2405): a docstring `__init__.py`, a
+# function-free `__main__.py` and one module with a function, so the
+# modules pkg, pkg.__main__ and pkg.chain hold mutants in pkg.chain only.
+MAIN = '''"""Run the package: statements, no function."""
+
+import sys
+
+from pkg import chain
+
+sys.exit(chain.total(1, 2) - 3)
+'''
+CHAIN = '''"""A chain."""
+
+
+def total(a: int, b: int) -> int:
+    """Add."""
+    return a + b
+'''
+CHAIN_TESTS = """from pkg import chain
+
+
+def test_total() -> None:
+    assert chain.total(2, 3) == 5
+"""
+BASELINE_RED = (
+    CHAIN_TESTS
+    + """
+
+def test_red_at_the_baseline() -> None:
+    assert chain.total(2, 3) == 6
+"""
+)
+
+
+def planted_chain(root: Path, tests: str, track: support.Track) -> Path:
+    """Plant the verifier's shape, with these tests.
+
+    Returns:
+        The repository's root.
+
+    """
+    plant(root, "chain", CHAIN, tests, track=track)
+    (root / "pkg" / "__main__.py").write_text(MAIN, encoding="utf-8")
+    track(root)
+    return root
+
+
+def test_a_shard_whose_modules_hold_no_mutant_is_green_by_name(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """1/3 holds `pkg`, a docstring: mutmut asserts, its list names chain's."""
+    leg(planted_chain(tmp_path / "repo", CHAIN_TESTS, track), "1/3")
+    status = mutants_python.main([])
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out.endswith(
+        "audit:mutants: python: shard 1/3 holds none of the 1 mutant(s)\n"
+    )
+    tsv = (tmp_path / "summary" / "python.tsv").read_text(encoding="utf-8")
+    assert tsv == "1/3\t0\t0\t0\t0\tshard\n"
+
+
+def test_a_failed_run_with_the_shards_mutants_listed_is_red(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """3/3 holds pkg.chain, and a test fails at the baseline: the run's exit."""
+    leg(planted_chain(tmp_path / "repo", BASELINE_RED, track), "3/3")
+    status = mutants_python.main([])
+    err = capfd.readouterr().err
+    assert status == RED
+    assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
+    assert not (tmp_path / "summary" / "python.tsv").exists()
+
+
+def test_a_package_with_no_mutant_is_red(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Every module function-free: mutmut lists nothing, so nothing holds one."""
+    tests = "import pkg\n\n\ndef test_imports() -> None:\n    assert pkg\n"
+    leg(plant(tmp_path, "__main__", "import sys\n\nsys.exit(0)\n", tests, track=track))
+    status = mutants_python.main([])
+    err = capfd.readouterr().err
+    assert status == RED
+    assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
+
+
 @pytest.mark.parametrize("shard", ["0/2", "3/2", "x"])
 def test_a_malformed_shard_is_red_with_the_readers_message(
     shard: str,

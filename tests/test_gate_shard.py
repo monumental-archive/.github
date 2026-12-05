@@ -48,7 +48,7 @@ def test_the_canon_defaults() -> None:
     """The table's counts are defaults within the ceiling (#2160)."""
     costs = gate_shard.load()
     assert costs.lint_shards == CANON_LINT_SHARDS
-    mutants: dict[str, int] = {"rust": 4, "go": 4, "python": 4, "typescript": 8}
+    mutants: dict[str, int] = {"rust": 4, "go": 4, "python": 1, "typescript": 8}
     deep: dict[str, int] = {"python": 8, "typescript": 1, "rust": 1}
     assert mutants == costs.languages["mutants"]
     assert deep == costs.languages["deep-tests"]
@@ -959,6 +959,19 @@ def test_a_per_language_plan_counts_from_one(
     gate.plant({"mise.toml": THREE, gate_shard.FILE: "[mutants]\npython = 2\n"}, track)
     assert gate_shard.main(["plan", leg]) == 0
     assert capfd.readouterr().out.splitlines() == want
+
+
+def test_a_repository_naming_no_python_count_gets_one_mutation_shard(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No shards.toml: mutmut's one run over the package (#2405)."""
+    gate.plant({"mise.toml": THREE}, track)
+    assert gate_shard.main(["plan", "mutants"]) == 0
+    out = capfd.readouterr().out.splitlines()
+    assert [line for line in out if line.startswith("python-")] == [
+        "python-shards=[1]",
+        "python-of=1",
+    ]
 
 
 def test_every_planned_mutation_shard_is_read_and_partitions(
