@@ -10,11 +10,16 @@ different files.
   space, a newline or a non-ASCII letter is one entry, spelled as on
   disk (`os.fsdecode`). With `root`, the listing is that tree's, and no
   `GIT_*` variable reaches git: git exports GIT_DIR to hooks in a
-  linked worktree, and `-C` does not outrank it (#857).
+  linked worktree, and `-C` does not outrank it (#857). Raises
+  `GitUnanswerableError` on any git status but 0.
 - `has(path, root=None)`: whether git tracks `path` (#2013), on disk
   or not: an untracked file is absent, a tracked file deleted from the
   working tree present. Raises `GitUnanswerableError` on any git status
   but 0 and 1, so a failed git is never read as absent.
+
+Both raise the one error, its message carrying git's status and git's
+own words, and no caller catches it: belt/launcher.py ends the task
+with it as one finding (#2453).
 - `stdin_paths()`: the list a task body piped in from `org_tracked`,
   NUL-separated on standard input, decoded the same way. A stream that
   carries text only (a test's `io.StringIO`) is split on NUL as it is.
@@ -51,25 +56,44 @@ def split(listing: bytes) -> list[str]:
     return [os.fsdecode(entry) for entry in listing.split(b"\0") if entry]
 
 
+class GitUnanswerableError(RuntimeError):
+    """Git could not list the tracked files, or say whether a path is one."""
+
+
+def _said(stderr: bytes) -> str:
+    """Read git's own words.
+
+    Returns:
+        Its stderr, decoded as a file name is and stripped.
+
+    """
+    return os.fsdecode(stderr).strip()
+
+
 def tracked(*pathspecs: str, root: Path | None = None) -> list[str]:
     """List the tracked files the pathspecs match.
 
     Returns:
         The paths, relative to the tree's top, in git's order.
 
+    Raises:
+        GitUnanswerableError: git exited with any status but 0.
+
     """
     where, env = _where(root)
-    out = subprocess.run(
+    done = subprocess.run(
         [GIT, *where, "-c", "core.quotePath=false", "ls-files", "-z", "--", *pathspecs],
         capture_output=True,
-        check=True,
+        check=False,
         env=env,
-    ).stdout
-    return split(out)
-
-
-class GitUnanswerableError(RuntimeError):
-    """Git could not say whether a path is tracked."""
+    )
+    if done.returncode != 0:
+        msg = (
+            f"git could not list the tracked files (exit {done.returncode}):"
+            f" {_said(done.stderr)}"
+        )
+        raise GitUnanswerableError(msg)
+    return split(done.stdout)
 
 
 def _where(root: Path | None) -> tuple[list[str], dict[str, str] | None]:
@@ -104,7 +128,10 @@ def has(path: str, root: Path | None = None) -> bool:
     )
     if done.returncode in {0, 1}:
         return done.returncode == 0
-    msg = f"git could not say whether {path} is tracked (exit {done.returncode})"
+    msg = (
+        f"git could not say whether {path} is tracked (exit {done.returncode}):"
+        f" {_said(done.stderr)}"
+    )
     raise GitUnanswerableError(msg)
 
 

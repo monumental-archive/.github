@@ -11,6 +11,7 @@ lint. Two rows run the task's own file: the skip when no release.yml
 is tracked, and a green tree end to end.
 """
 
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -18,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import release_stub
+from belt import release_stub, tracked
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -51,7 +52,8 @@ NO_CHANGELOG = [
 ]
 BROKEN = "lint:release-stub: versioned repo with broken release stubs:"
 UNANSWERED = (
-    f"lint:release-stub: git could not say whether {RELEASE} is tracked (exit 128)"
+    rf"^git could not say whether {re.escape(RELEASE)} is tracked \(exit 128\):"
+    " fatal: not a git repository"
 )
 NO_BELT = (
     "lint:release-stub: ORG_CANON_DIR unset — no belt"
@@ -356,12 +358,11 @@ def test_a_stub_yq_cannot_read_is_an_error(tree: Tree) -> None:
 
 
 def test_git_that_cannot_answer_is_an_error(tree: Tree) -> None:
-    """Outside a repository git cannot say what is tracked: exit 2, named."""
+    """Outside a repository git cannot say what is tracked: the one error."""
     tree.versioned()
-    status, out, err = tree.judged(tracked=False)
-    same(status, release_stub.EXIT_ERROR)
-    same(out, [])
-    same(err, [UNANSWERED])
+    with pytest.raises(tracked.GitUnanswerableError, match=UNANSWERED):
+        tree.judged(tracked=False)
+    same(tree.capfd.readouterr(), ("", ""))
 
 
 def test_an_unreadable_identity_is_refused(

@@ -48,6 +48,7 @@ from belt import (
     fuzz_search,
     fuzz_search_go,
     fuzz_search_rust,
+    tracked,
     workflow_yaml,
 )
 from belt.release import propose_fuzz_corpus
@@ -806,15 +807,16 @@ def test_a_target_with_no_seed_has_nothing_to_merge(search_case: SearchCase) -> 
     )
 
 
-def test_a_tree_git_cannot_list_is_named(search_case: SearchCase) -> None:
-    """Outside a repository the corpus copy says git could not list it."""
+def test_a_tree_git_cannot_list_is_the_one_error(search_case: SearchCase) -> None:
+    """Outside a repository the corpus copy raises git's refusal."""
     search_case.enter("audit:fuzz")
     search_case.monkeypatch.chdir(search_case.tmp)
-    assert fuzz_corpus.copy("parse_marker", search_case.tmp / "base") is None
-    _out, err = search_case.capfd.readouterr()
-    assert err == (
-        "audit:fuzz: git could not list the tracked fuzz/corpus/parse_marker/\n"
-    )
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not list the tracked files \(exit 128\): fatal: ",
+    ):
+        fuzz_corpus.copy("parse_marker", search_case.tmp / "base")
+    assert search_case.capfd.readouterr() == ("", "")
 
 
 def test_cache_finds_are_staged_under_the_package_testdata(

@@ -447,6 +447,40 @@ def test_a_violation_in_the_accented_name_is_red_by_name(
     ) in done.stderr
 
 
+def test_a_failed_listing_raises_the_one_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No repository: git's status and its own words, in the one error."""
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not list the tracked files \(exit 128\):"
+            r" fatal: not a git repository"
+        ),
+    ):
+        tracked.tracked()
+
+
+def test_a_failed_listing_carries_gits_words_stripped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A git that fails: the message ends at its words, the newline gone."""
+    stub = tmp_path / "git"
+    stub.write_text(FAILING_GIT, encoding="utf-8")
+    stub.chmod(0o755)
+    monkeypatch.setattr(tracked, "GIT", str(stub))
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not list the tracked files \(exit 128\):"
+            r" git: planted failure$"
+        ),
+    ):
+        tracked.tracked(root=tmp_path)
+
+
 # A listing that fails is red, never "no files, skipped".
 @pytest.mark.parametrize("shell", SHELLS)
 def test_a_listing_task_fails_when_git_fails(
@@ -649,7 +683,10 @@ def test_python_raises_on_a_git_that_cannot_answer(
     monkeypatch.setattr(tracked, "GIT", str(stub))
     with pytest.raises(
         tracked.GitUnanswerableError,
-        match=r"^git could not say whether kept is tracked \(exit 128\)$",
+        match=(
+            r"^git could not say whether kept is tracked \(exit 128\):"
+            r" git: planted failure$"
+        ),
     ):
         tracked.has("kept", root=tree)
 

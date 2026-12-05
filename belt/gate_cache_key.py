@@ -551,7 +551,7 @@ def cargo(env: dict[str, str], canon_ref: str) -> int:
         verbose = rustc_verbose()
         digest = rustc_digest(verbose)
         inputs = cargo_inputs(Path.cwd(), env, canon_ref)
-    except (OSError, ValueError, subprocess.CalledProcessError) as err:
+    except (OSError, ValueError) as err:
         findings.finding("", str(err))
         return 1
     write_outputs(env, {"digest": digest, "inputs": inputs})

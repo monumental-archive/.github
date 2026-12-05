@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import findings, launcher
+from belt import findings, launcher, tracked
 from belt.testing import property_runner
 from tests import support
 
@@ -239,3 +239,47 @@ def test_a_command_that_wrote_a_finding_never_exits_0(
     assert launcher.launch(["planted"]) == want
     said = f"planted: {finding}\n" if finding else ""
     assert capsys.readouterr().err == said
+
+
+class Raising:
+    """A command module whose `main` raises the error it holds."""
+
+    def __init__(self, error: Exception) -> None:
+        """Hold the error `main` raises."""
+        self.error = error
+
+    def main(self, argv: list[str]) -> int:
+        """Raise the held error, always."""
+        assert not argv
+        raise self.error
+
+
+def raising(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """Make `planted` the command whose `main` raises `error`."""
+    monkeypatch.setattr(findings, "_count", [0])
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    planted = Raising(error)
+
+    def found(command: str) -> Raising:
+        assert command == "planted"
+        return planted
+
+    monkeypatch.setattr(launcher, "found", found)
+
+
+def test_a_git_that_cannot_answer_is_one_finding(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The one error is reported once, here, as one finding (#2453)."""
+    raising(monkeypatch, tracked.GitUnanswerableError("x"))
+    assert launcher.launch(["planted"]) == 1
+    assert capsys.readouterr() == ("", "planted: x\n")
+    assert findings.written() == 1
+
+
+def test_any_other_error_keeps_its_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the one error is caught: another is never a finding."""
+    raising(monkeypatch, RuntimeError("y"))
+    with pytest.raises(RuntimeError, match=r"^y$"):
+        launcher.launch(["planted"])
+    assert findings.written() == 0

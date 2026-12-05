@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import adoption_population, audit_adoption
+from belt import adoption_population, audit_adoption, tracked
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -320,10 +320,15 @@ def test_a_git_that_cannot_answer_is_red(org: Planted, tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
     org.tree = outside
-    org.red(
-        f"{TASK}: git could not say whether slsa/assert-policy.json is tracked"
-        " (exit 128)",
-    )
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not say whether slsa/assert-policy\.json is tracked"
+            r" \(exit 128\): fatal: not a git repository"
+        ),
+    ):
+        org.run_audit()
+    assert org.tools.capfd.readouterr() == ("", "")
 
 
 @pytest.mark.parametrize(
