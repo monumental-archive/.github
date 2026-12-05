@@ -35,7 +35,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings
 from belt.typed_std import required
 
 # A live shield on the entry: the metal badge or the Baseline one.
@@ -224,7 +224,7 @@ def fetch(url: str, repo: str) -> tuple[str, str]:
         raise FileNotFoundError(message)
     done = subprocess.run(
         [
-            typed_std.on_path("curl"),
+            "curl",
             "-s",
             "--retry",
             "3",
@@ -241,7 +241,6 @@ def fetch(url: str, repo: str) -> tuple[str, str]:
         ],
         capture_output=True,
         text=True,
-        check=False,  # pragma: no mutate -- None and an absent check are False too; neither raises
     )
     body, _, code = done.stdout.rpartition("\n")
     return code, body
@@ -255,9 +254,7 @@ def audit(path: str, repo: str, readme: str) -> int:
 
     """
     text = (
-        Path(readme).read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
-        )
+        Path(readme).read_text()
         if readme
         else ""  # pragma: no mutate -- no shield in any other text either
     )

@@ -59,7 +59,7 @@ def lint(
         tree = tmp_path / "repo"
         tree.mkdir()
         for name, text in planted.items():
-            (tree / name).write_text(text, encoding="utf-8")
+            (tree / name).write_text(text)
         track(tree)
         as_mise = task_run(task)
         return subprocess.run(
@@ -68,7 +68,6 @@ def lint(
             env=env() | {"ORG_FINDINGS": ""} | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     return ran

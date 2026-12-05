@@ -77,7 +77,7 @@ def check(subject: str, tmp_path: Path) -> int:
 
     """
     message = tmp_path / "COMMIT_EDITMSG"
-    message.write_text(subject + "\n", encoding="utf-8")
+    message.write_text(subject + "\n")
     return commits.main(["--commit-file", str(message)])
 
 
@@ -127,7 +127,7 @@ def queued_onto(base: str, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     }
     event: dict[str, object] = {"merge_group": queued}
     path = repo.parent / "event.json"
-    path.write_text(json.dumps(event), encoding="utf-8")
+    path.write_text(json.dumps(event))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
 
@@ -407,7 +407,7 @@ def test_a_path_named_origin_main_is_no_origin_main(
     (tree / "origin").mkdir(parents=True)
     git(tree, "init", "-q", "-b", "main", env=env)
     commit(tree, "bogus: carry the thing", env=env)
-    (tree / "origin" / "main").write_text("", encoding="utf-8")
+    (tree / "origin" / "main").write_text("")
     monkeypatch.chdir(tree)
     assert commits.main([]) == 0
     assert capfd.readouterr() == ("lint:commits: no origin/main, skipped\n", "")

@@ -20,7 +20,6 @@ mode.
 """
 
 import argparse
-import os
 import shutil
 import subprocess
 
@@ -45,11 +44,9 @@ def modes(names: list[str]) -> dict[str, str]:
         check=True,
     ).stdout
     found: dict[str, str] = {}
-    for record in out.split(b"\0"):
-        if not record:
-            continue
-        meta, _, path = record.partition(b"\t")
-        found.setdefault(os.fsdecode(path), meta.split(b" ")[0].decode())
+    for record in tracked.split(out):
+        meta, _, path = record.partition("\t")
+        found.setdefault(path, meta.partition(" ")[0])
     return found
 
 

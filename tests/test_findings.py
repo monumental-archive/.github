@@ -20,7 +20,10 @@ escaping; `task` is `MISE_TASK_NAME` when set; the job when the script is a
 workflow step's own (directly under `RUNNER_TEMP`); the script's file
 name otherwise. A character UTF-8 cannot carry, a lone surrogate in the
 message or the subject, is printed and recorded as its backslash
-escape, and the status is 0 (#1984).
+escape, and the status is 0 (#1984). A `##[` anywhere is escaped, a
+character beyond ASCII is recorded as itself, the records file's
+missing directories are made, and `written()` counts each finding
+(#2280).
 """
 
 import os
@@ -245,6 +248,8 @@ def test_a_finding_is_printed_and_recorded(
             {"ORG_FINDINGS": "", "RUNNER_TEMP": "runner", "GITHUB_JOB": "mutants-rust"},
             id="empty, on a runner too",
         ),
+        pytest.param({"RUNNER_TEMP": "runner"}, id="a runner's temp and no job"),
+        pytest.param({"GITHUB_JOB": "mutants-rust"}, id="a job and no runner's temp"),
     ],
 )
 def test_no_records_file_records_nothing(
@@ -507,3 +512,44 @@ def test_a_lone_surrogate_is_recorded_as_printed(
         assert got["message"] == "x\\ud800y"
         assert got["subject"] == "bad\\udcffname"
         assert (out, err) == ("", "t: bad\\udcffname: x\\ud800y\n")
+
+
+def test_a_character_beyond_ascii_is_recorded_as_itself(
+    writer: Writer, recording: Path
+) -> None:
+    """The record holds `naïve ✓` as printed, never as its JSON escape."""
+    assert writer.report("plain", "", AWKWARD) == 0
+    assert "naïve ✓" in recording.read_text(encoding="utf-8")
+
+
+def test_a_runner_command_opener_mid_line_is_escaped(
+    writer: Writer, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`##[` anywhere gets a backslash before its `[`."""
+    status = writer.report("plain", "", "a ##[group] b", "x##[error]")
+    out, err = capfd.readouterr()
+    assert (status, out) == (0, "")
+    assert err.splitlines()[1:] == ["  x##\\[error]"]
+    assert err.splitlines()[0].endswith(": a ##\\[group] b")
+
+
+def test_the_records_file_s_directories_are_made(
+    writer: Writer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ORG_FINDINGS two directories below any that exists: both are made."""
+    file = tmp_path / "a" / "b" / "job.jsonl"
+    monkeypatch.setenv("MISE_TASK_NAME", "lint:demo")
+    monkeypatch.setenv("ORG_FINDINGS", str(file))
+    assert writer.report("plain", "s", "m") == 0
+    messages: list[object] = [r["message"] for r in records(file)]
+    assert messages == ["m"]
+
+
+def test_each_finding_is_counted_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two findings raise `written()` by two (#2280)."""
+    monkeypatch.setenv("MISE_TASK_NAME", "lint:demo")
+    monkeypatch.setenv("ORG_FINDINGS", "")
+    before = findings.written()
+    findings.finding("", "one")
+    findings.finding("", "two")
+    assert findings.written() == before + 2

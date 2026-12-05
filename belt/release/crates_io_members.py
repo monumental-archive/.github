@@ -19,10 +19,10 @@ The key, as cargo metadata reports it (measured, cargo 1.97.1):
   publish = false       []             none
   publish = ["x", ...]  ["x", ...]     those registries only
 
-The caller reads cargo's account of the workspace (belt/rust_task.py's
-`workspace`, from the workspace root) and hands the document here; the
-Publish step reads the same document for its target directory, so one
-run answers both.
+The caller reads cargo's account of the workspace
+(belt/cargo_workspace.py's `workspace`, from the workspace root) and
+hands the document here; the Publish step reads the same document for
+its target directory, so one run answers both.
 """
 
 from belt import decoded

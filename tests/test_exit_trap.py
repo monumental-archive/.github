@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
+from belt import decoded
 from belt import exit_trap as et
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -458,3 +459,84 @@ def test_printed_shape_is_posix_and_waiver_free() -> None:
     assert "[[" not in et.SHAPE
     assert "shellcheck" not in et.SHAPE
     assert f"    {et.PREASSIGN}\n    {SHAPE_LINE}\n" in et.SHAPE
+
+
+def test_a_red_prints_the_shape_to_paste_whole(
+    capfd: pytest.CaptureFixture[str], plant: Plant
+) -> None:
+    """Each finding, then every line of the shape out-dented by its two spaces."""
+    paths = plant(("a.sh", script(BARE, "org_done=1")))
+    status = et.main(paths)
+    out, err = capfd.readouterr()
+    shape = "".join(f"  {line.removeprefix('  ')}\n" for line in et.SHAPE.splitlines())
+    assert (status, out) == (1, "")
+    assert err == f"{TASK}: {paths[0]}:3: {NOT_GUARDED}\n{shape}"
+
+
+def test_the_record_splits_at_the_first_colon_after_the_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plant: Plant
+) -> None:
+    """`path:line` is the subject; the message keeps its own `: `."""
+    record = tmp_path / "findings.jsonl"
+    monkeypatch.setenv("ORG_FINDINGS", str(record))
+    paths = plant((
+        "a.sh",
+        script(BASH_GUARDED, "org_done=1", shebang="#!/bin/sh"),
+    ))
+    assert et.main(paths) == 1
+    (line,) = record.read_text(encoding="utf-8").splitlines()
+    found = decoded.as_object(decoded.load_json(line), "a record")
+    assert (found["subject"], found["message"]) == (f"{paths[0]}:3", NOT_BASH)
+
+
+def test_only_the_first_line_is_the_shebang(
+    capfd: pytest.CaptureFixture[str], plant: Plant
+) -> None:
+    """`#!/usr/bin/env` alone, `bash` on the next line: no bash shebang."""
+    body = f"#!/usr/bin/env\nbash\n{et.PREASSIGN}\n{BASH_GUARDED}\norg_done=1\n"
+    paths = plant(("a.sh", body))
+    status = et.main(paths)
+    lines, shaped = said(capfd.readouterr().err, paths)
+    assert (status, lines, shaped) == (1, [f"a.sh:4: {NOT_BASH}"], True)
+
+
+def test_green_counts_the_scripts(
+    capfd: pytest.CaptureFixture[str], plant: Plant
+) -> None:
+    """Each file named is counted, a guarded one and one with no trap."""
+    paths = plant(
+        ("a.sh", script(GUARDED, "org_done=1")),
+        ("b.sh", script("echo ok")),
+    )
+    status = et.main(paths)
+    assert (status, *capfd.readouterr()) == (
+        0,
+        "exit-trap: 2 script(s), every EXIT trap guarded\n",
+        "",
+    )
+
+
+def test_the_help_says_what_the_lint_holds(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the description."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        et.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0] == "usage: belt exit-trap [-h] [files ...]", said[0]
+    assert "hold EXIT traps to the guard" in said
+
+
+def test_each_trap_is_judged_after_a_guarded_one(
+    capfd: pytest.CaptureFixture[str], plant: Plant
+) -> None:
+    """A guarded trap of either form does not end the reading: the next is judged."""
+    for guard in (GUARDED, BASH_GUARDED):
+        paths = plant(("a.sh", script(guard, BARE, "org_done=1")))
+        status = et.main(paths)
+        lines, shaped = said(capfd.readouterr().err, paths)
+        assert (status, lines, shaped) == (1, [f"a.sh:4: {NOT_GUARDED}"], True)

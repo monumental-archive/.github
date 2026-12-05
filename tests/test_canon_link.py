@@ -47,7 +47,7 @@ def excluded(gitdir: pathlib.Path) -> str:
         Those lines, in order, one per line.
 
     """
-    lines = (gitdir / "info" / "exclude").read_text(encoding="utf-8")
+    lines = (gitdir / "info" / "exclude").read_text()
     return "\n".join(line for line in lines.splitlines() if "org-canon" in line)
 
 
@@ -61,7 +61,7 @@ class LinkTheCanonTree:
         self.workspace = self.tmp / "workspace"
         self.workspace.mkdir()
         self.output = self.tmp / "github-output"
-        self.output.write_text("", encoding="utf-8")
+        self.output.write_text("")
 
     def link(
         self, script: pathlib.Path, repository: str, canon: str | None = CANON
@@ -85,7 +85,6 @@ class LinkTheCanonTree:
             ),
             capture_output=True,
             text=True,
-            check=False,
             timeout=60,
         )
 
@@ -120,7 +119,7 @@ class LinkTheCanonTree:
         """Make `repo` a clone with one commit, as actions/checkout leaves it."""
         repo.mkdir(parents=True, exist_ok=True)
         self.git("init", "-q", cwd=repo)
-        (repo / "main.go").write_text("package main\n", encoding="utf-8")
+        (repo / "main.go").write_text("package main\n")
         self.git("add", "main.go", cwd=repo)
         self.git("commit", "-q", "-m", "init", cwd=repo)
 
@@ -148,7 +147,7 @@ def test_an_actions_path_names_the_pinned_ref(
     done = link_the_canon_tree.link(plant(root, canon=canon), "someone/consumer")
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout == f"canon resolved: v1.69.0 at {root}\n"
-    assert link_the_canon_tree.output.read_text(encoding="utf-8") == "ref=v1.69.0\n"
+    assert link_the_canon_tree.output.read_text() == "ref=v1.69.0\n"
     assert link_the_canon_tree.linked() == root
 
 
@@ -160,7 +159,7 @@ def test_the_canon_calling_itself_names_the_running_commit(
     done = link_the_canon_tree.link(plant(root, canon=canon), CANON)
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout == f"canon resolved: {SHA} at {root}\n"
-    assert link_the_canon_tree.output.read_text(encoding="utf-8") == f"ref={SHA}\n"
+    assert link_the_canon_tree.output.read_text() == f"ref={SHA}\n"
     assert link_the_canon_tree.linked() == root
 
 
@@ -250,7 +249,7 @@ def test_another_repository_off_an_actions_path_is_refused(
         f"::error::link.sh: canon action resolved to '{root}' in"
         " someone/consumer — not an _actions path and not a canon self-call\n"
     )
-    assert not link_the_canon_tree.output.read_text(encoding="utf-8")
+    assert not link_the_canon_tree.output.read_text()
     assert link_the_canon_tree.linked() is None
 
 
@@ -279,7 +278,7 @@ def test_a_tree_with_no_belt_config_is_refused(
         " mise/findings.sh — not a canon tree\n"
         f"  resolved: {root}\n"
     )
-    assert not link_the_canon_tree.output.read_text(encoding="utf-8")
+    assert not link_the_canon_tree.output.read_text()
     assert link_the_canon_tree.linked() is None
 
 

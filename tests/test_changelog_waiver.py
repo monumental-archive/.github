@@ -40,7 +40,7 @@ def section() -> str:
         From SECTION's `## [` heading up to the next heading.
 
     """
-    text = (CANON / "CHANGELOG.md").read_text(encoding="utf-8")
+    text = (CANON / "CHANGELOG.md").read_text()
     starts = [m.start() for m in re.finditer(r"^## \[", text, flags=re.MULTILINE)]
     head = text.index(f"## [{SECTION}]")
     return text[head : min(s for s in starts if s > head)]
@@ -57,12 +57,11 @@ def test_a_release_section_under_the_scaffold_header_lints_clean(
     env: support.Env,
 ) -> None:
     """No MD013 for a verbatim subject under the scaffold's preamble."""
-    preamble = (CANON / "scaffold" / "CHANGELOG.md").read_text(encoding="utf-8")
+    preamble = (CANON / "scaffold" / "CHANGELOG.md").read_text()
     with tempfile.TemporaryDirectory() as tmp:
         changelog = Path(tmp) / "CHANGELOG.md"
         changelog.write_text(
             preamble.rstrip("\n") + "\n\n" + section().rstrip("\n") + "\n",
-            encoding="utf-8",
         )
         done = subprocess.run(
             [RUMDL, "check", "--config", str(BELT / "rumdl.toml"), "CHANGELOG.md"],
@@ -70,7 +69,6 @@ def test_a_release_section_under_the_scaffold_header_lints_clean(
             env=env(),
             capture_output=True,
             text=True,
-            check=False,
         )
         assert "MD013" not in done.stdout + done.stderr
         assert done.returncode == 0, done.stdout + done.stderr

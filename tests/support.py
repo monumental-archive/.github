@@ -152,7 +152,6 @@ def toplevel(here: Path) -> Path:
         env={"PATH": path},
         capture_output=True,
         text=True,
-        check=False,
     )
     if asked.returncode != 0:
         msg = f"support.CANON: {here} is in no git repository: {asked.stderr.strip()}"
@@ -427,7 +426,7 @@ def config_lines(config: Path, table: str, *keys: str) -> dict[str, str]:
         AssertionError: a key is not one whole line of `config`.
 
     """
-    text = config.read_text("utf-8")
+    text = config.read_text()
     lines = text.splitlines()
     parsed = decoded.as_object(decoded.load_toml(text)[table], f"[{table}]")
     found: dict[str, str] = {}
@@ -535,12 +534,12 @@ import pathlib, sys
 here = pathlib.Path(__file__).parent
 args = sys.argv[1:]
 if args == ["tasks", "ls", "--hidden", "--json"]:
-    print((here / "listing").read_text(encoding="utf-8"))
-    sys.exit(int((here / "status").read_text(encoding="utf-8")))
+    print((here / "listing").read_text())
+    sys.exit(int((here / "status").read_text()))
 if args[:1] == ["run"] and len(args) == 2:
-    with (here / "ran").open("a", encoding="utf-8") as ran:
+    with (here / "ran").open("a") as ran:
         ran.write(args[1] + "\\n")
-    sys.exit(args[1] in (here / "red").read_text(encoding="utf-8").split())
+    sys.exit(args[1] in (here / "red").read_text().split())
 sys.exit(f"stand-in mise: no answer for {args}")
 """
 
@@ -556,11 +555,11 @@ def mise_stub(
     """
     dest.mkdir(parents=True, exist_ok=True)
     mise = dest / "mise"
-    mise.write_text(f"#!{sys.executable}\n{MISE_STUB}", encoding="utf-8")
+    mise.write_text(f"#!{sys.executable}\n{MISE_STUB}")
     mise.chmod(0o755)
-    (dest / "listing").write_text(listing, encoding="utf-8")
-    (dest / "status").write_text(str(status), encoding="utf-8")
-    (dest / "red").write_text(" ".join(red), encoding="utf-8")
+    (dest / "listing").write_text(listing)
+    (dest / "status").write_text(str(status))
+    (dest / "red").write_text(" ".join(red))
     return dest
 
 
