@@ -86,6 +86,21 @@ ignore = [
   "S603",
   "S606",
 ]
+# A mutation pragma sits on the mutant's own line with its reason,
+# `# pragma: no mutate -- <reason>` (#1872), and E501 counted it: at 88
+# columns a reason fits only after code shorter than ~50. Ruff leaves
+# its own trailing directives (`# noqa`, `# type:`) out of a line's
+# width but not `# pragma:`, so `pragma` joins ruff's three default
+# task tags, and the setting below leaves a trailing comment that
+# starts with one out of the width. Code before it still counts, so no
+# code line grows (#2428).
+task-tags = ["TODO", "FIXME", "XXX", "pragma"]
+
+[lint.pycodestyle]
+# With `pragma` a task tag above, this is what lets the mutation
+# pragma's reason fit on its own line: E501 measures the code before a
+# trailing task-tag comment, not the comment (#2428).
+ignore-overlong-task-comments = true
 
 [lint.per-file-ignores]
 # Tests assert with a bare `assert`, pytest's idiom (#2177), and under

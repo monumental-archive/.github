@@ -55,6 +55,8 @@ UA = f"User-Agent: {OWNER}/.github audit:badges"
 # asked about. A row's `gh.answers` lines (`<path glob>\t<status>\t
 # <output>`) answer first; anything else (.badge-states) is absent.
 GH_STUB = """#!/usr/bin/env bash
+printf '%s\\037' "$@" >> "${STUBS}/gh.argv"
+printf '\\036' >> "${STUBS}/gh.argv"
 if [[ -f ${STUBS}/gh.answers ]]; then
   while IFS=$'\\t' read -r path rc out; do
     if [[ $2 == ${path} ]]; then
@@ -85,6 +87,8 @@ esac
 # non-2xx answer with no output, `-w '\\n%{http_code}'` appends the code,
 # and `-D <file>` writes the status line and the planted `<name>.headers`.
 CURL_STUB = """#!/usr/bin/env bash
+printf '%s\\037' "$@" >> "${STUBS}/curl.argv"
+printf '\\036' >> "${STUBS}/curl.argv"
 url="" fail="" write="" ua="" dump=""
 while (($#)); do
   case "$1" in
@@ -236,6 +240,16 @@ class Planted:
             text=True,
             check=False,
         )
+
+    def calls(self, tool: str) -> list[list[str]]:
+        """Read the arguments of each call the walk made to a stub tool.
+
+        Returns:
+            One argument list per call, in order.
+
+        """
+        text = (self.stubs / f"{tool}.argv").read_text(encoding="utf-8")
+        return [call.split("\x1f")[:-1] for call in text.split("\x1e")[:-1]]
 
     def headers(self, name: str, *lines: str) -> None:
         """Plant the response headers the issuer sends about one name."""
@@ -1160,6 +1174,35 @@ GH_LEGS: dict[str, GhLeg] = {
         ),
         1,
     ),
+    # The dots are everything between the label and the last `-`.
+    "fair-dots-hyphenated": (
+        f"{SHIELDS}/badge/fair--software.eu-A-B-green",
+        [],
+        (
+            "(fair-software: dots A-B disagree with the repo's own evidence"
+            f" {FULL}%20{FULL}%20{EMPTY}%20{EMPTY}%20{EMPTY})"
+        ),
+        1,
+    ),
+    "fair-label-twice": (
+        f"{SHIELDS}/badge/fair--software.eu-A-fair--software.eu-B-green",
+        [],
+        (
+            "(fair-software: dots A-fair--software.eu-B disagree with the repo's"
+            f" own evidence {FULL}%20{FULL}%20{EMPTY}%20{EMPTY}%20{EMPTY})"
+        ),
+        1,
+    ),
+    # Operators are not identifiers, and an opening bracket is a space.
+    "licence-operators": (
+        f"{SHIELDS}/badge/licence-(MIT%20AND%20X%20WITH%20Y-blue",
+        [],
+        (
+            "(licence: shield names MIT X Y, and the tree carries no LICENSES/"
+            " text for it)"
+        ),
+        1,
+    ),
     "static-stands": (
         STATIC,
         [("repos/*/contents/x", 0, "{}")],
@@ -1345,6 +1388,14 @@ def test_an_org_listing_gh_cannot_give_ends_the_walk(gh_read: GhRead) -> None:
                 " — an unfloored badge is unwatched)"
             ),
         ),
+        (
+            "alpha\nbeta 5.0\n",
+            "5.0",
+            (
+                "(scorecard: no floor in security/scorecard-floors.txt"
+                " — an unfloored badge is unwatched)"
+            ),
+        ),
     ],
 )
 def test_a_scorecard_shield_with_no_floor_is_unwatched(
@@ -1370,6 +1421,14 @@ def test_a_scorecard_shield_with_no_floor_is_unwatched(
         ),
         (
             '{"score": 5.3, "date": "2026-11-18T18:00:22Z"}',
+            (
+                "audit:badges: alpha: scorecard 5.3 well above floor 5.0 — ratchet:"
+                " raise the floor (result of 2026-11-18)"
+            ),
+        ),
+        # The day is everything before the first `T`.
+        (
+            '{"score": 5.3, "date": "2026-11-18T18:00T1"}',
             (
                 "audit:badges: alpha: scorecard 5.3 well above floor 5.0 — ratchet:"
                 " raise the floor (result of 2026-11-18)"
@@ -1467,6 +1526,21 @@ def test_the_highest_achieved_level_is_named(gh_read: GhRead) -> None:
             "https://api.reuse.software/badge/@REPO@",
             (404, ""),
             "(reuse: alpha is not registered at api.reuse.software)",
+        ),
+        (
+            "https://api.reuse.software/badge/@REPO@",
+            (200, "{}"),
+            "(reuse: status 'none' is not compliant)",
+        ),
+        (
+            "https://img.shields.io/endpoint?url=https%3A%2F%2Fpages.example%2F@REPO@.json",
+            (200, '{"message": "L3"}'),
+            f"(level-shield: {PAGES}/alpha.json is not a shields endpoint document)",
+        ),
+        (
+            "https://img.shields.io/endpoint?url=https%3A%2F%2Fpages.example%2F@REPO@.json",
+            (200, '{"schemaVersion": 1}'),
+            f"(level-shield: {PAGES}/alpha.json is not a shields endpoint document)",
         ),
         (
             "https://img.shields.io/endpoint?url=https%3A%2F%2Fpages.example%2F@REPO@.json",
@@ -1686,3 +1760,559 @@ def test_everything_but_a_comment_is_kept_as_written() -> None:
     """Tags, declarations, references and marked sections stay in the text."""
     kept = '<!DOCTYPE html><?pi x?><![CDATA[c]]><p a="1"><br/>&amp;&#38;</p>'
     assert audit_badges.uncommented(f"{kept}<!-- gone -->") == kept
+
+
+def test_each_question_to_github_is_asked_as_written(gh_read: GhRead) -> None:
+    """The org's listing, then each README and its declared states (#1872)."""
+    gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
+    gh_read.judged(0, [])
+    expected = [["api", f"orgs/{OWNER}/repos", "--paginate", "--jq", ".[].name"]]
+    for repo in ("alpha", "beta"):
+        expected += [
+            ["api", f"repos/{OWNER}/{repo}/readme", "--jq", ".content"],
+            ["api", f"repos/{OWNER}/{repo}/contents/.badge-states", "--jq", ".content"],
+        ]
+    assert gh_read.calls("gh") == expected
+
+
+def asked_about(gh_read: GhRead, repo: str) -> list[list[str]]:
+    """Read the questions a leg put to GitHub about one repository.
+
+    Returns:
+        Each one's arguments, the README and the states left out.
+
+    """
+    common = {
+        f"repos/{OWNER}/{repo}/readme",
+        f"repos/{OWNER}/{repo}/contents/.badge-states",
+    }
+    return [
+        call
+        for call in gh_read.calls("gh")
+        if f"/{repo}" in call[1] and call[1] not in common
+    ]
+
+
+def test_the_workflow_leg_asks_for_the_default_branch_then_its_runs(
+    gh_read: GhRead,
+) -> None:
+    """The workflow is the last `/workflows/` segment, asked on main."""
+    gh_read.wear(
+        f"https://github.com/{OWNER}/@REPO@/actions/workflows/x/workflows/ci.yml"
+        "/badge.svg"
+    )
+    gh_read.answer((RUNS, 0, "success"))
+    gh_read.judged(0, ["audit:badges: alpha: workflow ci.yml green on main"])
+    assert asked_about(gh_read, "alpha") == [
+        ["api", f"repos/{OWNER}/alpha", "--jq", ".default_branch // empty"],
+        [
+            "api",
+            (
+                f"repos/{OWNER}/alpha/actions/workflows/ci.yml/runs"
+                "?per_page=1&status=completed&branch=main"
+            ),
+            "--jq",
+            ".workflow_runs[0].conclusion // empty",
+        ],
+    ]
+
+
+def test_the_codecov_leg_asks_for_the_default_branch_then_its_head(
+    gh_read: GhRead,
+) -> None:
+    """Both questions to GitHub, each with its own `--jq`."""
+    gh_read.wear(CODECOV)
+    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
+    (gh_read.stubs / "main.body").write_text(COVERED, encoding="utf-8")
+    gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at abc1234"])
+    assert asked_about(gh_read, "alpha") == [
+        ["api", f"repos/{OWNER}/alpha", "--jq", ".default_branch // empty"],
+        [
+            "api",
+            f"repos/{OWNER}/alpha/commits/main",
+            "--jq",
+            "[.sha, (.commit.committer.date | fromdate)] | @tsv",
+        ],
+    ]
+
+
+def test_the_release_leg_asks_for_the_latest_release(gh_read: GhRead) -> None:
+    """The repository the shield names ends at its first `?`."""
+    gh_read.wear(f"{RELEASE}?sort=semver?x")
+    gh_read.answer(("repos/*/releases/latest", 0, "{}"))
+    gh_read.judged(
+        0,
+        ["audit:badges: alpha: a published release stands behind the release shield"],
+    )
+    assert asked_about(gh_read, "alpha") == [
+        ["api", f"repos/{OWNER}/alpha/releases/latest"]
+    ]
+
+
+def test_the_ghcr_leg_reads_the_image_up_to_its_colour(gh_read: GhRead) -> None:
+    """`--` is a hyphen, and the first `-blue` ends the name."""
+    gh_read.wear(f"{SHIELDS}/badge/ghcr.io-monumental--archive%2Fmy--@REPO@-blue-blue")
+    gh_read.answer(("orgs/*/packages/container/*", 0, "{}"))
+    gh_read.judged(0, ["audit:badges: alpha: ghcr package my-alpha exists"])
+
+
+def test_the_doi_leg_asks_for_the_head_only(gh_read: GhRead) -> None:
+    """`-I`, then the name: whether doi.org knows it, not the landing page."""
+    gh_read.wear("https://zenodo.org/badge/DOI/10.5281/@REPO@.svg")
+    gh_read.org((200, ""), (200, ""))
+    gh_read.judged(0, ["audit:badges: alpha: DOI resolves"])
+    asked = [call[-2:] for call in gh_read.calls("curl")]
+    assert asked == [
+        ["-I", "https://doi.org/10.5281/alpha"],
+        ["-I", "https://doi.org/10.5281/beta"],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("shield", "url"),
+    [
+        (f"{SHIELDS}/npm/v/@scope%2F@REPO@.svg", "https://registry.npmjs.org/@scope/"),
+        (f"{SHIELDS}/crates/v/@REPO@.svg", "https://crates.io/api/v1/crates/"),
+    ],
+    ids=["npm", "crates"],
+)
+def test_a_registry_is_asked_for_the_package_the_shield_names(
+    gh_read: GhRead, shield: str, url: str
+) -> None:
+    """The name without `.svg`; npm's `%2F` is the scope's slash."""
+    gh_read.wear(shield)
+    gh_read.org((200, "{}"), (200, "{}"))
+    gh_read.judged(0, [])
+    asked = [call[-1] for call in gh_read.calls("curl")]
+    assert asked == [f"{url}alpha", f"{url}beta"]
+
+
+def test_the_best_practices_entry_is_the_last_project_named(
+    best_practices_read: BestPracticesRead,
+) -> None:
+    """A path naming `/projects/` twice is read from its last."""
+    best_practices_read.env["SHIELD"] = (
+        "https://www.bestpractices.dev/projects/x/projects/@REPO@/badge"
+    )
+    best_practices_read.org(
+        (200, entry("alpha", badge_percentage_0=100)), best_practices_read.ok, ".json"
+    )
+    best_practices_read.verdict(
+        0,
+        [
+            "audit:badges: alpha: bestpractices alpha passing",
+            "audit:badges: beta: bestpractices beta passing",
+        ],
+    )
+
+
+def test_the_fair_dots_count_registry_and_checklist_shields(gh_read: GhRead) -> None:
+    """A registry shield fills dot 3 and a bestpractices shield dot 5."""
+    dots = f"{FULL}%20{FULL}%20{FULL}%20{EMPTY}%20{FULL}"
+    gh_read.readme(
+        "<!-- badges:begin -->\n"
+        f"[![c]({SHIELDS}/crates/v/@REPO@)](x)\n"
+        "[![b](https://www.bestpractices.dev/projects/@REPO@/badge)](x)\n"
+        f"[![f]({SHIELDS}/badge/fair--software.eu-{dots}-green)](x)\n"
+    )
+    gh_read.org((200, "{}"), (200, "{}"))
+    gh_read.org(
+        (200, entry("alpha", badge_percentage_0=100)),
+        (200, entry("beta", badge_percentage_0=100)),
+        ".json",
+    )
+    gh_read.judged(
+        0, ["audit:badges: alpha: fair-software dots agree with the evidence"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("shield", "branch"),
+    [
+        (
+            f"https://codecov.io/gh/{OWNER}/@REPO@/branch/dev/branch/x/graph/badge.svg",
+            "dev",
+        ),
+    ],
+)
+def test_codecov_reads_the_first_branch_the_badge_names(
+    gh_read: GhRead, shield: str, branch: str
+) -> None:
+    """`/branch/` twice: the first names the branch."""
+    gh_read.wear(shield)
+    (gh_read.stubs / f"{branch}.code").write_text("200", encoding="utf-8")
+    (gh_read.stubs / f"{branch}.body").write_text(COVERED, encoding="utf-8")
+    gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at abc1234"])
+
+
+@pytest.mark.parametrize(
+    ("head", "commit", "said"),
+    [
+        (
+            "abc1234567\t1000000000",
+            "0ld0000999",
+            both(
+                "(codecov: stale — Codecov last heard about 0ld0000, main is at"
+                " abc1234; the upload job is not running)"
+            ),
+        ),
+    ],
+)
+def test_a_stale_codecov_head_is_named_by_short_shas(
+    gh_read: GhRead, head: str, commit: str, said: str
+) -> None:
+    """Seven characters of each sha, and GitHub's head read field by field."""
+    gh_read.wear(CODECOV)
+    gh_read.answer(("repos/*/commits/*", 0, head))
+    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
+    (gh_read.stubs / "main.body").write_text(
+        COVERED.replace("abc1234", commit), encoding="utf-8"
+    )
+    gh_read.judged(1, [], said)
+
+
+@pytest.mark.parametrize(
+    ("head", "commit"),
+    [
+        ("abc1234567\t1000000000", "abc1234567"),
+        # The sha is the first field and the time the last.
+        ("abc1234\tx\t1000000000", "abc1234"),
+    ],
+)
+def test_a_current_codecov_head_is_named_by_its_short_sha(
+    gh_read: GhRead, head: str, commit: str
+) -> None:
+    """The note names seven characters of the commit Codecov holds."""
+    gh_read.wear(CODECOV)
+    gh_read.answer(("repos/*/commits/*", 0, head))
+    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
+    (gh_read.stubs / "main.body").write_text(
+        COVERED.replace("abc1234", commit), encoding="utf-8"
+    )
+    gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at abc1234"])
+
+
+def test_a_head_exactly_an_hour_old_is_still_in_flight(
+    gh_read: GhRead, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hour's grace includes its last second."""
+
+    class Clock:
+        """The walk's clock, an hour after the head was committed."""
+
+        @staticmethod
+        def time() -> float:
+            return 2000003600.0
+
+    monkeypatch.setattr(audit_badges, "time", Clock)
+    gh_read.wear(CODECOV)
+    gh_read.env["HEAD_AT"] = "2000000000"
+    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
+    (gh_read.stubs / "main.body").write_text(
+        COVERED.replace("abc1234", "0ld0000"), encoding="utf-8"
+    )
+    gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at 0ld0000"])
+
+
+def test_only_whole_declared_lines_are_reported(gh_read: GhRead) -> None:
+    """A declaration is a name and one state; a blank line ends nothing."""
+    states = (
+        "#reuse pending\nfuzz exemplary extra\na b pending\nx pending y\nlone\n\n"
+        "last pending\n"
+    )
+    encoded = base64.b64encode(states.encode()).decode()
+    gh_read.answer(("repos/*/contents/.badge-states", 0, encoded))
+    gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
+    done = gh_read.judged(0, [])
+    declared = [line for line in done.stdout.splitlines() if "(declared)" in line]
+    assert declared == [
+        "audit:badges: alpha: last pending a human step (declared)",
+        "audit:badges: beta: last pending a human step (declared)",
+    ]
+
+
+def test_the_defects_finding_says_how_to_clear_it(gh_read: GhRead) -> None:
+    """Its one hint follows the defects line."""
+    gh_read.org((404, ""), (200, '{"score": 5.0}'))
+    done = gh_read.judged(1, [])
+    assert done.stderr.splitlines()[1] == (
+        "  every shield must agree with its source of truth; fix the fact, the"
+        " floor, or the badge"
+    )
+
+
+def test_a_repository_name_gh_cannot_decode_is_still_walked(gh_read: GhRead) -> None:
+    """Undecodable bytes are replaced, never the walk's end."""
+    (gh_read.stubs / "gh.answers").write_bytes(
+        b"orgs/*/repos\t0\t\xff\nrepos/*/readme\t1\t\n"
+    )
+    gh_read.judged(1, ["audit:badges: �: no README, nothing asserted"])
+
+
+def test_help_names_the_command_and_what_it_does(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`--help` is read from the arguments given, never the process's."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_REPOSITORY_OWNER", raising=False)
+    monkeypatch.setattr(sys, "argv", ["pytest"])
+    with pytest.raises(SystemExit) as ended:
+        audit_badges.main(["--help"])
+    assert ended.value.code == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == "usage: belt audit-badges [-h]"
+    assert "Re-check every README shield in the org against its issuer." in said
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        ("", (None, None)),
+        ("age: 5", (None, 5)),
+        # Only the last block counts, whatever case its status line has.
+        (
+            "HTTP/1.1 200\nage: 900\ncache-control: max-age=600\nHTTP/2 200",
+            (None, None),
+        ),
+        ("cache-control: no-store\nage: 5", (None, 5)),
+        ("age: 600\ncache-control: max-age=600", (None, 600)),
+        ("age: 601\ncache-control: max-age=600", (1, 601)),
+    ],
+)
+def test_the_cache_age_is_read_from_the_last_block(
+    headers: str, expected: tuple[int | None, int | None]
+) -> None:
+    """Stale only past the lifetime; no lifetime claimed is no staleness."""
+    assert audit_badges.cache_age(headers) == expected
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        audit_badges.Answer(code="404", body="", stale=5),
+        audit_badges.Answer(code="200", body="x", old=700000),
+    ],
+)
+def test_a_stale_absence_or_an_old_answer_is_unanswered(
+    answer: audit_badges.Answer,
+) -> None:
+    """Neither is the issuer's current word."""
+    assert answer.heard(answer.body) == "unanswered"
+
+
+def test_a_body_that_is_not_an_object_reads_as_empty() -> None:
+    """A JSON list is no document."""
+    assert audit_badges.Answer(code="200", body="[1]").json() == {}
+
+
+@pytest.mark.parametrize(
+    ("value", "truth"), [(None, "no"), (False, "no"), (True, "yes"), (0, "yes")]
+)
+def test_only_null_and_false_are_untrue(value: object, truth: str) -> None:
+    """As jq reads them."""
+    assert audit_badges.truthy(value) == (truth == "yes")
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [("1E2", 100.0), ("1e2", 100.0), ("x", 0.0), (" -2.5x", -2.5)],
+)
+def test_a_number_is_read_as_awk_reads_it(text: str, value: float) -> None:
+    """Its leading numeric part, exponent and sign included, else 0."""
+    assert audit_badges.number(text) == value
+
+
+@pytest.mark.parametrize(
+    ("readme", "urls"),
+    [
+        ("![a b](https://x)", ["https://x"]),
+        ("![a](x\n)", []),
+        ("![a]( x)", ["![a]( x)"]),
+    ],
+    ids=["spaced-alt", "split-image", "no-url"],
+)
+def test_a_shield_is_read_on_its_own_line(readme: str, urls: list[str]) -> None:
+    """An image never spans lines; one with no URL is kept whole."""
+    assert audit_badges.shields(readme) == urls
+
+
+@pytest.mark.parametrize(
+    ("body", "target"),
+    [
+        ("[![s](u)](a b)", "a b"),
+        ("[![s](u)](a\nb)", "a"),
+        ("[![s](u)](a) [![s](u)](b)", "a"),
+        ("](u)](a)", "a"),
+        ("[![s](u)](a) x)", "a"),
+        ("[![s](u)](a#b#c)", "a"),
+    ],
+    ids=["spaced", "unclosed", "first", "at-start", "first-bracket", "first-hash"],
+)
+def test_a_link_target_is_the_first_link_up_to_its_bracket(
+    body: str, target: str
+) -> None:
+    """The first link around the shield, to its `)`, before any `#`."""
+    assert audit_badges.link_target(body, "u") == target
+
+
+def test_a_lost_third_level_is_lost() -> None:
+    """Each of the three levels is read."""
+    assert audit_badges.lost({"lost_baseline_3_at": "x"})
+
+
+@pytest.mark.parametrize(("text", "said"), [(None, ""), ("", "")])
+def test_no_content_reads_as_none(text: str | None, said: str) -> None:
+    """Nothing to decode is nothing."""
+    assert audit_badges.unbase64(text) == said
+
+
+def test_undecodable_content_is_replaced() -> None:
+    """Bytes that are not UTF-8 are replaced, never an error."""
+    content = base64.b64encode(b"a\xff").decode()
+    assert audit_badges.unbase64(content) == "a�"
+
+
+# A stand-in curl for `ask` itself: it writes its arguments to $ASKED,
+# the headers to its `-D` file, prints $OUT and exits $EXIT.
+ASK_CURL = """#!/usr/bin/env bash
+printf '%s\\037' "$@" > "${ASKED}"
+while (($#)); do
+  [[ $1 != -D ]] || dump=$2
+  shift
+done
+printf '%b' "${HEADERS}" > "${dump}"
+printf '%b' "${OUT}"
+exit "${EXIT}"
+"""
+
+
+@dataclass(frozen=True)
+class Asking:
+    """A stand-in curl on PATH, and where it writes what it was asked."""
+
+    asked: Path
+    monkeypatch: pytest.MonkeyPatch
+
+    def answer(self, out: str, headers: str = "", status: int = 0) -> None:
+        """Plant what curl prints, the headers it dumps and its exit status."""
+        self.monkeypatch.setenv("OUT", out)
+        self.monkeypatch.setenv("HEADERS", headers)
+        self.monkeypatch.setenv("EXIT", str(status))
+
+    def args(self) -> list[str]:
+        """Read the arguments curl was given.
+
+        Returns:
+            Each argument, in order.
+
+        """
+        return self.asked.read_text(encoding="utf-8").split("\x1f")[:-1]
+
+
+@fixture
+def asking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asking:
+    """Put the stand-in curl first on PATH.
+
+    Returns:
+        The stand-in.
+
+    """
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "curl").write_text(ASK_CURL, encoding="utf-8")
+    (bindir / "curl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setenv("ASKED", str(tmp_path / "asked"))
+    return Asking(tmp_path / "asked", monkeypatch)
+
+
+def test_ask_identifies_retries_and_keeps_status_and_headers(asking: Asking) -> None:
+    """One curl call; the code is the last line, the body all before it."""
+    asking.answer("a\\xff\\nb\\n200", "HTTP/2 200\\r\\nx-junk: \\xff\\r\\n")
+    answer = audit_badges.ask("agent", "-I", "https://x")
+    assert answer == audit_badges.Answer(code="200", body="a�\nb")
+    args = asking.args()
+    dump = args[11]
+    assert dump.endswith(".headers")
+    assert args == [
+        "-s",
+        "--retry",
+        "3",
+        "--retry-all-errors",
+        "--retry-delay",
+        "2",
+        "--max-time",
+        "30",
+        "-H",
+        "User-Agent: agent",
+        "-D",
+        dump,
+        "-w",
+        "\n%{http_code}",
+        "-I",
+        "https://x",
+    ]
+
+
+def test_a_curl_that_fails_is_still_an_answer(asking: Asking) -> None:
+    """A curl that fails answers its own `000`, never an exception."""
+    asking.answer("\\n000", status=28)
+    assert audit_badges.ask("agent", "https://x") == audit_badges.Answer(
+        code="000", body=""
+    )
+
+
+@pytest.mark.parametrize(("age", "old"), [("604800", None), ("604801", 604801)])
+def test_an_answer_is_old_only_past_the_audit_week(
+    asking: Asking, age: str, old: int | None
+) -> None:
+    """A week old exactly is still this audit's answer."""
+    asking.answer("{}\\n200", f"HTTP/2 200\\r\\nage: {age}\\r\\n")
+    assert audit_badges.ask("agent", "https://x").old == old
+
+
+def test_no_curl_is_an_empty_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing came: no code and no body."""
+    absent = str(tmp_path / "no-curl")
+
+    def no_curl(_name: str, _env: Mapping[str, str] | None = None) -> str:
+        return absent
+
+    monkeypatch.setattr(typed_std, "on_path", no_curl)
+    assert audit_badges.ask("agent", "https://x") == audit_badges.Answer(
+        code="", body=""
+    )
+
+
+def test_what_gh_prints_is_decoded_with_replacement(asking: Asking) -> None:
+    """An undecodable byte from gh is replaced, never an error."""
+    gh = asking.asked.parent / "bin" / "gh"
+    gh.write_text("#!/usr/bin/env bash\nprintf 'a\\xff'\n", encoding="utf-8")
+    gh.chmod(0o755)
+    assert audit_badges.gh("api", "x") == "a�"
+
+
+def test_the_heads_time_is_its_last_field(
+    gh_read: GhRead, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A head behind Codecov's by minutes is in flight, read from the last field."""
+
+    class Clock:
+        """The walk's clock, a minute after the head was committed."""
+
+        @staticmethod
+        def time() -> float:
+            return 2000000060.0
+
+    monkeypatch.setattr(audit_badges, "time", Clock)
+    gh_read.wear(CODECOV)
+    gh_read.answer(("repos/*/commits/*", 0, "abc1234\tx\t2000000000"))
+    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
+    (gh_read.stubs / "main.body").write_text(
+        COVERED.replace("abc1234", "0ld0000"), encoding="utf-8"
+    )
+    gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at 0ld0000"])
