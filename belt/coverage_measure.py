@@ -157,8 +157,6 @@ PGRX_LINE = re.compile(r"pgrx-pg[0-9]+ [0-9.]+")
 NO_SOURCE = re.compile(r"No source for code: '([^']*)'")
 TS_FIGURE = re.compile(r"[0-9.]+")
 EXIT_RED = 1
-# gate_surface.py's record: its head, spec, kind, majors and directory.
-FIELDS = 5
 # `go tool cover -func`'s total line: `total: (statements) <percent>%`,
 # the percent its third word, as awk's `$3`.
 COVER_TOTAL = 2
@@ -173,7 +171,7 @@ class RedError(Exception):
 
     def __init__(self, status: int = EXIT_RED) -> None:
         """Carry the status the measurement ends with."""
-        super().__init__(status)
+        super().__init__()
         self.status = status
 
 
@@ -184,7 +182,7 @@ def finding(message: str, *detail: str) -> None:
 
 def say(line: str) -> None:
     """Print one line to stderr, for the person reading the log."""
-    print(line, file=sys.stderr, flush=True)
+    print(line, file=sys.stderr)
 
 
 def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None:
@@ -196,7 +194,12 @@ def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None
     """
     sys.stdout.flush()
     sys.stderr.flush()
-    done = subprocess.run(argv, stdout=sys.stderr, env=env, check=False)
+    done = subprocess.run(
+        argv,
+        stdout=sys.stderr,
+        env=env,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
+    )
     if done.returncode != 0:
         raise RedError(done.returncode)
 
@@ -211,21 +214,17 @@ def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> str:
         RedError: the tool failed, with its status.
 
     """
-    status, out = rust_task.output(argv) if env is None else _read(argv, env)
-    if status != 0:
-        raise RedError(status)
-    return out
-
-
-def _read(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:
-    """Run a tool under `env`, reading its standard output.
-
-    Returns:
-        Its status and what it printed.
-
-    """
-    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env, check=False)
-    return done.returncode, done.stdout
+    done = subprocess.run(
+        argv,
+        stdin=subprocess.DEVNULL,  # pragma: no mutate -- go cover and llvm-cov read none
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
+    )
+    if done.returncode != 0:
+        raise RedError(done.returncode)
+    return done.stdout
 
 
 def quiet(argv: Sequence[str]) -> str:
@@ -243,7 +242,7 @@ def quiet(argv: Sequence[str]) -> str:
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     return done.stdout if done.returncode == 0 else ""
 
@@ -372,7 +371,7 @@ def tree_facts() -> Tree:
         RedError: the root package.json could not be read.
 
     """
-    in_tree = bool(quiet(["git", "rev-parse", "--is-inside-work-tree"]))
+    in_tree = quiet(["git", "rev-parse", "--is-inside-work-tree"]).strip() == "true"
     python_test = in_tree and bool(listed("*.py")) and test_task()
     js = listed(*JS_FILES) if in_tree else []
     ts_runner = ""
@@ -386,10 +385,10 @@ def tree_facts() -> Tree:
     # skips clean, as a Python tree with no `test` task does.
     ts_test = ts_runner.startswith("vitest ") and (python_test or test_task())
     # The legs the floor's record names (#1666). A floor that cannot be
-    # read names none here; coverage:check reads it loudly.
+    # read prints none, and its refusal is coverage:check's to say.
     with contextlib.redirect_stderr(io.StringIO()):
-        status, legs = rust_task.call(coverage_floor.main, ["legs"])
-    recorded = legs.split() if status == 0 else []
+        _, legs = rust_task.call(coverage_floor.main, ["legs"])
+    recorded = legs.split()
     # Discovery (ORG_COVERAGE_DISCOVER, coverage:adopt) probes plpgsql
     # wherever a `test` task exists: the suite's run is how a PL/pgSQL leg
     # is first found and recorded.
@@ -418,7 +417,7 @@ def probe(label: str) -> list[str]:
     ]
     if facts.python_test:
         legs.append("python")
-    if facts.ts_runner.startswith("vitest ") and facts.ts_test:
+    if facts.ts_test:
         legs.append("typescript")
     elif facts.ts_runner.startswith("unsupported "):
         runner = facts.ts_runner.removeprefix("unsupported ")
@@ -470,23 +469,21 @@ def pgrx_surface() -> Surface:
     ])
     if status != 0:
         raise RedError
-    try:
-        document = decoded.load_json(metadata)
-    except decoded.UndecodableError:
-        # gate-surface reads the same document, and refuses it by name.
-        document = None
+    # gate-surface reads the same document, and refuses by name one that
+    # is not JSON, so past it the document decodes.
+    status, records = rust_task.call(gate_surface.main, [], metadata)
+    if status != 0:
+        raise RedError
+    document = decoded.load_json(metadata)
     surface = Surface(
         workspace_root=str(at(document, "workspace_root") or ""),
         target_directory=str(at(document, "target_directory") or ""),
     )
-    status, records = rust_task.call(gate_surface.main, [], metadata)
-    if status != 0:
-        raise RedError
     majors: set[int] = set()
-    for line in records.splitlines():
-        record, spec, kind, found, directory = (line.split("\t", 4) + [""] * FIELDS)[
-            :FIELDS
-        ]
+    # No crates prints one empty line; a record is its head, spec, kind,
+    # majors and directory, every field written (`-` for an empty one).
+    for line in filter(None, records.splitlines()):
+        record, spec, kind, found, directory = line.split("\t")
         if record != "crate" or kind != "pgrx":
             continue
         surface.names.append(rust_task.name_of(spec))
@@ -529,7 +526,7 @@ def llvm_tools(toolchain: str) -> None:
     raise RedError
 
 
-def rust_surface(toolchain: str) -> Surface:
+def rust_surface(toolchain: str = "") -> Surface:
     """Derive the Rust measurement surface the `rust` and `rust-branches` legs share.
 
     COVERAGE_EXCLUDE is removed (#1653). The rust leg measures what the
@@ -551,7 +548,7 @@ def rust_surface(toolchain: str) -> Surface:
             surface could not be derived.
 
     """
-    exclude = os.environ.get("COVERAGE_EXCLUDE", "")
+    exclude = os.environ.get("COVERAGE_EXCLUDE")
     if exclude:
         finding(
             f"COVERAGE_EXCLUDE is set ({exclude}) — it is removed (#1653):",
@@ -604,10 +601,10 @@ def profiled(run: str, env: Mapping[str, str]) -> bool:
         True with the marker and at least one profile.
 
     """
-    if not run or not (Path(run) / "rust").is_dir():
+    profile = env.get("LLVM_PROFILE_FILE")
+    if not run or not (Path(run) / "rust").is_dir() or not profile:
         return False
-    profiles = Path(env.get("LLVM_PROFILE_FILE") or "/nonexistent/x").parent
-    return any(profiles.glob("*.profraw"))
+    return any(Path(profile).parent.glob("*.profraw"))
 
 
 def lcov_percent(report: Path) -> str:
@@ -622,12 +619,14 @@ def lcov_percent(report: Path) -> str:
 
     """
     try:
-        text = report.read_text(encoding="utf-8")
+        text = report.read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is the 3.15 default, and codec names are case-blind
+        )
     except OSError:
         return ""
     found = hit = 0
     for line in text.splitlines():
-        key, _, value = line.partition(":")
+        key, _, value = line.partition(":")  # pragma: no mutate -- one colon per line
         if key in {"LF", "LH"} and value.strip().isdecimal():
             if key == "LF":
                 found += int(value)
@@ -672,7 +671,7 @@ def go_leg(leg: Leg) -> list[str]:
         raise RedError
     profile = leg.out / "coverage.txt"
     if test_task():
-        counters = Path(leg.run or "/nonexistent") / "go"
+        counters = Path(leg.run) / "go"
         if not leg.run or not any(counters.glob("covcounters.*")):
             finding(
                 "the test task ran no measured Go — its test command runs",
@@ -693,7 +692,7 @@ def go_leg(leg: Leg) -> list[str]:
             "-covermode=atomic",
         ])
     totals = [
-        words[COVER_TOTAL].replace("%", "", 1)
+        words[COVER_TOTAL].removesuffix("%")
         for words in (
             line.split()
             for line in read([go, "tool", "cover", f"-func={profile}"]).splitlines()
@@ -706,7 +705,7 @@ def go_leg(leg: Leg) -> list[str]:
     return [f"go {totals[0]}"]
 
 
-def rust_leg(leg: Leg, *, export: bool) -> list[str]:
+def rust_leg(leg: Leg, *, export: bool = False) -> list[str]:
     """Report the repository's own `test` run, measured where it ran (#1653).
 
     Its test command ran through `measured`, which instrumented every
@@ -737,10 +736,9 @@ def rust_leg(leg: Leg, *, export: bool) -> list[str]:
 
     """
     run = leg.run
-    merged = Path(run) / "rust-lcov.info" if run else None
-    if export or merged is None or not merged.is_file():
-        merged = None
-    surface = rust_surface("")
+    # The run's one report: the rows' merge, or the row's own export.
+    merged = Path(run) / "rust-lcov.info"
+    surface = rust_surface()
     try:
         derived = coverage_run.rust_env(leg.label)
     except coverage_run.RustEnvError as err:
@@ -750,7 +748,8 @@ def rust_leg(leg: Leg, *, export: bool) -> list[str]:
     if export and not measured:
         say(f"{leg.label}: rust-export: this row ran no measured Rust, nothing to keep")
         return []
-    if merged is None and not measured:
+    from_rows = bool(run) and merged.is_file()
+    if not from_rows and not measured:
         finding(
             "the test task ran no measured Rust — its test command runs",
             f"through {MEASURED_START} measured (#1653), or {NO_TEST}",
@@ -765,12 +764,11 @@ def rust_leg(leg: Leg, *, export: bool) -> list[str]:
         "--output-path",
     ]
     if export:
-        kept = Path(run) / "rust-lcov.info"
-        to_stderr([*report, str(kept)], env)
-        say(f"{leg.label}: rust-export: kept {kept}")
+        to_stderr([*report, str(merged)], env)
+        say(f"{leg.label}: rust-export: kept {merged}")
         return []
     lcov = leg.out / "lcov.info"
-    if merged is not None:
+    if from_rows:
         shutil.copyfile(merged, lcov)
     else:
         to_stderr([*report, str(lcov)], env)
@@ -838,7 +836,7 @@ def rust_branches_leg() -> list[str]:
             counted no branches.
 
     """
-    toolchain = os.environ.get("FUZZ_TOOLCHAIN", "")
+    toolchain = os.environ.get("FUZZ_TOOLCHAIN")
     if not toolchain:
         finding(
             "FUZZ_TOOLCHAIN is not declared — Rust branch coverage needs a nightly",
@@ -890,7 +888,7 @@ def rust_branches_leg() -> list[str]:
     try:
         document = decoded.load_json(report)
     except decoded.UndecodableError:
-        document = None
+        document = None  # pragma: no mutate -- "" is no object or array, so `at` reads None from it as from None
     branches = at(document, "data", 0, "totals", "branches")
     count, pct = number(at(branches, "count")), number(at(branches, "percent"))
     # A count of 0 is refused, never floored: an uninstrumented run
@@ -925,7 +923,7 @@ def py_report(python: str, *args: str) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     out = done.stdout.removesuffix("\n")
     if done.returncode == 0:
@@ -968,7 +966,7 @@ def python_leg(leg: Leg) -> list[str]:
     python = tool_python.check(f"{leg.label}: python", "pytest")
     if python is None:
         raise RedError
-    run = Path(leg.run or "/nonexistent")
+    run = Path(leg.run)
     rc_file = run / "coverage.rc"
     if (
         not leg.run
@@ -995,7 +993,7 @@ def python_leg(leg: Leg) -> list[str]:
             "that reads nothing must not become a floor",
         )
         raise RedError from err
-    summary = leg.out / "coverage.json"
+    summary = leg.out / "coverage.json"  # pragma: no mutate -- only coverage reads it
     py_report(python, "json", rc, "--quiet", "-o", str(summary))
     document = json_file(summary)
     summary.unlink(missing_ok=True)
@@ -1043,7 +1041,7 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
             "the leg does not choose between them; keep the one the suite uses",
         )
         raise RedError
-    ts_dir = Path(leg.run or "/nonexistent") / "typescript"
+    ts_dir = Path(leg.run) / "typescript"
     found = sorted(
         task
         for task in (ts_dir.iterdir() if leg.run and ts_dir.is_dir() else [])
@@ -1116,7 +1114,7 @@ def plpgsql_leg(leg: Leg) -> list[str]:
     return out.splitlines()
 
 
-def measure(label: str, out: Path) -> list[str]:
+def measure(leg: Leg) -> list[str]:
     """Measure EVERY tracked language's leg, each held to its own floor (#2143).
 
     A leg not measured is held to nothing: a mixed repository that
@@ -1127,13 +1125,10 @@ def measure(label: str, out: Path) -> list[str]:
         The leg lines, in order.
 
     """
-    leg = Leg(label, out)
     facts = tree_facts()
-    lines: list[str] = []
-    if has("go.mod"):
-        lines += go_leg(leg)
+    lines = go_leg(leg) if has("go.mod") else []
     if has("Cargo.toml"):
-        lines += rust_leg(leg, export=False)
+        lines += rust_leg(leg)
     if facts.python_test:
         lines += python_leg(leg)
     if facts.ts_test:
@@ -1163,7 +1158,7 @@ def reports_dir() -> Generator[Path]:
         yield Path(scratch)
 
 
-def upload(label: str, out: Path) -> list[str]:
+def upload(leg: Leg) -> list[str]:
     """Measure every leg, then name the reports it wrote (#1528).
 
     The directory is the belt's by definition, so a report an earlier
@@ -1180,11 +1175,12 @@ def upload(label: str, out: Path) -> list[str]:
         RedError: nothing was measured, or nothing written.
 
     """
+    label, out = leg.label, leg.out
     for name in (*REPORTS, FIGURES):
         (out / name).unlink(missing_ok=True)
     # A reader sweeps the run directories earlier runs left (coverage_run.py).
-    coverage_run.sweep(os.environ.get("ORG_COVERAGE_RUN", ""))
-    measured = measure(label, out)
+    coverage_run.sweep(leg.run)
+    measured = measure(leg)
     if not measured:
         # A floor that records its legs names each one this run lost
         # (#1666), which is the case a repository most needs named; the
@@ -1198,9 +1194,12 @@ def upload(label: str, out: Path) -> list[str]:
     # The leg lines themselves, beside the reports (#1622): the gate keeps
     # them for the release job, which derives the floor from this
     # measurement instead of measuring the same commit again.
-    (out / FIGURES).write_text("".join(f"{line}\n" for line in measured), "utf-8")
+    (out / FIGURES).write_text(
+        "".join(f"{line}\n" for line in measured),
+        "utf-8",  # pragma: no mutate -- UTF-8 is the 3.15 default, and codec names are case-blind
+    )
     files = [str(out / name) for name in REPORTS if (out / name).is_file()]
-    legs = [line.split(maxsplit=1)[0] for line in measured if line.split()]
+    legs = [words[0] for words in map(str.split, measured) if words]
     named = [leg for leg in legs if leg in FORMATLESS]
     writers = any(leg not in FORMATLESS for leg in legs)
     if named:
@@ -1235,12 +1234,19 @@ def selected(label: str, selector: str) -> list[str]:
         return pgrx_surface().majors if has("Cargo.toml") else []
     if selector in {"all", "reports"}:
         with reports_dir() as out:
-            return upload(label, out) if selector == "reports" else measure(label, out)
+            leg = Leg(label, out)
+            return upload(leg) if selector == "reports" else measure(leg)
     # The rest read a Rust workspace, and print nothing without one.
     if not has("Cargo.toml"):
         return []
     if selector == "rust-export":
-        return rust_leg(Leg(label, Path()), export=True)
+        return rust_leg(
+            Leg(
+                label,
+                Path(),  # pragma: no mutate -- rust-export writes into the run, never `out`
+            ),
+            export=True,
+        )
     return pgrx_leg() if selector == "pgrx" else rust_branches_leg()
 
 
@@ -1297,7 +1303,10 @@ def main(argv: list[str]) -> int:
         "label", nargs="?", default=DEFAULT_LABEL, help="the caller's name"
     )
     parser.add_argument("selector", nargs="?", default="all", choices=SELECTORS)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     try:
         with task_named(args.label):
             lines = selected(args.label, args.selector)
