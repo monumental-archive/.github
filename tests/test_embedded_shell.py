@@ -2525,9 +2525,28 @@ MARKED = "# nested-mise: why"
         pytest.param(["mise run x", MARKED], 0, False, id="marker below"),
         pytest.param([MARKED, "# more", "mise run x"], 2, True, id="comment block"),
         pytest.param(["# a comment", "mise run x"], 1, False, id="no marker"),
+        pytest.param(["  " + MARKED, "mise run x"], 1, True, id="indented marker"),
+        pytest.param([MARKED, "", "mise run x"], 2, False, id="blank line"),
+        pytest.param([f"mise run x  {MARKED}"], 0, True, id="trailing marker"),
         pytest.param([MARKED, "A=1 \\", "mise run x"], 2, True, id="continued"),
+        pytest.param([MARKED, "A=1 \\", "  B=2 \\", "mise run x"], 3, True, id="twice"),
         pytest.param(
             [MARKED, "echo", "A=1 \\", "mise run x"], 3, False, id="code above"
+        ),
+        pytest.param([f"{MARKED} \\", "mise run x"], 1, True, id="a comment's \\"),
+        # The rows #1872 found: the old walk read `\ `, `\\` and a quoted
+        # marker as scan does not.
+        pytest.param(
+            [MARKED, "echo a \\ ", "mise run x"], 2, False, id="escaped space"
+        ),
+        pytest.param(
+            [MARKED, "echo \\\\", "mise run x"], 2, False, id="escaped backslash"
+        ),
+        pytest.param(
+            ['echo "# nested-mise: x"; mise run x'], 0, False, id="quoted marker"
+        ),
+        pytest.param(
+            ["x='", MARKED, "'", "mise run x"], 3, False, id="marker in quotes"
         ),
     ],
 )
@@ -2535,7 +2554,22 @@ def test_a_marker_answers_from_the_comments_above_the_command(
     *, lines: list[str], index: int, excused: bool
 ) -> None:
     """The comment block directly above the command's first line."""
-    assert es.excused(lines, index) is excused
+    assert es.excused("\n".join(lines) + "\n", index) is excused
+
+
+# Through the check a caller runs: each is red, and was green before
+# #1872 read continuations and markers as scan does.
+@pytest.mark.parametrize(
+    ("body", "line"),
+    [
+        pytest.param(f"{MARKED}\necho a \\ \nmise run x\n", 5, id="escaped space"),
+        pytest.param(f"{MARKED}\necho \\\\\nmise run x\n", 5, id="backslash"),
+        pytest.param('echo "# nested-mise: x"; mise run x\n', 3, id="quoted marker"),
+    ],
+)
+def test_only_a_comment_above_the_command_answers(body: str, line: int) -> None:
+    """A marker in quotes, or above another command, answers for nothing."""
+    assert [f.split(" ", 1)[0] for f in nested(body)] == [f":{line}:"]
 
 
 def test_an_excused_run_does_not_excuse_the_next() -> None:
@@ -2657,3 +2691,9 @@ def test_write_settles_both_debt_files(
         f"{cfg}\tlint:a\t16\t# #1544 unassigned\n"
     )
     assert "fix:task-shell: no debt file; generated" in capfd.readouterr().out
+
+
+def test_a_marker_may_end_the_body() -> None:
+    """A last line with no line break still carries its marker."""
+    assert es.excused(f"mise run x  {MARKED}", 0) is True
+    assert es.excused("mise run x  # nested-mise:", 0) is False

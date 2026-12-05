@@ -28,6 +28,7 @@ handed to them.
 from __future__ import annotations
 
 import argparse
+import bisect
 import contextlib
 import os
 import re
@@ -58,7 +59,7 @@ FOLDED_NOTE = (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Iterator, Mapping
 
 
 # The exclusion list is actionlint's, verbatim from its rule_shellcheck.go,
@@ -263,7 +264,7 @@ def shell_family(run: Run) -> bool:
         True for bash and sh values, the ones shfmt and shellcheck read.
 
     """
-    return "sh" in run.shell
+    return any(s in run.shell for s in ("bash", "sh"))
 
 
 def linted(path: Path) -> Iterator[Run]:
@@ -1058,15 +1059,22 @@ def task_files(files: list[str]) -> tuple[list[TaskBody], list[str]]:
     return bodies, findings
 
 
-def scrub(source: str) -> str:
-    """Blank every quoted span and comment tail, preserving offsets.
+class Scanned(NamedTuple):
+    """A body as bash reads it: what is code, and where its comments are."""
+
+    text: str  # the source, quoted and commented characters blanked
+    comments: list[int]  # the offset of each comment's `#`; it ends its line
+
+
+def scan(source: str) -> Scanned:
+    """Read a body as bash does: its quoted spans, escapes and comments.
 
     Quote state is carried ACROSS lines, because a body's quoted spans
     routinely are: the awk programs in this belt run to fifty lines
-    inside one `'…'`. Scrubbing line by line would end each span at the
+    inside one `'…'`. Reading line by line would end each span at the
     newline and read the program text as shell.
 
-    The result is the same length as `source`, so an offset into it is
+    The text is the same length as `source`, so an offset into it is
     an offset into the original. Its newlines are in place except an
     escaped one: a line continuation is blanked, because the two lines
     it joins are one command. So a LINE number is counted in the
@@ -1074,10 +1082,11 @@ def scrub(source: str) -> str:
 
     Returns:
         The source with quoted and commented characters replaced by
-        spaces.
+        spaces, and where each comment's `#` is.
 
     """
     out: list[str] = []
+    comments: list[int] = []
     quote = ""  # pragma: no mutate -- None is falsy too; compared once set
     comment = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     chars = enumerate(source)
@@ -1103,10 +1112,22 @@ def scrub(source: str) -> str:
             next(chars)
         elif char == "#" and (index == 0 or source[index - 1] in COMMENT_OPENERS):
             comment = True
+            comments.append(index)
             out.append(" ")
         else:
             out.append(char)
-    return "".join(out)
+    return Scanned("".join(out), comments)
+
+
+def scrub(source: str) -> str:
+    """Blank every quoted span and comment tail, preserving offsets.
+
+    Returns:
+        `scan`'s text: the source with quoted and commented characters
+        replaced by spaces.
+
+    """
+    return scan(source).text
 
 
 def nested_runs(source: str) -> Iterator[int]:
@@ -1139,8 +1160,8 @@ def nested_runs(source: str) -> Iterator[int]:
             yield source[: match.start()].count("\n")
 
 
-def excused(lines: Sequence[str], index: int) -> bool:
-    """Say whether a marker answers for the invocation on `lines[index]`.
+def excused(source: str, index: int) -> bool:
+    """Say whether a marker answers for the invocation on line `index`.
 
     On the line itself, or anywhere in the run of comment lines directly
     above it — which is where a reason long enough to BE a reason fits.
@@ -1151,24 +1172,39 @@ def excused(lines: Sequence[str], index: int) -> bool:
     A run on a continued line is answered for at the line its command
     starts on: the marker sits above the command, not inside it.
 
+    The body is read as `scan` reads it, the one reader of what bash
+    continues and what it comments (#1872): a line continues only where
+    its newline is escaped, so a line ending in an escaped space or an
+    escaped backslash ends its command; and a marker is a comment, never
+    text in quotes.
+
     Returns:
         True when a `# nested-mise: <reason>` marker covers the line.
 
     """
-    if NESTED_MARKER_RE.search(lines[index]):
+    scanned = scan(source)
+    breaks = [at for at, char in enumerate(source) if char == "\n"]
+    # Each comment by the line it is on: the breaks before its `#`.
+    notes = {bisect.bisect_left(breaks, at): at for at in scanned.comments}
+
+    def marked(line: int) -> bool:
+        end = breaks[line] if line < len(breaks) else len(source)
+        return line in notes and bool(NESTED_MARKER_RE.match(source, notes[line], end))
+
+    def alone(line: int) -> bool:
+        first = breaks[line - 1] + 1 if line else 0
+        return line in notes and not source[first : notes[line]].strip()
+
+    if marked(index):
         return True
     # A continued command starts on its first line, and that is the line
-    # a marker sits against: walk up through every line the backslash
-    # continues onto this one (#1332).
-    while index > 0 and lines[index - 1].rstrip().endswith("\\"):
+    # a marker sits against (#1332).
+    while index > 0 and scanned.text[breaks[index - 1]] != "\n":
         index -= 1
-        if NESTED_MARKER_RE.search(lines[index]):
-            return True
     for above in range(index - 1, -1, -1):
-        line = lines[above].strip()
-        if not line.startswith("#"):
+        if not alone(above):
             return False
-        if NESTED_MARKER_RE.search(line):
+        if marked(above):
             return True
     return False
 
@@ -1194,9 +1230,8 @@ def nested(bodies: list[TaskBody]) -> list[str]:
     """
     found: list[str] = []
     for body in bodies:
-        lines = body.source.splitlines()
         for index in nested_runs(body.source):
-            if excused(lines, index):
+            if excused(body.source, index):
                 continue
             found.append(
                 f"{body.file}:{index + 1}: {body.name}: the task executes `mise run` "
