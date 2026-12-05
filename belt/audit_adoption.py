@@ -285,7 +285,7 @@ def main(argv: list[str]) -> int:
             return 1
         canon = identity.field("repo")
         optout = tracked.has(OPTOUT)
-    except (tracked.GitUnanswerableError, identity.IdentityError) as err:
+    except identity.IdentityError as err:
         findings.finding("", str(err))
         return 1
     rows = (

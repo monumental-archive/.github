@@ -64,7 +64,7 @@ def deny(tmp_path: Path) -> Callable[[str], Path]:
 
     def write(text: str) -> Path:
         path = tmp_path / "deny.toml"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         return path
 
     return write
@@ -81,7 +81,7 @@ def variants(path: Path) -> list[tuple[str, dict[str, object]]]:
     assert written is not None
     found: list[tuple[str, dict[str, object]]] = []
     for spec, variant in written:
-        config = decoded.load_toml(variant.read_text("utf-8"))
+        config = decoded.load_toml(variant.read_text())
         found.append((spec, decoded.as_object(config["bans"], "[bans]")))
     return found
 

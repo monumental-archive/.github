@@ -58,13 +58,9 @@ def main(argv: list[str]) -> int:
         description="the Postgres majors the gate's fan-out owes a leg",
     )
     parser.parse_args(argv)
-    try:
-        if not tracked.has("Cargo.toml"):
-            print("[]")
-            return 0
-    except tracked.GitUnanswerableError as bad:
-        writer.finding("", str(bad))
-        return 1
+    if not tracked.has("Cargo.toml"):
+        print("[]")
+        return 0
     cargo = shutil.which("cargo")
     if cargo is None:
         writer.finding(

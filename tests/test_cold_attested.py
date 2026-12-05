@@ -290,7 +290,7 @@ class ColdAttested:
         names = []
         for name, text in files.items():
             rel = f"{WF}/{name}"
-            (self.tree / rel).write_text(text, encoding="utf-8")
+            (self.tree / rel).write_text(text)
             names.append(rel)
         return names
 
@@ -315,7 +315,6 @@ class ColdAttested:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 

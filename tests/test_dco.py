@@ -203,7 +203,7 @@ def test_a_file_at_origin_main_is_not_the_ref(
     """A path named like the base is no base: the lint skips (#1872)."""
     tree.git("update-ref", "-d", "refs/remotes/origin/main")
     (tree.dir / "origin").mkdir()
-    (tree.dir / "origin" / "main").write_text("", encoding="utf-8")
+    (tree.dir / "origin" / "main").write_text("")
     assert judged(capfd) == (0, "lint:dco: no origin/main, skipped\n", "")
 
 

@@ -186,14 +186,6 @@ def test_the_belt_is_org_belt_dir_else_the_trees_own(planted: Planted) -> None:
 
 
 @pytest.mark.usefixtures("planted")
-def test_a_specs_name_is_before_its_last_at() -> None:
-    """`${spec%@*}`: the last `@` only, and a spec with none is whole."""
-    rows = {"plain@0.1.0": "plain", "odd@1@2": "odd@1", "bare": "bare", "@1": ""}
-    for spec, name in rows.items():
-        assert name == rust_task.name_of(spec)
-
-
-@pytest.mark.usefixtures("planted")
 def test_features_are_clippy_features_else_all() -> None:
     """CLIPPY_FEATURES split into words; --all-features unset or empty."""
     assert rust_task.features() == ALL
@@ -299,7 +291,7 @@ def crate(spec: str, majors: tuple[int, ...], *, excluded: bool) -> gate_surface
         The crate.
 
     """
-    name = rust_task.name_of(spec)
+    name = spec.partition("@")[0]
     return gate_surface.Crate(name, spec, majors, name, excluded=excluded)
 
 
@@ -313,14 +305,14 @@ def test_pairs_are_each_extension_and_its_major() -> None:
         crate("b@2", (16,), excluded=False),
     ]
     got = rust_task.pgrx_pairs(surface)
-    assert got == ([["a@1", "17"], ["b@2", "16"]], "16,17")
+    assert got == ([(surface[0], 17), (surface[3], 16)], [16, 17])
 
 
 def test_registering_prepares_then_checks_every_majors_postgres(
     planted: Planted,
 ) -> None:
     """The SDK correction, the listing on pgrx-postgres's stdin."""
-    assert rust_task.register("16,17") == (0, {"PLANT_SDK": "sdk"})
+    assert rust_task.register([16, 17]) == (0, {"PLANT_SDK": "sdk"})
     want = [
         "prepare 16,17",
         "mise ls aqua:theseus-rs/postgresql-binaries --json",
@@ -332,7 +324,7 @@ def test_registering_prepares_then_checks_every_majors_postgres(
 def test_a_failed_prepare_registers_nothing(planted: Planted) -> None:
     """A refused check is 1, no correction, and no Postgres looked at."""
     os.environ["PLANT_PREPARE_STATUS"] = "4"
-    assert rust_task.register("17") == (1, {})
+    assert rust_task.register([17]) == (1, {})
     assert planted.logged() == PREPARED
 
 
@@ -345,7 +337,7 @@ def test_registrations_status_is_the_check_else_the_listing() -> None:
             "PLANT_MISE_STATUS": listing,
             "PLANT_CHECK_REFUSED": refused,
         }
-        status, _ = rust_task.register("17")
+        status, _ = rust_task.register([17])
         assert want == status
 
 

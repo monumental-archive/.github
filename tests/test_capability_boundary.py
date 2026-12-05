@@ -101,7 +101,7 @@ class Boundary:
         if isinstance(text, bytes):
             path.write_bytes(text)
         else:
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         return rel
 
     def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,7 +125,6 @@ class Boundary:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 

@@ -31,7 +31,14 @@ from typing import NamedTuple, Protocol
 
 import pytest
 
-from belt import clippy_ladder, pgrx_env, pgrx_postgres, rust_lint, rust_workspaces
+from belt import (
+    clippy_ladder,
+    pgrx_env,
+    pgrx_postgres,
+    rust_lint,
+    rust_workspaces,
+    tracked,
+)
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -1583,7 +1590,7 @@ def test_git_failing_to_name_the_tree_is_red(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The derivation's git cannot name the top: red, git's words kept."""
+    """The derivation's git cannot name the top: the one error, git's words."""
     git = every_workspace.bins / "failing-git"
     git.write_text(
         "#!/usr/bin/env bash\necho 'fatal: planted' >&2\nexit 128\n",
@@ -1592,12 +1599,12 @@ def test_git_failing_to_name_the_tree_is_red(
     git.chmod(0o755)
     monkeypatch.setattr(rust_workspaces, "GIT", str(git))
     every_workspace.enter(monkeypatch)
-    status = rust_lint.main(["lint"])
-    out, err = capfd.readouterr()
-    assert status == 1, out + err
-    assert (
-        every_workspace.finding("git could not name the tree", "fatal: planted") in err
-    )
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not name the tree \(exit 128\): fatal: planted$",
+    ):
+        rust_lint.main(["lint"])
+    assert not capfd.readouterr().err
     assert every_workspace.asked("clippy") == NOT_ASKED
 
 

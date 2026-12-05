@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import selections
+from belt import selections, tracked
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
@@ -135,20 +135,23 @@ def test_a_name_is_printed_as_on_disk(
     assert (status, out) == (0, ".github/workflows/a b\u00e9.yml\0".encode())
 
 
-def test_git_failing_is_a_finding(
+def test_git_failing_is_the_one_error(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Outside a repository git exits 128: named, never an empty list."""
+    """Outside a repository git exits 128: its refusal, never an empty list."""
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     monkeypatch.chdir(tmp_path)
-    status = selections.main(["workflows", "templates"])
-    out, err = capfd.readouterr()
-    assert (status, out) == (selections.EXIT_RED, "")
-    lines = err.splitlines()
-    assert lines[0] == f"{TASK}: git could not list the workflows (exit 128)"
-    assert lines[1].startswith("  fatal: not a git repository"), err
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not list the tracked files \(exit 128\):"
+            " fatal: not a git repository"
+        ),
+    ):
+        selections.main(["workflows", "templates"])
+    assert capfd.readouterr() == ("", "")
 
 
 @pytest.mark.parametrize(

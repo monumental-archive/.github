@@ -154,10 +154,7 @@ def scan(path: str) -> list[Finding]:
     """
     suffix = Path(path).suffix
     try:
-        text = Path(path).read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 mode; codecs case-blind
-            errors="replace",
-        )
+        text = Path(path).read_text(errors="replace")
     except FileNotFoundError, IsADirectoryError:
         return []
     if suffix in PYTHON:

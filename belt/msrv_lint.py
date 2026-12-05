@@ -113,7 +113,7 @@ def check(
     return status
 
 
-def planned(root: str, toolchains: Path) -> tuple[int, str, str, str]:
+def planned(root: str, toolchains: Path) -> tuple[int, str, str, list[int]]:
     """Read one workspace and plan its checks.
 
     `cargo fetch --locked` first, the lint:rust precedent, so nothing
@@ -132,28 +132,28 @@ def planned(root: str, toolchains: Path) -> tuple[int, str, str, str]:
     cargo = shutil.which("cargo") or "cargo"
     status = run([cargo, "fetch", "--locked", *at])
     if status != 0:
-        return status, "", "", ""
+        return status, "", "", []
     graph = [cargo, "metadata", "--format-version", "1", "--locked", *at, *features()]
     status, metadata = output(graph)
     if status != 0:
-        return status, "", "", ""
+        return status, "", "", []
     try:
         document = decoded.load_json(metadata)
     except decoded.UndecodableError as bad:
         findings.finding("", "cargo metadata did not give JSON", [str(bad)])
-        return 1, "", "", ""
+        return 1, "", "", []
     try:
         surface = gate_surface.surface(document, rust_task.held())
     except gate_surface.NotAWorkspaceError as bad:
         findings.finding("", str(bad))
-        return 1, "", "", ""
+        return 1, "", "", []
     # belt/pgrx_env.py says, once, which major each extension is built at:
     # its highest, the same major lint:pg-clippy and fix:rust build it
     # at (#813, #1795). A pgrx crate cannot be compiled with
     # --all-features, so its own flags ride the plan rather than this
     # task guessing.
     pairs, majors = rust_task.pgrx_pairs(surface)
-    pgrx = ",".join(f"{rust_task.name_of(spec)}:{major}" for spec, major, *_ in pairs)
+    pgrx = ",".join(f"{crate.name}:{major}" for crate, major in pairs)
     try:
         plan = msrv_plan.checks(
             metadata,
@@ -163,7 +163,7 @@ def planned(root: str, toolchains: Path) -> tuple[int, str, str, str]:
             root=root,
         )
     except msrv_plan.RefusedError:
-        return 1, "", "", ""
+        return 1, "", "", []
     return 0, "\n".join(plan), pgrx, majors
 
 

@@ -112,16 +112,10 @@ def tag(target: Path) -> None:
     """Leave cargo's cache directory tag in `target`, unless it holds one."""
     path = target / TAG
     if path.is_file():
-        first = path.read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
-            errors="replace",
-        ).partition("\n")[0]
+        first = path.read_text(errors="replace").partition("\n")[0]
         if first == SIGNATURE:
             return
-    path.write_text(
-        TAG_TEXT,
-        encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
-    )
+    path.write_text(TAG_TEXT)
 
 
 def claim(target: Path, run: str) -> str | None:
@@ -136,19 +130,14 @@ def claim(target: Path, run: str) -> str | None:
     with (target / LOCK).open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         held = (
-            owner.read_text(
-                encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
-            ).strip()
+            owner.read_text().strip()
             if owner.exists()
             else ""  # pragma: no mutate -- no claim is an empty one
         )
         if held != run and live(held):
             return held
         tag(target)
-        owner.write_text(
-            f"{run}\n",
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is Python 3.15's default and the codec name is case-blind
-        )
+        owner.write_text(f"{run}\n")
     return None
 
 
@@ -165,7 +154,6 @@ def clean(target: Path, env: Mapping[str, str]) -> int:
         CLEAN,
         stderr=subprocess.PIPE,
         text=True,
-        check=False,  # pragma: no mutate -- a None or absent check is False too
         env={**env, "CARGO_TARGET_DIR": str(target)},
     )
     sys.stderr.write(done.stderr)

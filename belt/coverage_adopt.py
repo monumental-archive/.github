@@ -130,9 +130,6 @@ def write() -> int:
         found = legs()
     except coverage_measure.RedError as failed:
         return failed.status
-    except tracked.GitUnanswerableError as bad:
-        writer.finding("", str(bad))
-        return 1
     if found is None:
         return 0
     source = "\n".join(found) + "\n"

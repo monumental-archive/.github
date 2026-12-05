@@ -143,7 +143,7 @@ def plant() -> support.Plant:
             real = support.CANON / name
             path.unlink(missing_ok=True)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
             if real.exists():
                 path.chmod(real.stat().st_mode & 0o7777)
         return dest
@@ -241,7 +241,7 @@ def rustc() -> support.Rustc:
 
     def written(bin_dir: Path) -> Path:
         stub = bin_dir / "rustc"
-        stub.write_text(support.RUSTC_STUB, encoding="utf-8")
+        stub.write_text(support.RUSTC_STUB)
         stub.chmod(0o755)
         return stub
 
@@ -291,7 +291,7 @@ def task_run(tmp_path_factory: pytest.TempPathFactory) -> support.TaskRunner:
         path = support.task_file(name)
         if source is not None:
             path = tmp_path_factory.mktemp("task") / path.name
-            path.write_text(source, encoding="utf-8")
+            path.write_text(source)
             path.chmod(0o755)
         return support.TaskRun(
             [bash, str(path)], {"MISE_TASK_NAME": name, "BASH_ENV": writer}

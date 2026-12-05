@@ -31,6 +31,10 @@ Two findings, both red, each reported for every manifest that has it:
   another's workspace, #1290): `<manifest> belongs to a workspace
   outside this tree: <root>`, with the remedy.
 
+A git that cannot name the tree or list its manifests raises
+`tracked.GitUnanswerableError`, which belt/launcher.py reports as one
+finding in git's own words (#2453).
+
 stdlib only.
 """
 
@@ -41,7 +45,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, selections
+from belt import decoded, selections, tracked
 from belt import findings as writer
 
 if TYPE_CHECKING:
@@ -77,14 +81,23 @@ def toplevel() -> Path:
     Returns:
         The top directory.
 
+    Raises:
+        GitUnanswerableError: git exited with any status but 0.
+
     """
-    out = subprocess.run(
+    done = subprocess.run(
         [GIT, "rev-parse", "--show-toplevel"],
         capture_output=True,
-        check=True,
+        check=False,
         text=True,
-    ).stdout
-    return Path(out.strip()).resolve()
+    )
+    if done.returncode != 0:
+        msg = (
+            f"git could not name the tree (exit {done.returncode}):"
+            f" {done.stderr.strip()}"
+        )
+        raise tracked.GitUnanswerableError(msg)
+    return Path(done.stdout.strip()).resolve()
 
 
 def locate(manifest: str) -> Path | None:
@@ -168,18 +181,12 @@ def resolved() -> list[str] | None:
 
     Returns:
         The roots, as `roots` gives them; None when a manifest's
-        workspace is not in the tree (its findings already said) or git
-        could not name the tree (said here, with git's text).
+        workspace is not in the tree (its findings already said).
 
     """
     try:
         return roots()
     except UnresolvedError:
-        return None
-    except subprocess.CalledProcessError as exc:
-        said: object = exc.stderr
-        text = os.fsdecode(said) if isinstance(said, bytes) else str(said)
-        writer.finding("", "git could not name the tree", text.strip().splitlines())
         return None
 
 

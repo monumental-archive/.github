@@ -46,7 +46,7 @@ class Snapshot:
 
     path: str
     name: str
-    major: str
+    major: int
     dir: str
 
 
@@ -94,7 +94,7 @@ def derive() -> tuple[int, list[Snapshot]]:
             Snapshot(
                 path=snapshot_path(crate.dir),
                 name=crate.name,
-                major=str(crate.majors[-1]),
+                major=crate.majors[-1],
                 dir=crate.dir,
             )
         )

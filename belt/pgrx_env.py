@@ -132,7 +132,9 @@ def captured(argv: list[str], env: Mapping[str, str]) -> tuple[int, str]:
     return done.returncode, done.stdout
 
 
-def highest(crates: Iterable[gate_surface.Crate]) -> list[tuple[str, int]]:
+def highest(
+    crates: Iterable[gate_surface.Crate],
+) -> list[tuple[gate_surface.Crate, int]]:
     """Take the major each extension is built at, derived once (#1795).
 
     The tasks that compile one extension per major they name
@@ -144,27 +146,27 @@ def highest(crates: Iterable[gate_surface.Crate]) -> list[tuple[str, int]]:
     one.
 
     Returns:
-        `(spec, highest major)` per extension of the gate's surface,
+        `(crate, highest major)` per extension of the gate's surface,
         the last of its majors (gate_surface.py derives them
         ascending). An excluded crate, or one that is not an
         extension, gives nothing.
 
     """
     return [
-        (crate.spec, crate.majors[-1])
+        (crate, crate.majors[-1])
         for crate in crates
         if not crate.excluded and crate.majors
     ]
 
 
-def union(pairs: Iterable[tuple[str, int]]) -> str:
+def union(pairs: Iterable[tuple[gate_surface.Crate, int]]) -> list[int]:
     """Take the majors those builds need, each once, ascending.
 
     Returns:
-        The majors, comma-separated; empty for no extension.
+        The majors; none for no extension.
 
     """
-    return ",".join(str(major) for major in sorted({major for _, major in pairs}))
+    return sorted({major for _, major in pairs})
 
 
 def sdk(env: Mapping[str, str]) -> dict[str, str]:

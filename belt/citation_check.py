@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,7 +34,6 @@ from belt import citation, findings, tracked
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-DIFF = shutil.which("diff") or "diff"
 # grep's [[:space:]] within one line: lines split on "\n" alone, as grep's.
 SPACE = r"[ \t\r\f\v]"
 MINTING = re.compile(rf"^[^#]*mint-doi:{SPACE}*true")
@@ -112,20 +110,11 @@ def compare() -> int:
     if render is None:
         return EXIT_RED
     handle, name = tempfile.mkstemp()
-    with (
-        os.fdopen(
-            handle,
-            "w",
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
-        ) as out
-    ):
+    with os.fdopen(handle, "w") as out:
         out.write(render.text)
     try:
         sys.stdout.flush()
-        if subprocess.run(
-            [DIFF, "-u", "CITATION.cff", name],
-            check=False,  # pragma: no mutate -- a None or absent check is False too
-        ).returncode:
+        if subprocess.run(["diff", "-u", "CITATION.cff", name]).returncode:
             findings.finding(
                 "",
                 "CITATION.cff drifted from its sources — edit REUSE.toml (or the"

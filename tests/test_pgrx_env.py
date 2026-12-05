@@ -698,28 +698,28 @@ def test_two_extensions_each_at_its_own_highest() -> None:
     The excluded extension and the plain crate give nothing.
     """
     pairs = pgrx_env.highest(TWO_EXTENSIONS)
-    want = [("first@0.1.0", 17), ("second@0.1.0", 16)]
+    want = [(TWO_EXTENSIONS[0], 17), (TWO_EXTENSIONS[2], 16)]
     assert want == pairs
-    assert pgrx_env.union(pairs) == "16,17"
+    assert pgrx_env.union(pairs) == [16, 17]
 
 
 def test_a_shared_highest_is_registered_once() -> None:
     """Two extensions at the same highest major name it once."""
-    pairs = pgrx_env.highest([crate("a@1.0.0", (15, 16, 17)), crate("b@1.0.0", (17,))])
-    want = [("a@1.0.0", 17), ("b@1.0.0", 17)]
-    assert want == pairs
-    assert pgrx_env.union(pairs) == "17"
+    a, b = crate("a@1.0.0", (15, 16, 17)), crate("b@1.0.0", (17,))
+    assert pgrx_env.highest([a, b]) == [(a, 17), (b, 17)]
+    assert pgrx_env.union([(a, 17), (b, 17)]) == [17]
 
 
 def test_majors_are_ordered_as_numbers() -> None:
     """9 before 10, as the majors themselves are ordered."""
-    assert pgrx_env.union([("a@1", 10), ("b@1", 9)]) == "9,10"
+    a, b = crate("a@1", (10,)), crate("b@1", (9,))
+    assert pgrx_env.union([(a, 10), (b, 9)]) == [9, 10]
 
 
 def test_no_extension_yields_nothing() -> None:
     """Plain crates and an excluded extension: nothing."""
     surface = [crate("plain@0.1.0"), crate("held@0.1.0", (18,), excluded=True)]
-    none: list[tuple[str, int]] = []
+    none: list[tuple[gate_surface.Crate, int]] = []
     assert none == pgrx_env.highest(surface)
     assert not pgrx_env.union([])
 

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import coverage_adopt, coverage_go_branches, coverage_measure
+from belt import coverage_adopt, coverage_go_branches, coverage_measure, tracked
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -417,15 +417,15 @@ def test_a_git_that_cannot_answer_is_red(
     monkeypatch.setenv("STUB_PROBE", "python")
     monkeypatch.setenv("STUB_LEGS", "python 90.0")
     monkeypatch.setenv("GIT_DIR", str(planted.tree / "nowhere"))
-    want = (
-        1,
-        "",
-        (
-            "coverage:adopt: git could not say whether Cargo.toml is tracked"
-            f" (exit {support.GIT_FATAL})\n"
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git could not say whether Cargo\.toml is tracked"
+            rf" \(exit {support.GIT_FATAL}\): fatal: not a git repository"
         ),
-    )
-    assert (said(capfd, "write"), planted.floor()) == (want, None)
+    ):
+        said(capfd, "write")
+    assert (capfd.readouterr(), planted.floor()) == (("", ""), None)
 
 
 def test_the_task_mise_named_is_kept(

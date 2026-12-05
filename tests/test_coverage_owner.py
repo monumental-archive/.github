@@ -84,7 +84,7 @@ def owner(target: Path) -> str:
         The run directory the owner file names.
 
     """
-    return (target / coverage_owner.OWNER).read_text(encoding="utf-8")
+    return (target / coverage_owner.OWNER).read_text()
 
 
 class ClaimState:
@@ -100,7 +100,7 @@ class ClaimState:
     def plant(self, held: Path) -> None:
         """Record `held` as the build directory's owner."""
         self.target.mkdir(parents=True)
-        (self.target / coverage_owner.OWNER).write_text(f"{held}\n", encoding="utf-8")
+        (self.target / coverage_owner.OWNER).write_text(f"{held}\n")
 
 
 @fixture
@@ -256,7 +256,7 @@ class Tag:
             Its text.
 
         """
-        return (self.target / coverage_owner.TAG).read_text(encoding="utf-8")
+        return (self.target / coverage_owner.TAG).read_text()
 
 
 @fixture
@@ -385,7 +385,7 @@ def cargo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Pa
     """
     stubs = tmp_path / "stubs"
     stubs.mkdir()
-    (stubs / "cargo").write_text(CARGO, encoding="utf-8")
+    (stubs / "cargo").write_text(CARGO)
     (stubs / "cargo").chmod(0o755)
     log = tmp_path / "cargo.log"
     for name, value in {
@@ -409,7 +409,7 @@ def logged(log: Path) -> list[str]:
         One argument line per call, in order.
 
     """
-    return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return log.read_text().splitlines() if log.exists() else []
 
 
 # `clean` is red when cargo-llvm-cov did not clean (#2070), and cleans
@@ -484,7 +484,7 @@ def test_an_empty_claim_is_taken_over(
 ) -> None:
     """An owner file naming no run: not live, claimed for this run."""
     claim_state.target.mkdir(parents=True)
-    (claim_state.target / coverage_owner.OWNER).write_text("\n", encoding="utf-8")
+    (claim_state.target / coverage_owner.OWNER).write_text("\n")
     status = coverage_owner.main([
         "claim",
         str(claim_state.target),
@@ -512,7 +512,7 @@ def test_a_claim_that_cannot_be_made_is_red_by_name(
 ) -> None:
     """A build directory under a file: the reason named, and 1."""
     blocker = claim_state.tmp / "file"
-    blocker.write_text("", encoding="utf-8")
+    blocker.write_text("")
     target = blocker / "target"
     status = coverage_owner.main(["claim", str(target), str(claim_state.run_dir)])
     assert (status, capfd.readouterr()) == (
