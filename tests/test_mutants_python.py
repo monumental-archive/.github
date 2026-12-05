@@ -15,6 +15,7 @@ judges it, and named from the test file's place instead it is red
 
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
@@ -454,7 +455,12 @@ def test_a_shard_whose_modules_hold_no_mutant_is_green_by_name(
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """1/3 holds `pkg`, a docstring: mutmut asserts, its list names chain's."""
+    """1/3 holds `pkg`, a docstring: mutmut's assertion, its list chain's.
+
+    mutmut generates every mutant and runs its stats, then asserts
+    "Filtered for specific mutants, but nothing matches" for `pkg.x*`
+    and exits 1; its list still names pkg.chain's one mutant.
+    """
     leg(planted_chain(tmp_path / "repo", CHAIN_TESTS, track), "1/3")
     status = mutants_python.main([])
     out, err = capfd.readouterr()
@@ -494,6 +500,30 @@ def test_a_package_with_no_mutant_is_red(
     err = capfd.readouterr().err
     assert status == RED
     assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
+
+
+def test_a_clean_run_that_lists_no_mutant_is_red(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Mutmut exits 0 and lists nothing: red by its own finding.
+
+    Real mutmut refuses a run with no mutant, so the run is a finished
+    process with status 0 and empty output.
+    """
+
+    def finished(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(["mutmut", *args], 0, "", "")
+
+    monkeypatch.setattr(mutants_python, "mutmut", finished)
+    leg(planted_chain(tmp_path / "repo", CHAIN_TESTS, track))
+    status = mutants_python.main([])
+    err = capfd.readouterr().err
+    assert status == RED
+    assert err == "audit:mutants: python: mutmut generated no mutant\n"
 
 
 @pytest.mark.parametrize("shard", ["0/2", "3/2", "x"])

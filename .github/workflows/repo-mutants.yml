@@ -206,8 +206,7 @@ jobs:
         run: mise run audit:mutants
 
       # Survivors or not: the totals job needs every shard's counts. A
-      # shard that holds no mutant writes zeros; one whose run failed
-      # writes none, and is named there.
+      # shard whose run judged nothing writes none, and is named there.
       - name: Keep this shard's counts for the totals
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -316,8 +315,7 @@ jobs:
         run: mise run audit:mutants
 
       # Survivors or not: the totals job needs every shard's counts. A
-      # shard that holds no mutant writes zeros; one whose run failed
-      # writes none, and is named there.
+      # shard whose run judged nothing writes none, and is named there.
       - name: Keep this shard's counts for the totals
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -380,10 +378,11 @@ jobs:
     # canon's one, mutmut's one run over the package (#2405). mutmut
     # keeps its own test-to-function map from one baseline run (#2177),
     # so there is no plan job: each shard takes every n-th module, pays
-    # the baseline once and runs mutmut with a worker per core. No fail-fast: every shard reports its own
-    # survivors. No timeout of its own yet: it is set from the first
-    # run (#2177's), by #1530's rule (slowest shard under 60 minutes,
-    # timeout about three times it).
+    # the baseline once and runs mutmut with a worker per core. No
+    # fail-fast: every shard reports its own survivors. No timeout of
+    # its own yet: it is set from the first run (#2177's), by #1530's
+    # rule (slowest shard under 60 minutes, timeout about three times
+    # it).
     strategy:
       fail-fast: false
       matrix:
@@ -542,8 +541,7 @@ jobs:
         run: mise run audit:mutants
 
       # Survivors or not: the totals job needs every shard's counts. A
-      # shard that holds no mutant writes zeros; one whose run failed
-      # writes none, and is named there.
+      # shard whose run judged nothing writes none, and is named there.
       - name: Keep this shard's counts for the totals
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
