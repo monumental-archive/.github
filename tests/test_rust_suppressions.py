@@ -214,6 +214,39 @@ def test_findings_name_each_file_and_the_remedy(
     ) == err
 
 
+def test_a_group_suppression_does_not_hide_the_per_item_ones(
+    capfd: pytest.CaptureFixture[str], listed: Callable[[Path, str], None]
+) -> None:
+    """A crate-level group expect and a per-item allow: both said (#2500)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "lib.rs").write_text('#![expect(clippy::pedantic, reason = "x")]\n')
+        (root / "item.rs").write_text("#![allow(y)]\n")
+        listed(root, "lib.rs\0item.rs\0")
+        status = rsup.main([])
+        err = capfd.readouterr().err
+    assert status == 1
+    assert "crate-level suppression of a whole clippy group: lib.rs\n" in err
+    assert "suppression clippy's allow_attributes cannot see:\n" in err
+    assert "  item.rs:1: #![allow(y)]\n" in err
+
+
+def test_an_undecodable_file_does_not_hide_the_next(
+    capfd: pytest.CaptureFixture[str], listed: Callable[[Path, str], None]
+) -> None:
+    """A source that is not UTF-8 is refused; the one after is judged."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "bad.rs").write_bytes(b"\xff\n")
+        (root / "lib.rs").write_text("#![allow(y)]\n")
+        listed(root, "bad.rs\0lib.rs\0")
+        status = rsup.main([])
+        err = capfd.readouterr().err
+    assert status == 1
+    assert "lint:rust: bad.rs: not UTF-8\n" in err
+    assert "  lib.rs:1: #![allow(y)]\n" in err
+
+
 def test_clean_input_prints_nothing(
     capfd: pytest.CaptureFixture[str], listed: Callable[[Path, str], None]
 ) -> None:
