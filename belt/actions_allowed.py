@@ -102,13 +102,17 @@ def lint(owner: str, files: list[str]) -> int:
     """Judge every `uses:` in the files named.
 
     Local references (`./path`, `$/path`) are the repository's own tree,
-    never a third party: the allowlist does not govern them.
+    never a third party: the allowlist does not govern them. A file that
+    cannot be read is its own finding, and the files after it are still
+    judged.
 
     Returns:
-        0 when every reference is permitted, else EXIT_RED.
+        0 when every file is read and every reference is permitted, else
+        EXIT_RED.
 
     """
     allowed = patterns(owner)
+    unreadable = False
     bad = ""
     checked = 0
     for name in files:
@@ -116,7 +120,8 @@ def lint(owner: str, files: list[str]) -> int:
             text = Path(name).read_bytes().decode(errors="surrogateescape")
         except OSError as err:
             findings.finding("", f"{name}: cannot be read: {err.strerror}")
-            return EXIT_RED
+            unreadable = True
+            continue
         for ref in refs(text):
             if ref.startswith(("./", "$/")):
                 continue
@@ -136,6 +141,8 @@ def lint(owner: str, files: list[str]) -> int:
                 "widen the org setting deliberately, or use an allowed action",
             ],
         )
+        return EXIT_RED
+    if unreadable:
         return EXIT_RED
     print(f"lint:actions-allowed: {checked} action reference(s), all permitted")
     return 0
