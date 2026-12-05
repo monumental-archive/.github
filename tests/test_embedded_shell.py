@@ -99,10 +99,10 @@ class Tree:
     def __init__(self, root: Path, text: str, debt: str | None) -> None:
         """Write the workflow, and the debt file when one is given."""
         self.wf = root / "w.yml"
-        self.wf.write_text(text, encoding="utf-8")
+        self.wf.write_text(text)
         self.debt = root / "debt.txt"
         if debt is not None:
-            self.debt.write_text(debt, encoding="utf-8")
+            self.debt.write_text(debt)
 
     def entry(self, name: str, lines: int) -> str:
         """Return one debt line naming this tree's workflow.
@@ -180,7 +180,7 @@ def test_listed_and_equal_passes(
 ) -> None:
     """An entry naming the block at its count covers it."""
     t = ceiling_state.tree(workflow(step("Big", 16)))
-    t.debt.write_text(t.entry("Big", 16), encoding="utf-8")
+    t.debt.write_text(t.entry("Big", 16))
     rc = es.ceiling([str(t.wf)], t.debt, write=False)
     out, err = capfd.readouterr()
     assert (rc, err) == (0, "")
@@ -192,7 +192,7 @@ def test_listed_and_grown_is_red(
 ) -> None:
     """A block past its entry's number is red, naming both numbers."""
     t = ceiling_state.tree(workflow(step("Big", 17)))
-    t.debt.write_text("# header\n" + t.entry("Big", 16), encoding="utf-8")
+    t.debt.write_text("# header\n" + t.entry("Big", 16))
     rc = es.ceiling([str(t.wf)], t.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
@@ -208,7 +208,7 @@ def test_shrunk_but_over_passes_and_fix_lowers_it(
     """A shrunk block passes; fix writes the new number, nothing else."""
     t = ceiling_state.tree(workflow(step("Big", 17), step("Other", 20)))
     before = "# keep me\n" + t.entry("Big", 30) + t.entry("Other", 20)
-    t.debt.write_text(before, encoding="utf-8")
+    t.debt.write_text(before)
     rc = es.ceiling([str(t.wf)], t.debt, write=False)
     out, err = capfd.readouterr()
     assert (rc, err) == (0, "")
@@ -220,9 +220,9 @@ def test_shrunk_but_over_passes_and_fix_lowers_it(
     out = capfd.readouterr().out
     assert rc == 0
     assert "1 entry(ies) lowered, 0 removed" in out
-    assert t.debt.read_text(encoding="utf-8") == "# keep me\n" + t.entry(
-        "Big", 17
-    ) + t.entry("Other", 20)
+    assert t.debt.read_text() == "# keep me\n" + t.entry("Big", 17) + t.entry(
+        "Other", 20
+    )
 
 
 def test_entry_whose_block_fits_is_stale_and_fix_removes_it(
@@ -230,7 +230,7 @@ def test_entry_whose_block_fits_is_stale_and_fix_removes_it(
 ) -> None:
     """An entry for a block now at the ceiling is red; fix drops it."""
     t = ceiling_state.tree(workflow(step("Big", 15)))
-    t.debt.write_text(t.entry("Big", 16), encoding="utf-8")
+    t.debt.write_text(t.entry("Big", 16))
     rc = es.ceiling([str(t.wf)], t.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
@@ -241,7 +241,7 @@ def test_entry_whose_block_fits_is_stale_and_fix_removes_it(
     es.ceiling([str(t.wf)], t.debt, write=True)
     out = capfd.readouterr().out
     assert "0 entry(ies) lowered, 1 removed" in out
-    assert t.debt.read_text(encoding="utf-8") == "\n"
+    assert t.debt.read_text() == "\n"
     assert es.ceiling([str(t.wf)], t.debt, write=False) == 0
 
 
@@ -250,7 +250,7 @@ def test_entry_naming_nothing_is_stale_and_fix_removes_it(
 ) -> None:
     """An entry for a step that does not exist is red; fix drops it."""
     t = ceiling_state.tree(workflow(step("Big", 16)))
-    t.debt.write_text(t.entry("Big", 16) + t.entry("Gone", 40), encoding="utf-8")
+    t.debt.write_text(t.entry("Big", 16) + t.entry("Gone", 40))
     rc = es.ceiling([str(t.wf)], t.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
@@ -259,7 +259,7 @@ def test_entry_naming_nothing_is_stale_and_fix_removes_it(
         "— remove the entry (mise run fix:workflow-shell)"
     ) in err
     es.ceiling([str(t.wf)], t.debt, write=True)
-    assert t.debt.read_text(encoding="utf-8") == t.entry("Big", 16)
+    assert t.debt.read_text() == t.entry("Big", 16)
 
 
 def test_unnamed_oversized_step_is_red(
@@ -281,7 +281,7 @@ def test_duplicated_step_name_is_red_even_when_listed(
 ) -> None:
     """Two blocks sharing a name make the key ambiguous."""
     t = ceiling_state.tree(workflow(step("Twin", 16), step("Twin", 3)))
-    t.debt.write_text(t.entry("Twin", 16), encoding="utf-8")
+    t.debt.write_text(t.entry("Twin", 16))
     rc = es.ceiling([str(t.wf)], t.debt, write=False)
     err = capfd.readouterr().err
     assert rc == 1
@@ -297,12 +297,12 @@ def test_fix_never_adds_an_entry(
 ) -> None:
     """An unlisted block stays red after fix, the file untouched."""
     t = ceiling_state.tree(workflow(step("Big", 16)))
-    t.debt.write_text("# only a header\n", encoding="utf-8")
+    t.debt.write_text("# only a header\n")
     rc = es.ceiling([str(t.wf)], t.debt, write=True)
     out = capfd.readouterr().out
     assert rc == 0
     assert "0 entry(ies) lowered, 0 removed; it never adds one" in out
-    assert t.debt.read_text(encoding="utf-8") == "# only a header\n"
+    assert t.debt.read_text() == "# only a header\n"
     assert es.ceiling([str(t.wf)], t.debt, write=False) == 1
 
 
@@ -419,7 +419,7 @@ def test_what_shellcheck_reads_and_how(header: str, folds: list[object]) -> None
     """
     with TemporaryDirectory() as tmp:
         p = Path(tmp) / "w.yml"
-        p.write_text(workflow(folded("H", 3, header)), encoding="utf-8")
+        p.write_text(workflow(folded("H", 3, header)))
         read = [r.style == es.FOLDED for r in es.linted(p)]
         assert read == folds
         assert es.weight(next(es.runs(p)).source) == FOLDED_LINES
@@ -475,7 +475,7 @@ class Folded:
         """
         tmp = tempfile.mkdtemp(dir=self.tmp)
         path = Path(tmp) / "action.yml"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         return path, es.check(path, fmt=fmt, lint=True, source_path=self.tmp)
 
 
@@ -596,7 +596,7 @@ def test_a_folded_block_is_weighed_by_its_lines(body: str, lines: int) -> None:
     """Folding joins lines; the ceiling counts the ones the file holds."""
     with TemporaryDirectory() as tmp:
         p = Path(tmp) / "action.yml"
-        p.write_text(action(">", body) + "    - run: echo b\n", "utf-8")
+        p.write_text(action(">", body) + "    - run: echo b\n")
         found = list(es.runs(p))
         assert es.weight(found[0].source) == lines
         assert found[1].source == "echo b\n"
@@ -623,7 +623,7 @@ class Parser:
         """
         tmp = tempfile.mkdtemp(dir=self.tmp)
         path = Path(tmp) / name
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         return path, es.check(path, fmt=True, lint=True, source_path=self.tmp)
 
 
@@ -692,9 +692,9 @@ def test_an_alias_is_not_weighed_again(
     """A 16-line anchor, listed, aliased in an unlisted step: one entry."""
     tmp = tempfile.mkdtemp(dir=parser.tmp)
     t = Tree(Path(tmp), workflow(step("Big", 16)), None)
-    text = t.wf.read_text(encoding="utf-8").replace("run: |", "run: &x |")
-    t.wf.write_text(text + "      - name: Again\n        run: *x\n", "utf-8")
-    t.debt.write_text(t.entry("Big", 16), encoding="utf-8")
+    text = t.wf.read_text().replace("run: |", "run: &x |")
+    t.wf.write_text(text + "      - name: Again\n        run: *x\n")
+    t.debt.write_text(t.entry("Big", 16))
     rc = es.ceiling([str(t.wf)], t.debt, write=False)
     err = capfd.readouterr().err
     assert (rc, err) == (0, "")
@@ -712,7 +712,7 @@ def test_a_single_line_format_finding_carries_shfmt_text(parser: Parser) -> None
     ]
     assert found == want
     assert es.rewrite(path) == 0
-    assert path.read_text(encoding="utf-8") == text
+    assert path.read_text() == text
 
 
 @pytest.mark.usefixtures("parser")
@@ -722,7 +722,7 @@ def test_a_file_yq_cannot_parse_is_refused_by_name(
     """Not YAML: exit 1 naming the file, never an empty clean run."""
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "w.yml"
-        path.write_text("on: [push\n", encoding="utf-8")
+        path.write_text("on: [push\n")
         plain = es.main([str(path)])
         _out, said = capfd.readouterr()
         debt = Path(tmp) / "debt.txt"
@@ -811,11 +811,10 @@ def test_a_home_shellcheckrc_cannot_lower_the_org_checks(
     tmp = tempfile.mkdtemp(dir=org_config.tmp)
     home = Path(tmp) / "home"
     home.mkdir()
-    (home / ".shellcheckrc").write_text("disable=SC2250\n", encoding="utf-8")
+    (home / ".shellcheckrc").write_text("disable=SC2250\n")
     path = Path(tmp) / "wf.yml"
     path.write_text(
         workflow('- name: s\n  run: |\n    x=1\n    echo "$x"'),
-        encoding="utf-8",
     )
     # The environment is built before the old one is cleared: it
     # reads the variables it keeps from this one.
@@ -837,9 +836,9 @@ def rewrite_text(text: str) -> tuple[int, str]:
     """
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "action.yml"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         n = es.rewrite(path)
-        return n, path.read_text(encoding="utf-8")
+        return n, path.read_text()
 
 
 # `--write` splices through the one reader and leaves folded text alone.
@@ -926,7 +925,7 @@ class TrailingBlank:
         """
         tmp = tempfile.mkdtemp(dir=self.tmp)
         path = Path(tmp) / "w.yml"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         return path
 
 
@@ -963,7 +962,7 @@ def test_rewrite_keeps_blank_lines_after_a_block(trailing_blank: TrailingBlank) 
     text = blank_after("echo one")
     path = trailing_blank.write(text)
     assert es.rewrite(path) == 0
-    assert path.read_text(encoding="utf-8") == text
+    assert path.read_text() == text
 
 
 def test_unformatted_shell_before_a_blank_line_stays_red(
@@ -975,7 +974,7 @@ def test_unformatted_shell_before_a_blank_line_stays_red(
     want: list[str] = [f"{path}:6: run: block is not shfmt-formatted"]
     assert found == want
     assert es.rewrite(path) == 1
-    assert path.read_text(encoding="utf-8") == blank_after("if true; then echo x; fi")
+    assert path.read_text() == blank_after("if true; then echo x; fi")
 
 
 FIELDS = "an entry is <file>, <step name>, <lines>, `# <issue>`, tab-separated"
@@ -1006,7 +1005,7 @@ def test_malformed_lines(line: str, message: str) -> None:
     """Field count, count and note are each refused with their reason."""
     with TemporaryDirectory() as tmp:
         debt = Path(tmp) / "debt.txt"
-        debt.write_text("# header\n\n" + line, encoding="utf-8")
+        debt.write_text("# header\n\n" + line)
         entries, errors = es.read_debt(debt)
         assert entries == NOTHING
         assert errors == [f"{debt}:3: {message}"]
@@ -1019,7 +1018,6 @@ def test_umbrella_with_unassigned_is_an_entry() -> None:
         debt.write_text(
             "w.yml\tA\t16\t# stele: #1352 unassigned\n"
             "w.yml\tB\t16\t# canon helper: #13520\n",
-            encoding="utf-8",
         )
         entries, errors = es.read_debt(debt)
     assert errors == NOTHING
@@ -1032,7 +1030,7 @@ def test_listed_twice() -> None:
     """The second copy of an entry is named."""
     with TemporaryDirectory() as tmp:
         debt = Path(tmp) / "debt.txt"
-        debt.write_text("w.yml\tBig\t16\t# #1\n" * 2, encoding="utf-8")
+        debt.write_text("w.yml\tBig\t16\t# #1\n" * 2)
         entries, errors = es.read_debt(debt)
     assert len(entries) == 1
     want: list[str] = [f"{debt}:2: step 'Big' in w.yml is listed twice"]
@@ -1058,7 +1056,7 @@ def read_runs(text: str) -> list[es.Run]:
     """
     with TemporaryDirectory() as tmp:
         p = Path(tmp) / "w.yml"
-        p.write_text(text, encoding="utf-8")
+        p.write_text(text)
         return list(es.runs(p))
 
 
@@ -1128,7 +1126,7 @@ def test_every_interpreter_is_held_but_shellcheck_reads_bash() -> None:
     assert run.shell == "python"
     with TemporaryDirectory() as tmp:
         p = Path(tmp) / "w.yml"
-        p.write_text(text, encoding="utf-8")
+        p.write_text(text)
         read = list(es.linted(p))
         assert read == NOTHING
 
@@ -1150,7 +1148,6 @@ def run_task(
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
@@ -1221,7 +1218,7 @@ def test_tracked_workflow_is_held(
     root = task_state.repo()
     wf = root / ".github" / "workflows" / "w.yml"
     wf.parent.mkdir(parents=True)
-    wf.write_text(workflow(step("Big", 16)), encoding="utf-8")
+    wf.write_text(workflow(step("Big", 16)))
     subprocess.run(
         [GIT, "-C", str(root), "add", "."], check=True, env=env(**GIT_ISOLATED)
     )
@@ -1241,7 +1238,7 @@ def test_untracked_workflow_is_not_read(
     root = task_state.repo()
     wf = root / ".github" / "workflows" / "w.yml"
     wf.parent.mkdir(parents=True)
-    wf.write_text(workflow(step("Big", 16)), encoding="utf-8")
+    wf.write_text(workflow(step("Big", 16)))
     r = run_task(root, "lint:workflow-shell", env=env, task_run=task_run)
     assert r.returncode == 0, r.stderr
     assert "skipped" in r.stdout
@@ -1264,7 +1261,7 @@ def config(root: Path, **tasks: int) -> str:
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         body = "# why\n\n" + "".join(f"echo {i}\n" for i in range(lines))
-        path.write_text(OPENING + body, encoding="utf-8")
+        path.write_text(OPENING + body)
         out += f'[tasks."{task}"]\nfile = "{rel}"\n'
     return out
 
@@ -1284,7 +1281,7 @@ class Tasks:
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, text: str, *, write: bool) -> None:
         """Write the config, and run as the task that weighs it in this mode."""
-        self.cfg.write_text(text, encoding="utf-8")
+        self.cfg.write_text(text)
         monkeypatch.setenv(
             "MISE_TASK_NAME", "fix:task-shell" if write else "lint:task-shell"
         )
@@ -1506,7 +1503,6 @@ def test_a_belt_config_weighs_its_own_tracked_files(
     cfg.write_text(
         '[env]\nORG_BELT_DIR = "anything"\n'
         '[tasks."lint:a"]\nfile = "{{ env.ORG_BELT_DIR }}/tasks/lint/a"\n',
-        encoding="utf-8",
     )
     tasks_state.enter(monkeypatch, "", write=False)
     monkeypatch.setenv("ORG_BELT_DIR", str(delivered.parent.parent.parent))
@@ -1588,7 +1584,7 @@ def test_listed_passes(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A body at or under its entry is green."""
-    tasks_state.debt.write_text(tasks_state.entry("lint:a", 20), encoding="utf-8")
+    tasks_state.debt.write_text(tasks_state.entry("lint:a", 20))
     tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=20), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     out, err = capfd.readouterr()
@@ -1602,7 +1598,7 @@ def test_listed_body_that_grew_is_red(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A body past its entry's number is red; the debt only shrinks."""
-    tasks_state.debt.write_text(tasks_state.entry("lint:a", 20), encoding="utf-8")
+    tasks_state.debt.write_text(tasks_state.entry("lint:a", 20))
     tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=21), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     err = capfd.readouterr().err
@@ -1621,7 +1617,6 @@ def test_stale_entries_are_red(
     """An entry whose body fits, or is gone, is red by its line."""
     tasks_state.debt.write_text(
         tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30),
-        encoding="utf-8",
     )
     tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=15), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
@@ -1645,9 +1640,7 @@ def test_shrunk_entry_is_noted_and_lowered(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A body that shrank is green; fix writes its new number."""
-    tasks_state.debt.write_text(
-        "# head\n" + tasks_state.entry("lint:a", 20), encoding="utf-8"
-    )
+    tasks_state.debt.write_text("# head\n" + tasks_state.entry("lint:a", 20))
     tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=18), write=False)
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     out = capfd.readouterr().out
@@ -1662,9 +1655,7 @@ def test_shrunk_entry_is_noted_and_lowered(
     out = capfd.readouterr().out
     assert rc == 0
     assert "1 entry(ies) lowered, 0 removed" in out
-    assert tasks_state.debt.read_text(
-        encoding="utf-8"
-    ) == "# head\n" + tasks_state.entry("lint:a", 18)
+    assert tasks_state.debt.read_text() == "# head\n" + tasks_state.entry("lint:a", 18)
 
 
 def test_fix_removes_stale_and_never_adds_to_a_file(
@@ -1675,7 +1666,6 @@ def test_fix_removes_stale_and_never_adds_to_a_file(
     """With a debt file, fix settles it down and leaves new bodies red."""
     tasks_state.debt.write_text(
         tasks_state.entry("lint:a", 20) + tasks_state.entry("lint:gone", 30),
-        encoding="utf-8",
     )
     tasks_state.enter(
         monkeypatch, config(tasks_state.root, lint_a=20, lint_b=17), write=True
@@ -1684,9 +1674,7 @@ def test_fix_removes_stale_and_never_adds_to_a_file(
     out = capfd.readouterr().out
     assert rc == 0
     assert "0 entry(ies) lowered, 1 removed" in out
-    assert tasks_state.debt.read_text(encoding="utf-8") == tasks_state.entry(
-        "lint:a", 20
-    )
+    assert tasks_state.debt.read_text() == tasks_state.entry("lint:a", 20)
     tasks_state.enter(
         monkeypatch, config(tasks_state.root, lint_a=20, lint_b=17), write=False
     )
@@ -1709,7 +1697,7 @@ def test_fix_generates_an_absent_file(
     out = capfd.readouterr().out
     assert rc == 0
     assert f"generated {tasks_state.debt} with 2 entry(ies)" in out
-    text = tasks_state.debt.read_text(encoding="utf-8")
+    text = tasks_state.debt.read_text()
     assert text.startswith(es.TASK_HEADER)
     assert text.removeprefix(es.TASK_HEADER) == tasks_state.entry(
         "lint:a", 16
@@ -1748,7 +1736,6 @@ def test_umbrella_is_1544(
     tasks_state.debt.write_text(
         tasks_state.entry("lint:a", 20, "# canon helper: #1544")
         + tasks_state.entry("lint:b", 20, "# #1352"),
-        encoding="utf-8",
     )
     tasks_state.enter(
         monkeypatch, config(tasks_state.root, lint_a=20, lint_b=20), write=False
@@ -1766,7 +1753,7 @@ def test_umbrella_is_1544(
 
 def test_listed_twice_names_the_task(tasks_state: Tasks) -> None:
     """A duplicate entry is named as a task, not a step."""
-    tasks_state.debt.write_text(tasks_state.entry("lint:a", 20) * 2, encoding="utf-8")
+    tasks_state.debt.write_text(tasks_state.entry("lint:a", 20) * 2)
     _, errors = es.read_debt(tasks_state.debt, es.TASKS)
     want: list[str] = [
         f"{tasks_state.debt}:2: task 'lint:a' in {tasks_state.cfg} is listed twice"
@@ -1776,9 +1763,7 @@ def test_listed_twice_names_the_task(tasks_state: Tasks) -> None:
 
 def test_non_tasks_carry_nothing(tasks_state: Tasks) -> None:
     """A non-table task, and one with neither `run` nor `file`, carry nothing."""
-    tasks_state.cfg.write_text(
-        '[tasks]\nalias = "x"\n[tasks.d]\ndepends = ["alias"]\n', encoding="utf-8"
-    )
+    tasks_state.cfg.write_text('[tasks]\nalias = "x"\n[tasks.d]\ndepends = ["alias"]\n')
     bodies, findings = es.task_files([str(tasks_state.cfg)])
     assert (bodies, findings) == ([], [])
 
@@ -1825,7 +1810,7 @@ def task_shell_task(tmp_path: Path, env: support.Env) -> TaskShellTask:
 
 def track(root: Path, text: str, *, env: support.Env) -> None:
     """Write and stage a root mise.toml."""
-    (root / "mise.toml").write_text(text, encoding="utf-8")
+    (root / "mise.toml").write_text(text)
     subprocess.run(
         [GIT, "-C", str(root), "add", "."], check=True, env=env(**GIT_ISOLATED)
     )
@@ -1877,7 +1862,7 @@ def test_untracked_config_is_not_read(
 ) -> None:
     """Tracked files only: an untracked long body leaves the tree skipped."""
     root = task_shell_task.repo()
-    (root / "mise.toml").write_text(config(root, lint_a=16), encoding="utf-8")
+    (root / "mise.toml").write_text(config(root, lint_a=16))
     r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
     assert r.returncode == 0, r.stderr
     assert "skipped" in r.stdout
@@ -1894,7 +1879,7 @@ def test_exit_status(capfd: pytest.CaptureFixture[str]) -> None:
         argv = ["--ceiling", str(t.debt), str(t.wf)]
         red = es.main(argv)
         _out, said = capfd.readouterr()
-        t.debt.write_text(t.entry("Big", 16), encoding="utf-8")
+        t.debt.write_text(t.entry("Big", 16))
         green = es.main(argv)
         _out, err = capfd.readouterr()
     assert red == 1
@@ -1906,11 +1891,11 @@ def test_task_ceiling_exit_status(capfd: pytest.CaptureFixture[str]) -> None:
     """`--task-ceiling` red, then green when listed."""
     with TemporaryDirectory() as tmp:
         cfg, debt = Path(tmp) / "mise.toml", Path(tmp) / "debt.txt"
-        cfg.write_text(config(Path(tmp), lint_a=16), encoding="utf-8")
+        cfg.write_text(config(Path(tmp), lint_a=16))
         argv = ["--task-ceiling", str(debt), str(cfg)]
         red = es.main(argv)
         _out, said = capfd.readouterr()
-        debt.write_text(f"{cfg}\tlint:a\t16\t# #1544 unassigned\n", encoding="utf-8")
+        debt.write_text(f"{cfg}\tlint:a\t16\t# #1544 unassigned\n")
         green = es.main(argv)
         _out, err = capfd.readouterr()
     assert red == 1
@@ -1938,11 +1923,9 @@ def nested(body: str) -> list[str]:
         root = Path(tmp)
         path = root / "mise-tasks" / "lint" / "probe"
         path.parent.mkdir(parents=True)
-        path.write_text(OPENING + body, encoding="utf-8")
+        path.write_text(OPENING + body)
         cfg = root / "mise.toml"
-        cfg.write_text(
-            '[tasks."lint:probe"]\nfile = "mise-tasks/lint/probe"\n', encoding="utf-8"
-        )
+        cfg.write_text('[tasks."lint:probe"]\nfile = "mise-tasks/lint/probe"\n')
         bodies, _ = es.task_files([str(cfg)])
         return [f.removeprefix(f"{path}") for f in es.nested(bodies)]
 
@@ -2101,14 +2084,14 @@ def badges_findings(source: str) -> list[str]:
 
 def test_the_belt_as_it_is_runs_the_derivation_directly() -> None:
     """The real file starts the belt's derivation, and the check is silent."""
-    source = BADGES.read_text(encoding="utf-8")
+    source = BADGES.read_text()
     assert badges_findings(source) == list[str]()
     assert source.count(BADGES_NOW) == 1
 
 
 def test_the_old_nested_call_is_named() -> None:
     """#394's line, back in the real file, is refused by task name."""
-    source = BADGES.read_text(encoding="utf-8").replace(BADGES_NOW, BADGES_OLD)
+    source = BADGES.read_text().replace(BADGES_NOW, BADGES_OLD)
     found = badges_findings(source)
     assert len(found) == 1, found
     assert ": lint:badges: the task executes `mise run` — a nested mise" in found[0]
@@ -2151,7 +2134,7 @@ def test_the_task_holds_a_nested_mise_run(
     root = task_shell_task.repo()
     path = root / "mise-tasks" / "lint" / "probe"
     path.parent.mkdir(parents=True)
-    path.write_text(OPENING + marker + "mise run test\n", encoding="utf-8")
+    path.write_text(OPENING + marker + "mise run test\n")
     track(root, '[tasks."lint:probe"]\nfile = "mise-tasks/lint/probe"\n', env=env)
     r = run_task(root, "lint:task-shell", env=env, task_run=task_run)
     if red:
@@ -2199,7 +2182,7 @@ def test_a_canon_source_the_canon_lacks_is_named(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Each source the canon does not hold, on its line; a held one is not."""
-    (tmp_path / "held.sh").write_text("true\n", encoding="utf-8")
+    (tmp_path / "held.sh").write_text("true\n")
     monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path))
     text = "echo a\n. .org-canon/held.sh\nsource '.org-canon/gone.sh'\n"
     found = es.unfollowed(Path("w.yml"), literal(6, text), es.script(text))
@@ -2218,7 +2201,7 @@ def test_the_lint_names_a_canon_source_the_canon_lacks(
     """The check reports it by the file it read, and shellcheck adds none."""
     monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path))
     path = tmp_path / "action.yml"
-    path.write_text(action("|", ". .org-canon/gone.sh"), encoding="utf-8")
+    path.write_text(action("|", ". .org-canon/gone.sh"))
     found = es.check(path, fmt=False, lint=True, source_path=tmp_path)
     assert found == [
         (
@@ -2237,7 +2220,7 @@ def test_a_directive_is_found_past_a_values_own_shebang(tmp_path: Path) -> None:
     """
     path = tmp_path / "action.yml"
     body = "#!/bin/sh\na=(1 2)\n# shellcheck disable=SC2086\necho ${a[0]}"
-    path.write_text(action("|", body), encoding="utf-8")
+    path.write_text(action("|", body))
     found = es.check(path, fmt=False, lint=True, source_path=tmp_path)
     assert (
         f"{path}:10: a disable= directive to shellcheck cannot go stale loudly:"
@@ -2253,7 +2236,6 @@ def test_every_unformatted_value_is_named_without_the_lint(tmp_path: Path) -> No
             "- run: |\n    if true;then echo x;fi\n",
             "- run: |\n    if true;then echo y;fi\n",
         ),
-        encoding="utf-8",
     )
     found = es.check(path, fmt=True, lint=False, source_path=tmp_path)
     assert found == [
@@ -2280,7 +2262,7 @@ def test_a_value_not_from_its_file_is_named_once(
 ) -> None:
     """The parser's refusal names the file once, whoever wrote it first."""
     path = tmp_path / "w.yml"
-    path.write_text("on: push\n", encoding="utf-8")
+    path.write_text("on: push\n")
 
     def refused(_path: object) -> list[workflow_yaml.Run]:
         raise ValueError(reason)
@@ -2390,7 +2372,7 @@ def test_fix_writes_a_generated_file_where_its_directories_do_not_exist(
     tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=16), write=True)
     assert es.task_ceiling([str(tasks_state.cfg)], debt, write=True) == 0
     assert f"generated {debt} with 1 entry(ies)" in capfd.readouterr().out
-    assert debt.read_text(encoding="utf-8").endswith(tasks_state.entry("lint:a", 16))
+    assert debt.read_text().endswith(tasks_state.entry("lint:a", 16))
 
 
 @pytest.mark.parametrize(
@@ -2459,7 +2441,6 @@ def test_every_task_of_a_config_is_read_past_one_with_nothing(
         '[tasks]\nalias = "x"\n[tasks."lint:a"]\ndepends = ["x"]\n'
         '[tasks."lint:b"]\nfile = "gone"\n[tasks."lint:c"]\nrun = "echo"\n'
         '[tasks."lint:d"]\nfile = "mise-tasks/lint/d"\n',
-        encoding="utf-8",
     )
     bodies, findings = es.task_files([str(tasks_state.cfg)])
     assert [b.name for b in bodies] == ["lint:d"]
@@ -2480,16 +2461,15 @@ def test_every_config_and_task_file_is_read(tmp_path: Path) -> None:
         root.mkdir()
         (root / "mise.toml").write_text(
             config(root, lint_a=1) + '[tasks."lint:x"]\nrun = "echo"\n',
-            encoding="utf-8",
         )
     undeclared = one / "mise-tasks" / "fix" / "b"
     undeclared.parent.mkdir()
-    undeclared.write_text(OPENING, encoding="utf-8")
+    undeclared.write_text(OPENING)
     other = tmp_path / "README"
-    other.write_text("", encoding="utf-8")
+    other.write_text("")
     # A `.toml` is a config, never a task file, wherever it sits.
     toml = one / "mise-tasks" / "fix" / "c.toml"
-    toml.write_text("", encoding="utf-8")
+    toml.write_text("")
     files = [str(one / "mise.toml"), str(two / "mise.toml"), str(other)]
     bodies, findings = es.task_files([*files, str(toml), str(undeclared)])
     assert [(b.config, b.name, b.file) for b in bodies] == [
@@ -2613,7 +2593,7 @@ def test_a_switch_takes_no_value(
 ) -> None:
     """Last on the line, a switch still leaves the files to the files."""
     path = tmp_path / "w.yml"
-    path.write_text(workflow("- run: echo ok\n"), encoding="utf-8")
+    path.write_text(workflow("- run: echo ok\n"))
     assert es.main([str(path), flag]) == 0
     assert not capfd.readouterr().err
 
@@ -2648,8 +2628,8 @@ def test_the_lint_reds_every_file_with_a_finding(
 ) -> None:
     """Each file's findings, then their count; exit 1."""
     one, two = tmp_path / "one.yml", tmp_path / "two.yml"
-    one.write_text(workflow("- run: rm -rf ${A}\n"), encoding="utf-8")
-    two.write_text(workflow("- run: if true;then echo x;fi\n"), encoding="utf-8")
+    one.write_text(workflow("- run: rm -rf ${A}\n"))
+    two.write_text(workflow("- run: if true;then echo x;fi\n"))
     assert es.main(["--no-lint", str(one), str(two)]) == 1
     out, err = capfd.readouterr()
     assert not out
@@ -2678,12 +2658,11 @@ def test_the_lint_follows_the_canon_and_says_when_clean(
             "- run: |\n    . .org-canon/mise/workflow-command.sh\n"
             "    [[ -n ${X:-} ]] || { org_error; exit 1; }\n"
         ),
-        encoding="utf-8",
     )
     assert es.main([str(sourced)]) == 1
     assert "[SC2119]" in capfd.readouterr().err
     clean = tmp_path / "clean.yml"
-    clean.write_text(workflow("- run: echo ok\n"), encoding="utf-8")
+    clean.write_text(workflow("- run: echo ok\n"))
     assert es.main([str(clean)]) == 0
     assert capfd.readouterr() == (
         "embedded-shell: every run: value is shfmt-clean and shellcheck-clean\n",
@@ -2697,11 +2676,11 @@ def test_write_reformats_and_counts(
     """`--write` rewrites each file's literal blocks and says how many."""
     files = [tmp_path / "one.yml", tmp_path / "two.yml"]
     for path in files:
-        path.write_text(workflow("- run: |\n    if true;then echo x;fi\n"), "utf-8")
+        path.write_text(workflow("- run: |\n    if true;then echo x;fi\n"))
     assert es.main(["--write", *map(str, files)]) == 0
     assert capfd.readouterr().out == "embedded-shell: reformatted 2 run: block(s)\n"
     want = workflow("- run: |\n    if true; then echo x; fi\n")
-    assert [p.read_text(encoding="utf-8") for p in files] == [want, want]
+    assert [p.read_text() for p in files] == [want, want]
 
 
 def test_write_settles_both_debt_files(
@@ -2709,16 +2688,14 @@ def test_write_settles_both_debt_files(
 ) -> None:
     """`--ceiling` and `--task-ceiling` with `--write` settle, never lint."""
     t = Tree(tmp_path, workflow(step("Big", 16)), None)
-    t.debt.write_text(t.entry("Big", 20), encoding="utf-8")
+    t.debt.write_text(t.entry("Big", 20))
     assert es.main(["--ceiling", str(t.debt), "--write", str(t.wf)]) == 0
-    assert t.debt.read_text(encoding="utf-8") == t.entry("Big", 16)
+    assert t.debt.read_text() == t.entry("Big", 16)
     cfg, debt = tmp_path / "mise.toml", tmp_path / "task-debt.txt"
-    cfg.write_text(config(tmp_path, lint_a=16), encoding="utf-8")
+    cfg.write_text(config(tmp_path, lint_a=16))
     monkeypatch.setenv("MISE_TASK_NAME", "fix:task-shell")
     assert es.main(["--task-ceiling", str(debt), "--write", str(cfg)]) == 0
-    assert debt.read_text(encoding="utf-8").endswith(
-        f"{cfg}\tlint:a\t16\t# #1544 unassigned\n"
-    )
+    assert debt.read_text().endswith(f"{cfg}\tlint:a\t16\t# #1544 unassigned\n")
     assert "fix:task-shell: no debt file; generated" in capfd.readouterr().out
 
 
