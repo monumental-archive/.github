@@ -98,7 +98,12 @@ def say(line: str) -> None:
     print(f"{TASK}: {line}", flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
-        with Path(summary).open("a", encoding="utf-8") as out:
+        with (
+            Path(summary).open(
+                "a",
+                encoding="utf-8",  # pragma: no mutate -- encoding="utf-8" is the lint-required spelling of the default: in Python 3.15's UTF-8 mode (PEP 686) an absent or None encoding reads UTF-8, and codec names ignore case
+            ) as out
+        ):
             out.write(f"- {line}\n")
 
 
@@ -480,7 +485,13 @@ class Walk:
             The floor as the file writes it, empty when it has none.
 
         """
-        for line in Path(self.floors).read_text(encoding="utf-8").splitlines():
+        for line in (
+            Path(self.floors)
+            .read_text(
+                encoding="utf-8",  # pragma: no mutate -- encoding="utf-8" is the lint-required spelling of the default: in Python 3.15's UTF-8 mode (PEP 686) an absent or None encoding reads UTF-8, and codec names ignore case
+            )
+            .splitlines()
+        ):
             fields = line.split()
             if fields and fields[0] == repo:
                 return fields[1] if len(fields) > 1 else ""
