@@ -58,12 +58,12 @@ class Script:
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.log = self.root / "stub.log"
-        self.log.write_text("", "utf-8")
+        self.log.write_text("")
 
     def stub(self, name: str, body: str = RECORDER) -> None:
         """Put a stub tool first on PATH."""
         path = self.bin / name
-        path.write_text(body, "utf-8")
+        path.write_text(body)
         path.chmod(0o755)
 
     def run_script(self, script: Path, **env: str) -> subprocess.CompletedProcess[str]:
@@ -87,7 +87,6 @@ class Script:
             timeout=60,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     def calls(self) -> list[list[str]]:
@@ -97,7 +96,7 @@ class Script:
             One argv per call, the tool's name first.
 
         """
-        text = self.log.read_text("utf-8")
+        text = self.log.read_text()
         return [block.split("\n") for block in text.split("\n\n") if block.strip()]
 
 
@@ -121,9 +120,9 @@ class TagVersion(Script):
     def plant(self, crate: str, workspace: str | None = None) -> None:
         """Write the crate's manifest, and the workspace's when given."""
         (self.work / "ext").mkdir()
-        (self.work / "ext" / "Cargo.toml").write_text(crate, "utf-8")
+        (self.work / "ext" / "Cargo.toml").write_text(crate)
         if workspace is not None:
-            (self.work / "Cargo.toml").write_text(workspace, "utf-8")
+            (self.work / "Cargo.toml").write_text(workspace)
 
 
 @fixture
@@ -183,7 +182,7 @@ class Containers(Script):
 
         """
         path = self.bin / "python"
-        path.write_text(f"#!/usr/bin/env bash\nprintf '%s' '{prev}'\n", "utf-8")
+        path.write_text(f"#!/usr/bin/env bash\nprintf '%s' '{prev}'\n")
         path.chmod(0o755)
         return str(path)
 

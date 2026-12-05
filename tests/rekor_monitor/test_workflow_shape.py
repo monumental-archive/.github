@@ -199,7 +199,7 @@ def problems(text: str) -> list[str]:
     """
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "rekor-monitor.yml"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         document = workflow_yaml.document(path)
     found = run_wide(document)
     by_id = workflow_yaml.jobs(document)
@@ -326,7 +326,7 @@ class Shape:
 
     def __init__(self) -> None:
         """Read the workflow."""
-        self.text = WORKFLOW.read_text(encoding="utf-8")
+        self.text = WORKFLOW.read_text()
 
 
 @fixture
