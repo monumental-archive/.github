@@ -169,7 +169,7 @@ when = ["*.py", "*.pyi", "scaffold/"]
 # (renovate.json), so a `when` would name every repository anyway.
 tasks = ["lint:biome", "lint:biome-domains", "lint:scaffold-assembly"]
 
-[tools."github:microsoft/typescript-go"]
+[tools."github:microsoft/TypeScript"]
 # lint:tsc-flags rules on the pinned compiler's options with no guard.
 # lint:biome resolves every tracked tsconfig.json before biome runs
 # (#2116); the resolving is belt/tsconfig.py's, for it and

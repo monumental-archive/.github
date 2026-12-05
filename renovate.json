@@ -9,12 +9,6 @@
       "enabled": false
     },
     {
-      "description": "typescript-go tags its releases `typescript/vX.Y.Z`, and the belt pin carries the bare version because mise strips the prefix itself (version_prefix). Renovate compares the pin against raw tag names, so without this it can match nothing and the pin silently never moves — the failure mode a pinned tool exists to avoid.",
-      "matchManagers": ["mise"],
-      "matchDepNames": ["microsoft/typescript-go"],
-      "extractVersion": "^typescript/v(?<version>.+)$"
-    },
-    {
       "description": "rumdl tags its releases `vX.Y.Z` and the belt pin is bare. Without this, Renovate writes the raw tag into the pin (`rumdl = \"v0.2.53\"`, PR #470). The mise.lock refresh is Renovate running `mise lock` in its own container — measured on #567, where the belt's ORG_BELT_DIR template crashed it (#569); a bump that arrives lockless fails MISE_LOCKED on a version the lock has never heard of.",
       "matchManagers": ["mise"],
       "matchDepNames": ["rumdl"],
