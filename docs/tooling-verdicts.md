@@ -2918,8 +2918,12 @@ findings, the same silent-sitting-warning class biome's
 through hadolint itself — the mirror-the-solver rule, not a second
 extraction. No `.hadolint.yaml`, same shape as gitleaks: the default
 rule set is the maximum, a config only weakens (ignores) or adds label
-schema, and an unexplained one is a review finding. The trivy overlap
-is a split, stated: trivy's misconfig scanner runs the AVD policy
+schema, and an unexplained one is a review finding. Nor is a
+`# hadolint ignore=` comment honoured: `--disable-ignore-pragma`
+(#2415), and trivy, beside it, is passed `--ignorefile ""` so a
+`.trivyignore` is not read; the canon's one entry, DS-0026 on its
+`FROM scratch` artifact image, became `HEALTHCHECK NONE`. The trivy
+overlap is a split, stated: trivy's misconfig scanner runs the AVD policy
 family (root user, exposed ports classes); hadolint runs the DL
 best-practice family plus shell analysis inside RUN — they barely
 intersect, and each catches classes the other has no rule for.
@@ -3477,19 +3481,27 @@ over 20 000 bytes with a WARNING and exit 0, so every core rule held
 only for small files; with no limit, nothing is skipped by size.
 `lint:sql` is subject-named (one language, the lint:python rule) and
 asserts nothing: the config is delivered with `--config` from
-`ORG_BELT_DIR` (#455), so no repo tracks a `.sqlfluff` and the missing-
-config case cannot arise — and would fail loud rather than green if it
-did. `fix:sql` is the write-mode sibling, non-interactive by
-sqlfluff's own default since 3.0 and so handed no `--force` (#2284).
-**No belt escape, by design (#708, #694)** — sqlfluff's own two
-are repo content and work under the delivered `--config`, measured on
-the pinned 4.3.0: `.sqlfluffignore` is honoured even on the explicit
-paths this task passes (the escape for GENERATED files, a reason per
-entry, `_typos.toml` footing), and per-line `-- noqa: CODE` suppresses
-one finding. The noqa carries **one trap worth the row**: text after
-`noqa:` is parsed as more rule codes, so `-- noqa: RF04 real column`
-discards the suppression entirely and warns about nothing — 1 finding,
-where `-- noqa: RF04` gives 0. The reason belongs on the line above.
+`ORG_BELT_DIR` (#455), with `--ignore-local-config` (#2415), so a
+repo's own `.sqlfluff`, which sqlfluff otherwise reads over the one it
+is handed and which can exclude any rule, is not read, and the
+missing-config case cannot arise. `fix:sql` is the write-mode sibling,
+non-interactive by sqlfluff's own default since 3.0 and so handed no
+`--force` (#2284). **No ignore comment is honoured (#2415)**: the
+delivered config sets `disable_noqa`, as a bare `-- noqa` silences
+every rule on its line and a coded one is the same escape a line at a
+time. A column named for a keyword is a legitimate name and repo
+identity, so a repo states its names once as `ORG_SQL_KEYWORD_COLUMNS`
+in its `mise.toml` `[env]` (the `ORG_COMMIT_SCOPES` footing), and
+`belt sql-lint` composes them onto the delivered config as RF04's
+`ignore_words` in a temporary directory; a token that is not a bare
+word fails the task. PostgreSQL's ICU root locale, `und-x-icu`, is
+RF05's `ignore_words` in the delivered file: it is the database's
+spelling and has no other. `.sqlfluffignore` stays sqlfluff's one
+escape, repo content honoured even on the explicit paths this task
+passes (#708, #694): for GENERATED files, a reason per entry,
+`_typos.toml` footing. Rejected: honouring `noqa` for RF04 alone
+(`disable_noqa_except`), which uses the one-line escape as a list, the
+same few words excused at every site.
 **Zero SQL in the canon** — the task skips clean here, and the
 rule set is exercised first in monumental-archive-db, stated outright
 like biome, golangci-lint and the Rust pair. *Reopen:* Jinja-templated

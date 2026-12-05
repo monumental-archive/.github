@@ -13,10 +13,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests import support
+from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+
+    from tests import support
 
 # Pinned by tag and asked for a package with no version: DL3018 and no
 # other finding (measured on hadolint 2.15.1), with the comment that
@@ -34,6 +37,42 @@ FROM scratch
 USER 65534:65534
 """
 
+type Lint = Callable[[str, dict[str, str]], subprocess.CompletedProcess[str]]
+
+
+@fixture
+def lint(
+    tmp_path: Path,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    track: support.Track,
+) -> Lint:
+    """Give a row a task's own file, run in a repository tracking its files.
+
+    Returns:
+        The runner: the task's name and the files to plant, in; the
+        finished process, out.
+
+    """
+
+    def ran(task: str, planted: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        tree = tmp_path / "repo"
+        tree.mkdir()
+        for name, text in planted.items():
+            (tree / name).write_text(text, encoding="utf-8")
+        track(tree)
+        as_mise = task_run(task)
+        return subprocess.run(
+            as_mise.argv,
+            cwd=tree,
+            env=env() | {"ORG_FINDINGS": ""} | as_mise.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    return ran
+
 
 @pytest.mark.parametrize(
     ("task", "planted", "finding"),
@@ -47,28 +86,9 @@ USER 65534:65534
     ],
 )
 def test_the_escape_is_not_honoured(
-    task: str,
-    planted: dict[str, str],
-    finding: str,
-    tmp_path: Path,
-    env: support.Env,
-    task_run: support.TaskRunner,
-    track: support.Track,
+    task: str, planted: dict[str, str], finding: str, lint: Lint
 ) -> None:
     """The finding the planted escape names is read, and the task is red."""
-    tree = tmp_path / "repo"
-    tree.mkdir()
-    for name, text in planted.items():
-        (tree / name).write_text(text, encoding="utf-8")
-    track(tree)
-    as_mise = task_run(task)
-    done = subprocess.run(
-        as_mise.argv,
-        cwd=tree,
-        env=env() | {"ORG_FINDINGS": ""} | as_mise.env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    done = lint(task, planted)
     assert done.returncode != 0, done.stdout + done.stderr
     assert finding in done.stdout, done.stdout + done.stderr

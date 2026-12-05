@@ -19,13 +19,28 @@ so here.
 it linted; `fix` runs sqlfluff's non-interactive fixer, whose status is
 the task's.
 
+THE DELIVERED CONFIG IS THE ONLY ONE (#2415). sqlfluff is passed
+--ignore-local-config, so a repository's own .sqlfluff, which could
+exclude any rule, is not read; and the delivered file sets disable_noqa,
+so no ignore comment is honoured. A column named for a keyword is repo
+identity, the ORG_COMMIT_SCOPES class: a repository states its names
+once as ORG_SQL_KEYWORD_COLUMNS in its mise.toml [env], and they are
+composed onto the delivered file as RF04's ignore_words, in a
+temporary directory and never the tree. Unset is the empty list, and
+the delivered file is handed over as it is. A token that is not a bare
+word fails the task: the value names words and nothing else.
+
 Run in the repository's root, with sqlfluff on PATH; stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
+import re
 import subprocess
+import tempfile
+from pathlib import Path
 
 from belt import findings, pg_snapshots, selections, typed_std
 from belt.rust_task import belt
@@ -33,6 +48,13 @@ from belt.rust_task import belt
 EXIT_RED = 1
 # The tool's arguments, per mode, before the config and the files.
 MODES = {"lint": ["lint"], "fix": ["fix"]}
+# The repository's keyword-named columns, declared in its mise.toml.
+INPUT = "ORG_SQL_KEYWORD_COLUMNS"
+WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+class NotAWordError(ValueError):
+    """ORG_SQL_KEYWORD_COLUMNS holds a token that is not a word."""
 
 
 class Args(argparse.Namespace):
@@ -65,20 +87,53 @@ def selected(mode: str) -> tuple[int, list[str] | None, int]:
     return 0, linted, skipped
 
 
-def sqlfluff(mode: str, linted: list[str], skipped: int) -> int:
-    """Run sqlfluff over the files under the delivered config.
+def keyword_columns(value: str) -> list[str]:
+    """Read the repository's keyword-named columns from the input's value.
+
+    Returns:
+        Each comma-separated token, trimmed, blanks dropped; empty when
+        the value is.
+
+    Raises:
+        NotAWordError: A token is not a bare word.
+
+    """
+    words = [token.strip() for token in value.split(",")]
+    for word in words:
+        if word and not WORD.fullmatch(word):
+            raise NotAWordError(word)
+    return [word for word in words if word]
+
+
+def composed(rules: str, columns: list[str]) -> str:
+    """Compose the delivered config with RF04's ignore_words.
+
+    Returns:
+        The config sqlfluff is handed: the delivered rules, then RF04's
+        section naming the columns.
+
+    """
+    return (
+        f"{rules}\n"
+        f"# Composed from {INPUT}; declared in this repo's mise.toml.\n"
+        "[sqlfluff:rules:references.keywords]\n"
+        f"ignore_words = {','.join(columns)}\n"
+    )
+
+
+def sqlfluff(mode: str, linted: list[str], skipped: int, config: Path) -> int:
+    """Run sqlfluff over the files under the one config it is handed.
 
     Returns:
         `fix`: sqlfluff's status. `lint`: 0 with the count said, or
         EXIT_RED with a finding. EXIT_RED when there is no sqlfluff.
 
     """
-    config = str(belt() / "sqlfluff.cfg")
     argv = [
         typed_std.on_path("sqlfluff"),
         *MODES[mode],
         "--config",
-        config,
+        str(config),
         "--ignore-local-config",
     ]
     try:
@@ -106,7 +161,8 @@ def main(argv: list[str]) -> int:
 
     Returns:
         0 on a skip or a pass, the derivation's status when it is red,
-        EXIT_RED on a lint finding, sqlfluff's status for `fix`;
+        EXIT_RED on a lint finding or a value of ORG_SQL_KEYWORD_COLUMNS
+        that is not words, sqlfluff's status for `fix`;
         argparse's 2 on a usage error.
 
     """
@@ -118,4 +174,21 @@ def main(argv: list[str]) -> int:
     status, linted, skipped = selected(args.mode)
     if linted is None:
         return status
-    return sqlfluff(args.mode, linted, skipped)
+    try:
+        columns = keyword_columns(os.environ.get(INPUT, ""))
+    except NotAWordError as err:
+        findings.finding(
+            "",
+            f'{INPUT} holds "{err}", which is not a word',
+            ['expected a comma-separated list of column names, e.g. "year,zone"'],
+        )
+        return EXIT_RED
+    delivered = belt() / "sqlfluff.cfg"
+    if not columns:
+        return sqlfluff(args.mode, linted, skipped, delivered)
+    with tempfile.TemporaryDirectory() as tmp:
+        config = Path(tmp) / "sqlfluff.cfg"
+        config.write_text(
+            composed(delivered.read_text(encoding="utf-8"), columns), encoding="utf-8"
+        )
+        return sqlfluff(args.mode, linted, skipped, config)

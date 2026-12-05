@@ -200,6 +200,7 @@ class Planted:
     def enter(self, monkeypatch: pytest.MonkeyPatch, task: str) -> None:
         """Stand in the planted repository as the task's `main` meets it."""
         self.document()
+        monkeypatch.delenv(sql_lint.INPUT, raising=False)
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.setenv("MISE_TASK_NAME", task)
@@ -507,6 +508,58 @@ def test_a_repository_escape_is_not_honoured(
     same(status, sql_lint.EXIT_RED)
     assert RF04 in out, out
     same(err.splitlines(), [FINDINGS_ABOVE])
+
+
+# Two keyword-named columns: RF04 reads both until the input names one.
+TWO_KEYWORD_COLUMNS = "CREATE TABLE t (\n    year INT,\n    zone TEXT\n);\n"
+ZONE = "L:   3 | P:   5 | RF04 | Keywords should not be used as identifiers."
+
+
+@pytest.mark.parametrize(
+    ("value", "reads_year"),
+    [
+        # Unset: the empty list, the delivered config handed over as is.
+        (None, True),
+        ("", True),
+        ("year", False),
+        # Blanks between commas, and around a word, are dropped.
+        (" ,year,, ", False),
+    ],
+)
+def test_the_input_names_the_keyword_columns(
+    value: str | None, *, reads_year: bool, planted: Planted, run: Run
+) -> None:
+    """ORG_SQL_KEYWORD_COLUMNS reaches RF04 and no other column (#2415)."""
+    if value is not None:
+        planted.env[sql_lint.INPUT] = value
+    planted.sql("db/up.sql", TWO_KEYWORD_COLUMNS)
+    status, out, err = run("lint")
+    same(status, sql_lint.EXIT_RED)
+    same(err.splitlines(), [FINDINGS_ABOVE])
+    same(RF04 in out, reads_year, out)
+    assert ZONE in out, out
+    config = planted.argv.read_text(encoding="utf-8").splitlines()[2]
+    same(config == str(BELT / "sqlfluff.cfg"), reads_year, config)
+    assert not config.startswith(str(planted.root)), config
+
+
+@pytest.mark.parametrize("token", ['year"', "year zone", "year]", "1year", "a;b"])
+def test_a_token_that_is_not_a_word_is_refused(
+    token: str, planted: Planted, run: Run
+) -> None:
+    """A quote, space, bracket or digit first fails the task, never sqlfluff."""
+    planted.env[sql_lint.INPUT] = f"zone,{token}"
+    planted.sql("db/up.sql", CLEAN_SQL)
+    status, out, err = run("lint")
+    same((status, out), (sql_lint.EXIT_RED, ""))
+    same(
+        err.splitlines(),
+        [
+            f'lint:sql: ORG_SQL_KEYWORD_COLUMNS holds "{token}", which is not a word',
+            '  expected a comma-separated list of column names, e.g. "year,zone"',
+        ],
+    )
+    same(planted.handed(), [])
 
 
 def test_postgres_icu_locale_is_no_finding(planted: Planted, run: Run) -> None:

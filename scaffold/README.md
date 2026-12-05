@@ -38,24 +38,21 @@ home for findings the repo simply has not fixed. It is not a seam:
 nothing in the belt reads it, nothing in a repo declares anything to the
 belt, and the org ships no escape mechanism of its own (#694).
 
-Suppressing one finding rather than one file is sqlfluff's per-line
-`-- noqa: CODE`, and it carries **one trap, measured in the same probe**:
-everything after `noqa:` is parsed as a comma-separated list of rule
-codes, so a reason written on the same line is read as further codes and
-the whole suppression is silently discarded.
+Suppressing one finding rather than one file has no form (#2415). The
+delivered config sets `disable_noqa`, so a `-- noqa` comment is not
+honoured, coded or bare, and `lint:sql` passes `--ignore-local-config`,
+so a tracked `.sqlfluff` is not read either: the delivered config is the
+only one. hadolint is run with `--disable-ignore-pragma`, so a
+`# hadolint ignore=` comment is not honoured, and trivy with
+`--ignorefile ""`, so a `.trivyignore` is not read. A finding is fixed,
+or said in the tool's own form: a `FROM scratch` image states
+`HEALTHCHECK NONE`.
 
-| line ending | findings |
-| --- | --- |
-| `DEFAULT FALSE` | 1 |
-| `DEFAULT FALSE  -- noqa: RF04` | 0 |
-| `DEFAULT FALSE  -- noqa: RF04 — real column` | 1 |
-| `DEFAULT FALSE  -- noqa: RF04 real column` | 1 |
-
-No warning is emitted — grepping the run for `warn|unknown|invalid`
-returns nothing — so the only symptom is a finding that never went away.
-The em dash is not the culprit; plain words behave identically. **The
-reason therefore goes on the line ABOVE, as a `--` comment, and the
-`noqa` carries nothing but its codes** (measured green in that shape).
+A column named for a keyword is a legitimate name that RF04 reads as a
+finding, and the names are repo identity. A repository states them once
+as `ORG_SQL_KEYWORD_COLUMNS` in `mise.toml` `[env]`, comma-separated
+bare words; the belt composes them onto the delivered config as RF04's
+`ignore_words`, and a token that is not a word fails the task.
 
 One consequence to know before reaching for it: a belt-delivered config
 is the SAME file for every repo, so anything genuinely repo-shaped in it
@@ -122,6 +119,11 @@ it and never will; see the entry below.
   restricts its commit SCOPES declares them as `ORG_COMMIT_SCOPES` in
   `mise.toml` `[env]` and the belt composes the two — the rules have one
   definition, the scope list stays repo identity
+
+- no `.sqlfluff`: the sqlfluff config is delivered and the only one
+  read (#2415). A repo with columns named for keywords declares them as
+  `ORG_SQL_KEYWORD_COLUMNS` in `mise.toml` `[env]`, and the belt
+  composes them onto the delivered config as RF04's `ignore_words`
 
 - `mise.toml` — repo-specific tools/tasks; the belt arrives through the
   `.config/mise/` link, so a repository tracks nothing there
