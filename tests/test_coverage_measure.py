@@ -712,6 +712,26 @@ def test_every_tasks_reports_are_one_figure(row: Row) -> None:
     assert "SF:b.ts" in kept
 
 
+def test_a_task_with_no_summary_among_several_is_refused(row: Row) -> None:
+    """A task's directory with no summary beside one with: red by name."""
+    ts_dir = ts_row(row)
+    (ts_dir / "coverage-summary.json").write_text(
+        '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}',
+        encoding="utf-8",
+    )
+    (ts_dir / "lcov.info").write_text(TS_A, "utf-8")
+    silent = row.run / "typescript" / "test%3Ab"
+    silent.mkdir()
+    status, out, err = row.main()
+    assert status == 1
+    assert not out
+    assert err == (
+        f"{LABEL}: the vitest task directory {silent} left no"
+        " coverage-summary.json —\n"
+        "  every vitest task's report is the figure's, so one missing is red\n"
+    )
+
+
 def test_a_task_with_no_lcov_among_several_is_refused(row: Row) -> None:
     """Every task's report is the upload's: one missing is red."""
     ts_row(row)

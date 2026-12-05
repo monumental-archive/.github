@@ -1044,11 +1044,12 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
         )
         raise RedError
     ts_dir = Path(leg.run or "/nonexistent") / "typescript"
-    tasks = sorted(
+    found = sorted(
         task
         for task in (ts_dir.iterdir() if leg.run and ts_dir.is_dir() else [])
-        if (task / "coverage-summary.json").is_file()
+        if task.is_dir()
     )
+    tasks = [task for task in found if (task / "coverage-summary.json").is_file()]
     if not tasks:
         say(f"{leg.label}: typescript: the test run measured no TypeScript —")
         say(
@@ -1056,6 +1057,17 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
             ' "measured pnpm exec vitest run"'
         )
         return []
+    # `measured` makes a task's directory only for a vitest run: one
+    # with no summary beside one with a summary is a task that left no
+    # report, and the figure would be the others' alone.
+    silent = [task for task in found if task not in tasks]
+    for task in silent:
+        finding(
+            f"the vitest task directory {task} left no coverage-summary.json —",
+            "every vitest task's report is the figure's, so one missing is red",
+        )
+    if silent:
+        raise RedError
     if any(not (task / "lcov.info").is_file() for task in tasks):
         finding(
             "the vitest run wrote a summary and no lcov.info — the",
