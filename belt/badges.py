@@ -118,7 +118,11 @@ def read(path: str) -> str:
 
     """
     try:
-        return Path(path).read_text(encoding="utf-8")
+        return Path(
+            path
+        ).read_text(
+            encoding="utf-8",  # pragma: no mutate -- Python 3.15 is in UTF-8 mode (PEP 686): None reads utf-8; codec names are case-blind
+        )
     except FileNotFoundError:
         return ""
 
@@ -289,9 +293,9 @@ def levels(tree: Tree) -> list[str]:
 
     """
     stub = next(
-        (w for w in tree.workflows if LEVEL_CALL.search(tree.workflow_text(w))), ""
+        (w for w in tree.workflows if LEVEL_CALL.search(tree.workflow_text(w))), None
     )
-    if not stub:
+    if stub is None:
         return []
     raw = f"https://raw.githubusercontent.com/{tree.org_path}/levels"
     name = tree.org_path.partition("/")[2]
@@ -589,7 +593,7 @@ def registries(tree: Tree, canon: Path) -> list[str]:
                 " ('crates <name>')"
             )
             raise RefusedError(msg)
-        shields += [
+        shields = [
             (
                 f"[![crates.io](https://img.shields.io/crates/v/{crate}.svg)]"
                 f"(https://crates.io/crates/{crate})"
@@ -679,8 +683,8 @@ def statics(tree: Tree) -> list[str]:
         if key != "static":
             continue
         rest = rest.strip()
-        label, eq, message = rest.partition("=")
-        if not path or not eq or not label or not message:
+        label, _, message = rest.partition("=")
+        if not label or not message:
             msg = (
                 "malformed static line — want 'static <path> <label>=<message>':"
                 f" static {path} {rest}"
@@ -737,7 +741,7 @@ def block(config: dict[str, object]) -> list[str]:
     lines += coverage(tree)
     cited = has("CITATION.cff")
     lines += doi(tree, cited=cited) + release(tree)
-    canon = os.environ.get("ORG_CANON_DIR", "")
+    canon = os.environ.get("ORG_CANON_DIR")
     if not canon:
         raise RefusedError(identity.NO_BELT)
     published = registries(tree, Path(canon))
@@ -776,14 +780,14 @@ def spliced(text: str, lines: list[str]) -> str:
 
     """
     out: list[str] = []
-    inside = False
+    inside = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
     for line in text.splitlines():
         if BEGIN in line:
             out += [line, *lines]
             inside = True
             continue
         if END in line:
-            inside = False
+            inside = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
         if not inside:
             out.append(line)
     return "".join(f"{line}\n" for line in out)
@@ -813,7 +817,10 @@ def fix() -> int:
             " where the block belongs",
         )
         return EXIT_RED
-    Path(README).write_text(spliced(text, lines), encoding="utf-8")
+    Path(README).write_text(
+        spliced(text, lines),
+        encoding="utf-8",  # pragma: no mutate -- Python 3.15 is in UTF-8 mode (PEP 686): None reads utf-8; codec names are case-blind
+    )
     count = sum(any(host in line for host in COUNTED) for line in lines)
     print(f"{FIX}: rendered {count} line(s) into README.md", flush=True)
     return 0
@@ -829,12 +836,12 @@ def regions(text: str) -> tuple[list[str], list[tuple[int, str]]]:
     """
     inside: list[str] = []
     outside: list[tuple[int, str]] = []
-    within = False
+    within = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
     for number, line in enumerate(text.splitlines(), start=1):
         if BEGIN in line:
             within = True
         elif END in line:
-            within = False
+            within = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
         elif within:
             inside.append(line)
         else:
@@ -922,5 +929,8 @@ def main(argv: list[str]) -> int:
         prog="belt badges", description="Render or check the README badge block"
     )
     parser.add_argument("half", choices=("fix", "lint"))
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     return fix() if args.half == "fix" else lint()

@@ -57,7 +57,7 @@ def entries(config: dict[str, object]) -> list[tuple[str, str]]:
 
 
 def variant_without(
-    lines: list[str], key: str, spec: str, occurrence: int = 0
+    lines: list[str], key: str, spec: str, occurrence: int
 ) -> list[str] | None:
     """Drop exactly one entry: the `occurrence`-th `spec` of the `key` array.
 
@@ -73,17 +73,15 @@ def variant_without(
     # so `foo` never takes `foo-bar`'s line nor `foo@1` take `foo@2`'s.
     table = re.compile(rf'^\s*\{{\s*crate\s*=\s*"{re.escape(spec)}"')
     string = re.compile(rf'^\s*"{re.escape(spec)}"\s*,?\s*(?:#.*)?$')
-    inside: str | None = None
+    inside = False  # pragma: no mutate -- None is as false: only truth is read
     seen = 0
     for index, line in enumerate(lines):
         opened = ARRAY_OPEN.match(line)
         if opened:
-            inside = required(opened, 1)
-            continue
-        if inside is not None and ARRAY_CLOSE.match(line):
-            inside = None
-            continue
-        if inside == key and (table.match(line) or string.match(line)):
+            inside = required(opened, 1) == key
+        elif ARRAY_CLOSE.match(line):
+            inside = False  # pragma: no mutate -- None is as false: only truth is read
+        elif inside and (table.match(line) or string.match(line)):
             if seen == occurrence:
                 return lines[:index] + lines[index + 1 :]
             seen += 1
@@ -101,11 +99,17 @@ def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]] |
     """
     source = pathlib.Path(config)
     try:
-        skips = entries(load_toml(source.read_text(encoding="utf-8")))
+        raw = source.read_bytes()
+    except OSError as error:
+        findings.finding(str(source), f"cannot be read: {error.strerror}")
+        return None
+    try:
+        skips = entries(load_toml(raw))
     except UndecodableError as error:
         findings.finding(str(source), str(error))
         return None
-    lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
+    # load_toml has decoded it as UTF-8 already, so this cannot refuse.
+    lines = raw.decode().splitlines(keepends=True)
     written: list[tuple[str, pathlib.Path]] = []
     counted: dict[tuple[str, str], int] = {}
     for index, (key, spec) in enumerate(skips):
@@ -118,7 +122,10 @@ def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]] |
             # nothing is checking.
             findings.finding("", f"cannot isolate {key} '{spec}'")
             return None
-        path = out / f"without-{index}-{spec.replace('/', '_')}.toml"
-        path.write_text("".join(kept), encoding="utf-8")
+        path = out / f"without-{index}.toml"
+        path.write_text(
+            "".join(kept),
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default, any case
+        )
         written.append((spec, path))
     return written

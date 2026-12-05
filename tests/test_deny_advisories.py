@@ -30,6 +30,8 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import decoded, deny_audit, rust_workspaces, stele_findings
 from belt import deny_advisories as da
 from belt.testing.typed_pytest import fixture
@@ -37,8 +39,6 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    import pytest
 
 BELT = support.MISE
 BASH = support.tool("bash")
@@ -197,7 +197,38 @@ def test_an_ignore_that_is_not_an_array_is_refused_by_name(
     status = da.refused("deny.toml")
     err = capfd.readouterr().err
     assert status == 1
-    assert "advisories.ignore" in err
+    assert err == "lint:deny: deny.toml: advisories.ignore is not a list\n"
+
+
+def test_an_advisories_that_is_not_a_table_is_refused_by_name(
+    capfd: pytest.CaptureFixture[str], deny: Callable[[str | None], None]
+) -> None:
+    """`advisories = "x"` is named as the key it is (#1872)."""
+    deny('advisories = "x"\n')
+    status = da.refused("deny.toml")
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", "lint:deny: deny.toml: advisories is not an object\n"),
+    )
+
+
+def test_a_file_not_utf8_is_refused_by_name(
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    deny: Callable[[str | None], None],
+) -> None:
+    """Bytes that are not UTF-8 are decoded's refusal, never a traceback.
+
+    Fails before #1872, when the file was read as text and the decode
+    error escaped the reader.
+    """
+    deny(None)
+    (tmp_path / "deny.toml").write_bytes(b"[advisories]\nignore = ['\xff']\n")
+    status = da.refused("deny.toml")
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", "lint:deny: deny.toml: not UTF-8: byte 24 cannot be decoded\n"),
+    )
 
 
 def test_each_finding_is_recorded(
@@ -515,3 +546,16 @@ def test_no_vex_directory_is_red_by_name(audit_deny: AuditDeny) -> None:
         " locally run: lefthook run post-checkout\n"
     )
     assert len(calls) == 0, calls
+
+
+def test_audit_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """audit:deny's command: its prog and its description (#1872)."""
+    with pytest.raises(SystemExit) as ended:
+        deny_audit.main(["--help"])
+    assert ended.value.code == 0
+    said = " ".join(capfd.readouterr().out.split())
+    assert said == (
+        "usage: belt deny-audit [-h]"
+        " Judge each Rust workspace's advisories against the canon's VEX"
+        " options: -h, --help show this help message and exit"
+    )

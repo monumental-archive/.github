@@ -120,7 +120,7 @@ def within_depth(chars: Iterable[str]) -> None:
 
     """
     depth = 0
-    in_string = False
+    in_string = False  # pragma: no mutate -- None is as false
     escaped = False
     for char in chars:
         if escaped:
@@ -189,7 +189,10 @@ def load_toml(source: str | bytes) -> dict[str, object]:
         raise UndecodableError(msg) from None
     except ValueError as exc:
         raise UndecodableError(str(exc)) from None
-    return as_object(table, "the document")
+    return as_object(
+        table,
+        "the document",  # pragma: no mutate -- tomllib's top level is always a table
+    )
 
 
 def is_object(value: object) -> TypeIs[dict[str, object]]:
