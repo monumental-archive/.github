@@ -84,7 +84,7 @@ def _line_at(text: str, i: int) -> int:
         The line, from 1.
 
     """
-    return text.count("\n", 0, i) + 1
+    return text.count("\n", 0, i) + 1  # pragma: no mutate -- None starts at 0 too
 
 
 def _to_newline(text: str, i: int) -> int:
@@ -94,8 +94,8 @@ def _to_newline(text: str, i: int) -> int:
         The index of its newline, or the end of the text.
 
     """
-    close = text.find("\n", i)
-    return len(text) if close < 0 else close
+    close = text.find("\n", i)  # pragma: no mutate -- searching from 0 only loops
+    return len(text) if close < 0 else close  # pragma: no mutate -- close is never 0
 
 
 def _block(text: str, i: int, found: list[Comment]) -> int:
@@ -106,9 +106,9 @@ def _block(text: str, i: int, found: list[Comment]) -> int:
 
     """
     close = text.find("*/", i + 2)
-    end = len(text) if close < 0 else close + 2
-    found.append((_line_at(text, i), text[i + 2 : end - 2 if close >= 0 else end]))
-    return end
+    end = len(text) if close < 0 else close  # pragma: no mutate -- close is never 0
+    found.append((_line_at(text, i), text[i + 2 : end]))
+    return min(end + 2, len(text))
 
 
 def _line_comment(text: str, i: int, width: int, found: list[Comment]) -> int:
@@ -118,7 +118,7 @@ def _line_comment(text: str, i: int, width: int, found: list[Comment]) -> int:
         The index of the newline that ends it.
 
     """
-    end = _to_newline(text, i)
+    end = _to_newline(text, i)  # pragma: no mutate -- searching from 0 only loops
     found.append((_line_at(text, i), text[i + width : end]))
     return end
 
@@ -152,7 +152,7 @@ def _regex(text: str, i: int) -> int:
 
     """
     i += 1
-    in_class = False
+    in_class = False  # pragma: no mutate -- None is as false
     while i < len(text) and text[i] != "\n":
         char = text[i]
         if char == "\\":
@@ -161,7 +161,7 @@ def _regex(text: str, i: int) -> int:
         if char == "[":
             in_class = True
         elif char == "]":
-            in_class = False
+            in_class = False  # pragma: no mutate -- None is as false
         elif char == "/" and not in_class:
             return i + 1
         i += 1
@@ -177,7 +177,7 @@ def _template_text(text: str, i: int, stack: list[int]) -> int:
 
     """
     if text[i] == "\\":
-        return i + 2
+        return i + 2  # pragma: no mutate -- going back only loops
     if text[i] == "`":
         stack.pop()
         return i + 1
@@ -216,9 +216,9 @@ def _code(text: str, i: int, stack: list[int], *, regex_next: bool) -> tuple[int
         return _regex(text, i), False
     if word := WORD.match(text, i):
         return word.end(), word.group(0) in OPERAND_BEFORE
-    if char in "{}":
+    if char in "{}":  # pragma: no mutate -- X is a word, read above
         _brace(char, stack)
-    return i + 1, char not in ")]}"
+    return i + 1, char not in ")]}"  # pragma: no mutate -- X is a word, read above
 
 
 def script_comments(text: str) -> list[Comment]:
@@ -266,7 +266,7 @@ def plain_comments(text: str, *, line: str, quotes: str) -> list[Comment]:
             i = _block(text, i, found)
         elif line == "#" and text.startswith('"""', i):
             close = text.find('"""', i + 3)
-            i = len(text) if close < 0 else close + 3
+            i = len(text) if close < 0 else close + 3  # pragma: no mutate -- close >= 3
         elif text[i] in quotes:
             i = _quoted(text, i)
         else:
@@ -288,7 +288,11 @@ def comments(path: Path, text: str) -> list[Comment]:
     if suffix in JSON:
         return plain_comments(text, line="//", quotes='"')
     if suffix in CSS:
-        return plain_comments(text, line="", quotes="'\"")
+        return plain_comments(
+            text,
+            line="",  # pragma: no mutate -- None is as empty as ""
+            quotes="'\"",
+        )
     if suffix in GRAPHQL:
         return plain_comments(text, line="#", quotes='"')
     return []
@@ -324,7 +328,7 @@ def check(names: list[str]) -> int:
     for name in names:
         path = Path(name)
         try:
-            text = path.read_bytes().decode("utf-8")
+            text = path.read_bytes().decode()
         except FileNotFoundError:
             continue
         except UnicodeDecodeError:

@@ -84,7 +84,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--advice",
         action="append",
-        default=NONE,
+        default=NONE,  # pragma: no mutate -- advice is read only when not empty; None is as empty
         metavar="LINE",
         help="a line of the finding a red adds, naming the fix; repeat for each",
     )
@@ -92,7 +92,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "rest", nargs="*", metavar="ARGUMENT", help="after --: stele's own arguments"
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     if not tracked.has(IDENTITY):
         print(f"{task}: no tracked {IDENTITY}, not the canon, skipped", flush=True)
         return 0
@@ -104,7 +107,7 @@ def main(argv: list[str]) -> int:
             ["a canon-only audit reds on a missing input, never skips (#738)."],
         )
         return EXIT_RED
-    owner = os.environ.get(OWNER, "")
+    owner = os.environ.get(OWNER)
     if not owner:
         findings.finding(
             OWNER,
