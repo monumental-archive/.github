@@ -115,7 +115,12 @@ def row_of(where: str, value: object) -> Row:
         raise decoded.UndecodableError(msg)
     return Row(
         when=None if when is None else tuple(when),
-        floor=None if floor is None else decoded.as_str(floor, f"{where}.floor"),
+        floor=None
+        if floor is None
+        else decoded.as_str(
+            floor,
+            f"{where}.floor",  # pragma: no mutate -- floor passed SEPARATE above: a str, so as_str never says where
+        ),
     )
 
 
@@ -155,7 +160,11 @@ def recorded(root: Path, tracked: list[str], leg: str) -> str | None:
     """
     if FLOOR not in tracked:
         return f"no {FLOOR} is tracked"
-    record, _ = coverage_floor.parse((root / FLOOR).read_text(encoding="utf-8"))
+    record, _ = coverage_floor.parse(
+        (root / FLOOR).read_text(
+            encoding="utf-8",  # pragma: no mutate -- Python 3.15 is in UTF-8 mode (PEP 686): None reads utf-8; codec names are case-blind
+        )
+    )
     if record is None or leg in record.floors:
         return None
     return f"no {leg} line in {FLOOR}"
@@ -242,7 +251,9 @@ def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
         module = owner(package, modules)
         if module is None:
             continue
-        text = (root / path).read_text(encoding="utf-8")
+        text = (root / path).read_text(
+            encoding="utf-8",  # pragma: no mutate -- Python 3.15 is in UTF-8 mode (PEP 686): None reads utf-8; codec names are case-blind
+        )
         for match in GO_FUZZ.finditer(text):
             name = str(match.group(1))
             short = name.removeprefix("Fuzz")
@@ -293,7 +304,10 @@ def owner(package: str, modules: list[str]) -> str | None:
     owning = [m for m in modules if m == "." or f"{package}/".startswith(f"{m}/")]
     nested = [m for m in owning if m != "."]
     if nested:
-        return max(nested, key=len)
+        return max(
+            nested,
+            key=len,  # pragma: no mutate -- each owner is a path prefix of the next: the longest is the greatest
+        )
     return "." if owning else None
 
 
@@ -379,7 +393,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--table", type=Path, default=TABLE)
     parser.add_argument("workflow")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     try:
         table = load_table(args.table)
     except decoded.UndecodableError as err:

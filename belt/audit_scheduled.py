@@ -61,7 +61,7 @@ def read(path: Path) -> list[str]:
 
     """
     try:
-        return path.read_bytes().decode("utf-8").split("\n")
+        return path.read_bytes().decode().split("\n")
     except (OSError, UnicodeDecodeError) as err:
         msg = f"{path}: cannot be read as UTF-8: {err}"
         raise ValueError(msg) from err
@@ -188,7 +188,10 @@ def main(argv: list[str]) -> int:
     """
     parser = argparse.ArgumentParser(prog="belt audit-scheduled")
     parser.add_argument("workflows", nargs="*")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     own = own_audits.tasks()
     if own is None:
         return EXIT_RED
