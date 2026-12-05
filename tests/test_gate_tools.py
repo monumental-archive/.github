@@ -36,18 +36,23 @@ from pre-push. Every git here runs without any `GIT_*` variable.
 """
 
 import dataclasses
+import functools
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, gate_tools, python_runs, selections, typed_std
 from belt.testing.typed_pytest import fixture
 from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 # Where the planted runs body first calls hadolint, after its setup.
 HADOLINT_AT = 3
@@ -57,10 +62,24 @@ CANON = support.CANON
 # the command's own name, which the launcher sets (findings.task_name,
 # #1934).
 STEP = "gate-tools"
-BELT = CANON / "mise"
-# The package a belt command's module is found in (#2177).
-PACKAGE = support.PACKAGE
 GIT = support.tool("git")
+
+
+@dataclasses.dataclass(frozen=True)
+class Tree:
+    """A belt the readers below read: its `mise/` and its package (#2459).
+
+    Every reader takes the tree first, so a cached answer is keyed by
+    the tree it read, and a row that plants a belt reads only that one.
+    """
+
+    belt: Path
+    # The package a belt command's module is found in (#2177).
+    package: Path
+
+
+# The canon's own belt.
+REAL = Tree(CANON / "mise", support.PACKAGE)
 
 
 # What `ci` runs besides the `lint:*` wildcard (its `depends`), and the
@@ -95,35 +114,35 @@ Task = dict[str, object]
 Tasks = dict[str, Task]
 
 
-def belt() -> dict[str, object]:
+def belt(tree: Tree) -> dict[str, object]:
     """Read the belt's config.
 
     Returns:
         mise/config.toml, decoded.
 
     """
-    return decoded.load_toml((BELT / "config.toml").read_text("utf-8"))
+    return decoded.load_toml((tree.belt / "config.toml").read_text("utf-8"))
 
 
-def belt_tasks() -> Tasks:
+def belt_tasks(tree: Tree) -> Tasks:
     """Read the belt's tasks.
 
     Returns:
         Each task of mise/config.toml by name, decoded.
 
     """
-    tasks = decoded.as_object(belt()["tasks"], "the belt's [tasks]")
+    tasks = decoded.as_object(belt(tree)["tasks"], "the belt's [tasks]")
     return {name: decoded.as_object(task, name) for name, task in tasks.items()}
 
 
-def belt_tools() -> dict[str, object]:
+def belt_tools(tree: Tree) -> dict[str, object]:
     """Read the belt's tool pins.
 
     Returns:
         mise/config.toml's [tools], decoded.
 
     """
-    return decoded.as_object(belt()["tools"], "the belt's [tools]")
+    return decoded.as_object(belt(tree)["tools"], "the belt's [tools]")
 
 
 def found(pattern: re.Pattern[str] | str, text: str) -> list[str]:
@@ -136,7 +155,7 @@ def found(pattern: re.Pattern[str] | str, text: str) -> list[str]:
     return [typed_std.group(m, 1) or "" for m in re.finditer(pattern, text)]
 
 
-def body(task: Task) -> str:
+def body(tree: Tree, task: Task) -> str:
     """Read a task's shell: its file (#2189), or a row's planted `run`.
 
     Returns:
@@ -147,7 +166,7 @@ def body(task: Task) -> str:
     """
     file = task.get("file")
     if isinstance(file, str):
-        path = file.replace("{{ env.ORG_BELT_DIR }}", str(BELT))
+        path = file.replace("{{ env.ORG_BELT_DIR }}", str(tree.belt))
         return Path(path).read_text("utf-8")
     run = task.get("run", "")
     if isinstance(run, str):
@@ -156,7 +175,7 @@ def body(task: Task) -> str:
     return "\n".join(entry for entry in entries if isinstance(entry, str))
 
 
-def reached(name: str, tasks: Tasks) -> list[str]:
+def reached(tree: Tree, name: str, tasks: Tasks) -> list[str]:
     """Name the tasks a task runs: its `depends`, and `mise run <name>`.
 
     Returns:
@@ -178,14 +197,14 @@ def reached(name: str, tasks: Tasks) -> list[str]:
             out.append(dep_name)
     code = "\n".join(
         ln
-        for ln in gate_tools.strip_literals(body(task)).splitlines()
+        for ln in gate_tools.strip_literals(body(tree, task)).splitlines()
         if not re.match(r"\s*#", ln)
     )
     out += [t for t in found(r"mise run ([\w:-]+)", code) if t in tasks]
     return out
 
 
-def closure(names: list[str], tasks: Tasks) -> list[str]:
+def closure(tree: Tree, names: list[str], tasks: Tasks) -> list[str]:
     """Name every task the given tasks reach, themselves included.
 
     Returns:
@@ -199,11 +218,11 @@ def closure(names: list[str], tasks: Tasks) -> list[str]:
         if name in seen:
             continue
         seen.add(name)
-        todo += reached(name, tasks)
+        todo += reached(tree, name, tasks)
     return sorted(seen)
 
 
-def gate_tasks(tasks: Tasks | None = None) -> list[str]:
+def gate_tasks(tree: Tree, tasks: Tasks | None = None) -> list[str]:
     """Name every task the gate reaches.
 
     Returns:
@@ -212,11 +231,13 @@ def gate_tasks(tasks: Tasks | None = None) -> list[str]:
         tree, so `derivation` charges its calls to the dispatcher.
 
     """
-    tasks = tasks if tasks is not None else belt_tasks()
-    return closure([t for t in tasks if t.startswith("lint:")] + list(ROOTS), tasks)
+    tasks = tasks if tasks is not None else belt_tasks(tree)
+    return closure(
+        tree, [t for t in tasks if t.startswith("lint:")] + list(ROOTS), tasks
+    )
 
 
-def expand(text: str, seen: set[str]) -> list[tuple[str, str]]:
+def expand(tree: Tree, text: str, seen: set[str]) -> list[tuple[str, str]]:
     """Inline every belt script a body runs, at the line that runs it.
 
     A function BASH_ENV delivers (`delivered`) is inlined the same way,
@@ -237,26 +258,27 @@ def expand(text: str, seen: set[str]) -> list[tuple[str, str]]:
         names = [
             name
             for name in found(SCRIPT, gate_tools.strip_literals(line) + " " + line)
-            if name.endswith(".sh") and (BELT / name).is_file()
+            if name.endswith(".sh") and (tree.belt / name).is_file()
         ]
         for command in support.launched(line):
-            module = support.command_module(command, PACKAGE)
+            module = support.command_module(command, tree.package)
             if module is not None:
-                names.append(module.relative_to(PACKAGE).as_posix())
+                names.append(module.relative_to(tree.package).as_posix())
         for name in names:
             if name in seen:
                 continue
             seen.add(name)
-            out += ran(name, seen)
+            out += ran(tree, name, seen)
         # A delivered function runs where its call's whole command ends,
         # never inside a `\`-continued one, whose words would split.
         if line.endswith("\\"):
             continue
-        for function in delivered_calls(" ".join(c.rstrip("\\") for c in pending)):
+        calls = delivered_calls(tree, " ".join(c.rstrip("\\") for c in pending))
+        for function in calls:
             if f"{function}()" in seen:
                 continue
             seen.add(f"{function}()")
-            out += expand(delivered()[function], seen)
+            out += expand(tree, delivered(tree)[function], seen)
         pending = []
     return out
 
@@ -266,13 +288,9 @@ def expand(text: str, seen: set[str]) -> list[tuple[str, str]]:
 DEFINITION = re.compile(r"(?ms)^(\w+)\(\) \{\n(.*?)^\}|^(\w+)\(\) \{ (.*?); \}$")
 SOURCED = re.compile(r"(?m)^\s*\.\s+\S*?([\w-]+\.sh)\b")
 
-# Each cache below holds what one belt held, keyed by that belt (BELT),
-# so a row that plants its own belt never reads the real belt's answers
-# and clears nothing by hand (#2459).
-_DELIVERED: dict[Path, dict[str, str]] = {}
 
-
-def delivered() -> dict[str, str]:
+@functools.cache
+def delivered(tree: Tree) -> dict[str, str]:
     """Read the shell functions BASH_ENV delivers into every task's bash.
 
     The file `[env].BASH_ENV` names in mise/config.toml, and each belt
@@ -283,37 +301,35 @@ def delivered() -> dict[str, str]:
         Function name to its body.
 
     """
-    if BELT not in _DELIVERED:
-        functions: dict[str, str] = {}
-        line = support.config_lines(BELT / "config.toml", "env", "BASH_ENV")
-        todo = found(r"\{\{ env\.ORG_BELT_DIR \}\}/([\w-]+\.sh)", line["BASH_ENV"])
-        read: set[str] = set()
-        while todo:
-            script = todo.pop()
-            if script in read or not (BELT / script).is_file():
-                continue
-            read.add(script)
-            text = _source(script)
-            todo += found(SOURCED, text)
-            for m in DEFINITION.finditer(text):
-                name = typed_std.group(m, 1) or typed_std.group(m, 3) or ""
-                code = typed_std.group(m, 2) or typed_std.group(m, 4) or ""
-                functions[name] = code
-        _DELIVERED[BELT] = functions
-    return _DELIVERED[BELT]
+    functions: dict[str, str] = {}
+    line = support.config_lines(tree.belt / "config.toml", "env", "BASH_ENV")
+    todo = found(r"\{\{ env\.ORG_BELT_DIR \}\}/([\w-]+\.sh)", line["BASH_ENV"])
+    read: set[str] = set()
+    while todo:
+        script = todo.pop()
+        if script in read or not (tree.belt / script).is_file():
+            continue
+        read.add(script)
+        text = _source(tree, script)
+        todo += found(SOURCED, text)
+        for m in DEFINITION.finditer(text):
+            name = typed_std.group(m, 1) or typed_std.group(m, 3) or ""
+            code = typed_std.group(m, 2) or typed_std.group(m, 4) or ""
+            functions[name] = code
+    return functions
 
 
-def delivered_calls(line: str) -> list[str]:
+def delivered_calls(tree: Tree, line: str) -> list[str]:
     """Name the delivered functions a shell line calls as a command.
 
     Returns:
         Function names, in definition order.
 
     """
-    return [n for n in delivered() if gate_tools.shell_calls(line, [n]) is not None]
+    return [n for n in delivered(tree) if gate_tools.shell_calls(line, [n]) is not None]
 
 
-def ran(name: str, seen: set[str]) -> list[tuple[str, str]]:
+def ran(tree: Tree, name: str, seen: set[str]) -> list[tuple[str, str]]:
     """Inline one belt script, already marked seen, as `expand` does.
 
     A Python helper stands as one "py:<file>" line, then every belt
@@ -327,48 +343,36 @@ def ran(name: str, seen: set[str]) -> list[tuple[str, str]]:
 
     """
     if not name.endswith(".py"):
-        return expand(_source(name), seen)
+        return expand(tree, _source(tree, name), seen)
     out = [(f"py:{name}", "python3")]
-    for module in belt_imports(name):
-        for script in python_code(module).scripts:
-            if script in seen or not (BELT / script).is_file():
+    for module in belt_imports(tree, name):
+        for script in python_code(tree, module).scripts:
+            if script in seen or not (tree.belt / script).is_file():
                 continue
             seen.add(script)
-            out += ran(script, seen)
+            out += ran(tree, script, seen)
     return out
 
 
-_SOURCES: dict[Path, dict[str, str]] = {}
+@functools.cache
+def _source(tree: Tree, name: str) -> str:
+    home = tree.package if name.endswith(".py") else tree.belt
+    return (home / name).read_text("utf-8")
 
 
-def _source(name: str) -> str:
-    sources = _SOURCES.setdefault(BELT, {})
-    if name not in sources:
-        home = PACKAGE if name.endswith(".py") else BELT
-        sources[name] = (home / name).read_text("utf-8")
-    return sources[name]
-
-
-_CODE: dict[Path, dict[str, python_runs.Runs]] = {}
-
-
-def python_code(name: str) -> python_runs.Runs:
+@functools.cache
+def python_code(tree: Tree, name: str) -> python_runs.Runs:
     """Read a belt helper through belt/python_runs.py, the one reader.
 
     Returns:
         What it runs: its commands, its scripts, its subprocess strings.
 
     """
-    code = _CODE.setdefault(BELT, {})
-    if name not in code:
-        code[name] = python_runs.python_code(_source(name), name)
-    return code[name]
+    return python_runs.python_code(_source(tree, name), name)
 
 
-_IMPORTS: dict[Path, dict[str, list[str]]] = {}
-
-
-def belt_imports(name: str) -> list[str]:
+@functools.cache
+def belt_imports(tree: Tree, name: str) -> list[str]:
     """Name a Python helper and every belt module it imports, transitively.
 
     A helper calls what a belt module it imports calls: embedded_shell.py
@@ -379,18 +383,15 @@ def belt_imports(name: str) -> list[str]:
         File names in the belt, the helper's own first.
 
     """
-    imports = _IMPORTS.setdefault(BELT, {})
-    if name not in imports:
-        out = [name]
-        todo = [name]
-        while todo:
-            for path in support.belt_modules(_source(todo.pop()), PACKAGE):
-                imported = path.relative_to(PACKAGE).as_posix()
-                if imported not in out:
-                    out.append(imported)
-                    todo.append(imported)
-        imports[name] = out
-    return imports[name]
+    out = [name]
+    todo = [name]
+    while todo:
+        for path in support.belt_modules(_source(tree, todo.pop()), tree.package):
+            imported = path.relative_to(tree.package).as_posix()
+            if imported not in out:
+                out.append(imported)
+                todo.append(imported)
+    return out
 
 
 # The belt's venv check (#1788): `belt tool-python LABEL COMMAND` finds
@@ -432,7 +433,7 @@ def venv_command(line: str) -> str | None:
     return positionals[1] if len(positionals) > 1 else None
 
 
-def first_call(lines: list[tuple[str, str]], cmds: list[str]) -> int | None:
+def first_call(tree: Tree, lines: list[tuple[str, str]], cmds: list[str]) -> int | None:
     """Find where an expanded body first calls one of the commands.
 
     Returns:
@@ -445,8 +446,8 @@ def first_call(lines: list[tuple[str, str]], cmds: list[str]) -> int | None:
         if at is not None and i >= at:
             break
         if kind.startswith("py:"):
-            helper = belt_imports(kind[3:])
-            if any(python_code(f).commands & set(cmds) for f in helper):
+            helper = belt_imports(tree, kind[3:])
+            if any(python_code(tree, f).commands & set(cmds) for f in helper):
                 return i
             if "python3" in cmds:
                 return i
@@ -577,7 +578,9 @@ def guard_paths(lines: list[tuple[str, str]]) -> set[str]:
     return paths
 
 
-def derivation(tasks: Tasks | None = None) -> dict[str, list[tuple[str, str]]]:
+def derivation(
+    tree: Tree, tasks: Tasks | None = None
+) -> dict[str, list[tuple[str, str]]]:
     """Find, for every belt tool, each gate task that calls it and its guard.
 
     Returns:
@@ -585,24 +588,26 @@ def derivation(tasks: Tasks | None = None) -> dict[str, list[tuple[str, str]]]:
         call comes before any skip, else its pathspecs joined by spaces.
 
     """
-    tasks = tasks if tasks is not None else belt_tasks()
+    tasks = tasks if tasks is not None else belt_tasks(tree)
     table = gate_tools.load_table()
-    tools = belt_tools()
+    tools = belt_tools(tree)
     out: dict[str, list[tuple[str, str]]] = {key: [] for key in tools}
-    gate = gate_tasks(tasks)
+    gate = gate_tasks(tree, tasks)
     for name in gate:
-        lines = expand(body(tasks[name]), set())
+        lines = expand(tree, body(tree, tasks[name]), set())
         skip = first_skip(lines)
         guard = guard_paths(lines[: skip + 1]) if skip is not None else set()
         inner: list[list[tuple[str, str]]] = []
         if name in DISPATCH:
             prefixes = DISPATCH[name]
-            dispatched = closure([t for t in tasks if t.startswith(prefixes)], tasks)
-            inner = [expand(body(tasks[t]), set()) for t in dispatched]
+            dispatched = closure(
+                tree, [t for t in tasks if t.startswith(prefixes)], tasks
+            )
+            inner = [expand(tree, body(tree, tasks[t]), set()) for t in dispatched]
         for key in tools:
             cmds = gate_tools.commands(key, table.get(key, gate_tools.Row()))
-            at = first_call(lines, cmds)
-            if at is None and any(first_call(x, cmds) is not None for x in inner):
+            at = first_call(tree, lines, cmds)
+            if at is None and any(first_call(tree, x, cmds) is not None for x in inner):
                 at = len(lines)
             if at is None:
                 continue
@@ -660,7 +665,7 @@ def drift(
 # The table covers every tool every gate task calls.
 def test_table_names_every_belt_tool() -> None:
     """One row per [tools] key, no more, no fewer."""
-    tools = sorted(belt_tools())
+    tools = sorted(belt_tools(REAL))
     rows = sorted(gate_tools.load_table())
     assert tools == rows
 
@@ -668,7 +673,7 @@ def test_table_names_every_belt_tool() -> None:
 def test_table_holds_the_tasks() -> None:
     """The real table against the real task bodies."""
     none: list[str] = []
-    assert none == drift(gate_tools.load_table(), derivation())
+    assert none == drift(gate_tools.load_table(), derivation(REAL))
 
 
 # A computed task name, run by a body's shell (`mise run "$task"`) or by
@@ -677,15 +682,15 @@ SHELL_DISPATCH = re.compile(r'mise run "\$\{?\w+\}?"')
 PYTHON_DISPATCH = re.compile(r'"run", (?!")[\w.]+\]')
 
 
-def dispatches(task: Task) -> bool:
+def dispatches(tree: Tree, task: Task) -> bool:
     """Say whether a task runs a task name computed at run time.
 
     Returns:
         True when its body, or a belt module its body runs, does.
 
     """
-    for kind, text in expand(body(task), set()):
-        source = _source(kind.removeprefix("py:")) if kind != "sh" else text
+    for kind, text in expand(tree, body(tree, task), set()):
+        source = _source(tree, kind.removeprefix("py:")) if kind != "sh" else text
         pattern = SHELL_DISPATCH if kind == "sh" else PYTHON_DISPATCH
         if pattern.search(source):
             return True
@@ -694,8 +699,8 @@ def dispatches(task: Task) -> bool:
 
 def test_every_dynamic_dispatch_is_named() -> None:
     """A task that runs a computed task name is in DISPATCH."""
-    tasks = belt_tasks()
-    dynamic = sorted(t for t in tasks if dispatches(tasks[t]))
+    tasks = belt_tasks(REAL)
+    dynamic = sorted(t for t in tasks if dispatches(REAL, tasks[t]))
     named = sorted(DISPATCH)
     assert named == dynamic
 
@@ -706,7 +711,7 @@ def test_a_new_tool_call_is_named() -> None:
     del table["aqua:hadolint/hadolint"]
     assert (
         "lint:hadolint calls aqua:hadolint/hadolint; mise/gate-tools.toml has no row"
-    ) in drift(table, derivation())
+    ) in drift(table, derivation(REAL))
 
 
 def test_a_narrow_condition_is_named() -> None:
@@ -718,43 +723,45 @@ def test_a_narrow_condition_is_named() -> None:
     assert (
         "lint:hadolint runs aqua:hadolint/hadolint on a tree tracking"
         " *.Dockerfile; its row's `when` does not install it there"
-    ) in drift(table, derivation())
+    ) in drift(table, derivation(REAL))
 
 
 def test_a_call_before_the_guard_is_named() -> None:
     """Planted: a task calls a conditional tool before it can skip."""
-    tasks = belt_tasks()
+    tasks = belt_tasks(REAL)
     tasks["lint:hadolint"] = {
-        "run": "hadolint --version\n" + body(tasks["lint:hadolint"])
+        "run": "hadolint --version\n" + body(REAL, tasks["lint:hadolint"])
     }
     assert (
         "lint:hadolint calls aqua:hadolint/hadolint before any guard;"
         " its row must carry no `when`"
-    ) in drift(gate_tools.load_table(), derivation(tasks))
+    ) in drift(gate_tools.load_table(), derivation(REAL, tasks))
 
 
 def test_a_planted_task_call_is_named() -> None:
     """Planted: a new lint calls golangci-lint behind no guard."""
-    tasks = belt_tasks()
+    tasks = belt_tasks(REAL)
     tasks["lint:planted"] = {"run": "golangci-lint run ./..."}
     assert (
         "lint:planted calls aqua:golangci/golangci-lint; its row does not list the task"
-    ) in drift(gate_tools.load_table(), derivation(tasks))
+    ) in drift(gate_tools.load_table(), derivation(REAL, tasks))
 
 
 def test_a_message_is_not_a_call() -> None:
     """A tool named in a quoted message or a comment is not called."""
     lines = expand(
+        REAL,
         '# hadolint would\necho "run hadolint first"\nbad="${bad} (hadolint)"\n'
         "hadolint=$(state hadolint)\nif [[ ${hadolint} == x ]]; then :; fi\n",
         set(),
     )
-    assert first_call(lines, ["hadolint"]) is None
+    assert first_call(REAL, lines, ["hadolint"]) is None
 
 
 def test_a_continued_selection_is_read_whole() -> None:
     """A backslash-continued `org_tracked` is one guard (#1410, lint:biome)."""
     lines = expand(
+        REAL,
         "files=() && while IFS= read -r -d '' f; do files+=(\"${f}\"); done"
         ' < <(org_tracked ":!vendor/**" "*.js" \\\n  "*.json" "*.css")\n'
         '[[ -n ${files[0]+set} ]] || {\n  echo "x: skipped"\n  exit 0\n}\n',
@@ -801,7 +808,7 @@ def test_a_selection_guards_with_its_own_pathspec(
     skip = '[[ -n ${f[0]+set} ]] || {\n  echo "x: skipped"\n  exit 0\n}\n'
     launch = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
     read = f"f=() && org_nul_read f {launch} selections {selections}\n"
-    lines = expand(read + skip, set())
+    lines = expand(REAL, read + skip, set())
     at = first_skip(lines)
     if at is None:
         pytest.fail("the planted body never skips")
@@ -833,7 +840,7 @@ def test_an_uncalled_function_is_dropped_and_a_nested_one_kept() -> None:
 )
 def test_xargs_and_cargo_subcommands_are_calls(text: str, cmd: str) -> None:
     """`xargs -0 tool` and `cargo deny` are calls."""
-    assert first_call(expand(text, set()), [cmd]) == 0
+    assert first_call(REAL, expand(REAL, text, set()), [cmd]) == 0
 
 
 @pytest.mark.parametrize(
@@ -858,7 +865,7 @@ def test_a_delivered_function_is_inlined_where_called(
     name in a comment, a single-quoted literal or as an argument is no
     call.
     """
-    assert (first_call(expand(text, set()), ["jq"]) is not None) == reaches
+    assert (first_call(REAL, expand(REAL, text, set()), ["jq"]) is not None) == reaches
 
 
 def test_a_helper_calls_what_its_belt_import_spawns() -> None:
@@ -871,17 +878,32 @@ def test_a_helper_calls_what_its_belt_import_spawns() -> None:
         '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
         " embedded-shell ${files}"
     )
-    assert "workflow_yaml.py" in belt_imports("embedded_shell.py")
-    assert first_call(expand(text, set()), ["yq"]) == 1
+    assert "workflow_yaml.py" in belt_imports(REAL, "embedded_shell.py")
+    assert first_call(REAL, expand(REAL, text, set()), ["yq"]) == 1
 
 
 # A planted belt's config: its BASH_ENV delivers no function, so
-# `delivered()` reads the planted belt and finds nothing (#2459).
+# `delivered` reads the planted belt and finds nothing (#2459).
 PLANTED_CONFIG = '[env]\nBASH_ENV = ""\n'
 
 
+def planted_belt(
+    plant: support.Plant, tmp_path: Path, files: Mapping[str, str]
+) -> Tree:
+    """Plant a belt of a row's own under its `tmp_path`, by conftest's `plant`.
+
+    Returns:
+        The Tree: each file (a path from the tree's top, `x.sh` in the
+        belt, `belt/x.py` in its package) beside `PLANTED_CONFIG` as
+        `config.toml`.
+
+    """
+    top = plant(tmp_path, [], {"config.toml": PLANTED_CONFIG, **files})
+    return Tree(top, top / "belt")
+
+
 def test_a_helper_calls_what_a_belt_script_it_runs_calls(
-    monkeypatch: pytest.MonkeyPatch,
+    plant: support.Plant, tmp_path: Path
 ) -> None:
     """Planted: a helper sources a script it hands `script()`; its tool is called.
 
@@ -889,86 +911,81 @@ def test_a_helper_calls_what_a_belt_script_it_runs_calls(
     named in a string or a docstring is not run, whether or not the
     helper spawns.
     """
-    with tempfile.TemporaryDirectory() as tmp:
-        belt_dir = Path(tmp)
-        (belt_dir / "belt").mkdir()
-        (belt_dir / "planted.sh").write_text(
-            "f() {\n  hadolint Dockerfile\n}\n", "utf-8"
-        )
-        (belt_dir / "named.sh").write_text("shfmt -d x\n", "utf-8")
-        (belt_dir / "belt" / "runs.py").write_text(
-            '"""Runs planted.sh, never named.sh."""\n'
-            "import subprocess\n"
-            "from pathlib import Path\n"
-            "from belt.belt_scripts import script\n"
-            'HERE = script(support.MISE, "planted.sh")\n'
-            'NAMED = "named.sh"\n'
-            'subprocess.run(["bash", "-c", f". {HERE}; f"], check=True)\n',
-            "utf-8",
-        )
-        (belt_dir / "config.toml").write_text(PLANTED_CONFIG, "utf-8")
-        here = sys.modules[__name__]
-        monkeypatch.setattr(here, "BELT", belt_dir)
-        monkeypatch.setattr(here, "PACKAGE", belt_dir / "belt")
-        planted: list[str] = ["planted.sh"]
-        assert planted == python_code("runs.py").scripts
-        runs = expand(
-            '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" runs',
-            set(),
-        )
-        assert first_call(runs, ["hadolint"]) == HADOLINT_AT
-        assert first_call(runs, ["shfmt"]) is None
+    tree = planted_belt(
+        plant,
+        tmp_path,
+        {
+            "planted.sh": "f() {\n  hadolint Dockerfile\n}\n",
+            "named.sh": "shfmt -d x\n",
+            "belt/runs.py": (
+                '"""Runs planted.sh, never named.sh."""\n'
+                "import subprocess\n"
+                "from pathlib import Path\n"
+                "from belt.belt_scripts import script\n"
+                'HERE = script(support.MISE, "planted.sh")\n'
+                'NAMED = "named.sh"\n'
+                'subprocess.run(["bash", "-c", f". {HERE}; f"], check=True)\n'
+            ),
+        },
+    )
+    planted: list[str] = ["planted.sh"]
+    assert planted == python_code(tree, "runs.py").scripts
+    runs = expand(
+        tree,
+        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" runs',
+        set(),
+    )
+    assert first_call(tree, runs, ["hadolint"]) == HADOLINT_AT
+    assert first_call(tree, runs, ["shfmt"]) is None
 
 
 def test_a_name_in_a_message_is_charged_nothing(
-    monkeypatch: pytest.MonkeyPatch,
+    plant: support.Plant, tmp_path: Path
 ) -> None:
     """Planted: a tool and a script named only in a message (#1903).
 
     The helper spawns git; hadolint and planted.sh are prose.
     """
-    with tempfile.TemporaryDirectory() as tmp:
-        belt_dir = Path(tmp)
-        (belt_dir / "belt").mkdir()
-        (belt_dir / "planted.sh").write_text("hadolint Dockerfile\n", "utf-8")
-        (belt_dir / "belt" / "says.py").write_text(
-            "import subprocess\n"
-            'print("run hadolint, or planted.sh, by hand")\n'
-            'subprocess.run(["git", "status"], check=True)\n',
-            "utf-8",
-        )
-        (belt_dir / "config.toml").write_text(PLANTED_CONFIG, "utf-8")
-        here = sys.modules[__name__]
-        monkeypatch.setattr(here, "BELT", belt_dir)
-        monkeypatch.setattr(here, "PACKAGE", belt_dir / "belt")
-        says = expand(
-            '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" says',
-            set(),
-        )
-        assert first_call(says, ["hadolint"]) is None
-        assert first_call(says, ["git"]) == 1
+    tree = planted_belt(
+        plant,
+        tmp_path,
+        {
+            "planted.sh": "hadolint Dockerfile\n",
+            "belt/says.py": (
+                "import subprocess\n"
+                'print("run hadolint, or planted.sh, by hand")\n'
+                'subprocess.run(["git", "status"], check=True)\n'
+            ),
+        },
+    )
+    says = expand(
+        tree,
+        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" says',
+        set(),
+    )
+    assert first_call(tree, says, ["hadolint"]) is None
+    assert first_call(tree, says, ["git"]) == 1
 
 
-def test_a_list_a_wrapper_runs_is_a_call(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_list_a_wrapper_runs_is_a_call(plant: support.Plant, tmp_path: Path) -> None:
     """Planted: an argv literal handed to the helper's own wrapper (#2037)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        belt_dir = Path(tmp)
-        (belt_dir / "belt").mkdir()
-        (belt_dir / "belt" / "wraps.py").write_text(
-            "import subprocess\n\n\n"
-            "def go(argv):\n    return subprocess.run(argv, check=False)\n\n\n"
-            'go(["hadolint", "x"])\n',
-            "utf-8",
-        )
-        (belt_dir / "config.toml").write_text(PLANTED_CONFIG, "utf-8")
-        here = sys.modules[__name__]
-        monkeypatch.setattr(here, "BELT", belt_dir)
-        monkeypatch.setattr(here, "PACKAGE", belt_dir / "belt")
-        wraps = expand(
-            '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" wraps',
-            set(),
-        )
-        assert first_call(wraps, ["hadolint"]) == 1
+    tree = planted_belt(
+        plant,
+        tmp_path,
+        {
+            "belt/wraps.py": (
+                "import subprocess\n\n\n"
+                "def go(argv):\n    return subprocess.run(argv, check=False)\n\n\n"
+                'go(["hadolint", "x"])\n'
+            ),
+        },
+    )
+    wraps = expand(
+        tree,
+        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" wraps',
+        set(),
+    )
+    assert first_call(tree, wraps, ["hadolint"]) == 1
 
 
 def test_the_belt_helpers_that_run_no_belt_script() -> None:
@@ -981,18 +998,19 @@ def test_the_belt_helpers_that_run_no_belt_script() -> None:
     for helper in ("rust_lint.py", "pg_clippy.py"):
         reached: set[str] = {
             name
-            for module in belt_imports(helper)
-            for name in python_code(module).scripts
+            for module in belt_imports(REAL, helper)
+            for name in python_code(REAL, module).scripts
         }
         assert not reached
     none: list[str] = []
-    assert none == python_code("testing_adoption.py").scripts
+    assert none == python_code(REAL, "testing_adoption.py").scripts
     adoption = expand(
+        REAL,
         '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"'
         " testing-adoption",
         set(),
     )
-    assert first_call(adoption, ["cargo-mutants", "mutmut"]) is None
+    assert first_call(REAL, adoption, ["cargo-mutants", "mutmut"]) is None
 
 
 def test_the_venv_check_uses_its_command() -> None:
@@ -1010,7 +1028,7 @@ def test_the_venv_check_uses_its_command() -> None:
         (f"{run} --site=x y hypothesis", True),
         (f"{run} x coverage", False),
     ):
-        at = first_call(expand(text, set()), ["hypothesis"])
+        at = first_call(REAL, expand(REAL, text, set()), ["hypothesis"])
         assert (1 if used else None) == at
     # A shell operator ends the arguments: the words after it are
     # another command's, not a COMMAND.
@@ -1025,18 +1043,19 @@ def test_jq_the_gate_calls_is_a_pinned_belt_tool() -> None:
     derivation above, which only looks for the tools the belt has.
     So the callers are found by the command's own name.
     """
-    tasks = belt_tasks()
+    tasks = belt_tasks(REAL)
     callers = [
         name
-        for name in gate_tasks(tasks)
-        if first_call(expand(body(tasks[name]), set()), ["jq"]) is not None
+        for name in gate_tasks(REAL, tasks)
+        if first_call(REAL, expand(REAL, body(REAL, tasks[name]), set()), ["jq"])
+        is not None
     ]
     none: list[str] = []
     assert none != callers
     table = gate_tools.load_table()
     providers = [
         key
-        for key in belt_tools()
+        for key in belt_tools(REAL)
         if "jq" in gate_tools.commands(key, table.get(key, gate_tools.Row()))
     ]
     jq: list[str] = ["jq"]
@@ -1257,7 +1276,7 @@ def test_the_helper_refuses_a_table_out_of_step(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A belt key with no row is refused by name, not left out."""
-    text = (BELT / "gate-tools.toml").read_text("utf-8")
+    text = (REAL.belt / "gate-tools.toml").read_text("utf-8")
     stub = text.replace('[tools."aqua:hadolint/hadolint"]', "[x]")
     table = belt(tmp_path, stubs={"gate-tools.toml": stub}) / "gate-tools.toml"
     for name, value in (env()).items():

@@ -144,7 +144,7 @@ def task_guard(name: str, tasks: reading.Tasks) -> Guard:
         it reads.
 
     """
-    lines = reading.expand(reading.body(tasks[name]), set())
+    lines = reading.expand(reading.REAL, reading.body(reading.REAL, tasks[name]), set())
     text = "\n".join(t for _, t in lines)
     floors = frozenset(reading.found(FLOOR_LEG, text)).union(
         *(
@@ -182,7 +182,7 @@ def derivation(
         Workflow stem to job id to its guard, STRUCTURAL jobs left out.
 
     """
-    tasks = tasks if tasks is not None else reading.belt_tasks()
+    tasks = tasks if tasks is not None else reading.belt_tasks(reading.REAL)
     out: dict[str, dict[str, Guard]] = {}
     for stem, document in documents.items():
         jobs = {
