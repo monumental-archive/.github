@@ -10,6 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.80.1](https://github.com/monumental-archive/.github/compare/v1.80.0...v1.80.1) - 2026-12-05
+
+### Fixed
+
+- update first-party canon ([#2399](https://github.com/monumental-archive/.github/pull/2399))
+- give every belt pytest run the belt's config and tree ([#2402](https://github.com/monumental-archive/.github/pull/2402))
+- start the level run from each shared workflow (#2397) ([#2403](https://github.com/monumental-archive/.github/pull/2403))
+
+### Dependencies
+
+- update monumental-archive-db to 9ae95a9 ([#2398](https://github.com/monumental-archive/.github/pull/2398))
+
 ## [1.80.0](https://github.com/monumental-archive/.github/compare/v1.79.2...v1.80.0) - 2026-12-04
 
 ### Added
