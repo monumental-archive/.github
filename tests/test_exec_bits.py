@@ -10,14 +10,14 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import exec_bits
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    import pytest
 
 GIT = support.tool("git")
 TASK = "lint:exec-bits"
@@ -152,3 +152,42 @@ def test_no_scripts_is_skipped(tree: Tree, capfd: pytest.CaptureFixture[str]) ->
         "lint:exec-bits: no shell scripts tracked, skipped\n",
         "",
     )
+
+
+def test_a_name_with_a_tab_or_a_leading_dash_is_its_own_mode(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A tab in a name splits nothing; `-x.sh` is a path after `--`, never a flag."""
+    tree.track("a\tb.sh", mode=0o644)
+    tree.track("-x.sh", mode=0o644)
+    tree.track("c.sh")
+    assert judged(capfd) == (
+        1,
+        "",
+        f"{MISSING} -x.sh(100644) a\tb.sh(100644)\n{DETAIL}",
+    )
+
+
+def test_a_git_that_cannot_answer_ends_the_lint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Outside a repository `git ls-files` fails: raised, never read as no mode."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    with pytest.raises(subprocess.CalledProcessError):
+        exec_bits.modes(["a.sh"])
+
+
+def test_the_help_says_what_the_lint_holds(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the docstring's first line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        exec_bits.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0] == "usage: belt exec-bits [-h]", said[0]
+    assert "lint:exec-bits: every tracked shell script is executable." in said

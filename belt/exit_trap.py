@@ -122,16 +122,17 @@ def findings(path: str, source: str, *, bash: bool) -> Iterator[str]:
         One message per finding, as `path:line: problem`.
 
     """
-    lines = source.splitlines()
-    traps = 0
-    last = 0
-    for lineno, line in enumerate(lines, start=1):
-        if not line.strip() or COMMENT_RE.match(line):
-            continue
-        last = lineno
-        if not TRAP_RE.match(line) or RESET_RE.match(line):
-            continue
-        traps += 1
+    statements = [
+        (lineno, line)
+        for lineno, line in enumerate(source.splitlines(), start=1)
+        if line.strip() and not COMMENT_RE.match(line)
+    ]
+    traps = [
+        (lineno, line)
+        for lineno, line in statements
+        if TRAP_RE.match(line) and not RESET_RE.match(line)
+    ]
+    for lineno, line in traps:
         if POSIX_RE.match(line):
             continue
         if BASH_RE.match(line):
@@ -142,8 +143,12 @@ def findings(path: str, source: str, *, bash: bool) -> Iterator[str]:
                 )
             continue
         yield f"{path}:{lineno}: EXIT trap without the completion guard"
-    if traps and not MARK_RE.match(lines[last - 1]):
-        yield (f"{path}:{last}: has an EXIT trap and its last statement is not {MARK}")
+    if traps:
+        last, line = statements[-1]
+        if not MARK_RE.match(line):
+            yield (
+                f"{path}:{last}: has an EXIT trap and its last statement is not {MARK}"
+            )
 
 
 class Args(argparse.Namespace):
@@ -163,14 +168,15 @@ def main(argv: list[str]) -> int:
         prog="belt exit-trap", description="hold EXIT traps to the guard"
     )
     parser.add_argument("files", nargs="*")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
 
     found: list[str] = []
-    checked = 0
     for name in args.files:
-        source = Path(name).read_text(encoding="utf-8")
-        bash = bool(BASH_SHEBANG_RE.match(source.split("\n", 1)[0]))
-        checked += 1
+        source = Path(name).read_text()
+        bash = bool(BASH_SHEBANG_RE.match(source.partition("\n")[0]))
         found.extend(findings(name, source, bash=bash))
     if found:
         shape = [line.removeprefix("  ") for line in SHAPE.splitlines()]
@@ -178,5 +184,5 @@ def main(argv: list[str]) -> int:
             subject, _, message = line.partition(": ")
             writer.finding(subject, message, shape)
         return 1
-    print(f"exit-trap: {checked} script(s), every EXIT trap guarded")
+    print(f"exit-trap: {len(args.files)} script(s), every EXIT trap guarded")
     return 0

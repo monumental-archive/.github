@@ -551,3 +551,52 @@ def test_a_seed_that_cannot_be_copied_is_red(fuzz_build: FuzzBuild) -> None:
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out, err) == (1, "", UNCOPIED)
     assert calls == BUILT
+
+
+def test_two_seeds_of_one_target_are_both_replayed(fuzz_build: FuzzBuild) -> None:
+    """A target's second seed lands beside its first in the scratch copy."""
+    fuzz_build.manifest(MANIFEST + WORKSPACE)
+    fuzz_build.seed("parse", "a", "x")
+    fuzz_build.seed("parse", "b", "x")
+    fuzz_build.seed("round_trip", "c", "y")
+    status, out, err, calls = fuzz_build.run_lint()
+    assert (status, err) == (0, "")
+    assert out == (
+        "lint:fuzz-build: 2 target(s) build, lockfile current, "
+        "3 committed seed(s) replay clean\n"
+    )
+    want: list[tuple[str, str]] = [("parse", "./a ./b "), ("round_trip", "./c ")]
+    assert seeded(calls) == want
+
+
+@pytest.mark.parametrize(
+    ("text", "printed"),
+    [
+        pytest.param("a  \n\n", "a  \n", id="blanks before the newline are kept"),
+        pytest.param("SIGFPE in DIV_MAX", "SIGFPE in DIV_MAX\n", id="a last X kept"),
+    ],
+)
+def test_a_tool_s_words_end_on_one_newline(
+    capfd: pytest.CaptureFixture[str], text: str, printed: str
+) -> None:
+    """Only trailing newlines are dropped, then one is written."""
+    fuzz_corpus.said(text)
+    assert capfd.readouterr() == ("", printed)
+
+
+def test_the_help_says_what_the_lint_holds(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the docstring's first line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        fuzz_corpus.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0] == "usage: belt fuzz-corpus [-h]", said[0]
+    assert (
+        "lint:fuzz-build, and the committed corpus of a cargo-fuzz target (#1889)."
+        in said
+    )
