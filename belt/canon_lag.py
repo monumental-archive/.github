@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import belt_current, canon_pins, decoded, tracked, typed_std
+from belt import canon_pins, decoded, tracked, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -43,6 +43,21 @@ REF = re.compile(rf"^{canon_pins.SPACE}*ref:{canon_pins.SPACE}*v[0-9]")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 YAML = (":!vendor/**", "*.yml", "*.yaml")
 RENOVATE = (":!vendor/**", "renovate.json", "*/renovate.json", ".github/renovate.json")
+PART = re.compile(r"(\d+)")
+
+
+def key(version: str) -> list[tuple[int, str]]:
+    """Order a version as `sort -V` does: digit runs as numbers.
+
+    Returns:
+        The version's parts, each a run of digits or of other text.
+
+    """
+    return [
+        (int(part), "") if part.isdigit() else (-1, part)
+        for part in map(str, PART.split(version))
+        if part
+    ]
 
 
 @dataclass(frozen=True)
@@ -87,7 +102,7 @@ def canon_tags(canon: str, env: Mapping[str, str] | None = None) -> list[str] | 
     if done.status:
         return None
     found = [m.group(1) for line in done.out.splitlines() if (m := TAG.search(line))]
-    return sorted(found, key=belt_current.key)
+    return sorted(found, key=key)
 
 
 def references(canon: str, root: Path | None = None) -> list[tuple[str, str]]:
@@ -173,7 +188,7 @@ def measure(
 
     """
     measured = Measured()
-    for v in sorted(versions, key=belt_current.key):
+    for v in sorted(versions, key=key):
         newer = tags[tags.index(v) + 1 :] if v in tags else []
         if not newer:
             measured.unmeasured.append(f"{v}(no successor tag resolved)")
