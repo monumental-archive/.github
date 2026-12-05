@@ -1721,7 +1721,7 @@ finding. Both directions and the near miss:
 One entry in the delivered file. The docs state that when a file
 matches several patterns "only the first one is used", but biome 2.5.7
 applies every entry a file matches, in either order (measured for
-issue 2116), so the generated per-project Node entries compose with it.
+issue 2116), so the generated Node entry composes with it.
 
 **`suspicious/noMisplacedAssertion` is deliberately not in it.** Its 8
 findings on the same tree are all false, but not because they are in
@@ -1899,6 +1899,26 @@ monumental-archive with its 46 per-file comments removed:
 `noNodejsModules` 55 → 0, every diagnostic 583 → 528. The per-file
 comments above are no longer the answer for a project that declares
 Node's types.
+
+**Amended 2026-12-06 (#2490): the rule is off for the files a Node
+project lists, not under its directory.** A tsconfig states a list of
+files, and `tsc --showConfig` already prints it as `files`, relative
+to the tsconfig's directory. A directory stood in for that list, and
+directories nest: a root project's directory is the whole tree, so a
+repository could call its root config files Node only by switching
+the rule off for every browser project under them. The generator now
+joins each `files` entry to its tsconfig's directory, and the rule
+goes off for a file only when every project that lists it is Node, in
+one override naming each such file literally (each of
+`\ * ? [ ] { } !` written with a backslash before it, since biome
+reads `includes` as globs). A file no project lists keeps the rule.
+No directory pattern is written and there is no root case; this
+replaces "under that tsconfig's directory (`**` for a root one)"
+above. The file selection is still tsc's: the belt parses no
+`include`, which is why #2116's alternative, following each project's
+`include` globs, stays refused. Measured on 2.5.7 on
+monumental-archive: `biome ci` reports the same counts at every
+severity under either config.
 
 **Amended 2026-11-26 (#2137): a file-wide or range ignore is refused
 outright.** biome reports a one-line `biome-ignore` that suppresses

@@ -1272,8 +1272,7 @@ dir = "{{cwd}}"
 # every entry a file matches, in either order (measured at #2116: a
 # `.test.ts` file under a Node project's directory loses both
 # `noMagicNumbers` and `noNodejsModules` whichever entry comes first),
-# so the generated config's per-project Node entries compose with this
-# one.
+# so the generated config's Node entry composes with this one.
 #
 # `suspicious/noMisplacedAssertion` IS NOT IN THIS OVERRIDE, ruled
 # separately and deliberately. Its 8 findings on the same tree are all
@@ -1499,9 +1498,10 @@ dir = "{{cwd}}"
 # it in each `tsconfig.json`'s `compilerOptions.types`, so the task
 # resolves every tracked tsconfig — the list `lint:types` reads — with
 # `tsc -p <config> --showConfig`, exactly as `lint:tsconfig-dials` does,
-# and the generator appends one override per project whose resolved
-# `types` holds `node`, switching the rule off under that tsconfig's
-# directory (`**` for a root one). Everywhere else it stays on: in a
+# and the generator appends one override switching the rule off for
+# each file that only Node projects (resolved `types` holding `node`)
+# list in their resolved `files`, each path written literally (#2490);
+# a file no project lists keeps it. Everywhere else it stays on: in a
 # browser project the compiler refuses `node:fs` (TS2591) only until a
 # dependency's own types pull Node in (vite's do), so biome's rule is
 # the only check there. A tsconfig tsc refuses ends the task by name:

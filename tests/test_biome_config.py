@@ -1031,15 +1031,15 @@ def arguments(tree: Path, generated: Path) -> biome_config.Args:
     return args
 
 
-def node_tsconfig(types: list[str]) -> str:
-    """Render a tsconfig.json declaring `types` over its own `src`.
+def node_tsconfig(types: list[str], include: str = "src") -> str:
+    """Render a tsconfig.json declaring `types` over `include`.
 
     Returns:
         The file's text.
 
     """
     options: dict[str, object] = {"types": types}
-    config: dict[str, object] = {"compilerOptions": options, "include": ["src"]}
+    config: dict[str, object] = {"compilerOptions": options, "include": [include]}
     return json.dumps(config)
 
 
@@ -1062,36 +1062,124 @@ A_RESOLVED_DOCUMENT_THAT_IS_NOT_AN_OBJECT_IS_REFUSED_ROWS: tuple[
 )
 
 
-# noNodejsModules is off where a tsconfig declares Node's types (#2116).
-def resolved(types: object) -> dict[str, object]:
+# noNodejsModules is off for the files only Node projects list (#2116, #2490).
+def resolved(types: object, *files: str) -> dict[str, object]:
     """Build a resolved document as `tsc --showConfig` prints one.
 
     Returns:
-        The document, with `types` under `compilerOptions`.
+        The document, with `types` under `compilerOptions` and `files`,
+        relative to the tsconfig's directory, when any are given.
 
     """
-    return {"compilerOptions": {"strict": True, "types": types}}
+    document: dict[str, object] = {"compilerOptions": {"strict": True, "types": types}}
+    if files:
+        document["files"] = list(files)
+    return document
+
+
+def includes(entries: list[dict[str, object]]) -> list[object]:
+    """Read each override's `includes`.
+
+    Returns:
+        One list of patterns per entry.
+
+    """
+    return [decoded.as_object(e, "an entry")["includes"] for e in entries]
 
 
 def test_only_the_node_project_gets_an_override() -> None:
-    """apps/a declares node, apps/b does not: one entry, for apps/a/**."""
+    """apps/a declares node, apps/b does not: one entry, for apps/a's file."""
     entries = biome_config.node_overrides({
-        "apps/a/tsconfig.json": resolved(["node"]),
-        "apps/b/tsconfig.json": resolved(["vite/client", "geojson"]),
+        "apps/a/tsconfig.json": resolved(["node"], "./src/a.ts"),
+        "apps/b/tsconfig.json": resolved(["vite/client", "geojson"], "./src/b.ts"),
     })
     expected: list[dict[str, object]] = [
-        {"includes": ["apps/a/**"], "linter": NODE_OFF},
+        {"includes": ["apps/a/src/a.ts"], "linter": NODE_OFF},
     ]
     assert entries == expected
 
 
-def test_a_root_node_project_covers_the_whole_tree() -> None:
-    """The tsconfig's directory is the root, so the pattern is `**`."""
-    root = {"tsconfig.json": resolved(["node"])}
+def test_a_root_node_project_covers_only_the_files_it_lists() -> None:
+    """The root's directory is the tree; its two files are the entry."""
+    root = {
+        "tsconfig.json": resolved(["node"], "./vitest.config.ts", "./eslint.config.mjs")
+    }
     entries = biome_config.node_overrides(root)
-    includes = [decoded.as_object(e, "an entry")["includes"] for e in entries]
-    expected: list[object] = [["**"]]
-    assert includes == expected
+    expected: list[object] = [["eslint.config.mjs", "vitest.config.ts"]]
+    assert includes(entries) == expected
+
+
+def test_a_file_a_browser_project_also_lists_keeps_the_rule() -> None:
+    """Off only where every project listing a file is Node."""
+    entries = biome_config.node_overrides({
+        "tsconfig.json": resolved(["node"], "./vite.config.ts", "./web/src/x.ts"),
+        "web/tsconfig.json": resolved(["vite/client"], "./src/x.ts"),
+    })
+    expected: list[object] = [["vite.config.ts"]]
+    assert includes(entries) == expected
+
+
+def test_a_file_outside_its_tsconfigs_directory_is_named_from_the_root() -> None:
+    """`../shared/x.ts` under apps/a is apps/shared/x.ts."""
+    entries = biome_config.node_overrides({
+        "apps/a/tsconfig.json": resolved(["node"], "../shared/x.ts"),
+    })
+    expected: list[object] = [["apps/shared/x.ts"]]
+    assert includes(entries) == expected
+
+
+def test_a_path_with_glob_characters_is_escaped() -> None:
+    """Each of a glob's characters is written with a backslash before it."""
+    entries = biome_config.node_overrides({
+        "app/tsconfig.json": resolved(
+            ["node"], "./[id]/page.ts", "./a{b}.ts", "./q*?.ts", "./!n.ts", "./s\\t.ts"
+        ),
+    })
+    expected: list[object] = [
+        [
+            "app/\\!n.ts",
+            "app/\\[id\\]/page.ts",
+            "app/a\\{b\\}.ts",
+            "app/q\\*\\?.ts",
+            "app/s\\\\t.ts",
+        ]
+    ]
+    assert includes(entries) == expected
+
+
+def test_node_projects_with_no_files_write_no_entry() -> None:
+    """No `files`, or an empty one, names nothing: no entry is written."""
+    entries = biome_config.node_overrides({
+        "a/tsconfig.json": {"compilerOptions": {"types": ["node"]}},
+        "b/tsconfig.json": {"compilerOptions": {"types": ["node"]}, "files": []},
+    })
+    assert entries == NO_ENTRIES
+    assert biome_config.node_files({
+        "a/tsconfig.json": resolved(["node"]),
+    }) == biome_config.NodeFiles(files=[], projects=1)
+
+
+@pytest.mark.parametrize("files", ["./a.ts", [1], ["./a.ts", None], {"a": "b"}])
+@pytest.mark.parametrize("types", [["node"], []])
+def test_a_files_value_that_is_not_strings_is_refused(
+    files: object, types: list[str]
+) -> None:
+    """The tsconfig is named, whichever project the shape is in."""
+    document = {"compilerOptions": {"types": types}, "files": files}
+    with pytest.raises(decoded.UndecodableError) as raised:
+        biome_config.node_files({"apps/a/tsconfig.json": document})
+    expected = "apps/a/tsconfig.json files is not a list of strings"
+    assert str(raised.value) == expected
+
+
+def test_the_projects_are_counted_beside_the_files() -> None:
+    """Every Node project counts, even one whose file a browser one lists."""
+    found = biome_config.node_files({
+        "tsconfig.json": resolved(["node"], "./a.ts"),
+        "b/tsconfig.json": resolved(["node"], "./x.ts"),
+        "c/tsconfig.json": resolved([], "../b/x.ts"),
+    })
+    assert found == biome_config.NodeFiles(files=["a.ts"], projects=2)
 
 
 def test_no_tsconfig_yields_no_override() -> None:
@@ -1137,7 +1225,7 @@ def test_the_entries_follow_the_org_overrides_in_the_generated_config() -> None:
         set(),
         DELIVERED,
         NURSERY,
-        {"apps/a/tsconfig.json": resolved(["node"])},
+        {"apps/a/tsconfig.json": resolved(["node"], "./a.ts")},
     )
     overrides = decoded.as_array(config["overrides"], "overrides")
     delivered = decoded.as_array(org["overrides"], "overrides")
@@ -1153,7 +1241,7 @@ def test_the_rule_stays_on_at_the_top_level() -> None:
         set(),
         DELIVERED,
         NURSERY,
-        {"tsconfig.json": resolved(["node"])},
+        {"tsconfig.json": resolved(["node"], "./a.ts")},
     )
     top = table(config, "linter", "rules")
     assert top["preset"] == "all"
@@ -1181,19 +1269,22 @@ def test_a_repository_stating_the_rule_is_still_refused(
         assert not generated.exists()
 
 
-# The same `node:fs` import in two projects, under real tsc and biome (#2116).
+# The same `node:fs` import in four files, under real tsc and biome
+# (#2116, #2490): a root config file the root Node project lists, a Node
+# project's file, a browser project's, and one beside the Node project
+# that it does not list.
 #
 # Both tools are the belt's own: `write_config` selects and resolves each
 # tracked tsconfig with tsc, writes the config, and biome judges the
-# two files. Measured without `--only`, which turns a rule on whatever
-# the config says.
+# files. Measured without `--only`, which turns a rule on whatever the
+# config says.
 def test_the_node_project_is_clean_and_the_other_is_a_finding(
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """apps/a declares node and passes; apps/b does not and is reported."""
+    """Only files a Node project lists pass; the others are reported."""
     biome = support.tool("biome")
     with tempfile.TemporaryDirectory() as tmp:
         # Resolved: biome anchors `includes` at the config's real
@@ -1207,6 +1298,11 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
             (tree / "apps" / project / "src" / "probe.ts").write_text(
                 NODE_IMPORT, encoding="utf-8"
             )
+        (tree / "tsconfig.json").write_text(
+            node_tsconfig(["node"], "vitest.config.ts"), encoding="utf-8"
+        )
+        for beside in ("vitest.config.ts", "apps/a/outside.ts"):
+            (tree / beside).write_text(NODE_IMPORT, encoding="utf-8")
         environ = env()
         track(tree)
         monkeypatch.chdir(tree)
@@ -1214,13 +1310,14 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
         status = biome_config.write_config(arguments(tree, generated))
         out, err = capfd.readouterr()
         assert status == 0, err
-        assert "noNodejsModules off in 1 Node project(s)" in out
+        assert "noNodejsModules off for 2 file(s) in 2 Node project(s)" in out
         report = tree / "report.json"
         subprocess.run(
             [
                 *(biome, "lint", "--config-path", str(generated)),
                 *("--reporter=json", f"--reporter-file={report}"),
-                *("apps/a/src/probe.ts", "apps/b/src/probe.ts"),
+                *("vitest.config.ts", "apps/a/src/probe.ts"),
+                *("apps/a/outside.ts", "apps/b/src/probe.ts"),
             ],
             cwd=tree,
             env=environ,
@@ -1234,8 +1331,8 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
         for d in decoded.as_array(table(document)["diagnostics"], "diagnostics")
         if table(d)["category"] == "lint/correctness/noNodejsModules"
     ]
-    expected: list[str] = ["apps/b/src/probe.ts"]
-    posix: list[str] = [Path(f).as_posix() for f in found]
+    expected: list[str] = ["apps/a/outside.ts", "apps/b/src/probe.ts"]
+    posix: list[str] = sorted(Path(f).as_posix() for f in found)
     assert posix == expected
 
 
@@ -1336,13 +1433,13 @@ def test_an_enforced_rule_the_table_does_not_map_stays_on() -> None:
 
 
 def test_a_node_project_after_another_still_gets_its_override() -> None:
-    """apps/a is not Node and comes first; apps/b still gets its entry."""
+    """apps/a is not Node and comes first; apps/b's file is still named."""
     entries = biome_config.node_overrides({
-        "apps/a/tsconfig.json": resolved([]),
-        "apps/b/tsconfig.json": resolved(["node"]),
+        "apps/a/tsconfig.json": resolved([], "./a.ts"),
+        "apps/b/tsconfig.json": resolved(["node"], "./b.ts"),
     })
     expected: list[dict[str, object]] = [
-        {"includes": ["apps/b/**"], "linter": NODE_OFF},
+        {"includes": ["apps/b/b.ts"], "linter": NODE_OFF},
     ]
     assert entries == expected
 
@@ -1351,11 +1448,11 @@ def test_an_org_config_with_no_linter_or_overrides_generates() -> None:
     """Absent sections are empty: the domains and the Node entry are written."""
     domains = biome_config.Domains(identity={"vue": ["vue"]}, org=["project"])
     config, silenced = biome_config.generate(
-        {}, set(), domains, {}, {"tsconfig.json": resolved(["node"])}
+        {}, set(), domains, {}, {"tsconfig.json": resolved(["node"], "./a.ts")}
     )
     expected: dict[str, object] = {
         "linter": {"domains": {"vue": "none", "project": "all"}},
-        "overrides": [{"includes": ["**"], "linter": NODE_OFF}],
+        "overrides": [{"includes": ["a.ts"], "linter": NODE_OFF}],
     }
     assert (config, silenced) == (expected, 0)
 
@@ -1368,7 +1465,7 @@ def test_org_overrides_that_are_not_a_list_are_refused_by_name() -> None:
             set(),
             DELIVERED,
             {},
-            {"tsconfig.json": resolved(["node"])},
+            {"tsconfig.json": resolved(["node"], "./a.ts")},
         )
     assert str(raised.value) == "overrides is not a list"
 
@@ -1473,6 +1570,24 @@ def test_the_config_is_written_indented_and_the_claims_listed(
     text = args.out.read_text(encoding="utf-8")
     assert text.startswith('{\n  "')
     assert text.endswith("\n}\n")
+
+
+def test_the_closing_line_counts_node_files_and_projects(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The files only Node projects list, and how many projects are Node."""
+    args = arguments(tmp_path, tmp_path / "generated.json")
+    shown = {
+        "tsconfig.json": json.dumps(resolved(["node"], "./a.ts", "./b.ts")),
+        "web/tsconfig.json": json.dumps(resolved([], "./x.ts")),
+    }
+    status = biome_config.run(args, [], shown)
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out == (
+        f"biome-config: domains claimed: none; {SILENCED_FOR_NONE} nursery"
+        " rule(s) off; noNodejsModules off for 2 file(s) in 1 Node project(s)\n"
+    )
 
 
 def test_the_summary_is_flushed_as_it_is_printed(
