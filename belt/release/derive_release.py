@@ -34,9 +34,6 @@ from belt.tree import ROOT
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-# The canon's tree (belt/tree.py's ROOT) holds the policies and
-# decisions the VEX is derived by.
-
 # The lines of stele's facts that are the step's outputs.
 OUTPUTS = ("facts=", "epoch=")
 
