@@ -21,11 +21,7 @@ The files run under pytest, which collects Hypothesis tests natively,
 with the profiles' module as a plugin
 (`-p belt.testing.property_profiles`), so every xdist worker registers
 the same two profiles before any file is imported; Hypothesis's own
-pytest options load the profile and, in the audit, the seed. The tree
-the belt package sits in is put on each process's path (pytest's
-`pythonpath`), so `from belt.testing.typed_hypothesis import given`
-(the typed `given` the belt delivers, #1604) resolves in any
-repository.
+pytest options load the profile and, in the audit, the seed.
 
 Before anything runs, the files are collected once, in this process
 and with no workers, and the plugin refuses, by name, a file that holds
@@ -38,8 +34,13 @@ worker's error would reach the log as a crash rather than the names.
 The audit also prints pytest's ten slowest tests, so its bound is
 measured from its own log (#1631).
 
-Every run takes the belt's delivered pytest configuration with `-c`
-(`mise/pytest.toml`, #2177), its root the working directory.
+Every run takes the arguments every belt pytest run carries
+(belt/pytest_run.py, #2401): the belt's delivered configuration with
+`-c` (`mise/pytest.toml`, #2177), its root the working directory, and
+the tree the belt package sits in on each process's path (pytest's
+`pythonpath`), so `from belt.testing.typed_hypothesis import given`
+(the typed `given` the belt delivers, #1604) resolves in any
+repository.
 
 ORG_SHARD=k/n (1 <= k <= n, the one variable every belt adapter reads,
 belt/shard.py, #2160) takes one shard of the files (#1631): the files
@@ -73,8 +74,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, shard
-from belt.tree import MISE, ROOT
+from belt import findings, pytest_run, shard
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -90,8 +90,6 @@ SEED = "ORG_PROPERTY_SEED"
 STORAGE = "HYPOTHESIS_STORAGE_DIRECTORY"
 # The pytest plugin every run loads: the profiles and the refusals.
 PLUGIN = "belt.testing.property_profiles"
-# The belt's one pytest configuration, delivered (#2177).
-CONFIG = MISE / "pytest.toml"
 
 
 def refused() -> list[str]:
@@ -131,15 +129,14 @@ def arguments(
     """Build the pytest command line one run takes.
 
     Returns:
-        The arguments: this plugin, the profile, the seed, the workers,
-        the tree on the path, then the files.
+        The arguments: every belt run's, this plugin, the profile, the
+        seed, the workers, then the files.
 
     """
     args = [
-        *("-c", str(CONFIG), "--rootdir", str(Path.cwd())),
+        *pytest_run.arguments(),
         *("-p", PLUGIN),
         f"--hypothesis-profile={profile}",
-        *("-o", f"pythonpath={ROOT}"),
         "-q",
     ]
     if seed is not None:

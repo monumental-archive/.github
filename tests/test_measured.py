@@ -44,11 +44,42 @@ NOT_FOUND = 127
 
 GIT = support.tool("git")
 SH = support.tool("sh")
+PYTEST = support.tool("pytest")
 TASK = "test"
 # The belt's Python running the belt: the one way a task starts it.
 LAUNCHER = [sys.executable, "-I", str(support.CANON / "belt"), "measured"]
 # The venv's interpreter the stand-in tool check answers.
 VENV = "/venv/bin/python"
+# A test file in a repository that is not the canon, importing the
+# belt's typed fixture and nothing else of the belt's (#2401).
+TYPED_TESTS = """import pytest
+
+from belt.testing.typed_pytest import fixture
+
+
+@fixture
+def word() -> str:
+    return "a"
+
+
+{mark}def test_the_fixture_is_typed(word: str) -> None:
+    assert word == "a"
+"""
+
+
+def belt_arguments() -> list[str]:
+    """Name the arguments every belt pytest run carries, here.
+
+    Returns:
+        `-c` the belt's config, `--rootdir` the working directory and
+        `-o pythonpath=` the canon's tree.
+
+    """
+    return [
+        *("-c", str(support.MISE / "pytest.toml")),
+        *("--rootdir", str(Path.cwd())),
+        *("-o", f"pythonpath={support.CANON}"),
+    ]
 
 
 @fixture
@@ -360,7 +391,7 @@ def rewritten(run: Path, *rest: str) -> list[str]:
 
     """
     rc = f"--rcfile={run / 'coverage.rc'}"
-    return [VENV, "-m", "coverage", "run", rc, "-m", "pytest", *rest]
+    return [VENV, "-m", "coverage", "run", rc, "-m", "pytest", *rest, *belt_arguments()]
 
 
 @pytest.mark.parametrize(
@@ -382,6 +413,56 @@ def test_a_pytest_run_runs_under_coverage(row: Measured, argv: list[str]) -> Non
     seen = reached(argv)
     assert seen.argv == rewritten(row.run_dir, "-q", "tests")
     assert row.checked == [("measured", "pytest")]
+
+
+def test_a_pytest_run_with_no_floor_takes_the_belt_arguments(row: Measured) -> None:
+    """No floor: no coverage, and the belt's arguments after the command's."""
+    row.plant(floor=False)
+    row.in_run()
+    row.venv()
+    seen = reached(["pytest", "-q", "tests"])
+    assert seen.argv == ["pytest", "-q", "tests", *belt_arguments()]
+    assert row.checked == []
+
+
+def test_a_command_naming_its_own_config_is_given_the_belts_last(
+    row: Measured,
+) -> None:
+    """A `-c` of the command's stays, read neither nor refused: the belt's is last."""
+    row.plant(floor=False)
+    argv = ["python3", "-m", "pytest", "-c", "own.toml", "--rootdir", ".", "tests"]
+    assert reached(argv).argv == [*argv, *belt_arguments()]
+
+
+@pytest.mark.parametrize(
+    ("mark", "status", "said"),
+    [
+        ("", 0, "1 passed"),
+        (
+            "@pytest.mark.unregistered\n",
+            support.USAGE,
+            "'unregistered' not found in `markers` configuration option",
+        ),
+    ],
+    ids=["green", "an unregistered marker"],
+)
+def test_a_repository_that_is_not_the_canon_imports_the_typed_fixture(
+    row: Measured, mark: str, status: int, said: str
+) -> None:
+    """The real pytest, no `-c` named: the fixture imports, the belt's config reads.
+
+    The belt's `pytest.toml` registers no marker and is strict, so an
+    unregistered one is pytest's usage error (exit 2): the config read
+    is the belt's.
+    """
+    tree = row.plant(floor=False)
+    (tree / "tests").mkdir()
+    (tree / "tests" / "test_typed.py").write_text(
+        TYPED_TESTS.format(mark=mark), encoding="utf-8"
+    )
+    done = launched(tree, [PYTEST, "tests"])
+    assert done.returncode == status, done.stdout + done.stderr
+    assert said in done.stdout
 
 
 @pytest.mark.parametrize(

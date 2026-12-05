@@ -20,10 +20,17 @@ command goes as it is (a setup line, or a belt runner that reads
 ORG_SHARD itself). shard_runner.py reads the command. Before the
 floor's switch: a share is not coverage.
 
+THEN A PYTEST RUN'S ARGUMENTS (#2401): a pytest run (`pytest …` or
+`<python> -m pytest …`), floor or none, has the arguments every belt
+pytest run carries (belt/pytest_run.py) appended after its own: the
+belt's `pytest.toml` with `-c`, the last one pytest reads, the working
+directory as its root and the tree the belt package sits in on its
+path. A repository's `test` names only its own arguments.
+
 With no `.coverage-floor` at the repository root, or outside a run
 that has a measurement directory (ORG_COVERAGE_RUN, set by the belt's
 `[env]` for every task of one `mise run`), it execs the command and
-does nothing else: the environment reaches the command unchanged. The
+measures nothing: the environment reaches the command unchanged. The
 floor file's EXISTENCE is the switch, whatever it holds: coverage:adopt
 measures a tree adopting for the first time by creating it empty
 before the suite runs.
@@ -96,6 +103,7 @@ from belt import (
     decoded,
     findings,
     once,
+    pytest_run,
     shard,
     shard_runner,
     tool_python,
@@ -234,6 +242,25 @@ def pytest_skip(command: list[str]) -> int:
     return 3 if python and command[1:3] == ["-m", "pytest"] else 0
 
 
+def pytest_arguments(command: list[str]) -> list[str]:
+    """Give a pytest run the arguments every belt pytest run carries (#2401).
+
+    They go after the command's own, so the belt's `-c` is the one
+    pytest reads (the last) whatever the command names, and the tree
+    the belt package sits in is on the run's path: a repository's test
+    file imports the belt's typed helpers with one line. No argument of
+    the command's is read or refused.
+
+    Returns:
+        The command with belt/pytest_run.py's arguments appended, or
+        as given when it is no pytest run.
+
+    """
+    if not pytest_skip(command):
+        return command
+    return [*command, *pytest_run.arguments()]
+
+
 def measure_python(command: list[str], run: Path, root: str) -> list[str]:
     """Rewrite a pytest run to run under coverage (#2177).
 
@@ -241,10 +268,11 @@ def measure_python(command: list[str], run: Path, root: str) -> list[str]:
     own process, and a child that starts the belt runs the repository's
     tracked belt under ORG_PYTHON, unmeasured (#2199), so the run that
     holds the suite is the measurement. Every argument after pytest is
-    the command's own. The venv's interpreter must be the one the suite
-    runs on: the tracer is a compiled extension, and a venv built on
-    another Python would be testing another interpreter, silently. Asked
-    once per call, of the belt's one check (tool_python.py, #1788).
+    the command's own, then every belt run's (pytest_arguments). The
+    venv's interpreter must be the one the suite runs on: the tracer is
+    a compiled extension, and a venv built on another Python would be
+    testing another interpreter, silently. Asked once per call, of the
+    belt's one check (tool_python.py, #1788).
 
     The rc file is written once per run, whole and renamed into place,
     so a call beside the first reads a complete file or writes its own
@@ -526,6 +554,7 @@ def main(argv: list[str]) -> int:
         except shard_runner.NoAdapterError as err:
             findings.finding("", str(err))
             return 1
+    command = pytest_arguments(command)
     env = dict(os.environ)
     run = env.get("ORG_COVERAGE_RUN", "")
     root = toplevel() if run else ""

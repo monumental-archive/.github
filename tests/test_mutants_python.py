@@ -168,10 +168,36 @@ ASKED_OF_GIT = """Path(
 FROM_THE_FILE = "Path(__file__).resolve().parent.parent"
 
 
+# A repository's tests that import the belt's typed fixture, the one
+# line typed_pytest.py promises (#2401).
+TYPED_TESTS = """from belt.testing.typed_pytest import fixture
+from pkg import add
+
+
+@fixture
+def two() -> int:
+    return 2
+
+
+def test_add(two: int) -> None:
+    assert add.add(two, 3) == 5
+"""
+# The canon's shape: the package mutated is `belt` itself, so the tree
+# the belt sits in must not come before the copy.
+BELT_TESTS = """from belt import add
+
+
+def test_add() -> None:
+    assert add.add(2, 3) == 5
+"""
+BELT_SETUP = SETUP.replace("pkg/", "belt/")
+
+
 class Planting(TypedDict, total=False):
     """What a row plants beside its module, each with its default."""
 
     setup: str
+    package: str
 
 
 def plant(
@@ -190,10 +216,11 @@ def plant(
 
     """
     setup = options.get("setup", SETUP)
-    (root / "pkg").mkdir(parents=True)
+    package = root / options.get("package", "pkg")
+    package.mkdir(parents=True)
     (root / "tests").mkdir()
-    (root / "pkg" / "__init__.py").write_text('"""A package."""\n', encoding="utf-8")
-    (root / "pkg" / f"{module}.py").write_text(source, encoding="utf-8")
+    (package / "__init__.py").write_text('"""A package."""\n', encoding="utf-8")
+    (package / f"{module}.py").write_text(source, encoding="utf-8")
     (root / "tests" / f"test_{module}.py").write_text(tests, encoding="utf-8")
     if setup:
         (root / "setup.cfg").write_text(setup, encoding="utf-8")
@@ -431,6 +458,48 @@ def test_a_suite_that_names_its_tree_from_the_test_file_is_red(
     err = capfd.readouterr().err
     assert status == RED
     assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
+
+
+def test_tests_that_import_the_belts_typed_fixture_are_judged(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The tree the belt sits in is on mutmut's path: no `no tests`, a kill."""
+    leg(plant(tmp_path / "repo", "add", ADD, TYPED_TESTS, track=track))
+    status = mutants_python.main([])
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert "no tests" not in err
+    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
+
+
+def test_a_mutated_package_named_belt_is_imported_from_the_copy(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The canon's shape: the tree is at the end, so `mutants/` wins.
+
+    Ahead of the copy, `belt` would be the tree's, which has no `add`:
+    the baseline would fail and nothing would be killed.
+    """
+    planted = plant(
+        tmp_path / "repo",
+        "add",
+        ADD,
+        BELT_TESTS,
+        track=track,
+        setup=BELT_SETUP,
+        package="belt",
+    )
+    leg(planted)
+    status = mutants_python.main([])
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
 
 
 def test_no_configuration_skips_clean_by_name(

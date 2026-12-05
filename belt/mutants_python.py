@@ -25,6 +25,18 @@ travel beside it (`mise/`, `release/`, …) from where it sits. mutmut
 runs in a process of its own, which imports nothing of the package
 before the mutated copy is on its path.
 
+THE TREE THE BELT PACKAGE SITS IN IS APPENDED TO THE END of that
+process's path (#2401), and its forked children inherit it, so a
+repository's tests import the belt's typed helpers
+(`from belt.testing.typed_pytest import fixture`) as every other belt
+pytest run lets them. Not pytest's `pythonpath`, which every other run
+takes (belt/pytest_run.py): that goes to the HEAD of the path, ahead of
+`mutants/`, and where the package mutated is the belt (the canon) the
+tests would import the unmutated one and every mutant would live. At
+the end, `mutants/` wins wherever the package is the one mutated; and
+in the canon mutmut drops the entry anyway, as it drops every entry
+that is the working directory.
+
 `mutants/` IS WHERE THE REWRITTEN PACKAGE IS IMPORTED FROM, never a
 checkout (#2199): it holds no `.git`. The suite names the repository
 by asking git (tests/support.py `CANON`), so a child a test starts
@@ -66,9 +78,16 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 
-from belt import findings, mutation_pragmas, shard, tool_python, typed_std
+from belt import (
+    findings,
+    mutation_pragmas,
+    pytest_run,
+    shard,
+    tool_python,
+    typed_std,
+)
 from belt.tracked import has, tracked
-from belt.tree import MISE
+from belt.tree import ROOT
 
 LABEL = "audit:mutants: python"
 SHARD = "MUTANTS_SHARD"
@@ -83,7 +102,8 @@ RESULT = re.compile(r"\s*(\S+): (.+)")
 MUTANT = re.compile(r"(?P<module>.+)\.x(?P<function>[^.]+)__mutmut_(?P<n>[0-9]+)")
 
 # Run in mutmut's own process: the belt's policy added to the
-# repository's configuration, then mutmut's command line.
+# repository's configuration, the tree the belt package sits in at the
+# end of the path, then mutmut's command line.
 BOOTSTRAP = """\
 import json
 import sys
@@ -96,11 +116,12 @@ loaded = configuration._load_config()
 configuration._config = replace(
     loaded,
     pytest_add_cli_args=["-c", sys.argv[1], "-p", "no:cacheprovider"],
-    also_copy=[*loaded.also_copy, *(Path(p) for p in json.loads(sys.argv[2]))],
+    also_copy=[*loaded.also_copy, *(Path(p) for p in json.loads(sys.argv[3]))],
 )
+sys.path.append(sys.argv[2])
 from mutmut.__main__ import cli
 
-sys.argv = ["mutmut", *sys.argv[3:]]
+sys.argv = ["mutmut", *sys.argv[4:]]
 cli()
 """
 
@@ -288,7 +309,8 @@ def mutmut(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
             venv,
             "-c",
             BOOTSTRAP,
-            str(MISE / "pytest.toml"),
+            str(pytest_run.CONFIG),
+            str(ROOT),
             json.dumps(copied),
             *args,
         ],

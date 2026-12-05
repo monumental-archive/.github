@@ -27,9 +27,10 @@ for the gate's union check. Four runners, each in its own terms:
               default --no-tests=auto is exit 4.
     pytest    no shard of its own (#2177): a run is `pytest …` or
               `<python> -m pytest …`. The population is the test files
-              its own arguments collect (`--collect-only -q`, rooted at
-              the working directory, so a file is named as the command
-              names it), sorted; the share is every n-th from the k-th,
+              its own arguments collect (`--collect-only -q`, with the
+              arguments every belt pytest run carries, belt/pytest_run.py,
+              so rooted at the working directory and a file is named as
+              the command names it), sorted; the share is every n-th from the k-th,
               passed as the run's paths in place of the ones it named.
               A shard holding none runs `true`: pytest's exit for
               nothing collected is 5.
@@ -57,7 +58,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, shard
+from belt import decoded, findings, pytest_run, shard
 from belt.coverage_js_runner import LAUNCHERS, SUBCOMMANDS
 
 if TYPE_CHECKING:
@@ -342,8 +343,8 @@ def pytest(command: Sequence[str], k: int, n: int) -> list[str] | None:
             skip = "=" not in word and word in PYTEST_VALUED
         else:
             paths.append(word)
-    root = ["--rootdir", str(Path.cwd())]
-    listing = [*head, *options, *paths, "--collect-only", "-q", *root]
+    belt = pytest_run.arguments()
+    listing = [*head, *options, *paths, "--collect-only", "-q", *belt]
     files = {listed(line) for line in run_out(listing).splitlines()} - {""}
     every = sorted(files)
     mine = every[k - 1 :: n]

@@ -32,8 +32,8 @@ dir = "{{cwd}}"
 # (#1360). A discovery root is a claim about what is tested; it is an
 # argument here, never a key in the belt's config.
 #
-# pytest reads the belt's own config, mise/pytest.toml, with `-c`, and
-# nothing else: maximum strictness, every warning an error. Belt Python
+# pytest reads the belt's own config, mise/pytest.toml, which `measured`
+# passes with `-c` (belt/pytest_run.py, #2401), and nothing else: maximum strictness, every warning an error. Belt Python
 # is tested in process (tests/conftest.py clears each test's environment
 # to the hermetic one and fails a test that leaves the working directory
 # moved). A test starts a process to test what is not belt Python (git,
@@ -41,8 +41,8 @@ dir = "{{cwd}}"
 # tracked belt under ORG_PYTHON, which coverage and mutation do not
 # see (#2199). pytest-xdist spreads the files over the cores, at most
 # eight (PYTEST_XDIST_AUTO_NUM_WORKERS=1 runs serially, for debugging),
-# and the ten slowest tests are the cost block. `--rootdir .` names
-# every test from the tree's top.
+# and the ten slowest tests are the cost block. `measured`'s
+# `--rootdir` names every test from the tree's top.
 #
 # Every row runs with git aimed at a decoy repository (#1463). Under
 # the pre-push hook git exports GIT_DIR, and a test that runs git without
