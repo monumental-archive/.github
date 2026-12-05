@@ -57,15 +57,14 @@ def main(argv: list[str]) -> int:
         return 1
     words = measured.split()
     pct = figure(words[1]) if len(words) > 1 and words[0] == LEG else None
-    held = figure(floor)
-    if pct is None or held is None:
+    if pct is None:
         findings.finding(
             "",
             f"the measurement printed no {LEG} figure — a check that reads"
             " nothing must not pass",
         )
         return 1
-    if pct < held:
+    if pct < Decimal(floor):
         findings.finding(LEG, f"{words[1]}% is below its derived floor {floor}%")
         return 1
     print(f"{TASK}: {LEG} holds its floor {floor} ({words[1]}%)")

@@ -36,6 +36,11 @@ def test_other_runners_are_named_from_the_manifest() -> None:
     placeholder = 'echo "Error: no test specified" && exit 1'
     for manifest, runner in (
         ({"devDependencies": {"cypress": "13"}}, "cypress"),
+        (
+            {"dependencies": {"jest": "29"}, "devDependencies": {"vite": "7"}},
+            "jest",
+        ),
+        ({"scripts": {"test": 5}}, None),
         ({"dependencies": "not a table", "scripts": {"test": "ava -v"}}, "ava"),
         ({"scripts": {"test": "node --test src/"}}, "node --test"),
         ({"scripts": {"test": placeholder}}, None),
@@ -90,6 +95,75 @@ def test_an_unreadable_package_json_is_refused(
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err.startswith(f"{TASK}: package.json: "), err
+
+
+# The refusal of a package.json that is tracked and not there.
+ABSENT = f"{TASK}: package.json: [Errno 2] No such file or directory: 'package.json'\n"
+
+
+def test_a_tracked_package_json_that_is_gone_is_named(
+    main_state: Main, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The read's own error, under package.json, for either question."""
+    main_state.enter(monkeypatch, {})
+    status = cj.main(["runner", "package.json"])
+    assert (status, *capfd.readouterr()) == (1, "", ABSENT)
+    status = cj.main(["measured-run", "/d", "--tracked", "package.json", "--"])
+    assert (status, *capfd.readouterr()) == (1, "", ABSENT)
+
+
+# A pnpm lockfile's entries for vitest and each named provider.
+def pnpm_lock(*providers: str) -> str:
+    """Write a pnpm lockfile pinning vitest and `providers`.
+
+    Returns:
+        The lockfile's text.
+
+    """
+    entries = "".join(f"  '@vitest/coverage-{name}@4.1.12':\n" for name in providers)
+    return f"lockfileVersion: '9.0'\npackages:\n  vitest@4.1.12:\n{entries}"
+
+
+@pytest.mark.parametrize(
+    ("files", "line"),
+    [
+        ({"pnpm-lock.yaml": pnpm_lock("v8")}, "vitest v8\n"),
+        ({"pnpm-lock.yaml": pnpm_lock("v8", "istanbul")}, "vitest both\n"),
+        ({"pnpm-lock.yaml": pnpm_lock()}, "vitest none\n"),
+        (
+            {
+                "package-lock.json": (
+                    '{"packages": {"node_modules/vitest": {},'
+                    ' "node_modules/@vitest/coverage-istanbul": {}}}'
+                )
+            },
+            "vitest istanbul\n",
+        ),
+        (
+            {
+                "package.json": '{"devDependencies": {"jest": "29"}}',
+                "pnpm-lock.yaml": "lockfileVersion: '9.0'\npackages:\n  jest@29.7.0:\n",
+            },
+            "unsupported jest\n",
+        ),
+        (
+            {"package.json": '{"scripts": {"test": "vitest run"}}'},
+            "unsupported vitest-without-a-lockfile-entry\n",
+        ),
+    ],
+)
+def test_the_runner_line(
+    files: dict[str, str],
+    line: str,
+    main_state: Main,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each provider a lockfile pins, and a runner the lockfile does not."""
+    planted = {"package.json": "{}"} | files
+    main_state.enter(monkeypatch, planted)
+    status = cj.main(["runner", *planted])
+    assert (status, *capfd.readouterr()) == (0, line, "")
 
 
 def test_a_package_json_that_is_not_an_object_names_no_runner(
@@ -265,6 +339,90 @@ def test_a_coverage_flag_of_its_own_is_refused(
     status = cj.main(argv)
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert err.startswith("measured: --coverage.enabled=false is on the vitest run"), (
-        err
+    assert err == (
+        "measured: --coverage.enabled=false is on the vitest run, which would"
+        " measure TypeScript a second way or replace the measurement's own"
+        " (#2105); drop it: the typescript leg sets vitest's coverage flags on"
+        " the measured run\n"
     )
+
+
+def test_an_istanbul_run_gains_its_provider(
+    measured_run_state: MeasuredRun,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The provider flag names the one the lockfile pins."""
+    argv = measured_run_state.enter(
+        monkeypatch, "vitest", files={"pnpm-lock.yaml": pnpm_lock("istanbul")}
+    )
+    status = cj.main(argv)
+    out, err = capfd.readouterr()
+    flags = [flag.replace("=v8", "=istanbul") for flag in FLAGS]
+    assert (status, err) == (0, "")
+    assert "".join(f"{w}\0" for w in ["vitest", "run", *flags]) == out
+
+
+def test_no_tracked_files_is_no_run(
+    main_state: Main, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--tracked` left out names no file, so the command goes unchanged."""
+    main_state.enter(monkeypatch, {"package.json": "{}"})
+    status = cj.main(["measured-run", "/d", "--", "vitest", "run"])
+    assert (status, *capfd.readouterr()) == (0, "", "")
+
+
+@pytest.mark.parametrize(
+    ("argv", "said"),
+    [
+        (
+            ["--help"],
+            [
+                "usage: belt coverage-js-runner [-h] {runner,measured-run} ...",
+                "Name the tree's TypeScript runner, or measure its command",
+                "print the runner line",
+                "the command, measured",
+            ],
+        ),
+        (
+            ["runner", "--help"],
+            ["usage: belt coverage-js-runner runner [-h] [TRACKED ...]"],
+        ),
+        (
+            ["measured-run", "--help"],
+            [
+                (
+                    "usage: belt coverage-js-runner measured-run [-h] [--tracked"
+                    " [TRACKED ...]] DIRECTORY [COMMAND ...]"
+                ),
+                "after --: the test command",
+            ],
+        ),
+    ],
+)
+def test_the_help_says_what_each_mode_does(
+    argv: list[str],
+    said: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each line of help a caller reads, on one line at a wide terminal."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as stopped:
+        cj.main(argv)
+    out = capfd.readouterr().out
+    assert stopped.value.code == 0
+    missing: list[str] = [line for line in said if line not in out]
+    assert missing == []
+
+
+def test_no_mode_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
+    """A mode is required: argparse's usage error, status 2."""
+    with pytest.raises(SystemExit) as stopped:
+        cj.main([])
+    assert stopped.value.code == USAGE
+    assert "error: the following arguments are required: mode" in capfd.readouterr().err
+
+
+# argparse's status for a command line it refuses.
+USAGE = 2

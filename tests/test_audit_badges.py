@@ -210,15 +210,19 @@ class Planted:
             Its status and what it printed.
 
         """
+        self.enter()
+        self.capfd.readouterr()
+        status = audit_badges.main([])
+        said = self.capfd.readouterr()
+        return Done(status, said.out, said.err)
+
+    def enter(self) -> None:
+        """Stand in the planted tree with its environment, as the task runs."""
         for name, value in self.env.items():
             self.monkeypatch.setenv(name, value)
         self.monkeypatch.setenv("MISE_TASK_NAME", "audit:badges")
         self.monkeypatch.setenv("ORG_FINDINGS", "")
         self.monkeypatch.chdir(self.tree)
-        self.capfd.readouterr()
-        status = audit_badges.main([])
-        said = self.capfd.readouterr()
-        return Done(status, said.out, said.err)
 
     def run_task(self) -> subprocess.CompletedProcess[str]:
         """Run the task's own file: its guard, then the command.
@@ -2316,3 +2320,27 @@ def test_the_heads_time_is_its_last_field(
         COVERED.replace("abc1234", "0ld0000"), encoding="utf-8"
     )
     gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at 0ld0000"])
+
+
+def test_a_note_is_flushed_as_it_is_said(
+    monkeypatch: pytest.MonkeyPatch, flushed: Callable[[], support.Flushed]
+) -> None:
+    """A note reaches the log before anything after it."""
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    out = flushed()
+    audit_badges.say("x")
+    assert out.at == ["audit:badges: x\n"]
+
+
+def test_the_closing_line_is_flushed(
+    gh_read: GhRead, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The walk's last word is flushed with the rest."""
+    gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
+    gh_read.enter()
+    out = flushed()
+    assert audit_badges.main([]) == 0
+    assert out.at[-1] == out.getvalue()
+    assert out.getvalue().splitlines()[-1] == (
+        "audit:badges: 2 shield(s) checked, all agree with their issuers"
+    )

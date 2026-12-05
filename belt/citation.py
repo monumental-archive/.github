@@ -143,7 +143,8 @@ def keep(text: str, kept: Kept) -> Kept:
     """
     lines = text.split("\n")
     released = next(
-        (m.group(1) for line in lines if (m := RELEASED.fullmatch(line))), ""
+        (m.group(1) for line in lines if (m := RELEASED.fullmatch(line))),
+        "",  # pragma: no mutate -- None and "" both fall to the default through `or`
     )
     return Kept(
         title=first(lines, "title: ") or kept.title,
@@ -234,7 +235,12 @@ def derive() -> Render | None:
         released=last_commit_date(),
     )
     if tracked.has(OUT, root=Path.cwd()):
-        kept = keep(Path(OUT).read_text(encoding="utf-8"), kept)
+        kept = keep(
+            Path(OUT).read_text(
+                encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+            ),
+            kept,
+        )
     return Render(render(licence, person, repo_url, kept), licence, person)
 
 
@@ -258,6 +264,9 @@ def main(argv: list[str]) -> int:
     done = derive()
     if done is None:
         return EXIT_RED
-    Path(OUT).write_text(done.text, encoding="utf-8")
+    Path(OUT).write_text(
+        done.text,
+        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+    )
     print(f"{CALLER}: rendered {OUT} (licence {done.licence}, author {done.person})")
     return 0

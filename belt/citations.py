@@ -275,7 +275,13 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
             ["broken, not the docs, and nothing was resolved"],
         )
         return EXIT_RED
-    texts = [(top / d).read_text(encoding="utf-8", errors="replace") for d in docs]
+    texts = [
+        (top / d).read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+            errors="replace",
+        )
+        for d in docs
+    ]
     fail, releases, runs = unresolved(net, owner, repos, texts)
     if fail:
         findings.finding(

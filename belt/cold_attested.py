@@ -114,7 +114,7 @@ class Reader:
     def start(self) -> None:
         """Begin a file: close the last file's step, forget its block."""
         self.endstep()
-        self.blkstart = 0
+        self.blkstart = 0  # pragma: no mutate -- None and 0 are both falsy here
         self.blkmark = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
 
     def line(self, name: str, number: int, text: str) -> None:
@@ -138,7 +138,7 @@ class Reader:
         newauth = self.blkmark and isstep and ind == self.blkind
         if self.blkmark and not newauth:
             self.say(f"{name}:{self.blkstart}", NO_STEP)
-        self.blkstart = 0
+        self.blkstart = 0  # pragma: no mutate -- None and 0 are both falsy here
         self.blkmark = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
         if isstep:
             self.endstep()
@@ -206,7 +206,10 @@ def main(argv: list[str]) -> int:
         prog="belt cold-attested", description="Check every workflow named"
     )
     parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     reader = Reader()
     for name in args.workflows:
         try:

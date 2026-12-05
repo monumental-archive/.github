@@ -171,6 +171,128 @@ def test_unterminated_input_ends_the_scan(text: str, want: object) -> None:
     assert want == wide("a.js", text)
 
 
+# The lexer, comment by comment: each row's every comment, its line and
+# its text with the markers removed.
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        pytest.param("a; // c", [(1, " c")], id="a line comment"),
+        pytest.param("a;// c", [(1, " c")], id="a line comment after a semicolon"),
+        pytest.param("a\n// b\n// c", [(2, " b"), (3, " c")], id="later lines"),
+        pytest.param("a /* x */ b", [(1, " x ")], id="a block comment"),
+        pytest.param("/**/", [(1, "")], id="an empty block"),
+        pytest.param("/* a */ /* b */", [(1, " a "), (1, " b ")], id="two blocks"),
+        pytest.param("a;/*/ x */", [(1, "/ x ")], id="a slash opens the text"),
+        pytest.param('a = "*/"; /* x */', [(1, " x ")], id="a close in a string"),
+        pytest.param("/* x", [(1, " x")], id="an open block"),
+        pytest.param("/* a */ // b", [(1, " a "), (1, " b")], id="block then line"),
+        pytest.param("a\n/* b\nc */ d", [(2, " b\nc ")], id="a block over lines"),
+        pytest.param('a = "x"; // c', [(1, " c")], id="after a string"),
+        pytest.param('a = "x" / 2; // c', [(1, " c")], id="a string divides"),
+        pytest.param('a = "abc', [], id="an open string at the end"),
+        pytest.param('"\\"" // c', [(1, " c")], id="an escaped quote"),
+        pytest.param('"\\" // b"', [], id="an escaped quote hides"),
+        pytest.param("a = `x` / 2; // c", [(1, " c")], id="a template divides"),
+        pytest.param("a = `x`// c", [(1, " c")], id="a comment after a template"),
+        pytest.param("a = `\\`x`; // c", [(1, " c")], id="an escaped backtick"),
+        pytest.param("a = `\\``; // c", [(1, " c")], id="an escape then the close"),
+        pytest.param(
+            "a = `${{b: {c: 1}}.d + '`'}`; // c", [(1, " c")], id="nested braces"
+        ),
+        pytest.param(
+            "a = `${`${{a: 1}.a}`}`; // c", [(1, " c")], id="a template in a template"
+        ),
+        pytest.param(
+            "a = `${`${{a: {b: 1}}.a}`}`; // c", [(1, " c")], id="deeper braces"
+        ),
+        pytest.param(
+            "a = `${`${{a: {b: 1}, c: '`'}.a}`}`; // c",
+            [(1, " c")],
+            id="a quote after inner braces",
+        ),
+        pytest.param(
+            "a = `${`${{a: {b: 1}}.a} // c`}`;", [], id="text after inner braces"
+        ),
+        pytest.param("a = /x/ / 2; // c", [(1, " c")], id="a regex divides"),
+        pytest.param("a = /x/; // c", [(1, " c")], id="a regex"),
+        pytest.param("a = /'/; // c", [(1, " c")], id="a quote in a regex"),
+        pytest.param("a = /x/// c", [(1, " c")], id="a comment after a regex"),
+        pytest.param("a = /[/]/; // c", [(1, " c")], id="a slash in a class"),
+        pytest.param("a = /[x]/; // c", [(1, " c")], id="a class closes"),
+        pytest.param("a = /\\//; // c", [(1, " c")], id="an escaped slash"),
+        pytest.param("a = /\\/'/; // c", [(1, " c")], id="an escape then a quote"),
+        pytest.param("a = /x\n// c", [(2, " c")], id="an open regex ends its line"),
+        pytest.param("a = /x", [], id="an open regex at the end"),
+        pytest.param("/'/; // c", [(1, " c")], id="a regex opens the file"),
+        pytest.param(";x / '/; // c'", [], id="a word divides"),
+        pytest.param("return /'/; // c", [(1, " c")], id="a keyword takes a regex"),
+        pytest.param("X = 1; // c", [(1, " c")], id="a capital is a word"),
+        pytest.param("}", [], id="a lone close brace"),
+        pytest.param("'\\", [], id="an escape ends the text in a string"),
+        pytest.param("/\\", [], id="an escape ends the text in a regex"),
+        pytest.param("*/x//", [], id="a regex after a stray close"),
+        pytest.param("*/a''/*[(]\\]", [], id="a class after quotes"),
+        pytest.param('("//*\n// c', [(2, " c")], id="a string opens after a paren"),
+        pytest.param("//*x\n /[**/(", [(1, "*x")], id="a regex after an indent"),
+        pytest.param("return /x/*/c", [], id="a regex before a star"),
+        pytest.param("`/*${a}`", [], id="a template's text before its code"),
+        pytest.param(
+            "/**/ // c", [(1, ""), (1, " c")], id="a line comment after a space"
+        ),
+        pytest.param(
+            'a; "*/" /* c */', [(1, " c ")], id="a close in a string before a block"
+        ),
+    ],
+)
+def test_script_comments(text: str, want: list[tuple[int, str]]) -> None:
+    """Each JavaScript or TypeScript comment, nothing a literal holds."""
+    assert bsup.script_comments(text) == want
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "want"),
+    [
+        pytest.param("a.css", "a {}\n", [], id="css without a comment"),
+        pytest.param("a.CSS", "/* a */", [(1, " a ")], id="an upper-case suffix"),
+        pytest.param("a.css", "a { b: 'c */' } /* d */", [(1, " d ")], id="css quotes"),
+        pytest.param("a.json", '{\n// c\n"/*": 1}', [(2, " c")], id="json"),
+        pytest.param("a.json", "{'// c'}", [(1, " c'}")], id="json has no '"),
+        pytest.param("a.gql", "a\n# c", [(2, " c")], id="graphql"),
+        pytest.param("a.gql", "/* x */", [], id="graphql has no block"),
+        pytest.param("a.gql", "'# c'", [(1, " c'")], id="graphql has no '"),
+        pytest.param("a.gql", '"""\n# c', [], id="an open block string"),
+        pytest.param("a.gql", '"""a"""\n# c', [(2, " c")], id="a block string"),
+        pytest.param(
+            "a.gql", '"""a"""\n"""b"""\n# c', [(3, " c")], id="two block strings"
+        ),
+        pytest.param("a.gql", '""""""\n# c', [(2, " c")], id="an empty block string"),
+        pytest.param("a.gql", '"""x""" # c', [(1, " c")], id="after a block string"),
+        pytest.param("a.json", "X // c", [(1, " c")], id="json: X opens nothing"),
+        pytest.param("a.gql", "X # c", [(1, " c")], id="graphql: X opens nothing"),
+        pytest.param("a.css", "X /* c */", [(1, " c ")], id="css: X opens nothing"),
+        pytest.param("a.css", "XXXX /* c */", [(1, " c ")], id="css: XXXX is code"),
+        pytest.param(
+            "a.json", '// c"', [(1, ' c"')], id="an open line comment at the end"
+        ),
+        pytest.param("a.json", "ab", [], id="json without a comment"),
+        pytest.param(
+            "a.gql",
+            '"""x"""# c',
+            [(1, " c")],
+            id="a comment right after a block string",
+        ),
+        pytest.param(
+            "a.gql", '"""a"""# c\n"""b"""', [(1, " c")], id="the next block string"
+        ),
+        pytest.param("a.css", '"""/*\n(a}"', [], id="css: quotes open strings"),
+        pytest.param("a.css", '"""/*c\\=*/', [], id="css: an escape in a string"),
+    ],
+)
+def test_comments(name: str, text: str, want: list[tuple[int, str]]) -> None:
+    """Each JSON, CSS or GraphQL comment, by the file's extension."""
+    assert bsup.comments(Path(name), text) == want
+
+
 # CSS, JSONC and GraphQL comments, by each one's own syntax.
 def test_css_block_comment_is_found() -> None:
     """CSS has `/* */` only, and its strings are not comments."""
@@ -214,6 +336,11 @@ def test_graphql_hash_comment_is_found() -> None:
 def test_an_extension_biome_is_not_handed_is_passed_over() -> None:
     """The task hands biome only the extensions it parses."""
     assert wide("a.md", "// biome-ignore-all x\n") == NOTHING
+
+
+def test_only_space_and_stars_open_a_line() -> None:
+    """A block's later line opens past space and `*`, and nothing else."""
+    assert wide("a.ts", "/*\nX biome-ignore-all\n*/") == NOTHING
 
 
 # The command: paths on stdin, findings and remedy on stderr.
@@ -282,20 +409,37 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
     assert err == "lint:biome: a.ts: not UTF-8\n"
 
 
-def test_main_in_process(capfd: pytest.CaptureFixture[str]) -> None:
-    """`main` read in-process, so its own lines are measured."""
+def test_a_missing_path_is_passed_over(
+    capfd: pytest.CaptureFixture[str], listed: Callable[[Path, str], None]
+) -> None:
+    """A tracked path gone from the tree does not end the check."""
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "a.ts"
-        path.write_text("// biome-ignore-end x\n")
-        stdin = sys.stdin
-        sys.stdin = io.StringIO(f"{path}\0")
-        try:
-            status = bsup.main([])
-            err = capfd.readouterr().err
-        finally:
-            sys.stdin = stdin
+        root = Path(tmp)
+        (root / "a.ts").write_text("// biome-ignore-all x\n")
+        listed(root, "gone.ts\0a.ts\0")
+        status = bsup.main([])
+        err = capfd.readouterr().err
     assert status == 1
-    assert f"  {path}:1: biome-ignore-end\n" in err
+    assert "  a.ts:1: biome-ignore-all\n" in err
+
+
+def test_help_says_what_it_checks(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` at 80 columns: the usage and what it checks, exit 0."""
+    monkeypatch.setenv("COLUMNS", "80")
+    with pytest.raises(SystemExit) as ended:
+        bsup.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines() == [
+        "usage: belt biome-suppressions [-h]",
+        "",
+        "Check every path on stdin",
+        "",
+        "options:",
+        "  -h, --help  show this help message and exit",
+    ]
 
 
 PACKAGE = '{\n  "name": "fixture",\n  "private": true,\n  "type": "module"\n}\n'

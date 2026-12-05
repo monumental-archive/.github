@@ -73,7 +73,15 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import archives, decoded, findings, rust_api, squash_message, tracked
+from belt import (
+    archives,
+    decoded,
+    findings,
+    rust_api,
+    squash_message,
+    tracked,
+    typed_std,
+)
 from belt.rust_task import NO_CARGO
 
 if TYPE_CHECKING:
@@ -127,7 +135,7 @@ def git(*args: str) -> bytes:
 
     """
     return subprocess.run(
-        [shutil.which("git") or "git", *args], capture_output=True, check=True
+        [typed_std.on_path("git"), *args], capture_output=True, check=True
     ).stdout
 
 
@@ -149,7 +157,10 @@ def cargo_metadata(cargo: str, where: Path | None) -> tuple[int, object]:
 
     """
     done = subprocess.run(
-        [cargo, *METADATA], cwd=where, stdout=subprocess.PIPE, check=False
+        [cargo, *METADATA],
+        cwd=where,
+        stdout=subprocess.PIPE,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
     if done.returncode != 0:
         return done.returncode, None
@@ -222,7 +233,7 @@ def measure(
     say(f"measuring {name} against HEAD^1")
     status = subprocess.run(
         [
-            shutil.which("cargo-semver-checks") or "cargo-semver-checks",
+            typed_std.on_path("cargo-semver-checks"),
             "check-release",
             "-p",
             name,
@@ -232,7 +243,7 @@ def measure(
             "minor",
         ],
         env={**os.environ, "CARGO_TARGET_DIR": str(target)},
-        check=False,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
     ).returncode
     if status == CLEAN:
         verdict.said.append(f"{name}: no break")
@@ -286,7 +297,7 @@ def workspaces(cargo: str, scratch: Path) -> tuple[int, object, object]:
         has no Cargo.toml) and the head's.
 
     """
-    base = scratch / "base"
+    base = scratch / "base"  # pragma: no mutate -- a scratch name only this reads
     base.mkdir()
     archives.extract(git("archive", "HEAD^1"), base)
     status, head = cargo_metadata(cargo, None)
@@ -334,13 +345,19 @@ def judge(cargo: str, scratch: Path) -> int:
     judged_base, judged_head = judged(base_members), judged(head_members)
     verdict = Verdict()
     # In the base's own order, so the verdict reads the same every run.
-    verdict.breaks += [
+    verdict.breaks = [
         (m.name, "judged in the base and not in the head — crate removed or renamed")
         for m in base_members
         if m.name in judged_base and m.name not in judged_head
     ]
     for member in head_members:
-        measure(member, (base_document, judged_base), head, verdict, scratch / "target")
+        measure(
+            member,
+            (base_document, judged_base),
+            head,
+            verdict,
+            scratch / "target",  # pragma: no mutate -- a scratch name only cargo reads
+        )
     snapshots(verdict)
     return say_verdict(verdict)
 
@@ -361,7 +378,11 @@ def main(argv: list[str]) -> int:
     if title is None:
         findings.finding("", UNSET)
         return 1
-    if declared(title, os.environ.get("PR_BODY", "")):
+    body = os.environ.get(
+        "PR_BODY",
+        "",  # pragma: no mutate -- an unset body declares nothing; nor does XXXX
+    )
+    if declared(title, body):
         say("declared breaking, nothing to hold")
         return 0
     count = parents()

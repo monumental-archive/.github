@@ -172,7 +172,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--workflows", nargs="*", default=list[str](), metavar="WORKFLOW"
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     lint = Lint(args.canon)
     surfaces = (
         (lint.yaml, args.yaml),

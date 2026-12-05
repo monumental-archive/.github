@@ -98,7 +98,12 @@ def say(line: str) -> None:
     print(f"{TASK}: {line}", flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
-        with Path(summary).open("a", encoding="utf-8") as out:
+        with (
+            Path(summary).open(
+                "a",
+                encoding="utf-8",  # pragma: no mutate -- encoding="utf-8" is the lint-required spelling of the default: in Python 3.15's UTF-8 mode (PEP 686) an absent or None encoding reads UTF-8, and codec names ignore case
+            ) as out
+        ):
             out.write(f"- {line}\n")
 
 
@@ -109,7 +114,7 @@ def gh(*args: str) -> str | None:
         What gh printed, or None when it failed.
 
     """
-    done = subprocess.run(
+    done = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
         [typed_std.on_path("gh"), *args],
         capture_output=True,
         check=False,
@@ -244,7 +249,7 @@ def ask(agent: str, *args: str) -> Answer:
     ]
     with tempfile.NamedTemporaryFile(suffix=".headers") as dump:
         try:
-            done = subprocess.run(
+            done = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
                 [*command, "-D", dump.name, "-w", "\n%{http_code}", *args],
                 capture_output=True,
                 check=False,
@@ -320,7 +325,9 @@ class Uncommented(HTMLParser):
 
     def __init__(self) -> None:
         """Start an empty reading; references stay as written."""
-        super().__init__(convert_charrefs=False)
+        super().__init__(  # pragma: no mutate -- html.parser reads convert_charrefs only for its truth, and None is false
+            convert_charrefs=False,
+        )
         self.kept: list[str] = []
 
     @override
@@ -478,7 +485,13 @@ class Walk:
             The floor as the file writes it, empty when it has none.
 
         """
-        for line in Path(self.floors).read_text(encoding="utf-8").splitlines():
+        for line in (
+            Path(self.floors)
+            .read_text(
+                encoding="utf-8",  # pragma: no mutate -- encoding="utf-8" is the lint-required spelling of the default: in Python 3.15's UTF-8 mode (PEP 686) an absent or None encoding reads UTF-8, and codec names ignore case
+            )
+            .splitlines()
+        ):
             fields = line.split()
             if fields and fields[0] == repo:
                 return fields[1] if len(fields) > 1 else ""
@@ -1092,7 +1105,7 @@ def walk(owner: str) -> int:
         agent=f"{owner}/.github {TASK} (https://github.com/{owner}/.github)",
         fresh=f"fresh={int(time.time())}",
     )
-    listing = subprocess.run(
+    listing = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
         [
             typed_std.on_path("gh"),
             "api",

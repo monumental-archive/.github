@@ -78,9 +78,12 @@ def count(where: str, report: str) -> tuple[int, int]:
         RefusedError: the report holds no count, or more than one.
 
     """
-    lines = [[*line.split(), ""] for line in report.splitlines()]
-    read = [words[2] for words in lines if words[:2] == ["Condition", "coverage:"]]
-    found = COUNT.fullmatch(read[0]) if len(read) == 1 else None
+    read = [
+        words[2:]
+        for words in map(str.split, report.splitlines())
+        if words[:2] == ["Condition", "coverage:"]
+    ]
+    found = COUNT.fullmatch(read[0][0]) if len(read) == 1 and read[0] else None
     if found is None:
         msg = f"gobco printed no condition count in {where} — a"
         raise RefusedError(msg, [NOTHING_READ])

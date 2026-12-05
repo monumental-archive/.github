@@ -203,13 +203,17 @@ def declared_packages(manifests: list[Path]) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for manifest in manifests:
         try:
-            document = load_json(manifest.read_text(encoding="utf-8"))
+            document = load_json(
+                manifest.read_text(
+                    encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+                )
+            )
         except OSError, UndecodableError:
             continue
         if not is_object(document):
             continue
         for section in MANIFEST_SECTIONS:
-            block = document.get(section, {})
+            block = document.get(section)
             if is_object(block):
                 for package in block:
                     found.setdefault(package, []).append(str(manifest))
@@ -239,7 +243,7 @@ def omissions(
 
 
 def silence_nursery(
-    config: dict[str, object],
+    linter: dict[str, object],
     claimed: set[str],
     domains: Domains,
     nursery: dict[str, str],
@@ -250,15 +254,14 @@ def silence_nursery(
     NOT stop a nursery rule the org named "on" — biome offers no bulk
     switch for nursery, so every one of the 87 is named, and a named rule
     wins. This closes that in the one place the org can: the generated
-    config, where the repository's identity is already known.
+    config, where the repository's identity is already known. `linter`
+    is the generated config's `linter` object, switched in place.
 
     Returns:
-        How many rules were switched off. A `linter`, `rules` or
-        `nursery` that is not an object is refused by `decoded`, naming
-        which.
+        How many rules were switched off. A `rules` or `nursery` that
+        is not an object is refused by `decoded`, naming which.
 
     """
-    linter = as_object(config.get("linter", {}), "linter")
     rules = as_object(linter.get("rules", {}), "linter.rules")
     block = as_object(rules.get("nursery", {}), "linter.rules.nursery")
     silenced = 0
@@ -285,7 +288,7 @@ def is_node_project(resolved: object, name: str) -> bool:
     """
     document = as_object(resolved, name)
     options = as_object(document.get("compilerOptions", {}), f"{name} compilerOptions")
-    types = options.get("types", [])
+    types = options.get("types")
     return is_strings(types) and NODE_TYPES in types
 
 
@@ -339,7 +342,7 @@ def generate(
     linter = as_object(config.get("linter", {}), "linter")
     linter["domains"] = written
     config["linter"] = linter
-    silenced = silence_nursery(config, claimed, domains, nursery)
+    silenced = silence_nursery(linter, claimed, domains, nursery)
     entries = node_overrides(resolved or {})
     if entries:
         overrides = as_array(config.get("overrides", []), "overrides")
@@ -394,7 +397,11 @@ def run(
     claimed: set[str] = set()
     if args.declaration.is_file():
         try:
-            document = load_json(args.declaration.read_text(encoding="utf-8"))
+            document = load_json(
+                args.declaration.read_text(
+                    encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+                )
+            )
         except UndecodableError as bad:
             return complain(
                 f"{args.declaration} is not valid JSON",
@@ -429,7 +436,14 @@ def run(
             "it is tsc --showConfig's own output; re-run the task",
         )
     try:
-        org = as_object(load_json(args.org.read_text(encoding="utf-8")), "the document")
+        org = as_object(
+            load_json(
+                args.org.read_text(
+                    encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+                )
+            ),
+            "the document",
+        )
         config, silenced = generate(org, claimed, domains, nursery, resolved)
     except UndecodableError as bad:
         return complain(
@@ -437,7 +451,10 @@ def run(
             [str(bad)],
             "it is the belt's delivered config; restore it from the canon",
         )
-    args.out.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    args.out.write_text(
+        json.dumps(config, indent=2) + "\n",
+        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+    )
     named = ", ".join(sorted(claimed)) if claimed else "none"
     print(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "

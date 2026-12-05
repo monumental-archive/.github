@@ -69,7 +69,6 @@ class ChildError(Exception):
 
     def __init__(self, status: int) -> None:
         """Keep the child's status."""
-        super().__init__(status)
         self.status = status
 
 
@@ -91,7 +90,7 @@ def start() -> int:
         return 1
     floor = coverage_floor.DEFAULT_PATH
     if not floor.is_file():
-        floor.write_text("", encoding="utf-8")
+        floor.touch()
     return 0
 
 
@@ -101,7 +100,7 @@ def measuring(*args: str, discover: bool = False) -> str:
     Discovery (ORG_COVERAGE_DISCOVER) is set for the call alone.
 
     Returns:
-        Its stdout, trailing newlines dropped, as `$(…)` reads it.
+        Its stdout.
 
     Raises:
         ChildError: the measurement failed, with its status.
@@ -112,7 +111,7 @@ def measuring(*args: str, discover: bool = False) -> str:
         status, out = rust_task.call(coverage_measure.main, [LABEL, *args])
     if status:
         raise ChildError(status)
-    return out.rstrip("\n")
+    return out
 
 
 def legs() -> list[str] | None:
@@ -179,7 +178,10 @@ def main(argv: list[str]) -> int:
         description="coverage:adopt's steps either side of the repository's test",
     )
     parser.add_argument("step", choices=("start", "write"))
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     # The task the steps report for, where mise named none (#1934); the
     # measuring scripts inherit it.
     os.environ.setdefault("MISE_TASK_NAME", LABEL)
