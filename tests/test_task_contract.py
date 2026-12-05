@@ -54,7 +54,7 @@ def shell(task: dict[str, object]) -> str:
     file = task.get("file")
     if isinstance(file, str):
         path = file.replace("{{ env.ORG_BELT_DIR }}", str(support.MISE))
-        return Path(path).read_text(encoding="utf-8")
+        return Path(path).read_text()
     return str(task.get("run", ""))
 
 
@@ -357,14 +357,14 @@ def test_mutants_run_in_their_own_workflow() -> None:
     """
     workflows = BELT.parent / ".github" / "workflows"
     run = re.compile(r"mise run audit:mutants\b")
-    own = (workflows / "repo-mutants.yml").read_text(encoding="utf-8")
+    own = (workflows / "repo-mutants.yml").read_text()
     assert run.search(own) is not None
     for other in sorted(workflows.glob("*.yml")):
         if other.name != "repo-mutants.yml":
-            text = other.read_text(encoding="utf-8")
+            text = other.read_text()
             assert run.search(text) is None
     stub = BELT.parent / "workflow-templates" / "mutants.yml"
-    assert "/.github/workflows/repo-mutants.yml@" in stub.read_text(encoding="utf-8")
+    assert "/.github/workflows/repo-mutants.yml@" in stub.read_text()
 
 
 @pytest.mark.parametrize("lang", leg_files())
@@ -374,9 +374,7 @@ def test_each_language_has_its_own_jobs(lang: str) -> None:
     Each language's jobs are its own tick, shard count and timeout,
     so a red names its language at the job level (owner, #1355).
     """
-    own = (BELT.parent / ".github" / "workflows" / "repo-mutants.yml").read_text(
-        encoding="utf-8"
-    )
+    own = (BELT.parent / ".github" / "workflows" / "repo-mutants.yml").read_text()
     assert f"\n  mutants-{lang}:\n" in own
     assert f"\n  mutants-{lang}-totals:\n" in own
     assert f"MUTANTS_LEG: {lang}\n" in own
@@ -389,7 +387,7 @@ def test_every_leg_is_one_name_of_the_task() -> None:
 
     A leg file nobody runs cannot exist, nor a name of a missing leg.
     """
-    task = support.task_file("audit:mutants").read_text(encoding="utf-8")
+    task = support.task_file("audit:mutants").read_text()
     assert support.launched(task) == ["mutants"]
     assert sorted(mutants.LEGS) == leg_files()
     assert len(mutants.LEGS) == len(set(mutants.LEGS))
@@ -456,10 +454,10 @@ def plant(
     tree = base / name
     (tree / "src" / "pkg").mkdir(parents=True)
     (tree / "tests").mkdir()
-    (tree / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
-    (tree / "src" / "pkg" / "lib.py").write_text(LIB, encoding="utf-8")
-    (tree / "tests" / "__init__.py").write_text("", encoding="utf-8")
-    (tree / "tests" / "test_lib.py").write_text(SUITE, encoding="utf-8")
+    (tree / "src" / "pkg" / "__init__.py").write_text("")
+    (tree / "src" / "pkg" / "lib.py").write_text(LIB)
+    (tree / "tests" / "__init__.py").write_text("")
+    (tree / "tests" / "test_lib.py").write_text(SUITE)
     command = f"{MEASURED} {SUITE_COMMAND}" if measured else SUITE_COMMAND
     stubs = "".join(
         f'[tasks."{n}"]\nfile = "mise-tasks/noop"\n'
@@ -474,16 +472,15 @@ def plant(
     ):
         path = tree / "mise-tasks" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"{OPENING}{body}\n", encoding="utf-8")
+        path.write_text(f"{OPENING}{body}\n")
         path.chmod(0o755)
     (tree / "mise.toml").write_text(
         '[tasks.test]\ndepends = ["test:unit"]\nfile = "mise-tasks/test/_default"\n'
         '[tasks."test:unit"]\nenv = { PYTHONPATH = "src" }\n'
         'file = "mise-tasks/test/unit"\n' + stubs,
-        encoding="utf-8",
     )
     if floor:
-        (tree / ".coverage-floor").write_text(FLOOR, encoding="utf-8")
+        (tree / ".coverage-floor").write_text(FLOOR)
     environ = env()
     for argv in ([GIT, "init", "-q"], [GIT, "add", "-A"]):
         subprocess.run(argv, cwd=tree, env=environ, check=True)
@@ -498,7 +495,7 @@ def runs(tree: Path) -> int:
 
     """
     counter = tree.parent / f"{tree.name}.counter"
-    return len(counter.read_text("utf-8").splitlines()) if counter.exists() else 0
+    return len(counter.read_text().splitlines()) if counter.exists() else 0
 
 
 # The belt's real tasks, run by a real mise in planted trees (#1667).
@@ -537,7 +534,6 @@ def run_mise(
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
-        check=False,
         timeout=600,
     )
 
@@ -609,7 +605,6 @@ def test_measured_reaches_a_file_task(env: support.Env) -> None:
             '#!/bin/sh\nPYTHONPATH=src "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
             ' "${ORG_CANON_DIR:?}/belt" measured python3 -m pytest -q'
             ' -p no:cacheprovider tests && ls "$ORG_COVERAGE_RUN"\n',
-            encoding="utf-8",
         )
         probe.chmod(0o755)
         done = run_mise(tree, "probe", env=env)

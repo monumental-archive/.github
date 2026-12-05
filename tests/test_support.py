@@ -504,7 +504,7 @@ def source_text(path: str) -> str:
         The file's text.
 
     """
-    return (CANON / path).read_text(encoding="utf-8")
+    return (CANON / path).read_text()
 
 
 def listed_test_files() -> list[str]:
@@ -836,7 +836,7 @@ def test_edited_source_runs_from_a_file_of_its_own(
     run = task_run("lint:dco", "#!/usr/bin/env bash\ntrue\n")
     path = Path(run.argv[-1])
     assert path != support.MISE / "tasks" / "lint" / "dco"
-    assert path.read_text(encoding="utf-8") == "#!/usr/bin/env bash\ntrue\n"
+    assert path.read_text() == "#!/usr/bin/env bash\ntrue\n"
     assert path.stat().st_mode & 0o111
 
 
@@ -849,7 +849,7 @@ class Tracked:
         self.root = tmp_path
         for name in ("a.py", "pkg/b.py", "pkg/c.sh", "vendor/v.py", "d.py"):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / name).write_text("x\n", encoding="utf-8")
+            (self.root / name).write_text("x\n")
         self.git("init", "-q")
         self.git("add", ".")
 
@@ -905,14 +905,13 @@ def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
 
     """
     tests.mkdir(parents=True)
-    (tests / "__init__.py").write_text("", encoding="utf-8")
+    (tests / "__init__.py").write_text("")
     shutil.copyfile(support.CANON / "tests" / "support.py", tests / "support.py")
     ran = subprocess.run(
         [sys.executable, "-I", "-c", IMPORT_COPY, str(tests.parent), str(CANON)],
         env=env(**overrides),
         capture_output=True,
         text=True,
-        check=False,
     )
     return ran.stdout + ran.stderr
 
@@ -924,7 +923,7 @@ def test_canon_is_the_repository_git_names_from_mutmuts_copy(
     repo, other = tmp_path / "repo", tmp_path / "other"
     for tree in (repo, other):
         tree.mkdir()
-        (tree / "README.md").write_text("A tree.\n", encoding="utf-8")
+        (tree / "README.md").write_text("A tree.\n")
         track(tree)
     said = imported_copy(repo / "mutants" / "tests", env, GIT_DIR=str(other / ".git"))
     top = repo.resolve()
@@ -971,7 +970,7 @@ class Tool:
     def set_up_test_tool(self, tmp_path: Path) -> None:
         """Plant a directory holding one executable, `planted-tool`."""
         self.bin = tmp_path
-        (self.bin / "planted-tool").write_text("#!/bin/sh\n", encoding="utf-8")
+        (self.bin / "planted-tool").write_text("#!/bin/sh\n")
         (self.bin / "planted-tool").chmod(0o755)
 
 
@@ -1129,10 +1128,10 @@ def test_a_stub_replaces_its_link_and_keeps_the_mode(
     assert mode & 0o100, f"{name} is not executable in the belt"
     belt_dir = belt(belt_state.tmp / "belt", stubs={name: "stub\n", "new.txt": "new\n"})
     assert not (belt_dir / name).is_symlink()
-    assert (belt_dir / name).read_text(encoding="utf-8") == "stub\n"
+    assert (belt_dir / name).read_text() == "stub\n"
     assert mode == (belt_dir / name).stat().st_mode & 0o7777
-    assert real.read_text(encoding="utf-8") != "stub\n"
-    assert (belt_dir / "new.txt").read_text(encoding="utf-8") == "new\n"
+    assert real.read_text() != "stub\n"
+    assert (belt_dir / "new.txt").read_text() == "new\n"
 
 
 def test_a_stub_never_writes_the_canon(belt_state: Belt, plant: support.Plant) -> None:
@@ -1144,7 +1143,7 @@ def test_a_stub_never_writes_the_canon(belt_state: Belt, plant: support.Plant) -
     )
     assert dest != CANON
     assert not (dest / "mise" / "config.toml").is_symlink()
-    assert (dest / "mise" / "config.toml").read_text(encoding="utf-8") == "stub\n"
+    assert (dest / "mise" / "config.toml").read_text() == "stub\n"
     assert before == real.read_bytes()
 
 
@@ -1157,13 +1156,13 @@ def test_a_file_added_to_the_belt_appears_unasked(
     """A new helper, or a new sibling a script starts, needs no row change."""
     scratch = belt_state.tmp / "canon"
     (scratch / "mise").mkdir(parents=True)
-    (scratch / "mise" / "a.py").write_text("x\n", encoding="utf-8")
+    (scratch / "mise" / "a.py").write_text("x\n")
     git(scratch, "init", "-q", env=env)
     git(scratch, "add", ".", env=env)
     monkeypatch.setattr(support, "CANON", scratch)
     before = belt(belt_state.tmp / "before")
     (scratch / "mise" / "sub").mkdir()
-    (scratch / "mise" / "sub" / "b.sh").write_text("x\n", encoding="utf-8")
+    (scratch / "mise" / "sub" / "b.sh").write_text("x\n")
     git(scratch, "add", ".", env=env)
     after = belt(belt_state.tmp / "after")
     found: list[str] = sorted(str(p.relative_to(before)) for p in before.rglob("*.*"))

@@ -80,7 +80,7 @@ def plant_canon(tree: Path, *also: str, canon: support.Canon) -> None:
 
 def write(cwd: Path, name: str) -> None:
     """Write a one-line file named for its content."""
-    (cwd / name).write_text(f"{name}\n", encoding="utf-8")
+    (cwd / name).write_text(f"{name}\n")
 
 
 class PrePushGate:
@@ -99,7 +99,7 @@ class PrePushGate:
 
         stubs = self.root / "bin"
         stubs.mkdir()
-        (stubs / "mise").write_text(STUB_MISE, encoding="utf-8")
+        (stubs / "mise").write_text(STUB_MISE)
         (stubs / "mise").chmod(0o755)
 
         environ = self.make_env()
@@ -157,7 +157,6 @@ class PrePushGate:
             env=self.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     def commit(self, cwd: Path, message: str) -> None:
@@ -178,9 +177,7 @@ class PrePushGate:
         seed = self.root / "seed"
         self.git(self.root, "init", "-q", "--bare", "-b", "main", str(remote))
         self.git(self.root, "init", "-q", "-b", "main", str(seed))
-        (seed / "lefthook.yml").write_text(
-            consumer_config(self.canon, source_dir), encoding="utf-8"
-        )
+        (seed / "lefthook.yml").write_text(consumer_config(self.canon, source_dir))
         write(seed, "kept.txt")
         write(seed, "doomed.txt")
         self.commit(seed, "seed")
@@ -199,7 +196,6 @@ class PrePushGate:
             env=self.env,
             capture_output=True,
             text=True,
-            check=False,
         )
         assert done.returncode == 0, done.stdout + done.stderr
 
@@ -218,7 +214,7 @@ class PrePushGate:
         output = done.stdout + done.stderr
         assert done.returncode == 0, output
         assert self.marker.exists(), f"the gate never ran:\n{output}"
-        assert self.marker.read_text(encoding="utf-8") == GATE_RAN, output
+        assert self.marker.read_text() == GATE_RAN, output
 
 
 @fixture
@@ -325,7 +321,7 @@ def test_a_consumer_planting_its_own_script_still_gets_the_gate(
     pre_push_gate.git(clone, "switch", "-q", "-c", "planted")
     own = clone / ".lefthook" / "pre-push" / "ci.sh"
     own.parent.mkdir(parents=True)
-    own.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    own.write_text("#!/usr/bin/env bash\nexit 0\n")
     own.chmod(0o755)
     pre_push_gate.commit(clone, "plant a script")
     pre_push_gate.assert_gated(pre_push_gate.push(clone, "origin", "planted"))
@@ -346,14 +342,12 @@ def test_a_worktree_on_another_canon_ref_cannot_evict_the_gate(
     clone = pre_push_gate.consumer()
     other = pre_push_gate.root / "other"
     pre_push_gate.git(clone, "worktree", "add", "-q", "-b", "other", str(other))
-    (other / "lefthook.yml").write_text(
-        consumer_config(pre_push_gate.canon, ref="v2"), encoding="utf-8"
-    )
+    (other / "lefthook.yml").write_text(consumer_config(pre_push_gate.canon, ref="v2"))
     pre_push_gate.commit(other, "pin v2")
     pre_push_gate.git(clone, "switch", "-q", "-c", "evicted")
     write(clone, "new.txt")
     pre_push_gate.commit(clone, "add")
     pre_push_gate.env["PREPUSH_EVICT"] = str(other)
     pre_push_gate.assert_gated(pre_push_gate.push(clone, "origin", "evicted"))
-    cache = (pre_push_gate.root / "marker.cache").read_text(encoding="utf-8")
+    cache = (pre_push_gate.root / "marker.cache").read_text()
     assert cache == "canon-v2\n"

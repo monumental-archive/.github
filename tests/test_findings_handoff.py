@@ -266,7 +266,7 @@ def plant(check: str, report: str) -> list[str]:
         root = Path(tmp)
         (root / WORKFLOWS).mkdir(parents=True)
         (root / WORKFLOWS / "planted.yml").write_text(
-            PLANTED.format(check=check, report=report), encoding="utf-8"
+            PLANTED.format(check=check, report=report)
         )
         return problems(root)
 

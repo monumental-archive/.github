@@ -144,7 +144,6 @@ class BashEnvRows:
             text=True,
             encoding="utf-8",
             env=self.make_env(PYTHONUTF8="1", **env) | given,
-            check=False,
             cwd=self.root,
         )
 
@@ -176,7 +175,7 @@ def probe(argv: list[str], *, ssh: bool, env: support.Env) -> str:
     if ssh:
         environ["SSH_CLIENT"] = "192.0.2.1 50000 22"
         done = subprocess.run(
-            argv, env=environ, input="", capture_output=True, text=True, check=False
+            argv, env=environ, input="", capture_output=True, text=True
         )
     else:
         near, far = socket.socketpair()
@@ -187,7 +186,6 @@ def probe(argv: list[str], *, ssh: bool, env: support.Env) -> str:
                 stdin=far.fileno(),
                 capture_output=True,
                 text=True,
-                check=False,
             )
     assert "SHLVL" not in environ
     return done.stdout.strip()
@@ -218,7 +216,7 @@ def test_a_body_and_its_child_bash_have_the_writer(
     assert done.stderr == PRINTED
     records = [
         decoded.as_object(decoded.load_json(line), "a record")
-        for line in bash_env_rows.file.read_text(encoding="utf-8").splitlines()
+        for line in bash_env_rows.file.read_text().splitlines()
     ]
     assert records == EXPECTED
 
@@ -258,8 +256,8 @@ def run_planted(
     """
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / "planted.sh").write_text(PLANTED, encoding="utf-8")
-        (root / "child.sh").write_text(CHILD, encoding="utf-8")
+        (root / "planted.sh").write_text(PLANTED)
+        (root / "child.sh").write_text(CHILD)
         given = make_env(PYTHONUTF8="1", ORG_FINDINGS="", **env)
         if "MISE_TASK_NAME" not in env:
             assert "MISE_TASK_NAME" not in given
@@ -275,7 +273,6 @@ def run_planted(
             text=True,
             encoding="utf-8",
             env=given,
-            check=False,
             cwd=root,
         )
 
