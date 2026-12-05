@@ -216,6 +216,7 @@ def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> str:
     """
     done = subprocess.run(
         argv,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         text=True,
         env=env,
@@ -625,7 +626,7 @@ def lcov_percent(report: Path) -> str:
         return ""
     found = hit = 0
     for line in text.splitlines():
-        key, _, value = line.partition(":")
+        key, _, value = line.partition(":")  # pragma: no mutate -- one colon per line
         if key in {"LF", "LH"} and value.strip().isdecimal():
             if key == "LF":
                 found += int(value)
@@ -992,7 +993,7 @@ def python_leg(leg: Leg) -> list[str]:
             "that reads nothing must not become a floor",
         )
         raise RedError from err
-    summary = leg.out / "coverage.json"
+    summary = leg.out / "coverage.json"  # pragma: no mutate -- only coverage reads it
     py_report(python, "json", rc, "--quiet", "-o", str(summary))
     document = json_file(summary)
     summary.unlink(missing_ok=True)
@@ -1125,9 +1126,7 @@ def measure(leg: Leg) -> list[str]:
 
     """
     facts = tree_facts()
-    lines: list[str] = []
-    if has("go.mod"):
-        lines += go_leg(leg)
+    lines = go_leg(leg) if has("go.mod") else []
     if has("Cargo.toml"):
         lines += rust_leg(leg)
     if facts.python_test:

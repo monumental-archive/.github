@@ -1665,3 +1665,45 @@ def test_the_help_names_the_command_and_its_label(
         out
     )
     assert "the caller's name" in out
+
+
+# No run named: a directory of the run's name in the tree is not read.
+
+
+def test_no_run_reads_no_go_directory_in_the_tree(row: Row) -> None:
+    """ORG_COVERAGE_RUN unset: the tree's own go/ is not the run's counters."""
+    go_row(row)
+    row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
+    row.monkeypatch.delenv("ORG_COVERAGE_RUN")
+    (row.tree / "go").mkdir()
+    (row.tree / "go" / "covcounters.x").touch()
+    status, out, err = row.main()
+    assert (status, out) == (1, "")
+    assert err.startswith(f"{LABEL}: the test task ran no measured Go")
+
+
+def test_no_run_reads_no_python_run_in_the_tree(row: Row) -> None:
+    """ORG_COVERAGE_RUN unset: the tree's coverage.rc and data are not a run."""
+    py_row(row)
+    row.monkeypatch.delenv("ORG_COVERAGE_RUN")
+    (row.tree / "python").mkdir()
+    (row.tree / "python" / ".coverage.1").touch()
+    (row.tree / "coverage.rc").touch()
+    status, out, err = row.main()
+    assert (status, out) == (0, "")
+    assert err.startswith(f"{LABEL}: python: the test run measured no Python")
+
+
+def test_no_run_reads_no_typescript_directory_in_the_tree(row: Row) -> None:
+    """ORG_COVERAGE_RUN unset: the tree's typescript/ is not a vitest run."""
+    ts_row(row)
+    row.monkeypatch.delenv("ORG_COVERAGE_RUN")
+    task = row.tree / "typescript" / "test"
+    task.mkdir(parents=True)
+    (task / "coverage-summary.json").write_text(
+        '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}', encoding="utf-8"
+    )
+    (task / "lcov.info").write_text("TS\n", encoding="utf-8")
+    status, out, err = row.main()
+    assert (status, out) == (0, "")
+    assert err.startswith(f"{LABEL}: typescript: the test run measured no TypeScript")
