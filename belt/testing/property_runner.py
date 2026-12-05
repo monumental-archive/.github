@@ -118,7 +118,7 @@ def workers(environ: dict[str, str]) -> int:
 
     """
     named = environ.get(WORKERS, "")
-    if named.isdigit() and int(named) > 0:
+    if named.isdecimal() and int(named) > 0:
         return int(named)
     return min(os.cpu_count() or 1, MAX_WORKERS)
 
@@ -162,7 +162,9 @@ def run(
     seed = None
     if profile == "audit":
         given = environ.get(SEED, "")
-        seed = int(given) if given.isdigit() else random.SystemRandom().getrandbits(64)
+        seed = (
+            int(given) if given.isdecimal() else random.SystemRandom().getrandbits(64)
+        )
         print(f"{label}: seed {seed} (reproduce: {SEED}={seed})", flush=True)
     # Hypothesis's pytest plugin writes a patch of every failing example
     # under its storage directory, `.hypothesis` in the working tree by

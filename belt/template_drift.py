@@ -104,8 +104,8 @@ def pinned(texts: list[str], canon: str) -> list[str]:
     shas: set[str] = set()
     for text in texts:
         for match in pin.finditer(text):
-            found = HEX.finditer(typed_std.group(match) or "")
-            shas.update(typed_std.group(sha) or "" for sha in found)
+            found = HEX.finditer(typed_std.required(match))
+            shas.update(typed_std.required(sha) for sha in found)
     return sorted(shas)
 
 
@@ -118,8 +118,8 @@ def version_key(tag: str) -> list[tuple[int, int, str]]:
     """
     key: list[tuple[int, int, str]] = []
     for found in RUNS.finditer(tag):
-        run = typed_std.group(found) or ""
-        key.append((0, int(run), "") if run.isdigit() else (1, 0, run))
+        run = typed_std.required(found)
+        key.append((0, int(run), "") if run.isdecimal() else (1, 0, run))
     return key
 
 

@@ -54,7 +54,7 @@ def key(version: str) -> list[tuple[int, str]]:
 
     """
     return [
-        (int(part), "") if part.isdigit() else (-1, part)
+        (int(part), "") if part.isdecimal() else (-1, part)
         for part in map(str, PART.split(version))
         if part
     ]

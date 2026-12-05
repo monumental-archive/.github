@@ -139,7 +139,7 @@ def version_key(tag: str) -> tuple[int, ...]:
         The tag's numbers, in order.
 
     """
-    digits = "".join(c if c.isdigit() else " " for c in tag)
+    digits = "".join(c if c.isdecimal() else " " for c in tag)
     return tuple(int(n) for n in digits.split())
 
 

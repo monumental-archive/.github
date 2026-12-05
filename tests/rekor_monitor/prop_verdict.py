@@ -196,7 +196,7 @@ def test_table_holds(leg: Leg) -> None:
         facts["judged"] = judged
     report = verdict.Report(facts, leg["found"], missing)
     red, why = verdict.judge(code, report, saved=leg["saved"])
-    if not code.isdigit():
+    if not code.isdecimal():
         expected = True
         assert why == verdict.KILLED
     elif not leg["saved"] or missing or leg["found"]:

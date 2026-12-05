@@ -441,9 +441,7 @@ def test_calls(code: str) -> list[list[tuple[int, int]]]:
     """
     calls = []
     for match in TEST_CALL.finditer(code):
-        chain: list[str] = re.findall(
-            r"[A-Za-z_$][\w$]*", typed_std.group(match, 1) or ""
-        )
+        chain: list[str] = re.findall(r"[A-Za-z_$][\w$]*", typed_std.required(match, 1))
         at = match.end() - 1
         args, after = arguments_of(code, at)
         for _ in range(sum(member in CURRIED for member in chain)):
@@ -531,8 +529,8 @@ def lint_findings(files: list[str]) -> list[str]:
         if not PROPERTY.search(name):
             for number, line in enumerate(text.splitlines(), 1):
                 findings.extend(
-                    f"{name}:{number}: imports {typed_std.group(match, 1)} but is not a"
-                    " *.prop.test.{ts,tsx,mts,cts} file"
+                    f"{name}:{number}: imports {typed_std.required(match, 1)}"
+                    " but is not a *.prop.test.{ts,tsx,mts,cts} file"
                     for match in IMPORT.finditer(line)
                 )
             continue

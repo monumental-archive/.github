@@ -92,14 +92,15 @@ def entries(listing: object) -> list[Entry]:
 def digits(text: str) -> bool:
     """Say whether text is a run of ASCII digits.
 
-    `str.isdigit` also accepts `²` and other digits `int()` refuses
-    (#1555: a version `²` raised ValueError), and no major spells one.
+    `str.isdecimal` alone also accepts `٣` and the other non-ASCII
+    decimal digits, and no major spells one (#1555: a version `²`
+    passed `isdigit` and `int()` raised ValueError).
 
     Returns:
         True for one or more of 0-9 and nothing else.
 
     """
-    return text.isascii() and text.isdigit()
+    return text.isascii() and text.isdecimal()
 
 
 def pinned(listing: list[Entry]) -> tuple[dict[int, Entry], list[str]]:

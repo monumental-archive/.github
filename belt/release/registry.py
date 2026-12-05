@@ -296,7 +296,7 @@ def buildx_floor(version_output: str) -> None:
     line = version_output.splitlines()[0] if version_output else ""
     found = re.search(r"(\d+)\.(\d+)\.\d+", line)
     have = (
-        (int(typed_std.group(found, 1) or "0"), int(typed_std.group(found, 2) or "0"))
+        (int(typed_std.required(found, 1)), int(typed_std.required(found, 2)))
         if found
         else None
     )

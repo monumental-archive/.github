@@ -2051,10 +2051,10 @@ def test_a_go_run_still_finding_at_the_end_says_so() -> None:
 
 @pytest.mark.parametrize(
     ("duration", "secs"),
-    [("9s", 9), ("1m3s", 63), ("1h0m2s", 3602), ("2.9s", 2), ("ms", 0)],
+    [("9s", 9), ("1m3s", 63), ("1h0m2s", 3602), ("2.9s", 2), ("ms", 0), ("²s", 0)],
 )
 def test_a_go_duration_is_read_in_whole_seconds(duration: str, secs: int) -> None:
-    """Hours, minutes and seconds, a fraction cut off."""
+    """Hours, minutes and seconds, a fraction cut off; `²` no digit (#2422)."""
     assert fuzz_search.seconds(duration) == secs
 
 

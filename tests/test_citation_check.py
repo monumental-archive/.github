@@ -18,6 +18,7 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 
 import subprocess
 import sys
+import tempfile
 from typing import TYPE_CHECKING
 
 import pytest
@@ -325,3 +326,81 @@ def test_not_utf8_is_an_error(
     err = capfd.readouterr().err
     same(status, citation_check.EXIT_ERROR)
     assert err.startswith(f"{TASK}: {rel}: cannot be read as UTF-8:"), err
+
+
+# The leg's survivors, killed in this process (#1872).
+DRIFT = (
+    "lint:citation: CITATION.cff drifted from its sources — edit"
+    " REUSE.toml (or the human fields) and run fix:citation"
+)
+
+
+def test_drift_is_red_in_process(
+    citation_state: Citation,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """The diff on stdout, the finding on stderr, no render left behind."""
+    scratch = tmp_path_factory.mktemp("scratch")
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    drifted = source("CITATION.cff").replace("license: 0BSD", "license: MIT")
+    citation_state.sources(drifted)
+    citation_state.enter(monkeypatch)
+    status = citation_check.main([])
+    out, err = capfd.readouterr()
+    same(status, citation_check.EXIT_RED)
+    diff = out.splitlines()
+    same(diff[0].split("\t")[0], "--- CITATION.cff")
+    assert "-license: MIT" in diff
+    assert "+license: 0BSD" in diff
+    same(err.splitlines(), [DRIFT])
+    same(list(scratch.iterdir()), [])
+
+
+def test_a_request_after_a_comment_line_is_named(
+    citation_state: Citation,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each line is judged alone, so a comment above hides nothing."""
+    rel = citation_state.plant(".github/workflows/a.yml", "# release\n" + MINT)
+    citation_state.enter(monkeypatch)
+    status = citation_check.main([rel])
+    out, err = capfd.readouterr()
+    same((status, out), (citation_check.EXIT_RED, ""))
+    same(err.splitlines()[1], f"  {rel}")
+
+
+def test_a_git_dir_naming_another_repository_moves_nothing(
+    citation_state: Citation,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """A hook's GIT_DIR naming another repository moves nothing (#2013)."""
+    citation_state.sources(source("CITATION.cff"))
+    other = tmp_path_factory.mktemp("other")
+    init = [GIT, "init", "-q"]
+    subprocess.run(init, cwd=other, env=citation_state.env, check=True)
+    citation_state.enter(monkeypatch)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    status = citation_check.main([])
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same(out.splitlines(), ["lint:citation: CITATION.cff agrees with REUSE.toml"])
+
+
+def test_help_names_the_command_and_its_argument(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Its prog, its description, and its argument's metavar and help."""
+    with pytest.raises(SystemExit) as ended:
+        citation_check.main(["--help"])
+    same(ended.value.code, 0)
+    said = " ".join(capfd.readouterr().out.split())
+    assert said.startswith(
+        "usage: belt citation-check [-h] [FILE ...]"
+        " Check the tree's citation against its sources "
+    ), said
+    assert " FILE the tracked files, to find what requests minting " in said, said

@@ -448,3 +448,57 @@ def test_a_bad_call_is_a_usage_error(
         same(ended.value.code, canon_pins.EXIT_ERROR)
         assert err.startswith("usage: belt canon-pins "), err
         same(err.splitlines()[-1], f"belt canon-pins: error: {error}")
+
+
+# The leg's survivors, killed in this process (#1872).
+def test_each_tagged_config_counts_once(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two lefthook remotes and two presets on tags: four references."""
+    hooks = (
+        planted.plant("lefthook.yml", hook("v1.76.0")),
+        planted.plant("sub/lefthook.yml", hook("v1.76.0")),
+    )
+    tagged = f'["github>{CANON}#v1.2.3"]\n'
+    presets = (
+        planted.plant("renovate.json", tagged),
+        planted.plant(".github/renovate.json", tagged),
+    )
+    planted.enter(monkeypatch)
+    status = canon_pins.main(planted.surfaces(hooks=hooks, presets=presets))
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same(out.splitlines(), ok(4))
+
+
+def test_an_option_left_out_lists_nothing(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No option at all, or only one: the others read as empty lists."""
+    rel = planted.plant("a.yml", steps(PIN))
+    planted.enter(monkeypatch)
+    status = canon_pins.main([CANON])
+    out, err = capfd.readouterr()
+    same((status, err), (0, ""))
+    same(out.splitlines(), SKIPPED)
+    status = canon_pins.main([CANON, "--yaml", rel])
+    out, err = capfd.readouterr()
+    same((status, err), (0, ""))
+    same(out.splitlines(), ok(1))
+
+
+def test_help_names_the_command_and_its_options(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Its prog, its description, and each option's metavar."""
+    with pytest.raises(SystemExit) as ended:
+        canon_pins.main(["--help"])
+    same(ended.value.code, 0)
+    said = " ".join(capfd.readouterr().out.split())
+    usage = (
+        "usage: belt canon-pins [-h] [--yaml [YAML ...]]"
+        " [--lefthook [LEFTHOOK ...]] [--renovate [RENOVATE ...]]"
+        " [--workflows [WORKFLOW ...]] OWNER/REPO"
+        " Check every canon reference on the four surfaces "
+    )
+    assert said.startswith(usage), said

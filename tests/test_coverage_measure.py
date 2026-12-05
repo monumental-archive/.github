@@ -443,6 +443,22 @@ def test_majors_are_sorted_once_each_and_names_kept(
     assert surface.target_directory == "/w/target"
 
 
+def test_a_major_int_refuses_is_skipped(
+    row: Row, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`²` is a digit `int()` refuses: no major, the extension kept (#2422)."""
+    row.tracks("Cargo.toml")
+    row.stub(
+        "cargo",
+        'echo \'{"workspace_root": "/w", "target_directory": "/w/target"}\'\n',
+    )
+    records = "crate\text@1.0.0\tpgrx\t²,17\tcrates/ext"
+    monkeypatch.setattr(rust_task, "call", Answer((0, f"{records}\n")))
+    surface = coverage_measure.pgrx_surface()
+    assert surface.majors == ["17"]
+    assert surface.names == ["ext"]
+
+
 def test_each_extension_leaves_the_report_its_metacharacters_escaped() -> None:
     """A nested extension by directory, the root one by its targets."""
     surface = coverage_measure.Surface(
@@ -462,6 +478,13 @@ def test_lines_found_and_hit_sum_over_every_file(tmp_path: Path) -> None:
     report.write_text("SF:a\nLF:13\nLH:8\nSF:b\nLF:0\nLH:0\nDA:1,1\n", "utf-8")
     assert coverage_measure.lcov_percent(report) == "61.53846153846154"
     assert not coverage_measure.lcov_percent(tmp_path / "none")
+
+
+def test_a_count_int_refuses_is_ignored(tmp_path: Path) -> None:
+    """`²` is a digit `int()` refuses: its line is skipped (#2422)."""
+    report = tmp_path / "lcov.info"
+    report.write_text("SF:a\nLF:²\nLF:4\nLH:1\n", "utf-8")
+    assert coverage_measure.lcov_percent(report) == "25"
 
 
 # pgrx: `belt pgrx-test measure`'s own lines kept, the rest to stderr.

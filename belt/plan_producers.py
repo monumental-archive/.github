@@ -177,7 +177,7 @@ def markers(text: str) -> tuple[list[tuple[str, str]], list[str]]:
         found = MARKER.match(line)
         if not found:
             continue
-        words = (typed_std.group(found, "rest") or "").split()
+        words = typed_std.required(found, "rest").split()
         if len(words) != MARKER_WORDS:
             malformed.append(line.strip())
             continue
@@ -204,10 +204,10 @@ def emitted(text: str, policy: Policy | None = None) -> set[str]:
     for line in text.splitlines():
         found = ENV_PREFIX.match(line)
         if found:
-            env.add((typed_std.group(found, "prefix") or "").strip("\"'"))
-        jq.update(typed_std.group(hit, "prefix") or "" for hit in JQ_DOC.finditer(line))
+            env.add(typed_std.required(found, "prefix").strip("\"'"))
+        jq.update(typed_std.required(hit, "prefix") for hit in JQ_DOC.finditer(line))
         called.update(
-            typed_std.group(hit, "klass") or "" for hit in STELE_PLAN.finditer(line)
+            typed_std.required(hit, "klass") for hit in STELE_PLAN.finditer(line)
         )
     planned = obligations(policy) if policy is not None else set()
     stele = {prefix for klass, prefix in planned if klass in called}

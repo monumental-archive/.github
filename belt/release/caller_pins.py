@@ -132,7 +132,7 @@ def parse_majors(spec: str) -> list[int] | None:
     for m in value if decoded.is_array(value) else [value]:
         if isinstance(m, int) and not isinstance(m, bool):
             majors.append(m)
-        elif isinstance(m, str) and m.isascii() and m.isdigit():
+        elif isinstance(m, str) and m.isascii() and m.isdecimal():
             majors.append(int(m))
         else:
             return None

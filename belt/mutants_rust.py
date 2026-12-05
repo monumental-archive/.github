@@ -206,7 +206,7 @@ def entries(text: str) -> list[Entry]:
     for number, line in enumerate(lines_of(text), start=1):
         match = KEY_LINE.match(line)
         if match:
-            key = typed_std.group(match, 1) or ""
+            key = typed_std.required(match, 1)
             rest = OPENING.sub("", line, count=1)
             if QUOTED.match(rest):
                 opening = "an entry on the opening line"
@@ -342,7 +342,7 @@ def records_in(path: str, text: str) -> list[Record]:
         if not mark:
             continue
         match = RECORD.match(after.strip())
-        mutation = typed_std.group(match, "mutation") if match else None
+        mutation = typed_std.required(match, "mutation") if match else None
         reason = typed_std.group(match, "reason") if match else None
         found.append(
             Record(
@@ -436,7 +436,7 @@ def unmatched(found: Sequence[Record], names: Sequence[str]) -> list[str]:
     for name in names:
         match = NAME.match(name)
         if match:
-            population.add(typed_std.group(match, "path"))
+            population.add(typed_std.required(match, "path"))
     reds = []
     for r in found:
         if r.path not in population:

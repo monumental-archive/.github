@@ -9,9 +9,12 @@ member with none planted.
 
 Each branch is a row asserting its message: the six preconditions, a
 stele that could not judge, a refused document, an identity that
-cannot be read, a member the walk could not read, the three reds
-(undeclared, unlisted, gaps) each its own finding, the opt-out row
-that excuses one gap and the one that does not, and the clean walk.
+cannot be read, one member and then every member the walk could not
+read, the three reds (undeclared, unlisted, gaps) each its own finding
+and undeclared alone still red, a gap naming every workflow that meets
+it, the opt-out row that excuses one gap and the one that does not,
+the clean walk, the `gh api` asked per member, and the help. One row
+judges directly: an unread member does not end the judging.
 Two rows run the task file itself: its canon-only guard, then the
 command.
 """
@@ -25,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_adoption
+from belt import adoption_population, audit_adoption
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -49,6 +52,7 @@ CANON_STUBS = [
 ]
 
 GH_STUB = f"""#!{BASH}
+echo "$*" >> "${{STUBS}}/gh.argv"
 repo="${{2#repos/*/}}"
 repo="${{repo%%/*}}"
 [[ -f ${{STUBS}}/${{repo}}.workflows ]] || exit 1
@@ -266,6 +270,41 @@ def test_a_clean_org_passes_and_counts(org: Planted) -> None:
     assert argv == f"derive population --policy slsa/assert-policy.json --org {OWNER}\n"
 
 
+def test_gh_is_asked_for_each_members_workflows(org: Planted) -> None:
+    """One `gh api` per member, in the document's order, naming the org."""
+    done = org.run_audit()
+    assert done.returncode == 0, done.stderr
+    argv = (org.stubs / "gh.argv").read_text(encoding="utf-8").splitlines()
+    assert argv == [
+        f"api repos/{OWNER}/{repo}/contents/.github/workflows --jq .[].name"
+        for repo in ("app", "canon")
+    ]
+
+
+def test_the_help_says_what_the_walk_checks(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the docstring's first line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        audit_adoption.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0].startswith("usage: belt audit-adoption "), said[0]
+    assert "Every org repository carries what its membership makes applicable." in said
+
+
+def test_an_unread_member_does_not_end_the_judging() -> None:
+    """Judging skips an unread member and goes on to the next."""
+    pop = adoption_population.load(json.dumps(document(member("app"), member("canon"))))
+    walk = audit_adoption.Walk()
+    walk.judge(pop, {"canon": set(CANON_STUBS)}, "canon", [])
+    none: list[str] = []
+    assert (walk.checked, walk.gaps) == (4, none)
+
+
 def test_an_untracked_roster_is_red(org: Planted) -> None:
     """The roster IS the population: missing, it reds (#693, #738)."""
     org.git("rm", "-q", "--cached", "slsa/assert-policy.json")
@@ -371,6 +410,20 @@ def test_a_member_the_walk_cannot_read_cannot_judge(org: Planted) -> None:
     assert "population gaps" not in done.stderr
 
 
+def test_every_unread_member_is_named(org: Planted) -> None:
+    """Two members unread: both named, space-separated."""
+    for repo in ("app", "canon"):
+        (org.stubs / f"{repo}.workflows").unlink()
+    org.red(f"{TASK}: CANNOT_JUDGE — could not read .github/workflows in: app canon")
+
+
+def test_an_undeclared_repo_alone_is_red(org: Planted) -> None:
+    """In the org and not in the roster, and nothing else: still exit 1."""
+    org.population(document(undeclared=["stray"]), rc=1)
+    done = org.red(f"{TASK}: in the org and NOT in the roster:", "  stray")
+    assert "declared in the roster" not in done.stderr
+
+
 def test_a_disagreeing_roster_names_both_directions(org: Planted) -> None:
     """A disagreeing roster (exit 1): no members, each direction its own red."""
     org.population(document(undeclared=["stray"], unlisted=["gone"]), rc=1)
@@ -421,6 +474,15 @@ def test_a_gap_and_an_undeclared_repo_are_both_named(org: Planted) -> None:
     done = org.red(f"{TASK}: in the org and NOT in the roster:", "  stray")
     assert f"{TASK}: population gaps:" in done.stderr.splitlines()
     assert GAP in done.stderr.splitlines()
+
+
+def test_a_gap_names_every_workflow_that_meets_it(org: Planted) -> None:
+    """An artifact two names satisfy lists both, `|`-joined."""
+    org.workflows("app", *[name for name in APP_STUBS if name != "ci.yml"])
+    org.red(
+        f"{TASK}: population gaps:",
+        "  app: missing ci (no workflow named ci.yml|gate.yml) and no opt-out row",
+    )
 
 
 def test_a_dated_opt_out_row_excuses_one_gap(org: Planted) -> None:
