@@ -132,3 +132,16 @@ def test_an_answer_that_is_not_json_is_red() -> None:
     said = owner.verdict("{", CANON_WEARER)
     assert said is not None
     assert said.startswith("the issuer's answer is not JSON: ")
+
+
+# The entry as read, field by field (#1872).
+def test_an_entry_with_no_id_is_project_question_mark() -> None:
+    """The finding names `?` where the entry carries no id."""
+    assert owner.Entry.of({"repo_url": CANON_WEARER}).project == "?"
+
+
+def test_a_repo_url_that_is_not_a_string_is_none() -> None:
+    """A number where the URL belongs binds the entry to nothing."""
+    assert owner.Entry.of({"id": 14058, "repo_url": 14058}) == owner.Entry(
+        project="14058", repo_url=None
+    )
