@@ -16,12 +16,9 @@ Imported, never run; stdlib only.
 
 from __future__ import annotations
 
-import contextlib
-import io
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,7 +26,7 @@ from belt import cargo_workspace, findings, gate_surface, pgrx_env, pgrx_postgre
 from belt.tree import MISE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
     from belt.gate_surface import Crate
 
@@ -87,34 +84,6 @@ def output(argv: Sequence[str], stdin: str = "") -> tuple[int, str]:
     return done.returncode, done.stdout
 
 
-def call(
-    command: Callable[[list[str]], int], argv: list[str], stdin: str = ""
-) -> tuple[int, str]:
-    """Call a belt command's `main` in this process, reading what it prints.
-
-    A belt helper never starts another as a process (#2177): the call is
-    this process's, so coverage and mutation see it. `stdin` is what the
-    command reads, its stderr is this process's, and a `SystemExit` (an
-    argparse usage error) is its status.
-
-    Returns:
-        Its status and its standard output.
-
-    """
-    out = io.StringIO()
-    saved = sys.stdin
-    sys.stdin = io.StringIO(stdin)
-    try:
-        with contextlib.redirect_stdout(out):
-            try:
-                status = command(argv)
-            except SystemExit as exc:
-                status = exc.code if isinstance(exc.code, int) else 1
-    finally:
-        sys.stdin = saved
-    return status, out.getvalue()
-
-
 def features() -> list[str]:
     """Take the features every crate is compiled with.
 
@@ -165,8 +134,9 @@ def register(majors: str) -> tuple[int, dict[str, str]]:
         POSTGRES,
         "--json",
     ])
-    checked, _ = call(pgrx_postgres.main, ["--majors", majors], installed)
-    return checked or listed, prepared
+    if pgrx_postgres.resolved(majors, installed) is None:
+        return 1, prepared
+    return listed, prepared
 
 
 def at_major(major: str, argv: Sequence[str], prepared: Mapping[str, str]) -> int:

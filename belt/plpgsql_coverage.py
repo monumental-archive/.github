@@ -1177,8 +1177,15 @@ def branch_words(branched: Decimal | None, databases: int) -> str:
     )
 
 
-def print_totals(label: str, reports: list[Report], merged: list[Merged]) -> None:
-    """Print the per-function figures, the totals and the two legs."""
+def totalled(
+    label: str, reports: list[Report], merged: list[Merged]
+) -> list[str]:
+    """Print the per-function figures and the totals; take the two legs.
+
+    Returns:
+        The leg lines.
+
+    """
     databases = len(reports)
     if databases == 1:
         branched = one_database(
@@ -1204,10 +1211,54 @@ def print_totals(label: str, reports: list[Report], merged: list[Merged]) -> Non
             f" databases ({TRACKING})",
             file=sys.stderr,
         )
-    print(f"plpgsql {stmt_pct}")
+    legs = [f"plpgsql {stmt_pct}"]
     if branched is not None:
         held = percent(branched) if databases == 1 else NOT_HELD
-        print(f"plpgsql-branches {held}")
+        legs.append(f"plpgsql-branches {held}")
+    return legs
+
+
+class RefusedError(Exception):
+    """No report was written, or one is refused; the finding is written."""
+
+
+def leg_lines(label: str, report_path: str) -> list[str]:
+    """Take the two legs from every report, merged, or refuse by name (#2444).
+
+    Returns:
+        The leg lines; none with no PL/pgSQL function.
+
+    Raises:
+        RefusedError: no report was written or one is refused, after
+            the finding.
+
+    """
+    paths = reports_at(Path(report_path))
+    if not paths:
+        findings.finding(
+            LEG,
+            "the test task wrote no report — its teardown"
+            f" must call belt plpgsql-coverage collect while {ENV} is set",
+        )
+        raise RefusedError
+    decoded = read_reports(paths)
+    if decoded is None:
+        raise RefusedError
+    reports = [r for r in decoded if isinstance(r, Report)]
+    for line in once(x for r in reports for x in suppressed_lines(label, r)):
+        print(line, file=sys.stderr)
+    merged, lines = judged(decoded)
+    for line in lines:
+        findings.finding(LEG, line)
+    if lines:
+        raise RefusedError
+    if not merged:
+        print(
+            f"{label}: plpgsql: the database holds no PL/pgSQL function",
+            file=sys.stderr,
+        )
+        return []
+    return totalled(label, reports, merged)
 
 
 def totals(label: str, report_path: str) -> int:
@@ -1218,32 +1269,12 @@ def totals(label: str, report_path: str) -> int:
         1 when no report was written or one is refused.
 
     """
-    paths = reports_at(Path(report_path))
-    if not paths:
-        findings.finding(
-            LEG,
-            "the test task wrote no report — its teardown"
-            f" must call belt plpgsql-coverage collect while {ENV} is set",
-        )
+    try:
+        legs = leg_lines(label, report_path)
+    except RefusedError:
         return 1
-    decoded = read_reports(paths)
-    if decoded is None:
-        return 1
-    reports = [r for r in decoded if isinstance(r, Report)]
-    for line in once(x for r in reports for x in suppressed_lines(label, r)):
-        print(line, file=sys.stderr)
-    merged, lines = judged(decoded)
-    for line in lines:
-        findings.finding(LEG, line)
-    if lines:
-        return 1
-    if not merged:
-        print(
-            f"{label}: plpgsql: the database holds no PL/pgSQL function",
-            file=sys.stderr,
-        )
-        return 0
-    print_totals(label, reports, merged)
+    for line in legs:
+        print(line)
     return 0
 
 

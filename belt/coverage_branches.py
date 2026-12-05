@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 from decimal import Decimal, InvalidOperation
 
-from belt import coverage_floor, coverage_measure, findings, rust_task
+from belt import coverage_floor, coverage_measure, findings
 
 TASK = "audit:coverage-branches"
 LEG = "rust-branches"
@@ -45,17 +45,18 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt coverage-branches", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    status, floor = rust_task.call(coverage_floor.main, ["read", "--leg", LEG])
-    if status != 0:
+    try:
+        floor = coverage_floor.floor_of(coverage_floor.DEFAULT_PATH, LEG)
+    except coverage_floor.UnheldError:
         return 1
-    floor = floor.strip()
-    if not floor:
+    if floor is None:
         print(f"{TASK}: no {LEG} line in .coverage-floor, skipped")
         return 0
-    status, measured = rust_task.call(coverage_measure.main, [TASK, LEG])
-    if status != 0:
-        return 1
-    words = measured.split()
+    try:
+        measured = coverage_measure.lines(TASK, LEG)
+    except coverage_measure.RedError as failed:
+        return failed.status
+    words = " ".join(measured).split()
     pct = figure(words[1]) if len(words) > 1 and words[0] == LEG else None
     if pct is None:
         findings.finding(
@@ -64,7 +65,7 @@ def main(argv: list[str]) -> int:
             " nothing must not pass",
         )
         return 1
-    if pct < Decimal(floor):
+    if pct < floor:
         findings.finding(LEG, f"{words[1]}% is below its derived floor {floor}%")
         return 1
     print(f"{TASK}: {LEG} holds its floor {floor} ({words[1]}%)")

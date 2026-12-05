@@ -45,22 +45,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import coverage_floor, coverage_measure, findings, rust_task, typed_std
+from belt import coverage_floor, coverage_measure, findings, typed_std
 from belt.release import coverage_figures as figures
 
 LABEL = figures.LABEL
 NO_FORGE = "no GH_TOKEN or GITHUB_REPOSITORY"
 # coverage:check's own output is the log's, as `>&2` made it.
 STDERR = 2
-
-
-class ChildError(Exception):
-    """A measurement failed; its status is the step's."""
-
-    def __init__(self, status: int) -> None:
-        """Keep the measurement's status."""
-        super().__init__(status)
-        self.status = status
 
 
 def forge(path: str) -> bytes:
@@ -112,22 +103,6 @@ def read(sha: str, leg: str = "") -> str:
     return legs
 
 
-def measuring(*args: str) -> str:
-    """Call `belt coverage-measure` in this process and read what it printed.
-
-    Returns:
-        Its stdout, trailing newlines dropped, as `$(…)` reads it.
-
-    Raises:
-        ChildError: it failed.
-
-    """
-    status, out = rust_task.call(coverage_measure.main, [LABEL, *args])
-    if status:
-        raise ChildError(status)
-    return out.rstrip("\n")
-
-
 def measured(sha: str) -> str | None:
     """Measure the gate's legs the way the gate does (#1667).
 
@@ -162,7 +137,7 @@ def extension(sha: str) -> str:
         The `pgrx-pgNN` leg lines; empty where there is no extension.
 
     """
-    majors = measuring("pgrx-majors").split()
+    majors = coverage_measure.lines(LABEL, "pgrx-majors")
     if not majors:
         return ""
     read_legs = [read(sha, f"pgrx-pg{major}") for major in majors]
@@ -176,7 +151,7 @@ def extension(sha: str) -> str:
         " measuring every major",
         file=sys.stderr,
     )
-    return measuring("pgrx")
+    return "\n".join(coverage_measure.lines(LABEL, "pgrx"))
 
 
 def emit(files: str) -> None:
@@ -211,7 +186,7 @@ def derive(version: str) -> int:
         return 1
     try:
         pgrx = extension(sha)
-    except ChildError as failed:
+    except coverage_measure.RedError as failed:
         return failed.status
     source = f"{legs}\n{pgrx}\n"
     status = coverage_floor.derive(

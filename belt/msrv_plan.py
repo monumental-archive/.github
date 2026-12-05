@@ -643,9 +643,9 @@ def compile_failure(toolchain: str, specs: str) -> list[str]:
 
 
 def read_inputs(
-    listing_file: Path,
+    listing_file: Path, metadata_text: str
 ) -> tuple[object, list[Package], list[Toolchain]] | None:
-    """Decode cargo metadata on stdin and `mise ls rust` from its file.
+    """Decode cargo metadata's text and `mise ls rust` from its file.
 
     Returns:
         The metadata document, the workspace's members and the toolchain
@@ -654,7 +654,7 @@ def read_inputs(
 
     """
     try:
-        metadata = load_json(stdin_text())
+        metadata = load_json(metadata_text)
         listing = load_json(listing_file.read_text(encoding="utf-8"))
     except UndecodableError as bad:
         writer.finding(
@@ -738,21 +738,58 @@ def main(argv: list[str]) -> int:
     if args.toolchains is None or args.floor is None:
         parser.error("--toolchains and --floor are required to plan")
 
-    inputs = read_inputs(args.toolchains)
-    if inputs is None:
+    try:
+        records = checks(
+            stdin_text(),
+            (args.toolchains, args.floor),
+            exclude=args.exclude,
+            pgrx=args.pgrx,
+            root=args.root,
+        )
+    except RefusedError:
         return 1
+    print("\n".join(records))
+    return 0
+
+
+class RefusedError(Exception):
+    """The plan is refused; the finding is written."""
+
+
+def checks(
+    metadata_text: str,
+    files: tuple[Path, Path],
+    *,
+    exclude: str,
+    pgrx: str,
+    root: str,
+) -> list[str]:
+    """Plan one workspace's checks, the plan `main` prints (#2444).
+
+    `metadata_text` is cargo metadata's text; `files` the `mise ls rust`
+    listing and the floor.
+
+    Returns:
+        The plan's records.
+
+    Raises:
+        RefusedError: a document, a minimum, the rule or the pins
+            refused, after the finding.
+
+    """
+    listing, floor = files
+    inputs = read_inputs(listing, metadata_text)
+    if inputs is None:
+        raise RefusedError
     metadata, workspace, pinned_toolchains = inputs
 
-    exclude = set(args.exclude.split())
-    groups, unreachable, unreadable = promises(workspace, exclude)
+    groups, unreachable, unreadable = promises(workspace, set(exclude.split()))
     if unreadable:
-        writer.finding(
-            args.root, "a declared minimum this check cannot compare", unreadable
-        )
-        return 1
-    if not rule(metadata, workspace, args.floor, args.root):
-        return 1
-    return plan(groups, unreachable, pinned_toolchains, features(args.pgrx), args.root)
+        writer.finding(root, "a declared minimum this check cannot compare", unreadable)
+        raise RefusedError
+    if not rule(metadata, workspace, floor, root):
+        raise RefusedError
+    return plan(groups, unreachable, pinned_toolchains, features(pgrx), root)
 
 
 def plan(
@@ -761,11 +798,15 @@ def plan(
     pinned_toolchains: list[Toolchain],
     extensions: dict[str, str],
     root: str = "",
-) -> int:
-    """Emit one check per declared minimum, or the pins that disagree.
+) -> list[str]:
+    """Plan one check per declared minimum, or name the pins that disagree.
 
     Returns:
-        A process exit status.
+        The plan's records.
+
+    Raises:
+        RefusedError: a minimum's toolchain is not pinned, after the
+            finding.
 
     """
     pinned, absent = pins(pinned_toolchains)
@@ -795,7 +836,5 @@ def plan(
         writer.finding(
             root, "the declared minimum and the pinned toolchain disagree", findings
         )
-        return 1
-
-    print("\n".join(records))
-    return 0
+        raise RefusedError
+    return records

@@ -8,7 +8,7 @@ message; everything after the guard is here, so it comes under the
 coverage and mutation legs (CONTRIBUTING, "A helper's language").
 Behaviour, messages and exit statuses are the body's own, unchanged.
 
-The plan is belt/msrv_plan.py's, run as the body ran it, and the
+The plan is belt/msrv_plan.py's `checks`, called in process, and the
 compile surface belt/gate_surface.py's, read in process; the steps every
 Rust task's helper shares (the pgrx derivation and provisioning among
 them) are belt/rust_task.py's. The task's reasoning for the rule
@@ -44,7 +44,7 @@ from belt import (
     rust_task,
     rust_workspaces,
 )
-from belt.rust_task import NO_CARGO, belt, call, features, output, run
+from belt.rust_task import NO_CARGO, belt, features, output, run
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -154,23 +154,17 @@ def planned(root: str, toolchains: Path) -> tuple[int, str, str, str]:
     # task guessing.
     pairs, majors = rust_task.pgrx_pairs(surface)
     pgrx = ",".join(f"{rust_task.name_of(spec)}:{major}" for spec, major, *_ in pairs)
-    status, plan = call(
-        msrv_plan.main,
-        [
-            "--toolchains",
-            str(toolchains),
-            "--exclude",
-            os.environ.get("CLIPPY_EXCLUDE", ""),
-            "--pgrx",
-            pgrx,
-            "--floor",
-            str(belt() / "rust-floor.toml"),
-            "--root",
-            root,
-        ],
-        metadata,
-    )
-    return status, plan, pgrx, majors
+    try:
+        plan = msrv_plan.checks(
+            metadata,
+            (toolchains, belt() / "rust-floor.toml"),
+            exclude=os.environ.get("CLIPPY_EXCLUDE", ""),
+            pgrx=pgrx,
+            root=root,
+        )
+    except msrv_plan.RefusedError:
+        return 1, "", "", ""
+    return 0, "\n".join(plan), pgrx, majors
 
 
 def compile_plan(plan: str, root: str, prepared: Mapping[str, str]) -> tuple[int, int]:

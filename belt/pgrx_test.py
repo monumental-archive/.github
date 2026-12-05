@@ -462,22 +462,23 @@ def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
 
 
 def hold(lines: list[str], runs: list[Run], *, floor: bool) -> None:
-    """Print the leg lines, and in the gate hold them to the floor.
+    """In the gate, print the leg lines and hold them to the floor.
 
     Through coverage_floor.py, the one holder (#1875), as the job that
     owns each major this run measured: a leg below the floor is red, and
     so is a major the floor records and this run did not report. Its
-    hold lines go to stderr, so stdout stays the leg lines the `pgrx`
-    selector reads.
+    hold lines go to stderr, so stdout stays the leg lines. Measured
+    for the `pgrx` selector instead, the lines are `test`'s value
+    (#2444), and nothing is printed or held here.
 
     Raises:
         RefusedError: a leg did not hold.
 
     """
-    text = "\n".join(lines)
-    print(text, flush=True)
     if not floor:
         return
+    text = "\n".join(lines)
+    print(text, flush=True)
     jobs = frozenset(f"pgrx:{r.major}" for r in runs)
     with contextlib.redirect_stdout(sys.stderr):
         status = coverage_floor.hold(coverage_floor.DEFAULT_PATH, LABEL, text, jobs)
@@ -663,11 +664,18 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
     return {**env, **prepared}
 
 
-def execute(job: Owed, base: Mapping[str, str], env: Mapping[str, str]) -> None:
+def execute(
+    job: Owed, base: Mapping[str, str], env: Mapping[str, str]
+) -> list[str]:
     """Run every suite owed, alone or side by side, and hold its figures.
 
     A step that refuses raises RefusedError, named, through this.
+
+    Returns:
+        The leg lines, measured; none when the run measured nothing.
+
     """
+    lines: list[str] = []
     runs = list(job.runs)
     root = job.plan.root
     with contextlib.ExitStack() as stack:
@@ -689,19 +697,28 @@ def execute(job: Owed, base: Mapping[str, str], env: Mapping[str, str]) -> None:
             keep(lines, reports)
     if len(runs) == 1:
         print(f"{LABEL}: 1 suite run: {runs[0].dir}(pg{runs[0].major})")
-        return
+        return lines
     tested = "".join(f" {run.dir}(pg{run.major})" for run in runs)
     print(f"{LABEL}: {len(runs)} suite run(s):{tested}")
+    return lines
 
 
-def test(mode: str, env: Mapping[str, str]) -> None:
+def test(mode: str, env: Mapping[str, str]) -> list[str]:
     """Run the suites this invocation owes, measured where it must.
 
+    `measure` is coverage-measure's `pgrx` selector (#2444): its leg
+    lines are this function's value, every major declared.
+
     A step that refuses raises RefusedError, named, through this.
+
+    Returns:
+        The leg lines, measured; none when nothing was measured.
+
     """
     job = owed(mode, env)
-    if job is not None:
-        execute(job, provisioned(job, env), env)
+    if job is None:
+        return []
+    return execute(job, provisioned(job, env), env)
 
 
 class Args(argparse.Namespace):
@@ -725,7 +742,10 @@ def main(argv: list[str]) -> int:
     # The task this reports for, where mise named none (#1934).
     os.environ.setdefault("MISE_TASK_NAME", LABEL)
     try:
-        test(args.mode, dict(os.environ))
+        lines = test(args.mode, dict(os.environ))
     except RefusedError as refused:
         return refused.status
+    if args.mode == "measure":
+        for line in lines:
+            print(line)
     return 0

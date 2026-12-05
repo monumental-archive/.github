@@ -36,7 +36,6 @@ from belt import (
     coverage_go_branches,
     coverage_measure,
     mise_tasks,
-    rust_task,
     tracked,
 )
 from belt import findings as writer
@@ -64,14 +63,6 @@ class Args(argparse.Namespace):
     step: str
 
 
-class ChildError(Exception):
-    """A measurement failed; its status is the step's."""
-
-    def __init__(self, status: int) -> None:
-        """Keep the child's status."""
-        self.status = status
-
-
 def start() -> int:
     """Refuse a tree with no `test` task, else leave a floor file to measure.
 
@@ -94,54 +85,36 @@ def start() -> int:
     return 0
 
 
-def measuring(*args: str, discover: bool = False) -> str:
-    """Call `belt coverage-measure` in this process and read what it printed.
-
-    Discovery (ORG_COVERAGE_DISCOVER) is set for the call alone.
-
-    Returns:
-        Its stdout.
-
-    Raises:
-        ChildError: the measurement failed, with its status.
-
-    """
-    found = {"ORG_COVERAGE_DISCOVER": "1"} if discover else {}
-    with coverage_measure.overriding(found):
-        status, out = rust_task.call(coverage_measure.main, [LABEL, *args])
-    if status:
-        raise ChildError(status)
-    return out
-
-
 def legs() -> list[str] | None:
     """Measure every leg the tree owes a floor line.
 
+    Discovery (ORG_COVERAGE_DISCOVER) is set for the probe and the
+    gate's legs alone.
+
     Returns:
-        The `<leg> <percent>` blocks, in the order the floor takes them;
+        The `<leg> <percent>` lines, in the order the floor takes them;
         None when the tree has no measurable language, after saying so.
 
     Raises:
-        ChildError: the go-branches measurement was refused, after its
-            finding.
+        RedError: the go-branches measurement was refused, after its
+            finding; coverage_measure's own, with its status.
 
     """
-    if not measuring("probe", discover=True):
-        print(NOTHING)
-        return None
-    out = [measuring(discover=True)]
-    pgrx = measuring("pgrx")
-    if pgrx:
-        out.append(pgrx)
+    with coverage_measure.overriding({"ORG_COVERAGE_DISCOVER": "1"}):
+        if not coverage_measure.lines(LABEL, "probe"):
+            print(NOTHING)
+            return None
+        out = coverage_measure.lines(LABEL)
+    out += coverage_measure.lines(LABEL, "pgrx")
     if tracked.has("Cargo.toml"):
         if os.environ.get("FUZZ_TOOLCHAIN"):
-            out.append(measuring("rust-branches"))
+            out += coverage_measure.lines(LABEL, "rust-branches")
         else:
             print(NO_NIGHTLY)
     if tracked.has("go.mod"):
         go_branches = coverage_go_branches.measured()
         if go_branches is None:
-            raise ChildError(1)
+            raise coverage_measure.RedError
         out.append(go_branches)
     return out
 
@@ -155,7 +128,7 @@ def write() -> int:
     """
     try:
         found = legs()
-    except ChildError as failed:
+    except coverage_measure.RedError as failed:
         return failed.status
     except tracked.GitUnanswerableError as bad:
         writer.finding("", str(bad))

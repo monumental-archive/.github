@@ -154,7 +154,6 @@ LLVM_WHEN = "(installed with the toolchain, before tasks run — never mid-run)"
 # What --ignore-filename-regex reads specially: cargo-llvm-cov reads it in
 # Rust's regex syntax, and each is escaped to match itself.
 REGEX_META = str.maketrans({c: f"\\{c}" for c in "[]\\.*^$+?(){}|"})
-PGRX_LINE = re.compile(r"pgrx-pg[0-9]+ [0-9.]+")
 NO_SOURCE = re.compile(r"No source for code: '([^']*)'")
 TS_FIGURE = re.compile(r"[0-9.]+")
 EXIT_RED = 1
@@ -377,10 +376,10 @@ def tree_facts() -> Tree:
     js = listed(*JS_FILES) if in_tree else []
     ts_runner = ""
     if js:
-        status, ts_runner = rust_task.call(coverage_js_runner.main, ["runner", *js])
-        if status != 0:
-            raise RedError
-        ts_runner = ts_runner.strip()
+        try:
+            ts_runner = coverage_js_runner.named(js) or ""
+        except coverage_js_runner.UnreadManifestError as unread:
+            raise RedError from unread
     # The leg measures the repository's own `test` task (#1357 item 2),
     # so a vitest tree with no `test` task has no suite the gate runs: it
     # skips clean, as a Python tree with no `test` task does.
@@ -388,8 +387,10 @@ def tree_facts() -> Tree:
     # The legs the floor's record names (#1666). A floor that cannot be
     # read prints none, and its refusal is coverage:check's to say.
     with contextlib.redirect_stderr(io.StringIO()):
-        _, legs = rust_task.call(coverage_floor.main, ["legs"])
-    recorded = legs.split()
+        try:
+            recorded = list(coverage_floor.legs_of(coverage_floor.DEFAULT_PATH))
+        except coverage_floor.UnheldError:
+            recorded = []
     # Discovery (ORG_COVERAGE_DISCOVER, coverage:adopt) probes plpgsql
     # wherever a `test` task exists: the suite's run is how a PL/pgSQL leg
     # is first found and recorded.
@@ -779,8 +780,8 @@ def rust_leg(leg: Leg, *, export: bool = False) -> list[str]:
 def pgrx_leg() -> list[str]:
     """Call test:pgrx's own measurement of every declared major (belt/pgrx_test.py).
 
-    In this process, with no major asked for. Its leg lines are kept;
-    everything else it prints goes to stderr.
+    In this process, with no major asked for. Its leg lines are its
+    value; everything it prints goes to stderr, so stdout stays data.
 
     Returns:
         The `pgrx-pgNN <percent>` lines.
@@ -789,17 +790,14 @@ def pgrx_leg() -> list[str]:
         RedError: the measurement failed, with its status.
 
     """
-    with overriding({"ORG_PGRX_MAJOR": ""}):
-        status, out = rust_task.call(pgrx_test.main, ["measure"])
-    kept: list[str] = []
-    for line in out.splitlines():
-        if PGRX_LINE.fullmatch(line):
-            kept.append(line)
-        else:
-            say(line)
-    if status != 0:
-        raise RedError(status)
-    return kept
+    with (
+        overriding({"ORG_PGRX_MAJOR": ""}),
+        contextlib.redirect_stdout(sys.stderr),
+    ):
+        try:
+            return pgrx_test.test("measure", dict(os.environ))
+        except pgrx_test.RefusedError as refused:
+            raise RedError(refused.status) from refused
 
 
 def rust_branches_leg() -> list[str]:
@@ -1095,13 +1093,12 @@ def plpgsql_leg(leg: Leg) -> list[str]:
         RedError: it refused.
 
     """
-    status, out = rust_task.call(
-        plpgsql_coverage.main,
-        ["totals", leg.label, str(Path(leg.run) / "plpgsql-coverage")],
-    )
-    if status != 0:
-        raise RedError
-    return out.splitlines()
+    try:
+        return plpgsql_coverage.leg_lines(
+            leg.label, str(Path(leg.run) / "plpgsql-coverage")
+        )
+    except plpgsql_coverage.RefusedError as refused:
+        raise RedError from refused
 
 
 def measure(leg: Leg) -> list[str]:
@@ -1272,6 +1269,23 @@ def task_named(label: str) -> contextlib.AbstractContextManager[None]:
     return overriding({"MISE_TASK_NAME": os.environ.get("MISE_TASK_NAME") or label})
 
 
+def lines(label: str, selector: str = "all") -> list[str]:
+    """Measure the selected legs, as the task named `label` (#2444).
+
+    What `main` prints, for a belt module that needs the measurement in
+    this process.
+
+    Returns:
+        The selector's lines.
+
+    Raises:
+        RedError: the measurement stopped; its reason is printed.
+
+    """
+    with task_named(label):
+        return selected(label, selector)
+
+
 class Args(argparse.Namespace):
     """The arguments, typed as parsed."""
 
@@ -1298,10 +1312,9 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     try:
-        with task_named(args.label):
-            lines = selected(args.label, args.selector)
+        measured = lines(args.label, args.selector)
     except RedError as err:
         return err.status
-    for line in lines:
+    for line in measured:
         print(line)
     return 0
