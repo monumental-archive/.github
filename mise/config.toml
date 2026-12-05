@@ -383,7 +383,7 @@ ruff = "0.17.6"
 # the canon has 22 JSON files and no JavaScript, so its linter is
 # exercised first in a consumer, not in this gate (docs/tooling-verdicts.md)
 # — which is precisely how three defects rode along in it for three days.
-"github:biomejs/biome" = { version = "2.5.7", version_prefix = "@biomejs/biome@" }
+"github:biomejs/biome" = { version = "2.6.9", version_prefix = "@biomejs/biome@" }
 # TypeScript type checking (#445), the one thing on the belt that reasons
 # about what a value IS rather than how it is written — biome lints the
 # same files and never resolves a type.
