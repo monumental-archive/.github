@@ -1170,7 +1170,9 @@ def test_a_pgrx_tree(env: support.Env) -> None:
 
 def test_a_json_only_tree_needs_biome(env: support.Env) -> None:
     """lint:biome lints JSON: renovate.json alone brings biome (#1410)."""
-    assert "github:biomejs/biome" in install(git_tree({"renovate.json": "{}\n"}, env=env))
+    assert "github:biomejs/biome" in install(
+        git_tree({"renovate.json": "{}\n"}, env=env)
+    )
 
 
 @pytest.mark.parametrize(
