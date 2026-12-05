@@ -216,7 +216,7 @@ def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> str:
     """
     done = subprocess.run(
         argv,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,  # pragma: no mutate -- go cover and llvm-cov read none
         stdout=subprocess.PIPE,
         text=True,
         env=env,
@@ -385,10 +385,10 @@ def tree_facts() -> Tree:
     # skips clean, as a Python tree with no `test` task does.
     ts_test = ts_runner.startswith("vitest ") and (python_test or test_task())
     # The legs the floor's record names (#1666). A floor that cannot be
-    # read names none here; coverage:check reads it loudly.
+    # read prints none, and its refusal is coverage:check's to say.
     with contextlib.redirect_stderr(io.StringIO()):
-        status, legs = rust_task.call(coverage_floor.main, ["legs"])
-    recorded = legs.split() if status == 0 else []
+        _, legs = rust_task.call(coverage_floor.main, ["legs"])
+    recorded = legs.split()
     # Discovery (ORG_COVERAGE_DISCOVER, coverage:adopt) probes plpgsql
     # wherever a `test` task exists: the suite's run is how a PL/pgSQL leg
     # is first found and recorded.
