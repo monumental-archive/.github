@@ -10,6 +10,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.81.0](https://github.com/monumental-archive/.github/compare/v1.80.1...v1.81.0) - 2026-12-05
+
+### Added
+
+- refuse the escapes sqlfluff, hadolint and trivy read ([#2418](https://github.com/monumental-archive/.github/pull/2418))
+
+### Changed
+
+- remove lint:belt-current now that mise refuses itself ([#2420](https://github.com/monumental-archive/.github/pull/2420))
+
+### Fixed
+
+- let a python mutation shard hold no mutant ([#2408](https://github.com/monumental-archive/.github/pull/2408))
+- say a row's task once; one report dir per vitest task ([#2412](https://github.com/monumental-archive/.github/pull/2412))
+- name the package's tree once and assert against that name ([#2410](https://github.com/monumental-archive/.github/pull/2410))
+- state the gate's mise as the belt's min_version ([#2416](https://github.com/monumental-archive/.github/pull/2416))
+
+### Documentation
+
+- say what sql the canon tracks and lints ([#2421](https://github.com/monumental-archive/.github/pull/2421))
+
+### Dependencies
+
+- update monumental-archive-db to ac040ab ([#2409](https://github.com/monumental-archive/.github/pull/2409))
+
 ## [1.80.1](https://github.com/monumental-archive/.github/compare/v1.80.0...v1.80.1) - 2026-12-05
 
 ### Fixed
