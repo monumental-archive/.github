@@ -1172,3 +1172,168 @@ def test_a_well_formed_table_decodes() -> None:
         }
     }
     assert want == got
+
+
+# Each decoder message whole, and the helpers' edges (#1872).
+def test_every_unknown_field_is_named_in_order() -> None:
+    """Two fields a row does not have: both named, sorted, comma-joined."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        audit_legs.row_of("w.x", {"for": 1, "by": 1})
+    want = "w.x carries by, for: a row has `when` and `floor`"
+    assert str(refused.value) == want
+
+
+def test_a_floor_off_the_gate_names_both_legs() -> None:
+    """The refusal of an unknown floor lists the legs read off the gate."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        audit_legs.row_of("w.x", {"floor": "python"})
+    want = (
+        "w.x.floor is not a leg read off the gate in .coverage-floor"
+        " (rust-branches or go-branches)"
+    )
+    assert str(refused.value) == want
+
+
+def test_a_row_whose_paths_are_untracked_says_so(tmp_path: Path) -> None:
+    """A `when` no tracked file matches: the job is skipped, and why."""
+    rows = {"j": audit_legs.Row(when=("x",))}
+    got = audit_legs.applies(rows, tmp_path, ["y"])
+    assert got == {"j": "skipped: nothing it reads is tracked"}
+
+
+@pytest.mark.parametrize(
+    ("manifest", "message"),
+    [
+        pytest.param(b"bin = 1\n", "[[bin]] is not a list", id="bin not a list"),
+        pytest.param(b"bin = [1]\n", "[[bin]] 1 is not an object", id="a bare bin"),
+    ],
+)
+def test_a_bin_of_the_wrong_shape_is_named(manifest: bytes, message: str) -> None:
+    """The fuzz manifest's decoder names the field it refuses."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        audit_legs.bin_names(manifest)
+    assert str(refused.value) == message
+
+
+def test_a_test_no_module_owns_does_not_end_the_search(env: support.Env) -> None:
+    """An unowned `_test.go` before an owned one: the owned target is listed."""
+    root = git_tree(
+        {
+            "a/x_test.go": "package a\n\nfunc FuzzA(f *testing.F) {}\n",
+            "b/go.mod": "module example.com/b\n",
+            "b/y_test.go": "package b\n\nfunc FuzzB(f *testing.F) {}\n",
+        },
+        env=env,
+    )
+    targets: list[str] = [
+        t["target"]
+        for t in audit_legs.fuzz_targets(root, gate_tools.tracked_files(root))
+    ]
+    want: list[str] = ["FuzzB"]
+    assert want == targets
+
+
+@pytest.mark.parametrize(
+    ("path", "want"),
+    [
+        pytest.param("vendor/x_test.go", True, id="the root's vendor"),
+        pytest.param("a/vendor/b/x_test.go", True, id="a nested vendor"),
+        pytest.param("vendor", False, id="a file named vendor"),
+        pytest.param("a/vendor", False, id="a file named vendor in a dir"),
+    ],
+)
+def test_vendored_reads_the_directories_only(path: str, *, want: bool) -> None:
+    """`vendor` as any directory of the path, never its file name."""
+    assert audit_legs.vendored(path) is want
+
+
+@pytest.mark.parametrize(
+    ("package", "modules", "want"),
+    [
+        pytest.param("x", [".", "x"], "x", id="a nested module beats the root"),
+        pytest.param("a", ["b"], None, id="no module owns it"),
+    ],
+)
+def test_the_owner_is_the_deepest_module(
+    package: str, modules: list[str], want: str | None
+) -> None:
+    """The deepest module at or above the package, or none."""
+    assert audit_legs.owner(package, modules) == want
+
+
+def nothing(_root: Path, _tracked: list[str]) -> list[audit_legs.Target]:
+    """List no entries, as a matrix with nothing to run does.
+
+    Returns:
+        An empty list.
+
+    """
+    return []
+
+
+def test_a_matrix_job_the_workflow_lacks_skips_only_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A matrix whose job has no reason is passed over; the next is read."""
+    monkeypatch.setitem(
+        audit_legs.MATRICES,
+        "w",
+        {
+            "gone": ("gone-list", nothing, "never read"),
+            "here": ("here-list", nothing, "nothing to run"),
+        },
+    )
+    reasons, lists = audit_legs.matrices(
+        "w", {"here": "applies: every repository"}, tmp_path, []
+    )
+    assert reasons == {"here": "skipped: nothing to run"}
+    want: dict[str, list[audit_legs.Target]] = {"here-list": []}
+    assert lists == want
+
+
+def test_a_refined_job_the_workflow_lacks_is_left_out(tmp_path: Path) -> None:
+    """A refining job with no reason is neither refined nor added."""
+    got = audit_legs.refine("repo-deep-tests", {}, tmp_path, [])
+    assert got == {}
+
+
+# argparse's exit status on a usage error.
+USAGE = 2
+
+
+def test_a_bad_call_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """The usage error names `belt audit-legs`."""
+    with pytest.raises(SystemExit) as ended:
+        audit_legs.main(["--x"])
+    _out, err = capfd.readouterr()
+    assert ended.value.code == USAGE
+    assert err.startswith("usage: belt audit-legs "), err
+
+
+def test_the_root_defaults_to_the_working_directory(
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no --root, the tree read is the one the command stands in."""
+    root = git_tree({"fuzz/Cargo.toml": fuzz_manifest("parse")}, env=env)
+    assert audit_legs.main(["--root", str(root), "repo-deep-tests"]) == 0
+    named = capfd.readouterr()
+    monkeypatch.chdir(root)
+    assert audit_legs.main(["repo-deep-tests"]) == 0
+    assert capfd.readouterr() == named
+
+
+def test_each_reason_and_the_list_are_printed_whole(
+    env: support.Env, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A reason per job on stderr; the list on stdout, compact JSON."""
+    root = git_tree({"fuzz/Cargo.toml": fuzz_manifest("parse")}, env=env)
+    assert audit_legs.main(["--root", str(root), "repo-deep-tests"]) == 0
+    out, err = capfd.readouterr()
+    jobs = [line.partition("=")[0] for line in out.splitlines()[:-1]]
+    reasons = [line.removeprefix("audit-legs: ") for line in err.splitlines()]
+    assert [r.partition(": ")[0] for r in reasons] == jobs
+    assert "fuzz: applies: fuzz/Cargo.toml is tracked" in reasons
+    listed = '[{"kind":"rust","target":"parse","leg":"fuzz-parse"}]'
+    assert out.splitlines()[-1] == f"fuzz-targets={listed}"
