@@ -26,8 +26,7 @@
 # runs, naming `mise self-update`. The hard form: `{ soft = … }` only
 # warns. Renovate moves this line in the pull request that moves the
 # workflows' `jdx/mise-action` `version:` (renovate.json), and
-# tests/test_belt_min_version.py holds it to ci.yml's, as
-# belt/belt_current.py reads it.
+# tests/test_belt_min_version.py holds it to ci.yml's.
 # renovate: mise-min-version
 min_version = "2026.12.2"
 
@@ -1779,37 +1778,6 @@ dir = "{{cwd}}"
 # listed body that shrank gets its new number, an entry whose body is gone
 # or now fits is removed, and nothing is added.
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/task-shell"
-
-[tasks."lint:belt-current"]
-description = "This machine's mise is as current as CI's (#1686)"
-dir = "{{cwd}}"
-# The belt keeps every TOOL at the pinned version on every machine, and
-# says nothing about two things that sit underneath it. Both were found
-# on 2026-11-13, on a machine that had not been used since August.
-#
-# mise itself: a standalone install moves only on `mise self-update`.
-# CI was on 2026.10.19 and the laptop on 2026.8.3, which could not
-# install editorconfig-checker 4 (its registry predates the renamed
-# asset) and silently rewrote mise.lock on `mise install`, dropping a
-# field the newer version writes. Nothing was red.
-#
-# The belt: every repository on a machine read ONE canon checkout
-# through a machine-wide symlink. That checkout was 215 commits behind, so
-# every repository was being linted locally with August's tools while
-# its gate ran November's. Now each clone loads the belt of its own pin
-# (#1686), the hooks re-derive that link at every hook, and every belt
-# task refuses a belt that is not the invoking tree's pin
-# (ORG_BELT_REFUSED in [env], #1988). This task once said that in its
-# own second check, which ran only in `ci` and only after the wrong belt
-# had loaded; it now checks mise alone.
-#
-# The version is derived from the canon's own ci.yml. The belt's
-# `min_version` (top of this file, #2414) is its one second literal:
-# Renovate moves it with the workflows' pins, and its test holds it to
-# the version this task reads.
-# An older mise is red; a NEWER local mise is a note, since refusing to
-# push from a machine that is ahead helps nobody.
-file = "{{ env.ORG_BELT_DIR }}/tasks/lint/belt-current"
 
 [tasks."fix:shell"]
 description = "Rewrite shell to canonical format (shfmt)"

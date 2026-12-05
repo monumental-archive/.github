@@ -116,6 +116,11 @@ def test_tags_sort_as_versions(forge: Forge) -> None:
     assert canon_lag.canon_tags(CANON) == ["v1.9.0", "v1.10.0"]
 
 
+def test_versions_order_by_number_not_text() -> None:
+    """`key` orders as `sort -V` does: v1.9.0 before v1.10.0."""
+    assert sorted(["v1.10.0", "v1.9.0"], key=canon_lag.key) == ["v1.9.0", "v1.10.0"]
+
+
 def test_no_tags_is_an_empty_list(forge: Forge) -> None:
     """A canon that has never released lists nothing."""
     forge.tags = ""

@@ -8,17 +8,18 @@ mise itself before it rewrites a tracked lock. Two things hold that:
   refuses by name: a row runs the real mise in a clone linked to the
   canon's own config.toml, once with a scratch `min_version` above it
   planted beside the link and once without.
-- the line is the gate's version, as belt/belt_current.py reads it out
-  of ci.yml: a row compares the canon's two files, and a row planting a
+- the line is the gate's version, the first mise-action `version:` in
+  ci.yml: a row compares the canon's two files, and a row planting a
   different value shows the comparison tells them apart.
 """
 
 from __future__ import annotations
 
+import re
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt import belt_current, decoded
+from belt import decoded
 from tests import support
 
 if TYPE_CHECKING:
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
 
 CONFIG = support.CANON / "mise" / "config.toml"
 CI = support.CANON / ".github" / "workflows" / "ci.yml"
+STEP = re.compile(r"uses: jdx/mise-action@")
+PIN = re.compile(r"^[ \t\r\f\v]+version:")
 
 
 def min_version(config: Path) -> str:
@@ -40,13 +43,40 @@ def min_version(config: Path) -> str:
 
 
 def gate_version() -> str:
-    """Read the mise the gate installs, as lint:belt-current does.
+    """Read the mise the gate installs.
 
     Returns:
-        ci.yml's first mise-action `version:`.
+        The second word of ci.yml's first `version:` line after a
+        mise-action step.
+
+    Raises:
+        AssertionError: ci.yml pins no mise-action version.
 
     """
-    return belt_current.wanted(CI.read_text(encoding="utf-8"))
+    seen = False
+    for line in CI.read_text(encoding="utf-8").splitlines():
+        seen = seen or STEP.search(line) is not None
+        if seen and PIN.search(line):
+            return line.split()[1]
+    msg = f"no mise-action version pin in {CI}"
+    raise AssertionError(msg)
+
+
+def running() -> str:
+    """Read the running mise's version.
+
+    Returns:
+        The first word of `mise --version`.
+
+    """
+    done = subprocess.run(
+        [support.tool("mise"), "--version"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    return done.stdout.split()[0]
 
 
 def mise_env(
@@ -97,7 +127,7 @@ def test_a_min_version_above_this_mise_is_refused(
     tmp_path: Path, env: support.Env, belt: support.Belt
 ) -> None:
     """A scratch `min_version` above the running mise: mise refuses, by name."""
-    have = belt_current.running()
+    have = running()
     above = f"{int(have.split('.', 1)[0]) + 1}.1.0"
     status, err = mise_env(tmp_path, env, belt, f'min_version = "{above}"\n')
     assert status != 0

@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import belt_current, canon_lag, decoded, findings, identity, roster
+from belt import canon_lag, decoded, findings, identity, roster
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -126,7 +126,7 @@ class Walk:
         past: set[str] = set()
         unmeasured: list[str] = []
         versions = {c.rsplit(":", 1)[1] for c in self.stale}
-        for v in sorted(versions, key=belt_current.key):
+        for v in sorted(versions, key=canon_lag.key):
             measured = canon_lag.measure(self.canon, self.tags, {v}, self.env)
             oldest = max(oldest, measured.oldest)
             if measured.past:
