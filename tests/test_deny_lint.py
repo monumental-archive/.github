@@ -26,14 +26,14 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import deny_audit, deny_lint, rust_workspaces, stele_findings
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 BELT = support.MISE
 BASH = support.tool("bash")
@@ -79,6 +79,10 @@ esac
 """
 DENY_STUB = """#!{bash}
 printf 'cargo-deny %s\\n' "$*" >> "${PLANT_LOG}"
+if [[ $* == *" check bans" ]]; then
+  echo "planted: bans pass"
+  echo "planted: bans pass" >&2
+fi
 if [[ $3 == "${PLANT_DENY_FAILS:-}" ]]; then
   echo "error: planted: rejected licence in $3"
   exit 6
@@ -471,3 +475,69 @@ def test_a_skip_that_cannot_be_isolated_is_red(planted: Planted) -> None:
     done, _ = planted.run_task("lint:deny", files)
     assert done.returncode == 1
     assert done.stderr == "lint:deny: cannot isolate skip 'jobserver@0.1.0'\n"
+
+
+def test_stale_skips_are_named_together_and_their_checks_kept_quiet(
+    planted: Planted,
+) -> None:
+    """Two needless skips: one finding names both; the variants say nothing."""
+    files = dict(TREE)
+    files["deny.toml"] = POLICY + (
+        "skip = [\n"
+        '  { crate = "jobserver@0.1.0", reason = "x" },\n'
+        '  { crate = "cc@1.0.0", reason = "y" },\n'
+        "]\n"
+    )
+    done, calls = planted.run_task("lint:deny", files)
+    assert done.returncode == 1
+    said = (
+        "lint:deny: duplicate-version skip no longer needed: jobserver@0.1.0"
+        " cc@1.0.0\n"
+        "  the check passes without it, so the upstream lag it was written"
+        " for is over\n"
+        "  delete the entry from deny.toml — an exception that outlives its"
+        " cause is not a decision\n"
+    )
+    assert (done.stdout, done.stderr) == ("", said)
+    variant = [c.split(" ") for c in calls if c.endswith(" check bans")]
+    head = ["cargo-deny", "deny", "--manifest-path", "Cargo.toml", "--config"]
+    assert [(v[:5], v[6:]) for v in variant] == [(head, ["check", "bans"])] * 2
+    names = [v[5].rpartition("/")[2] for v in variant]
+    assert names == ["without-0.toml", "without-1.toml"]
+
+
+def test_a_quiet_run_says_nothing_and_a_loud_one_everything(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Quiet sends both streams nowhere; otherwise both are this process's."""
+    status = 3
+    script = f"echo out; echo err >&2; exit {status}"
+    assert deny_lint.run(BASH, "-c", script, quiet=True) == status
+    assert capfd.readouterr() == ("", "")
+    assert deny_lint.run(BASH, "-c", script) == status
+    assert capfd.readouterr() == ("out\n", "err\n")
+
+
+def test_the_help_says_what_the_command_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the description."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        deny_lint.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0].startswith("usage: belt deny-lint "), said[0]
+    assert "Check each Rust workspace against its own deny.toml" in said
+
+
+def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """The command takes none: argparse refuses one by name."""
+    with pytest.raises(SystemExit) as ended:
+        deny_lint.main(["extra"])
+    _out, err = capfd.readouterr()
+    assert ended.value.code == support.USAGE
+    assert err.startswith("usage: belt deny-lint "), err
+    assert "unrecognized arguments: extra" in err, err

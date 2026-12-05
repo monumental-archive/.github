@@ -106,7 +106,7 @@ def test_each_variant_drops_exactly_its_entry(drawn: Drawn) -> None:
     text, skips, denied = drawn
     lines = text.splitlines(keepends=True)
     for key, spec in skips:
-        kept = ds.variant_without(lines, key, spec)
+        kept = ds.variant_without(lines, key, spec, 0)
         if kept is None:
             pytest.fail(f"no variant without {key} {spec}")
         bans = decoded.load_toml("".join(kept))["bans"]

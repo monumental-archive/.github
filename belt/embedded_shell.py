@@ -11,8 +11,8 @@ The gap this closes, measured rather than assumed:
     workflow and fails on a missing `jobs:` key, so 152 lines of shell in
     .github/actions/*/action.yml were checked by nothing at all.
 
-The technique is actionlint's own (rule_shellcheck.go): extract each
-block to a temporary file and run the real tool on it. Nothing moves —
+The technique is actionlint's own (rule_shellcheck.go): hand each
+block to the real tool on its standard input. Nothing moves —
 which matters, because moving shell OUT of YAML would hide it from
 zizmor, whose github-env and template-injection audits read `run:`
 content and cannot follow a script call.
@@ -28,6 +28,7 @@ handed to them.
 from __future__ import annotations
 
 import argparse
+import bisect
 import contextlib
 import os
 import re
@@ -58,7 +59,7 @@ FOLDED_NOTE = (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Iterator, Mapping
 
 
 # The exclusion list is actionlint's, verbatim from its rule_shellcheck.go,
@@ -94,8 +95,7 @@ def canon_dir() -> Path:
         The directory `.org-canon` stands for.
 
     """
-    named = os.environ.get("ORG_CANON_DIR")
-    return Path(named) if named else ROOT
+    return Path(os.environ.get("ORG_CANON_DIR") or ROOT)
 
 
 @contextlib.contextmanager
@@ -149,16 +149,15 @@ class Run(NamedTuple):
     alias: bool  # the value is `*name`: its anchor's, read there
 
 
-def depth(line: str) -> int | None:
-    """Return a YAML line's indent, or None for a blank or comment line.
+def counted(line: str) -> bool:
+    """Say whether a line counts toward the ceiling.
 
     Returns:
-        The number of leading spaces on a line that carries content.
+        True for a line that is neither blank nor a comment.
 
     """
-    if not line.strip() or line.lstrip().startswith("#"):
-        return None
-    return len(line) - len(line.lstrip())
+    text = line.strip()
+    return bool(text) and not text.startswith("#")
 
 
 def script(text: str) -> str:
@@ -219,7 +218,9 @@ def runs(path: Path) -> Iterator[Run]:
         ValueError: yq cannot read the file; the text names it.
 
     """
-    lines = path.read_text(encoding="utf-8").split("\n")
+    lines = path.read_text(
+        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+    ).split("\n")
     try:
         values = workflow_yaml.runs(path)
     except ValueError as err:
@@ -250,7 +251,7 @@ def runs_from(lines: list[str], values: list[workflow_yaml.Run]) -> Iterator[Run
             style=found.style,
             text=found.text,
             source=source,
-            shell=(found.shell or "bash").strip().lower(),
+            shell=found.shell.strip().lower() if found.shell else "bash",
             name=found.name,
             alias=found.alias,
         )
@@ -309,14 +310,16 @@ def shfmt(source: str) -> str | None:
     """
     r = subprocess.run(
         [*SHFMT, "-"],
-        input="#!/usr/bin/env bash\n" + source,
+        # Any line ahead keeps a value's own shebang off line 1, so shfmt
+        # parses bash, its default, as GitHub runs it.
+        input="#!/usr/bin/env bash\n" + source,  # pragma: no mutate -- any line does
         capture_output=True,
         text=True,
-        check=False,
+        check=False,  # pragma: no mutate -- a None or absent check is False too
     )
-    if r.returncode != 0 or not r.stdout:
+    if r.returncode != 0:
         return None
-    return r.stdout.split("\n", 1)[1]  # drop the shebang we added
+    return r.stdout.partition("\n")[2]  # drop the shebang we added
 
 
 def rewrite(path: Path) -> int:
@@ -333,10 +336,15 @@ def rewrite(path: Path) -> int:
         The number of blocks rewritten.
 
     """
-    lines = path.read_text(encoding="utf-8").split("\n")
+    lines = path.read_text(
+        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+    ).split("\n")
     changed, lines = rewritten(lines, list(linted(path)), shfmt)
     if changed:
-        path.write_text("\n".join(lines), encoding="utf-8")
+        path.write_text(
+            "\n".join(lines),
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+        )
     return changed
 
 
@@ -424,9 +432,7 @@ def unformatted(path: Path, run: Run) -> str | None:
     )
 
 
-def check(
-    path: Path, *, fmt: bool, lint: bool, source_path: Path | None = None
-) -> list[str]:
+def check(path: Path, *, fmt: bool, lint: bool, source_path: Path) -> list[str]:
     """Run shfmt and shellcheck over one file's `run:` values.
 
     `source_path` is where shellcheck finds `.org-canon` (#1715).
@@ -450,34 +456,24 @@ def check(
                 out.append(finding)
         if not lint:
             continue
-        with tempfile.NamedTemporaryFile(
-            "w",
-            suffix=".sh",
-            delete=False,
-            encoding="utf-8",
-        ) as tmp:
+        r = subprocess.run(
+            [
+                typed_std.on_path("shellcheck"),
+                f"--rcfile={ORG_RCFILE}",
+                f"--source-path={source_path}",
+                "--exclude",
+                SHELLCHECK_EXCLUDE,
+                "--format=gcc",
+                "-",
+            ],
             # The shebang is what makes shellcheck read the dialect GitHub
             # runs `run:` values under by default: bash.
-            tmp.write("#!/usr/bin/env bash\n" + src)
-            name = tmp.name
-        try:
-            r = subprocess.run(
-                [
-                    typed_std.on_path("shellcheck"),
-                    f"--rcfile={ORG_RCFILE}",
-                    *([f"--source-path={source_path}"] if source_path else []),
-                    "--exclude",
-                    SHELLCHECK_EXCLUDE,
-                    "--format=gcc",
-                    name,
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            out += findings(r.stdout, path, run)
-        finally:
-            Path(name).unlink(missing_ok=True)
+            input="#!/usr/bin/env bash\n" + src,
+            capture_output=True,
+            text=True,
+            check=False,  # pragma: no mutate -- a None or absent check is False too
+        )
+        out += findings(r.stdout, path, run)
     return out
 
 
@@ -516,7 +512,7 @@ def weight(source: str) -> int:
         The number the ceiling is held against.
 
     """
-    return sum(1 for x in source.splitlines() if depth(x) is not None)
+    return sum(1 for x in source.splitlines() if counted(x))
 
 
 class Entry(NamedTuple):
@@ -528,11 +524,11 @@ class Entry(NamedTuple):
     lineno: int
 
 
-def parse_entry(raw: str, kind: Kind | None = None) -> Entry | str:
-    """Read one debt line.
+def parse_entry(raw: str, lineno: int, kind: Kind | None = None) -> Entry | str:
+    """Read one debt line, the file's line `lineno`.
 
     Returns:
-        The entry (line number 0, filled by the caller), or what is wrong.
+        The entry, or what is wrong.
 
     """
     kind = kind or WORKFLOW
@@ -557,7 +553,7 @@ def parse_entry(raw: str, kind: Kind | None = None) -> Entry | str:
             f"a note naming {kind.umbrella_ref} says `unassigned`: name the issue "
             f"that removes the {kind.thing}, or mark it unassigned"
         )
-    return Entry(file, step, int(count), 0)
+    return Entry(file, step, int(count), lineno)
 
 
 def read_debt(path: Path, kind: Kind | None = None) -> tuple[list[Entry], list[str]]:
@@ -573,10 +569,13 @@ def read_debt(path: Path, kind: Kind | None = None) -> tuple[list[Entry], list[s
     entries: list[Entry] = []
     errors: list[str] = []
     seen: set[tuple[str, str]] = set()
-    for n, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    text = path.read_text(
+        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+    )
+    for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip() or raw.startswith("#"):
             continue
-        entry = parse_entry(raw, kind)
+        entry = parse_entry(raw, n, kind)
         if isinstance(entry, str):
             errors.append(f"{path}:{n}: {entry}")
         elif (entry.file, entry.step) in seen:
@@ -586,7 +585,7 @@ def read_debt(path: Path, kind: Kind | None = None) -> tuple[list[Entry], list[s
             )
         else:
             seen.add((entry.file, entry.step))
-            entries.append(entry._replace(lineno=n))
+            entries.append(entry)
     return entries, errors
 
 
@@ -618,11 +617,14 @@ def measure(files: list[str]) -> list[tuple[str, Run, int]]:
 
 def over_block(
     block: tuple[str, Run, int],
-    sharing: int,
-    entry: Entry | None,
+    named: Mapping[tuple[str, str], list[int]],
+    listed: Mapping[tuple[str, str], Entry],
     debt: Path,
 ) -> str | None:
     """Judge one block over the ceiling against its debt entry.
+
+    `named` holds the weight of every named block, by file and step
+    name, and `listed` the debt's entries by the same key.
 
     Returns:
         The finding, or None when the entry covers the block.
@@ -634,12 +636,15 @@ def over_block(
     keyed = "— the debt file keys on the step name"
     if run.name is None:
         return f"{at}: {over}, in a step with no name {keyed}"
+    key = (f, run.name)
     step = f"{at}: step '{run.name}'"
+    sharing = len(named[key])
     if sharing > 1:
         return (
             f"{step} holds {over}, and {sharing} run: blocks here share that name "
             f"{keyed}"
         )
+    entry = listed.get(key)
     if entry is None:
         return (
             f"{step} holds {over}, and {debt} does not list it "
@@ -668,29 +673,28 @@ def judge(files: list[str], debt: Path) -> Verdict:
         if run.name is not None:
             named.setdefault((f, run.name), []).append(n)
     for block in weighed:
-        f, run, n = block
-        if n <= CEILING:
+        if block[2] <= CEILING:
             continue
-        key = (f, run.name or "")
-        finding = over_block(block, len(named.get(key, [])), listed.get(key), debt)
+        finding = over_block(block, named, listed, debt)
         if finding:
             findings.append(finding)
     lowered: dict[int, int] = {}
     stale: set[int] = set()
     for e in entries:
         at = f"{debt}:{e.lineno}: step '{e.step}' in {e.file}"
-        top = max(named.get((e.file, e.step), [0]))
+        if (e.file, e.step) not in named:
+            stale.add(e.lineno)
+            findings.append(f"{at} names no run: block — remove the entry ({SETTLE})")
+            continue
+        top = max(named[e.file, e.step])
         if top > CEILING:
             if top < e.lines:
                 lowered[e.lineno] = top
             continue
         stale.add(e.lineno)
-        if (e.file, e.step) in named:
-            findings.append(
-                f"{at} now fits the ceiling ({top} lines) — remove the entry ({SETTLE})"
-            )
-        else:
-            findings.append(f"{at} names no run: block — remove the entry ({SETTLE})")
+        findings.append(
+            f"{at} now fits the ceiling ({top} lines) — remove the entry ({SETTLE})"
+        )
     return Verdict(findings, lowered, stale)
 
 
@@ -712,6 +716,18 @@ def settled(text: str, verdict: Verdict) -> str:
     return "\n".join(out) + "\n"
 
 
+def settle(debt: Path, verdict: Verdict) -> None:
+    """Write the debt file settled, when the verdict changes it."""
+    if verdict.lowered or verdict.stale:
+        text = debt.read_text(
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+        )
+        debt.write_text(
+            settled(text, verdict),
+            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+        )
+
+
 def ceiling(files: list[str], debt: Path, *, write: bool) -> int:
     """Run the ceiling in lint or fix mode.
 
@@ -725,10 +741,7 @@ def ceiling(files: list[str], debt: Path, *, write: bool) -> int:
         writer.finding("", str(err))
         return 1
     if write:
-        if verdict.lowered or verdict.stale:
-            debt.write_text(
-                settled(debt.read_text(encoding="utf-8"), verdict), encoding="utf-8"
-            )
+        settle(debt, verdict)
         print(
             f"fix:workflow-shell: {len(verdict.lowered)} entry(ies) lowered, "
             f"{len(verdict.stale)} removed; it never adds one",
@@ -851,6 +864,19 @@ class TaskBody(NamedTuple):
     source: str
 
 
+def task_body(config: str, name: str, file: Path) -> TaskBody:
+    """Read one task's shell from its file.
+
+    Returns:
+        The body, keyed by its config and task name.
+
+    """
+    source = file.read_text(
+        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+    )
+    return TaskBody(config, name, file, source)
+
+
 def task_weight(source: str) -> int:
     """Count a task file's lines that are neither blank nor a comment.
 
@@ -861,7 +887,7 @@ def task_weight(source: str) -> int:
         The number the ceiling is held against.
 
     """
-    lines = [x for x in source.splitlines() if depth(x) is not None]
+    lines = [x for x in source.splitlines() if counted(x)]
     if lines and lines[0].strip() == STRICT:
         lines = lines[1:]
     return len(lines)
@@ -928,15 +954,16 @@ def resolved(
     known = {**os.environ, **(given or {})}
 
     def env(match: re.Match[str]) -> str:
-        return known.get(match.group(1), "\0")
+        return known[required(match, 1)]
 
-    text = ENV_RE.sub(env, raw)
-    if "\0" in text:
+    try:
+        text = ENV_RE.sub(env, raw)
+    except KeyError:
         return f'`file = "{raw}"` names a variable this environment does not set'
     if "{{" in text or "{%" in text:
         return f'`file = "{raw}"` carries a template this lint cannot resolve'
-    out = Path(text)
-    return out if out.is_absolute() else config_root(path) / out
+    # An absolute path joins as itself.
+    return config_root(path) / text
 
 
 def own_belt(data: dict[str, object], path: Path) -> dict[str, str]:
@@ -1001,7 +1028,7 @@ def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
             why = target if isinstance(target, str) else f"{target} is not a file"
             findings.append(f"{path}: task '{name}': {why}")
             continue
-        bodies.append(TaskBody(f, name, target, target.read_text(encoding="utf-8")))
+        bodies.append(task_body(f, name, target))
     return bodies, findings
 
 
@@ -1028,19 +1055,26 @@ def task_files(files: list[str]) -> tuple[list[TaskBody], list[str]]:
         target = Path(f)
         if name is None or target.resolve() in claimed or not target.is_file():
             continue
-        bodies.append(TaskBody(f, name, target, target.read_text(encoding="utf-8")))
+        bodies.append(task_body(f, name, target))
     return bodies, findings
 
 
-def scrub(source: str) -> str:
-    """Blank every quoted span and comment tail, preserving offsets.
+class Scanned(NamedTuple):
+    """A body as bash reads it: what is code, and where its comments are."""
+
+    text: str  # the source, quoted and commented characters blanked
+    comments: list[int]  # the offset of each comment's `#`; it ends its line
+
+
+def scan(source: str) -> Scanned:
+    """Read a body as bash does: its quoted spans, escapes and comments.
 
     Quote state is carried ACROSS lines, because a body's quoted spans
     routinely are: the awk programs in this belt run to fifty lines
-    inside one `'…'`. Scrubbing line by line would end each span at the
+    inside one `'…'`. Reading line by line would end each span at the
     newline and read the program text as shell.
 
-    The result is the same length as `source`, so an offset into it is
+    The text is the same length as `source`, so an offset into it is
     an offset into the original. Its newlines are in place except an
     escaped one: a line continuation is blanked, because the two lines
     it joins are one command. So a LINE number is counted in the
@@ -1048,18 +1082,17 @@ def scrub(source: str) -> str:
 
     Returns:
         The source with quoted and commented characters replaced by
-        spaces.
+        spaces, and where each comment's `#` is.
 
     """
     out: list[str] = []
-    quote = ""
-    comment = False
-    prev = ""
-    index = 0
-    while index < len(source):
-        char = source[index]
+    comments: list[int] = []
+    quote = ""  # pragma: no mutate -- None is falsy too; compared once set
+    comment = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+    chars = enumerate(source)
+    for index, char in chars:
         if char == "\n":
-            comment = False
+            comment = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
             out.append(char)
         elif comment:
             out.append(" ")
@@ -1067,24 +1100,34 @@ def scrub(source: str) -> str:
             # A backslash escapes inside "…" and is literal inside '…'.
             if quote == '"' and char == "\\" and index + 1 < len(source):
                 out.append(" ")
-                index += 1
+                next(chars)
             elif char == quote:
-                quote = ""
+                quote = ""  # pragma: no mutate -- None is falsy too; compared once set
             out.append(" ")
         elif char in {"'", '"'}:
             quote = char
             out.append(" ")
         elif char == "\\" and index + 1 < len(source):
             out.append("  ")
-            index += 1
-        elif char == "#" and (not prev or prev in COMMENT_OPENERS):
+            next(chars)
+        elif char == "#" and (index == 0 or source[index - 1] in COMMENT_OPENERS):
             comment = True
+            comments.append(index)
             out.append(" ")
         else:
             out.append(char)
-        prev = source[index]
-        index += 1
-    return "".join(out)
+    return Scanned("".join(out), comments)
+
+
+def scrub(source: str) -> str:
+    """Blank every quoted span and comment tail, preserving offsets.
+
+    Returns:
+        `scan`'s text: the source with quoted and commented characters
+        replaced by spaces.
+
+    """
+    return scan(source).text
 
 
 def nested_runs(source: str) -> Iterator[int]:
@@ -1103,7 +1146,10 @@ def nested_runs(source: str) -> Iterator[int]:
     scrubbed = scrub(source)
     for match in MISE_RUN_RE.finditer(scrubbed):
         before = scrubbed[: match.start()]
-        cut = max((b.end() for b in COMMAND_BREAK_RE.finditer(before)), default=0)
+        cut = max(
+            (b.end() for b in COMMAND_BREAK_RE.finditer(before)),
+            default=0,  # pragma: no mutate -- a None start slices from 0 too
+        )
         head = before[cut:]
         if all(
             word in COMMAND_PREFIXES or ASSIGNMENT_RE.match(word)
@@ -1111,11 +1157,11 @@ def nested_runs(source: str) -> Iterator[int]:
         ):
             # Counted in the source: scrub blanks a continued newline, so
             # counting here put every run after one on the line above.
-            yield source.count("\n", 0, match.start())
+            yield source[: match.start()].count("\n")
 
 
-def excused(lines: Sequence[str], index: int) -> bool:
-    """Say whether a marker answers for the invocation on `lines[index]`.
+def excused(source: str, index: int) -> bool:
+    """Say whether a marker answers for the invocation on line `index`.
 
     On the line itself, or anywhere in the run of comment lines directly
     above it — which is where a reason long enough to BE a reason fits.
@@ -1126,24 +1172,39 @@ def excused(lines: Sequence[str], index: int) -> bool:
     A run on a continued line is answered for at the line its command
     starts on: the marker sits above the command, not inside it.
 
+    The body is read as `scan` reads it, the one reader of what bash
+    continues and what it comments (#1872): a line continues only where
+    its newline is escaped, so a line ending in an escaped space or an
+    escaped backslash ends its command; and a marker is a comment, never
+    text in quotes.
+
     Returns:
         True when a `# nested-mise: <reason>` marker covers the line.
 
     """
-    if NESTED_MARKER_RE.search(lines[index]):
+    scanned = scan(source)
+    breaks = [at for at, char in enumerate(source) if char == "\n"]
+    # Each comment by the line it is on: the breaks before its `#`.
+    notes = {bisect.bisect_left(breaks, at): at for at in scanned.comments}
+
+    def marked(line: int) -> bool:
+        end = breaks[line] if line < len(breaks) else len(source)
+        return line in notes and bool(NESTED_MARKER_RE.match(source, notes[line], end))
+
+    def alone(line: int) -> bool:
+        first = breaks[line - 1] + 1 if line else 0
+        return line in notes and not source[first : notes[line]].strip()
+
+    if marked(index):
         return True
     # A continued command starts on its first line, and that is the line
-    # a marker sits against: walk up through every line the backslash
-    # continues onto this one (#1332).
-    while index > 0 and lines[index - 1].rstrip().endswith("\\"):
+    # a marker sits against (#1332).
+    while index > 0 and scanned.text[breaks[index - 1]] != "\n":
         index -= 1
-        if NESTED_MARKER_RE.search(lines[index]):
-            return True
     for above in range(index - 1, -1, -1):
-        line = lines[above].strip()
-        if not line.startswith("#"):
+        if not alone(above):
             return False
-        if NESTED_MARKER_RE.search(line):
+        if marked(above):
             return True
     return False
 
@@ -1169,9 +1230,8 @@ def nested(bodies: list[TaskBody]) -> list[str]:
     """
     found: list[str] = []
     for body in bodies:
-        lines = body.source.splitlines()
         for index in nested_runs(body.source):
-            if excused(lines, index):
+            if excused(body.source, index):
                 continue
             found.append(
                 f"{body.file}:{index + 1}: {body.name}: the task executes `mise run` "
@@ -1185,29 +1245,32 @@ def nested(bodies: list[TaskBody]) -> list[str]:
     return found
 
 
-def judge_tasks(bodies: list[TaskBody], debt: Path) -> tuple[Verdict, list[Entry]]:
+def judge_tasks(
+    bodies: list[TaskBody], debt: Path
+) -> tuple[Verdict, dict[tuple[str, str], int]]:
     """Hold every task body to the ceiling, net of the debt.
 
     Returns:
-        The verdict, and the bodies over the ceiling as entries.
+        The verdict, and the weight of each body over the ceiling, by
+        its config and task name.
 
     """
     entries, findings = read_debt(debt, TASKS)
     listed = {(e.file, e.step): e for e in entries}
     weighed = {(b.config, b.name): task_weight(b.source) for b in bodies}
-    over = [Entry(f, name, n, 0) for (f, name), n in weighed.items() if n > CEILING]
-    for body in over:
-        at = f"{body.file}: task '{body.step}'"
-        e = listed.get((body.file, body.step))
+    over = {key: n for key, n in weighed.items() if n > CEILING}
+    for (file, name), weight in over.items():
+        at = f"{file}: task '{name}'"
+        e = listed.get((file, name))
         if e is None:
             findings.append(
-                f"{at} holds a body of {body.lines} lines, over the {CEILING}-line "
+                f"{at} holds a body of {weight} lines, over the {CEILING}-line "
                 f"ceiling, and {debt} does not list it — move the logic out "
                 "(CONTRIBUTING.md)"
             )
-        elif body.lines > e.lines:
+        elif weight > e.lines:
             findings.append(
-                f"{at} holds {body.lines} lines, more than its debt entry's "
+                f"{at} holds {weight} lines, more than its debt entry's "
                 f"{e.lines} ({debt}:{e.lineno}) — the debt only shrinks"
             )
     lowered: dict[int, int] = {}
@@ -1232,14 +1295,16 @@ def judge_tasks(bodies: list[TaskBody], debt: Path) -> tuple[Verdict, list[Entry
     return Verdict(findings, lowered, stale), over
 
 
-def generated(over: list[Entry]) -> str:
+def generated(over: Mapping[tuple[str, str], int]) -> str:
     """Write a new debt file listing every body over the ceiling.
 
     Returns:
         The file's text: the header, then one entry per body.
 
     """
-    rows = "".join(f"{e.file}\t{e.step}\t{e.lines}\t# #1544 unassigned\n" for e in over)
+    rows = "".join(
+        f"{file}\t{name}\t{n}\t# #1544 unassigned\n" for (file, name), n in over.items()
+    )
     return TASK_HEADER + rows
 
 
@@ -1269,7 +1334,10 @@ def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
         if not debt.is_file():
             if over:
                 debt.parent.mkdir(parents=True, exist_ok=True)
-                debt.write_text(generated(over), encoding="utf-8")
+                debt.write_text(
+                    generated(over),
+                    encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default and codec names are case-blind
+                )
             print(
                 f"fix:task-shell: no debt file; generated {debt} with "
                 f"{len(over)} entry(ies)"
@@ -1277,10 +1345,7 @@ def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
                 else "fix:task-shell: every task body fits; no debt file needed"
             )
             return 0
-        if verdict.lowered or verdict.stale:
-            debt.write_text(
-                settled(debt.read_text(encoding="utf-8"), verdict), encoding="utf-8"
-            )
+        settle(debt, verdict)
         print(
             f"fix:task-shell: {len(verdict.lowered)} entry(ies) lowered, "
             f"{len(verdict.stale)} removed; it never adds one to an existing file",
@@ -1342,7 +1407,10 @@ def main(argv: list[str]) -> int:
         metavar="DEBT",
         help="hold mise task shell to its rules and the ceiling, net of this debt",
     )
-    args = ap.parse_args(argv, namespace=Args())
+    args = ap.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
 
     if args.ceiling:
         return ceiling(args.files, Path(args.ceiling), write=args.write)
