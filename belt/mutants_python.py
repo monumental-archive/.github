@@ -59,8 +59,19 @@ checked`). The counts are written for the totals job.
 SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes every n-th of the population's modules, sorted, from the
 k-th, and runs mutmut on those modules' mutants; each shard pays the
-baseline run once. Unset is 1/1, every module. It is not ORG_SHARD: the
+baseline run once. Unset is 1/1, every module, and so is the canon's
+default count (mise/gate-shards.toml, #2405). It is not ORG_SHARD: the
 repository's tests, which mutmut runs, read that for their own share.
+
+A SHARD'S POPULATION IS ITS MUTANTS, read from mutmut's own list
+(`mutmut results --all true`) whatever the run's exit (#2405). A module
+with no function has no mutant, and mutmut refuses a run that holds
+none; its list still names every mutant it generated, and it has no
+command that lists them before a run. So a list that names mutants,
+none of them this shard's, is a shard that holds none: green, as a
+shard that holds no module is. A list naming one of this shard's is
+judged by the run's exit and then the verdict; a list naming no mutant
+at all is red. The totals job holds that the population is not empty.
 
     belt mutants-python adopted      `adopted=true|false`, for GITHUB_OUTPUT
     belt mutants-python              run the leg
@@ -218,24 +229,32 @@ def function_of(name: str) -> tuple[str, str]:
     return module, function.lstrip("_ǁ").replace("ǁ", ".")
 
 
-def results(text: str, modules: list[str]) -> dict[str, str]:
-    """Read `mutmut results --all true` for this shard's modules.
+def listed(text: str) -> dict[str, str]:
+    """Read `mutmut results --all true`: every mutant mutmut generated.
 
     Returns:
         Each mutant's status, by name.
 
     """
     out: dict[str, str] = {}
-    mine = set(modules)
     for line in text.splitlines():
         found = RESULT.fullmatch(line)
         name = typed_std.group(found, 1) if found else None
         status = typed_std.group(found, 2) if found else None
-        if name is None or status is None:
-            continue
-        if function_of(name)[0] in mine:
+        if name is not None and status is not None:
             out[name] = status.strip()
     return out
+
+
+def results(every: dict[str, str], modules: list[str]) -> dict[str, str]:
+    """Keep the mutants of this shard's modules, each for its exact module.
+
+    Returns:
+        Each of this shard's mutants' status, by name.
+
+    """
+    mine = set(modules)
+    return {n: s for n, s in every.items() if function_of(n)[0] in mine}
 
 
 def verdict(judged: dict[str, str]) -> list[tuple[str, str, list[str]]]:
@@ -364,19 +383,29 @@ def prepare(root: Path) -> list[str] | None:
 def judge(root: Path, venv: str, mine: list[str], where: str) -> int:
     """Run mutmut on this shard's modules and judge what it found.
 
+    mutmut's list is read whatever the run's exit: the one place the
+    leg looks past mutmut's status, and only to tell a shard with no
+    mutant from a run that failed (#2405).
+
     Returns:
-        0 when every mutant was killed, 1 otherwise.
+        0 when every mutant was killed or the shard holds none, 1
+        otherwise.
 
     """
     shutil.rmtree(root / COPY, ignore_errors=True)
     cores = str(os.cpu_count() or 1)
     done = mutmut(venv, "run", "--max-children", cores, *patterns(mine))
+    every = listed(mutmut(venv, "results", "--all", "true").stdout)
+    judged = results(every, mine)
+    if every and not judged:
+        print(f"{LABEL}: shard {where} holds none of the {len(every)} mutant(s)")
+        summary(where, "0\t0\t0\t0\tshard")
+        return 0
     if done.returncode != 0:
         findings.finding("python", f"mutmut run exited {done.returncode}; see above")
         return EXIT_RED
-    judged = results(mutmut(venv, "results", "--all", "true").stdout, mine)
-    if not judged:
-        findings.finding("python", "mutmut judged no mutant in this shard's modules")
+    if not every:
+        findings.finding("python", "mutmut generated no mutant")
         return EXIT_RED
     killed = sum(1 for s in judged.values() if s == KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
