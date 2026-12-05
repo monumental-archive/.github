@@ -127,7 +127,7 @@ def lint(
 
     """
     for name, text in files.items():
-        (tree / name).write_text(text, encoding="utf-8")
+        (tree / name).write_text(text)
     status = actions_allowed.main(["lint", "--owner", OWNER, *files])
     out, err = capfd.readouterr()
     return status, out, err
@@ -240,7 +240,6 @@ class Org:
             '#!/bin/sh\n[ "$1 $2" = "api orgs/example-org/actions/permissions/'
             'selected-actions" ] || exit 9\n'
             f"printf '%s' '{body}'\nexit {status}\n",
-            encoding="utf-8",
         )
         stub.chmod(0o755)
 

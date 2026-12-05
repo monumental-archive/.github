@@ -28,14 +28,12 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 from belt import findings
 
-ACTIONLINT = shutil.which("actionlint") or "actionlint"
 EXIT_RED = 1
 EXIT_ERROR = 2
 # GitHub's `$/` self-repository syntax (#165), anchored to its prefix.
@@ -78,7 +76,7 @@ def main(argv: list[str]) -> int:
         try:
             done = subprocess.run(
                 [
-                    ACTIONLINT,
+                    "actionlint",
                     "-color",
                     "-ignore",
                     SELF_REF,
@@ -87,7 +85,6 @@ def main(argv: list[str]) -> int:
                     *args.workflows,
                 ],
                 env=os.environ | {"SHELLCHECK_OPTS": opts},
-                check=False,  # pragma: no mutate -- None, or no check at all, is False too
             )
         except FileNotFoundError:
             findings.finding("", "actionlint is not on PATH")

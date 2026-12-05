@@ -127,7 +127,7 @@ class Walk:
         self.stubs = tmp_path / "stubs"
         self.stubs.mkdir()
         gh = self.stubs / "gh"
-        gh.write_text(GH_STUB, encoding="utf-8")
+        gh.write_text(GH_STUB)
         gh.chmod(0o755)
         home = tmp_path / "home"
         home.mkdir()
