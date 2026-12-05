@@ -100,7 +100,10 @@ def main(argv: list[str]) -> int:
         prog="belt capability-boundary", description="Judge every workflow named"
     )
     parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     bad = ""
     for name in args.workflows:
         try:
