@@ -169,7 +169,9 @@ def resolved() -> list[str] | None:
     Returns:
         The roots, as `roots` gives them; None when a manifest's
         workspace is not in the tree (its findings already said) or git
-        could not name the tree (said here, with git's text).
+        could not name the tree (said here, with git's text). The
+        handler is `toplevel()`'s: a failed listing of the manifests is
+        the launcher's finding (#2453).
 
     """
     try:

@@ -16,13 +16,13 @@ different files.
   or not: an untracked file is absent, a tracked file deleted from the
   working tree present. Raises `GitUnanswerableError` on any git status
   but 0 and 1, so a failed git is never read as absent.
-
-Both raise the one error, its message carrying git's status and git's
-own words, and no caller catches it: belt/launcher.py ends the task
-with it as one finding (#2453).
 - `stdin_paths()`: the list a task body piped in from `org_tracked`,
   NUL-separated on standard input, decoded the same way. A stream that
   carries text only (a test's `io.StringIO`) is split on NUL as it is.
+
+`tracked` and `has` raise the one error, its message carrying git's
+status and git's own words, and no caller catches it: belt/launcher.py
+ends the task with it as one finding (#2453).
 
 A linter reads exactly these files and never walks the tree itself, so
 an untracked file (a tool's output, a scratch note) never reaches a
