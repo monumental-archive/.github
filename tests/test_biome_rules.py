@@ -16,12 +16,13 @@ import json
 import subprocess
 import sys
 import threading
+import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, NoReturn, override
 
 import pytest
 
-from belt import biome_rules
+from belt import biome_rules, typed_std
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -120,7 +121,12 @@ class Planted:
 
     def says(self, output: str, status: int) -> None:
         """Make the stub biome print this and exit with this."""
-        body = f"import sys\nsys.stdout.write({output!r})\nsys.exit({status})\n"
+        body = (
+            "import sys\n"
+            'if sys.argv[1:] != ["--version"]:\n'
+            "    sys.exit(9)\n"
+            f"sys.stdout.write({output!r})\nsys.exit({status})\n"
+        )
         self.biome.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
         self.biome.chmod(0o755)
 
@@ -353,3 +359,97 @@ def test_no_table_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -
         err.splitlines()[-1],
         "belt biome-rules: error: the following arguments are required: TABLE",
     )
+
+
+# Each name a refusal carries, the bound on the fetch, the help (#1872).
+@pytest.mark.parametrize(
+    ("doc", "error"),
+    [
+        pytest.param([], "the schema is not an object", id="schema"),
+        pytest.param(
+            {"$defs": {"Nursery": {"properties": {}}, "RuleDomain": {"oneOf": {}}}},
+            "RuleDomain.oneOf is not a list",
+            id="oneOf",
+        ),
+        pytest.param(
+            {
+                "$defs": {
+                    "Nursery": {"properties": {}},
+                    "RuleDomain": {"oneOf": [{"const": "react"}, []]},
+                }
+            },
+            "RuleDomain.oneOf[1] is not an object",
+            id="entry",
+        ),
+        pytest.param(
+            {
+                "$defs": {
+                    "Nursery": {"properties": {}},
+                    "RuleDomain": {"oneOf": [{"const": "react"}, {"const": 1}]},
+                }
+            },
+            "RuleDomain.oneOf[1].const is not a string",
+            id="const",
+        ),
+    ],
+)
+def test_each_part_of_the_schema_is_named(
+    doc: object, error: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The part of the schema that is not biome's shape is named."""
+    planted.publish(doc)
+    planted.table.write_text(TABLE, encoding="utf-8")
+    same(run(planted, capfd), (1, "", f"{TASK}: biome {VERSION}: {error}\n"))
+
+
+@pytest.mark.parametrize(
+    ("config", "error"),
+    [
+        pytest.param("[]", "the config is not an object", id="config"),
+        pytest.param('{"linter": []}', "linter is not an object", id="linter"),
+        pytest.param(
+            '{"linter": {"rules": []}}', "linter.rules is not an object", id="rules"
+        ),
+        pytest.param(
+            '{"linter": {"rules": {"nursery": []}}}',
+            "linter.rules.nursery is not an object",
+            id="nursery",
+        ),
+    ],
+)
+def test_each_part_of_the_config_is_named(
+    config: str, error: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The part of the org config that is not an object is named."""
+    planted.config.write_text(config, encoding="utf-8")
+    planted.publish(schema(["useA"], []))
+    same(run(planted, capfd), (1, "", f"{TASK}: biome {VERSION}: {error}\n"))
+
+
+def test_a_table_names_its_first_column_only() -> None:
+    """Comments and blank lines name nothing; a row names its first field."""
+    same(biome_rules.named_domains("# a note\n\nreact\tidentity\n"), {"react"})
+
+
+def test_the_fetch_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The schema is asked for with a sixty-second timeout."""
+    asked: list[float] = []
+
+    def refuse(_request: urllib.request.Request, *, timeout: float) -> NoReturn:
+        asked.append(timeout)
+        raise OSError
+
+    monkeypatch.setattr(typed_std, "urlopen", refuse)
+    same(biome_rules.fetch("http://127.0.0.1:1/schema.json"), None)
+    same(asked, [60.0])
+
+
+def test_the_help_names_the_two_files(capfd: pytest.CaptureFixture[str]) -> None:
+    """The usage line and the description, as argparse prints them."""
+    with pytest.raises(SystemExit) as ended:
+        biome_rules.main(["--help"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, err), (0, ""))
+    lines = out.splitlines()
+    same(lines[0], "usage: belt biome-rules [-h] CONFIG TABLE")
+    same(lines[2], "Hold the org's biome config against biome's published schema")

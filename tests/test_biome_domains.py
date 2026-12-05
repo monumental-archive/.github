@@ -51,7 +51,9 @@ import json, pathlib, sys
 said = json.loads(pathlib.Path(__file__).with_name("answers.json").read_text())
 if sys.argv[1:] == ["--version"]:
     sys.stdout.write(said["version"])
-    sys.exit(0)
+    sys.exit(said["status"])
+if sys.argv[1] != "explain":
+    sys.exit(2)
 text = said["explain"].get(sys.argv[2])
 if text is None:
     sys.stderr.write("no such rule\\n")
@@ -99,6 +101,7 @@ class Planted:
         self.stubs = stubs
         self.answers: dict[str, str] = dict(AGREED)
         self.version = f"Version: {VERSION}\n"
+        self.status = 0
         self.write(DOMAINS, DOMAIN_TABLE)
         self.write(NURSERY, NURSERY_TABLE)
         self.name(["noA", "noB"])
@@ -120,7 +123,8 @@ class Planted:
 
     def answer(self) -> None:
         """Write what the stub biome answers."""
-        said = {"version": self.version, "explain": self.answers}
+        said = {"version": self.version, "status": self.status}
+        said["explain"] = self.answers
         (self.stubs / "answers.json").write_text(json.dumps(said), encoding="utf-8")
 
 
@@ -418,3 +422,129 @@ def test_the_task_starts_the_belt(
     assert done.stdout.splitlines() == [
         f"{TASK}: 2 domains and 2 nursery rules agree with biome {VERSION}"
     ]
+
+
+# Each row past the first, each name, and the command's own help (#1872).
+def test_a_failing_version_is_read_as_no_version(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`biome --version` exiting non-zero: what it printed, no traceback."""
+    planted.status = 1
+    planted.answer()
+    said = f"{TASK}: 2 domains and 2 nursery rules agree with biome {VERSION}"
+    assert run(capfd) == (0, [said], [])
+
+
+def test_a_short_row_asks_about_an_empty_rule(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A row of one or two fields has no rule: the empty one is asked about."""
+    planted.write(DOMAINS, "react\nvue\tidentity\n")
+    want = domain_red(
+        "react: biome does not know the rule ",
+        "vue: biome does not know the rule ",
+    )
+    assert run(capfd) == want
+
+
+def test_every_moved_row_is_named(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Both rows report another domain: both named, in table order."""
+    planted.answers["useHook"] = explanation("vue")
+    planted.answers["noCycles"] = explanation("next")
+    planted.answer()
+    want = domain_red(
+        'react: useHook now reports domain "vue"',
+        'project: noCycles now reports domain "next"',
+    )
+    assert run(capfd) == want
+
+
+def test_an_identity_row_after_an_org_row_is_still_judged(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The org row comes first; the identity row's triggers are still read."""
+    planted.write(DOMAINS, "project\torg\tnoCycles\nreact\tidentity\tuseHook\tvue\n")
+    want = domain_red('react: triggers are now "react,preact", the table says "vue"')
+    assert run(capfd) == want
+
+
+def test_extra_columns_are_named_as_the_table_wrote_them(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A trigger list split over two columns is shown with its tab."""
+    planted.write(DOMAINS, "react\tidentity\tuseHook\treact\tpreact\n")
+    planted.write(NURSERY, "noA\treact\textra\nnoB\t-\n")
+    want = domain_red(
+        'react: triggers are now "react,preact", the table says "react\tpreact"'
+    )
+    assert run(capfd) == want
+    planted.write(DOMAINS, "react\tidentity\tuseHook\treact,preact\n")
+    assert run(capfd) == nursery_red(
+        'noA: biome says domain "react", the table says "react\textra"'
+    )
+
+
+def test_a_domain_line_with_no_name_reports_none(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`- Name:` with nothing after it names no domain."""
+    planted.answers["noCycles"] = "Domains\n\n- Name:\n"
+    planted.answer()
+    want = domain_red('project: noCycles now reports domain "none"')
+    assert run(capfd) == want
+
+
+def test_every_unknown_nursery_rule_is_named(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Both nursery rules unknown: both named, in table order."""
+    del planted.answers["noA"]
+    del planted.answers["noB"]
+    planted.answer()
+    assert run(capfd) == nursery_red(
+        "noA: biome does not know it", "noB: biome does not know it"
+    )
+
+
+def test_a_field_is_everything_between_tabs(tmp_path: Path) -> None:
+    """A space inside a field does not split it; `#` starts a comment."""
+    table = tmp_path / "table.tsv"
+    table.write_text("a b\tc # note\n  # only a note\n", encoding="utf-8")
+    rows: list[list[str]] = [["a b", "c"]]
+    assert biome_domains.rows(table) == rows
+
+
+@pytest.mark.parametrize(
+    ("config", "said"),
+    [
+        pytest.param("[]", f"{CONFIG} is not an object", id="document"),
+        pytest.param('{"linter": []}', "linter is not an object", id="linter"),
+        pytest.param(
+            '{"linter": {"rules": []}}', "linter.rules is not an object", id="rules"
+        ),
+        pytest.param(
+            '{"linter": {"rules": {"nursery": []}}}',
+            "nursery is not an object",
+            id="nursery",
+        ),
+    ],
+)
+def test_a_config_of_the_wrong_shape_is_red_by_name(
+    config: str, said: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Which part of the org config is not an object is named."""
+    planted.write(CONFIG, config)
+    assert run(capfd) == (1, [], [f"{TASK}: {CONFIG}: {said}"])
+
+
+def test_the_help_names_the_three_files(capfd: pytest.CaptureFixture[str]) -> None:
+    """The usage line and the description, as argparse prints them."""
+    with pytest.raises(SystemExit) as ended:
+        biome_domains.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    lines = out.splitlines()
+    assert lines[0] == "usage: belt biome-domains [-h] DOMAINS NURSERY CONFIG"
+    assert lines[2] == "Hold the org's biome domain tables against the pinned biome"

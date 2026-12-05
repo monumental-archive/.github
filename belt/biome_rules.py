@@ -42,8 +42,6 @@ BIOME = shutil.which("biome") or "biome"
 # Where biome publishes each version's configuration schema.
 SCHEMAS = "https://biomejs.dev/schemas/{version}/schema.json"
 FETCH_SECONDS = 60
-# `Version:` and the version.
-WORDS = 2
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 RULES_ADVICE = (
     "add them to mise/biome-org.json — an unnamed nursery rule is simply not enforced",
@@ -63,10 +61,11 @@ def version_of(output: str) -> str | None:
         The version, or None when the output is not one `X.Y.Z`.
 
     """
-    words = output.split()
-    if len(words) == WORDS and VERSION.fullmatch(words[-1]):
-        return words[-1]
-    return None
+    match output.split():
+        case [_, version] if VERSION.fullmatch(version):
+            return version
+        case _:
+            return None
 
 
 def fetch(url: str) -> bytes | None:
@@ -152,7 +151,7 @@ def named_domains(table: str) -> set[str]:
 
     """
     return {
-        line.split("\t")[0]
+        line.partition("\t")[0]
         for line in table.splitlines()
         if line and not line.startswith("#")
     }

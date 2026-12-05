@@ -80,7 +80,7 @@ def rows(path: Path) -> list[list[str]]:
     return [
         line.split("\t")
         for raw in path.read_text(encoding="utf-8").splitlines()
-        if (line := raw.split("#", 1)[0].strip())
+        if (line := raw.partition("#")[0].strip())
     ]
 
 

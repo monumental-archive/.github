@@ -209,7 +209,7 @@ def declared_packages(manifests: list[Path]) -> dict[str, list[str]]:
         if not is_object(document):
             continue
         for section in MANIFEST_SECTIONS:
-            block = document.get(section, {})
+            block = document.get(section)
             if is_object(block):
                 for package in block:
                     found.setdefault(package, []).append(str(manifest))
@@ -285,7 +285,7 @@ def is_node_project(resolved: object, name: str) -> bool:
     """
     document = as_object(resolved, name)
     options = as_object(document.get("compilerOptions", {}), f"{name} compilerOptions")
-    types = options.get("types", [])
+    types = options.get("types")
     return is_strings(types) and NODE_TYPES in types
 
 

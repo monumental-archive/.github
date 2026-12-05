@@ -1310,3 +1310,232 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
     expected: list[str] = ["apps/b/src/probe.ts"]
     posix: list[str] = [Path(f).as_posix() for f in found]
     assert posix == expected
+
+
+# Each refusal, word for word, and each step past the first (#1872).
+def test_an_identity_row_reads_every_trigger_and_none_without_a_column(
+    tmp_path: Path,
+) -> None:
+    """Comma-separated triggers split apart; a row with no column has none."""
+    path = tmp_path / "domains.tsv"
+    path.write_text("vue\tidentity\tuseVue\tvue,nuxt\nsolid\tidentity\tuseS\n")
+    expected = biome_config.Domains(
+        identity={"vue": ["vue", "nuxt"], "solid": []}, org=[]
+    )
+    assert biome_config.read_domains(path) == expected
+
+
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        pytest.param([], ["the file must be a JSON object"], id="not an object"),
+        pytest.param(
+            {"linter": []}, ['"linter" must be an object'], id="linter"
+        ),
+        pytest.param(
+            {"linter": {"domains": []}},
+            ['"linter.domains" must be an object'],
+            id="domains",
+        ),
+        pytest.param(
+            {"linter": {"domains": {"types": "all"}}},
+            [
+                '"types" is not a domain a repository may claim — '
+                "project, types and test are org strictness"
+            ],
+            id="org domain",
+        ),
+    ],
+)
+def test_each_refusal_is_worded_as_written(document: object, said: list[str]) -> None:
+    """The line a repository reads is the line the guard wrote."""
+    assert biome_config.declaration(document, DELIVERED.identity)[1] == said
+
+
+def test_a_manifest_after_an_unreadable_one_is_still_read(
+    declared_packages_test: DeclaredPackagesTest,
+) -> None:
+    """A missing and a non-object manifest are skipped; the next one counts."""
+    missing = Path("/nonexistent/package.json")
+    listed = declared_packages_test.manifest([])
+    read = declared_packages_test.manifest({"dependencies": {"react": "19"}})
+    found = biome_config.declared_packages([missing, listed, read])
+    assert found == {"react": [str(read)]}
+
+
+def test_a_claimed_domain_does_not_end_the_search() -> None:
+    """The first domain is claimed; the second, unclaimed, is still named."""
+    missing = biome_config.omissions(
+        {"vue"},
+        {"vue": ["vue"], "solid": ["solid-js"]},
+        {"vue": ["a/package.json"], "solid-js": ["b/package.json"]},
+    )
+    assert missing == ['"solid" — b/package.json declares solid-js']
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param({}, id="no linter"),
+        pytest.param({"linter": {}}, id="no rules"),
+        pytest.param({"linter": {"rules": {}}}, id="no nursery"),
+    ],
+)
+def test_a_config_without_a_nursery_block_silences_nothing(
+    config: dict[str, object],
+) -> None:
+    """Absent at any depth is empty, not a refusal."""
+    assert biome_config.silence_nursery(config, set(), DELIVERED, {}) == 0
+
+
+@pytest.mark.parametrize(
+    ("config", "said"),
+    [
+        pytest.param({"linter": []}, "linter is not an object", id="linter"),
+        pytest.param(
+            {"linter": {"rules": []}}, "linter.rules is not an object", id="rules"
+        ),
+    ],
+)
+def test_a_nursery_path_that_is_not_an_object_is_refused_by_name(
+    config: dict[str, object], said: str
+) -> None:
+    """Which level is the wrong shape is named."""
+    with pytest.raises(decoded.UndecodableError) as raised:
+        biome_config.silence_nursery(config, set(), DELIVERED, {})
+    assert str(raised.value) == said
+
+
+def test_an_enforced_rule_the_table_does_not_map_stays_on() -> None:
+    """A rule in the block but not in the table has no domain to silence."""
+    config: dict[str, object] = {"linter": {"rules": {"nursery": {"aRule": "on"}}}}
+    silenced = biome_config.silence_nursery(config, set(), DELIVERED, {})
+    assert silenced == 0
+    assert table(config, "linter", "rules", "nursery") == {"aRule": "on"}
+
+
+def test_a_node_project_after_another_still_gets_its_override() -> None:
+    """apps/a is not Node and comes first; apps/b still gets its entry."""
+    entries = biome_config.node_overrides({
+        "apps/a/tsconfig.json": resolved([]),
+        "apps/b/tsconfig.json": resolved(["node"]),
+    })
+    expected: list[dict[str, object]] = [
+        {"includes": ["apps/b/**"], "linter": NODE_OFF},
+    ]
+    assert entries == expected
+
+
+def test_an_org_config_with_no_linter_or_overrides_generates() -> None:
+    """Absent sections are empty: the domains and the Node entry are written."""
+    domains = biome_config.Domains(identity={"vue": ["vue"]}, org=["project"])
+    config, silenced = biome_config.generate(
+        {}, set(), domains, {}, {"tsconfig.json": resolved(["node"])}
+    )
+    expected: dict[str, object] = {
+        "linter": {"domains": {"vue": "none", "project": "all"}},
+        "overrides": [{"includes": ["**"], "linter": NODE_OFF}],
+    }
+    assert (config, silenced) == (expected, 0)
+
+
+def test_org_overrides_that_are_not_a_list_are_refused_by_name() -> None:
+    """The org's overrides are named when a Node entry has to join them."""
+    with pytest.raises(decoded.UndecodableError) as raised:
+        biome_config.generate(
+            {"overrides": {}},
+            set(),
+            DELIVERED,
+            {},
+            {"tsconfig.json": resolved(["node"])},
+        )
+    assert str(raised.value) == "overrides is not a list"
+
+
+def refusal(args: biome_config.Args, capfd: pytest.CaptureFixture[str]) -> list[str]:
+    """Run the generator expecting a refusal and no config written.
+
+    Returns:
+        The lines it printed to stderr.
+
+    """
+    status = biome_config.run(args, [], {})
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert not args.out.exists()
+    return err.splitlines()
+
+
+def test_a_declaration_that_is_not_json_names_the_fault_and_the_remedy(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The decoder's own words, then what the file is for."""
+    (tmp_path / "biome.json").write_text("{", encoding="utf-8")
+    args = arguments(tmp_path, tmp_path / "generated.json")
+    assert refusal(args, capfd) == [
+        f"{TASK}: {args.declaration} is not valid JSON",
+        "  Expecting property name enclosed in double quotes:"
+        " line 1 column 2 (char 1)",
+        "  it declares only this repository's biome domains",
+    ]
+
+
+def test_a_declaration_saying_too_much_names_the_remedy(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every refusal, then the one thing the file may carry."""
+    (tmp_path / "biome.json").write_text('{"files": {}}', encoding="utf-8")
+    args = arguments(tmp_path, tmp_path / "generated.json")
+    assert refusal(args, capfd) == [
+        f"{TASK}: {args.declaration} says more than a repository may say",
+        '  "files" — a repository states its domains and nothing else',
+        "  the org's rules are delivered; this file carries linter.domains only",
+    ]
+
+
+def test_an_unclaimed_domain_names_the_remedy(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The evidence, then how to claim it and why silence is refused."""
+    manifest = tmp_path / "package.json"
+    manifest.write_text('{"dependencies": {"react": "19"}}', encoding="utf-8")
+    args = arguments(tmp_path, tmp_path / "generated.json")
+    status = biome_config.run(args, [manifest], {})
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines() == [
+        f"{TASK}: a domain this repository HAS is not declared, so the belt"
+        " would turn its rules off",
+        f'  "react" — {manifest} declares react',
+        f'  add it to {args.declaration} as "<domain>": "all" — silence here'
+        " lowers an org rule",
+    ]
+
+
+def test_an_unreadable_resolved_tsconfig_names_the_remedy(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The tsconfig and the fault, then where the document came from."""
+    args = arguments(tmp_path, tmp_path / "generated.json")
+    status = biome_config.run(args, [], {"tsconfig.json": "{"})
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines()[-1] == (
+        "  it is tsc --showConfig's own output; re-run the task"
+    )
+
+
+def test_the_config_is_written_indented_and_the_claims_listed(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two-space JSON ending in a newline; the claimed domains, sorted."""
+    body = {"linter": {"domains": {"vue": "all", "react": "all"}}}
+    (tmp_path / "biome.json").write_text(declaration(body), encoding="utf-8")
+    args = arguments(tmp_path, tmp_path / "generated.json")
+    status = biome_config.run(args, [], {})
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert "domains claimed: react, vue;" in out
+    text = args.out.read_text(encoding="utf-8")
+    assert text.startswith('{\n  "')
+    assert text.endswith("\n}\n")
