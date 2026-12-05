@@ -3502,10 +3502,13 @@ passes (#708, #694): for GENERATED files, a reason per entry,
 `_typos.toml` footing. Rejected: honouring `noqa` for RF04 alone
 (`disable_noqa_except`), which uses the one-line escape as a list, the
 same few words excused at every site.
-**Zero SQL in the canon** — the task skips clean here, and the
-rule set is exercised first in monumental-archive-db, stated outright
-like biome, golangci-lint and the Rust pair. *Reopen:* Jinja-templated
-SQL appearing anywhere in the org (revisit the raw templater).
+**Four SQL files in the canon** — `release/pgrx/upgrade-snapshot.sql`
+and the three `tests/release/testdata/lab_pg--*.sql` — are handed to
+sqlfluff by `lint:sql` here under the delivered config; it lints two,
+and skips the two pgrx transcripts `.sqlfluffignore` names. The rule
+set's breadth is still exercised first in monumental-archive-db.
+*Reopen:* Jinja-templated SQL appearing anywhere in the org (revisit
+the raw templater).
 
 **lychee, and the escape the belt could not see** (#681). The link
 audit, and the second config the belt delivers for the reason
