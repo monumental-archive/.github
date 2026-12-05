@@ -14,12 +14,14 @@ runs for real on the composed config: one message file
 (`--commit-file`, commits:check), and the branch rows (lint:commits) in
 a scratch repository with an origin/main: no origin/main, a pull
 request's synthetic merge commit, a plain branch, and the merge queue's
-squash subjects. The scope rows compose ORG_COMMIT_SCOPES, and one that
+squash subjects, the entry's own from the base its event file names,
+a bot's not judged (#2454). The scope rows compose ORG_COMMIT_SCOPES, and one that
 is not a scope is refused by name.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from typing import TYPE_CHECKING
@@ -45,6 +47,7 @@ def _task(as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch) -> No
     as_task(TASK)
     monkeypatch.delenv("ORG_COMMIT_SCOPES", raising=False)
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
 
 
 pytestmark = pytest.mark.usefixtures("_task")
@@ -101,15 +104,32 @@ def git(repo: Path, *args: str, env: support.Env) -> str:
     ).stdout.strip()
 
 
-def commit(repo: Path, message: str, *, env: support.Env) -> str:
-    """Make an empty commit.
+def commit(
+    repo: Path, message: str, *, env: support.Env, author: str | None = None
+) -> str:
+    """Make an empty commit, by `author` when one is given.
 
     Returns:
         Its sha.
 
     """
-    git(repo, "commit", "-q", "--allow-empty", "-m", message, env=env)
+    by = [f"--author={author}"] if author else []
+    git(repo, "commit", "-q", "--allow-empty", *by, "-m", message, env=env)
     return git(repo, "rev-parse", "HEAD", env=env)
+
+
+def queued_onto(base: str, repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the row as a merge group whose event file names `base`."""
+    queued: dict[str, str] = {
+        "base_sha": base,
+        "head_sha": "0" * 40,
+        "head_ref": f"refs/heads/gh-readonly-queue/main/pr-7-{base}",
+    }
+    event: dict[str, object] = {"merge_group": queued}
+    path = repo.parent / "event.json"
+    path.write_text(json.dumps(event), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
 
 
 @fixture
@@ -278,12 +298,15 @@ def test_the_queue_holds_each_squash_subject_alone(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A squash body is the PR description, never this lint's to judge."""
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    queued_onto(git(repo, "rev-parse", "HEAD", env=env), repo, monkeypatch)
     commit(repo, "feat: carry the thing (#7)\n\nNot A Conventional Body.", env=env)
     commit(repo, "fix: mend the thing (#8)\n\n" + "x " * 60, env=env)
     assert commits.main([]) == 0
     assert capfd.readouterr() == (
-        "lint:commits: 2 queued squash subject(s) hold the canon\n",
+        (
+            "lint:commits: 2 queued squash subject(s) hold the canon,"
+            " 0 bot-authored not judged\n"
+        ),
         "",
     )
 
@@ -294,14 +317,82 @@ def test_a_queued_subject_off_the_canon_is_red(
     env: support.Env,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """One subject off the canon reds the queue, every subject checked."""
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    """The entry's own subject, by a person, off the canon reds the queue."""
+    queued_onto(git(repo, "rev-parse", "HEAD", env=env), repo, monkeypatch)
     commit(repo, "bogus: carry the thing (#7)", env=env)
-    commit(repo, "feat: carry the thing (#8)", env=env)
     assert commits.main([]) == 1
     out, err = capfd.readouterr()
     assert "Disallowed type `bogus`" in out + err
     assert "hold the canon" not in out + err
+
+
+# monumental-archive#542: Renovate's squash subject, 86 columns.
+BOT_COLUMNS = 86
+BOT = "renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>"
+BOT_SUBJECT = (
+    "chore(deps): update ghcr.io/monumental-archive/monumental-archive-db"
+    " to ac040ab (#542)"
+)
+
+
+def test_the_queue_does_not_judge_a_bot_authored_subject(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A bot's subject merges at any length, in the queue too (#2454)."""
+    assert len(BOT_SUBJECT) == BOT_COLUMNS
+    queued_onto(git(repo, "rev-parse", "HEAD", env=env), repo, monkeypatch)
+    commit(repo, BOT_SUBJECT, env=env, author=BOT)
+    assert commits.main([]) == 0
+    assert capfd.readouterr() == (
+        (
+            "lint:commits: 0 queued squash subject(s) hold the canon,"
+            " 1 bot-authored not judged\n"
+        ),
+        "",
+    )
+
+
+def test_a_queue_entry_is_judged_on_its_own_commit(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The entry ahead is the base, judged in its own run (#2454)."""
+    ahead = commit(repo, "bogus: carry the thing (#7)", env=env)
+    queued_onto(ahead, repo, monkeypatch)
+    commit(repo, "feat: carry the thing (#8)", env=env)
+    assert commits.main([]) == 0
+    assert capfd.readouterr() == (
+        (
+            "lint:commits: 1 queued squash subject(s) hold the canon,"
+            " 0 bot-authored not judged\n"
+        ),
+        "",
+    )
+
+
+def test_a_base_missing_from_the_checkout_is_red(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A base the checkout does not hold is red, as queue-head says it."""
+    absent = "0" * 40
+    queued_onto(absent, repo, monkeypatch)
+    commit(repo, "feat: carry the thing (#8)", env=env)
+    assert commits.main([]) == 1
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"{TASK}: the merge group's base commit '{absent}' is not in the"
+            " checkout, so the group is unverified\n"
+        ),
+    )
 
 
 def test_a_path_named_origin_main_is_no_origin_main(
