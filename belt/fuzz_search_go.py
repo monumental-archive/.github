@@ -191,14 +191,15 @@ class Search:
         candidates = cached(target)
         if candidates is None:
             return False
-        # Every module's targets are measured (#1899): rel is the package
-        # directory from the repository root, and the measurement runs in
-        # the module that owns it.
+        # Every module's targets are measured (#1899), each in the module
+        # it was listed under (#2462).
         replay = Path(f"{log}.measure")
         kept = fuzz_search.select(
             target.leg,
             Path(target.seeds),
-            lambda: fuzz_measure.go(target.leg, target.rel, target.name, replay),
+            lambda: fuzz_measure.go(
+                target.leg, target.module, target.rel, target.name, replay
+            ),
             lambda f: fuzz_search.stage(f, self.stage, f"{target.seeds}/{f.name}"),
             candidates,
         )
