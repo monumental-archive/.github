@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 TASK = "lint:bestpractices"
 STUB_PATH = "scaffold/.bestpractices.json"
-STUB = (support.CANON / STUB_PATH).read_text(encoding="utf-8")
+STUB = (support.CANON / STUB_PATH).read_text()
 CANON_URL = "https://github.com/monumental-archive/.github/"
 
 
@@ -138,7 +138,7 @@ class Tree:
         """
         target = self.root / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        target.write_text(text)
         return name
 
     def judged(self, *names: str) -> tuple[int, list[str], list[str]]:
@@ -188,7 +188,6 @@ def run_task(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     return run

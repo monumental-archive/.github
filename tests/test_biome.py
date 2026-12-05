@@ -41,7 +41,7 @@ STUB = """\
 import os, sys
 for arg in sys.argv[1:]:
     if arg.startswith("--reporter-file=") and os.environ["STUB_REPORT"]:
-        with open(arg.split("=", 1)[1], "w", encoding="utf-8") as out:
+        with open(arg.split("=", 1)[1], "w") as out:
             out.write(os.environ["STUB_REPORT"])
 print("stub biome:", *(a.split("=")[0] for a in sys.argv[1:] if a[:2] == "--"))
 sys.exit(int(os.environ["STUB_RC"]))
@@ -78,7 +78,7 @@ class Tree:
         """Write and track `files`, then step in."""
         for name, text in files.items():
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / name).write_text(text, encoding="utf-8")
+            (self.root / name).write_text(text)
         self.track(self.root)
         self.monkeypatch.chdir(self.root)
 
@@ -86,7 +86,7 @@ class Tree:
         """Put the stand-in biome first on PATH."""
         stubs = self.root.parent / f"{self.root.name}-stubs"
         stubs.mkdir()
-        (stubs / "biome").write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
+        (stubs / "biome").write_text(f"#!{sys.executable}\n{STUB}")
         (stubs / "biome").chmod(0o755)
         self.monkeypatch.setenv("PATH", str(stubs))
         self.monkeypatch.setenv("STUB_REPORT", report)
@@ -132,7 +132,7 @@ def test_nothing_biome_parses_is_a_skip(
 ) -> None:
     """Vendored and untracked files are not the repository's."""
     tree.plant({"README.md": "x\n", "vendor/v.ts": SOURCE})
-    (tree.root / "loose.ts").write_text(SOURCE, encoding="utf-8")
+    (tree.root / "loose.ts").write_text(SOURCE)
     status = tree.run(mode)
     said = f"{mode}:biome: nothing biome parses is tracked, skipped\n"
     assert (status, *capfd.readouterr()) == (0, said, "")
@@ -191,7 +191,7 @@ def test_a_tracked_generated_config_is_refused_and_kept(
         " of one run\n"
     )
     assert (status, *capfd.readouterr()) == (1, "", said)
-    assert (tree.root / GENERATED).read_text(encoding="utf-8") == "{}\n"
+    assert (tree.root / GENERATED).read_text() == "{}\n"
 
 
 def test_lint_refuses_a_file_wide_suppression_before_generating(
@@ -384,7 +384,7 @@ def test_fix_writes_the_safe_fixes(
     status = tree.run("fix")
     _out, err = capfd.readouterr()
     assert status == 0, err
-    assert (tree.root / "a.ts").read_text(encoding="utf-8") == SOURCE
+    assert (tree.root / "a.ts").read_text() == SOURCE
 
 
 def test_fix_s_status_is_biome_s(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
@@ -421,18 +421,25 @@ def test_every_severity_adds_to_the_red(
     assert err.splitlines()[0].startswith(f"lint:biome: {said} warning(s)"), err
 
 
-def test_the_run_names_biome_by_its_path_on_path(tree: Tree) -> None:
-    """The biome PATH holds is the one run, by its full path."""
+def test_the_run_starts_the_biome_path_holds(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Biome is started by its bare name, found on the child's PATH."""
+    tree.plant({"a.ts": SOURCE})
     tree.stub("", 0)
-    assert biome.executable() == str(tree.root.parent / "tree-stubs" / "biome")
+    tree.run("fix")
+    out, _err = capfd.readouterr()
+    assert "stub biome:" in out, out
 
 
-def test_with_no_biome_on_path_the_run_names_it_bare(
+def test_with_no_biome_on_the_path_the_start_fails(
     tree: Tree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The start then fails by biome's own name."""
+    """The start fails by biome's own name."""
+    tree.plant({"a.ts": SOURCE})
     monkeypatch.setenv("PATH", str(tree.root / "nothing"))
-    assert biome.executable() == "biome"
+    with pytest.raises(FileNotFoundError, match="'biome'"):
+        tree.run("lint")
 
 
 def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
