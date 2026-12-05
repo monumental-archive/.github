@@ -581,15 +581,15 @@ def test_the_tree_facts_read_the_tree(row: Row, track: support.Track) -> None:
 
 
 def ts_row(row: Row, provider: str = "v8") -> Path:
-    """Plant a vitest tree; the run's typescript directory, made.
+    """Plant a vitest tree; the `test` task's reports directory, made.
 
     Returns:
-        The run's typescript directory.
+        The task's directory under the run's typescript (#2407).
 
     """
     row.tracks()
     row.facts(ts_runner=f"vitest {provider}", ts_test=True)
-    ts_dir = row.run / "typescript"
+    ts_dir = row.run / "typescript" / "test"
     ts_dir.mkdir(parents=True)
     return ts_dir
 
@@ -647,6 +647,7 @@ def test_a_total_over_nothing_is_refused(row: Row) -> None:
         '{"total": {"lines": {"pct": "Unknown"}, "branches": {"pct": 50}}}',
         encoding="utf-8",
     )
+    (ts_dir / "lcov.info").write_text("TN:\n", encoding="utf-8")
     status, out, err = row.main()
     assert status == 1
     assert not out
@@ -683,6 +684,70 @@ def test_the_typescript_leg_prints_and_keeps_its_report(row: Row) -> None:
     assert out == "typescript 91.5\ntypescript-branches 80\n"
     kept = row.tmp / "reports" / "lcov-typescript.info"
     assert kept.read_text("utf-8") == "TS\n"
+
+
+# Two vitest tasks' tracefiles: a.ts's three lines and its two
+# branches, and b.ts's one line, all different files, so the merged
+# total is their sum: 3 of 4 lines, 1 of 2 branches.
+TS_A = "SF:a.ts\nBRDA:1,0,0,1\nBRDA:1,0,1,0\nDA:1,1\nDA:2,1\nDA:3,0\nend_of_record\n"
+TS_B = "SF:b.ts\nDA:1,1\nend_of_record\n"
+
+
+def test_every_tasks_reports_are_one_figure(row: Row) -> None:
+    """Two vitest tasks: their reports merged, one figure, one upload (#2407)."""
+    ts_row(row).rmdir()
+    for task, text in (("test%3Aa", TS_A), ("test%3Ab", TS_B)):
+        ts_dir = row.run / "typescript" / task
+        ts_dir.mkdir()
+        (ts_dir / "coverage-summary.json").write_text(
+            '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}',
+            encoding="utf-8",
+        )
+        (ts_dir / "lcov.info").write_text(text, encoding="utf-8")
+    status, out, err = row.main()
+    assert status == 0, err
+    assert out == "typescript 75.0\ntypescript-branches 50.0\n"
+    kept = (row.tmp / "reports" / "lcov-typescript.info").read_text("utf-8")
+    assert "SF:a.ts" in kept
+    assert "SF:b.ts" in kept
+
+
+def test_a_task_with_no_summary_among_several_is_refused(row: Row) -> None:
+    """A task's directory with no summary beside one with: red by name."""
+    ts_dir = ts_row(row)
+    (ts_dir / "coverage-summary.json").write_text(
+        '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}',
+        encoding="utf-8",
+    )
+    (ts_dir / "lcov.info").write_text(TS_A, "utf-8")
+    silent = row.run / "typescript" / "test%3Ab"
+    silent.mkdir()
+    status, out, err = row.main()
+    assert status == 1
+    assert not out
+    assert err == (
+        f"{LABEL}: the vitest task directory {silent} left no"
+        " coverage-summary.json —\n"
+        "  every vitest task's report is the figure's, so one missing is red\n"
+    )
+
+
+def test_a_task_with_no_lcov_among_several_is_refused(row: Row) -> None:
+    """Every task's report is the upload's: one missing is red."""
+    ts_row(row)
+    for task in ("test", "test%3Ab"):
+        (row.run / "typescript" / task).mkdir(exist_ok=True)
+        (row.run / "typescript" / task / "coverage-summary.json").write_text(
+            '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}',
+            encoding="utf-8",
+        )
+    (row.run / "typescript" / "test" / "lcov.info").write_text(TS_A, "utf-8")
+    status, _, err = row.main()
+    assert status == 1
+    assert err == (
+        f"{LABEL}: the vitest run wrote a summary and no lcov.info — the\n"
+        "  upload is the measured run's own report\n"
+    )
 
 
 # Python: the venv, the run, the merge and the totals.

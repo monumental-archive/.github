@@ -309,7 +309,7 @@ def plant_run(
         (run / "coverage.rc").write_text("[run]\n", encoding="utf-8")
         (run / "python" / ".coverage.stub").write_text("", encoding="utf-8")
     if typescript is not None:
-        (run / "typescript").mkdir()
+        (run / "typescript" / "test").mkdir(parents=True)
         lines, branches = typescript
         summary = {
             "total": {
@@ -317,10 +317,11 @@ def plant_run(
                 "branches": {"pct": float(branches)},
             }
         }
-        (run / "typescript" / "coverage-summary.json").write_text(
+        (run / "typescript" / "test" / "coverage-summary.json").write_text(
             json.dumps(summary), encoding="utf-8"
         )
-        (run / "typescript" / "lcov.info").write_text("TN:\n", encoding="utf-8")
+        lcov = run / "typescript" / "test" / "lcov.info"
+        lcov.write_text("TN:\n", encoding="utf-8")
 
 
 def run_test_step(

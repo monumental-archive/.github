@@ -18,10 +18,13 @@ the whole suite:
                 same paths, so the rc files are the same file.
     go          every row's `go/` counter and meta files, side by side:
                 `go tool covdata` merges them.
-    typescript  every row's `typescript/lcov.info`, merged line by line
-                and branch by branch (a hit on any row is a hit), with
-                the summary the leg reads computed from the merge as
-                istanbul computes its own percentages.
+    typescript  every row's `typescript/<task>/lcov.info`, one
+                directory per vitest task (#2407), merged task by task,
+                line by line and branch by branch (a hit on any row is
+                a hit), into the same `typescript/<task>/` with the
+                summary computed from the merge as istanbul computes
+                its own percentages: the shape one runner's run leaves,
+                which coverage:check reads into one figure.
     rust        every row's `rust-lcov.info` (each row renders its own
                 with `cargo llvm-cov report`, rust-export, because its
                 profiles need its own binaries), merged the same way into
@@ -52,6 +55,9 @@ import shutil
 from pathlib import Path
 
 from belt import findings
+
+# Each vitest task's report in a row's run directory (#2407).
+TS_REPORTS = "typescript/*/lcov.info"
 
 type Lcov = dict[str, tuple[dict[int, int], dict[tuple[str, str, str], int]]]
 
@@ -196,10 +202,18 @@ def merged(rows: list[Path], report: str) -> Lcov | None:
 
     """
     found = [row / report for row in rows if (row / report).is_file()]
-    if not found:
-        return None
+    return merged_files(found) if found else None
+
+
+def merged_files(paths: list[Path]) -> Lcov:
+    """Merge tracefiles: a hit in any is a hit.
+
+    Returns:
+        The merged tracefile.
+
+    """
     data: Lcov = {}
-    for path in found:
+    for path in paths:
         merge_lcov(data, read_lcov(path.read_text("utf-8")))
     return data
 
@@ -233,11 +247,14 @@ def merge(rows: list[Path], run: Path) -> list[str]:
     run.mkdir(parents=True, exist_ok=True)
     for row in rows:
         gather(row, run, red)
-    typescript = merged(rows, "typescript/lcov.info")
-    if typescript is not None:
-        (run / "typescript").mkdir(exist_ok=True)
-        (run / "typescript" / "lcov.info").write_text(write_lcov(typescript), "utf-8")
-        (run / "typescript" / "coverage-summary.json").write_text(
+    tasks = sorted({p.parent.name for row in rows for p in row.glob(TS_REPORTS)})
+    for task in tasks:
+        reports = [row / "typescript" / task / "lcov.info" for row in rows]
+        typescript = merged_files([path for path in reports if path.is_file()])
+        into = run / "typescript" / task
+        into.mkdir(parents=True, exist_ok=True)
+        (into / "lcov.info").write_text(write_lcov(typescript), "utf-8")
+        (into / "coverage-summary.json").write_text(
             json.dumps(summary(typescript), sort_keys=True), "utf-8"
         )
     rust = merged(rows, "rust-lcov.info")

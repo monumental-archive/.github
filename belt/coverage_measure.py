@@ -102,6 +102,7 @@ from typing import TYPE_CHECKING
 from belt import (
     coverage_floor,
     coverage_js_runner,
+    coverage_merge,
     coverage_run,
     decoded,
     findings,
@@ -1013,7 +1014,10 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
     """Read the run `measured` made of the repository's own vitest (#1357, #2105).
 
     The provider is the one its lockfile pins. The belt pins neither,
-    adds no second instrumentation, and runs nothing.
+    adds no second instrumentation, and runs nothing. Each vitest task
+    left its reports in a directory of its own under the run's
+    `typescript` (#2407), and every one is read: one figure, over the
+    tasks together.
 
     Returns:
         The leg's two lines; none when the run measured no TypeScript,
@@ -1040,29 +1044,54 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
         )
         raise RedError
     ts_dir = Path(leg.run or "/nonexistent") / "typescript"
-    if not leg.run or not (ts_dir / "coverage-summary.json").is_file():
+    found = sorted(
+        task
+        for task in (ts_dir.iterdir() if leg.run and ts_dir.is_dir() else [])
+        if task.is_dir()
+    )
+    tasks = [task for task in found if (task / "coverage-summary.json").is_file()]
+    if not tasks:
         say(f"{leg.label}: typescript: the test run measured no TypeScript —")
         say(
             "  name vitest on the measured command line:"
             ' "measured pnpm exec vitest run"'
         )
         return []
-    document = json_file(ts_dir / "coverage-summary.json")
-    lines = number(at(document, "total", "lines", "pct"))
-    branches = number(at(document, "total", "branches", "pct"))
-    # A total over nothing reads "Unknown", not a number.
-    if not TS_FIGURE.fullmatch(lines) or not TS_FIGURE.fullmatch(branches):
-        finding("could not read a total from the vitest report — a", READS_NOTHING)
+    # `measured` makes a task's directory only for a vitest run: one
+    # with no summary beside one with a summary is a task that left no
+    # report, and the figure would be the others' alone.
+    silent = [task for task in found if task not in tasks]
+    for task in silent:
+        finding(
+            f"the vitest task directory {task} left no coverage-summary.json —",
+            "every vitest task's report is the figure's, so one missing is red",
+        )
+    if silent:
         raise RedError
-    if not (ts_dir / "lcov.info").is_file():
+    if any(not (task / "lcov.info").is_file() for task in tasks):
         finding(
             "the vitest run wrote a summary and no lcov.info — the",
             "upload is the measured run's own report",
         )
         raise RedError
     # The upload is this run's own lcov (#707's law), under a name of its
-    # own: lcov.info is the Rust leg's.
-    shutil.copyfile(ts_dir / "lcov.info", leg.out / "lcov-typescript.info")
+    # own: lcov.info is the Rust leg's. One task's figure is its vitest's
+    # own; several tasks' (#2407) are their reports merged, totalled as
+    # coverage-merge totals the gate's rows.
+    upload = leg.out / "lcov-typescript.info"
+    if len(tasks) == 1:
+        document = json_file(tasks[0] / "coverage-summary.json")
+        shutil.copyfile(tasks[0] / "lcov.info", upload)
+    else:
+        data = coverage_merge.merged_files([task / "lcov.info" for task in tasks])
+        document = coverage_merge.summary(data)
+        upload.write_text(coverage_merge.write_lcov(data), encoding="utf-8")
+    lines = number(at(document, "total", "lines", "pct"))
+    branches = number(at(document, "total", "branches", "pct"))
+    # A total over nothing reads "Unknown", not a number.
+    if not TS_FIGURE.fullmatch(lines) or not TS_FIGURE.fullmatch(branches):
+        finding("could not read a total from the vitest report — a", READS_NOTHING)
+        raise RedError
     return [f"typescript {lines}", f"typescript-branches {branches}"]
 
 

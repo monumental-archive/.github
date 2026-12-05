@@ -71,8 +71,11 @@ measurement is a few flags on the run's own command line.
              command). A vitest subcommand other than `run`, or no
              vitest argument, leaves the command unchanged. A
              `--coverage` argument of the command's own is refused by
-             name, and so is a second vitest run in one test run: the
-             leg measures one suite.
+             name. The reports directory is the task's own, under the
+             run's `typescript` (#2407), so a repository's vitest suites
+             may be tasks of their own in one run: coverage:check reads
+             every one into one figure. A second vitest run inside one
+             task is refused by name: one task is one suite.
 
 go.mod, Cargo.toml and the lockfile are asked of git, as every belt
 task asks whether a file is the repository's (#2013): a file on disk
@@ -94,6 +97,7 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 from belt import (
@@ -445,16 +449,36 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
         raise RefusedError
 
 
-def measure_typescript(command: list[str], run: Path, root: str) -> list[str]:
+def task_directory(task: str) -> str:
+    """Name a task's reports directory under the run's `typescript`.
+
+    The task's name, percent-encoded: a gate row's run directory is an
+    artifact, and an artifact's path takes no colon, so `test:unit` is
+    `test%3Aunit`. The encoding is one-to-one, so two tasks are never
+    one directory.
+
+    Returns:
+        The directory's name.
+
+    """
+    return urllib.parse.quote(task, safe="")
+
+
+def measure_typescript(
+    command: list[str], run: Path, root: str, task: str
+) -> list[str]:
     """Hand the run's own vitest the leg's flags (#2105).
 
     The runner and the provider are the tracked root lockfile's, read by
     coverage_js_runner.py, which also reads the command: the vitest run
     with the leg's flags, or None when the command is not one, and a
-    coverage flag of the command's own refused. The reports go to the
-    run's `typescript` directory, made exclusively: one there already
-    is a second vitest run in this test run, refused by name, because
-    two suites cannot be one figure.
+    coverage flag of the command's own refused. The reports go to a
+    directory of the task's own under the run's `typescript` (#2407),
+    made exclusively: each of a repository's vitest tasks has its own,
+    and coverage:check reads every one into one figure. One there
+    already is a second vitest run inside this task, refused by name:
+    one task is one suite. A run no task names is refused too, since
+    its reports would have no directory of their own.
 
     Returns:
         The command, measured, or as given.
@@ -466,7 +490,6 @@ def measure_typescript(command: list[str], run: Path, root: str) -> list[str]:
     js = [name for name in JS_FILES if tracked.has(name, root=Path(root))]
     if js[:1] != ["package.json"] or not js[1:]:
         return command
-    directory = run / "typescript"
     try:
         with contextlib.chdir(root):
             line = coverage_js_runner.runner(js)
@@ -475,6 +498,7 @@ def measure_typescript(command: list[str], run: Path, root: str) -> list[str]:
         raise RefusedError from err
     if line not in JS_RUNS:
         return command
+    directory = run / "typescript" / task_directory(task)
     try:
         measured = coverage_js_runner.measured_run(
             line.removeprefix("vitest "), str(directory), command
@@ -484,13 +508,19 @@ def measure_typescript(command: list[str], run: Path, root: str) -> list[str]:
         raise RefusedError(msg) from err
     if measured is None:
         return command
+    if not task:
+        msg = (
+            "measured: no task names this vitest run (MISE_TASK_NAME is unset):\n"
+            "  its reports go to a directory of the task's own; run it in a task\n"
+        )
+        raise RefusedError(msg)
     try:
-        directory.mkdir()
+        directory.mkdir(parents=True)
     except FileExistsError as err:
         msg = (
-            f"measured: a second vitest run in one test run ({directory}"
-            " exists):\n  the leg measures one suite; a repository with several"
-            " uses vitest projects\n"
+            f"measured: a second vitest run in the task {task} ({directory}"
+            " exists):\n  one task is one suite; make the second a task of its"
+            " own or a vitest project\n"
         )
         raise RefusedError(msg) from err
     return measured
@@ -520,7 +550,7 @@ def measure(command: list[str], env: dict[str, str], run: Path, root: str) -> li
     # leaves none.
     if not env.get("ORG_PLPGSQL_COVERAGE"):
         env["ORG_PLPGSQL_COVERAGE"] = str(run / "plpgsql-coverage")
-    return measure_typescript(command, run, root)
+    return measure_typescript(command, run, root, env.get("MISE_TASK_NAME", ""))
 
 
 class Args(argparse.Namespace):

@@ -396,13 +396,16 @@ def test_the_canon_shards_its_tests() -> None:
         (("test", "ci:test", 1, 1), "test"),
         (("test", "test", 1, 1), "test"),
         (("test", "test", 3, 8), "test 3/8"),
-        (("test", "test:unit", 1, 1), "test test:unit"),
-        (("test", "test:unit", 3, 4), "test test:unit 3/4"),
+        (("test", "test:unit", 1, 1), "test:unit"),
+        (("test", "test:unit", 3, 4), "test:unit 3/4"),
         (("properties", "test", 1, 1), "properties test"),
     ],
 )
 def test_a_row_is_named_for_its_job(row: tuple[str, str, int, int], want: str) -> None:
-    """The leg, its task where that says more, its shard where sharded."""
+    """Its task where that says more, else its leg; its shard where sharded.
+
+    A task that begins with its leg's name says its leg once (#2407).
+    """
     leg, task, at, of = row
     assert want == gate_shard.label({"leg": leg, "task": task, "shard": at, "of": of})
 

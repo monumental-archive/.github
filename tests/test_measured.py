@@ -23,7 +23,9 @@ import pytest
 
 from belt import (
     coverage_js_runner,
+    coverage_merge,
     coverage_owner,
+    decoded,
     gate_cache_key,
     measured,
     shard_runner,
@@ -1097,10 +1099,10 @@ def test_the_run_carries_the_flags_and_the_run_directory(vitest_tree: Measured) 
         "--coverage.provider=v8",
         "--coverage.reporter=json-summary",
         "--coverage.reporter=lcov",
-        f"--coverage.reportsDirectory={run_dir}/typescript",
+        f"--coverage.reportsDirectory={run_dir}/typescript/{TASK}",
     ]
     assert want == reached(VITEST_RUN).argv
-    assert (run_dir / "typescript").is_dir()
+    assert (run_dir / "typescript" / TASK).is_dir()
 
 
 @pytest.mark.parametrize(
@@ -1124,17 +1126,71 @@ def test_a_coverage_flag_of_its_own_is_refused(
     )
 
 
-def test_a_second_run_in_one_test_run_is_refused(
+# Two vitest tasks' tracefiles, as each run writes its own: different
+# files, so the merged total is their sum.
+TS_A = "SF:a.ts\nDA:1,1\nDA:2,1\nDA:3,0\nend_of_record\n"
+TS_B = "SF:b.ts\nDA:1,1\nend_of_record\n"
+TS_LINES = 4
+TS_COVERED = 3
+
+
+def reports_directory(argv: list[str]) -> Path:
+    """Read the reports directory a measured vitest run was handed.
+
+    Returns:
+        The directory.
+
+    """
+    flag = "--coverage.reportsDirectory="
+    return Path(next(a for a in argv if a.startswith(flag)).removeprefix(flag))
+
+
+def test_two_vitest_tasks_in_one_run_are_one_figure(
+    vitest_tree: Measured, as_task: Callable[[str], None]
+) -> None:
+    """Each task's reports in its own directory, summed into one (#2407)."""
+    typescript = vitest_tree.run_dir / "typescript"
+    for task, text in (("test:a", TS_A), ("test:b", TS_B)):
+        as_task(task)
+        directory = reports_directory(reached(VITEST_RUN).argv)
+        assert directory == typescript / measured.task_directory(task)
+        assert directory.is_dir()
+        (directory / "lcov.info").write_text(text, "utf-8")
+    want: list[str] = ["test%3Aa", "test%3Ab"]
+    assert want == sorted(p.name for p in typescript.iterdir())
+    data = coverage_merge.merged_files(sorted(typescript.glob("*/lcov.info")))
+    total = decoded.as_object(coverage_merge.summary(data).get("total"), "total")
+    lines = decoded.as_object(total.get("lines"), "lines")
+    assert lines.get("total") == TS_LINES
+    assert lines.get("covered") == TS_COVERED
+
+
+def test_a_second_run_in_one_task_is_refused(
     vitest_tree: Measured, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The leg measures one suite: the second call is refused by name."""
+    """One task is one suite: the second call is refused by name."""
     reached(VITEST_RUN)
     assert measured.main(VITEST_RUN) == 1
-    directory = vitest_tree.run_dir / "typescript"
+    directory = vitest_tree.run_dir / "typescript" / TASK
     assert capsys.readouterr().err == (
-        f"measured: a second vitest run in one test run ({directory} exists):\n"
-        "  the leg measures one suite; a repository with several uses vitest projects\n"
+        f"measured: a second vitest run in the task {TASK} ({directory}"
+        " exists):\n"
+        "  one task is one suite; make the second a task of its own or a"
+        " vitest project\n"
     )
+
+
+def test_a_vitest_run_no_task_names_is_refused(
+    vitest_tree: Measured, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no task, its reports have no directory of their own."""
+    vitest_tree.monkeypatch.delenv("MISE_TASK_NAME")
+    assert measured.main(VITEST_RUN) == 1
+    assert capsys.readouterr().err == (
+        "measured: no task names this vitest run (MISE_TASK_NAME is unset):\n"
+        "  its reports go to a directory of the task's own; run it in a task\n"
+    )
+    assert not (vitest_tree.run_dir / "typescript").exists()
 
 
 def test_an_unreadable_manifest_runs_nothing(

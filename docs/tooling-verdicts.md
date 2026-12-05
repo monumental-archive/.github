@@ -4130,6 +4130,18 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   (`pnpm exec` and `npx` put `node_modules/.bin` first, so the shim
   never runs), and merging several vitest runs' reports (vitest's own
   answer to several suites is projects, in one run with one report).
+  **Amended 2026-12-05 (#2407): one reports directory per vitest
+  task.** A repository may split its suite into tasks of its own
+  (#2160), so `measured` writes each task's reports in a directory of
+  the task's own under the run's `typescript` (the task's name,
+  percent-encoded: an artifact's path takes no colon), and
+  coverage-merge and the leg read every one: one figure, summed over
+  the tasks, as the gate's rows already were. A second vitest run
+  inside one task is still refused by name: one task is one suite,
+  and a second is a task of its own or a vitest project. **Rejected,
+  so it is not re-proposed:** lifting the refusal with no per-task
+  directory (two runs would overwrite one report, and the figure would
+  be the last suite's).
 - **PL/pgSQL coverage (#1547)** — measured with plpgsql_check, which
   the repository's test stack loads and the belt does not. The
   published image carries the extension's files and loads nothing
