@@ -1223,6 +1223,7 @@ Three settings are not preferences:
   each as one half of a mutually-exclusive pair, so naming them changes
   no enforcement and only silences two warnings printed on every gate run
   forever.
+
 - **`CPY001` is off**, and the reasoning previously on record for the
   wider policy was weak. "A header travels wrongly when the file is
   copied" is half-backwards — this repo is uniformly 0BSD and a 0BSD
@@ -1232,6 +1233,7 @@ Three settings are not preferences:
   lose, and drift is exactly how an MIT header reached a 0BSD tree
   (#316). The scaffold sharpens it — those files are copied into repos
   deliberately licensed differently.
+
 - **`S404` and `S603` are off** (#1838). Both port bandit's audit
   prompts (B404, B603), "a process starts here, have someone look",
   and neither is a finding code can fix. `S404` fires on the line
@@ -1247,17 +1249,47 @@ Three settings are not preferences:
   319 `S603`), so reading the tree for "what did we waive" returned
   the pair six times in seven. All 460 were deleted with the switch:
   a comment left behind is itself red (`unused-noqa`), so there is
-  no state between "rules on" and "comments gone". The rules code
-  CAN pass stay on — `shell=True` (`S602`, `S604`, `S605`) and the
-  partial path (`S607`) — and `tests/test_ruff_config.py` plants a
-  red row for `S602` and `S607` by rule name, and a clean one for a
-  helper passing a constant and a given path. `S606`, the third audit
+  no state between "rules on" and "comments gone". The shell rules
+  stay on — `shell=True` (`S602`, `S604`, `S605`) is a finding code
+  can pass — and `tests/test_ruff_config.py` plants a red row for
+  `S602` by rule name, and a clean row for each rule the config
+  turns off: a helper passing a constant and a given path, an
+  `os.execve`, and a tool started by its bare name (`S607`, below).
+  `S606`, the third audit
   prompt (bandit's B606), went off with #2313: it fires on every
   `os.exec*`, an absolute path included, so a belt command that wraps
   another could not become it, and the child-and-handlers stand-in
   dropped signals (three merge-queue drops; 21 of 400 local runs left
   the command running). `measured` and `go-test-exec` end in
   `os.execve`, and the planted file's clean row covers it.
+
+- **`S607`, `PLW1510`, `PLW1514` and `S311` are off** (#2460). Each
+  made the belt write code that changes nothing, at about 460 sites;
+  two of them sat under 34 of `belt/`'s 71 mutation pragmas.
+  Measured 2026-12-05 on ruff 0.17.6 under this config, Python
+  3.15.2:
+
+  | Rule | What it asks | What the belt wrote to pass it | Sites in `belt/` |
+  |---|---|---|---|
+  | `S607` `start-process-with-partial-path` | a full path to every program | `shutil.which("x") or "x"` (48, 29 of them module constants resolved at import) and `typed_std.on_path("x")` (60) | 108 |
+  | `PLW1510` `subprocess-run-without-check` | `check=` written on every `subprocess.run` | `check=False`, the default | 178 of 198 |
+  | `PLW1514` `unspecified-encoding` | `encoding=` on every text read and write | `encoding="utf-8"` (168) or a positional `"utf-8"` (7), the interpreter's default | 175 |
+  | `S311` `suspicious-non-cryptographic-random-usage` | no `random` | `secrets` for a file-name suffix and a test seed, where nothing is secret | 2 |
+
+  `S607`: its remedy is a full path the belt cannot write — mise
+  installs its tools at a path per machine, and PATH is how they are
+  found — and the lookup that silences it is the one Python already
+  does, on the PATH of the environment the child is given. A lookup
+  at import was worse than a no-op: six calls handed an `env=` ran
+  the tool found on the importer's PATH, not the child's. `PLW1510`:
+  it asks for a default to be written out, and the written default
+  is a mutant no test can tell from its absence. `PLW1514`: the same,
+  for an encoding that is the interpreter's default (PEP 686: under
+  `LC_ALL=C` the pinned interpreter reports `utf8_mode 1`). `S311`:
+  an audit prompt; `random` is the tool for a value that is not a
+  secret. No rule was added to keep the old spellings out: each one
+  that returned would be two survivors on the mutation leg.
+
 - **`target-version = "py39"` is a fact, not an aspiration.** The belt
   does not pin Python, so the script runs on whatever `python3` a machine
   has, and this repo's own maintainer machine resolves macOS's 3.9.6.
