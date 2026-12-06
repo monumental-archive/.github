@@ -35,7 +35,6 @@ if TYPE_CHECKING:
 
 BELT = support.MISE
 CANON = BELT.parent
-BASH = support.tool("bash")
 TASK = "lint:test-adoption"
 FLOOR = ".coverage-floor"
 MUTATION = "tracking it adopts the leg; docs/tooling-verdicts.md says what it holds"
@@ -61,7 +60,6 @@ def run(
         env=env(home, ORG_BELT_DIR=str(BELT)) | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
@@ -125,7 +123,7 @@ def legs() -> dict[str, str]:
 
     """
     return {
-        language.leg: (support.PACKAGE / language.leg).read_text(encoding="utf-8")
+        language.leg: (support.PACKAGE / language.leg).read_text()
         for language in testing_adoption.LANGUAGES
     }
 
@@ -245,6 +243,37 @@ def test_an_adopted_tree_is_green_in_each_language(
     done = lint([*files, FLOOR])
     assert done.returncode == 0, done.stderr
     assert f"{TASK}: ok ({name} adopted)\n" == done.stdout
+
+
+def test_the_shallowest_file_is_named_before_the_first_by_name(lint: Lint) -> None:
+    """The crate nearest the root is shown, though another sorts first."""
+    done = lint(["a/b/Cargo.toml", "z/Cargo.toml", FLOOR])
+    assert done.returncode == 1, done.stdout
+    assert (
+        f"{TASK}: ships Rust (z/Cargo.toml) but tracks no"
+        f" .cargo/mutants.toml — {MUTATION}\n"
+    ) == done.stderr
+
+
+def test_every_adopted_language_is_named(lint: Lint) -> None:
+    """Two languages adopted: both named, in the table's order."""
+    done = lint(["go.mod", ".gomuignore", "tools/x.py", "setup.cfg", FLOOR])
+    assert done.returncode == 0, done.stderr
+    assert f"{TASK}: ok (Go, Python adopted)\n" == done.stdout
+
+
+def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """`--help`: the usage line and what the command judges."""
+    with pytest.raises(SystemExit) as ended:
+        testing_adoption.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[:3] == [
+        "usage: belt testing-adoption [-h]",
+        "",
+        "Judge the tracked tree read from standard input",
+    ]
 
 
 def test_a_nested_go_mod_is_not_shipped_go(lint: Lint) -> None:

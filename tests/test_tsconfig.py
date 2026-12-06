@@ -17,6 +17,7 @@ The callers' rows are their own: tests/test_types_lint.py,
 tests/test_tsconfig_dials.py and tests/test_biome.py.
 """
 
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -33,7 +34,6 @@ if TYPE_CHECKING:
 TASK = "lint:tsconfig-dials"
 
 SCAFFOLD = support.CANON / "scaffold" / "tsconfig.json"
-TSC = support.tool("tsc")
 
 SOURCE = "export const a = 1;\n"
 GOOD = '{"compilerOptions": {"strict": true}, "include": ["src"]}\n'
@@ -108,19 +108,19 @@ def tree(
 def plant(tree: Path, config: str, source: str = SOURCE) -> None:
     """Write one project at the tree's root."""
     (tree / "src").mkdir()
-    (tree / "src" / "a.ts").write_text(source, encoding="utf-8")
-    (tree / "tsconfig.json").write_text(config, encoding="utf-8")
+    (tree / "src" / "a.ts").write_text(source)
+    (tree / "tsconfig.json").write_text(config)
 
 
-def options(text: str | None) -> dict[str, object]:
+def options(shown: bytes | None) -> dict[str, object]:
     """Read a resolved document's compiler options.
 
     Returns:
         The `compilerOptions` table tsc printed.
 
     """
-    assert text is not None
-    document = decoded.as_object(decoded.load_json(text), "resolved")
+    assert shown is not None
+    document = decoded.as_object(decoded.load_json(shown), "resolved")
     return decoded.as_object(document["compilerOptions"], "compilerOptions")
 
 
@@ -134,7 +134,7 @@ def test_each_malformed_config_is_refused_by_its_diagnostic(
 ) -> None:
     """One row per way `--showConfig` reads a bad config as a good one."""
     plant(tree, config)
-    resolved = tsconfig.resolve(TSC, "tsconfig.json")
+    resolved = tsconfig.resolve("tsc", "tsconfig.json")
     out, err = capfd.readouterr()
     assert (resolved, out) == (None, "")
     lines = err.splitlines()
@@ -149,9 +149,9 @@ def test_a_malformed_parent_is_named_through_extends(
     """The diagnostic points at the config that is wrong, not the child."""
     plant(tree, '{"extends": "./base.json", "include": ["src"]}')
     (tree / "base.json").write_text(
-        '{"compilerOptions": {"strict": true, "nonsense": 1}}', encoding="utf-8"
+        '{"compilerOptions": {"strict": true, "nonsense": 1}}'
     )
-    resolved = tsconfig.resolve(TSC, "tsconfig.json")
+    resolved = tsconfig.resolve("tsc", "tsconfig.json")
     lines = capfd.readouterr().err.splitlines()
     assert resolved is None
     assert lines[0] == f"{TASK}: tsconfig.json does not resolve"
@@ -163,7 +163,7 @@ def test_a_tsconfig_that_is_not_there_carries_the_reason(
 ) -> None:
     """TS5058 is printed on stdout; the finding has it all the same."""
     assert not (tree / "tsconfig.json").exists()
-    resolved = tsconfig.resolve(TSC, "tsconfig.json")
+    resolved = tsconfig.resolve("tsc", "tsconfig.json")
     lines = capfd.readouterr().err.splitlines()
     assert resolved is None
     assert lines[0] == f"{TASK}: tsconfig.json does not resolve"
@@ -180,7 +180,7 @@ def test_each_parsed_config_resolves_whatever_its_tree(
 ) -> None:
     """The document is returned and nothing is said or left behind."""
     plant(tree, config, source)
-    resolved = tsconfig.resolve(TSC, "tsconfig.json")
+    resolved = tsconfig.resolve("tsc", "tsconfig.json")
     assert capfd.readouterr() == ("", "")
     assert options(resolved)["strict"] == STRICT
     leftovers = sorted(p.name for p in tree.iterdir())
@@ -191,17 +191,15 @@ def test_each_parsed_config_resolves_whatever_its_tree(
 def test_a_value_inherited_through_extends_is_resolved(tree: Path) -> None:
     """The reason the document is tsc's and not the file's text."""
     plant(tree, '{"extends": "./base.json", "include": ["src"]}')
-    (tree / "base.json").write_text(
-        '{"compilerOptions": {"types": ["node"]}}', encoding="utf-8"
-    )
+    (tree / "base.json").write_text('{"compilerOptions": {"types": ["node"]}}')
     types: list[str] = ["node"]
-    assert options(tsconfig.resolve(TSC, "tsconfig.json"))["types"] == types
+    assert options(tsconfig.resolve("tsc", "tsconfig.json"))["types"] == types
 
 
 def test_the_scaffold_stub_resolves_with_no_source_beside_it(tree: Path) -> None:
     """The canon tracks the stub alone; its `include` matches nothing."""
     (tree / "tsconfig.json").write_bytes(SCAFFOLD.read_bytes())
-    assert options(tsconfig.resolve(TSC, "tsconfig.json"))["strict"] == STRICT
+    assert options(tsconfig.resolve("tsc", "tsconfig.json"))["strict"] == STRICT
 
 
 # What a refusal shows of tsc's output.
@@ -229,6 +227,34 @@ def test_what_a_refusal_shows(text: str, want: list[str]) -> None:
     assert tsconfig.said(text) == want
 
 
+def test_what_tsc_says_on_either_stream_is_shown(
+    tree: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A parse run that fails on stderr: its words shown, bytes not UTF-8 replaced."""
+    plant(tree, GOOD)
+    stubs = tree / "stubs"
+    stubs.mkdir()
+    (stubs / "tsc").write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "if '--showConfig' in sys.argv:\n"
+        "    print('{}')\n"
+        "else:\n"
+        "    sys.stderr.buffer.write(b'error TS5024: \\xff planted\\n')\n"
+        "    sys.exit(1)\n"
+    )
+    (stubs / "tsc").chmod(0o755)
+    monkeypatch.setenv("PATH", str(stubs))
+    resolved = tsconfig.resolve("tsc", "tsconfig.json")
+    assert (resolved, capfd.readouterr()) == (
+        None,
+        (
+            "",
+            f"{TASK}: tsconfig.json does not resolve\n  error TS5024: \ufffd planted\n",
+        ),
+    )
+
+
 def test_tsc_missing_is_named(
     tree: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -240,7 +266,7 @@ def test_tsc_missing_is_named(
 
 def test_tsc_on_path_is_found(capfd: pytest.CaptureFixture[str]) -> None:
     """Its path, and nothing said."""
-    assert tsconfig.compiler() == TSC
+    assert tsconfig.compiler() == support.tool("tsc")
     assert capfd.readouterr() == ("", "")
 
 
@@ -262,17 +288,17 @@ def test_a_project_is_a_tracked_tsconfig_at_any_depth(
     """Named exactly, outside vendor/, and tracked."""
     for name, _ in PROJECTS:
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
-        (tree / name).write_text("{}", encoding="utf-8")
+        (tree / name).write_text("{}")
     track(tree)
     (tree / "untracked").mkdir()
-    (tree / "untracked" / "tsconfig.json").write_text("{}", encoding="utf-8")
+    (tree / "untracked" / "tsconfig.json").write_text("{}")
     want: list[str] = sorted(name for name, selected in PROJECTS if selected)
     assert sorted(tsconfig.projects()) == want
 
 
 def test_a_tree_with_none_selects_nothing(tree: Path, track: support.Track) -> None:
     """An empty list, and git's success."""
-    (tree / "README").write_text("x", encoding="utf-8")
+    (tree / "README").write_text("x")
     track(tree)
     none: list[str] = []
     assert tsconfig.projects() == none

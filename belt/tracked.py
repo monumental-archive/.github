@@ -17,8 +17,8 @@ different files.
   working tree present. Raises `GitUnanswerableError` on any git status
   but 0 and 1, so a failed git is never read as absent.
 - `stdin_paths()`: the list a task body piped in from `org_tracked`,
-  NUL-separated on standard input, decoded the same way. A stream that
-  carries text only (a test's `io.StringIO`) is split on NUL as it is.
+  NUL-separated on standard input (`typed_std.stdin_bytes`), decoded
+  the same way.
 
 `tracked` and `has` raise the one error, its message carrying git's
 status and git's own words, and no caller catches it: belt/launcher.py
@@ -31,11 +31,9 @@ verdict.
 stdlib only.
 """
 
-import io
 import os
 import shutil
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 from belt import typed_std
@@ -84,7 +82,6 @@ def tracked(*pathspecs: str, root: Path | None = None) -> list[str]:
     done = subprocess.run(
         [GIT, *where, "-c", "core.quotePath=false", "ls-files", "-z", "--", *pathspecs],
         capture_output=True,
-        check=False,
         env=env,
     )
     if done.returncode != 0:
@@ -123,7 +120,6 @@ def has(path: str, root: Path | None = None) -> bool:
     done = subprocess.run(
         [GIT, *where, "ls-files", "--error-unmatch", "--", path],
         capture_output=True,
-        check=False,
         env=env,
     )
     if done.returncode in {0, 1}:
@@ -138,20 +134,10 @@ def has(path: str, root: Path | None = None) -> bool:
 def stdin_paths() -> list[str]:
     """Read the tracked-file list piped in on standard input.
 
+    A process with none ends in `typed_std.NoStdinError`.
+
     Returns:
         The paths, in the order given.
 
-    Raises:
-        NoStdinError: the process has no standard input.
-
     """
-    stream: object = sys.stdin
-    if isinstance(stream, io.TextIOWrapper):
-        # The bytes, from the stream's own descriptor: a name need not be
-        # UTF-8, and typeshed types the wrapper's buffer as `Any`.
-        with open(stream.fileno(), "rb", closefd=False) as raw:
-            return split(raw.read())
-    if isinstance(stream, io.TextIOBase):
-        return [entry for entry in stream.read().split("\0") if entry]
-    msg = "no standard input: the process was started without one"
-    raise typed_std.NoStdinError(msg)
+    return split(typed_std.stdin_bytes())

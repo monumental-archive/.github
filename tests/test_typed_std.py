@@ -3,15 +3,18 @@
 `group`: a matched group, an optional group that did not take part, a
 named group and group 0. `required` (#2431): a guaranteed group's text,
 and an optional group that did not take part, refused by name.
-`stdin_text`: standard input with text, and a
-process started with none, in process and as a real process whose
-descriptor 0 is closed. `urlopen` (#1682): urllib's answer and an
-opener's, read through `Response`; an answer that is not one, refused
-by name; and the law that no other tracked file opens a URL itself.
+`stdin_text`: standard input with text, and a process started with
+none, in process and as a real process whose descriptor 0 is closed.
+`stdin_bytes`: a descriptor's bytes as given, the descriptor left
+open, and a text stream's text encoded. `urlopen` (#1682): urllib's
+answer and an opener's, read through `Response`; an answer that is
+not one, refused by name; and the law that no other tracked file
+opens a URL itself.
 """
 
 import ast
 import io
+import os
 import re
 import urllib.request
 from typing import TYPE_CHECKING, Self, override
@@ -28,7 +31,6 @@ if TYPE_CHECKING:
 
 HERE = support.MISE
 CANON = HERE.parent
-BASH = support.tool("bash")
 URL = "https://example.invalid/x"
 # The calls typeshed answers as `Any`, made only in typed_std.py.
 OPENS = frozenset({"urllib.request.urlopen", "urllib.request.OpenerDirector.open"})
@@ -117,12 +119,35 @@ def test_text(monkeypatch: pytest.MonkeyPatch) -> None:
     assert typed_std.stdin_text() == "one\ntwo\n"
 
 
-def test_absent_in_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No standard input (sys.stdin is None): refused by name."""
+@pytest.mark.parametrize("read", [typed_std.stdin_text, typed_std.stdin_bytes])
+def test_absent_in_process(
+    read: Callable[[], object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No standard input (sys.stdin is None): refused by name, either way."""
     monkeypatch.setattr("sys.stdin", None)
     with pytest.raises(typed_std.NoStdinError) as caught:
-        typed_std.stdin_text()
+        read()
     assert str(caught.value) == "no standard input: the process was started without one"
+
+
+# All of standard input as bytes: a real descriptor's, or a text stream's.
+def test_the_descriptor_s_bytes_as_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bytes that are not UTF-8 come back as given; stdin stays open."""
+    given = tmp_path / "stdin"
+    given.write_bytes(b"\xff\0a b\n")
+    with given.open("rb") as raw, io.TextIOWrapper(raw) as stream:
+        monkeypatch.setattr("sys.stdin", stream)
+        read = typed_std.stdin_bytes()
+        size = os.fstat(stream.fileno()).st_size
+    assert (read, size) == (b"\xff\0a b\n", 6)
+
+
+def test_a_text_stream_is_its_text_encoded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stream that carries text only (io.StringIO): its text, as UTF-8."""
+    monkeypatch.setattr("sys.stdin", io.StringIO("é\0x"))
+    assert typed_std.stdin_bytes() == "é\0x".encode()
 
 
 class Answer:
@@ -232,8 +257,8 @@ def test_an_opener_s_answer_is_used() -> None:
 def test_an_answer_that_is_not_a_response_is_refused() -> None:
     """Refused by name, the URL and what came back named."""
     with pytest.raises(typed_std.NotAResponseError) as caught:
-        typed_std.urlopen(urllib.request.Request(URL), timeout=1, opener=Opener(None))
-    assert f"{URL} answered NoneType, not an HTTP response" == str(caught.value)
+        typed_std.urlopen(urllib.request.Request(URL), timeout=1, opener=Opener("page"))
+    assert f"{URL} answered str, not an HTTP response" == str(caught.value)
 
 
 def receivers(tree: ast.AST, qualify: Callable[[ast.expr], str | None]) -> set[str]:
@@ -315,7 +340,7 @@ def test_the_tree_holds_the_law() -> None:
         f"{path}:{line}: opens a URL outside {HOME}"
         for path in listed
         if path != HOME
-        for line in opens((root / path).read_text(encoding="utf-8"))
+        for line in opens((root / path).read_text())
     ]
     none: list[str] = []
     assert none == breaches
@@ -380,7 +405,7 @@ def test_no_belt_module_builds_a_request_itself() -> None:
         f"{path}:{line}: builds a request outside {HOME}"
         for path in listed
         if path != HOME
-        for line in builds((CANON / path).read_text(encoding="utf-8"))
+        for line in builds((CANON / path).read_text())
     ]
     none: list[str] = []
     assert none == breaches
@@ -396,7 +421,14 @@ def test_each_spelling_is_a_build() -> None:
     assert builds(text) == lines
 
 
-@pytest.mark.parametrize("url", ["https://a.invalid/x?y=1", "http://127.0.0.1:9/x"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://a.invalid/x?y=1",
+        "http://127.0.0.1:9/x",
+        "https://a.invalid/x?next=http://b.invalid/",
+    ],
+)
 def test_an_http_url_is_built_as_it_was_given(url: str) -> None:
     """An https or http URL: built with its data, headers and method."""
     built = typed_std.request(url, data=b"d", headers={"X-A": "1"}, method="PUT")

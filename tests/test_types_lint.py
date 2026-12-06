@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 TASK = "lint:types"
 FLAGS = support.MISE / "tsc-flags.txt"
-SCAFFOLD = (support.CANON / "scaffold" / "tsconfig.json").read_text(encoding="utf-8")
+SCAFFOLD = (support.CANON / "scaffold" / "tsconfig.json").read_text()
 SOURCE = "export const a = 1;\n"
 MODULE = '{"name": "fixture", "private": true, "type": "module"}\n'
 # A project with its dependencies installed, and one clean source.
@@ -74,7 +74,7 @@ def planted(
         as_task(TASK)
         for name, text in files.items():
             (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / name).write_text(text, encoding="utf-8")
+            (tmp_path / name).write_text(text)
         track(tmp_path)
         (tmp_path / "node_modules").mkdir()
         monkeypatch.chdir(tmp_path)
@@ -107,7 +107,7 @@ def test_no_typescript_tracked_is_a_skip(
 ) -> None:
     """An untracked source is not one either."""
     tree = planted(files)
-    (tree / "loose.ts").write_text(SOURCE, encoding="utf-8")
+    (tree / "loose.ts").write_text(SOURCE)
     status = command()
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"{TASK}: no TypeScript tracked, skipped\n", "")
@@ -435,7 +435,7 @@ def test_a_listing_that_fails_is_the_status(
     tree = planted(CLEAN | {"apps/x/tsconfig.json": SCAFFOLD, "apps/x/c.ts": SOURCE})
     stubs = tree / "stubs"
     stubs.mkdir()
-    (stubs / "tsc").write_text(f"#!{sys.executable}\n{NO_LISTING}", encoding="utf-8")
+    (stubs / "tsc").write_text(f"#!{sys.executable}\n{NO_LISTING}")
     (stubs / "tsc").chmod(0o755)
     monkeypatch.setenv("PATH", str(stubs))
     status = command()
@@ -446,7 +446,7 @@ def test_a_listing_that_fails_is_the_status(
 def test_the_flags_are_every_word_outside_the_comments(tmp_path: Path) -> None:
     """Comments and blank lines are not flags; a value is its own word."""
     path = tmp_path / "tsc-flags.txt"
-    path.write_text("--a\n\n# --no\n--b false  # why\n  --c\n", encoding="utf-8")
+    path.write_text("--a\n\n# --no\n--b false  # why\n  --c\n")
     want: list[str] = ["--a", "--b", "false", "--c"]
     assert types_lint.flag_words(path) == want
 
@@ -467,3 +467,78 @@ def test_a_line_that_is_not_utf8_is_shown_replaced(tmp_path: Path) -> None:
     path.write_bytes(b"\xff // @ts-nocheck\n")
     found = types_lint.marked([str(path)], re.compile(rb"@ts-nocheck"))
     assert found == [f"{path}:1:� // @ts-nocheck"]
+
+
+def test_a_file_that_cannot_be_read_does_not_end_the_reading(tmp_path: Path) -> None:
+    """Tracked and deleted, then a marked file: the marked file still named."""
+    path = tmp_path / "b.ts"
+    path.write_text("// @ts-nocheck\n")
+    paths = [str(tmp_path / "gone.ts"), str(path)]
+    found = types_lint.marked(paths, types_lint.NOCHECK)
+    assert found == [f"{path}:1:// @ts-nocheck"]
+
+
+def test_tsc_writes_no_build_state_into_the_tree(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An incremental project: its build info goes to scratch, never the tree."""
+    project = '{"extends": "./base.json", "compilerOptions": {"incremental": true}}\n'
+    tree = planted(CLEAN | {"base.json": SCAFFOLD, "tsconfig.json": project})
+    before = sorted(tree.rglob("*"))
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (
+        0,
+        f"{TASK}: 1 project(s) checked, 1 files covered\n",
+        "",
+    )
+    assert sorted(tree.rglob("*")) == before
+
+
+def test_a_tree_entered_by_a_link_is_listed_from_it(
+    planted: Callable[[dict[str, str]], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """$PWD naming a link to the tree: tsc's listing is still the tree's.
+
+    tsc is Go, which answers its working directory from $PWD where that
+    names it, so the command states the directory Python resolved.
+    """
+    tree = planted(CLEAN)
+    link = tree.parent / "link"
+    link.symlink_to(tree)
+    monkeypatch.chdir(link)
+    monkeypatch.setenv("PWD", str(link))
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (
+        0,
+        f"{TASK}: 1 project(s) checked, 1 files covered\n",
+        "",
+    )
+
+
+def test_no_flags_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """No --flags: argparse's exit 2 and its error."""
+    with pytest.raises(SystemExit) as ended:
+        types_lint.main([])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
+        "belt types-lint: error: the following arguments are required: --flags"
+    )
+
+
+def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """`--help`: the usage line and what the command checks."""
+    with pytest.raises(SystemExit) as ended:
+        types_lint.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[:3] == [
+        "usage: belt types-lint [-h] --flags FLAGS",
+        "",
+        "the org's TypeScript type check",
+    ]

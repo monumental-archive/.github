@@ -76,10 +76,10 @@ class Tree:
         for rel, body in files.items():
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(body, encoding="utf-8")
+            path.write_text(body)
         self.track(self.root)
         for rel, body in (untracked or {}).items():
-            (self.root / rel).write_text(body, encoding="utf-8")
+            (self.root / rel).write_text(body)
 
 
 @fixture
@@ -271,6 +271,42 @@ def test_a_config_and_a_lock_it_cannot_read_are_both_named(
     )
 
 
+def test_a_lock_that_is_not_utf8_is_refused_by_name(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Bytes that are not UTF-8: the loader's refusal, named, exit 2."""
+    tree.plant({"mise.toml": CONFIG, "mise.lock": LOCK})
+    (tree.root / "mise.lock").write_bytes(b"\xff" + LOCK.encode())
+    same(
+        lint(capfd),
+        (
+            REFUSED,
+            [],
+            [
+                f"{TASK}: cannot read mise.lock — not UTF-8: byte 0 cannot be decoded",
+                UNREADABLE,
+            ],
+        ),
+    )
+
+
+def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """`--help`: the usage line and what the command holds."""
+    with pytest.raises(SystemExit) as raised:
+        toolbelt_lock.main(["--help"])
+    out, err = capfd.readouterr()
+    same((raised.value.code, err), (0, ""))
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    same(
+        said[:3],
+        [
+            "usage: belt toolbelt-lock [-h]",
+            "",
+            "Every pinned tool has a locked entry (mise config vs mise.lock)",
+        ],
+    )
+
+
 def test_toolbelt_lock_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> None:
     """An argument: argparse's usage error."""
     with pytest.raises(SystemExit) as raised:
@@ -319,7 +355,6 @@ def test_the_task_file_runs_the_lint(
         env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(done.returncode, status, done.stderr)
     same((done.stdout.splitlines(), done.stderr.splitlines()), (out, err))

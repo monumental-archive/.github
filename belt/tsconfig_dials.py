@@ -82,8 +82,8 @@ def dials(flags_file: Path) -> tuple[dict[str, bool], list[str]]:
     """
     required: dict[str, bool] = {}
     unreadable: list[str] = []
-    for raw in flags_file.read_text(encoding="utf-8").splitlines():
-        line = raw.split("#", 1)[0].strip()
+    for raw in flags_file.read_text().splitlines():
+        line = raw.partition("#")[0].strip()
         if not line:
             continue
         flag, *rest = line.split()
@@ -125,7 +125,7 @@ def judge(stated: dict[str, object], required: dict[str, bool]) -> list[str]:
     return findings
 
 
-def check(flags: Path, name: str, text: str) -> int:
+def check(flags: Path, name: str, document: bytes) -> int:
     """Judge one resolved tsconfig against the org's level.
 
     Returns:
@@ -142,7 +142,7 @@ def check(flags: Path, name: str, text: str) -> int:
 
     stated: object = None
     try:
-        resolved = load_json(text)
+        resolved = load_json(document)
     except UndecodableError as bad:
         writer.finding(name, "tsc did not resolve to JSON", [str(bad)])
     else:
@@ -187,7 +187,10 @@ def main(argv: list[str]) -> int:
         prog="belt tsconfig-dials", description="the org's TypeScript level"
     )
     parser.add_argument("--flags", type=Path, required=True)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
 
     configs = tsconfig.projects()
     if not configs:
@@ -198,8 +201,8 @@ def main(argv: list[str]) -> int:
         return 1
     status = 0
     for cfg in configs:
-        text = tsconfig.resolve(tsc, cfg)
-        if text is None or check(args.flags, cfg, text):
+        document = tsconfig.resolve(tsc, cfg)
+        if document is None or check(args.flags, cfg, document):
             status = 1
     if status:
         writer.finding(
