@@ -319,7 +319,7 @@ def test_a_red_first_root_does_not_hide_the_second(planted: Planted) -> None:
 def test_an_advisory_ignore_in_the_fuzz_policy_is_refused_by_file(
     planted: Planted,
 ) -> None:
-    """deny_advisories.py names fuzz/deny.toml, and fuzz is not checked."""
+    """deny_advisories.py names fuzz/deny.toml, and fuzz is still checked."""
     files = dict(TREE)
     files["fuzz/deny.toml"] = f'[advisories]\nignore = ["{ADVISORY}"]\n'
     done, calls = planted.run_task("lint:deny", files)
@@ -329,7 +329,20 @@ def test_an_advisory_ignore_in_the_fuzz_policy_is_refused_by_file(
         "  delete the entry: the decision is the canon's security/vex/ file\n"
         "  for that advisory and package version, which audit:deny reads\n"
     ) == done.stderr
-    assert top_only() == checks(calls)
+    assert both() == checks(calls)
+
+
+def test_an_advisory_ignore_does_not_hide_a_rejected_licence(
+    planted: Planted,
+) -> None:
+    """One root with both: the ignore and the licence are each said."""
+    files = dict(TREE)
+    files["fuzz/deny.toml"] = f'[advisories]\nignore = ["{ADVISORY}"]\n'
+    done, _ = planted.run_task("lint:deny", files, deny_fails="fuzz/Cargo.toml")
+    assert done.returncode == 1, done.stdout + done.stderr
+    ignore = f"lint:deny: {ADVISORY}: an advisory ignore in fuzz/deny.toml\n"
+    assert ignore in done.stderr
+    assert "rejected licence in fuzz/Cargo.toml" in done.stdout
 
 
 def test_a_stale_skip_in_the_fuzz_policy_is_named_with_its_root(

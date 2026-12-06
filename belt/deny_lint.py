@@ -108,8 +108,9 @@ def lint_root(cargo_path: str, manifest: str) -> bool:
     if not tracked.has(config):
         findings.finding(directory, NO_POLICY)
         return False
-    if deny_advisories.refused(config) != 0:
-        return False
+    # An advisory ignore is refused, and the policy check still runs:
+    # it reads no advisory, so the root says both (#2500).
+    refused = deny_advisories.refused(config) != 0
     on = ("--manifest-path", manifest)
     checked = ("check", "bans", "licenses", "sources")
     if (
@@ -151,7 +152,7 @@ def lint_root(cargo_path: str, manifest: str) -> bool:
             ],
         )
         return False
-    return True
+    return not refused
 
 
 def main(argv: list[str]) -> int:
