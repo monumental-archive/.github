@@ -7,8 +7,11 @@ option ruled, and the belt's own tsc held against the delivered
 """
 
 import re
+import subprocess
 import sys
 from typing import TYPE_CHECKING
+
+import pytest
 
 from belt import tsc_flags
 from belt.testing.typed_pytest import fixture
@@ -18,13 +21,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    import pytest
-
 TASK = "lint:tsc-flags"
 FLAGS = support.MISE / "tsc-flags.txt"
 # A `tsc --all` with a boolean to rule in each place the reader must
 # look, and every kind of line it must pass over.
 HELP = """\
+--beforeAnySection
+type: boolean
+
 ### Command-line Options
 
 --outsideBoolean
@@ -84,14 +88,13 @@ def stand_in(
         f"#!{sys.executable}\n"
         "import sys\n"
         f"print({HELP!r} if sys.argv[1] == '--all' else 'Version 9.9.9')\n",
-        encoding="utf-8",
     )
     (stubs / "tsc").chmod(0o755)
     monkeypatch.setenv("PATH", str(stubs))
 
     def written(text: str) -> Path:
         path = tmp_path / "tsc-flags.txt"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         return path
 
     return written
@@ -166,3 +169,52 @@ def test_the_belt_tsc_is_ruled_by_the_delivered_file(
         rf"{TASK}: every type-checking option of Version \S+ is passed or ruled\n",
         out,
     )
+
+
+@pytest.mark.parametrize("failing", ["--version", "--all"])
+def test_a_tsc_that_fails_ends_the_run(
+    failing: str,
+    stand_in: Callable[[str], Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tsc exiting 1 on either question: its error, never a verdict on nothing."""
+    flags = stand_in(RULINGS)
+    stubs = tmp_path / "failing"
+    stubs.mkdir()
+    (stubs / "tsc").write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        f"sys.exit(1 if sys.argv[1] == {failing!r} else 0)\n",
+    )
+    (stubs / "tsc").chmod(0o755)
+    monkeypatch.setenv("PATH", str(stubs))
+    with pytest.raises(subprocess.CalledProcessError) as ended:
+        tsc_flags.main(["--flags", str(flags)])
+    argv = ["tsc", failing]
+    assert str(ended.value) == f"Command {argv!r} returned non-zero exit status 1."
+
+
+def test_no_flags_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """No --flags: argparse's exit 2 and its error."""
+    with pytest.raises(SystemExit) as ended:
+        tsc_flags.main([])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
+        "belt tsc-flags: error: the following arguments are required: --flags"
+    )
+
+
+def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """`--help`: the usage line and what the command holds."""
+    with pytest.raises(SystemExit) as ended:
+        tsc_flags.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[:3] == [
+        "usage: belt tsc-flags [-h] --flags FLAGS",
+        "",
+        "every type-checking option of the pinned tsc is ruled",
+    ]

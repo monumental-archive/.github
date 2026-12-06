@@ -226,11 +226,7 @@ def declared_packages(manifests: list[Path]) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for manifest in manifests:
         try:
-            document = load_json(
-                manifest.read_text(
-                    encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
-                )
-            )
+            document = load_json(manifest.read_bytes())
         except OSError, UndecodableError:
             continue
         if not is_object(document):
@@ -429,7 +425,7 @@ def complain(headline: str, lines: list[str], remedy: str) -> int:
     return 1
 
 
-def read_resolved(shown: Mapping[str, str]) -> dict[str, object]:
+def read_resolved(shown: Mapping[str, bytes]) -> dict[str, object]:
     """Decode each tsconfig's resolved document, keyed by the tsconfig's path.
 
     Returns:
@@ -440,9 +436,9 @@ def read_resolved(shown: Mapping[str, str]) -> dict[str, object]:
 
     """
     resolved: dict[str, object] = {}
-    for name, text in shown.items():
+    for name, document in shown.items():
         try:
-            resolved[name] = load_json(text)
+            resolved[name] = load_json(document)
         except UndecodableError as bad:
             msg = f"{name}: tsc --showConfig printed no JSON: {bad}"
             raise UndecodableError(msg) from bad
@@ -480,11 +476,11 @@ def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str] | None:
 
 
 def run(
-    args: Args, manifests: list[Path], shown: Mapping[str, str] | None = None
+    args: Args, manifests: list[Path], shown: Mapping[str, bytes] | None = None
 ) -> int:
     """Validate the declaration and write the generated config.
 
-    `shown` maps each tracked tsconfig to its `tsc --showConfig` text.
+    `shown` maps each tracked tsconfig to its `tsc --showConfig` output.
 
     Returns:
         A process exit status.
@@ -521,11 +517,7 @@ def run(
         )
     try:
         org = as_object(
-            load_json(
-                args.org.read_text(
-                    encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
-                )
-            ),
+            load_json(args.org.read_bytes()),
             "the document",
         )
         config, silenced = generate(org, claimed, domains, nursery, resolved)
@@ -535,10 +527,7 @@ def run(
             [str(bad)],
             "it is the belt's delivered config; restore it from the canon",
         )
-    args.out.write_text(
-        json.dumps(config, indent=2) + "\n",
-        encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
-    )
+    args.out.write_text(json.dumps(config, indent=2) + "\n")
     named = ", ".join(sorted(claimed)) if claimed else "none"
     print(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "
@@ -558,15 +547,14 @@ def write_config(args: Args) -> int:
 
     """
     manifests = [Path(path) for path in tracked(*MANIFESTS)]
-    shown: dict[str, str] = {}
+    shown: dict[str, bytes] = {}
     projects = tsconfig.projects()
     if projects:
-        tsc = tsconfig.compiler()
-        if tsc is None:
+        if not tsconfig.installed():
             return 1
         for cfg in projects:
-            text = tsconfig.resolve(tsc, cfg)
-            if text is None:
+            document = tsconfig.resolve(cfg)
+            if document is None:
                 return 1
-            shown[cfg] = text
+            shown[cfg] = document
     return run(args, manifests, shown)

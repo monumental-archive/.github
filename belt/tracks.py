@@ -162,7 +162,7 @@ def spliced(text: str, marker: str, table: list[str]) -> str:
     if not lines[-1]:
         lines.pop()
     out: list[str] = []
-    skip = False
+    skip = False  # pragma: no mutate -- only `not skip` reads it, and None is as false
     for line in lines:
         if line == begin:
             out.extend([line, "", *table])
@@ -170,25 +170,42 @@ def spliced(text: str, marker: str, table: list[str]) -> str:
             continue
         if line == end:
             out.append("")
-            skip = False
+            skip = False  # pragma: no mutate -- only `not skip` reads it, and None is as false
         if not skip:
             out.append(line)
     return "".join(f"{line}\n" for line in out)
 
 
-def read(path: str) -> str:
-    """Read one input as text.
+def read(path: str) -> bytes:
+    """Read one input's bytes.
 
     Returns:
-        Its text.
+        Its bytes.
 
     Raises:
         RenderError: it cannot be read.
 
     """
     try:
-        return Path(path).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as error:
+        return Path(path).read_bytes()
+    except OSError as error:
+        msg = f"{path}: {error}"
+        raise RenderError(msg) from error
+
+
+def document(path: str) -> str:
+    """Read one document the tables are rendered into.
+
+    Returns:
+        Its text.
+
+    Raises:
+        RenderError: it cannot be read, or it is not UTF-8.
+
+    """
+    try:
+        return read(path).decode()
+    except UnicodeDecodeError as error:
         msg = f"{path}: {error}"
         raise RenderError(msg) from error
 
@@ -213,7 +230,7 @@ def render() -> dict[str, str]:
     out: dict[str, str] = {}
     for table in TABLES:
         out[table.doc] = spliced(
-            read(table.doc), table.marker, rows(table, data[table.source])
+            document(table.doc), table.marker, rows(table, data[table.source])
         )
     return out
 
@@ -226,16 +243,16 @@ def fix() -> int:
 
     """
     if not (tracked.has(LEVELS) and tracked.has(REQUIREMENTS)):
-        print("fix:tracks: no track data, skipped", flush=True)
+        print("fix:tracks: no track data, skipped")
         return 0
     try:
         rendered = render()
     except RenderError as error:
-        print(f"fix:tracks: the render failed, nothing written: {error}", flush=True)
+        print(f"fix:tracks: the render failed, nothing written: {error}")
         return 0
     for doc, text in rendered.items():
-        Path(doc).write_text(text, encoding="utf-8")
-    print("fix:tracks: four tables rendered", flush=True)
+        Path(doc).write_text(text)
+    print("fix:tracks: four tables rendered")
     return 0
 
 
@@ -248,7 +265,7 @@ def lint() -> int:
 
     """
     if not tracked.has(IDENTITY):
-        print(f"lint:tracks: no tracked {IDENTITY}, not the canon, skipped", flush=True)
+        print(f"lint:tracks: no tracked {IDENTITY}, not the canon, skipped")
         return 0
     missing = "".join(f" {each}" for each in INPUTS if not tracked.has(each))
     if missing:
@@ -263,28 +280,27 @@ def lint() -> int:
     except RenderError:
         findings.finding("", "the render itself failed — run fix:tracks for the error")
         return EXIT_RED
-    drift = False
-    for doc, text in rendered.items():
-        diff = list(
-            difflib.unified_diff(
-                read(doc).splitlines(keepends=True),
-                text.splitlines(keepends=True),
-                fromfile=doc,
-                tofile=f"{doc} (rendered)",
-            )
+    diff = [
+        line
+        for doc, text in rendered.items()
+        for line in difflib.unified_diff(
+            document(doc).splitlines(keepends=True),
+            text.splitlines(keepends=True),
+            fromfile=doc,
+            tofile=f"{doc} (rendered)",
         )
-        if diff:
-            sys.stdout.writelines(diff)
-            drift = True
+    ]
+    # The diff, then the finding after it, when both streams are one.
+    sys.stdout.writelines(diff)
     sys.stdout.flush()
-    if drift:
+    if diff:
         findings.finding(
             "",
             "a rendered table drifted from slsa/*.toml — edit the",
             ["data and run fix:tracks; the table cells are render output (#349 S2)"],
         )
         return EXIT_RED
-    print("lint:tracks: ok", flush=True)
+    print("lint:tracks: ok")
     return 0
 
 
@@ -306,5 +322,8 @@ def main(argv: list[str]) -> int:
         description="Render the four SLSA track tables, or check them",
     )
     parser.add_argument("half", choices=("fix", "lint"), metavar="{fix,lint}")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     return fix() if args.half == "fix" else lint()

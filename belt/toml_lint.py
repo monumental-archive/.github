@@ -22,15 +22,11 @@ lint's in its own words.
 """
 
 import argparse
-import shutil
 import subprocess
 
 from belt import findings
 from belt.tracked import stdin_paths, tracked
 
-# The belt's taplo, as PATH answers it; read as the command by the job
-# install law (tests/release/test_job_installs.py).
-TAPLO = shutil.which("taplo") or "taplo"
 NAME = "lint:toml"
 EXIT_RED = 1
 # Every name taplo discovers on its own, at the top and below it.
@@ -70,12 +66,12 @@ def main(argv: list[str]) -> int:
             ],
         )
         red = True
-    fmt = [TAPLO, "fmt", "--config", config, "--check", "--diff", *files]
-    if subprocess.run(fmt, check=False).returncode != 0:
-        findings.finding("", "formatting differs from the org's — run fix:toml", [])
+    fmt = ["taplo", "fmt", "--config", config, "--check", "--diff", *files]
+    if subprocess.run(fmt).returncode != 0:
+        findings.finding("", "formatting differs from the org's — run fix:toml")
         red = True
-    lint = [TAPLO, "lint", "--config", config, *files]
-    if subprocess.run(lint, check=False).returncode != 0:
+    lint = ["taplo", "lint", "--config", config, *files]
+    if subprocess.run(lint).returncode != 0:
         red = True
     if red:
         return EXIT_RED

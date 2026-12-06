@@ -29,7 +29,6 @@ moves turns `audit:action-pins` red until this moves with it.
 """
 
 import argparse
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,9 +37,6 @@ from belt import decoded, findings
 from belt.decoded import UndecodableError
 
 VERSION = "2.1.0"
-# The belt's pinact, as PATH answers it; read as the command by the job
-# install law (tests/release/test_job_installs.py).
-PINACT = shutil.which("pinact") or "pinact"
 EXIT_REFUSED = 1
 
 
@@ -83,7 +79,7 @@ def source(uri: str, line: int, where: str) -> str:
 
     """
     try:
-        lines = Path(uri).read_text(encoding="utf-8").splitlines()
+        lines = Path(uri).read_text().splitlines()
     except (OSError, UnicodeDecodeError) as err:
         msg = f"{where}: {uri} cannot be read: {err}"
         raise UndecodableError(msg) from err
@@ -188,13 +184,14 @@ def main(argv: list[str]) -> int:
         description="Run pinact and record each result of its log",
     )
     parser.add_argument("args", nargs="*", metavar="ARGUMENT")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     task = findings.task_name()
     try:
         ran = subprocess.run(
-            [PINACT, "run", "--format", "sarif", *args.args],
-            stdout=subprocess.PIPE,
-            check=False,
+            ["pinact", "run", "--format", "sarif", *args.args], stdout=subprocess.PIPE
         )
     except FileNotFoundError:
         findings.finding("", "pinact is not on PATH")
@@ -206,5 +203,5 @@ def main(argv: list[str]) -> int:
         return EXIT_REFUSED
     for each in report:
         findings.finding(each.subject, each.message, each.detail)
-    print(f"{task}: pinact: {len(report)} finding(s)", flush=True)
+    print(f"{task}: pinact: {len(report)} finding(s)")
     return ran.returncode

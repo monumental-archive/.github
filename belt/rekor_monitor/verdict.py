@@ -53,50 +53,50 @@ class Args(argparse.Namespace):
 
 @dataclass(frozen=True)
 class Report:
-    """What this tool reads of stele's report, or why it could not."""
+    """What this tool reads of stele's report."""
 
     facts: dict[str, str]
     findings: int
-    missing: str | None
 
 
 NO_REPORT = "stele wrote no report"
+UNREADABLE = "the report could not be read"
 
 
-def read_report(path: Path) -> Report:
+def read_report(path: Path) -> Report | str:
     """Read stele's report file.
 
     Returns:
         Its facts and finding count, or why it could not be read.
 
     """
-    if not path.is_file():
-        return Report({}, 0, NO_REPORT)
-    return report_of(path.read_bytes())
+    return report_of(path.read_bytes() if path.is_file() else b"")
 
 
-def report_of(raw: bytes) -> Report:
+def report_of(raw: bytes) -> Report | str:
     """Read stele's report from its file's bytes.
+
+    Every way the file is not stele's report shape is one refusal, named
+    by the reader that refused it (#1676): not strict JSON (nested past
+    the parser's depth was a traceback until prop_verdict.py, #1557), or
+    a field of the wrong kind.
 
     Returns:
         Its facts and finding count, or why it could not be read.
 
     """
     if not raw:
-        return Report({}, 0, NO_REPORT)
-    # Every way the file is not stele's report shape is one refusal:
-    # not strict JSON (nested past the parser's depth was a traceback
-    # until prop_verdict.py, #1557), or a field of the wrong kind.
+        return NO_REPORT
     try:
         doc = decoded.as_object(decoded.load_json(raw), "the report")
         if doc.get("target") != TARGET:
-            return Report({}, 0, f"the report is not stele's {TARGET} report")
+            return f"the report is not stele's {TARGET} report"
         facts = read_facts(doc.get("facts"))
         findings = doc.get("findings")
         count = 0 if findings is None else len(decoded.as_array(findings, "findings"))
-    except decoded.UndecodableError:
-        return Report({}, 0, "the report could not be read")
-    return Report(facts, count, None)
+    except decoded.UndecodableError as error:
+        return f"{UNREADABLE}: {error}"
+    return Report(facts, count)
 
 
 def read_facts(value: object) -> dict[str, str]:
@@ -118,7 +118,7 @@ def read_facts(value: object) -> dict[str, str]:
     return facts
 
 
-def judge(code: str, report: Report, *, saved: bool) -> tuple[bool, str]:
+def judge(code: str, report: Report | str, *, saved: bool) -> tuple[bool, str]:
     """Decide the leg.
 
     Returns:
@@ -127,14 +127,16 @@ def judge(code: str, report: Report, *, saved: bool) -> tuple[bool, str]:
     """
     if not code.isdecimal():
         return True, KILLED
-    if not saved or report.missing:
+    if isinstance(report, str) or not saved:
         # Saved, yet unreadable here, is red too: its findings cannot be
         # counted, and a finding is red whatever the exit code. Facts that
         # were not stele's shape hid a finding, green on exit 0, until #1557.
-        lost = report.missing or "a finding could not be filed"
-        state = "its report could not be judged"
-        if not saved:
-            state = "the checkpoint was not saved"
+        lost = report if isinstance(report, str) else "a finding could not be filed"
+        state = (
+            "its report could not be judged"
+            if saved
+            else "the checkpoint was not saved"
+        )
         return True, f"stele exited {code} and {state}: {lost}"
     if report.findings:
         return True, (
@@ -173,10 +175,13 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt verdict", description=__doc__.splitlines()[0]
     )
-    parser.add_argument("--exit-code", default="")
+    parser.add_argument("--exit-code", required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--saved", choices=SAVED, required=True)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     report = read_report(args.report)
     red, why = judge(args.exit_code, report, saved=args.saved == "true")
     if red:

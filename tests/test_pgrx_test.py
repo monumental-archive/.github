@@ -18,7 +18,9 @@ and pgrx_postgres.py's `resolved` are replaced, because provisioning a
 Postgres is theirs to prove (test_pgrx_env.py, test_pgrx_postgres.py).
 The stub `cargo pgrx test` writes a profile where LLVM_PROFILE_FILE
 points, unless the row plants none, and the stub `cargo llvm-cov
-report` writes the lcov lines the row plants.
+report` writes the lcov lines the row plants. Each prints a line of its
+own (the suite on both streams, and bytes that are not UTF-8 when it
+fails), so a row can say where a child's output went.
 
 The rows that call `belt coverage-measure` call it in this process;
 the coverage:check task's rows run it in bash, over a planted belt
@@ -34,7 +36,7 @@ import subprocess
 import sys
 from decimal import Decimal
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
@@ -51,11 +53,12 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 from tests.test_coverage_tasks import Measured, measure_in
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 # The suites run, one per major, pg17 and pg18.
 SUITES = 2
 
-BASH = support.tool("bash")
-GIT = support.tool("git")
 LABEL = "test:pgrx"
 
 
@@ -90,19 +93,25 @@ case "$1 $2" in
   "llvm-cov show-env")
     [[ -z ${PLANT_SHOW_ENV_FAIL:-} ]] || exit 4
     dir=${PLANT_PROFILE_DIR-${CARGO_TARGET_DIR}}
-    printf "export LLVM_PROFILE_FILE='%s'\n" "${dir:+${dir}/}lab-%p-%m.profraw"
+    [[ -n ${PLANT_NO_PROFILE_EXPORT:-} ]] ||
+      printf "export LLVM_PROFILE_FILE='%s'\n" "${dir:+${dir}/}lab-%p-%m.profraw"
     printf "export CARGO_LLVM_COV_TARGET_DIR='%s'\n" "${CARGO_TARGET_DIR}"
     ;;
   "llvm-cov clean") ;;
   "llvm-cov report")
     [[ -z ${PLANT_REPORT_FAIL:-} ]] || exit 5
     lcov
+    echo "llvm-cov: the report's own stdout"
     ;;
   "pgrx test")
     printf '%s|%s|%s\n' "$3" "${BINDGEN_EXTRA_CLANG_ARGS:-}" "${CFLAGS:-}" \
       >> "${PLANT_LOG}.icu"
     echo "test tests::pg_answers ... ok"
-    [[ -z ${PLANT_FAIL:-} && ${PLANT_FAIL_AT:-} != "$3" ]] || exit 101
+    echo "pgrx: the suite's own stderr" >&2
+    if [[ -n ${PLANT_FAIL:-} || ${PLANT_FAIL_AT:-} == "$3" ]]; then
+      printf 'not utf-8: \xff\n'
+      exit 101
+    fi
     if [[ -z ${PLANT_NO_PROFILE:-} && -n ${LLVM_PROFILE_FILE:-} ]]; then
       mkdir -p "$(dirname "${LLVM_PROFILE_FILE}")"
       : > "$(dirname "${LLVM_PROFILE_FILE}")/lab-1-1.profraw"
@@ -133,7 +142,7 @@ class RefusedError(Exception):
 
 
 def check(majors, env):
-    with open(os.environ["PLANT_LOG"] + ".icu", "a", encoding="utf-8") as out:
+    with open(os.environ["PLANT_LOG"] + ".icu", "a") as out:
         out.write(f"icu-check [{majors}]\\n")
     return {}
 
@@ -259,7 +268,7 @@ class Planted:
             "rustup": RUSTUP_STUB,
             "mise": MISE_STUB,
         }.items():
-            (self.bins / name).write_text(body, encoding="utf-8")
+            (self.bins / name).write_text(body)
             (self.bins / name).chmod(0o755)
         rustc(self.bins)
         self.log = self.tmp / "log"
@@ -280,7 +289,7 @@ class Planted:
             "PLANT_METADATA": str(self.metadata),
             "ORG_COVERAGE_RUN": str(self.run_dir),
         }
-        (self.tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        (self.tree / "Cargo.toml").write_text("[workspace]\n")
         self.git("init", "-q")
         self.git("add", "Cargo.toml")
         monkeypatch.chdir(self.tree)
@@ -298,7 +307,7 @@ class Planted:
             "target_directory": str(self.tree / "target"),
             **extra,
         }
-        self.metadata.write_text(json.dumps(document), encoding="utf-8")
+        self.metadata.write_text(json.dumps(document))
 
     def check(self, majors: str, env: object) -> dict[str, str]:
         """Stand in for pgrx_env.check: log the majors it was asked for.
@@ -308,7 +317,7 @@ class Planted:
 
         """
         assert env is not None
-        with Path(f"{self.log}.icu").open("a", encoding="utf-8") as out:
+        with Path(f"{self.log}.icu").open("a") as out:
             out.write(f"icu-check [{majors}]\n")
         return {}
 
@@ -324,11 +333,11 @@ class Planted:
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree, scrubbed of the caller's git state."""
-        subprocess.run([GIT, *args], cwd=self.tree, env=self.make_env(), check=True)
+        subprocess.run(["git", *args], cwd=self.tree, env=self.make_env(), check=True)
 
     def floor(self) -> None:
         """Commit a derived floor of 80.0 to the planted tree."""
-        (self.tree / ".coverage-floor").write_text(FLOOR, encoding="utf-8")
+        (self.tree / ".coverage-floor").write_text(FLOOR)
 
     def icu(self) -> list[str]:
         """Read what the ICU stand-ins and the stub suite recorded.
@@ -338,7 +347,7 @@ class Planted:
             side-by-side runs finish in any order.
 
         """
-        lines = Path(f"{self.log}.icu").read_text(encoding="utf-8").splitlines()
+        lines = Path(f"{self.log}.icu").read_text().splitlines()
         return lines[:1] + sorted(lines[1:])
 
     def run_pgrx(self, **env: str) -> Result:
@@ -348,12 +357,12 @@ class Planted:
             The run's status, streams and the stubs' call log.
 
         """
-        self.log.write_text("", encoding="utf-8")
+        self.log.write_text("")
         environ(self.monkeypatch, self.env | {"ORG_PGRX_MAJOR": "18"} | env)
         self.capfd.readouterr()
         status = pgrx_test.main([])
         out, err = self.capfd.readouterr()
-        return Result(status, out, err, self.log.read_text("utf-8").splitlines())
+        return Result(status, out, err, self.log.read_text().splitlines())
 
 
 @fixture
@@ -418,9 +427,13 @@ def test_one_major_runs_instrumented_and_prints_its_figure(planted: Planted) -> 
         "cargo llvm-cov report -p lab-pg --lcov --output-path "
         f"{reports}/lcov-pgrx-pg18.info|"
     ), report
+    # The report reads the major's own build, in its own environment.
+    assert f"|target={target}|profile={target}/lab-%p-%m.profraw" in report
     assert (reports / "lcov-pgrx-pg18.info").is_file()
-    # The suite's own output is stderr's: stdout is the leg line's.
+    # The suite's and the report's own output is stderr's: stdout is the
+    # leg line's.
     assert "test tests::pg_answers ... ok" in done.stderr
+    assert "llvm-cov: the report's own stdout" in done.stderr
 
 
 def test_a_held_major_keeps_its_figure_beside_its_report(planted: Planted) -> None:
@@ -429,9 +442,8 @@ def test_a_held_major_keeps_its_figure_beside_its_report(planted: Planted) -> No
     reports = planted.tmp / "reports"
     done = planted.run_pgrx(PLANT_LH="17", ORG_COVERAGE_REPORTS=str(reports))
     assert done.returncode == 0, done.stderr
-    assert (reports / "coverage-figures.txt").read_text(
-        encoding="utf-8"
-    ) == "pgrx-pg18 94.44444444444444\n"
+    figures = (reports / "coverage-figures.txt").read_text()
+    assert figures == "pgrx-pg18 94.44444444444444\n"
 
 
 def test_a_major_below_the_floor_keeps_no_figure(planted: Planted) -> None:
@@ -451,7 +463,7 @@ def test_a_measured_run_leaves_the_tree_clean(planted: Planted) -> None:
     on exit, after the figure is read.
     """
     planted.floor()
-    (planted.tree / ".gitignore").write_text("target/\n", encoding="utf-8")
+    (planted.tree / ".gitignore").write_text("target/\n")
     planted.git("add", "-A")
     planted.git("commit", "-q", "-m", "planted")
     for named in ({"ORG_COVERAGE_REPORTS": str(planted.tmp / "reports")}, {}):
@@ -459,7 +471,7 @@ def test_a_measured_run_leaves_the_tree_clean(planted: Planted) -> None:
         assert done.returncode == 0, done.stderr
         assert "pgrx-pg18 94.44444444444444" in done.stdout.splitlines()
         status = subprocess.run(
-            [GIT, "status", "--porcelain"],
+            ["git", "status", "--porcelain"],
             cwd=planted.tree,
             env=planted.make_env(),
             capture_output=True,
@@ -509,9 +521,7 @@ def test_the_hold_is_coverage_floor_py_scoped_to_its_major(planted: Planted) -> 
     # The floor read is coverage_floor.py's, so a floor off its own
     # record is refused here as everywhere (the measured 82.0 derives
     # 80.0; 81.0 is drift), before any suite runs.
-    (planted.tree / ".coverage-floor").write_text(
-        FLOOR.replace("80.0\n", "81.0\n"), encoding="utf-8"
-    )
+    (planted.tree / ".coverage-floor").write_text(FLOOR.replace("80.0\n", "81.0\n"))
     done = planted.run_pgrx(PLANT_LH="18")
     assert done.returncode == 1
     assert f"{LABEL}: .coverage-floor" in done.stderr
@@ -521,8 +531,13 @@ def test_the_hold_is_coverage_floor_py_scoped_to_its_major(planted: Planted) -> 
 def test_every_declared_major_side_by_side_holds_its_own(planted: Planted) -> None:
     """The local form: each major its own target dir and its own line."""
     planted.floor()
-    done = planted.run_pgrx(ORG_PGRX_MAJOR="", PLANT_LH="18")
+    reports = planted.tmp / "reports"
+    done = planted.run_pgrx(
+        ORG_PGRX_MAJOR="", PLANT_LH="18", ORG_COVERAGE_REPORTS=str(reports)
+    )
     assert done.returncode == 0, done.stderr
+    figures = (reports / "coverage-figures.txt").read_text()
+    assert figures == "pgrx-pg17 100\npgrx-pg18 100\n"
     assert done.stdout == (
         f"{LABEL}: crates/lab-pg at pg17 (concurrent)\n"
         f"{LABEL}: crates/lab-pg at pg18 (concurrent)\n"
@@ -543,6 +558,8 @@ def test_side_by_side_plain_runs_take_a_directory_each(planted: Planted) -> None
     targets = sorted(ln.split("|target=")[1].split("|")[0] for ln in suites(done.log))
     want = [str(planted.tree / "target" / f"pgrx-pg{m}") for m in MAJORS]
     assert want == targets
+    crate = planted.tree / "crates" / "lab-pg"
+    assert all(f"|cwd={crate}|" in ln for ln in suites(done.log)), done.log
     assert done.stdout.endswith(
         f"{LABEL}: 2 suite run(s): crates/lab-pg(pg17) crates/lab-pg(pg18)\n"
     )
@@ -625,7 +642,7 @@ def test_measure_runs_every_major_instrumented_and_holds_nothing(
 ) -> None:
     """`measure`: the `pgrx` selector's run, with a floor and none held."""
     planted.floor()
-    planted.log.write_text("", encoding="utf-8")
+    planted.log.write_text("")
     env = planted.env | {"ORG_PGRX_MAJOR": ""}
     environ(planted.monkeypatch, env)
     planted.capfd.readouterr()
@@ -634,7 +651,7 @@ def test_measure_runs_every_major_instrumented_and_holds_nothing(
     out, err = planted.capfd.readouterr()
     assert not [ln for ln in out.splitlines() if ln.startswith("pgrx-pg")]
     assert "below its derived floor" not in err
-    assert len(suites(planted.log.read_text("utf-8").splitlines())) == SUITES
+    assert len(suites(planted.log.read_text().splitlines())) == SUITES
 
 
 def test_a_plain_suite_that_fails_is_its_status(planted: Planted) -> None:
@@ -668,7 +685,12 @@ def test_a_failed_major_side_by_side_prints_its_output(
     done = planted.run_pgrx(ORG_PGRX_MAJOR="", PLANT_FAIL_AT="pg17")
     assert done.returncode == 1
     banner = f"---- {LABEL}: pg17 failed; its output follows ----\n"
-    assert f"{banner}test tests::pg_answers ... ok\n" in done.stderr
+    log = (
+        "test tests::pg_answers ... ok\n"
+        "pgrx: the suite's own stderr\n"
+        "not utf-8: \ufffd\n"
+    )
+    assert f"{banner}{log}" in done.stderr
     assert "pg18 failed" not in done.stderr
     assert done.stderr.endswith(f"{LABEL}: failed at: pg17\n")
     measures = (
@@ -677,6 +699,42 @@ def test_a_failed_major_side_by_side_prints_its_output(
     )
     assert (measures in done.stderr) is floor
     assert "suite run(s)" not in done.stdout
+
+
+def test_every_failed_major_is_listed(planted: Planted) -> None:
+    """Both majors fail side by side: the list names each."""
+    done = planted.run_pgrx(ORG_PGRX_MAJOR="", PLANT_FAIL="1")
+    assert done.returncode == 1
+    assert done.stderr.endswith(f"{LABEL}: failed at: pg17 pg18\n")
+
+
+def test_lines_are_flushed_before_the_suite_and_the_hold(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """A line is out before what follows it on the other stream.
+
+    The banner before the suite's own output, the leg line before the
+    hold's lines on stderr.
+    """
+    planted.floor()
+    out = flushed()
+    done = planted.run_pgrx(PLANT_LH="18")
+    assert done.returncode == 0, done.stderr
+    banner = f"{LABEL}: crates/lab-pg at pg18\n"
+    assert banner in out.at
+    assert f"{banner}pgrx-pg18 100\n" in out.at
+
+
+def test_side_by_side_banners_are_flushed_as_each_starts(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """Each concurrent banner is out before its suite starts."""
+    out = flushed()
+    done = planted.run_pgrx(ORG_PGRX_MAJOR="")
+    assert done.returncode == 0, done.stderr
+    first = f"{LABEL}: crates/lab-pg at pg17 (concurrent)\n"
+    want = [first, f"{first}{LABEL}: crates/lab-pg at pg18 (concurrent)\n"]
+    assert out.at[:2] == want
 
 
 def test_a_pass_that_wrote_no_profile_is_refused_by_name(planted: Planted) -> None:
@@ -703,6 +761,27 @@ def test_a_report_with_no_total_is_refused_by_name(planted: Planted) -> None:
     assert "pgrx-pg18" not in done.stdout
 
 
+LCOV_TOTALS: list[tuple[str, str]] = [
+    ("LF:3\nLH:1\nend_of_record\nLF:1\nLH:1\n", "50"),
+    ("LF:1\nLH:1\n", "100"),
+    ("LF:0\nLH:0\n", ""),
+    ("LF:4\nLH:2\nLH:1:0\n", ""),
+]
+
+
+@pytest.mark.parametrize(("report", "want"), LCOV_TOTALS)
+def test_a_total_is_every_record_summed(tmp_path: Path, report: str, want: str) -> None:
+    """Each file's record counts; a count that is not a number reads none."""
+    lcov = tmp_path / "lcov.info"
+    lcov.write_text(report)
+    assert pgrx_test.total(lcov) == want
+
+
+def test_a_report_that_is_not_there_totals_nothing(tmp_path: Path) -> None:
+    """Unreadable, it totals nothing, and the figure is refused."""
+    assert not pgrx_test.total(tmp_path / "lcov.info")
+
+
 def test_a_failed_report_is_its_status(planted: Planted) -> None:
     """cargo-llvm-cov's refusal is the run's, and no figure is read."""
     planted.floor()
@@ -716,6 +795,15 @@ def test_a_failed_show_env_is_its_status(planted: Planted) -> None:
     planted.floor()
     done = planted.run_pgrx(PLANT_SHOW_ENV_FAIL="1")
     assert done.returncode == SHOW_ENV_FAILED
+    assert suites(done.log) == NOTHING
+
+
+def test_no_profile_path_is_refused(planted: Planted) -> None:
+    """show-env that exports no profile path names none, and builds nothing."""
+    planted.floor()
+    done = planted.run_pgrx(PLANT_NO_PROFILE_EXPORT="1")
+    assert done.returncode == 1
+    assert (f"{LABEL}: pg18: the profile path '' is not absolute —\n") in done.stderr
     assert suites(done.log) == NOTHING
 
 
@@ -743,7 +831,7 @@ def test_a_directory_another_live_run_holds_is_refused(planted: Planted) -> None
     target.mkdir(parents=True)
     other = planted.tmp / f"org-coverage-{os.getpid()}"
     other.mkdir()
-    (target / ".org-coverage-owner").write_text(f"{other}\n", encoding="utf-8")
+    (target / ".org-coverage-owner").write_text(f"{other}\n")
     done = planted.run_pgrx()
     assert done.returncode == 1
     assert (
@@ -764,8 +852,7 @@ def test_a_refused_clean_builds_nothing(planted: Planted) -> None:
             '"llvm-cov clean") ;;',
             '"llvm-cov clean") echo "warning: process didn\'t exit successfully: x" >&2'
             " ;;",
-        ),
-        encoding="utf-8",
+        )
     )
     done = planted.run_pgrx()
     assert done.returncode == 1
@@ -781,7 +868,7 @@ def test_the_run_is_claimed_before_the_clean(planted: Planted) -> None:
     done = planted.run_pgrx(PLANT_LH="17")
     assert done.returncode == 0, done.stderr
     owner = measured_dir(planted, 18) / ".org-coverage-owner"
-    assert f"{planted.run_dir}\n" == owner.read_text(encoding="utf-8")
+    assert f"{planted.run_dir}\n" == owner.read_text()
 
 
 def test_an_empty_run_is_red_by_name(planted: Planted) -> None:
@@ -820,6 +907,57 @@ def test_no_rustc_names_why(planted: Planted) -> None:
     done = planted.run_pgrx()
     assert done.returncode == 1
     assert done.stderr == f"{LABEL}: no rustc on PATH: planted\n"
+
+
+def test_no_major_named_runs_every_major(planted: Planted) -> None:
+    """ORG_PGRX_MAJOR unset is the local form: every declared major."""
+    planted.log.write_text("")
+    environ(planted.monkeypatch, planted.env)
+    planted.capfd.readouterr()
+    assert pgrx_test.main([]) == 0
+    out = planted.capfd.readouterr().out
+    assert out.endswith(
+        f"{LABEL}: 2 suite run(s): crates/lab-pg(pg17) crates/lab-pg(pg18)\n"
+    )
+
+
+def test_the_fetch_runs_in_the_callers_environment(planted: Planted) -> None:
+    """`measure` hands its own environment on, not the process's."""
+    planted.floor()
+    environ(planted.monkeypatch, planted.env)
+    status = 7
+    env = planted.env | {"ORG_PGRX_MAJOR": "", "PLANT_FETCH_STATUS": str(status)}
+    with pytest.raises(pgrx_test.RefusedError) as refused:
+        pgrx_test.measure(env)
+    assert refused.value.status == status
+
+
+def test_a_named_reports_directory_is_made_and_reused(planted: Planted) -> None:
+    """Its parents are made, and a directory already there is used."""
+    planted.floor()
+    reports = planted.tmp / "reports" / "pgrx"
+    for _ in range(2):
+        done = planted.run_pgrx(PLANT_LH="17", ORG_COVERAGE_REPORTS=str(reports))
+        assert done.returncode == 0, done.stderr
+        assert (reports / "lcov-pgrx-pg18.info").is_file()
+
+
+def test_help_names_the_command_and_what_it_runs(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is the one argument, and it says what the command is."""
+    monkeypatch.setenv("COLUMNS", "80")
+    with pytest.raises(SystemExit) as done:
+        pgrx_test.main(["--help"])
+    assert done.value.code == 0
+    assert capsys.readouterr().out == (
+        "usage: belt pgrx-test [-h]\n"
+        "\n"
+        "the pgrx extension's own suite\n"
+        "\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n"
+    )
 
 
 def test_a_major_the_crate_does_not_declare_is_refused(planted: Planted) -> None:
@@ -885,7 +1023,7 @@ def test_metadata_naming_no_target_is_refused(planted: Planted) -> None:
 
 def test_metadata_that_is_not_json_is_the_reads_refusal(planted: Planted) -> None:
     """The read's own decoder refuses it, before anything else reads it."""
-    planted.metadata.write_text("not json", encoding="utf-8")
+    planted.metadata.write_text("not json")
     with pytest.raises(cargo_workspace.WorkspaceError) as failed:
         planted.run_pgrx()
     assert failed.value.status == 1
@@ -1108,14 +1246,13 @@ class CoverageTasks:
 
         """
         done = subprocess.run(
-            [BASH, *argv],
+            ["bash", *argv],
             cwd=self.planted.tree,
             env=self.env | env,
             capture_output=True,
             text=True,
-            check=False,
         )
-        return done, self.planted.log.read_text(encoding="utf-8").splitlines()
+        return done, self.planted.log.read_text().splitlines()
 
     def measure(
         self,
@@ -1137,7 +1274,7 @@ class CoverageTasks:
             monkeypatch=monkeypatch,
             capfd=capfd,
         )
-        return done, self.planted.log.read_text(encoding="utf-8").splitlines()
+        return done, self.planted.log.read_text().splitlines()
 
 
 @fixture

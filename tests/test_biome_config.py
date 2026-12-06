@@ -72,8 +72,7 @@ def org_config() -> dict[str, object]:
         biome-org.json, decoded.
 
     """
-    text = ORG_FILE.read_text(encoding="utf-8")
-    return decoded.as_object(decoded.load_json(text), ORG_FILE.name)
+    return decoded.as_object(decoded.load_json(ORG_FILE.read_bytes()), ORG_FILE.name)
 
 
 def table(document: object, *keys: str) -> dict[str, object]:
@@ -306,7 +305,7 @@ class DeclaredPackagesTest:
         """
         directory = Path(tempfile.mkdtemp(dir=self.tmp))
         path = directory / "package.json"
-        path.write_text(json.dumps(body), encoding="utf-8")
+        path.write_text(json.dumps(body))
         return path
 
 
@@ -342,7 +341,7 @@ def test_a_non_dependency_section_is_not_read(
 def test_unreadable_and_malformed_manifests_are_skipped() -> None:
     """A broken manifest is another task's finding, not a crash here."""
     broken = Path(tempfile.mkdtemp()) / "package.json"
-    broken.write_text("{not json", encoding="utf-8")
+    broken.write_text("{not json")
     assert (
         biome_config.declared_packages([broken, Path("/nonexistent/package.json")])
         == NO_PACKAGES
@@ -445,7 +444,7 @@ def tsc_dials() -> set[str]:
 
     """
     dials: set[str] = set()
-    for raw in TSC_FLAGS_FILE.read_text(encoding="utf-8").splitlines():
+    for raw in TSC_FLAGS_FILE.read_text().splitlines():
         line = raw.split("#", 1)[0].strip()
         if line.startswith("--"):
             dials.add(line.split()[0].removeprefix("--"))
@@ -736,7 +735,6 @@ def reported(*, env: support.Env) -> list[str]:
         The paths the rule fired on, sorted.
 
     """
-    biome = support.tool("biome")
     config, _silenced = biome_config.generate(
         org_config(),
         set(),
@@ -746,12 +744,12 @@ def reported(*, env: support.Env) -> list[str]:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         generated = root / "biome-org.generated.json"
-        generated.write_text(json.dumps(config), encoding="utf-8")
+        generated.write_text(json.dumps(config))
         for name in ("x.ts", "x.test.ts"):
-            (root / name).write_text(AWAIT_IN_LOOP, encoding="utf-8")
+            (root / name).write_text(AWAIT_IN_LOOP)
         done = subprocess.run(
             [
-                biome,
+                "biome",
                 "lint",
                 "--config-path",
                 str(generated),
@@ -762,8 +760,6 @@ def reported(*, env: support.Env) -> list[str]:
             cwd=root,
             env=env(),
             capture_output=True,
-            text=True,
-            check=False,
         )
     report = decoded.as_object(decoded.load_json(done.stdout), "biome's report")
     diagnostics = decoded.as_array(report["diagnostics"], "diagnostics")
@@ -971,12 +967,12 @@ def declared(body: object, manifests: dict[str, object]) -> tuple[Path, list[Pat
     """
     tree = Path(tempfile.mkdtemp())
     if body is not None:
-        (tree / "biome.json").write_text(declaration(body), encoding="utf-8")
+        (tree / "biome.json").write_text(declaration(body))
     paths: list[Path] = []
     for name, content in manifests.items():
         path = tree / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(content), encoding="utf-8")
+        path.write_text(json.dumps(content))
         paths.append(path)
     return tree, paths
 
@@ -997,7 +993,7 @@ def test_an_org_config_it_cannot_read_is_refused_by_name(
     tree = Path(tempfile.mkdtemp())
     args = biome_config.Args()
     args.org = tree / "biome-org.json"
-    args.org.write_text(text, encoding="utf-8")
+    args.org.write_text(text)
     args.domains = DOMAINS_FILE
     args.nursery = NURSERY_FILE
     args.out = tree / "generated.json"
@@ -1025,7 +1021,7 @@ def test_a_conforming_react_repository_generates(
     path = tree / "generated.json"
     assert status == 0
     assert "react" in out
-    generated = decoded.load_json(path.read_text(encoding="utf-8"))
+    generated = decoded.load_json(path.read_bytes())
     written = table(generated, "linter", "domains")
     assert written["react"] == "all"
     assert written["qwik"] == "none"
@@ -1299,8 +1295,8 @@ def test_a_repository_stating_the_rule_is_still_refused(
     for document in stated:
         tree = Path(tempfile.mkdtemp())
         text = declaration(document)
-        (tree / "biome.json").write_text(text, encoding="utf-8")
-        shown = {"apps/a/tsconfig.json": json.dumps(resolved(["node"]))}
+        (tree / "biome.json").write_text(text)
+        shown = {"apps/a/tsconfig.json": json.dumps(resolved(["node"])).encode()}
         generated = tree / "generated.json"
         status = biome_config.run(arguments(tree, generated), [], shown)
         _out, err = capfd.readouterr()
@@ -1325,24 +1321,17 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Only files a Node project lists pass; the others are reported."""
-    biome = support.tool("biome")
     with tempfile.TemporaryDirectory() as tmp:
         # Resolved: biome anchors `includes` at the config's real
         # directory, and macOS's /var is a link to /private/var.
         tree = Path(tmp).resolve()
         for project, types in (("a", ["node"]), ("b", [])):
             (tree / "apps" / project / "src").mkdir(parents=True)
-            (tree / "apps" / project / "tsconfig.json").write_text(
-                node_tsconfig(types), encoding="utf-8"
-            )
-            (tree / "apps" / project / "src" / "probe.ts").write_text(
-                NODE_IMPORT, encoding="utf-8"
-            )
-        (tree / "tsconfig.json").write_text(
-            node_tsconfig(["node"], "vitest.config.ts"), encoding="utf-8"
-        )
+            (tree / "apps" / project / "tsconfig.json").write_text(node_tsconfig(types))
+            (tree / "apps" / project / "src" / "probe.ts").write_text(NODE_IMPORT)
+        (tree / "tsconfig.json").write_text(node_tsconfig(["node"], "vitest.config.ts"))
         for beside in ("vitest.config.ts", "apps/a/outside.ts"):
-            (tree / beside).write_text(NODE_IMPORT, encoding="utf-8")
+            (tree / beside).write_text(NODE_IMPORT)
         environ = env()
         track(tree)
         monkeypatch.chdir(tree)
@@ -1354,7 +1343,7 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
         report = tree / "report.json"
         subprocess.run(
             [
-                *(biome, "lint", "--config-path", str(generated)),
+                *("biome", "lint", "--config-path", str(generated)),
                 *("--reporter=json", f"--reporter-file={report}"),
                 *("vitest.config.ts", "apps/a/src/probe.ts"),
                 *("apps/a/outside.ts", "apps/b/src/probe.ts"),
@@ -1363,9 +1352,8 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
             env=environ,
             capture_output=True,
             text=True,
-            check=False,
         )
-        document = decoded.load_json(report.read_text(encoding="utf-8"))
+        document = decoded.load_json(report.read_bytes())
     found = [
         decoded.as_str(table(d, "location")["path"], "path")
         for d in decoded.as_array(table(document)["diagnostics"], "diagnostics")
@@ -1380,9 +1368,7 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
 def test_an_identity_row_reads_every_trigger(tmp_path: Path) -> None:
     """Comma-separated triggers split apart; an org row is the org's."""
     path = tmp_path / "domains.tsv"
-    path.write_text(
-        "vue\tidentity\tuseVue\tvue,nuxt\ntypes\torg\tuseT\n", encoding="utf-8"
-    )
+    path.write_text("vue\tidentity\tuseVue\tvue,nuxt\ntypes\torg\tuseT\n")
     expected = biome_config.Domains(identity={"vue": ["vue", "nuxt"]}, org=["types"])
     assert biome_config.read_domains(path) == expected
 
@@ -1393,7 +1379,7 @@ def test_a_malformed_nursery_row_is_refused_by_name(
     """A nursery row of one column: status 1, its file, line and text (#2448)."""
     args = arguments(tmp_path, tmp_path / "generated.json")
     args.nursery = tmp_path / "nursery.tsv"
-    args.nursery.write_text("# rule, domain\nnoA\treact\nnoB\n", encoding="utf-8")
+    args.nursery.write_text("# rule, domain\nnoA\treact\nnoB\n")
     status = biome_config.run(args, [])
     out, err = capfd.readouterr()
     said = f"{TASK}: {args.nursery}:3: a nursery row has two columns: noB\n"
@@ -1528,7 +1514,7 @@ def test_a_declaration_that_is_not_json_names_the_fault_and_the_remedy(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The decoder's own words, then what the file is for."""
-    (tmp_path / "biome.json").write_text("{", encoding="utf-8")
+    (tmp_path / "biome.json").write_text("{")
     args = arguments(tmp_path, tmp_path / "generated.json")
     assert refusal(args, capfd) == [
         f"{TASK}: {args.declaration} is not valid JSON",
@@ -1544,7 +1530,7 @@ def test_a_declaration_saying_too_much_names_the_remedy(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Every refusal, then the one thing the file may carry."""
-    (tmp_path / "biome.json").write_text('{"files": {}}', encoding="utf-8")
+    (tmp_path / "biome.json").write_text('{"files": {}}')
     args = arguments(tmp_path, tmp_path / "generated.json")
     assert refusal(args, capfd) == [
         f"{TASK}: {args.declaration} says more than a repository may say",
@@ -1558,7 +1544,7 @@ def test_an_unclaimed_domain_names_the_remedy(
 ) -> None:
     """The evidence, then how to claim it and why silence is refused."""
     manifest = tmp_path / "package.json"
-    manifest.write_text('{"dependencies": {"react": "19"}}', encoding="utf-8")
+    manifest.write_text('{"dependencies": {"react": "19"}}')
     args = arguments(tmp_path, tmp_path / "generated.json")
     status = biome_config.run(args, [manifest], {})
     out, err = capfd.readouterr()
@@ -1582,7 +1568,7 @@ def test_an_unreadable_resolved_tsconfig_names_the_remedy(
 ) -> None:
     """The tsconfig and the fault, then where the document came from."""
     args = arguments(tmp_path, tmp_path / "generated.json")
-    status = biome_config.run(args, [], {"apps/a/tsconfig.json": "{"})
+    status = biome_config.run(args, [], {"apps/a/tsconfig.json": b"{"})
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert not args.out.exists()
@@ -1601,13 +1587,13 @@ def test_the_config_is_written_indented_and_the_claims_listed(
 ) -> None:
     """Two-space JSON ending in a newline; the claimed domains, sorted."""
     body = {"linter": {"domains": {"vue": "all", "react": "all"}}}
-    (tmp_path / "biome.json").write_text(declaration(body), encoding="utf-8")
+    (tmp_path / "biome.json").write_text(declaration(body))
     args = arguments(tmp_path, tmp_path / "generated.json")
     status = biome_config.run(args, [], {})
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert "domains claimed: react, vue;" in out
-    text = args.out.read_text(encoding="utf-8")
+    text = args.out.read_text()
     assert text.startswith('{\n  "')
     assert text.endswith("\n}\n")
 
@@ -1618,8 +1604,8 @@ def test_the_closing_line_counts_node_files_and_projects(
     """The files only Node projects list, and how many projects are Node."""
     args = arguments(tmp_path, tmp_path / "generated.json")
     shown = {
-        "tsconfig.json": json.dumps(resolved(["node"], "./a.ts", "./b.ts")),
-        "web/tsconfig.json": json.dumps(resolved([], "./x.ts")),
+        "tsconfig.json": json.dumps(resolved(["node"], "./a.ts", "./b.ts")).encode(),
+        "web/tsconfig.json": json.dumps(resolved([], "./x.ts")).encode(),
     }
     status = biome_config.run(args, [], shown)
     out, err = capfd.readouterr()

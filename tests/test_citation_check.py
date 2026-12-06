@@ -206,7 +206,7 @@ def test_an_undecided_licence_is_red_with_the_refusal(
     same(done.returncode, citation_check.EXIT_RED)
     err = done.stderr.splitlines()
     same(err[0], "lint:citation: REUSE.toml names several licence expressions:")
-    same(err[-1], project_licence.DECLARE)
+    same(err[-1], f"  {project_licence.DECLARE}")
     same(done.stdout, "")
 
 

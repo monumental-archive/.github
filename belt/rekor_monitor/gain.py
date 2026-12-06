@@ -67,18 +67,15 @@ class Args(argparse.Namespace):
 
 @dataclass(frozen=True)
 class Checkpoint:
-    """stele's checkpoint: next index, verified tree head, or why not."""
+    """stele's checkpoint: next index and verified tree head."""
 
-    next: int | None
-    size: int | None
-    when: dt.datetime | None
-    missing: str | None
+    next: int
+    size: int
+    when: dt.datetime
 
     @property
-    def outstanding(self) -> int | None:
+    def outstanding(self) -> int:
         """Entries the checkpoint has not judged, up to its tree head."""
-        if self.next is None or self.size is None:
-            return None
         return self.size - self.next
 
 
@@ -90,36 +87,36 @@ class Outcome:
     why: str
 
 
-def read_checkpoint(path: Path) -> Checkpoint:
+def read_checkpoint(path: Path) -> Checkpoint | str:
     """Read stele's checkpoint file.
 
     Returns:
-        Its next index, tree size and head time, or why they could not be read.
+        The checkpoint, or why it could not be read.
 
     """
-    if not path.is_file():
-        return Checkpoint(None, None, None, "no checkpoint file")
-    return checkpoint_of(path.read_bytes())
+    return checkpoint_of(path.read_bytes() if path.is_file() else b"")
 
 
-def checkpoint_of(raw: bytes) -> Checkpoint:
+def checkpoint_of(raw: bytes) -> Checkpoint | str:
     """Read a checkpoint from its file's bytes, refusing by name.
 
+    Not strict JSON (a `next` of Infinity, JSON nested past the parser's
+    depth), a field that is not an integer, or a timestamp past the
+    platform's range (overflow, OS and value errors): each was a
+    traceback until prop_gain.py (#1557), and each is one refusal,
+    named by the reader that refused it (#1676).
+    decoded.UndecodableError is a ValueError.
+
     Returns:
-        Its next index, tree size and head time, or why they could not be read.
+        The checkpoint, or why it could not be read.
 
     """
     if not raw:
-        return Checkpoint(None, None, None, "no checkpoint file")
-    # Not strict JSON (a `next` of Infinity, JSON nested past the parser's
-    # depth), a field that is not an integer, or a timestamp past the
-    # platform's range (overflow, OS and value errors): each was a
-    # traceback until prop_gain.py (#1557), and each is one refusal.
-    # decoded.UndecodableError is a ValueError.
+        return "no checkpoint file"
     try:
         return decode_checkpoint(raw)
-    except ValueError, OverflowError, OSError:
-        return Checkpoint(None, None, None, "the checkpoint file could not be read")
+    except (ValueError, OverflowError, OSError) as error:
+        return f"the checkpoint file could not be read: {error}"
 
 
 def decode_checkpoint(raw: bytes) -> Checkpoint:
@@ -137,31 +134,34 @@ def decode_checkpoint(raw: bytes) -> Checkpoint:
     nxt = decoded.as_int(doc.get("next"), "next")
     size = decoded.as_int(head.get("treeSize"), "treeHead.treeSize")
     millis = decoded.as_int(head.get("timestamp"), "treeHead.timestamp")
-    return Checkpoint(nxt, size, dt.datetime.fromtimestamp(millis / 1000, dt.UTC), None)
+    return Checkpoint(nxt, size, dt.datetime.fromtimestamp(millis / 1000, dt.UTC))
 
 
-def judge(start: Checkpoint, kept: str, end: Checkpoint) -> Outcome:
+def judge(start: Checkpoint | str, kept: str, end: Checkpoint | str) -> Outcome:
     """Decide whether the run gained on the log.
 
     Returns:
         The outcome; `start` is the run's starting checkpoint, `end` the newest.
 
     """
-    if end.next is None or end.outstanding is None:
-        return Outcome(red=True, why=f"the newest checkpoint: {end.missing}")
+    if isinstance(end, str):
+        return Outcome(red=True, why=f"the newest checkpoint: {end}")
     if end.outstanding == 0:
         return Outcome(red=False, why=AT_HEAD)
     if kept == "false":
         why = f"advanced to {end.next}; no earlier count, this run founded it"
         return Outcome(red=False, why=why)
-    if kept != "true" or start.next is None or start.outstanding is None:
-        lost = start.missing if kept == "true" else "the start job did not finish"
-        why = f"the checkpoint the run started from was not kept ({lost})"
-        return Outcome(red=True, why=why)
-    return gained(start.next, start.outstanding, end.next, end.outstanding)
+    if kept != "true":
+        lost = "the start job did not finish"
+    elif isinstance(start, str):
+        lost = start
+    else:
+        return gained(start, end)
+    why = f"the checkpoint the run started from was not kept ({lost})"
+    return Outcome(red=True, why=why)
 
 
-def gained(start_next: int, start_left: int, end_next: int, end_left: int) -> Outcome:
+def gained(start: Checkpoint, end: Checkpoint) -> Outcome:
     """Decide a run with both checkpoints, short of the head.
 
     Returns:
@@ -169,26 +169,16 @@ def gained(start_next: int, start_left: int, end_next: int, end_left: int) -> Ou
         count not smaller than at the start; otherwise gaining.
 
     """
-    if end_next <= start_next:
-        why = f"the checkpoint did not advance in this run (next {end_next})"
+    if end.next <= start.next:
+        why = f"the checkpoint did not advance in this run (next {end.next})"
         return Outcome(red=True, why=why)
-    counts = f"outstanding {start_left:,} at the start, {end_left:,} now"
-    if end_left >= start_left:
+    counts = f"outstanding {start.outstanding:,} at the start, {end.outstanding:,} now"
+    if end.outstanding >= start.outstanding:
         return Outcome(red=True, why=f"advanced but not gaining: {counts}")
     return Outcome(red=False, why=f"gaining: {counts}")
 
 
-def count(n: int | None, missing: str | None) -> str:
-    """Format a count for a person, or name its absence.
-
-    Returns:
-        n with thousands separators, or why it is unknown.
-
-    """
-    return f"{n:,}" if n is not None else f"unknown: {missing}"
-
-
-def start_count(start: Checkpoint, kept: str) -> str:
+def start_count(start: Checkpoint | str, kept: str) -> str:
     """Say the outstanding count the run started from.
 
     Returns:
@@ -199,7 +189,9 @@ def start_count(start: Checkpoint, kept: str) -> str:
         return FOUNDED
     if kept != "true":
         return "unknown: the start job did not finish"
-    return count(start.outstanding, start.missing)
+    if isinstance(start, str):
+        return f"unknown: {start}"
+    return f"{start.outstanding:,}"
 
 
 def stopped(path: Path) -> str:
@@ -214,8 +206,8 @@ def stopped(path: Path) -> str:
     if path.stat().st_size == 0:
         return NO_REPORT
     report = verdict.read_report(path)
-    if report.missing is not None:
-        return report.missing
+    if isinstance(report, str):
+        return report
     if "stopped" in report.facts:
         return report.facts["stopped"]
     if report.facts.get("outstanding") == "none":
@@ -233,7 +225,7 @@ def reasons(reports: Path, legs: int) -> list[str]:
         One line per distinct reason, the most given first.
 
     """
-    found = sorted(reports.rglob("report.json")) if reports.is_dir() else []
+    found = sorted(reports.rglob("report.json"))
     given = collections.Counter(stopped(path) for path in found)
     if legs > len(found):
         given[NO_REPORT] += legs - len(found)
@@ -242,23 +234,24 @@ def reasons(reports: Path, legs: int) -> list[str]:
     ]
 
 
-def detail(start: str, end: Checkpoint, why: str, stops: list[str]) -> list[str]:
+def detail(start: str, end: Checkpoint | str, why: str, stops: list[str]) -> list[str]:
     """Write the finding's detail: what #1793's body said, and why legs stopped.
 
     Returns:
         The lines, every value present or its absence named.
 
     """
-    if end.size is None or end.when is None:
-        head = f"unknown: {end.missing}"
+    if isinstance(end, str):
+        nxt = head = now = f"unknown: {end}"
     else:
+        nxt = f"{end.next:,}"
         head = f"{end.size:,} at {end.when.strftime('%Y-%m-%dT%H:%M:%SZ')}"
-    nxt = count(end.next, end.missing)
+        now = f"{end.outstanding:,}"
     return [
         f"Checkpoint next index (everything before it is judged): {nxt}",
         f"Checkpoint signed tree head: {head}",
         f"Entries outstanding when this run started: {start}",
-        f"Entries outstanding now: {count(end.outstanding, end.missing)}",
+        f"Entries outstanding now: {now}",
         f"This run: {why}",
         *stops,
     ]
@@ -275,15 +268,18 @@ def main(argv: list[str]) -> int:
         prog="belt gain", description=__doc__.splitlines()[0]
     )
     parser.add_argument("--start", type=Path, required=True)
-    parser.add_argument("--start-kept", default="")
+    parser.add_argument("--start-kept", required=True)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--legs", type=int, required=True)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     start = read_checkpoint(args.start)
     end = read_checkpoint(args.checkpoint)
     outcome = judge(start, args.start_kept, end)
-    where = end.missing if end.next is None else f"next index {end.next}"
+    where = end if isinstance(end, str) else f"next index {end.next}"
     print(f"gain: the newest checkpoint: {where}")
     if not outcome.red:
         print(f"gain: green: {outcome.why}")

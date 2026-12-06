@@ -42,7 +42,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 BELT = support.MISE
-GIT = support.tool("git")
 LABEL = TASK
 # What the seam guard says of every type-ignore comment, coded or bare.
 IGNORED = "`# type: ignore` hides a finding; type the code instead"
@@ -55,8 +54,8 @@ STUB = """\
 #!/usr/bin/env bash
 if [[ ${1:-} == --version ]]; then
   [[ -z ${STUB_NO_VERSION:-} ]] || exit 1
-  echo "mypy ${STUB_VERSION} (compiled: yes)"
-  exit 0
+  echo "${STUB_VERSION_LINE:-mypy ${STUB_VERSION} (compiled: yes)}"
+  exit "${STUB_VERSION_RC:-0}"
 fi
 {
   printf '%s\\n' "$@"
@@ -95,20 +94,17 @@ def pinned() -> str:
     return str(tools["pipx:mypy"])
 
 
-def real_mypy() -> str | None:
-    """Find the belt's pinned mypy, if this machine has it.
+def real_mypy() -> bool:
+    """Say whether this machine has the belt's pinned mypy.
 
     Returns:
-        Its path when `mypy --version` names the pin, else None.
+        True when the mypy on PATH names the pin.
 
     """
-    found = support.optional_tool("mypy")
-    if found is None:
-        return None
-    done = subprocess.run(
-        [found, "--version"], capture_output=True, text=True, check=False
-    )
-    return found if done.stdout.split()[1:2] == [pinned()] else None
+    if support.optional_tool("mypy") is None:
+        return False
+    done = subprocess.run(["mypy", "--version"], capture_output=True, text=True)
+    return done.stdout.split()[1:2] == [pinned()]
 
 
 # Each looked up once, at import, as the skip decorators they replace did.
@@ -180,14 +176,14 @@ def plant(
     tree.mkdir()
     for name, text in files.items():
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
-        (tree / name).write_text(text, encoding="utf-8")
+        (tree / name).write_text(text)
     belt_dir = belt(root / "belt")
     for name in options.get("missing", ()):
         (belt_dir / name).unlink()
     overrides = {"ORG_BELT_DIR": str(belt_dir), "ORG_PYTHON": sys.executable}
     environ = env(**overrides)
-    subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
-    subprocess.run([GIT, "add", "-A"], cwd=tree, env=environ, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=tree, env=environ, check=True)
     log = root / "stub.log"
     if options.get("bare"):
         (root / "bin").mkdir()
@@ -196,10 +192,10 @@ def plant(
     if stub is not None:
         bindir = root / "bin"
         bindir.mkdir()
-        (bindir / "mypy").write_text(STUB, encoding="utf-8")
+        (bindir / "mypy").write_text(STUB)
         (bindir / "mypy").chmod(0o755)
         if options.get("stale_venv"):
-            (bindir / "pytest").write_text("#!/bin/sh\n", encoding="utf-8")
+            (bindir / "pytest").write_text("#!/bin/sh\n")
             (bindir / "pytest").chmod(0o755)
         overrides["PATH"] = f"{bindir}{os.pathsep}{environ['PATH']}"
         overrides |= {
@@ -219,7 +215,7 @@ def ran(planted: Planted, returncode: int, stdout: str, stderr: str) -> Run:
 
     """
     belt_dir = str(planted.belt)
-    logged = planted.log.read_text(encoding="utf-8") if planted.log.exists() else ""
+    logged = planted.log.read_text() if planted.log.exists() else ""
     runs: list[list[str]] = [[]]
     for line in logged.replace(belt_dir, "<belt>").splitlines():
         if line == RUN_END:
@@ -284,7 +280,6 @@ def run_task(
         env=env(**planted.overrides) | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     return ran(planted, done.returncode, done.stdout, done.stderr)
 
@@ -397,6 +392,34 @@ def test_a_mypy_that_names_no_version_is_red(typed: Typed) -> None:
     assert list[list[str]]() == done.runs
 
 
+@pytest.mark.parametrize(
+    ("stub", "named"),
+    [
+        pytest.param({"STUB_VERSION_LINE": "mypy"}, "unknown", id="no version word"),
+        pytest.param(
+            {"STUB_VERSION_LINE": "mypy 0.0.1"}, "0.0.1", id="two words, the second"
+        ),
+        pytest.param({"STUB_VERSION_RC": "1"}, "unknown", id="a failing --version"),
+    ],
+)
+def test_the_version_is_the_second_word_of_a_clean_answer(
+    typed: Typed, stub: dict[str, str], named: str
+) -> None:
+    """`mypy --version` names its version second, and only when it exits 0."""
+    done = typed(CLEAN, stub=stub)
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: mypy {named} is running but the belt pins '{pinned()}'\n"
+        "  reinstall: mise install -f pipx:mypy\n"
+    )
+
+
+def test_a_version_of_two_words_is_the_pin(typed: Typed) -> None:
+    """`mypy <pin>` with nothing after it is the pin."""
+    done = typed(CLEAN, stub={"STUB_VERSION_LINE": f"mypy {pinned()}"})
+    assert (done.returncode, done.stderr) == (0, "")
+
+
 def test_the_belt_config_is_the_one_passed(typed: Typed) -> None:
     """The stub gets --config-file <belt>/mypy.ini and every tracked file."""
     done = typed({**CLEAN, "mypy.ini": "[mypy]\nignore_errors = True\n"}, stub={})
@@ -416,6 +439,24 @@ def test_a_finding_is_red(typed: Typed) -> None:
     assert f"{LABEL}: mypy exited 1;" in done.stderr
 
 
+@pytest.mark.parametrize("out", ["a.py:1: note: X", "a.py:1: note:  "])
+def test_mypy_s_output_is_kept_less_its_last_newline(typed: Typed, out: str) -> None:
+    """Every character mypy printed, then one newline of the command's own."""
+    done = typed(CLEAN, stub={"STUB_OUT": out, "STUB_RC": "1"})
+    assert done.stdout == f"{out}\n"
+
+
+def test_mypy_s_output_is_out_before_the_findings(
+    typed: Typed, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The findings say "above": mypy's output is flushed before them."""
+    out = flushed()
+    line = 'a.py:1: error: Expression has type "Any"  [misc]'
+    done = typed(CLEAN, stub={"STUB_OUT": line, "STUB_RC": "1"})
+    assert done.returncode == 1
+    assert out.at == [f"{line}\n"]
+
+
 # The two populations (#2229): each its own mypy, on its own interpreter.
 @fixture
 def _pytest_venv() -> None:
@@ -431,9 +472,9 @@ def test_each_population_is_its_own_run(typed: Typed) -> None:
     done = typed(files, stub={})
     assert done.returncode == 0, done.stderr
     [command, test] = done.runs
-    assert command[2:] == ["--python-executable", support.tool("python3"), "a.py"]
+    assert command[2:] == ["--python-executable", "python3", "a.py"]
     assert test[2] == "--python-executable"
-    assert test[3] != support.tool("python3")
+    assert test[3] != "python3"
     assert test[4:] == ["test_a.py"]
     assert f"{LABEL}: 2 file(s) clean under mypy {pinned()}\n" in done.stdout
 
@@ -477,7 +518,10 @@ def test_a_bare_ignore_is_red(typed: Typed) -> None:
     """`# type: ignore` with no code is named, even at the module's top."""
     done = typed({"a.py": "# type: ignore\nX: int = 1\n"}, stub={})
     assert done.returncode == 1
-    assert f"  a.py:1: {IGNORED}\n" in done.stderr
+    assert done.stderr == (
+        f"{LABEL}: these lower the org's level for their own file:\n"
+        f"  a.py:1: {IGNORED}\n"
+    )
 
 
 def test_an_inline_config_is_red(typed: Typed) -> None:
@@ -534,7 +578,7 @@ def seams(text: str, tmp_path: Path) -> list[tuple[int, str]]:
         Its (line, reason) pairs.
 
     """
-    (tmp_path / "a.py").write_text(text, encoding="utf-8")
+    (tmp_path / "a.py").write_text(text)
     return python_types_seams.findings(tmp_path / "a.py")
 
 
@@ -553,6 +597,15 @@ def seams(text: str, tmp_path: Path) -> list[tuple[int, str]]:
             "import typing\n\n\n@typing.no_type_check\ndef f(x):\n    return x\n",
             [(4, "`no_type_check` skips type checking")],
             id="no_type_check",
+        ),
+        pytest.param(
+            "from typing import no_type_check\n\n\n@no_type_check\ndef f(x):\n"
+            "    return x\n",
+            [
+                (1, "`no_type_check` skips type checking"),
+                (4, "`no_type_check` skips type checking"),
+            ],
+            id="no_type_check imported and bare",
         ),
         pytest.param(
             'S = "# type: ignore  # mypy: ignore-errors  no_type_check"\n',
@@ -919,3 +972,40 @@ def test_a_form_the_belt_does_not_type_is_red(typed: Typed) -> None:
     done = typed({"test_a.py": text})
     assert done.returncode == 1
     assert 'error: No overload variant of "fixture" matches' in done.stdout
+
+
+def test_the_help_says_what_the_command_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help, from the argv it is handed: the usage, then the one line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        python_types.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt python-types [-h]",
+        "",
+        "Type-check the tracked Python with mypy at its strictest",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("config", "where"),
+    [
+        pytest.param("", "[tools] is not an object", id="no tools"),
+        pytest.param(
+            "[tools]\n", '[tools] "pipx:mypy" is not a string', id="no mypy pin"
+        ),
+    ],
+)
+def test_a_belt_config_with_no_mypy_pin_is_refused_by_where(
+    tmp_path: Path, config: str, where: str
+) -> None:
+    """The pin is read from the belt's config.toml, by its place."""
+    (tmp_path / "config.toml").write_text(config)
+    with pytest.raises(decoded.UndecodableError) as refused:
+        python_types.pinned(tmp_path)
+    assert str(refused.value) == where

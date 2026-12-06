@@ -45,20 +45,15 @@ def main(argv: list[str]) -> int:
         description="Load every committed policy document against the pinned stele",
     ).parse_args(argv)
     pending = [(path, flag) for path, flag in DOCUMENTS if tracked.has(path)]
-    stele = shutil.which("stele")
-    if stele is None:
+    if shutil.which("stele") is None:
         findings.finding("", "stele missing from the belt")
         return EXIT_RED
     checked = 0
-    bad = 0
     for path, flag in pending:
-        code = subprocess.run(
-            [stele, "verify", "policy", flag, path], check=False
-        ).returncode
+        code = subprocess.run(["stele", "verify", "policy", flag, path]).returncode
         if code == 0:
             checked += 1
         elif code == EXIT_REFUSED:
-            bad += 1
             findings.finding(
                 "",
                 f"{path} does not load against the pinned stele.",
@@ -68,13 +63,12 @@ def main(argv: list[str]) -> int:
                 ],
             )
         else:
-            bad += 1
             findings.finding(
                 "",
                 f"the load-check could not read {path} (exit {code}).",
                 ["That is this task's own input, not the document's verdict."],
             )
-    if bad:
+    if checked < len(pending):
         return EXIT_RED
     print(
         f"lint:policy-load: {checked} policy document(s) load against the pinned stele"

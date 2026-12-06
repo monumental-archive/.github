@@ -49,7 +49,7 @@ def tools_of(path: pathlib.Path) -> list[str]:
         The keys of the document's `tools` table.
 
     """
-    doc = load_toml(path.read_text(encoding="utf-8"))
+    doc = load_toml(path.read_bytes())
     return list(as_object(doc.get("tools", {}), "tools"))
 
 

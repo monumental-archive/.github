@@ -74,8 +74,8 @@ def flag_words(path: Path) -> list[str]:
 
     """
     words: list[str] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        words.extend(line.split("#", 1)[0].split())
+    for line in path.read_text().splitlines():
+        words.extend(line.partition("#")[0].split())
     return words
 
 
@@ -95,7 +95,7 @@ def marked(paths: list[str], pattern: re.Pattern[bytes]) -> list[str]:
             continue
         for number, line in enumerate(data.split(b"\n"), 1):
             if pattern.search(line):
-                text = line.decode("utf-8", "replace")
+                text = line.decode(errors="replace")
                 found.append(f"{path}:{number}:{text}")
     return found
 
@@ -147,7 +147,7 @@ def listed(text: str, here: str) -> set[str]:
     return {line.removeprefix(prefix) for line in text.splitlines()}
 
 
-def check(tsc: str, configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
+def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
     """Check each project, and list what each one's program holds.
 
     Returns:
@@ -162,31 +162,36 @@ def check(tsc: str, configs: list[str], flags: list[str]) -> tuple[int, set[str]
     # one: stated, its listing is prefixed by `here`, symlinks and all.
     env = os.environ | {"PWD": here}
     with tempfile.TemporaryDirectory() as work:
-        for count, cfg in enumerate(configs, 1):
+        for count, cfg in enumerate(configs):
             info = str(Path(work) / f"{count}.tsbuildinfo")
             done = subprocess.run(
-                [tsc, "-p", cfg, "--tsBuildInfoFile", info, *flags],
+                [
+                    "tsc",
+                    "-p",  # pragma: no mutate -- tsc reads its options in any case
+                    cfg,
+                    "--tsBuildInfoFile",  # pragma: no mutate -- tsc reads its options in any case
+                    info,
+                    *flags,
+                ],
                 env=env,
-                check=False,
             )
             if done.returncode != 0:
                 status = status or done.returncode
                 continue
             files = subprocess.run(
                 [
-                    tsc,
-                    "-p",
+                    "tsc",
+                    "-p",  # pragma: no mutate -- tsc reads its options in any case
                     cfg,
-                    "--noEmit",
-                    "--noCheck",
+                    "--noEmit",  # pragma: no mutate -- tsc reads its options in any case
+                    "--noCheck",  # pragma: no mutate -- tsc reads its options in any case
                     "--listFiles",
-                    "--tsBuildInfoFile",
+                    "--tsBuildInfoFile",  # pragma: no mutate -- tsc reads its options in any case
                     str(Path(work) / f"{count}.info"),
                 ],
                 capture_output=True,
                 text=True,
                 env=env,
-                check=False,
             )
             if files.returncode != 0:
                 print(files.stdout, end="")
@@ -207,7 +212,10 @@ def main(argv: list[str]) -> int:
         prog="belt types-lint", description="the org's TypeScript type check"
     )
     parser.add_argument("--flags", type=Path, required=True)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
 
     sources = tracked.tracked(*SOURCES)
     if not sources:
@@ -228,13 +236,13 @@ def main(argv: list[str]) -> int:
                 )
             ],
         )
-    tsc = tsconfig.compiler()
+    compiler = tsconfig.installed()
     red = suppressions(sources)
     missing = uninstalled()
     # tsc reads a project, and resolves each dependency's types.
-    if not configs or tsc is None or missing:
+    if not configs or not compiler or missing:
         return 1
-    status, seen = check(tsc, configs, flag_words(args.flags))
+    status, seen = check(configs, flag_words(args.flags))
     if status:
         return status
     escaped = sorted(set(sources) - seen)

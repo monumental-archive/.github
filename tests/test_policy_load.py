@@ -31,7 +31,7 @@ VERIFY = "slsa/verify-policy.json"
 # The stub answers STUB_<document's stem> as its status, 0 when unset.
 STUB = """\
 import os, sys
-with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+with open(os.environ["STUB_LOG"], "a") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
 print("stub stele: loading " + sys.argv[-1], file=sys.stderr)
 stem = os.path.basename(sys.argv[-1]).split(".")[0].replace("-", "_").upper()
@@ -59,7 +59,7 @@ class Planted:
         self.tree.mkdir()
         self.bin.mkdir()
         stele = self.bin / "stele"
-        stele.write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
+        stele.write_text(f"#!{sys.executable}\n{STUB}")
         stele.chmod(0o755)
         self.log = self.bin / "log"
         self.monkeypatch = monkeypatch
@@ -73,7 +73,7 @@ class Planted:
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
         subprocess.run(
-            [support.tool("git"), *args],
+            ["git", *args],
             cwd=self.tree,
             env=self.env,
             capture_output=True,
@@ -84,7 +84,7 @@ class Planted:
         """Write one policy document, tracked unless asked otherwise."""
         path = self.tree / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("{}\n", encoding="utf-8")
+        path.write_text("{}\n")
         if track:
             self.git("add", "--", rel)
 
@@ -102,7 +102,7 @@ class Planted:
         """
         if not self.log.exists():
             return []
-        return self.log.read_text(encoding="utf-8").splitlines()
+        return self.log.read_text().splitlines()
 
 
 @fixture
@@ -216,6 +216,30 @@ def test_an_argument_is_a_usage_error(
     assert "unrecognized arguments: slsa" in err
 
 
+def test_the_help_says_what_the_command_loads(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """--help: the usage, then what the command loads, and no load."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as stopped:
+        policy_load.main(["--help"])
+    same(stopped.value.code, 0)
+    same(planted.logged(), [])
+    out, err = capfd.readouterr()
+    same(err, "")
+    same(
+        out.splitlines()[:3],
+        [
+            "usage: belt policy-load [-h]",
+            "",
+            "Load every committed policy document against the pinned stele",
+        ],
+    )
+
+
 def run_task(
     planted: Planted, task_run: support.TaskRunner
 ) -> subprocess.CompletedProcess[str]:
@@ -234,7 +258,6 @@ def run_task(
         | {"ORG_CANON_DIR": str(support.CANON), "ORG_PYTHON": sys.executable},
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
