@@ -8,6 +8,8 @@ commit pays one git read.
 HEAD's `Planned-At:` lines must be exactly one, naming a full commit
 sha, and that sha must be HEAD^. Otherwise red, counting the commits
 between the plan and HEAD^ when the planned commit is in the checkout.
+A trailer that is not one sha and a HEAD with no parent are both said
+in one run.
 
 Usage:
   belt release-planned               (in the repository)
@@ -70,14 +72,13 @@ def main(argv: list[str]) -> int:
         findings.finding(
             "", "HEAD's Planned-At trailer is not one full commit sha:", trailers
         )
-        return 1
-    planned = matched["sha"]
     parent = git("rev-parse", "--verify", "-q", "HEAD^").stdout.strip()
     if not parent:
-        findings.finding(
-            "", f"HEAD has no parent in this checkout; it was planned at {planned}"
-        )
+        plan = f"; it was planned at {matched['sha']}" if matched else ""
+        findings.finding("", f"HEAD has no parent in this checkout{plan}")
+    if matched is None or not parent:
         return 1
+    planned = matched["sha"]
     if parent == planned:
         print(f"{NAME}: the release lands on {planned}, where it was planned")
         return 0
