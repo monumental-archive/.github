@@ -941,7 +941,8 @@ def test_the_inputs_are_their_documented_digest(
     for name in sorted(TREE):
         content = hashlib.sha256(TREE[name].encode()).hexdigest()
         want.update(f"{name}\0{content}\n".encode())
-    got = gate_cache_key.cargo_inputs(tree, dict(os.environ), CANON_REF)
+    env = {"ImageOS": "ubuntu26", "ORG_MISE_CONFIG_GLOBS": GLOBS}
+    got = gate_cache_key.cargo_inputs(tree, env, CANON_REF)
     assert got == want.hexdigest()
 
 
@@ -1119,7 +1120,7 @@ def test_the_toolchain_is_each_entry_in_order(toolchain: Cargo) -> None:
         f"clang\0{bin_dir}/clang\n{CLANG}\n\n"
         f"libc\0{LDD}\n"
     )
-    assert gate_cache_key.toolchain(dict(os.environ)) == want
+    assert gate_cache_key.toolchain({}) == want
 
 
 def test_the_c_library_is_the_first_line(toolchain: Cargo) -> None:
