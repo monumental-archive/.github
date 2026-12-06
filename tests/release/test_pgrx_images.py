@@ -219,7 +219,10 @@ def test_staging_into_a_staged_tree_is_refused(
             CRATE,
         ])
     _out, err = capfd.readouterr()
-    assert (refused.value.filename, err) == ("staged/amd64/image/lib", "")
+    assert (str(refused.value), err) == (
+        "[Errno 17] File exists: 'staged/amd64/image/lib'",
+        "",
+    )
 
 
 def test_a_tarball_directory_named_with_a_slash(
