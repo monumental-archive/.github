@@ -296,16 +296,20 @@ def test_the_target_directory_holds_the_raw_output(
     assert (tree.root / "elsewhere" / "pg-schema" / "a.raw.sql").is_file()
 
 
-def test_a_red_compile_keeps_its_status(
+def test_a_red_compile_keeps_its_status_and_the_next_is_judged(
     tree: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A failed `cargo pgrx schema`: its status, nothing after it."""
+    """A failed `cargo pgrx schema`: its status, and b still red (#2500)."""
     for name in ("a", "b"):
         tree.member(name)
-        tree.track(name, surface(name))
+    tree.track("a", surface("a"))
+    tree.track("b", surface("other"))
     status = tree.run(LINT, STUB_RED="a")
-    assert (status, capfd.readouterr().out) == (COMPILE_FAILED, "")
-    assert tree.logged() == [METADATA, PREPARE, LISTING, schema("a")]
+    out, err = capfd.readouterr()
+    assert status == COMPILE_FAILED
+    assert '+CREATE FUNCTION "b"() RETURNS INT;' in out
+    assert f"{LINT}: the SQL surface differs from crates/b/" in err
+    assert tree.logged() == [METADATA, PREPARE, LISTING, schema("a"), schema("b")]
 
 
 def test_an_unprovisioned_major_is_red(
