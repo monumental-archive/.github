@@ -70,6 +70,7 @@ stdlib only.
 """
 
 import argparse
+import collections
 import fnmatch
 import json
 import os
@@ -92,7 +93,7 @@ from belt import (
     typescript_properties,
 )
 from belt.gate_tools import matches
-from belt.tracked import tracked
+from belt.tracked import has, tracked
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -320,35 +321,58 @@ def task_table(files: list[str], root: Path, belt: Path = BELT) -> dict[str, Tas
         Each task by name; a repository's own definition wins over the belt's.
 
     """
-    tasks: dict[str, Task] = {}
-    for path in (*(root / n for n in reversed(CONFIGS) if n in files), belt):
-        if path == belt:
-            for f in files:
-                name = embedded_shell.task_name(f)
-                if name and f.startswith(
-                    tuple(f"{d}/" for d in embedded_shell.TASK_DIRS)
-                ):
-                    tasks.setdefault(name, sourced({"file": f}, root / "mise.toml"))
-        if not path.is_file():
-            continue
-        doc = decoded.load_toml(path.read_bytes())
-        table = doc.get("tasks")
-        if not decoded.is_object(table):
-            continue
-        for name, value in table.items():
-            if decoded.is_object(value):
-                given = {"ORG_BELT_DIR": str(belt.parent)} if path == belt else {}
-                tasks.setdefault(name, sourced(value, path, given))
-            elif isinstance(value, str) or decoded.is_strings(value):
-                tasks.setdefault(name, {"run": value})
-    return tasks
+    layers = (
+        *(config_tasks(root / n) for n in reversed(CONFIGS) if n in files),
+        directory_tasks(files, root),
+        config_tasks(belt, {"ORG_BELT_DIR": str(belt.parent)}),
+    )
+    return dict(collections.ChainMap(*layers))
 
 
-def sourced(task: Task, path: Path, given: dict[str, str] | None = None) -> Task:
-    """Give a file task its file's text, where the file resolves.
+def config_tasks(path: Path, given: dict[str, str] | None = None) -> dict[str, Task]:
+    """Read the tasks one mise config defines, where it is there.
 
-    `given` states variables its `file` names ahead of the environment:
-    the belt's own directory, for the belt's tasks.
+    `given` states variables a task's `file` names ahead of the
+    environment: the belt's own directory, for the belt's tasks.
+
+    Returns:
+        Each task by name; none for a config that is not there or holds
+        no task table.
+
+    """
+    if not path.is_file():
+        return {}
+    table = decoded.load_toml(path.read_bytes()).get("tasks")
+    if not decoded.is_object(table):
+        return {}
+    found: dict[str, Task] = {}
+    for name, value in table.items():
+        if decoded.is_object(value):
+            found[name] = sourced(value, path, given)
+        elif isinstance(value, str) or decoded.is_strings(value):
+            found[name] = {"run": value}
+    return found
+
+
+def directory_tasks(files: list[str], root: Path) -> dict[str, Task]:
+    """Read the tasks the tracked files in mise's task directories are.
+
+    Returns:
+        Each file in a task directory at the root as a file task, by
+        the name mise lists it under; the first file wins a name.
+
+    """
+    at_root = tuple(f"{d}/" for d in embedded_shell.TASK_DIRS)
+    found: dict[str, Task] = {}
+    for f in files:
+        name = embedded_shell.task_name(f)
+        if name and f.startswith(at_root):
+            found.setdefault(name, with_source({"file": f}, root / f))
+    return found
+
+
+def sourced(task: Task, path: Path, given: dict[str, str] | None) -> Task:
+    """Give a config's file task its file's text, where the file resolves.
 
     Returns:
         The task, with `source` beside its `file` when the file is there.
@@ -358,9 +382,17 @@ def sourced(task: Task, path: Path, given: dict[str, str] | None = None) -> Task
     if not isinstance(raw, str):
         return task
     target = embedded_shell.resolved(raw, path, given)
-    if isinstance(target, str) or not target.is_file():
-        return task
-    return {**task, "source": target.read_text(encoding="utf-8")}
+    return task if isinstance(target, str) else with_source(task, target)
+
+
+def with_source(task: Task, target: Path) -> Task:
+    """Give a file task the text of the file it runs.
+
+    Returns:
+        The task, with `source` beside its `file` when the file is there.
+
+    """
+    return {**task, "source": target.read_text()} if target.is_file() else task
 
 
 def runs(task: Task) -> bool:
@@ -385,8 +417,6 @@ def lines(task: Task) -> list[str]:
     run = task.get("run")
     if isinstance(run, str):
         return [run]
-    if decoded.is_strings(run):
-        return list(run)
     if decoded.is_array(run):
         return [s for s in run if isinstance(s, str)]
     source = task.get("source")
@@ -422,8 +452,9 @@ def depends(task: Task) -> list[tuple[str, bool]]:
         for entry in entries:
             if isinstance(entry, str) and entry.split():
                 out.append((entry.split()[0], False))
-            elif decoded.is_object(entry) and isinstance(entry.get("task"), str):
-                name = decoded.as_str(entry["task"], "task")
+            elif decoded.is_object(entry) and isinstance(
+                name := entry.get("task"), str
+            ):
                 out.append((
                     name.split()[0] if name.split() else name,
                     entry.get("optional") is True,
@@ -438,35 +469,35 @@ def closure(
 
     Returns:
         The tasks reached, `start` first then by name, and one line per
-        dependency nothing defines.
+        dependency nothing defines; nothing when nothing defines `start`.
 
     """
+    first = lookup(start)
+    if first is None:
+        return [], []
     seen: list[str] = []
     red: list[str] = []
-    todo = [start]
+    todo = [(start, first)]
     while todo:
-        name = todo.pop()
+        name, task = todo.pop()
         if name in seen:
-            continue
-        task = lookup(name)
-        if task is None:
             continue
         seen.append(name)
         for want, optional in depends(task):
-            found = (
-                [n for n in names if glob(want).fullmatch(n)] if "*" in want else [want]
-            )
-            for dep in found:
-                if lookup(dep) is None:
-                    if not optional:
-                        red.append(
-                            f"{name} depends on {dep}, which no tracked root mise"
-                            " config or the belt defines"
-                        )
-                    continue
-                todo.append(dep)
-    rest = sorted(n for n in seen if n != start)
-    return ([start] if start in seen else []) + rest, red
+            if "*" in want:
+                todo += [
+                    (n, t)
+                    for n in names
+                    if glob(want).fullmatch(n) and (t := lookup(n)) is not None
+                ]
+            elif (defined := lookup(want)) is not None:
+                todo.append((want, defined))
+            elif not optional:
+                red.append(
+                    f"{name} depends on {want}, which no tracked root mise"
+                    " config or the belt defines"
+                )
+    return [start, *sorted(n for n in seen if n != start)], red
 
 
 # Each runner the belt takes a share of, and how its command names it:
@@ -527,7 +558,7 @@ def applies(task: str, files: list[str]) -> bool:
     if patterns is None:
         return True
     return any(
-        fnmatch.fnmatchcase(f.rsplit("/", 1)[-1], p)
+        fnmatch.fnmatchcase(Path(f).name, p)
         for f in files
         if not f.startswith("vendor/")
         for p in patterns
@@ -672,34 +703,37 @@ def deal(names: list[str], of: int, weigh: dict[str, int]) -> list[list[str]]:
         Each shard's lints, shard 1 first, each list sorted by name.
 
     """
-    loads = [0] * of
+
+    def weight(hand: list[str]) -> int:
+        return sum(weigh[n] for n in hand)
+
     hands: list[list[str]] = [[] for _ in range(of)]
     # Costliest first; a stable sort keeps equal costs in name order.
     for name in sorted(sorted(names), key=weigh.__getitem__, reverse=True):
-        at = loads.index(min(loads))
-        loads[at] += weigh[name]
-        hands[at].append(name)
+        # `min` keeps the first of equal loads: the lowest shard number.
+        min(hands, key=weight).append(name)
     return [sorted(h) for h in hands]
 
 
-def lint_tasks(mise: str) -> list[str]:
+def lint_tasks() -> list[str]:
     """List the tasks `ci:lint`'s `lint:*` collects, as mise lists them.
 
     Returns:
         The task names, sorted.
 
     """
-    return sorted(n for n in mise_tasks.tasks(mise) if fnmatch.fnmatchcase(n, LINTS))
+    every = mise_tasks.tasks("mise")
+    return sorted(n for n in every if fnmatch.fnmatchcase(n, LINTS))
 
 
-def hands(of: int, mise: str, costs: Costs) -> list[list[str]]:
+def hands(of: int, costs: Costs) -> list[list[str]]:
     """Deal this tree's lints over `of` shards.
 
     Returns:
         Each shard's lints.
 
     """
-    names = lint_tasks(mise)
+    names = lint_tasks()
     files = tracked()
     return deal(names, of, {n: cost(n, costs, files) for n in names})
 
@@ -733,20 +767,20 @@ def held(leg: str, every: dict[str, Task]) -> list[str]:
     return [line]
 
 
-def run_args(mise: str, tasks: list[list[str]]) -> list[str]:
+def run_args(tasks: list[list[str]]) -> list[str]:
     """Spell tasks as one `mise run`, side by side.
 
     Returns:
         The argument vector.
 
     """
-    args = [mise, "run"]
+    args = ["mise", "run"]
     for at, words in enumerate(tasks):
         args += [*([":::"] if at else []), *words]
     return args
 
 
-def run_tasks(mise: str, tasks: list[list[str]], env: dict[str, str]) -> int:
+def run_tasks(tasks: list[list[str]], env: dict[str, str]) -> int:
     """Run tasks side by side, as one `mise run`.
 
     Returns:
@@ -754,48 +788,46 @@ def run_tasks(mise: str, tasks: list[list[str]], env: dict[str, str]) -> int:
 
     """
     sys.stdout.flush()
-    return subprocess.run(
-        run_args(mise, tasks), check=False, env=os.environ | env
-    ).returncode
+    return subprocess.run(run_args(tasks), env=os.environ | env).returncode
 
 
-def run_row(leg: str, task: str, at: int, of: int, mise: str) -> int:
+def run_row(leg: str, task: str, at: int, of: int) -> int:
     """Run one row of a split test or properties leg.
+
+    The first row holds the plan's closure to mise's before anything
+    runs; a split test leg's first row also runs `build` (where the
+    tree has one) and `test:pgrx`.
 
     Returns:
         mise's exit status, or 1 when the plan and mise disagree.
 
     """
-    first = at == 1 and task == first_task(leg)
-    every = mise_tasks.tasks(mise) if first else {}
-    if first:
+    others: list[list[str]] = []
+    if at == 1 and task == first_task(leg):
+        every = mise_tasks.tasks("mise")
         red = held(leg, every)
         for line in red:
             findings.finding("", line)
         if red:
             return 1
+        if leg == "test":
+            others = [["build"], ["test:pgrx"]] if "build" in every else [["test:pgrx"]]
     start, _ = STARTS[leg]
     env = {shard.VARIABLE: f"{at}/{of}", shard.TASK: task}
     # `--skip-deps` applies to a whole `mise run`, so `test`'s own run
     # line goes in a run of its own, beside the one that runs the rest.
-    others: list[list[str]] = []
-    if leg == "test" and first:
-        others += [["build"]] if "build" in every else []
-        others.append(["test:pgrx"])
     if task != start:
-        status = run_tasks(mise, [[task], *others], env)
+        status = run_tasks([[task], *others], env)
     elif others:
-        status = run_side_by_side(mise, [[["--skip-deps", task]], others], env)
+        status = run_side_by_side([[["--skip-deps", task]], others], env)
     else:
-        status = run_tasks(mise, [["--skip-deps", task]], env)
+        status = run_tasks([["--skip-deps", task]], env)
     if leg == "test" and status == 0:
-        status = rust_export(mise, task)
+        status = rust_export(task)
     return status
 
 
-def run_side_by_side(
-    mise: str, groups: list[list[list[str]]], env: dict[str, str]
-) -> int:
+def run_side_by_side(groups: list[list[list[str]]], env: dict[str, str]) -> int:
     """Run several `mise run`s at once.
 
     Returns:
@@ -803,36 +835,34 @@ def run_side_by_side(
 
     """
     sys.stdout.flush()
-    procs = [subprocess.Popen(run_args(mise, g), env=os.environ | env) for g in groups]
+    procs = [subprocess.Popen(run_args(g), env=os.environ | env) for g in groups]
     codes = [p.wait() for p in procs]
     return next((c for c in codes if c), 0)
 
 
-def rust_export(mise: str, task: str) -> int:
+def rust_export(task: str) -> int:
     """Keep this row's Rust measurement as a report the coverage job can read.
 
     A row's profiles need its own instrumented binaries, so the row
     renders them here (`belt coverage-measure <task> rust-export`) into
-    the run directory it keeps; elsewhere it does nothing. The row runs
-    outside mise, so the measurement is called in this process under
-    the environment mise gives the tree's tasks (`mise env --json`: the
-    tools on PATH, and ORG_COVERAGE_RUN naming the row's run), put back
-    after it.
+    the run directory ORG_GATE_COVERAGE_RUN names, where it is set and
+    the tree tracks a crate and has a floor; elsewhere it does nothing.
+    The row runs outside mise, so the measurement is called in this
+    process under the environment mise gives the tree's tasks (`mise env
+    --json`: the tools on PATH, and ORG_COVERAGE_RUN naming the row's
+    run), put back after it.
 
     Returns:
         0, or the export's status.
 
     """
-    run_dir = os.environ.get("ORG_GATE_COVERAGE_RUN", "")
     if (
-        not run_dir
-        or "Cargo.toml" not in tracked("Cargo.toml")
+        not os.environ.get("ORG_GATE_COVERAGE_RUN")
+        or not has("Cargo.toml")
         or not Path(".coverage-floor").is_file()
     ):
         return 0
-    done = subprocess.run(
-        [mise, "env", "--json"], stdout=subprocess.PIPE, text=True, check=False
-    )
+    done = subprocess.run(["mise", "env", "--json"], stdout=subprocess.PIPE)
     if done.returncode != 0:
         return done.returncode
     try:
@@ -856,7 +886,7 @@ def first_task(leg: str) -> str:
     return next(str(r["task"]) for r in rows if r["leg"] == leg)
 
 
-def run(leg: str, task: str, at: int, of: int, mise: str) -> int:
+def run(leg: str, task: str, at: int, of: int) -> int:
     """Run one row: `ci:<leg>` alone, a lint shard's share, or one task's.
 
     Returns:
@@ -864,44 +894,63 @@ def run(leg: str, task: str, at: int, of: int, mise: str) -> int:
 
     """
     if task == f"ci:{leg}" and of == 1:
-        return run_tasks(mise, [[task]], {})
+        return run_tasks([[task]], {})
     if leg == "lint":
-        hand = hands(of, mise, load())[at - 1]
+        hand = hands(of, load())[at - 1]
         print(f"gate_shard: lint {at}/{of}: {len(hand)} lints: {' '.join(hand)}")
-        return run_tasks(mise, [[n] for n in hand], {}) if hand else 0
-    return run_row(leg, task, at, of, mise)
+        return run_tasks([[n] for n in hand], {}) if hand else 0
+    return run_row(leg, task, at, of)
 
 
-def print_plan(leg: str) -> int:
-    """Print a plan for GITHUB_OUTPUT.
+def language_lines(leg: str) -> list[str]:
+    """Lay out one per-language workflow's outputs.
+
+    Every leg names a shard from 1, as belt/shard.py reads it (#2199).
+
+    Returns:
+        `<language>-shards` and `<language>-of` for each language.
+
+    """
+    said: list[str] = []
+    for name, n in plan_languages(leg, load(), tracked(), Path.cwd()).items():
+        shards: list[int] = list(range(1, n + 1))
+        said += [f"{name}-shards={json.dumps(shards)}", f"{name}-of={n}"]
+    return said
+
+
+def matrix_lines() -> list[str]:
+    """Lay out the gate's matrix outputs.
+
+    Returns:
+        `legs`, the matrix; `split`, whether any leg is split; and
+        `test-split`, whether the test leg is.
+
+    """
+    rows = plan(load(), tracked(), Path.cwd())
+    split = {str(r["leg"]) for r in rows if r["task"] != f"ci:{r['leg']}"}
+    matrix = {"include": rows}
+    return [
+        f"legs={json.dumps(matrix, separators=(',', ':'))}",
+        f"split={json.dumps(bool(split))}",
+        f"test-split={json.dumps('test' in split)}",
+    ]
+
+
+def print_plan(leg: str | None) -> int:
+    """Print a plan for GITHUB_OUTPUT: a per-language leg's, else the matrix.
 
     Returns:
         0, or 1 after naming every defect.
 
     """
     try:
-        counts = plan_languages(leg, load(), tracked(), Path.cwd()) if leg else {}
-        rows = [] if leg else plan(load(), tracked(), Path.cwd())
+        said = language_lines(leg) if leg else matrix_lines()
     except PlanError as err:
         for line in err.lines:
             findings.finding("", line)
         return 1
-    if leg:
-        # Every leg names a shard from 1, as belt/shard.py reads it (#2199).
-        for name, n in counts.items():
-            shards: list[int] = list(range(1, n + 1))
-            print(f"{name}-shards={json.dumps(shards)}")
-            print(f"{name}-of={n}")
-        return 0
-    split = {
-        str(r["leg"])
-        for r in rows
-        if r["leg"] != "lint" and r["task"] != f"ci:{r['leg']}"
-    }
-    matrix: dict[str, object] = {"include": rows}
-    print(f"legs={json.dumps(matrix, separators=(',', ':'))}")
-    print(f"split={'true' if split else 'false'}")
-    print(f"test-split={'true' if 'test' in split else 'false'}")
+    for line in said:
+        print(line)
     return 0
 
 
@@ -927,13 +976,15 @@ def union(directory: str) -> int:
 
 
 class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
+    """The command's arguments, typed as parsed; each mode sets its own."""
 
     mode: str
-    leg: str = "lint"
-    task: str = ""
-    at: int = 1
-    of: int = 0
+    language: str | None
+    leg: str
+    task: str
+    reports: str
+    at: int
+    of: int
 
 
 def main(argv: list[str]) -> int:
@@ -947,12 +998,15 @@ def main(argv: list[str]) -> int:
         prog="belt gate-shard", description="Plan the gate's runners, and run one"
     )
     modes = parser.add_subparsers(dest="mode", required=True)
-    planned: list[str] = ["", *LANGUAGES]
+    languages: list[str] = [*LANGUAGES]
     modes.add_parser("plan", help="print the plan for GITHUB_OUTPUT").add_argument(
-        "leg", nargs="?", default="", choices=planned, metavar="LEG"
+        "language",
+        nargs="?",
+        choices=languages,
+        metavar="LEG",
     )
     modes.add_parser("union", help="hold every shard's share").add_argument(
-        "task", metavar="REPORTS_DIR"
+        "reports", metavar="REPORTS_DIR"
     )
     modes.add_parser("deal", help="print each lint shard's hand").add_argument(
         "of", type=arguments.count, metavar="OF"
@@ -962,27 +1016,28 @@ def main(argv: list[str]) -> int:
     running.add_argument("task")
     running.add_argument("at", type=arguments.count, metavar="SHARD")
     running.add_argument("of", type=arguments.count, metavar="OF")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
+    if args.mode == "plan":
+        return print_plan(args.language)
+    if args.mode == "union":
+        return union(args.reports)
     if args.mode == "run" and not args.task:
         parser.error("the task is empty")
     if args.mode == "run" and args.at > args.of:
         parser.error(f"shard {args.at} is past {args.of}")
-    command, leg, task, at, of = args.mode, args.leg, args.task, args.at, args.of
-    if command == "plan":
-        return print_plan(leg)
-    if command == "union":
-        return union(task)
-    mise = shutil.which("mise")
-    if mise is None:
+    if shutil.which("mise") is None:
         print("gate_shard: mise is not on PATH", file=sys.stderr)
         return 1
     try:
-        if command == "run":
-            return run(leg, task, at, of, mise)
-        dealt = hands(of, mise, load())
+        if args.mode == "run":
+            return run(args.leg, args.task, args.at, args.of)
+        dealt = hands(args.of, load())
     except mise_tasks.MiseUnanswerableError as err:
         findings.finding("", str(err))
         return 1
     for k, hand in enumerate(dealt, 1):
-        print(f"lint {k}/{of}: {' '.join(hand)}")
+        print(f"lint {k}/{args.of}: {' '.join(hand)}")
     return 0

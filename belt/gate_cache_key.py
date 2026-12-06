@@ -220,6 +220,16 @@ def data_dir(env: dict[str, str]) -> str:
     return str(Path(env["HOME"]) / ".local" / "share" / "mise")
 
 
+def image(env: dict[str, str]) -> str:
+    """Name the runner's image as the action does.
+
+    Returns:
+        ImageOS, else `self-hosted`.
+
+    """
+    return env.get("ImageOS") or "self-hosted"
+
+
 def belt_hash(lock: bytes) -> str:
     """Digest the belt's lockfile.
 
@@ -260,10 +270,9 @@ def names(
         `key`, `prefix` and `dir`, as the workflow reads them.
 
     """
-    image = env.get("ImageOS") or "self-hosted"
-    prefix = f"{name}-{facts.plat}-{image}-"
+    prefix = f"{name}-{facts.plat}-{image(env)}-"
     mise_env = env.get("MISE_ENV", "").replace(",", "-")
-    period = int(facts.now // PERIOD_SECONDS)
+    period = int(facts.now) // PERIOD_SECONDS
     file_hash = env.get("ORG_MISE_CONFIG_HASH") or "no-config"
     menv = f"-{mise_env}" if mise_env else ""
     digest = install_digest(install)
@@ -333,9 +342,7 @@ def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
             " must name the compiler that fills it"
         )
         raise ValueError(msg)
-    done = subprocess.run(
-        [RUSTC, "-vV"], capture_output=True, text=True, env=env, check=False
-    )
+    done = subprocess.run([RUSTC, "-vV"], capture_output=True, text=True, env=env)
     if done.returncode != 0:
         msg = f"{RUSTC} -vV exited {done.returncode}: {done.stderr.strip()}"
         raise ValueError(msg)
@@ -395,9 +402,7 @@ def compiler_identity(command: str) -> str:
     if found is None:
         return ABSENT
     real = os.path.realpath(found)
-    done = subprocess.run(
-        [real, "--version"], capture_output=True, text=True, check=False
-    )
+    done = subprocess.run([real, "--version"], capture_output=True, text=True)
     if done.returncode != 0:
         msg = f"{command} --version exited {done.returncode}: {done.stderr.strip()}"
         raise ValueError(msg)
@@ -416,12 +421,9 @@ def clang_driver(env: dict[str, str]) -> str | None:
         return env["CLANG_PATH"]
     if platform.system() != "Darwin":
         return shutil.which("clang")
-    xcrun = shutil.which("xcrun")
-    if xcrun is None:
+    if shutil.which("xcrun") is None:
         return None
-    done = subprocess.run(
-        [xcrun, "--find", "clang"], capture_output=True, text=True, check=False
-    )
+    done = subprocess.run(["xcrun", "--find", "clang"], capture_output=True, text=True)
     if done.returncode != 0:
         return None
     return done.stdout.strip() or None
@@ -435,12 +437,9 @@ def libc_identity() -> str:
         musl).
 
     """
-    ldd = shutil.which("ldd")
-    if ldd is None:
+    if shutil.which("ldd") is None:
         return ABSENT
-    done = subprocess.run(
-        [ldd, "--version"], capture_output=True, text=True, check=False
-    )
+    done = subprocess.run(["ldd", "--version"], capture_output=True, text=True)
     if done.returncode != 0 or not done.stdout.strip():
         return ABSENT
     return done.stdout.splitlines()[0]
@@ -463,7 +462,7 @@ def toolchain(env: dict[str, str]) -> str:
     return "".join(f"{name}\0{identity}\n" for name, identity in entries)
 
 
-def cargo_inputs(root: Path, env: dict[str, str], canon_ref: str) -> str:
+def cargo_inputs(root: Path, env: dict[str, str], canon_ref: str | None) -> str:
     r"""Digest what decides a cargo cache's contents, besides the compiler.
 
     Returns:
@@ -479,9 +478,8 @@ def cargo_inputs(root: Path, env: dict[str, str], canon_ref: str) -> str:
     if not canon_ref:
         msg = "no --canon-ref: the cargo key would omit the belt that drives cargo"
         raise ValueError(msg)
-    image = env.get("ImageOS") or "self-hosted"
     tools = toolchain(env)
-    h = hashlib.sha256(f"{image}\0{tools}{canon_ref}\n".encode())
+    h = hashlib.sha256(f"{image(env)}\0{tools}{canon_ref}\n".encode())
     for path in sorted(set(tracked.tracked(*CARGO_FILES, *mise_globs(env), root=root))):
         content = hashlib.sha256((root / path).read_bytes()).hexdigest()
         h.update(os.fsencode(path) + b"\0" + content.encode() + b"\n")
@@ -495,7 +493,7 @@ class Args(argparse.Namespace):
     name: str
     canon: Path
     install: str
-    canon_ref: str
+    canon_ref: str | None
 
 
 def parse(argv: list[str] | None) -> Args:
@@ -524,23 +522,25 @@ def parse(argv: list[str] | None) -> Args:
     )
     cargo_cmd.add_argument(
         "--canon-ref",
-        default="",
         help="the canon ref the run resolved, the canon action's `ref` (#2045)",
     )
     caches.add_parser(
         "digest", help="print the compiler's short digest, for a directory (#1877)"
     )
-    return parser.parse_args(argv, namespace=Args())
+    return parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
 
 
 def write_outputs(env: dict[str, str], out: dict[str, str]) -> None:
     """Append a step's outputs to GITHUB_OUTPUT."""
     lines = "".join(f"{k}={v}\n" for k, v in out.items())
-    with Path(env["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
+    with Path(env["GITHUB_OUTPUT"]).open("a") as fh:
         fh.write(lines)
 
 
-def cargo(env: dict[str, str], canon_ref: str) -> int:
+def cargo(env: dict[str, str], canon_ref: str | None) -> int:
     """Write the cargo caches' compiler digest and inputs (#1864, #2045).
 
     Returns:
@@ -590,7 +590,7 @@ def main(argv: list[str], now: float | None = None) -> int:
         return digest()
     try:
         workflow = args.canon / ".github" / "workflows" / "ci.yml"
-        version = mise_version(workflow.read_text("utf-8"))
+        version = mise_version(workflow.read_text())
         belt = belt_hash((args.canon / "mise" / "mise.lock").read_bytes())
         plat = target(platform.system(), platform.machine())
     except (OSError, ValueError) as err:
