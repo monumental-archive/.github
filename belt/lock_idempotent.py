@@ -17,11 +17,14 @@ In order:
 
   ORG_BELT_DIR empty, or naming no config.toml, is red: CANNOT_JUDGE;
   a lock with no tracked config beside it is a stray, counted drifted;
-  `mise lock` failing is red: its output, then CANNOT_JUDGE on the lock;
+  `mise lock` failing is red: its output, then CANNOT_JUDGE on the lock,
+  and the next lock is judged;
   a lock that differs is drifted, its finding naming each [[tools.*]]
   entry that moved (tool#occurrence, compared as TOML), then the diff;
   the working tree changing during the run is red, before and after;
   any drifted lock is red, naming them all.
+
+Every finding is said before the run goes red once (#2500).
 
 Exit 0 every lock is what `mise lock` writes today, else 1.
 """
@@ -171,6 +174,7 @@ def main(argv: list[str]) -> int:
     belt = Path(belt_dir).resolve()
     before = status()
     drifted: list[str] = []
+    red = False
     with tempfile.TemporaryDirectory() as made:
         scratch = Path(made).resolve()
         (scratch / "conf").mkdir()
@@ -188,7 +192,8 @@ def main(argv: list[str]) -> int:
                     f"CANNOT_JUDGE {lock} — `mise lock` failed in",
                     ["scratch (above). Not judged, not passed."],
                 )
-                return 1
+                red = True
+                continue
             if fresh is None:
                 findings.finding(
                     "",
@@ -221,7 +226,7 @@ def main(argv: list[str]) -> int:
                 *[f"  {line}" for line in after or ["(clean)"]],
             ],
         )
-        return 1
+        red = True
     if drifted:
         findings.finding(
             "",
@@ -233,6 +238,8 @@ def main(argv: list[str]) -> int:
                 "in a change of its own.",
             ],
         )
+        red = True
+    if red:
         return 1
     print(f"{TASK}: ok — {len(locks)} lock(s), working tree unchanged")
     return 0
