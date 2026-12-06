@@ -74,7 +74,13 @@ def launch(argv: list[str]) -> int:
         prog="belt", description="Run one of the belt's commands"
     )
     parser.add_argument("command", help="a module's name, dashes for underscores")
-    command, rest = parser.parse_args(argv[:1], namespace=Args()).command, argv[1:]
+    command, rest = (
+        parser.parse_args(
+            argv[:1],
+            namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+        ).command,
+        argv[1:],
+    )
     module = found(command)
     if module is None:
         parser.error(f"unknown command {command!r}")
