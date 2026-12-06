@@ -373,6 +373,55 @@ def test_a_pragma_that_is_not_the_reasoned_line_form_is_red(
     )
 
 
+def test_a_refused_pragma_and_a_tracked_copy_are_both_said(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Every refusal before anything runs, in one run (#2500)."""
+    (tmp_path / "mutants").mkdir()
+    (tmp_path / "mutants" / "stale.txt").write_text("a copy\n", encoding="utf-8")
+    source = CALC.replace(
+        "    return a + b\n", "    return a + b  # pragma: no mutate\n"
+    )
+    leg(plant(tmp_path, "calc", source, CALC_TESTS, track=track))
+    status = mutants_python.main([])
+    err = capfd.readouterr().err
+    assert status == RED
+    assert err.endswith(
+        "audit:mutants: python: a pragma above is refused; nothing was mutated\n"
+        "audit:mutants: python: mutants/ is tracked; mutmut writes its copy there\n"
+    )
+
+
+def test_a_refusal_and_a_missing_pytest_are_both_said(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A refused tree still says the tool it lacks (#2500)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "mutants").mkdir()
+    (repo / "mutants" / "stale.txt").write_text("a copy\n", encoding="utf-8")
+    leg(plant(repo, "calc", CALC, CALC_TESTS, track=track))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").symlink_to(support.tool("git"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    status = mutants_python.main([])
+    err = capfd.readouterr().err
+    assert status == RED
+    assert err == (
+        "audit:mutants: python: mutants/ is tracked; mutmut writes its copy there\n"
+        "audit:mutants: python: pytest missing — the belt pins pipx:pytest;"
+        " run: mise install\n"
+    )
+
+
 @pytest.mark.parametrize(
     "row", [pytest.param(("1/2", 3), id="first"), pytest.param(("2/2", 1), id="last")]
 )
