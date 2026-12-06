@@ -1349,6 +1349,23 @@ def test_a_block_that_is_not_the_render_is_red(
     gh_read.judged(1, [], both(said))
 
 
+def test_defects_and_zero_shields_are_both_said(gh_read: GhRead) -> None:
+    """No block rendered anywhere: each repository named, then the walk (#2500)."""
+    gh_read.readme("no block\n")
+    done = gh_read.judged(
+        1,
+        [],
+        both(
+            "(badge block not machine-rendered — no badges:begin marker;"
+            " presence-blindness is only closed where fix:badges owns the block)"
+        ),
+    )
+    assert (
+        "audit:badges: walked the org and checked zero shields — the walk is"
+        " broken, not the org"
+    ) in done.stderr.splitlines()
+
+
 def test_a_shield_after_a_closed_comment_is_live(gh_read: GhRead) -> None:
     """A comment that opens and closes on one line hides only itself."""
     gh_read.readme(
@@ -1637,6 +1654,34 @@ def test_no_owner_is_red(gh_read: GhRead) -> None:
         "audit:badges: GITHUB_REPOSITORY_OWNER: audit:badges walks an org the"
         " environment names (#579) — Actions sets it; a local run exports it",
     )
+
+
+def test_every_missing_input_is_said(
+    gh_read: GhRead, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """None of the walk's three inputs needs another, so all three are said."""
+    subprocess.run(
+        [GIT, "rm", "-q", "--cached", "security/scorecard-floors.txt"],
+        cwd=gh_read.tree,
+        env=gh_read.env,
+        check=True,
+    )
+    monkeypatch.setattr(shutil, "which", support.answers_none)
+    del gh_read.env["GITHUB_REPOSITORY_OWNER"]
+    monkeypatch.delenv("GITHUB_REPOSITORY_OWNER", raising=False)
+    red = gh_read.judged(1, []).stderr.splitlines()
+    assert [line for line in red if not line.startswith("  ")] == [
+        (
+            "audit:badges: on the canon, and the input this leg reads is"
+            " missing: security/scorecard-floors.txt"
+        ),
+        "audit:badges: gh missing",
+        (
+            "audit:badges: GITHUB_REPOSITORY_OWNER: audit:badges walks an org"
+            " the environment names (#579) — Actions sets it; a local run"
+            " exports it"
+        ),
+    ]
 
 
 def test_an_undeclared_shield_endpoint_is_refused(gh_read: GhRead) -> None:

@@ -1132,7 +1132,6 @@ def walk(owner: str) -> int:
                 )
             ],
         )
-        return 1
     # The same law the legs enforce, applied to the walk itself: the
     # canon alone renders three SLSA shields, so zero here is always a
     # broken walk, never a quiet org.
@@ -1141,6 +1140,7 @@ def walk(owner: str) -> int:
             "",
             "walked the org and checked zero shields — the walk is broken, not the org",
         )
+    if run.failed or run.checked == 0:
         return 1
     print(
         f"{TASK}: {run.checked} shield(s) checked, all agree with their issuers",
@@ -1160,6 +1160,9 @@ def main(argv: list[str]) -> int:
         prog="belt audit-badges", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
+    # The walk needs all three of its inputs, and none needs another,
+    # so every one missing is said before the walk is refused (#2500).
+    red = False
     # The ratcheted floors are this leg's own data, and the task's guard
     # no longer stands in for them (#738).
     if not tracked.has(FLOORS):
@@ -1168,17 +1171,19 @@ def main(argv: list[str]) -> int:
             f"on the canon, and the input this leg reads is missing: {FLOORS}",
             ["a canon-only audit reds on a missing input, never skips (#738)."],
         )
-        return 1
+        red = True
     if shutil.which("gh") is None:
         findings.finding("", "gh missing")
-        return 1
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
+        red = True
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
     if not owner:
         findings.finding(
             "",
             "GITHUB_REPOSITORY_OWNER: audit:badges walks an org the environment"
             " names (#579) — Actions sets it; a local run exports it",
         )
+        red = True
+    if red:
         return 1
     try:
         return walk(owner)
