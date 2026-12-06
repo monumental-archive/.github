@@ -119,7 +119,7 @@ def run(*args: str) -> str:
     done = forge.gh(*args)
     if done.returncode != 0:
         raise FailedError
-    return forge.output(done.stdout or "")
+    return forge.output(done.stdout.decode())
 
 
 def text(value: object) -> str:
@@ -523,7 +523,7 @@ def close_release() -> int:
     if done.returncode != 0:
         findings.finding("", f"could not list the open pull requests on {branch}")
         return 1
-    numbers = (done.stdout or "").split()
+    numbers = done.stdout.decode().split()
     if not numbers:
         print(f"no open Release PR on {branch}; nothing to close", flush=True)
         return 0

@@ -260,7 +260,7 @@ def record(draft: Draft) -> int:
         "release", "view", draft.tag, "--repo", draft.repo, "--json", "isDraft,body"
     )
     try:
-        release = decoded.as_object(decoded.load_json(read.stdout or ""), where)
+        release = decoded.as_object(decoded.load_json(read.stdout), where)
         is_draft = release.get("isDraft")
         body = forge.output(decoded.as_str(release.get("body", ""), where))
     except decoded.UndecodableError:
@@ -288,7 +288,7 @@ def record(draft: Draft) -> int:
         draft.repo,
         "--notes-file",
         "-",
-        stdin=notes,
+        stdin=notes.encode(),
     )
     if edit.returncode != 0:
         findings.finding("", f"could not write the record onto {where}")

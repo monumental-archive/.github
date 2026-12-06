@@ -141,7 +141,7 @@ def emit(*lines: str) -> None:
             out.writelines(f"{line}\n" for line in lines)
 
 
-def read_json(text: str, where: str) -> object:
+def read_json(text: str | bytes, where: str) -> object:
     """Decode a document a tool printed or a file held.
 
     Returns:

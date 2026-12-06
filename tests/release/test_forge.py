@@ -141,7 +141,7 @@ def test_gh_returns_the_status_and_output_unraised(stub: Forge) -> None:
     """A failing `gh` is a status to read, not an exception."""
     stub.answer("listed\n", status=4)
     done = forge.gh("pr", "list", "--head", "x")
-    assert (done.returncode, done.stdout) == (4, "listed\n")
+    assert (done.returncode, done.stdout) == (4, b"listed\n")
     assert [c.argv for c in stub.calls()] == [["gh", "pr", "list", "--head", "x"]]
 
 
@@ -173,9 +173,7 @@ def test_a_refused_call_is_named_with_what_the_forge_said(
     stub.answer(REFUSAL, status=1)
     with pytest.raises(forge.RefusedError) as refused:
         forge.api("read x", "repos/org/repo/x")
-    # Read as text, gh's CRLF is a newline (universal newlines).
-    answer = REFUSAL.replace("\r\n", "\n")
-    assert (str(refused.value), refused.value.answer) == ("could not read x", answer)
+    assert (str(refused.value), refused.value.answer) == ("could not read x", REFUSAL)
     assert refused.value.said(r"^HTTP/[0-9.]+ 403")
     assert not refused.value.said("queued for merging")
     assert capfd.readouterr() == (
