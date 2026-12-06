@@ -597,8 +597,7 @@ def test_a_workspace_manifest_reaches_every_cargo_call(
     """`workspace` at a manifest: the fetch, the graph and each compile name it."""
     planted.plant(PLAIN, planned_as(CHECK))
     planted.enter(monkeypatch)
-    status, checked = msrv_lint.workspace("fuzz/Cargo.toml", b"[]")
-    assert (status, checked) == (0, 1)
+    assert msrv_lint.workspace("fuzz/Cargo.toml", b"[]") == 1
     at = "--manifest-path fuzz/Cargo.toml"
     logged = planted.logged()
     assert f"cargo fetch --locked {at}" == logged[0]
@@ -866,4 +865,4 @@ def test_a_line_is_flushed_before_any_command_writes(
 
 def test_no_root_is_green_with_nothing_compiled() -> None:
     """No workspace to run: status 0, no group."""
-    assert msrv_lint.every_root([], b"[]") == (0, 0)
+    assert msrv_lint.every_root([], b"[]") == 0
