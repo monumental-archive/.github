@@ -29,15 +29,18 @@ UNTIDY = (
     "lint:go-tidy: {} does not match the source — apply the diff above\n"
     "  mise run fix:go-tidy\n"
 )
-# The planted go: log where it ran and its arguments, then in the module
-# RED_IN names (a path from the tree's top) print a diff and exit 1.
+# The planted go: log where it ran and its arguments, then in each module
+# RED_IN names (paths from the tree's top, space-separated) print a diff
+# and exit 1.
 GO = """#!{sh}
 here=$(pwd -P)
 printf '%s|%s\\n' "$here" "$*" >> "{log}"
-[ "$here" != "$(cd "$TOP/${{RED_IN:-none}}" 2> /dev/null && pwd -P)" ] || {{
-  printf '%s' '{diff}'
-  exit 1
-}}
+for red in $RED_IN; do
+  [ "$here" != "$(cd "$TOP/$red" 2> /dev/null && pwd -P)" ] || {{
+    printf '%s' '{diff}'
+    exit 1
+  }}
+done
 """
 
 
@@ -131,14 +134,15 @@ def test_every_module_is_checked_in_its_directory(
     ]
 
 
-def test_the_first_untidy_module_is_red_under_its_diff(
+def test_every_untidy_module_is_named_under_its_diff(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Go's diff, then the finding naming the manifest; nothing after it runs."""
+    """Each untidy module's diff and finding; every module runs; red once."""
     tree.track("a/go.mod", "b/go.mod", "c/go.mod")
-    monkeypatch.setenv("RED_IN", "b")
-    assert judged(capfd) == (1, DIFF, UNTIDY.format("b/go.mod"))
-    assert [run.split("|")[0] for run in tree.runs()] == ["./a", "./b"]
+    monkeypatch.setenv("RED_IN", "a c")
+    expected = UNTIDY.format("a/go.mod") + UNTIDY.format("c/go.mod")
+    assert judged(capfd) == (1, DIFF + DIFF, expected)
+    assert [run.split("|")[0] for run in tree.runs()] == ["./a", "./b", "./c"]
 
 
 def test_an_untidy_root_module_is_named_as_go_mod(

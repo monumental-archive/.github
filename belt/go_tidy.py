@@ -5,8 +5,9 @@ this is the two bodies' logic (#2191). The task files skip when no
 go.mod is tracked; the modules and the missing-go red are
 belt/go_modules.py's. Each module runs `go mod tidy -diff` in its
 own directory, which prints the diff tidy would apply and exits
-non-zero when there is one, writing nothing; the first untidy module
-is red, and green counts the modules.
+non-zero when there is one, writing nothing; every module is judged,
+each untidy one named under its diff and the run red once, and green
+counts the modules.
 
 `--fix` runs `go mod tidy` in each module instead. tidy has no
 finding to leave, so any non-zero is a failure, and a failure ends the
@@ -61,6 +62,7 @@ def main(argv: list[str]) -> int:
     status, directories = go_modules.found()
     if status:
         return status
+    red = False
     for directory in directories:
         if args.fix:
             status = tidy(directory)
@@ -73,7 +75,9 @@ def main(argv: list[str]) -> int:
                 f"{manifest} does not match the source — apply the diff above",
                 ["mise run fix:go-tidy"],
             )
-            return 1
+            red = True
+    if red:
+        return 1
     if not args.fix:
         print(f"lint:go-tidy: {len(directories)} module(s) match their source")
     return 0
