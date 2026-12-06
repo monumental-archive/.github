@@ -3,7 +3,8 @@
 The sign.yml@<sha> `uses:` lines are the one statement of the signer
 identity; everything that needs it derives from them at run time. The
 task's comment in mise/config.toml has the history (#296, #314, #316);
-this is its logic (#1911). In order, each red on its own:
+this is its logic (#1911). Each of these found is said, and the run is
+red once:
 
   a hand-written `--signer-digest <40-hex>` literal on any line (#314
   finding 1): nothing bumps it, so it drifts from the pin;
@@ -11,15 +12,17 @@ this is its logic (#1911). In order, each red on its own:
   a workflow reads security/signer.pin on a non-comment line;
   the signer is pinned at more than one digest: a partial bump.
 
-No signer reference at all is a skip, said by name.
+With none of these, no signer reference at all is a skip, said by
+name.
 
 Usage:
   belt signer-pin OWNER/REPO SIGNER-WORKFLOW WORKFLOW...
 
 OWNER/REPO is the canon and SIGNER-WORKFLOW the signer's workflow path,
 both from security/identity.toml, read by the task. Each workflow is
-read as UTF-8, strictly. Exit 0 with one line, 1 with the finding, 2 on
-a usage or read error. Stdlib only.
+read as UTF-8, strictly. Exit 0 with one line, 1 with the findings, 2
+on a usage error or with every workflow that cannot be read named.
+Stdlib only.
 """
 
 from __future__ import annotations
@@ -127,6 +130,7 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
         0 when they agree or there are none, EXIT_RED otherwise.
 
     """
+    red = False
     found = literals(texts)
     if found:
         findings.finding(
@@ -139,7 +143,7 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
                 "($/.github/actions/verify-signed from a canon-owned workflow)",
             ],
         )
-        return EXIT_RED
+        red = True
     # Asked of git, never the directory: an untracked copy is no
     # second statement (#2013).
     if tracked.has(PIN_FILE, root=Path.cwd()):
@@ -162,7 +166,7 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
                 ),
             ],
         )
-        return EXIT_RED
+        red = True
     reading = readers(texts)
     if reading:
         findings.finding(
@@ -171,11 +175,8 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
             " deleted (#316 finding 2) — derive from the sign.yml uses: pin"
             f" instead:{'\n'.join(reading)}",
         )
-        return EXIT_RED
+        red = True
     pinned = refs(texts, signer)
-    if not pinned:
-        print("lint:signer-pin: no signer references, skipped")
-        return 0
     if len(pinned) > 1:
         findings.finding(
             "",
@@ -189,7 +190,12 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
                 ),
             ],
         )
+        red = True
+    if red:
         return EXIT_RED
+    if not pinned:
+        print("lint:signer-pin: no signer references, skipped")
+        return 0
     print(f"lint:signer-pin: all signer references agree on {pinned[0].split('@')[-1]}")
     return 0
 
@@ -207,7 +213,7 @@ def main(argv: list[str]) -> int:
 
     Returns:
         0 when they hold, EXIT_RED on a violation, EXIT_ERROR on a
-        usage or read error.
+        usage error or once every unreadable workflow is named.
 
     """
     # `belt identity` names a missing field on stderr and prints nothing, so
@@ -223,10 +229,15 @@ def main(argv: list[str]) -> int:
     if not args.signer:
         parser.error("the signer workflow is empty")
     texts: dict[str, list[str]] = {}
+    unreadable = False
     for name in args.workflows:
         try:
             texts[name] = lines_of(read(Path(name)))
         except ValueError as err:
             findings.finding("", str(err))
-            return EXIT_ERROR
+            unreadable = True
+    # The digests agree across every workflow, so one unread leaves
+    # nothing whole to judge.
+    if unreadable:
+        return EXIT_ERROR
     return judge(args.canon, args.signer, texts)
