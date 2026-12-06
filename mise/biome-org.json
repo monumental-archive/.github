@@ -80,7 +80,7 @@
         "noMagicArrayFlatDepth": "on",
         "noMapSpread": "off",
         "noMeaninglessVoidOperator": "on",
-        "noMisleadingReturnType": "on",
+        "noMisleadingReturnType": "off",
         "noMismatchedMapKey": "on",
         "noMisplacedListElements": "on",
         "noMissingScssInterpolation": "on",
