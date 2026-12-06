@@ -177,35 +177,40 @@ class Tally:
 
 
 def verdict(tally: Tally, label: str) -> int:
-    """Say the totals, or each refusal as a finding.
+    """Say the totals, or each refusal and any survivor as a finding.
+
+    A refusal leaves the population unknown, so what only the whole
+    population can say (not adopted, no mutant, the totals) is said
+    only past none; a survivor in a shard that reported is red
+    whatever else is.
 
     Returns:
         0 when green or not adopted, else 1.
 
     """
     lang, n = tally.language, tally.n
-    if tally.refusals:
-        for refusal in tally.refusals:
-            findings.finding(lang, refusal)
-        return EXIT_RED
-    if not tally.judged:
-        print(f"{label}: not adopted, skipped in all {n} shards", flush=True)
-        return 0
-    if not tally.mutants:
-        findings.finding(
-            lang, f"no shard mutated anything — across {n} shards, 0 mutants"
-        )
-        return EXIT_RED
-    print(
-        f"{label}: across {n} shards: {tally.mutants} mutants,"
-        f" {tally.killed} killed, {tally.survived} survived,"
-        f" {tally.excluded} excluded",
-        flush=True,
-    )
+    red = bool(tally.refusals)
+    for refusal in tally.refusals:
+        findings.finding(lang, refusal)
+    if not red:
+        if not tally.judged:
+            print(f"{label}: not adopted, skipped in all {n} shards", flush=True)
+        elif not tally.mutants:
+            findings.finding(
+                lang, f"no shard mutated anything — across {n} shards, 0 mutants"
+            )
+            red = True
+        else:
+            print(
+                f"{label}: across {n} shards: {tally.mutants} mutants,"
+                f" {tally.killed} killed, {tally.survived} survived,"
+                f" {tally.excluded} excluded",
+                flush=True,
+            )
     if tally.survived:
         findings.finding(lang, "red — the survivors are named in their shards' logs")
-        return EXIT_RED
-    return 0
+        red = True
+    return EXIT_RED if red else 0
 
 
 def main(argv: list[str]) -> int:
