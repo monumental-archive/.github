@@ -215,6 +215,10 @@ class Args(argparse.Namespace):
 def main(argv: list[str]) -> int:
     """Walk every workflow named and judge its local call sites.
 
+    A workflow that cannot be read is red by name and stops only its
+    own walk: the readable ones are still judged before the one red
+    (#2500).
+
     Returns:
         0 when every universal key is forwarded, else EXIT_RED.
 
@@ -229,22 +233,24 @@ def main(argv: list[str]) -> int:
         print(f"{TASK}: no workflows, skipped")
         return 0
     texts: dict[str, str] = {}
+    refused = False
     for name in args.workflows:
         try:
             texts[name] = Path(name).read_bytes().decode("utf-8", "surrogateescape")
         except OSError as err:
             findings.finding("", f"{name}: cannot be read: {err.strerror}")
-            return EXIT_RED
-    if not any(f"uses: {LOCAL}" in text for text in texts.values()):
-        print(f"{TASK}: no local reusable-workflow callers, skipped")
-        return 0
+            refused = True
+    called = any(f"uses: {LOCAL}" in text for text in texts.values())
     walk = Walk()
     for name, text in texts.items():
         read(walk, name, text)
     found = judge(walk)
     for subject, message in found:
         findings.finding(subject, message)
-    if found:
+    if refused or found:
         return EXIT_RED
+    if not called:
+        print(f"{TASK}: no local reusable-workflow callers, skipped")
+        return 0
     print(f"{TASK}: every universal input is forwarded at every local call site")
     return 0
