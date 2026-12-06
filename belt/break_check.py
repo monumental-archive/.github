@@ -344,6 +344,10 @@ def judge(cargo: str, scratch: Path) -> int:
 def main(argv: list[str]) -> int:
     """Hold the pull request in the environment to what it breaks.
 
+    The title is read first: a declared break ends the run before git or
+    cargo is needed. A HEAD that is not a merge commit and a missing
+    cargo are each named, both in one run.
+
     Returns:
         0 when declared, or nothing broke undeclared; 1 when red; cargo's
         own status when it cannot read a workspace.
@@ -372,10 +376,10 @@ def main(argv: list[str]) -> int:
             " request's merge commit, whose first parent is the base it is"
             " measured against",
         )
-        return 1
     cargo = shutil.which("cargo")
     if cargo is None:
         findings.finding("", NO_CARGO)
+    if count != MERGE_PARENTS or cargo is None:
         return 1
     with tempfile.TemporaryDirectory() as scratch:
         return judge(cargo, Path(scratch))
