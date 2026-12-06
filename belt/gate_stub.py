@@ -15,8 +15,9 @@ held to three requirements, each red with its own message:
   trailing comment dropped, is exactly the wanted one; no line of
   either is red too.
 
-The wanted text is fix:gate-stub's, imported from belt/gate_stub_fix.py,
-so the lint and its write-mode sibling hold one text.
+The wanted text and the reading of a line are fix:gate-stub's, imported
+from belt/gate_stub_fix.py, so the lint and its write-mode sibling hold
+one text and see each line alike (#2496).
 
 Usage:
   belt gate-stub OWNER/REPO WORKFLOW...
@@ -37,15 +38,11 @@ from belt.arguments import repository
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# grep's [[:space:]] within one line.
-BLANKS = " \t\r\f\v"
-SPACE = f"[{BLANKS}]"
-PULL_REQUEST = re.compile(rf"^{SPACE}*pull_request")
+SPACE = gate_stub_fix.SPACE
 EDITED = re.compile(rf"^{SPACE}*-{SPACE}*edited|types:[^#]*\bedited\b")
 MERGE_GROUP = re.compile(rf"^{SPACE}+merge_group:")
 GROUP = re.compile(rf"^{SPACE}*group:")
 CANCEL = re.compile(rf"^{SPACE}*cancel-in-progress:")
-WANT_CANCEL = f"cancel-in-progress: {gate_stub_fix.CANCEL}"
 
 
 def read(path: Path) -> list[str]:
@@ -65,16 +62,6 @@ def read(path: Path) -> list[str]:
         raise ValueError(msg) from err
 
 
-def bare(line: str) -> str:
-    """Drop a line's indent, a trailing comment and trailing blanks, as sed did.
-
-    Returns:
-        The line as compared.
-
-    """
-    return re.sub(rf"{SPACE}+#.*", "", line.lstrip(BLANKS)).rstrip(BLANKS)
-
-
 def grouped(lines: list[str]) -> bool:
     """Judge the concurrency lines of one caller.
 
@@ -84,27 +71,12 @@ def grouped(lines: list[str]) -> bool:
 
     """
     groups = [line for line in lines if GROUP.search(line)]
-    cancels = [bare(line) for line in lines if CANCEL.search(line)]
+    cancels = [line for line in lines if CANCEL.search(line)]
     return (
         bool(groups)
         and bool(cancels)
-        and all(gate_stub_fix.KEY in line for line in groups)
-        and all(line == WANT_CANCEL for line in cancels)
-    )
-
-
-def caller(lines: list[str], canon: str) -> bool:
-    """Say whether a workflow is a gate caller.
-
-    Returns:
-        True when it calls the canon's ci.yml and runs on pull_request.
-
-    """
-    uses = re.compile(
-        rf"uses:{SPACE}*({re.escape(canon)}/|\./)\.github/workflows/ci\.ya?ml"
-    )
-    return any(uses.search(line) for line in lines) and any(
-        PULL_REQUEST.search(line) for line in lines
+        and all(gate_stub_fix.right("group", line) for line in groups)
+        and all(gate_stub_fix.right("cancel-in-progress", line) for line in cancels)
     )
 
 
@@ -192,7 +164,7 @@ def main(argv: list[str]) -> int:
         except ValueError as err:
             findings.finding("", str(err))
             return EXIT_ERROR
-        if not caller(lines, args.canon):
+        if not gate_stub_fix.caller(lines, args.canon):
             continue
         if not any(EDITED.search(line) for line in lines):
             bad += f" {name}"

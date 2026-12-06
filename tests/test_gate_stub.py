@@ -555,12 +555,16 @@ def test_a_workflow_that_is_not_a_gate_caller_is_not_touched(
     assert after == other
 
 
-# A block whose lines the lint takes, in forms other than the wanted ones.
+# A block whose lines the lint takes, in forms other than the wanted ones:
+# the key inside another group, and a cancel line with trailing blanks.
 OTHER_FORMS = (
     "concurrency:\n"
     "  group: ci-${{ " + gate_stub_fix.KEY + " }}\n"
-    "  cancel-in-progress:   ${{ github.event_name == 'pull_request' }}\n"
+    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }} \t\n"
 )
+# The fixer reads a line as its lint does (#2496): a group whose key is
+# only in its comment passes, and a cancel spaced apart does not.
+KEY_IN_COMMENT = "concurrency:\n  group: x # " + gate_stub_fix.KEY + "\n" + CANCEL
 TAB_GROUP = GROUP.replace("  ", "\t", 1)
 TAB_CANCEL = CANCEL.replace("  ", "\t", 1)
 
@@ -604,6 +608,12 @@ TAB_CANCEL = CANCEL.replace("  ", "\t", 1)
             id="a tab indent, a comment and a blank line inside",
         ),
         pytest.param(OTHER_FORMS, OTHER_FORMS, id="right lines in another form"),
+        pytest.param(KEY_IN_COMMENT, KEY_IN_COMMENT, id="the key in a comment"),
+        pytest.param(
+            "concurrency:\n" + GROUP + CANCEL.replace(": ", ":   "),
+            "concurrency:\n" + GROUP + CANCEL,
+            id="a cancel spaced apart",
+        ),
         pytest.param(
             "env:\n  group: x\nconcurrency:\n" + GROUP + CANCEL,
             "env:\n  group: x\nconcurrency:\n" + GROUP + CANCEL,
@@ -669,3 +679,20 @@ def test_the_fixer_refuses_a_bad_call(
         "usage: belt gate-stub-fix [-h] OWNER/REPO [WORKFLOW ...]\n"
         f"belt gate-stub-fix: error: {error}\n"
     )
+
+
+def test_a_caller_is_read_as_the_lint_reads_it(
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    track: support.Track,
+    caller: Callable[[str], Path],
+    task_run: support.TaskRunner,
+) -> None:
+    """A form feed after `uses:` is a blank to the lint, so to the fixer (#2496)."""
+    workflow = planted(GROUP, PRE_1617_GROUP).replace("uses: ", "uses:\f")
+    assert lint(workflow, env=env, track=track, task_run=task_run).returncode == 1
+    gate = caller(workflow)
+    status = gate_stub_fix.main([CANON_NAME, ".github/workflows/gate.yml"])
+    _out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert gate.read_text() == STUB.replace("uses: ", "uses:\f")

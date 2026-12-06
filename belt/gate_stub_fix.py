@@ -17,9 +17,12 @@ someone's workflow is a decision, not a rewrite. That is said, not a
 finding, and the status is 0: lint:gate-stub reds the absent lines,
 and a fixer leaves what it cannot write to its lint (#2496).
 
-The wanted text is the lint's, restated; the rows in
-tests/test_gate_stub.py run this helper and then the lint on its output,
-so the two cannot drift apart.
+The wanted text, and the reading of a line (which workflow is a caller,
+which concurrency line is already right), are this module's, and
+lint:gate-stub imports them: the fixer sees each line exactly as its
+lint does, so what it leaves is what the lint reports (#2496). The rows
+in tests/test_gate_stub.py run this helper and then the lint on its
+output.
 """
 
 import argparse
@@ -34,35 +37,55 @@ KEY = "github.event.pull_request.number || format('{0}-{1}', github.ref, github.
 GROUP = "${{ github.workflow }}-${{ " + KEY + " }}"
 CANCEL = "${{ github.event_name == 'pull_request' }}"
 
+WANT_CANCEL = f"cancel-in-progress: {CANCEL}"
+
+# grep's [[:space:]] within one line, as the lint has always read it.
+BLANKS = " \t\r\f\v"
+SPACE = f"[{BLANKS}]"
+PULL_REQUEST = re.compile(rf"^{SPACE}*pull_request")
 BLOCK = re.compile(r"^concurrency:[ \t]*(#.*)?$")
 LINE = re.compile(
-    r"^(?P<indent>[ \t]+)(?P<key>group|cancel-in-progress):"
-    r"(?P<value>[^#\n]*?)(?P<comment>[ \t]+#[^\n]*)?$",
+    rf"^(?P<indent>{SPACE}+)(?P<key>group|cancel-in-progress):"
+    rf".*?(?P<comment>{SPACE}+#.*)?$",
 )
-PULL_REQUEST = re.compile(r"^[ \t]*pull_request", re.MULTILINE)
 
 
-def is_caller(text: str, canon: str) -> bool:
-    """Say whether a workflow is a gate caller the lint judges.
+def caller(lines: list[str], canon: str) -> bool:
+    """Say whether a workflow is a gate caller.
 
     Returns:
         True when it calls the canon's ci.yml and runs on pull_request.
 
     """
-    uses = rf"uses:[ \t]*({re.escape(canon)}/|\./)\.github/workflows/ci\.ya?ml"
-    return bool(re.search(uses, text)) and bool(PULL_REQUEST.search(text))
+    uses = re.compile(
+        rf"uses:{SPACE}*({re.escape(canon)}/|\./)\.github/workflows/ci\.ya?ml"
+    )
+    return any(uses.search(line) for line in lines) and any(
+        PULL_REQUEST.search(line) for line in lines
+    )
 
 
-def right(key: str, value: str) -> bool:
-    """Say whether one line's value is already the wanted one.
+def bare(line: str) -> str:
+    """Drop a line's indent, a trailing comment and trailing blanks, as sed did.
 
     Returns:
-        True for a group carrying the key, or the exact cancel expression.
+        The line as compared.
+
+    """
+    return re.sub(rf"{SPACE}+#.*", "", line.lstrip(BLANKS)).rstrip(BLANKS)
+
+
+def right(key: str, line: str) -> bool:
+    """Say whether one concurrency line is already a wanted one.
+
+    Returns:
+        True for a group line carrying the key anywhere, its comment
+        included, or a cancel line that is the wanted one once bare.
 
     """
     if key == "group":
-        return KEY in value
-    return value.strip() == CANCEL
+        return KEY in line
+    return bare(line) == WANT_CANCEL
 
 
 def wanted(key: str) -> str:
@@ -103,7 +126,7 @@ def fix(text: str) -> str | None:
         key = match["key"]
         seen.add(key)
         indent = match["indent"]
-        if not right(key, match["value"]):
+        if not right(key, lines[i].removesuffix("\n")):
             comment = match["comment"] or ""
             lines[i] = f"{indent}{key}: {wanted(key)}{comment}\n"
     missing = [
@@ -144,7 +167,7 @@ def main(argv: list[str]) -> int:
     refused = []
     for path in map(Path, args.files):
         text = path.read_text()
-        if not is_caller(text, args.canon):
+        if not caller(text.split("\n"), args.canon):
             continue
         new = fix(text)
         if new is None:
