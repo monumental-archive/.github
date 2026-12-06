@@ -26,7 +26,7 @@ Exit 0 with one summary line on stdout when every pinned tool has a
 lock entry, or on a skip. Exit 1 with a finding when one has none, or
 when the config pins no tool at all: a check that checked nothing does
 not pass. Exit 2 when the config or the lock is not TOML, or its
-`tools` is not a table.
+`tools` is not a table; when both are, each is named.
 """
 
 import argparse
@@ -68,18 +68,20 @@ def main(argv: list[str]) -> int:
     if found is None:
         return 0
     config, lock = found
-    path = config
-    try:
-        pinned = tools_of(config)
-        path = lock
-        locked = set(tools_of(lock))
-    except UndecodableError as err:
-        findings.finding(
-            "",
-            f"cannot read {path} — {err}",
-            ["a file this cannot read is not one it may pass"],
-        )
+    tools: dict[pathlib.Path, list[str]] = {}
+    for path in (config, lock):
+        try:
+            tools[path] = tools_of(path)
+        except UndecodableError as err:
+            findings.finding(
+                "",
+                f"cannot read {path} — {err}",
+                ["a file this cannot read is not one it may pass"],
+            )
+    if config not in tools or lock not in tools:
         return 2
+    pinned = tools[config]
+    locked = set(tools[lock])
     if not pinned:
         findings.finding("", f"no tools parsed from {config}")
         return 1

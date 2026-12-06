@@ -251,6 +251,26 @@ def test_a_file_it_cannot_read_is_refused_by_name(
     assert err[0].startswith(f"{TASK}: {said}"), err
 
 
+def test_a_config_and_a_lock_it_cannot_read_are_both_named(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An unreadable config does not hide an unreadable lock: both, one exit 2."""
+    tree.plant({"mise.toml": "tools = 1\n", "mise.lock": "tools = 1\n"})
+    same(
+        lint(capfd),
+        (
+            REFUSED,
+            [],
+            [
+                f"{TASK}: cannot read mise.toml — tools is not an object",
+                UNREADABLE,
+                f"{TASK}: cannot read mise.lock — tools is not an object",
+                UNREADABLE,
+            ],
+        ),
+    )
+
+
 def test_toolbelt_lock_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> None:
     """An argument: argparse's usage error."""
     with pytest.raises(SystemExit) as raised:
