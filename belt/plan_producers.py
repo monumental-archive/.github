@@ -393,6 +393,10 @@ class Args(argparse.Namespace):
 def main(argv: list[str]) -> int:
     """Run the check over the tracked policy and workflows.
 
+    The join needs the policy and every workflow: a file it could not
+    read would show as a missing producer. So every input that does
+    not read is said first, each by name, and red once (#2500).
+
     Returns:
         0 when every planned obligation has its producer and every producer
         its obligation, 1 otherwise.
@@ -403,24 +407,27 @@ def main(argv: list[str]) -> int:
     parser.add_argument("workflows", nargs="*", type=Path)
     args = parser.parse_args(argv, namespace=Args())
 
+    policy: Policy | None = None
     try:
         document = decoded.load_json(args.policy.read_bytes())
     except (OSError, decoded.UndecodableError) as bad:
         writer.finding("", f"{args.policy} does not read as JSON", [str(bad)])
-        return 1
-    try:
-        policy = read_policy(document)
-    except decoded.UndecodableError as bad:
-        writer.finding(str(args.policy), str(bad))
-        return 1
+    else:
+        try:
+            policy = read_policy(document)
+        except decoded.UndecodableError as bad:
+            writer.finding(str(args.policy), str(bad))
 
     files: dict[str, str] = {}
+    unread = False
     for path in args.workflows:
         try:
             files[str(path)] = path.read_text(encoding="utf-8")
         except OSError as bad:
             writer.finding("", f"{path} does not read", [str(bad)])
-            return 1
+            unread = True
+    if policy is None or unread:
+        return 1
 
     declared = obligations(policy)
     if not declared:
