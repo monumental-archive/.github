@@ -401,14 +401,21 @@ def test_lint_msrv_red_compile_says_the_rule_and_keeps_its_status(
     """A red compile at the derived number runs item 4's remedy (#1850).
 
     From msrv_lint.py's `check` (#1911; the body's EXIT trap before
-    it), for the group that failed and no other, and
-    the task exits with cargo's own status rather than the remedy's.
+    it), for each group that failed: a red group stops none after it
+    (#2500), and the task exits with cargo's own status rather than the
+    remedy's.
     """
     two_extensions.env["PLANT_CHECK_FAILS"] = "1"
     status, out, err = two_extensions.run_task("lint:msrv", monkeypatch, capfd)
     assert status == support.CARGO_FAILED, err
     failed = [line for line in two_extensions.logged() if line.startswith("failed")]
-    want: list[str] = ["failed 1.82.0 first@0.1.0 --root Cargo.toml"]
+    want = [
+        "failed 1.82.0 first@0.1.0 --root Cargo.toml",
+        "failed 1.82.0 second@0.1.0 --root Cargo.toml",
+    ]
     assert want == failed
-    said = ["lint:msrv: compiling at 1.82.0: first@0.1.0"]
+    said = [
+        "lint:msrv: compiling at 1.82.0: first@0.1.0",
+        "lint:msrv: compiling at 1.82.0: second@0.1.0",
+    ]
     assert said == out.splitlines()
