@@ -409,6 +409,22 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
     assert err == "lint:biome: a.ts: not UTF-8\n"
 
 
+def test_a_file_that_is_not_utf8_does_not_hide_the_next(
+    capfd: pytest.CaptureFixture[str], listed: Callable[[Path, str], None]
+) -> None:
+    """A refused file stops its own scan only; the next is still judged."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "a.ts").write_bytes(b"\xff\n")
+        (root / "b.ts").write_text("// biome-ignore-all x\n")
+        listed(root, "a.ts\0b.ts\0")
+        status = bsup.main([])
+        err = capfd.readouterr().err
+    assert status == 1
+    assert "lint:biome: a.ts: not UTF-8\n" in err
+    assert "  b.ts:1: biome-ignore-all\n" in err
+
+
 def test_a_missing_path_is_passed_over(
     capfd: pytest.CaptureFixture[str], listed: Callable[[Path, str], None]
 ) -> None:
