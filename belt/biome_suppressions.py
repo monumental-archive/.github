@@ -321,10 +321,14 @@ def wide_ignores(path: Path, text: str) -> list[tuple[int, str]]:
 def check(names: list[str]) -> int:
     """Check the named paths and report every wide ignore.
 
+    A file that is not UTF-8 is refused by name and stops only its own
+    scan: every other path is still judged before the one red (#2500).
+
     Returns:
         A process exit status: 0 clean, 1 on any finding or refusal.
 
     """
+    refused = False
     found: list[str] = []
     for name in names:
         path = Path(name)
@@ -334,14 +338,14 @@ def check(names: list[str]) -> int:
             continue
         except UnicodeDecodeError:
             writer.finding(name, "not UTF-8")
-            return 1
+            refused = True
+            continue
         ignores = wide_ignores(path, text)
         found.extend(f"{name}:{line}: {form}" for line, form in ignores)
-    if not found:
-        return 0
-    writer.finding("", HEAD, found)
-    writer.finding("", "suppress one line, or change the config", REMEDY)
-    return 1
+    if found:
+        writer.finding("", HEAD, found)
+        writer.finding("", "suppress one line, or change the config", REMEDY)
+    return int(refused or bool(found))
 
 
 def main(argv: list[str]) -> int:
