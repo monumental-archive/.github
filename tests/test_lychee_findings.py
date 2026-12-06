@@ -93,7 +93,7 @@ def records(file: Path) -> list[dict[str, object]]:
         return []
     return [
         decoded.as_object(decoded.load_json(line), "a record")
-        for line in file.read_text().splitlines()
+        for line in file.read_bytes().splitlines()
     ]
 
 
@@ -275,7 +275,9 @@ def one(**fields: object) -> bytes:
         The document's bytes.
 
     """
-    return json.dumps({"error_map": {"a.md": [fields]}}).encode()
+    entries: list[object] = [fields]
+    report: dict[str, object] = {"error_map": {"a.md": entries}}
+    return json.dumps(report).encode()
 
 
 LINE = {"line": 3}
@@ -296,7 +298,8 @@ GONE = {"text": NOT_FOUND}
             id="entry",
         ),
         pytest.param(
-            one(status=GONE, span=LINE), "error_map[a.md][0]: url is not a string",
+            one(status=GONE, span=LINE),
+            "error_map[a.md][0]: url is not a string",
             id="url",
         ),
         pytest.param(

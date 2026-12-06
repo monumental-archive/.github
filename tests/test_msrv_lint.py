@@ -42,7 +42,7 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from collections.abc import Set as AbstractSet
 
 # The calls and lines rows count: a run that registers nothing, and one
@@ -57,7 +57,6 @@ MISE_FAILED = 3
 
 BELT = support.MISE
 TASK = "lint:msrv"
-GIT = support.tool("git")
 
 CARGO_STUB = r"""#!/usr/bin/env bash
 line="cargo $*"
@@ -89,7 +88,7 @@ def pinned(majors: str, text: str) -> list[str] | None:
         `pgrx-postgres`.
 
     """
-    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
+    with Path(os.environ["PLANT_LOG"]).open("a") as log:
         log.write(f"belt pgrx-postgres --majors {majors} <{text.rstrip()}>\n")
     if os.environ.get("PLANT_FAIL") == "pgrx-postgres":
         return None
@@ -106,7 +105,7 @@ def checked(majors: str, _env: object) -> dict[str, str]:
         pgrx_env.RefusedError: PLANT_FAIL names the check.
 
     """
-    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
+    with Path(os.environ["PLANT_LOG"]).open("a") as log:
         log.write(f"prepare {majors}\n")
     if os.environ.get("PLANT_FAIL") == "prepare":
         raise pgrx_env.RefusedError
@@ -176,7 +175,7 @@ class Planted:
             "mise": MISE_STUB,
         }.items():
             stub = self.bins / name
-            stub.write_text(text, encoding="utf-8")
+            stub.write_text(text)
             stub.chmod(0o755)
         self.belt = self.plant_belt(self.tmp / "belt")
         self.log = self.tmp / "log"
@@ -201,8 +200,8 @@ class Planted:
     def manifests(self, fuzz: str) -> None:
         """Write the tree's root manifest and fuzz/Cargo.toml."""
         (self.tree / "fuzz").mkdir(parents=True, exist_ok=True)
-        (self.tree / "Cargo.toml").write_text(WORKSPACE, encoding="utf-8")
-        (self.tree / "fuzz" / "Cargo.toml").write_text(fuzz, encoding="utf-8")
+        (self.tree / "Cargo.toml").write_text(WORKSPACE)
+        (self.tree / "fuzz" / "Cargo.toml").write_text(fuzz)
 
     def plant(self, surface: list[gate_surface.Crate], plan: msrv_plan.Plan) -> None:
         """Hold the surface gate_surface.py answers and msrv_plan.py's plan."""
@@ -211,7 +210,7 @@ class Planted:
 
     def log_line(self, line: str) -> None:
         """Append one line to the stubs' log."""
-        with self.log.open("a", encoding="utf-8") as log:
+        with self.log.open("a") as log:
             log.write(f"{line}\n")
 
     def checks(
@@ -293,7 +292,7 @@ class Planted:
             One line per call, in order.
 
         """
-        text = self.log.read_text(encoding="utf-8")
+        text = self.log.read_text()
         return text.replace(str(self.belt), "<belt>").splitlines()
 
 
@@ -547,7 +546,7 @@ def test_each_step_that_fails_stops_the_run_with_its_status(
         "plan": (1, 5),
     }
     for step, (code, calls) in rows.items():
-        planted.log.write_text("", encoding="utf-8")
+        planted.log.write_text("")
         planted.env["PLANT_FAIL"] = step
         planted.enter(monkeypatch)
         status = msrv_lint.main([])
@@ -583,7 +582,7 @@ def test_a_failed_registration_stops_before_any_compile(
     """A refused check is 1, the Postgres check's its own; nothing compiled."""
     step, code, last = row
     planted.plant(PLAIN + EXTENSION, planned_as(PG_CHECK))
-    planted.log.write_text("", encoding="utf-8")
+    planted.log.write_text("")
     planted.env["PLANT_FAIL"] = step
     planted.enter(monkeypatch)
     status = msrv_lint.main([])
@@ -598,7 +597,7 @@ def test_a_workspace_manifest_reaches_every_cargo_call(
     """`workspace` at a manifest: the fetch, the graph and each compile name it."""
     planted.plant(PLAIN, planned_as(CHECK))
     planted.enter(monkeypatch)
-    status, checked = msrv_lint.workspace("fuzz/Cargo.toml", "[]")
+    status, checked = msrv_lint.workspace("fuzz/Cargo.toml", b"[]")
     assert (status, checked) == (0, 1)
     at = "--manifest-path fuzz/Cargo.toml"
     logged = planted.logged()
@@ -651,7 +650,7 @@ def test_a_tree_whose_roots_cannot_be_named_is_red(
     said = capfd.readouterr().out.splitlines()
     assert (status, said) == (1, NONE)
     assert planted.logged() == [PINS]
-    planted.log.write_text("", encoding="utf-8")
+    planted.log.write_text("")
     planted.env["PLANT_FAIL"] = "mise-rust"
     planted.enter(monkeypatch, roots=None)
     assert msrv_lint.main([]) == MISE_FAILED
@@ -786,7 +785,6 @@ def run_body(
         env=env() | overrides | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
@@ -801,7 +799,7 @@ def test_no_cargo_toml_tracked_is_skipped(
     """
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
-        subprocess.run([GIT, "init", "-q", tmp], check=True, env=env())
+        subprocess.run(["git", "init", "-q", tmp], check=True, env=env())
         overrides = {
             "ORG_BELT_DIR": str(BELT),
             "ORG_PYTHON": str(support.tool("python3")),
@@ -821,9 +819,9 @@ def test_the_body_starts_the_helper_which_exits_with_its_status(
     """A tracked Cargo.toml, no cargo and no mise: both findings and 1."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
-        subprocess.run([GIT, "init", "-q", tmp], check=True, env=env())
-        (tree / "Cargo.toml").write_text("", encoding="utf-8")
-        subprocess.run([GIT, "-C", tmp, "add", "Cargo.toml"], check=True, env=env())
+        subprocess.run(["git", "init", "-q", tmp], check=True, env=env())
+        (tree / "Cargo.toml").write_text("")
+        subprocess.run(["git", "-C", tmp, "add", "Cargo.toml"], check=True, env=env())
         bins = tree.parent / f"{tree.name}-bin"
         bins.mkdir()
         for tool in ("git", "bash", "dirname", "cat", "mktemp", "rm"):
@@ -837,3 +835,35 @@ def test_the_body_starts_the_helper_which_exits_with_its_status(
         done = run_body(tree, overrides, env=env, task_run=task_run)
     want = f"lint:msrv: {rust_task.NO_CARGO}\nlint:msrv: {msrv_lint.NO_MISE}\n"
     assert (1, "", want) == (done.returncode, done.stdout, done.stderr)
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        msrv_lint.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt msrv-lint [-h]",
+        "",
+        "Run the body after the task's guard",
+    ]
+
+
+def test_a_line_is_flushed_before_any_command_writes(
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """The task's line reaches the stream before cargo's own output."""
+    out = flushed()
+    msrv_lint.say("compiling")
+    assert out.at == ["lint:msrv: compiling\n"]
+
+
+def test_no_root_is_green_with_nothing_compiled() -> None:
+    """No workspace to run: status 0, no group."""
+    assert msrv_lint.every_root([], b"[]") == (0, 0)

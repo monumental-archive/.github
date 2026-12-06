@@ -478,9 +478,7 @@ def test_a_repository_that_is_not_the_canon_imports_the_typed_fixture(
     """
     tree = row.plant(floor=False)
     (tree / "tests").mkdir()
-    (tree / "tests" / "test_typed.py").write_text(
-        TYPED_TESTS.format(mark=mark)
-    )
+    (tree / "tests" / "test_typed.py").write_text(TYPED_TESTS.format(mark=mark))
     done = launched(tree, ["pytest", "tests"])
     assert done.returncode == status, done.stdout + done.stderr
     assert said in done.stdout

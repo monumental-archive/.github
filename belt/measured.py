@@ -238,7 +238,7 @@ def pytest_skip(command: list[str]) -> int:
         1 for `pytest …`, 3 for `<python> -m pytest …`, 0 for any other.
 
     """
-    first = os.path.basename(command[0])
+    first = Path(command[0]).name
     if first == "pytest":
         return 1
     python = first in PYTHONS or first.startswith("python3.")
@@ -366,7 +366,7 @@ def measure_go(command: list[str], env: dict[str, str], run: Path) -> None:
         starts = word == "test" and after_go
         ends = word in GO_SPAN_ENDS or word.endswith(";")
         in_test = (in_test or starts) and not ends
-        after_go = os.path.basename(word) == "go"
+        after_go = Path(word).name == "go"
     # GOFLAGS splits on spaces and takes one level of quoting (go help
     # environment), and `-exec` splits its value the same way: the
     # program's words are quoted, so a quote in one cannot be carried.
@@ -426,7 +426,7 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
             raise RustRefusedError(what)
     after_cargo = False
     for word in words(command):
-        base = os.path.basename(word)
+        base = Path(word).name
         if base == "cargo-llvm-cov":
             what = f"{word} is in the test command"
             raise RustRefusedError(what)

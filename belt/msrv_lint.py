@@ -139,9 +139,7 @@ def planned(root: str, listing: bytes) -> tuple[int, msrv_plan.Plan, list[int]]:
     # --all-features, so its own major rides the plan rather than this
     # task guessing.
     pairs, majors = rust_task.pgrx_pairs(gate_surface.surface(document, held))
-    inputs = msrv_plan.Inputs(
-        document, listing.encode(), belt() / "rust-floor.toml", root
-    )
+    inputs = msrv_plan.Inputs(document, listing, belt() / "rust-floor.toml", root)
     try:
         plan = msrv_plan.checks(inputs, held, pairs)
     except msrv_plan.RefusedError:
@@ -183,14 +181,20 @@ def workspace(root: str, listing: bytes) -> tuple[int, int]:
     """
     status, plan, majors = planned(root, listing)
     if status != 0:
-        return status, 0  # pragma: no mutate -- a red root's count is never read: main ends with the status
+        return (
+            status,
+            0,  # pragma: no mutate -- a red root's count is never read: main ends with the status
+        )
     # Only when an extension is in the plan, so a repo without one pays
     # nothing.
     prepared: dict[str, str] = {}
     if any(each.major is not None for each in plan.checks):
         status, prepared = rust_task.register(majors)
         if status != 0:
-            return status, 0  # pragma: no mutate -- a red root's count is never read: main ends with the status
+            return (
+                status,
+                0,  # pragma: no mutate -- a red root's count is never read: main ends with the status
+            )
     return compile_plan(plan, root, prepared)
 
 
@@ -231,9 +235,15 @@ def verified() -> tuple[int, int]:
     # workspace's.
     status, listed = output(["mise", "ls", "rust", "--json"])
     if roots is None:
-        return status or 1, 0  # pragma: no mutate -- a red run's count is never read: main ends with the status
+        return (
+            status or 1,
+            0,  # pragma: no mutate -- a red run's count is never read: main ends with the status
+        )
     if status != 0:
-        return status, 0  # pragma: no mutate -- a red run's count is never read: main ends with the status
+        return (
+            status,
+            0,  # pragma: no mutate -- a red run's count is never read: main ends with the status
+        )
     return every_root(roots, listed.encode())
 
 
