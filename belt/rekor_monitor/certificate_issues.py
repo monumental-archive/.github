@@ -34,7 +34,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings
 
 TARGET = "assert signer-certificates"
 EXIT_ERROR = 2
@@ -100,16 +100,14 @@ def filed_title(index: int) -> re.Pattern[str]:
 def read_report(path: Path) -> Report:
     """Read stele's report file, every finding decoded where it is read.
 
+    No file is no report: `report_of` refuses it as it refuses an empty
+    one.
+
     Returns:
         The report's log and findings.
 
-    Raises:
-        FindingsError: no file, or what `report_of` refuses in it.
-
     """
-    if not path.is_file():
-        raise FindingsError(NO_REPORT)
-    return report_of(path.read_bytes())
+    return report_of(path.read_bytes() if path.is_file() else b"")
 
 
 def report_of(content: bytes) -> Report:
@@ -198,6 +196,21 @@ def one_line(text: str) -> str:
     return " ".join(text.splitlines())
 
 
+def by_condition(findings: list[Finding]) -> dict[str, list[str]]:
+    """Group a certificate's reasons by the condition each failed.
+
+    Returns:
+        Condition to its findings' reasons, each on one line, in report
+        order: the title names the conditions in this order, and the body
+        writes them in it.
+
+    """
+    grouped: dict[str, list[str]] = {}
+    for f in findings:
+        grouped.setdefault(f.assertion, []).append(one_line(f.detail))
+    return grouped
+
+
 def reasons(findings: list[Finding]) -> list[str]:
     """Write one line per failed condition, its findings' reasons joined.
 
@@ -206,12 +219,9 @@ def reasons(findings: list[Finding]) -> list[str]:
         two findings of one condition never read as two conditions (#1557).
 
     """
-    grouped: dict[str, list[str]] = {}
-    for f in findings:
-        grouped.setdefault(f.assertion, []).append(one_line(f.detail))
     return [
         f"- **{one_line(condition)}**: {'; '.join(details)}"
-        for condition, details in grouped.items()
+        for condition, details in by_condition(findings).items()
     ]
 
 
@@ -237,25 +247,20 @@ def body(index: int, findings: list[Finding], log: str, run_url: str) -> str:
     ])
 
 
-def gh(*args: str) -> str:
+def gh(*args: str) -> bytes:
     """Run gh and return its output.
 
     Returns:
-        gh's standard output.
+        gh's standard output, as it came.
 
     Raises:
         FindingsError: gh exited non-zero.
 
     """
-    proc = subprocess.run(
-        [typed_std.on_path("gh"), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc = subprocess.run(["gh", *args], capture_output=True)
     if proc.returncode != 0:
         verb = " ".join(args[:2])
-        detail = proc.stderr.strip() or "no output"
+        detail = proc.stderr.decode().strip() or "no output"
         msg = f"gh {verb} failed (exit {proc.returncode}): {detail}"
         raise FindingsError(msg)
     return proc.stdout
@@ -316,10 +321,7 @@ def file_all(repo: str, report: Report, run_url: str) -> list[str]:
         if existing is not None:
             done.append(f"CT index {index}: already filed as #{existing}")
             continue
-        conditions: list[str] = []
-        for f in found:
-            if f.assertion not in conditions:
-                conditions.append(f.assertion)
+        conditions = list(by_condition(found))
         gh(
             "issue",
             "create",
@@ -346,8 +348,11 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--run-url", required=True)
-    args = parser.parse_args(argv, namespace=Args())
-    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
+    repo = os.environ.get("GITHUB_REPOSITORY")
     if not repo:
         findings.finding("", "GITHUB_REPOSITORY is not set")
         return EXIT_ERROR

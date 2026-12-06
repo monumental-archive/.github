@@ -3,8 +3,9 @@
 The properties of `test_verdict.py`'s fixed rows (#1557):
 
 - R: reading the report never raises, whatever bytes the file holds.
-  The tool has no refusal of its own: a report it cannot read is a
-  `Report` naming why, and the leg is judged red from it. Bytes that
+  The tool has no refusal of its own: a report it cannot read is the
+  reason why, the refusing reader's own words after a fixed prefix, and
+  the leg is judged red from it. Bytes that
   decode to JSON nested past the parser's depth raised RecursionError,
   a traceback, until this file found it.
 - V: the documented table holds for every combination of exit status,
@@ -175,11 +176,15 @@ CLEAN_EXIT: Reported = {
 @example(b"\xff")
 @example(b'{"target": "assert signer-certificates", "facts": [1]}')
 def test_never_raises(content: bytes) -> None:
-    """Only a Report comes back; a report it could not read names why."""
+    """A Report comes back, or why it could not be read, by name."""
     report = verdict.report_of(content)
-    assert isinstance(report, verdict.Report)
-    if report.missing is not None:
-        assert (report.facts, report.findings) == ({}, 0)
+    if isinstance(report, str):
+        named = (
+            verdict.NO_REPORT,
+            f"the report is not stele's {verdict.TARGET} report",
+        )
+        unreadable = report.startswith(f"{verdict.UNREADABLE}: ")
+        assert report in named or unreadable, report
 
 
 # V: the docstring's table, for every combination.
@@ -194,7 +199,7 @@ def test_table_holds(leg: Leg) -> None:
     facts = {"stopped": leg["stopped"]}
     if judged is not None:
         facts["judged"] = judged
-    report = verdict.Report(facts, leg["found"], missing)
+    report = verdict.Report(facts, leg["found"]) if missing is None else missing
     red, why = verdict.judge(code, report, saved=leg["saved"])
     if not code.isdecimal():
         expected = True
