@@ -12,11 +12,11 @@ request.
 THE CHECK. A queue squashes, merges or rebases, and each lands the same
 tree: the pull request's head merged onto the group's base. A squash
 never makes the head an ancestor of the group commit, so the check
-compares TREES: `git merge-tree --write-tree <base> <current head>` must
-equal the group commit's tree. A difference means the pull request
-moved after it was queued, and the step is red with both heads (the
-group's and the pull request's). The queue removes the entry, and the
-next enqueue is built from the real head. A batch needs nothing more:
+compares TREES: `git merge-tree <base> <current head>` must equal the
+group commit's tree. A difference means the pull request moved after it
+was queued, and the step is red with both heads (the group's and the
+pull request's). The queue removes the entry, and the next enqueue is
+built from the real head. A batch needs nothing more:
 each entry has its own queue ref and run, and its base is the entry
 ahead of it, which is what `base_sha` says.
 
@@ -54,14 +54,11 @@ import argparse
 import base64
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
 from belt import decoded, findings
-
-GIT = shutil.which("git") or "git"
 
 # The queue's branch for one entry. The base branch may hold slashes;
 # the entry's own segment is the last one.
@@ -93,7 +90,7 @@ def group() -> Group:
             or it names no merge group with all three.
 
     """
-    path = os.environ.get("GITHUB_EVENT_PATH", "")
+    path = os.environ.get("GITHUB_EVENT_PATH")
     if not path:
         msg = (
             "GITHUB_EVENT_PATH is not set, so the merge group is unknown and unverified"
@@ -145,13 +142,7 @@ def git(
         The run.
 
     """
-    return subprocess.run(
-        [GIT, *args],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    return subprocess.run(["git", *args], env=env, capture_output=True, text=True)
 
 
 def number_of(ref: str) -> str:
@@ -185,8 +176,8 @@ def commit(sha: str, what: str) -> str:
         StepError: The commit is not in the checkout.
 
     """
-    done = git("rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}")
-    if not sha or done.returncode != 0:
+    done = git("rev-parse", "--verify", f"{sha}^{{commit}}")
+    if done.returncode != 0:
         msg = (
             f"the merge group's {what} commit {sha!r} is not in the checkout,"
             " so the group is unverified"
@@ -195,7 +186,7 @@ def commit(sha: str, what: str) -> str:
     return done.stdout.strip()
 
 
-def fetch_head(number: str, token: str) -> str:
+def fetch_head(number: str, token: str | None) -> str:
     """Fetch the pull request's current head from `origin`.
 
     Returns:
@@ -211,12 +202,13 @@ def fetch_head(number: str, token: str) -> str:
         basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         count = int(env.get("GIT_CONFIG_COUNT", "0"))
         env["GIT_CONFIG_COUNT"] = str(count + 1)
-        env[f"GIT_CONFIG_KEY_{count}"] = "http.extraheader"
+        env[f"GIT_CONFIG_KEY_{count}"] = (
+            "http.extraheader"  # pragma: no mutate -- git reads a config key's section and name without case, so HTTP.EXTRAHEADER is this key
+        )
         env[f"GIT_CONFIG_VALUE_{count}"] = f"AUTHORIZATION: basic {basic}"
     done = git(
         "fetch",
         "--no-tags",
-        "--quiet",
         "origin",
         f"+refs/pull/{number}/head:{ref}",
         env=env,
@@ -227,7 +219,7 @@ def fetch_head(number: str, token: str) -> str:
             f" from origin failed, so the group is unverified: {done.stderr.strip()}"
         )
         raise StepError(msg)
-    return commit(ref, "pull request head")
+    return git("rev-parse", ref).stdout.strip()
 
 
 def check(base: str, group: str, number: str, head: str) -> str:
@@ -240,7 +232,7 @@ def check(base: str, group: str, number: str, head: str) -> str:
         StepError: The merge conflicts, or the trees differ.
 
     """
-    merged = git("merge-tree", "--write-tree", base, head)
+    merged = git("merge-tree", base, head)
     if merged.returncode == 1:
         msg = (
             f"pull request #{number}'s current head {head} conflicts with the"
@@ -278,7 +270,7 @@ def verified() -> str:
     number = number_of(queued.ref)
     base = commit(queued.base, "base")
     built = commit(queued.head, "group")
-    head = fetch_head(number, os.environ.get("ORG_QUEUE_TOKEN", ""))
+    head = fetch_head(number, os.environ.get("ORG_QUEUE_TOKEN"))
     tree = check(base, built, number, head)
     return (
         f"queue-head: merge group {built} is pull request #{number}'s current"
