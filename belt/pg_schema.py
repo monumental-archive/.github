@@ -110,25 +110,29 @@ def surface(raw: str) -> str | None:
 def check(raw: str, snapshot: str) -> int:
     """Hold the generated surface to the tracked snapshot.
 
+    The snapshot and the generation are two inputs, each said when
+    unusable, so one red names both (#2500); only the comparison needs
+    the two.
+
     Returns:
         0 when they match; 1 when the snapshot is untracked, unreadable
         or different, or the generation is unusable.
 
     """
-    if not tracked.has(snapshot):
+    recorded = None
+    if tracked.has(snapshot):
+        try:
+            recorded = Path(snapshot).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as err:
+            findings.finding("", f"cannot read {snapshot}: {err}")
+    else:
         findings.finding(
             "",
             f"no snapshot tracked at {snapshot}",
             [f"run `mise run {FIX}` to write it, read it, and commit it"],
         )
-        return 1
     generated = surface(raw)
-    if generated is None:
-        return 1
-    try:
-        recorded = Path(snapshot).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as err:
-        findings.finding("", f"cannot read {snapshot}: {err}")
+    if recorded is None or generated is None:
         return 1
     if recorded == generated:
         return 0
@@ -230,29 +234,30 @@ def generated(
 ) -> int:
     """Generate each extension's surface, then hold or write its snapshot.
 
-    Every extension is judged, so one red names every snapshot that
-    differs; a compile that fails ends the run with its status.
+    Every extension is compiled and judged, so one red names every
+    snapshot that differs and every compile that fails (#2500); a
+    failed compile leaves only its own extension unjudged.
 
     Returns:
-        0 when every snapshot matched or was written; a compile's red
-        status; 1 when a snapshot was red.
+        0 when every snapshot matched or was written; otherwise the
+        first red's status, a compile's own or 1 for a snapshot.
 
     """
     out = Path(os.environ.get("CARGO_TARGET_DIR") or "target") / "pg-schema"
     out.mkdir(parents=True, exist_ok=True)
     judged = check if mode == "check" else write
-    failed = False
+    red = 0
     done = ""
     for each in owned:
         status = generate(each, out, prepared)
-        if status != 0:
-            return status
-        if judged(str(out / f"{each.name}.raw.sql"), each.path) == 0:
+        if status == 0:
+            status = judged(str(out / f"{each.name}.raw.sql"), each.path)
+        if status == 0:
             done += f" {each.name}(pg{each.major})"
         else:
-            failed = True
-    if failed:
-        return 1
+            red = red or status
+    if red:
+        return red
     if mode == "check":
         print(f"{LINT}: SQL surface matches the snapshot:{done}")
     else:

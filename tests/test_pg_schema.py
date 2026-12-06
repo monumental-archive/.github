@@ -382,15 +382,16 @@ def test_absent_snapshot_is_red_naming_file_and_fixer(
 
 
 @pytest.mark.usefixtures("in_repo")
-def test_absent_snapshot_is_red_before_reading_the_generation(
+def test_absent_snapshot_and_empty_generation_are_both_said(
     capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
 ) -> None:
-    """The tracked guard comes before the generation is read."""
+    """Two unusable inputs, one red naming both (#2500)."""
     as_task(LINT)
     status = pg_schema.check(os.devnull, SNAPSHOT)
-    err = capfd.readouterr().err
-    assert status == 1
-    assert f"no snapshot tracked at {SNAPSHOT}" in err
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert f"{LINT}: no snapshot tracked at {SNAPSHOT}" in err
+    assert f"{LINT}: the generated schema normalised to nothing" in err
 
 
 def test_untracked_file_on_disk_is_the_same_red(
