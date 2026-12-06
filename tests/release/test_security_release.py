@@ -32,11 +32,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -45,12 +47,14 @@ from belt.release import security_release
 from belt.testing.typed_pytest import fixture
 from tests import support
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 COMMAND = "security-release"
-GIT = support.tool("git")
 DATA = Path(__file__).resolve().parent / "testdata" / "security-release"
 
-AFFECTED = (DATA / "report-affected.json").read_text()
-CLEAN = (DATA / "report-clean.json").read_text()
+AFFECTED = (DATA / "report-affected.json").read_bytes()
+CLEAN = (DATA / "report-clean.json").read_bytes()
 
 # The findings of the real report the real main remedies.
 REMEDIED = 20
@@ -91,17 +95,18 @@ PR: dict[str, object] = {
     "mergeStateStatus": "CLEAN",
 }
 
-# The real tools the stand-ins call, linked one by one into a private
-# directory that is the whole of PATH beside the stand-ins. Inheriting a
+# The real tools the stand-ins and the rows call, linked one by one into
+# a private directory that is the whole of PATH beside the stand-ins
+# (git: a row stages a lockfile after a run has set PATH). Inheriting a
 # system directory instead is what made the missing-toolchain row pass
 # on a laptop and fail on its first runner: the runner ships a `go` in
 # /usr/bin, so "no go on PATH" was a fact about the machine rather than
 # about the row.
-REAL_TOOLS = ("bash", "env", "cat", "cp")
+REAL_TOOLS = ("bash", "env", "cat", "cp", "git")
 
-# One stand-in per external command. Each reads its script from files in
-# $FAKE, so a row varies an input by writing a file, never by editing
-# shell.
+# One stand-in per external command. Each logs how it was called to
+# $FAKE/calls and reads its script from files in $FAKE, so a row varies
+# an input by writing a file, never by editing shell.
 FAKES = {
     "gh": """\
         #!/usr/bin/env bash
@@ -119,6 +124,7 @@ FAKES = {
         """,
     "stele": """\
         #!/usr/bin/env bash
+        echo "stele $*" >> "${FAKE}/calls"
         while [[ $# -gt 0 ]]; do
           if [[ $1 == --policy ]]; then cp "$2" "${FAKE}/policy-seen.json"; fi
           shift
@@ -130,12 +136,13 @@ FAKES = {
         #!/usr/bin/env bash
         echo "mise $*" >> "${FAKE}/calls"
         if [[ -f ${FAKE}/fail-$2 ]]; then
-          echo "$2: an advisory is in scope"
+          cat "${FAKE}/fail-$2" >&2
           exit 1
         fi
         """,
     "go": """\
         #!/usr/bin/env bash
+        echo "go $*" >> "${FAKE}/calls"
         if [[ -f ${FAKE}/go.fail ]]; then exit 3; fi
         case "$1" in
           list) cat "${FAKE}/go-modules" ;;
@@ -150,24 +157,36 @@ NOTHING_REMEDIED = (
 )
 
 
-def dumps(value: object) -> str:
+def dumps(value: object) -> bytes:
     """Encode a planted document as JSON.
 
     Returns:
-        The JSON text.
+        The JSON document's bytes.
 
     """
-    return json.dumps(value)
+    return json.dumps(value).encode()
 
 
-def report_of(text: str) -> dict[str, object]:
+def report_of(source: bytes) -> dict[str, object]:
     """Read a stele report, to plant a changed copy of it.
 
     Returns:
         The report's object.
 
     """
-    return decoded.as_object(decoded.load_json(text), "the report")
+    return decoded.as_object(decoded.load_json(source), "the report")
+
+
+def refusal(load: Callable[[bytes], object], source: bytes) -> str:
+    """Name the reason a loader gives for refusing a document.
+
+    Returns:
+        The refusal's text.
+
+    """
+    with pytest.raises(decoded.UndecodableError) as refused:
+        load(source)
+    return str(refused.value)
 
 
 class Repo:
@@ -198,7 +217,7 @@ class Repo:
             path = self.bin / name
             path.write_text(textwrap.dedent(body))
             path.chmod(path.stat().st_mode | stat.S_IXUSR)
-        (self.canon / "slsa" / "assert-policy.json").write_text(
+        (self.canon / "slsa" / "assert-policy.json").write_bytes(
             dumps({
                 "blastRadius": {
                     "supported": "latest-release",
@@ -210,7 +229,7 @@ class Repo:
                 }
             })
         )
-        subprocess.run([GIT, "init", "-q", str(self.tree)], check=True)
+        subprocess.run(["git", "init", "-q", str(self.tree)], check=True)
         # The passing case: a patch release, its own clean PR, an affected
         # supported release, a main that fixed it, audits green.
         self.plan(PLAN)
@@ -218,7 +237,7 @@ class Repo:
         self.report(AFFECTED, 1)
         self.issues(0)
         (self.fake / "go-modules").write_text(GO_FIXED)
-        self.track("go.mod", "module example.invalid/stele\n")
+        self.track("go.mod", b"module example.invalid/stele\n")
         self.environ = {
             "PATH": os.pathsep.join([str(self.bin), str(self.tools)]),
             "HOME": str(root),
@@ -231,30 +250,30 @@ class Repo:
             "ORG_FINDINGS": "",
         }
 
-    def track(self, path: str, text: str) -> None:
+    def track(self, path: str, body: bytes) -> None:
         """Write one file into the tree and stage it, so git tracks it."""
-        (self.tree / path).write_text(text)
-        subprocess.run([GIT, "-C", str(self.tree), "add", path], check=True)
+        (self.tree / path).write_bytes(body)
+        subprocess.run(["git", "-C", str(self.tree), "add", path], check=True)
 
     def untrack(self, path: str) -> None:
         """Take one file out of the tree and the index."""
-        subprocess.run([GIT, "-C", str(self.tree), "rm", "-qf", path], check=True)
+        subprocess.run(["git", "-C", str(self.tree), "rm", "-qf", path], check=True)
 
     def plan(self, doc: dict[str, object]) -> None:
         """Write the release plan belt prepare-release would have."""
-        (self.root / "plan.json").write_text(dumps(doc))
+        (self.root / "plan.json").write_bytes(dumps(doc))
 
     def pr(self, doc: dict[str, object] | None) -> None:
         """Script what `gh pr list` answers; None is no open Release PR."""
-        (self.fake / "pr.json").write_text(dumps([doc] if doc else []))
+        (self.fake / "pr.json").write_bytes(dumps([doc] if doc else []))
 
     def issues(self, count: int) -> None:
         """Script how many open issues `gh issue list` finds."""
-        (self.fake / "issues.json").write_text(dumps([{"number": 1}] * count))
+        (self.fake / "issues.json").write_bytes(dumps([{"number": 1}] * count))
 
-    def report(self, body: str, rc: int) -> None:
+    def report(self, body: bytes, rc: int) -> None:
         """Script stele's report document and its exit status."""
-        (self.fake / "report.json").write_text(body)
+        (self.fake / "report.json").write_bytes(body)
         (self.fake / "stele.rc").write_text(f"{rc}\n")
 
     def run(self, **overrides: str | None) -> tuple[int, str, str]:
@@ -364,8 +383,8 @@ def test_an_affected_release_that_main_remedies_releases(repo: Repo) -> None:
 def test_the_org_canary_is_not_asked_of_one_repository(repo: Repo) -> None:
     """The canary lives in another repository's history; it is dropped."""
     repo.run()
-    text = (repo.fake / "policy-seen.json").read_text()
-    seen = decoded.as_object(decoded.load_json(text), "the policy")
+    source = (repo.fake / "policy-seen.json").read_bytes()
+    seen = decoded.as_object(decoded.load_json(source), "the policy")
     blast = decoded.as_object(seen["blastRadius"], "blastRadius")
     assert "canary" not in blast
     assert blast["supported"] == "latest-release"
@@ -373,9 +392,9 @@ def test_the_org_canary_is_not_asked_of_one_repository(repo: Repo) -> None:
 
 def test_a_policy_with_no_blast_radius_is_asked_as_it_is(repo: Repo) -> None:
     """Nothing to drop: the policy reaches stele unchanged."""
-    (repo.canon / "slsa" / "assert-policy.json").write_text(dumps({"other": 1}))
+    (repo.canon / "slsa" / "assert-policy.json").write_bytes(dumps({"other": 1}))
     repo.run()
-    seen = decoded.load_json((repo.fake / "policy-seen.json").read_text())
+    seen = decoded.load_json((repo.fake / "policy-seen.json").read_bytes())
     assert seen == {"other": 1}
 
 
@@ -584,10 +603,20 @@ def test_the_issue_is_filed_once(repo: Repo) -> None:
 
 
 def test_a_failed_publish_check_files_its_tail(repo: Repo) -> None:
-    """The issue quotes what the refusing check printed."""
-    (repo.fake / "fail-audit:deny").write_text("")
+    """The issue quotes the last lines the refusing check printed."""
+    printed = [f"audit:deny: advisory {n} is in scope" for n in range(1, 26)]
+    (repo.fake / "fail-audit:deny").write_text("\n".join(printed) + "\n")
+    why = (
+        "main would refuse its own publish: audit:deny fails on the tree being released"
+    )
+    body = security_release.ISSUE_BODY.format(
+        supported="stele@v0.20.0", why=why, detail="\n".join(printed[-20:])
+    )
     repo.run(FILE_ISSUE="true")
-    assert "audit:deny: an advisory is in scope" in repo.calls()
+    assert repo.calls().endswith(
+        f"gh issue create --repo monumental-archive/stele"
+        f" --title {security_release.ISSUE_TITLE} --body {body}\n"
+    )
 
 
 def test_issues_that_cannot_be_read_are_not_no_issue(repo: Repo) -> None:
@@ -663,9 +692,9 @@ def test_a_cargo_lock_is_read_for_crates(repo: Repo) -> None:
     crates["findings"] = [CRATE_FINDING]
     repo.report(dumps(crates), 1)
     repo.untrack("go.mod")
-    repo.track("Cargo.lock", CARGO_LOCK.format("1.53.1"))
+    repo.track("Cargo.lock", CARGO_LOCK.format("1.53.1").encode())
     repo.declines(NOTHING_REMEDIED)
-    repo.track("Cargo.lock", CARGO_LOCK.format("1.54.1"))
+    repo.track("Cargo.lock", CARGO_LOCK.format("1.54.1").encode())
     _, out, _ = repo.run()
     assert repo.outputs().get("merge") == "true", out
     assert "\n  RUSTSEC-2026-0386:tokio@1.53.1\n" in out
@@ -683,11 +712,9 @@ def test_an_untracked_lockfile_is_not_read(repo: Repo) -> None:
 
 def test_a_cargo_lock_that_is_not_toml_is_red(repo: Repo) -> None:
     """A lockfile the reader refuses is named, never read as empty."""
-    repo.track("Cargo.lock", "not toml here\n")
-    status, _, err = repo.run()
-    assert status == 1
-    assert err.startswith(f"{COMMAND}: Cargo.lock is not readable: ")
-    assert repo.outputs() == {}
+    repo.track("Cargo.lock", b"not toml here\n")
+    why = refusal(decoded.load_toml, b"not toml here\n")
+    repo.fails(f"Cargo.lock is not readable: {why}")
 
 
 def test_a_package_lock_is_read_for_npm(repo: Repo) -> None:
@@ -750,23 +777,8 @@ def test_a_forge_that_cannot_be_read_is_not_an_absent_pr(repo: Repo) -> None:
 
 def test_an_engine_that_crashes_is_not_a_verdict(repo: Repo) -> None:
     """Any exit but PASS, FAIL or CANNOT_JUDGE reds the run."""
-    repo.report("", 2)
+    repo.report(b"", 2)
     repo.fails("stele assert blast-radius exited 2")
-
-
-def test_a_report_that_is_not_json_is_red(repo: Repo) -> None:
-    """A verdict with no readable report decides nothing."""
-    repo.report("not json", 1)
-    status, _, err = repo.run()
-    assert status == 1
-    assert err.startswith(f"{COMMAND}: stele's report is not readable: ")
-    assert repo.outputs() == {}
-
-
-def test_a_plan_of_the_wrong_shape_is_red(repo: Repo) -> None:
-    """A releasing plan with no commit cannot be decided on."""
-    repo.plan({"release": True})
-    repo.fails("cannot decide: the plan's commit is not an object")
 
 
 @pytest.mark.parametrize(
@@ -795,3 +807,307 @@ def test_a_local_run_writes_no_outputs_file(repo: Repo) -> None:
     assert status == 0
     assert "security-release: yes" in out
     assert not repo.output.exists()
+
+
+def test_each_tool_is_asked_exactly_what_the_decision_needs(repo: Repo) -> None:
+    """The passing case's calls, in order: the forge, stele, go, the audits."""
+    repo.run()
+    calls = re.sub(r"--policy \S+", "--policy <policy>", repo.calls())
+    assert calls.splitlines() == [
+        (
+            "gh pr list --repo monumental-archive/stele --head release/next"
+            " --state open --json number,title,labels,mergeStateStatus"
+        ),
+        (
+            "stele assert blast-radius --repo monumental-archive/stele"
+            f" --policy <policy> --vex {repo.canon}/security/vex --json"
+        ),
+        f"go list -m -f {security_release.GO_MODULE} all",
+        "go env GOVERSION",
+        "mise run audit:deny",
+        "mise run audit:go-vulns",
+    ]
+
+
+def test_the_issue_names_every_finding_main_still_resolves(repo: Repo) -> None:
+    """The issue is looked for by title, then filed with each finding a line."""
+    (repo.fake / "go-modules").write_text(GO_UNFIXED)
+    repo.run(FILE_ISSUE="true")
+    findings = decoded.as_array(report_of(AFFECTED)["findings"], "findings")
+    standing = sorted(
+        decoded.as_str(decoded.as_object(each, "a finding")["assertion"], "it")
+        for each in findings
+    )
+    body = security_release.ISSUE_BODY.format(
+        supported="stele@v0.20.0", why=NOTHING_REMEDIED, detail="\n".join(standing)
+    )
+    title = security_release.ISSUE_TITLE
+    # After the four calls of the passing case: the forge, stele and go.
+    assert repo.calls().split("\n", 5)[4:] == [
+        (
+            "gh issue list --repo monumental-archive/stele --state open"
+            f' --search in:title "{title}" --json number'
+        ),
+        (
+            f"gh issue create --repo monumental-archive/stele --title {title}"
+            f" --body {body}\n"
+        ),
+    ]
+
+
+def test_a_policy_with_no_canary_is_asked_as_it_is(repo: Repo) -> None:
+    """A blast radius with no canary has nothing to drop."""
+    policy = {"blastRadius": {"supported": "latest-release"}}
+    (repo.canon / "slsa" / "assert-policy.json").write_bytes(dumps(policy))
+    repo.run()
+    assert decoded.load_json((repo.fake / "policy-seen.json").read_bytes()) == policy
+
+
+def test_the_toolchains_stdlib_is_compared(repo: Repo) -> None:
+    """A stdlib advisory at the toolchain's own version still stands."""
+    stdlib = report_of(AFFECTED)
+    stdlib["findings"] = [
+        {
+            "subject": "stele@v0.20.0",
+            "assertion": "GO-2026-0002:stdlib@v1.27.4",
+            "detail": "GO-2026-0002 affects stdlib@v1.27.4 (Go)",
+        }
+    ]
+    repo.report(dumps(stdlib), 1)
+    repo.declines(NOTHING_REMEDIED)
+
+
+def test_every_ecosystem_the_tree_has_is_resolved(repo: Repo) -> None:
+    """A tree with a module, a Cargo.lock and a package-lock: all three read."""
+    mixed = report_of(AFFECTED)
+    npm = {
+        "subject": "stele@v0.20.0",
+        "assertion": "GHSA-x:@scope/a@1.0.0",
+        "detail": "GHSA-x affects @scope/a@1.0.0 (npm)",
+    }
+    mixed["findings"] = [
+        *decoded.as_array(mixed["findings"], "findings"),
+        CRATE_FINDING,
+        npm,
+    ]
+    repo.report(dumps(mixed), 1)
+    repo.track("Cargo.lock", CARGO_LOCK.format("1.54.1").encode())
+    lock = {"packages": {"node_modules/@scope/a": {"version": "1.1.0"}}}
+    repo.track("package-lock.json", dumps(lock))
+    _, out, _ = repo.run()
+    assert out.count("\n  ") == REMEDIED + 2, out
+    assert "\n  RUSTSEC-2026-0386:tokio@1.53.1\n" in out
+    assert "\n  GHSA-x:@scope/a@1.0.0\n" in out
+
+
+def test_a_finding_that_cannot_be_compared_is_passed_over(repo: Repo) -> None:
+    """One with no assertion, no ecosystem or a foreign one; the next is read."""
+    odd = report_of(AFFECTED)
+    odd["findings"] = [
+        {"subject": "stele@v0.20.0", "assertion": "", "detail": "(Go)"},
+        {
+            "subject": "stele@v0.20.0",
+            "assertion": "CVE-2026-0001:libssl3@3.5.1-1",
+            "detail": "CVE-2026-0001 affects libssl3@3.5.1-1 (Debian:13)",
+        },
+        {
+            "subject": "stele@v0.20.0",
+            "assertion": "GHSA-0000:golang.org/x/net@v0.57.0",
+            "detail": "GHSA-0000 affects golang.org/x/net@v0.57.0",
+        },
+        {
+            "subject": "stele@v0.20.0",
+            "assertion": "GO-2026-6603:golang.org/x/net@v0.57.0",
+            "detail": "GO-2026-6603 affects golang.org/x/net@v0.57.0 (Go)",
+        },
+    ]
+    repo.report(dumps(odd), 1)
+    _, out, _ = repo.run()
+    assert out.startswith(
+        "security-release: releasing would remedy:\n"
+        "  GO-2026-6603:golang.org/x/net@v0.57.0\n"
+        "security-release: yes"
+    )
+
+
+def test_a_workspace_package_keeps_its_whole_path(repo: Repo) -> None:
+    """A lockfile key with no install path is the package's own name."""
+    npm = report_of(AFFECTED)
+    npm["findings"] = [
+        {
+            "subject": "stele@v0.20.0",
+            "assertion": "GHSA-y:packages/tool@2.0.0",
+            "detail": "GHSA-y affects packages/tool@2.0.0 (npm)",
+        }
+    ]
+    repo.report(dumps(npm), 1)
+    repo.untrack("go.mod")
+    lock = {"packages": {"packages/tool": {"version": "2.0.0"}}}
+    repo.track("package-lock.json", dumps(lock))
+    repo.declines(NOTHING_REMEDIED)
+
+
+def report_with(key: str, value: object) -> bytes:
+    """Plant the affected report with one key's value replaced.
+
+    Returns:
+        The report document.
+
+    """
+    report = report_of(AFFECTED)
+    report[key] = value
+    return dumps(report)
+
+
+SUPPORTED = "stele@v0.20.0"
+
+# Each input a row may replace, by the name a row gives it; any other
+# name is a file of the tree, written and staged.
+INPUTS = {
+    "plan": ("plan.json",),
+    "pr": ("fake", "pr.json"),
+    "policy": ("canon", "slsa", "assert-policy.json"),
+    "report": ("fake", "report.json"),
+    "issues": ("fake", "issues.json"),
+}
+
+
+def plant(repo: Repo, name: str, body: bytes) -> None:
+    """Replace one input with a document; the issues come with a human asked."""
+    if name not in INPUTS:
+        repo.track(name, body)
+        return
+    repo.root.joinpath(*INPUTS[name]).write_bytes(body)
+    if name == "issues":
+        (repo.fake / "go-modules").write_text(GO_UNFIXED)
+        repo.environ["FILE_ISSUE"] = "true"
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "message"),
+    [
+        ("plan", dumps({"release": True}), "the plan's commit is not an object"),
+        (
+            "plan",
+            dumps({**PLAN, "commit": {}}),
+            "the plan's commit subject is not a string",
+        ),
+        ("plan", dumps({**PLAN, "branch": []}), "the plan's branch is not an object"),
+        (
+            "plan",
+            dumps({**PLAN, "branch": {}}),
+            "the plan's branch name is not a string",
+        ),
+        ("plan", dumps({**PLAN, "bump": "patch"}), "the plan's bump is not an object"),
+        ("plan", b"[]", "the plan is not an object"),
+        ("pr", b"{}", "gh pr list is not a list"),
+        ("pr", b"[1]", "the Release PR is not an object"),
+        (
+            "pr",
+            dumps([{**PR, "number": "274"}]),
+            "the Release PR's number is not an integer",
+        ),
+        ("pr", dumps([{**PR, "labels": {}}]), "the Release PR's labels is not a list"),
+        ("pr", dumps([{**PR, "labels": ["hold"]}]), "a label is not an object"),
+        ("policy", b"[]", "the policy is not an object"),
+        ("report", b"[]", "the report is not an object"),
+        ("report", report_with("facts", "x"), "the facts is not a list"),
+        ("report", report_with("facts", [1]), "a fact is not an object"),
+        (
+            "report",
+            report_with("facts", [{"name": "supportedReleases", "value": 1}]),
+            "the fact supportedReleases is not a string",
+        ),
+        ("report", report_with("findings", "x"), "the findings is not a list"),
+        ("report", report_with("findings", [1]), "a finding is not an object"),
+        (
+            "report",
+            report_with(
+                "findings", [{"subject": SUPPORTED, "assertion": 1, "detail": ""}]
+            ),
+            "a finding's assertion is not a string",
+        ),
+        (
+            "report",
+            report_with(
+                "findings", [{"subject": SUPPORTED, "assertion": "", "detail": 1}]
+            ),
+            "a finding's detail is not a string",
+        ),
+        ("issues", b"{}", "issues is not a list"),
+        ("Cargo.lock", b'package = "x"\n', "Cargo.lock's packages is not a list"),
+        ("Cargo.lock", b"package = [1]\n", "a Cargo.lock package is not an object"),
+        (
+            "Cargo.lock",
+            b"[[package]]\nname = 1\n",
+            "a package's name is not a string",
+        ),
+        (
+            "Cargo.lock",
+            b'[[package]]\nname = "tokio"\n',
+            "tokio's version is not a string",
+        ),
+        ("package-lock.json", b"[]", "package-lock.json is not an object"),
+        (
+            "package-lock.json",
+            dumps({"packages": "x"}),
+            "its packages is not an object",
+        ),
+        (
+            "package-lock.json",
+            dumps({"packages": {"node_modules/a": 1}}),
+            "node_modules/a is not an object",
+        ),
+        (
+            "package-lock.json",
+            dumps({"packages": {"node_modules/a": {"version": 1}}}),
+            "node_modules/a is not a string",
+        ),
+    ],
+)
+def test_a_document_of_the_wrong_shape_is_named(
+    repo: Repo, name: str, body: bytes, message: str
+) -> None:
+    """Each value read is named when it is not the shape the decision needs."""
+    plant(repo, name, body)
+    repo.fails(f"cannot decide: {message}")
+
+
+@pytest.mark.parametrize(
+    ("name", "where"),
+    [
+        ("plan", "the release plan"),
+        ("pr", "gh pr list"),
+        ("policy", "the assert policy"),
+        ("report", "stele's report"),
+        ("issues", "gh issue list"),
+        ("package-lock.json", "package-lock.json"),
+    ],
+)
+def test_a_document_that_is_not_json_is_named(
+    repo: Repo, name: str, where: str
+) -> None:
+    """A document the loader refuses is named with the loader's reason."""
+    plant(repo, name, b"not json")
+    why = refusal(decoded.load_json, b"not json")
+    repo.fails(f"{where} is not readable: {why}")
+
+
+def test_help_names_the_command(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--help` says what the command decides, and decides nothing."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", [COMMAND])
+    with pytest.raises(SystemExit) as stopped:
+        security_release.main(["--help"])
+    assert stopped.value.code == 0
+    assert capsys.readouterr().out == (
+        "usage: belt security-release [-h]\n"
+        "\n"
+        "Decide whether to release to remedy an advisory\n"
+        "\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n"
+    )

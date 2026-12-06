@@ -65,7 +65,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
 from belt import decoded, findings, tracked, typed_std
 from belt.release import forge
@@ -115,33 +115,35 @@ advisory` no longer names
 `{supported}`."""
 
 
-class DeclinedError(Exception):
-    """The decision is "do not release": declining is this job working."""
+class Package(NamedTuple):
+    """A package the tree being released resolves."""
 
-    def __init__(self, reason: str) -> None:
-        """Keep the sentence that says which question failed."""
-        super().__init__(reason)
-        self.reason = reason
+    # In the words a finding's detail closes with: `Go`, `crates.io`, `npm`.
+    ecosystem: str
+    # `<name>@<version>`, as a finding's assertion names it.
+    package: str
+
+
+type Resolved = set[Package]
+
+
+class DeclinedError(Exception):
+    """The decision is "do not release", in the sentence that says why."""
 
 
 class FailedError(Exception):
     """The run cannot decide: a finding, and a red step."""
-
-    def __init__(self, message: str) -> None:
-        """Keep the finding's message."""
-        super().__init__(message)
-        self.message = message
 
 
 def emit(*lines: str) -> None:
     """Append step outputs, where the run has a file for them."""
     outputs = os.environ.get("GITHUB_OUTPUT")
     if outputs:
-        with Path(outputs).open("a", encoding="utf-8") as out:
+        with Path(outputs).open("a") as out:
             out.writelines(f"{line}\n" for line in lines)
 
 
-def read_json(text: str | bytes, where: str) -> object:
+def read_json(source: bytes, where: str) -> object:
     """Decode a document a tool printed or a file held.
 
     Returns:
@@ -152,7 +154,7 @@ def read_json(text: str | bytes, where: str) -> object:
 
     """
     try:
-        return decoded.load_json(text)
+        return decoded.load_json(source)
     except decoded.UndecodableError as exc:
         msg = f"{where} is not readable: {exc}"
         raise FailedError(msg) from None
@@ -254,18 +256,20 @@ def blast_radius(repo: str, canon: Path) -> dict[str, object]:
         FailedError: stele gave no verdict.
 
     """
-    source = (canon / "slsa" / "assert-policy.json").read_text(encoding="utf-8")
-    policy = decoded.as_object(read_json(source, "the assert policy"), "the policy")
+    canonical = canon / "slsa" / "assert-policy.json"
+    policy = decoded.as_object(
+        read_json(canonical.read_bytes(), "the assert policy"), "the policy"
+    )
     blast = policy.get("blastRadius")
     if decoded.is_object(blast):
         blast.pop("canary", None)
     with tempfile.TemporaryDirectory() as scratch:
-        written = Path(scratch) / "assert-policy.json"
-        written.write_text(json.dumps(policy), encoding="utf-8")
+        written = Path(scratch) / canonical.name
+        written.write_text(json.dumps(policy))
         sys.stdout.flush()
         done = subprocess.run(
             [
-                typed_std.on_path("stele"),
+                "stele",
                 "assert",
                 "blast-radius",
                 "--repo",
@@ -277,8 +281,6 @@ def blast_radius(repo: str, canon: Path) -> dict[str, object]:
                 "--json",
             ],
             stdout=subprocess.PIPE,
-            text=True,
-            check=False,
         )
     if done.returncode == CANNOT_JUDGE:
         msg = "the published SBOMs could not be judged (stele: CANNOT_JUDGE)"
@@ -303,14 +305,14 @@ def fact(report: dict[str, object], name: str) -> str:
     return ""
 
 
-def of_this_repo(value: str, name: str) -> str:
+def of_this_repo(value: str, name: str) -> str | None:
     """Pick this repository's `repo@tag` out of a space-separated fact.
 
     Returns:
-        The first `<name>@...` word; empty when there is none.
+        The first `<name>@...` word; None when there is none.
 
     """
-    return next((w for w in value.split(" ") if w.startswith(f"{name}@")), "")
+    return next((w for w in value.split() if w.startswith(f"{name}@")), None)
 
 
 def affected(report: dict[str, object], name: str) -> str:
@@ -325,12 +327,12 @@ def affected(report: dict[str, object], name: str) -> str:
 
     """
     supported = of_this_repo(fact(report, "supportedReleases"), name)
-    if not supported:
+    if supported is None:
         withheld = fact(report, "supersessionWithheld")
         why = withheld or "the policy declares no support window"
         msg = f"no supported release could be named for {name}: {why}"
         raise DeclinedError(msg)
-    if not of_this_repo(fact(report, "supportedReleasesAffected"), name):
+    if of_this_repo(fact(report, "supportedReleasesAffected"), name) is None:
         msg = f"the supported release {supported} carries no undecided advisory"
         raise DeclinedError(msg)
     return supported
@@ -347,16 +349,14 @@ def go(*args: str) -> str:
 
     """
     sys.stdout.flush()
-    done = subprocess.run(
-        [typed_std.on_path("go"), *args], stdout=subprocess.PIPE, text=True, check=False
-    )
+    done = subprocess.run(["go", *args], stdout=subprocess.PIPE, text=True)
     if done.returncode != 0:
         msg = f"go {args[0]} exited {done.returncode}"
         raise FailedError(msg)
     return done.stdout
 
 
-def resolved_go() -> list[str]:
+def resolved_go() -> Resolved:
     """Name what the Go module resolves, and the toolchain's stdlib.
 
     A module with no toolchain to resolve it is a loud failure, never a
@@ -367,7 +367,7 @@ def resolved_go() -> list[str]:
     form, which for golang is lowercase (stele docs/vex-join.md).
 
     Returns:
-        `Go <path>@<version>` lines.
+        Each module, and the stdlib at the toolchain's version.
 
     Raises:
         FailedError: no go to resolve it with.
@@ -378,68 +378,68 @@ def resolved_go() -> list[str]:
         raise FailedError(msg)
     modules = go("list", "-m", "-f", GO_MODULE, "all").splitlines()
     toolchain = go("env", "GOVERSION").strip().removeprefix("go")
-    return [f"Go {m.lower()}" for m in modules] + [f"Go stdlib@v{toolchain}"]
+    stdlib = Package("Go", f"stdlib@v{toolchain}")
+    return {Package("Go", m.lower()) for m in modules} | {stdlib}
 
 
-def resolved_crates() -> list[str]:
+def resolved_crates() -> Resolved:
     """Name every package Cargo.lock resolves.
 
     Returns:
-        `crates.io <name>@<version>` lines.
+        Each package of the lockfile.
 
     Raises:
         FailedError: the lockfile is not TOML.
 
     """
-    text = Path("Cargo.lock").read_text(encoding="utf-8")
     try:
-        lock = decoded.load_toml(text)
+        lock = decoded.load_toml(Path("Cargo.lock").read_bytes())
     except decoded.UndecodableError as exc:
         msg = f"Cargo.lock is not readable: {exc}"
         raise FailedError(msg) from None
-    out = []
+    out = set()
     for listed in decoded.as_array(lock.get("package") or [], "Cargo.lock's packages"):
         package = decoded.as_object(listed, "a Cargo.lock package")
         name = decoded.as_str(package.get("name"), "a package's name")
         version = decoded.as_str(package.get("version"), f"{name}'s version")
-        out.append(f"crates.io {name}@{version}")
+        out.add(Package("crates.io", f"{name}@{version}"))
     return out
 
 
-def resolved_npm() -> list[str]:
+def resolved_npm() -> Resolved:
     """Name every package package-lock.json resolves.
 
     Returns:
-        `npm <name>@<version>` lines, the name less its install path.
+        Each installed package, its name less its install path.
 
     """
-    text = Path("package-lock.json").read_text(encoding="utf-8")
-    lock = decoded.as_object(read_json(text, "package-lock.json"), "package-lock.json")
+    source = Path("package-lock.json").read_bytes()
+    lock = decoded.as_object(
+        read_json(source, "package-lock.json"), "package-lock.json"
+    )
     packages = decoded.as_object(lock.get("packages") or {}, "its packages")
-    out = []
+    out = set()
     for key, value in packages.items():
         version = decoded.as_object(value, key).get("version")
         if key and version is not None:
-            name = key.rsplit("node_modules/", 1)[-1]
-            out.append(f"npm {name}@{decoded.as_str(version, key)}")
+            name = key.rpartition("node_modules/")[2]
+            out.add(Package("npm", f"{name}@{decoded.as_str(version, key)}"))
     return out
 
 
-def resolved() -> set[str]:
-    """Name what the tree being released resolves, by ecosystem.
+def resolved() -> Resolved:
+    """Name what the tree being released resolves, in every ecosystem it has.
 
     Returns:
-        `<ecosystem> <package>@<version>` lines.
+        Each package, with its ecosystem.
 
     """
-    lines: list[str] = []
-    if tracked.has("go.mod"):
-        lines += resolved_go()
-    if tracked.has("Cargo.lock"):
-        lines += resolved_crates()
-    if tracked.has("package-lock.json"):
-        lines += resolved_npm()
-    return set(lines)
+    readers = (
+        ("go.mod", resolved_go),
+        ("Cargo.lock", resolved_crates),
+        ("package-lock.json", resolved_npm),
+    )
+    return {each for marker, read in readers if tracked.has(marker) for each in read()}
 
 
 def supported_findings(
@@ -463,7 +463,7 @@ def supported_findings(
 
 
 def compare(
-    found: list[tuple[str, str]], resolves: set[str]
+    found: list[tuple[str, str]], resolves: Resolved
 ) -> tuple[list[str], list[str]]:
     """Hold each finding against what the tree resolves.
 
@@ -475,18 +475,18 @@ def compare(
         The findings the tree remedies, and those it still resolves.
 
     """
+    ecosystems = {each.ecosystem for each in resolves}
     remedied: list[str] = []
     standing: list[str] = []
     for assertion, detail in found:
-        if not assertion:
-            continue
-        package = assertion.split(":", 1)[-1]
         match = ECOSYSTEM.search(detail)
-        closing = typed_std.required(match, 1) if match else detail
-        ecosystem = closing.split(":", 1)[0]
-        if not any(line.startswith(f"{ecosystem} ") for line in resolves):
+        if not assertion or match is None:
             continue
-        if f"{ecosystem} {package}" in resolves:
+        ecosystem = typed_std.required(match, 1)
+        if ecosystem not in ecosystems:
+            continue
+        _, package = assertion.split(":")
+        if Package(ecosystem, package) in resolves:
             standing.append(assertion)
         else:
             remedied.append(assertion)
@@ -546,29 +546,29 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
 def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
     """Run the publish path's own advisory checks, in order, on this tree.
 
+    Each task is named in its own call: the install laws read the tasks a
+    helper runs from its subprocess calls' arguments (belt/python_runs.py).
+
     Yields:
         Each task and how it finished; the caller stops at the first red.
 
     """
-    sys.stdout.flush()
     yield (
         "audit:deny",
         subprocess.run(
-            [typed_std.on_path("mise"), "run", "audit:deny"],
+            ["mise", "run", "audit:deny"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            check=False,
         ),
     )
     yield (
         "audit:go-vulns",
         subprocess.run(
-            [typed_std.on_path("mise"), "run", "audit:go-vulns"],
+            ["mise", "run", "audit:go-vulns"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            check=False,
         ),
     )
 
@@ -580,9 +580,10 @@ def decide(plan_path: Path, repo: str, canon: Path) -> tuple[int, str]:
         The Release PR's number and the reason to merge it.
 
     """
-    name = repo.split("/", 1)[-1]
-    plan_text = plan_path.read_text(encoding="utf-8")
-    plan = decoded.as_object(read_json(plan_text, "the release plan"), "the plan")
+    _, name = repo.split("/")
+    plan = decoded.as_object(
+        read_json(plan_path.read_bytes(), "the release plan"), "the plan"
+    )
     subject, branch = releasable(plan)
     number = release_pr(repo, branch, subject)
     report = blast_radius(repo, canon)
@@ -612,7 +613,7 @@ def decide(plan_path: Path, repo: str, canon: Path) -> tuple[int, str]:
                 f"main would refuse its own publish: {task} fails on the tree"
                 " being released"
             )
-            last = "\n".join(done.stdout.rstrip("\n").split("\n")[-TAIL:])
+            last = "\n".join(done.stdout.splitlines()[-TAIL:])
             needs_human(repo, supported, why, last)
     print(f"security-release: yes — merge Release PR #{number} ({subject})")
     return number, f"{supported} is affected and main remedies it"
@@ -646,11 +647,11 @@ def main(argv: list[str]) -> int:
             Path(os.environ["PLAN"]), os.environ["GITHUB_REPOSITORY"], canon
         )
     except DeclinedError as no:
-        print(f"security-release: no — {no.reason}")
-        emit("merge=false", f"reason={no.reason}")
+        print(f"security-release: no — {no}")
+        emit("merge=false", f"reason={no}")
         return 0
     except FailedError as failed:
-        findings.finding("", failed.message)
+        findings.finding("", str(failed))
         return 1
     except decoded.UndecodableError as shape:
         findings.finding("", f"cannot decide: {shape}")
