@@ -128,11 +128,12 @@ class Search:
         self.ran = 0
 
     def prepared(self, target: Target) -> tuple[list[str], list[str]] | None:
-        """Place an unmerged proposal among the seeds, and empty the cache.
+        """Empty the cache, and place an unmerged proposal among the seeds.
 
-        What a proposal holds for the target is placed among its seeds
-        for the run, so a second run builds on the first. The cache is
-        the finds, so it starts empty for each target.
+        The cache is the finds, so it starts empty for each target. What
+        a proposal holds for the target is then placed among its seeds
+        for the run, so a second run builds on the first; nothing is
+        placed when a step before it fails.
 
         Returns:
             The untracked files already among the seeds, and the seeds
@@ -142,18 +143,17 @@ class Search:
         """
         where = f"{target.package}.{target.name}"
         before = untracked(target.seeds)
-        if (
-            before is None
-            or (proposal := fuzz_search.proposed(target.seeds, Path(target.seeds)))
-            is None
-        ):
+        if before is None:
             self.failed.append(f"{where}(corpus)")
             return None
-        placed = [f"{target.seeds}/{name}" for name in proposal]
         if subprocess.run(["go", "clean", "-fuzzcache"], cwd=target.module).returncode:
             self.failed.append(f"{where}(cache)")
             return None
-        return before, placed
+        proposal = fuzz_search.proposed(target.seeds, Path(target.seeds))
+        if proposal is None:
+            self.failed.append(f"{where}(corpus)")
+            return None
+        return before, [f"{target.seeds}/{name}" for name in proposal]
 
     def target(self, target: Target) -> bool:
         """Search one target, stage what it keeps, and say what it kept.
@@ -391,7 +391,7 @@ def main(argv: list[str]) -> int:
 
     """
     argparse.ArgumentParser(
-        prog="fuzz-search-go", description="Run the scheduled Go fuzz search"
+        prog="belt fuzz-search-go", description="Run the scheduled Go fuzz search"
     ).parse_args(argv)
     # The task skips a tree with no go.mod unless FUZZ_TARGET names a
     # target there, which is red.

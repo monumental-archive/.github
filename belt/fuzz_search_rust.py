@@ -338,7 +338,7 @@ def main(argv: list[str]) -> int:
 
     """
     argparse.ArgumentParser(
-        prog="fuzz-search-rust", description="Run the scheduled Rust fuzz search"
+        prog="belt fuzz-search-rust", description="Run the scheduled Rust fuzz search"
     ).parse_args(argv)
     # The task skips a tree with no fuzz crate unless FUZZ_TARGET names a
     # target there, which is red.

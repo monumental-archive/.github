@@ -956,6 +956,28 @@ def test_untracked_seeds_under_a_dashed_directory_are_listed(
     assert got == ["-x/new"]
 
 
+def test_a_go_cache_that_cannot_be_emptied_places_no_seed(
+    search_case: SearchCase,
+) -> None:
+    """`go clean` failing: the target is named, and no proposed seed is left."""
+    search_case.go()
+    search_case.git("commit", "-qm", "base")
+    search_case.git("checkout", "-qb", "proposal")
+    search_case.write(f"{SEEDS}/proposed", "raise\n")
+    search_case.git("commit", "-qm", "p")
+    search_case.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
+    search_case.git("checkout", "-q", "-")
+    search_case.env["STUB_GO_FAIL"] = "clean -fuzzcache"
+    status = search_case.git("status", "--porcelain", "--untracked-files=all")
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert (
+        "audit:go-fuzz: failing target(s):"
+        " example.com/x/internal/policy.FuzzLoad(cache)\n"
+    ) in result.stderr
+    assert status == search_case.git("status", "--porcelain", "--untracked-files=all")
+
+
 def test_a_failing_input_is_staged_renamed_crash(search_case: SearchCase) -> None:
     """Go's failing input is staged as crash-<name> and the run is red."""
     search_case.go()
@@ -2689,11 +2711,11 @@ def test_a_summary_line_is_on_the_pipe_and_in_the_file_it_makes(
     [
         (
             "audit:fuzz",
-            "usage: fuzz-search-rust [-h]\n\nRun the scheduled Rust fuzz search\n",
+            "usage: belt fuzz-search-rust [-h]\n\nRun the scheduled Rust fuzz search\n",
         ),
         (
             "audit:go-fuzz",
-            "usage: fuzz-search-go [-h]\n\nRun the scheduled Go fuzz search\n",
+            "usage: belt fuzz-search-go [-h]\n\nRun the scheduled Go fuzz search\n",
         ),
     ],
 )
