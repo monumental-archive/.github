@@ -1147,7 +1147,9 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> int:
     (the calling job), that this run did not measure is red by name
     (#1666); a recorded leg another job owns is that job's to judge
     (#1875). A measured leg with no floor of its own is red by name: it
-    has no line to be held to, and `coverage:adopt` writes one.
+    has no line to be held to, and `coverage:adopt` writes one. A floor
+    file refused and a measurement line that does not read are each
+    said before red, and either holds no leg.
 
     Returns:
         0 when every leg holds and every recorded leg reported (and when
@@ -1155,11 +1157,11 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> int:
 
     """
     record, status = load(path)
-    if record is None:
-        return status
+    if record is None and not status:
+        return 0
     measured, problems = legs(source)
-    if problems:
-        complain(problems, path)
+    complain(problems, path)
+    if record is None or problems:
         return 1
     names = [leg for leg, _ in measured]
     for leg, pct in measured:
@@ -1233,6 +1235,8 @@ def planned(path: Path, majors_json: str) -> int:
     made, `majors_json` being `belt pgrx-plan`'s output verbatim (#1880).
     Run by the `plan` job, before any leg starts, so a recorded leg no
     job will measure is red once, by name, rather than judged by no one.
+    Majors that do not decode and a floor file refused are each said
+    before red.
 
     Returns:
         0 when every recorded leg has a planned owner (and when there is
@@ -1240,15 +1244,17 @@ def planned(path: Path, majors_json: str) -> int:
 
     """
     try:
-        majors = planned_majors(majors_json)
+        majors: list[str] | None = planned_majors(majors_json)
     except decoded.UndecodableError as exc:
         findings.finding(
             "",
             f"the planned majors '{majors_json}' are not a JSON array "
             f"of canonical major strings: {exc}",
         )
-        return 1
+        majors = None
     record, status = load(path)
+    if majors is None:
+        return 1
     if record is None:
         return status
     jobs = {GATE_JOB} | {f"pgrx:{major}" for major in majors}
