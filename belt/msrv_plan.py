@@ -194,8 +194,8 @@ class Inputs:
 
     # cargo's account of the whole locked graph, decoded.
     metadata: dict[str, object]
-    # `mise ls rust --json`, as mise printed it.
-    listing: str
+    # `mise ls rust --json`, the bytes mise printed.
+    listing: bytes
     # The canon's mise/rust-floor.toml.
     floor: Path
     # The workspace's manifest, each finding's subject (#2011).

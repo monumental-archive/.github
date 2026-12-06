@@ -440,7 +440,7 @@ def plan() -> Planner:
         extensions: Sequence[tuple[gate_surface.Crate, int]] = (),
         floor: str = PIN_ROWS_FLOOR,
     ) -> msrv_plan.Plan:
-        text = json.dumps(listing) if listing is not None else "{"
+        text = json.dumps(listing).encode() if listing is not None else b"{"
         inputs = msrv_plan.Inputs(doc, text, floor_file(floor), "")
         return msrv_plan.checks(inputs, held, extensions)
 
@@ -615,7 +615,7 @@ def test_a_root_is_the_subject_of_each_finding_about_its_members(
     }
     floor = floor_file(PIN_ROWS_FLOOR)
     for said, (doc, listing) in rows.items():
-        inputs = msrv_plan.Inputs(doc, json.dumps(listing), floor, fuzz)
+        inputs = msrv_plan.Inputs(doc, json.dumps(listing).encode(), floor, fuzz)
         with pytest.raises(msrv_plan.RefusedError):
             msrv_plan.checks(inputs, set(), ())
         err = capfd.readouterr().err
