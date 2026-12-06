@@ -374,31 +374,31 @@ def test_rehearsal_stays_a_draft_and_records_it(
     assert "https://github.com/example/project/actions/runs/42" in notes
 
 
-@pytest.mark.parametrize(
-    ("draft", "failing", "calls"),
-    [
-        pytest.param("true", "release view", 1, id="view"),
-        pytest.param("false", "release download", 2, id="download"),
-        pytest.param("true", "release upload", 2, id="upload"),
-        pytest.param("true", "release edit", 3, id="edit"),
-    ],
-)
+# Each `gh` call a run makes, by the draft state that reaches it: the
+# subcommand, and how many calls the run has made when it fails.
+FAILING: list[tuple[str, str, int]] = [
+    ("true", "release view", 1),
+    ("false", "release download", 2),
+    ("true", "release upload", 2),
+    ("true", "release edit", 3),
+]
+
+
+@pytest.mark.parametrize("failing", FAILING, ids=[f for _, f, _ in FAILING])
 def test_a_failing_gh_fails_the_step(
     attach_and_publish: AttachAndPublish,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    draft: str,
-    failing: str,
-    calls: int,
+    failing: tuple[str, str, int],
 ) -> None:
     """A call gh refuses stops the step there, with gh's status."""
+    draft, subcommand, calls = failing
     attach_and_publish.enter(monkeypatch, draft)
-    monkeypatch.setenv("STUB_FAIL", failing)
+    monkeypatch.setenv("STUB_FAIL", subcommand)
     assert attach_publish.main([]) == GH_FAILED
     assert capfd.readouterr() == ("", "")
     made = subcommands(attach_and_publish.calls())
-    assert (len(made), made[-1]) == (calls, failing)
+    assert (len(made), made[-1]) == (calls, subcommand)
 
 
 def test_a_rehearsal_whose_record_fails_fails_the_step(
