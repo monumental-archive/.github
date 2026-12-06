@@ -1196,7 +1196,9 @@ def totalled(label: str, reports: list[Report], merged: list[Merged]) -> list[st
         branched = many_databases(label, merged)
     executed = sum(m.executed for m in merged)
     statements = sum(m.statement_count for m in merged)
-    # Every merged function ran a statement, or unrun refused it.
+    # Never 0: leg_lines returns before this when no function was
+    # merged, and every merged function ran a statement, or unrun
+    # refused it.
     stmt_pct = percent(Decimal(executed) / Decimal(statements))
     across = "" if databases == 1 else f" across {databases} databases"
     print(
