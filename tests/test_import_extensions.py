@@ -35,8 +35,16 @@ PACKAGE = (
     '{\n  "name": "fixture",\n  "private": true,\n  "type": "module",\n'
     '  "engines": {\n    "node": ">=24"\n  }\n}\n'
 )
-HELPER = 'export const helped = (): string => "helper";\n'
-HM = 'export const moduled = (): string => "hm";\n'
+HELPER = """\
+export function helped(): string {
+  return "helper";
+}
+"""
+HM = """\
+export function moduled(): string {
+  return "hm";
+}
+"""
 MAIN = """\
 import { helped } from "./helper@TS@";
 import { moduled } from "./hm@MTS@";

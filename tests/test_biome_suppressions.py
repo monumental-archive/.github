@@ -472,10 +472,10 @@ RANGE = (
     "// biome-ignore-end lint/suspicious/noConsole: planted\n"
 )
 ONE_LINE = (
-    "export const plantLine = (): void => {\n"
+    "export function plantLine(): void {\n"
     "  // biome-ignore lint/suspicious/noDebugger: planted\n"
     "  debugger;\n"
-    "};\n"
+    "}\n"
 )
 IN_STRING = (
     'export const PLANT_STRING: string = "// biome-ignore-all lint/x/y: planted";\n'

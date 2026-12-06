@@ -104,11 +104,17 @@ PACKAGE_JSON = """\
   }
 }
 """
-HELPER = 'export const helped = (): string => "probe";\n'
+HELPER = """\
+export function helped(): string {
+  return "probe";
+}
+"""
 INDEX = """\
 import { helped } from "./helper";
 
-export const main = (): string => helped();
+export function main(): string {
+  return helped();
+}
 """
 COMMIT = "chore: assemble a repository from the scaffold"
 SIGNOFF = "Signed-off-by: scaffold probe <probe@invalid>"
