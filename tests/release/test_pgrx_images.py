@@ -198,6 +198,30 @@ def assert_staged(staged: Path) -> None:
         assert (image / "share" / "extension" / "edtf.control").is_symlink()
 
 
+def test_staging_into_a_staged_tree_is_refused(
+    stage_state: Stage,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The workflow stages once into a fresh tree; an existing lib is refused."""
+    for arch in ("amd64", "arm64"):
+        stage_state.plant("17", arch)
+    (stage_state.root / "staged" / "amd64" / "image" / "lib").mkdir(parents=True)
+    monkeypatch.chdir(stage_state.root)
+    with pytest.raises(FileExistsError) as refused:
+        pgrx_images.main([
+            "stage",
+            "--pg",
+            "17",
+            "--version",
+            VERSION,
+            "--crate-dir",
+            CRATE,
+        ])
+    _out, err = capfd.readouterr()
+    assert (refused.value.filename, err) == ("staged/amd64/image/lib", "")
+
+
 def test_a_tarball_directory_named_with_a_slash(
     stage_state: Stage,
     monkeypatch: pytest.MonkeyPatch,

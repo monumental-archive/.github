@@ -133,13 +133,8 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
             msg = f"{shown} has no {rel}"
             raise RefusalError(msg)
     image = arch_dir / "image"
-    shutil.copytree(arch_dir / lib, image / "lib", symlinks=True, dirs_exist_ok=True)
-    shutil.copytree(
-        arch_dir / share,
-        image / "share" / "extension",
-        symlinks=True,
-        dirs_exist_ok=True,
-    )
+    shutil.copytree(arch_dir / lib, image / "lib", symlinks=True)
+    shutil.copytree(arch_dir / share, image / "share" / "extension", symlinks=True)
 
 
 class Cell(NamedTuple):
