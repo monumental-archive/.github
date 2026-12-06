@@ -124,12 +124,32 @@ holds, in every repository, for every change.
   used, never wrapped or re-implemented, and there is one way to do
   each thing, so nothing drifts. Idiom is the tool's designed
   mechanism, not habit: where a rule of the canon measured against it
-  says otherwise, the rule wins.
+  says otherwise, the rule wins. A helper that two changes need is
+  made once, by the first change that needs it, and every later
+  change replaces its own copy with it.
 - **Written for its reader.** Code is the form a reviewer would
   choose with no tool in the room. A shape made only to quiet a
   mutator, a linter or a formatter is refused at review: a spelling
   that changes nothing is removed, and a rule that demands one is
   turned off with its reason in `docs/tooling-verdicts.md`.
+- **A finding is a question about the code.** A lint finding, a type
+  error, a surviving mutant or a reviewer's note points at a line,
+  and it is read first as a question: could the code be written so
+  that the finding does not exist ([#2478])? Making the tool quiet is
+  the smaller half of the work. The larger is what the finding says
+  about the code: a value nothing reads, a branch nothing reaches, a
+  check that cannot fail, a type that forces dead code at every
+  caller. A better form that keeps behaviour and stays in the files
+  the change holds is the fix, a function or a module restructured
+  and not only a line rewritten, so that a change leaves its files
+  better code and not only clean.
+- **A rule is turned off on evidence.** Before a rule is turned off,
+  or a finding is called a false positive, it is checked against the
+  compiler and the tool's own documentation, and the org's own config
+  is the first suspect. When two rules refuse each other's fix, the
+  one whose remedy is the other's finding is turned off. A
+  suppression that moves with the code it covers, at the same or a
+  narrower scope and with its reason, is not a new one.
 - **The class, not the instance.** Every defect has a cause that
   produced it: a shape, a missing invariant, a tool used two ways, a
   tool that does not fit. A fix removes that cause, so that the whole
@@ -168,8 +188,16 @@ holds, in every repository, for every change.
   the work. A sibling of a listed site, in the files the pull request
   holds, is fixed with it. A site is left only when it is already the
   code a reviewer would choose, and the pull request body names each
-  one left and why. A flaw that reaches other files, or changes
-  behaviour, is its own issue.
+  one left and why. A declaration the change alters is updated at
+  every importer, on its import and call lines and nothing else in
+  those files. A flaw that reaches other files, or changes
+  behaviour, is its own issue, and that issue fixes the class.
+- **A change says what it found.** The body of its pull request has
+  a **Flaws found** section: what the findings showed about the
+  code, what the change fixed beyond the sites it was given, each
+  site it left and why, and what it sent on to become an issue.
+  "Nothing" is an answer, and it is written. A bot's pull request
+  (a dependency update, a release) has none.
 
 [#2478]: https://github.com/monumental-archive/.github/issues/2478
 
