@@ -4,11 +4,11 @@ Each row plants a git tree and a stub `stele` on PATH that logs its
 arguments, says a line on stderr, prints the row's report and exits
 with the row's status, then asserts the exit status and every line
 printed: the skip off the canon, an untracked identity (still a skip),
-each missing-input message, the owner unset or empty, stele's pass and
-its red, the advice a red adds, and a call with no target. Two rows
-each run the files of audit:attestations, audit:blast-radius,
-audit:caller-permissions and audit:release-tags; the rest call the
-command's `main` in this process.
+each missing-input message, the owner unset or empty, both said in
+one run, stele's pass and its red, the advice a red adds, and a call
+with no target. Two rows each run the files of audit:attestations,
+audit:blast-radius, audit:caller-permissions and audit:release-tags;
+the rest call the command's `main` in this process.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -452,6 +452,29 @@ def test_no_owner_is_red(
             f"{TASK}: GITHUB_REPOSITORY_OWNER: this audit walks an org the"
             " environment names (#579) — Actions sets it; a local run exports it"
         )
+    ]
+    same(err.splitlines(), expected)
+    same(planted.logged(), [])
+
+
+def test_a_missing_input_and_no_owner_are_both_said(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An untracked input and no owner: both findings, one red (#2500)."""
+    planted.plant(canon_assert.IDENTITY)
+    planted.enter(monkeypatch)
+    monkeypatch.delenv(canon_assert.OWNER)
+    status = canon_assert.main(["--needs", ASSERT, "evidence"])
+    out, err = capfd.readouterr()
+    same(status, canon_assert.EXIT_RED)
+    same(out, "")
+    expected = [
+        f"{TASK}: {ONE} {ASSERT}",
+        NEVER_SKIPS,
+        (
+            f"{TASK}: GITHUB_REPOSITORY_OWNER: this audit walks an org the"
+            " environment names (#579) — Actions sets it; a local run exports it"
+        ),
     ]
     same(err.splitlines(), expected)
     same(planted.logged(), [])
