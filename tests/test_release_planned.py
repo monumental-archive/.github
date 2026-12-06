@@ -257,6 +257,20 @@ def test_a_release_with_no_parent_is_red(repo: History) -> None:
     )
 
 
+def test_a_bad_trailer_and_no_parent_are_both_red(repo: History) -> None:
+    """A root commit with a short trailer names both, then reds once."""
+    repo.release("f" * 12)
+    assert repo.judged() == (
+        1,
+        "",
+        (
+            f"{NAME}: HEAD's Planned-At trailer is not one full commit sha:\n"
+            f"  Planned-At: {'f' * 12}\n"
+            f"{NAME}: HEAD has no parent in this checkout\n"
+        ),
+    )
+
+
 def test_the_task_judges_a_release_through_the_belt(
     repo: History, planned: str
 ) -> None:
