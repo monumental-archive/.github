@@ -17,13 +17,13 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import decoded
 from belt.rekor_monitor import verdict
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
-    import pytest
-
     from tests import support
 
 COMMAND = "verdict"
@@ -45,8 +45,7 @@ def load(name: str) -> dict[str, object]:
         The report.
 
     """
-    text = (DATA / name).read_text(encoding="utf-8")
-    return decoded.as_object(decoded.load_json(text), name)
+    return decoded.as_object(decoded.load_json((DATA / name).read_bytes()), name)
 
 
 def advanced() -> dict[str, object]:
@@ -114,7 +113,7 @@ class Verdict:
 
         """
         text = json.dumps(doc) if doc is not None else ""
-        self.report.write_text(text, encoding="utf-8")
+        self.report.write_text(text)
         argv = ["--exit-code", code, "--report", str(self.report), "--saved", saved]
         as_the_leg(monkeypatch, argv, self.make_env)
         return argv
@@ -359,7 +358,7 @@ def test_a_report_not_of_stele_s_shape_is_unreadable(
         "true",
     ]
     for text in rows.values():
-        verdict_state.report.write_text(text, encoding="utf-8")
+        verdict_state.report.write_text(text)
         as_the_leg(monkeypatch, argv, env)
         status = verdict.main(argv)
         out, err = capfd.readouterr()
@@ -387,3 +386,107 @@ def test_report_from_another_target(
         "::error::verdict: stele exited 4 and the checkpoint was not saved:"
         " the report is not stele's assert signer-certificates report"
     )
+
+
+def test_no_report_file_is_red(
+    verdict_state: Verdict,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No report file at all, saved: red, named as no report."""
+    argv = [
+        "--exit-code",
+        "0",
+        "--report",
+        str(verdict_state.report),
+        "--saved",
+        "true",
+    ]
+    as_the_leg(monkeypatch, argv, env)
+    status = verdict.main(argv)
+    err = capfd.readouterr().err
+    assert status == 1
+    assert err.strip() == (
+        "::error::verdict: stele exited 0 and its report could not be judged:"
+        " stele wrote no report"
+    )
+
+
+def test_facts_left_out_are_named(
+    verdict_state: Verdict,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exit 4 with no fact: nothing judged, no reason; judged alone: unknown."""
+    rows: dict[str, tuple[list[object] | None, str]] = {
+        "no facts field": (None, "stele judged nothing (no reason given)"),
+        "no fact": ([], "stele judged nothing (no reason given)"),
+        "judged alone": (
+            [{"name": "judged", "value": "1..2"}],
+            "advanced; outstanding unknown (no reason given)",
+        ),
+    }
+    for facts, why in rows.values():
+        doc = load("report-budget.json")
+        if facts is None:
+            del doc["facts"]
+        else:
+            doc["facts"] = facts
+        argv = verdict_state.enter(monkeypatch, "4", doc)
+        status = verdict.main(argv)
+        out, err = capfd.readouterr()
+        assert status == 0, err
+        assert out.strip() == f"verdict: green: {why}"
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", [COMMAND])
+    with pytest.raises(SystemExit) as ended:
+        verdict.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = out.splitlines()
+    assert said[0] == (
+        "usage: belt verdict [-h] --exit-code EXIT_CODE --report REPORT"
+        " --saved {true,false}"
+    )
+    assert "Judge one leg of the signer-identity watch (#1339)." in said
+
+
+# A malformed command line is a usage error, never a verdict.
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        pytest.param(
+            [],
+            "belt verdict: error: the following arguments are required:"
+            " --exit-code, --report, --saved",
+            id="nothing",
+        ),
+        pytest.param(
+            ["--exit-code", "0", "--report", "report.json", "--saved", "yes"],
+            "belt verdict: error: argument --saved: invalid choice: 'yes'"
+            " (choose from 'true', 'false')",
+            id="saved neither true nor false",
+        ),
+    ],
+)
+def test_malformed_command_lines(
+    argv: list[str],
+    error: str,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A usage error: argparse's exit 2 and its error, never read as unsaved."""
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        verdict.main(argv)
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == error
