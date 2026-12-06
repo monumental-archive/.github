@@ -735,6 +735,60 @@ def test_a_file_yq_cannot_parse_is_refused_by_name(
     assert err.startswith(f"lint:workflow-shell: {path}: ")
 
 
+def test_an_unparsed_workflow_does_not_hide_the_rest_from_the_lint(
+    parser: Parser, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """#2500: a file yq refuses stops only its own shfmt and shellcheck."""
+    tmp = Path(tempfile.mkdtemp(dir=parser.tmp))
+    gone = tmp / "gone.yml"
+    gone.write_text("on: [push\n")
+    act = tmp / "action.yml"
+    act.write_text(action("|", "rm -rf ${GONE}"))
+    rc = es.main([str(gone), str(act)])
+    refusal, finding, tally = capfd.readouterr().err.splitlines()
+    assert rc == 1
+    assert refusal.startswith(f"{TASK}: {gone}: ")
+    assert finding.startswith(f"{TASK}: {act}:8:")
+    assert "SC2086" in finding
+    assert tally.startswith(f"{TASK}: 2 finding(s) in `run:` values")
+
+
+def test_an_unparsed_workflow_does_not_hide_the_rest_from_the_ceiling(
+    ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """#2500: the readable files are judged; the unread one's entry is not.
+
+    Fix mode settles nothing while a file is unread: the entry it would
+    drop as naming no block is the unread file's.
+    """
+    t = ceiling_state.tree(workflow(step("Big", 16)))
+    gone = t.wf.parent / "gone.yml"
+    gone.write_text("on: [push\n")
+    debt = f"{gone}\tOld\t20{ISSUE}\n"
+    t.debt.write_text(debt)
+    rc = es.ceiling([str(gone), str(t.wf)], t.debt, write=False)
+    refusal, *rest = capfd.readouterr().err.splitlines()
+    assert rc == 1
+    assert refusal.startswith(f"{TASK}: {gone}: ")
+    assert rest == [
+        (
+            f"{TASK}: {t.wf}:8: step 'Big' holds a run: block of 16 lines, over the "
+            f"15-line ceiling, and {t.debt} does not list it — move the logic out "
+            "(CONTRIBUTING.md)"
+        ),
+        (
+            f"{TASK}: 2 finding(s) — a run: block holds at most 15 lines, and the "
+            "debt file only shrinks"
+        ),
+    ]
+    rc = es.ceiling([str(gone), str(t.wf)], t.debt, write=True)
+    out, err = capfd.readouterr()
+    [refusal] = err.splitlines()
+    assert (rc, out) == (1, "")
+    assert refusal.startswith(f"{TASK}: {gone}: ")
+    assert t.debt.read_text() == debt
+
+
 @pytest.mark.usefixtures("parser")
 def test_fix_mode_rewrites_a_literal_block_byte_for_byte() -> None:
     """A commented `|2+` header with trailing blanks: only the body moves.
@@ -1333,7 +1387,8 @@ def test_a_config_that_is_not_toml_is_refused_by_name(
         rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=write)
         out, err = capfd.readouterr()
         assert (rc, out) == (1, "")
-        assert err == f"{label}: {tasks_state.cfg}: not TOML: {why}\n"
+        assert err.splitlines()[0] == f"{label}: {tasks_state.cfg}: not TOML: {why}"
+        assert len(err.splitlines()) == (1 if write else 2)
 
 
 def test_tasks_that_is_not_a_table_is_refused_by_name(
@@ -1346,7 +1401,58 @@ def test_tasks_that_is_not_a_table_is_refused_by_name(
     rc = es.task_ceiling([str(tasks_state.cfg)], tasks_state.debt, write=False)
     out, err = capfd.readouterr()
     assert (rc, out) == (1, "")
-    assert err == f"lint:task-shell: {tasks_state.cfg}: tasks is not a table\n"
+    assert err.splitlines()[0] == (
+        f"lint:task-shell: {tasks_state.cfg}: tasks is not a table"
+    )
+
+
+def test_an_undecodable_config_does_not_hide_the_rest(
+    tasks_state: Tasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """#2500: the decoded config is judged; the unread one's entries are not.
+
+    With a config unread, a task file is not known to be undeclared, so
+    an entry keyed by one is not judged either; and fix mode writes
+    nothing.
+    """
+    with pytest.raises(decoded.UndecodableError) as refused:
+        decoded.load_toml("lint")
+    why = str(refused.value)
+    other = tasks_state.root / "other"
+    other.mkdir()
+    second = other / "mise.toml"
+    second.write_text(config(other, lint_a=16))
+    task = tasks_state.root / "mise-tasks" / "fix" / "b"
+    debt = (
+        tasks_state.entry("lint:old", 20) + f"{task}\tfix:b\t20\t# #1544 unassigned\n"
+    )
+    tasks_state.debt.write_text(debt)
+    files = [str(tasks_state.cfg), str(second)]
+    tasks_state.enter(monkeypatch, "lint", write=False)
+    rc = es.task_ceiling(files, tasks_state.debt, write=False)
+    out, err = capfd.readouterr()
+    assert (rc, out) == (1, "")
+    assert err.splitlines() == [
+        f"lint:task-shell: {tasks_state.cfg}: not TOML: {why}",
+        (
+            f"lint:task-shell: {second}: task 'lint:a' holds a body of 16 lines, "
+            f"over the 15-line ceiling, and {tasks_state.debt} does not list it — "
+            "move the logic out (CONTRIBUTING.md)"
+        ),
+        (
+            "lint:task-shell: 2 finding(s) — task shell lives in a file of at most "
+            "15 lines, the debt file only shrinks, and no task runs `mise run` "
+            "unanswered"
+        ),
+    ]
+    tasks_state.enter(monkeypatch, "lint", write=True)
+    rc = es.task_ceiling(files, tasks_state.debt, write=True)
+    out, err = capfd.readouterr()
+    assert (rc, out) == (1, "")
+    assert err == f"fix:task-shell: {tasks_state.cfg}: not TOML: {why}\n"
+    assert tasks_state.debt.read_text() == debt
 
 
 def test_no_debt_file_and_no_long_body_passes(
@@ -1762,8 +1868,8 @@ def test_listed_twice_names_the_task(tasks_state: Tasks) -> None:
 def test_non_tasks_carry_nothing(tasks_state: Tasks) -> None:
     """A non-table task, and one with neither `run` nor `file`, carry nothing."""
     tasks_state.cfg.write_text('[tasks]\nalias = "x"\n[tasks.d]\ndepends = ["alias"]\n')
-    bodies, findings = es.task_files([str(tasks_state.cfg)])
-    assert (bodies, findings) == ([], [])
+    bodies, findings, refused = es.task_files([str(tasks_state.cfg)])
+    assert (bodies, findings, refused) == ([], [], {})
 
 
 class TaskShellTask:
@@ -1924,7 +2030,7 @@ def nested(body: str) -> list[str]:
         path.write_text(OPENING + body)
         cfg = root / "mise.toml"
         cfg.write_text('[tasks."lint:probe"]\nfile = "mise-tasks/lint/probe"\n')
-        bodies, _ = es.task_files([str(cfg)])
+        bodies, _, _ = es.task_files([str(cfg)])
         return [f.removeprefix(f"{path}") for f in es.nested(bodies)]
 
 
@@ -2356,7 +2462,7 @@ def test_an_over_block_after_a_small_one_is_red(
 
 def test_a_stale_entry_ahead_of_a_kept_one_is_dropped_alone() -> None:
     """Settling drops line 1 and keeps line 2."""
-    verdict = es.Verdict([], {}, {1})
+    verdict = es.Verdict([], {}, {1}, [])
     assert es.settled("gone\nkept\n", verdict) == "kept\n"
 
 
@@ -2440,7 +2546,7 @@ def test_every_task_of_a_config_is_read_past_one_with_nothing(
         '[tasks."lint:b"]\nfile = "gone"\n[tasks."lint:c"]\nrun = "echo"\n'
         '[tasks."lint:d"]\nfile = "mise-tasks/lint/d"\n',
     )
-    bodies, findings = es.task_files([str(tasks_state.cfg)])
+    bodies, findings, _ = es.task_files([str(tasks_state.cfg)])
     assert [b.name for b in bodies] == ["lint:d"]
     assert findings == [
         f"{tasks_state.cfg}: task 'lint:b': {tasks_state.root / 'gone'} is not a file",
@@ -2469,7 +2575,7 @@ def test_every_config_and_task_file_is_read(tmp_path: Path) -> None:
     toml = one / "mise-tasks" / "fix" / "c.toml"
     toml.write_text("")
     files = [str(one / "mise.toml"), str(two / "mise.toml"), str(other)]
-    bodies, findings = es.task_files([*files, str(toml), str(undeclared)])
+    bodies, findings, _ = es.task_files([*files, str(toml), str(undeclared)])
     assert [(b.config, b.name, b.file) for b in bodies] == [
         (str(one / "mise.toml"), "lint:a", one / "mise-tasks" / "lint" / "a"),
         (str(two / "mise.toml"), "lint:a", two / "mise-tasks" / "lint" / "a"),
