@@ -4,7 +4,8 @@ Each row plants workflows and asserts the exit status and every line of
 the message: each way a workflow holds (no mise-action step, as many
 pins as steps, more pins than steps, a step only in a comment), each way
 it falls short (no pin, fewer pins than steps, a pin only in a comment),
-a file that is not UTF-8, and a call with no workflows. Two rows run the
+a file that is not UTF-8, a call with no workflows, and the help. Two
+rows run the
 task's own file: the skip when there are no
 tracked workflows, and a shortfall end to end; the rest call the
 helper's `main` in this process, in the planted tree.
@@ -40,7 +41,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 BELT = support.MISE
-GIT = support.tool("git")
 OK = ["lint:installer-pinned: ok"]
 STEP = "      - uses: jdx/mise-action@0123456789abcdef0123456789abcdef01234567\n"
 PIN = "        with:\n          version: 2026.11.3\n"
@@ -95,7 +95,7 @@ class Pinned:
         if isinstance(text, bytes):
             path.write_bytes(text)
         else:
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         return rel
 
     def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -111,9 +111,9 @@ class Pinned:
             The finished process.
 
         """
-        subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)
         if tracked:
-            add = [GIT, "add", "--", *tracked]
+            add = ["git", "add", "--", *tracked]
             subprocess.run(add, cwd=self.tree, env=self.env, check=True)
         as_mise = self.task_run(TASK)
         return subprocess.run(
@@ -122,7 +122,6 @@ class Pinned:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -225,4 +224,28 @@ def test_no_workflows_is_a_usage_error(
     assert err.startswith("usage: belt installer-pinned "), err
     assert err.splitlines()[-1] == (
         "belt installer-pinned: error: the following arguments are required: WORKFLOW"
+    )
+
+
+def test_the_help_is_argparses(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command, what it does and its arguments."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        installer_pinned.main(["--help"])
+    same(ended.value.code, 0)
+    same(
+        capfd.readouterr(),
+        (
+            (
+                "usage: belt installer-pinned [-h] WORKFLOW [WORKFLOW ...]\n\n"
+                "Judge every workflow named\n\n"
+                "positional arguments:\n"
+                "  WORKFLOW\n\n"
+                "options:\n"
+                "  -h, --help  show this help message and exit\n"
+            ),
+            "",
+        ),
     )

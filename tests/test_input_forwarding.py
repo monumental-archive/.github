@@ -5,10 +5,12 @@ it. Each row here plants workflows and calls the command's `main` in
 this process, asserting the status and every line it prints: both
 skips, a clean tree, an unmarked declaration (excused by a file-level
 default, or by nothing calling its workflow), an unforwarded universal
-input and secret, `secrets: inherit`, a discretionary marker, a marker
-on a later line of its declaration, the end of a declaration at a
-sibling key, a job named `workflow_call`, and an unreadable file,
-alone and before readable ones it does not hide. Two rows run the
+input and secret, a secret forwarded by name, `secrets: inherit` (which
+forwards no input), a discretionary marker, a marker on a later line
+of its declaration, the end of a declaration at a sibling key or a
+sibling trigger, blank lines, a job named `workflow_call`, a workflow
+that is not UTF-8, an unreadable file, alone and before readable ones
+it does not hide, and the help. Two rows run the
 task's own file in a tracked tree: the skip, and a red end to end.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
@@ -98,7 +100,7 @@ class Tree:
         for name, text in files.items():
             path = self.tree / WF / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
             names.append(f"{WF}/{name}")
         return names
 
@@ -160,7 +162,7 @@ def test_no_local_caller_is_skipped_by_name(tree: Tree) -> None:
         pytest.param(
             {
                 "callee.yml": callee(UNIVERSAL_A),
-                "caller.yml": caller(block="    with:\n      a: x\n"),
+                "caller.yml": caller(block="    with: # note: x\n      a: x\n"),
             },
             id="forwarded",
         ),
@@ -205,6 +207,22 @@ def test_no_local_caller_is_skipped_by_name(tree: Tree) -> None:
                 "caller.yml": caller(),
             },
             id="marker on a later line",
+        ),
+        pytest.param(
+            {
+                "callee.yml": callee(secrets=UNIVERSAL_T),
+                "caller.yml": caller(block="    secrets:\n      t: x\n"),
+            },
+            id="secret forwarded by name",
+        ),
+        pytest.param(
+            {
+                "callee.yml": callee(UNIVERSAL_A).replace(
+                    "jobs:", "  workflow_dispatch:\n    inputs:\n      d:\njobs:"
+                ),
+                "caller.yml": caller(block="    with:\n      a: x\n"),
+            },
+            id="a sibling trigger's inputs are not the call's",
         ),
     ],
 )
@@ -293,6 +311,73 @@ def test_a_job_named_workflow_call_declares_nothing(tree: Tree) -> None:
     assert tree.walk(files) == (input_forwarding.EXIT_RED, [], want)
 
 
+def test_blank_lines_are_no_keys(tree: Tree) -> None:
+    """A blank line opens nothing: the job after one is still judged."""
+    files = {
+        "callee.yml": "\n" + callee(UNIVERSAL_A),
+        "caller.yml": f"\non: push\njobs:\n\n  call:\n    uses: ./{WF}/callee.yml\n",
+    }
+    want = [unforwarded("caller.yml", "call", "input", "a", "callee.yml")]
+    assert tree.walk(files) == (input_forwarding.EXIT_RED, [], want)
+
+
+def test_inherited_secrets_forward_no_input(tree: Tree) -> None:
+    """`secrets: inherit` excuses each secret, never an input after one."""
+    text = (
+        "on:\n  workflow_call:\n    secrets:\n"
+        + UNIVERSAL_T
+        + "    inputs:\n"
+        + UNIVERSAL_A
+        + JOBS
+    )
+    files = {
+        "callee.yml": text,
+        "caller.yml": caller(block="    secrets: inherit\n"),
+    }
+    want = [unforwarded("caller.yml", "call", "input", "a", "callee.yml")]
+    assert tree.walk(files) == (input_forwarding.EXIT_RED, [], want)
+
+
+def test_every_universal_key_of_a_callee_is_judged(tree: Tree) -> None:
+    """A discretionary key before a universal one hides nothing."""
+    files = {
+        "callee.yml": callee("      b: # forwarding: discretionary\n" + UNIVERSAL_A),
+        "caller.yml": caller(),
+    }
+    want = [unforwarded("caller.yml", "call", "input", "a", "callee.yml")]
+    assert tree.walk(files) == (input_forwarding.EXIT_RED, [], want)
+
+
+def test_a_workflow_that_is_not_utf8_is_judged(tree: Tree) -> None:
+    """Bytes that are not UTF-8 in a comment change nothing the walk reads."""
+    names = tree.plant({"callee.yml": callee(UNIVERSAL_A), "caller.yml": caller()})
+    caller_path = tree.tree / names[1]
+    caller_path.write_bytes(b"# \xff\n" + caller_path.read_bytes())
+    status = input_forwarding.main(names)
+    _out, err = tree.capfd.readouterr()
+    want = unforwarded("caller.yml", "call", "input", "a", "callee.yml")
+    assert (status, err) == (input_forwarding.EXIT_RED, f"{want}\n")
+
+
+def test_the_help_is_argparses(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`--help` names the command, what it does and its arguments."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        input_forwarding.main(["--help"])
+    assert ended.value.code == 0
+    assert tree.capfd.readouterr() == (
+        (
+            "usage: belt input-forwarding [-h] [WORKFLOW ...]\n\n"
+            "Judge every local reusable-workflow call site's forwarding\n\n"
+            "positional arguments:\n"
+            "  WORKFLOW\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )
+
+
 def test_an_unreadable_file_is_red_by_name(tree: Tree) -> None:
     """A named workflow that is not there is a finding, not a traceback."""
     status = input_forwarding.main([f"{WF}/gone.yml"])
@@ -337,7 +422,6 @@ def run_task(
         | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
@@ -348,7 +432,7 @@ def test_the_task_skips_a_tree_with_no_workflow(
     task_run: support.TaskRunner,
 ) -> None:
     """No tracked workflow reaches the walk, which says so."""
-    (tmp_path / "README.md").write_text("x\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("x\n")
     track(tmp_path)
     done = run_task(tmp_path, env, task_run)
     assert (done.returncode, done.stdout) == (0, f"{TASK}: no workflows, skipped\n")
@@ -365,7 +449,7 @@ def test_the_task_reds_an_unforwarded_input(
     for name, text in files.items():
         path = tmp_path / WF / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
     track(tmp_path)
     done = run_task(tmp_path, env, task_run)
     assert done.returncode == input_forwarding.EXIT_RED

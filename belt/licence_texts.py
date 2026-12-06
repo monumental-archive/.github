@@ -89,6 +89,39 @@ def expressions(config: dict[str, object]) -> list[str]:
     return found
 
 
+def judged(root: pathlib.Path, path: str, texts: set[str]) -> list[str]:
+    """Check one tracked REUSE.toml against the tracked texts.
+
+    Returns:
+        One message per defect in it; empty when it is whole.
+
+    """
+    raw = (root / path).read_bytes()
+    if PLACEHOLDER.encode() in raw:
+        return [
+            (
+                f"{path} still carries the scaffold's {PLACEHOLDER} "
+                "placeholder — pick the licence (#214)"
+            )
+        ]
+    try:
+        config = load_toml(raw)
+    except UndecodableError as error:
+        return [f"{path} does not parse: {error}"]
+    try:
+        declared = expressions(config)
+    except UndecodableError as error:
+        return [f"{path}: {error}"]
+    named: list[str] = []
+    for expression in declared:
+        named.extend(i for i in identifiers(expression) if i not in named)
+    return [
+        f"{path} names {name}, and LICENSES/{name}.txt is not tracked"
+        for name in named
+        if name not in texts
+    ]
+
+
 def findings(root: pathlib.Path, tracked: list[str]) -> list[str]:
     """Check every tracked REUSE.toml under root against tracked texts.
 
@@ -101,36 +134,12 @@ def findings(root: pathlib.Path, tracked: list[str]) -> list[str]:
         for path in tracked
         if path.startswith("LICENSES/") and path.endswith(".txt")
     }
-    out: list[str] = []
-    for path in tracked:
-        if pathlib.PurePosixPath(path).name != "REUSE.toml":
-            continue
-        raw = (root / path).read_text(encoding="utf-8")
-        if PLACEHOLDER in raw:
-            out.append(
-                f"{path} still carries the scaffold's {PLACEHOLDER} "
-                "placeholder — pick the licence (#214)"
-            )
-            continue
-        try:
-            config = load_toml(raw)
-        except UndecodableError as error:
-            out.append(f"{path} does not parse: {error}")
-            continue
-        try:
-            declared = expressions(config)
-        except UndecodableError as error:
-            out.append(f"{path}: {error}")
-            continue
-        named: list[str] = []
-        for expression in declared:
-            named.extend(i for i in identifiers(expression) if i not in named)
-        out.extend(
-            f"{path} names {name}, and LICENSES/{name}.txt is not tracked"
-            for name in named
-            if name not in texts
-        )
-    return out
+    return [
+        message
+        for path in tracked
+        if pathlib.PurePosixPath(path).name == "REUSE.toml"
+        for message in judged(root, path, texts)
+    ]
 
 
 def main(argv: list[str]) -> int:
