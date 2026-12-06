@@ -18,9 +18,9 @@ rides beside the step below.
 Every workspace in the tree is held, not only the root's (#2011): the
 roots are belt/rust_workspaces.py's, `mise ls rust` is read once, and
 `workspace` runs each root's steps with `--manifest-path` naming it.
-Every root runs even when an earlier one is red; each finding about a
-member names its root as the subject, and the closing count covers
-every root. A cargo-fuzz root is compiled with `--cfg fuzzing`, as
+Every root, and every group in a root, runs even when an earlier one is
+red; each finding about a member names its root as the subject, and the
+closing count covers every root. A cargo-fuzz root is compiled with `--cfg fuzzing`, as
 cargo-fuzz builds it (#2093).
 
 Run in the repository's root, with cargo, mise and the belt on PATH;
@@ -152,6 +152,9 @@ def compile_plan(
 ) -> tuple[int, int]:
     """Say each note, then compile each check, in the plan's order.
 
+    Every group is compiled, an earlier red stopping none after it: no
+    group reads another's result.
+
     Returns:
         The status: the first failure's, else 0; and how many groups
         were compiled.
@@ -159,13 +162,11 @@ def compile_plan(
     """
     for note in plan.notes:
         say(note)
-    checked = 0
+    status = 0
     for each in plan.checks:
-        checked += 1
-        status = check(each, root, prepared)
-        if status != 0:
-            return status, checked
-    return 0, checked
+        red = check(each, root, prepared)
+        status = status or red
+    return status, len(plan.checks)
 
 
 def workspace(root: str, listing: str) -> tuple[int, int]:
@@ -214,18 +215,21 @@ def every_root(roots: Sequence[str], listing: str) -> tuple[int, int]:
 def verified(mise: str) -> tuple[int, int]:
     """Read the tree's workspaces and the pins once, then run every root.
 
+    The roots and the pins are read whatever the other gave: neither
+    reads the other, so a run missing both says both.
+
     Returns:
-        The status: 1 when the roots could not be named (said by
-        rust_workspaces.py), mise's when the pins could not be read,
-        else every_root's; and how many groups were compiled.
+        The status: mise's when the pins could not be read, else 1 when
+        the roots could not be named (said by rust_workspaces.py), else
+        every_root's; and how many groups were compiled.
 
     """
     roots = rust_workspaces.resolved()
-    if roots is None:
-        return 1, 0
     # Read once, before any workspace: the pins are the machine's, not a
     # workspace's.
     status, listed = output([mise, "ls", "rust", "--json"])
+    if roots is None:
+        return status or 1, 0
     if status != 0:
         return status, 0
     return every_root(roots, listed)
@@ -244,16 +248,19 @@ def main(argv: list[str]) -> int:
     # A repo with a Cargo.toml has rust pinned as a build input; cargo
     # absent is a broken toolchain, and skipping would be the
     # vacuous-success failure.
-    if shutil.which("cargo") is None:
+    red = shutil.which("cargo") is None
+    if red:
         findings.finding("", NO_CARGO)
-        return 1
     # The pins this reads are mise's own account of them, so mise itself
     # is an input. It is always present inside a mise task; asserted
     # anyway, because the alternative to a red here is a check that
-    # silently sees no pins and calls a repo unpinned.
+    # silently sees no pins and calls a repo unpinned. Neither tool
+    # needs the other, so a run missing both says both, then is red once.
     mise = shutil.which("mise")
     if mise is None:
         findings.finding("", NO_MISE)
+        return 1
+    if red:
         return 1
     status, checked = verified(mise)
     if status != 0:
