@@ -54,9 +54,9 @@ def answer(status: int | None, body: bytes) -> publish.Fetch:
     """
 
     def fetch(
-        method: str, url: str, headers: Mapping[str, str], data: bytes | None = None
+        url: str, headers: Mapping[str, str], data: bytes | None = None
     ) -> publish.Response:
-        del method, url, headers, data
+        del url, headers, data
         return publish.Response(status, body)
 
     return fetch

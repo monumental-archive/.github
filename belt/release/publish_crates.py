@@ -94,11 +94,22 @@ class Response:
     status: int | None
     body: bytes
 
+    @property
+    def said(self) -> str:
+        """Name the answer as the job log says it: its status, or nothing.
 
-def http(
-    method: str, url: str, headers: Mapping[str, str], data: bytes | None = None
-) -> Response:
+        Returns:
+            The status, or "nothing" when no host answered.
+
+        """
+        return "nothing" if self.status is None else str(self.status)
+
+
+def http(url: str, headers: Mapping[str, str], data: bytes | None = None) -> Response:
     """Make one request, answering every status rather than raising.
+
+    A request with data is a POST and one without a GET, urllib's own
+    choice and the only two this step makes.
 
     Returns:
         The status and body, or a None status when the host never answered.
@@ -108,8 +119,13 @@ def http(
 
     """
     try:
-        req = typed_std.request(url, data=data, headers=headers, method=method)
-        with typed_std.urlopen(req, timeout=TIMEOUT) as resp:
+        req = typed_std.request(url, data=data, headers=headers)
+        with (
+            typed_std.urlopen(
+                req,
+                timeout=TIMEOUT,  # pragma: no mutate -- None waits forever where TIMEOUT stops at a minute; no row can wait either out
+            ) as resp
+        ):
             return Response(resp.status, resp.read())
     except typed_std.NotAResponseError as e:
         raise RefusalError(str(e)) from None
@@ -125,24 +141,10 @@ class Fetch(Protocol):
     """Make one HTTP request: `http`, or a test's stand-in for it."""
 
     def __call__(
-        self,
-        method: str,
-        url: str,
-        headers: Mapping[str, str],
-        data: bytes | None = None,
+        self, url: str, headers: Mapping[str, str], data: bytes | None = None
     ) -> Response:
         """Answer one request."""
         ...
-
-
-@dataclass(frozen=True)
-class IndexRecord:
-    """What the publish step reads of one index record."""
-
-    # The record's version, None when it names none as a string.
-    vers: str | None
-    # Its checksum, None when absent, not a string, or empty.
-    cksum: str | None
 
 
 def say(line: object) -> None:
@@ -154,37 +156,7 @@ class RefusalError(Exception):
     """A stop with a message for the job log; the run exits 1."""
 
 
-class CommandError(Exception):
-    """A command this step runs exited non-zero; the run exits with it."""
-
-    def __init__(self, argv: list[str], returncode: int) -> None:
-        """Keep the command and its status, which the job log names."""
-        super().__init__(argv, returncode)
-        self.argv = argv
-        self.returncode = returncode
-
-
-def checked(
-    argv: list[str], env: Mapping[str, str], cwd: Path, *, capture: bool
-) -> str:
-    """Run one command, which must succeed.
-
-    Returns:
-        Its standard output when captured, else "".
-
-    Raises:
-        CommandError: it exited non-zero.
-
-    """
-    done = subprocess.run(
-        argv, env=dict(env), cwd=cwd, capture_output=capture, text=True
-    )
-    if done.returncode != 0:
-        raise CommandError(argv, done.returncode)
-    return done.stdout if capture else ""
-
-
-def index_records(body: bytes) -> list[IndexRecord] | None:
+def index_records(body: bytes) -> list[dict[str, object]] | None:
     """Read an index file: one JSON object per line.
 
     One that does not read so is unread, never "not published": bytes
@@ -195,12 +167,8 @@ def index_records(body: bytes) -> list[IndexRecord] | None:
         Each record, or None when the file is not so.
 
     """
-    try:
-        lines = body.decode().split("\n")
-    except UnicodeDecodeError:
-        return None
-    records: list[IndexRecord] = []
-    for line in lines:
+    records: list[dict[str, object]] = []
+    for line in body.split(b"\n"):
         if not line.strip():
             continue
         try:
@@ -209,17 +177,11 @@ def index_records(body: bytes) -> list[IndexRecord] | None:
             return None
         if not decoded.is_object(record):
             return None
-        vers, cksum = record.get("vers"), record.get("cksum")
-        records.append(
-            IndexRecord(
-                vers=vers if isinstance(vers, str) else None,
-                cksum=cksum if isinstance(cksum, str) and cksum else None,
-            )
-        )
+        records.append(record)
     return records
 
 
-def answer_field(body: str | bytes, key: str, where: str) -> str:
+def answer_field(body: bytes, key: str, where: str) -> str:
     """Read one string field of a JSON object something answered.
 
     Returns:
@@ -257,30 +219,30 @@ def published_checksum(
 
     """
     url = crates_index.index_url(name)
-    answer = fetch("GET", url, {"User-Agent": user_agent})
+    answer = fetch(url, {"User-Agent": user_agent})
     if answer.status == HTTP_NOT_FOUND:
         return None
     if answer.status != HTTP_OK:
-        said = answer.status if answer.status is not None else "nothing"
         msg = (
-            f"the crates.io index answered {said} for {name} ({url});"
+            f"the crates.io index answered {answer.said} for {name} ({url});"
             ' an unread index is not "not published"'
         )
         raise RefusalError(msg)
     records = index_records(answer.body)
-    for record in records or []:
-        if record.vers == version:
-            if record.cksum is not None:
-                return record.cksum
-            records = None
-            break
-    if records is None:
-        msg = (
-            f"the crates.io index for {name} ({url}) is not one JSON"
-            ' record per line with a cksum; an unread index is not "not published"'
-        )
-        raise RefusalError(msg)
-    return None
+    if records is not None:
+        for record in records:
+            if record.get("vers") == version:
+                cksum = record.get("cksum")
+                if isinstance(cksum, str) and cksum:
+                    return cksum
+                break
+        else:
+            return None
+    msg = (
+        f"the crates.io index for {name} ({url}) is not one JSON"
+        ' record per line with a cksum; an unread index is not "not published"'
+    )
+    raise RefusalError(msg)
 
 
 def exchange_token(env: Mapping[str, str], fetch: Fetch) -> str:
@@ -295,26 +257,22 @@ def exchange_token(env: Mapping[str, str], fetch: Fetch) -> str:
 
     """
     oidc = fetch(
-        "GET",
         env["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=crates.io",
         {"Authorization": "bearer " + env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]},
     )
     if oidc.status != HTTP_OK:
-        said = oidc.status or "nothing"
-        msg = f"the runner's OIDC token endpoint answered {said}"
+        msg = f"the runner's OIDC token endpoint answered {oidc.said}"
         raise RefusalError(msg)
     jwt = answer_field(oidc.body, "value", "the runner's OIDC token answer")
     payload: dict[str, str] = {"jwt": jwt}
     exchanged = fetch(
-        "POST",
         EXCHANGE,
         {"content-type": "application/json", "User-Agent": env["ORG_USER_AGENT"]},
         json.dumps(payload).encode(),
     )
     if exchanged.status != HTTP_OK:
-        said = exchanged.status or "nothing"
         msg = (
-            f"the crates.io token exchange answered {said}"
+            f"the crates.io token exchange answered {exchanged.said}"
             " — if 403, check the User-Agent before the publisher config (#907)"
         )
         raise RefusalError(msg)
@@ -323,7 +281,7 @@ def exchange_token(env: Mapping[str, str], fetch: Fetch) -> str:
     )
 
 
-def workspace(env: Mapping[str, str], cwd: Path) -> tuple[Path, list[tuple[str, str]]]:
+def workspace() -> tuple[Path, list[tuple[str, str]]]:
     """Read cargo's account of the workspace: its target, and what ships.
 
     Returns:
@@ -336,72 +294,72 @@ def workspace(env: Mapping[str, str], cwd: Path) -> tuple[Path, list[tuple[str, 
 
     """
     # cargo is the caller's pinned toolchain, resolved on PATH.
-    metadata = cargo_workspace.workspace("cargo", cwd=cwd, env=env)
+    metadata = cargo_workspace.workspace("cargo")
     try:
-        named = decoded.as_object(metadata, "cargo metadata").get("target_directory")
-        target = decoded.as_str(named, "cargo metadata's target_directory")
+        target = decoded.as_str(
+            metadata.get("target_directory"), "cargo metadata's target_directory"
+        )
         return Path(target), crates_io_members.members(metadata)
     except decoded.UndecodableError as err:
         raise RefusalError(str(err)) from err
 
 
-def run(env: Mapping[str, str], cwd: Path, fetch: Fetch = http) -> int:
+def run(fetch: Fetch) -> int:
     """Publish what is not yet on crates.io.
 
-    An unread workspace, index or exchange raises from the helpers
-    above; a checksum mismatch is printed per crate and exits 1.
+    Every command runs in the job's own environment and working
+    directory. An unread workspace, index or exchange raises from the
+    helpers above; a checksum mismatch is printed per crate, and a failed
+    `cargo package` named, and either exits non-zero.
 
     Returns:
         The exit code: cargo publish's own, or 0 when nothing was left.
 
     """
-    target_dir, shipping = workspace(env, cwd)
-
+    target_dir, shipping = workspace()
     held: list[tuple[str, str, str]] = []
-    pending = 0
     for name, version in shipping:
-        cksum = published_checksum(name, version, env["ORG_USER_AGENT"], fetch)
-        if cksum:
+        cksum = published_checksum(name, version, os.environ["ORG_USER_AGENT"], fetch)
+        if cksum is not None:
             held.append((name, version, cksum))
-        else:
-            pending += 1
 
-    excludes: list[str] = []
+    skipped: list[str] = []
     if held:
-        package = ["cargo", "package", "--locked", "--no-verify"]
-        for name, _, _ in held:
-            package += ["-p", name]
-        checked(package, env, cwd, capture=False)
-        mismatched = False
+        named = [flag for name, _, _ in held for flag in ("-p", name)]
+        package = ["cargo", "package", "--locked", "--no-verify", *named]
+        packed = subprocess.run(package).returncode
+        if packed != 0:
+            findings.finding("", f"{' '.join(package)} exited {packed}", annotate=True)
+            return packed
         for name, version, cksum in held:
             crate = target_dir / "package" / f"{name}-{version}.crate"
             local = hashlib.sha256(crate.read_bytes()).hexdigest()
-            if local != cksum:
+            if local == cksum:
+                say(f"{name}: already on crates.io at {version}, skipped")
+                skipped.append(name)
+            else:
                 findings.finding(
                     "",
                     f"{name} {version} is on crates.io with checksum"
                     f" {cksum}, but this tree packages {local}",
                     annotate=True,
                 )
-                mismatched = True
-                continue
-            say(f"{name}: already on crates.io at {version}, skipped")
-            excludes += ["--exclude", name]
-        if mismatched:
+        if len(skipped) < len(held):
             return 1
 
-    if pending == 0:
+    if len(held) == len(shipping):
         say(
             "every crate this release publishes is already on crates.io"
             " at its version; nothing to publish"
         )
         return 0
 
-    token = exchange_token(env, fetch)
+    token = exchange_token(os.environ, fetch)
     workflow_command.mask(token)
+    excludes = [flag for name in skipped for flag in ("--exclude", name)]
     publish = ["cargo", "publish", "--workspace", "--locked", "--no-verify", *excludes]
     return subprocess.run(
-        publish, env={**env, "CARGO_REGISTRY_TOKEN": token}, cwd=cwd
+        publish, env={**os.environ, "CARGO_REGISTRY_TOKEN": token}
     ).returncode
 
 
@@ -417,10 +375,7 @@ def main(argv: list[str]) -> int:
         description="Run against the job's environment and working directory",
     ).parse_args(argv)
     try:
-        return run(os.environ, Path.cwd(), http)
+        return run(http)
     except RefusalError as e:
         findings.finding("", str(e), annotate=True)
         return 1
-    except CommandError as e:
-        findings.finding("", f"{' '.join(e.argv)} exited {e.returncode}", annotate=True)
-        return e.returncode

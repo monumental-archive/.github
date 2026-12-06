@@ -1,11 +1,13 @@
 """Run the npm publisher against a stub `npm` (#1383).
 
 publish-wasm-npm.yml's Publish step had no test. Its body is now
-belt/release/publish_npm.py, run here in-process through `run`, with a stub
-`npm` first on PATH: `--version` answers STUB_NPM_VERSION, `view` exits
-STUB_VIEW_RC, `config get logs-dir` answers STUB_LOGS_DIR, and `publish`
-logs its arguments, writes a debug log beside the real npm's, and exits
-STUB_PUBLISH_RC.
+belt/release/publish_npm.py, run here in-process through `run`, in the
+job's environment and working directory as the step sets them, with a
+stub `npm` first on PATH. The stub logs each call's arguments and the
+directory it ran in: `--version` answers STUB_NPM_VERSION, `view` exits
+STUB_VIEW_RC and prints the version when it is found, as npm does,
+`config get logs-dir` answers STUB_LOGS_DIR, and `publish` writes a
+debug log beside the real npm's and exits STUB_PUBLISH_RC.
 
 Every refusal's message is asserted whole. The masking rows plant a
 token-shaped string and a credential header in the debug log, and assert
@@ -18,12 +20,17 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, TypedDict, Unpack
+from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
 from belt.release import publish_npm
 from belt.testing.typed_pytest import fixture
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from tests import support
 
 # The status the stub `npm publish` fails with in the row that reads it.
 NPM_FAILED = 7
@@ -35,10 +42,15 @@ NPM_STUB = """#!/usr/bin/env bash
 # Stub `npm`: answers from the environment, logs every invocation.
 set -euo pipefail
 printf '%s\\n' "$*" >> "${STUB_LOG}"
+printf '%s\\n' "${PWD}" >> "${STUB_LOG}.cwd"
 case $1 in
   --version) echo "${STUB_NPM_VERSION}" ;;
-  view) exit "${STUB_VIEW_RC:-1}" ;;
+  view)
+    if [[ ${STUB_VIEW_RC:-1} == 0 ]]; then echo "1.2.3"; fi
+    exit "${STUB_VIEW_RC:-1}"
+    ;;
   config)
+    [[ $* == "config get logs-dir" ]] || { echo "npm stub: refusing $*" >&2; exit 2; }
     if [[ -n ${STUB_LOGS_DIR:-} ]]; then echo "${STUB_LOGS_DIR}"; else exit 1; fi
     ;;
   publish)
@@ -91,11 +103,11 @@ class Run:
 
 @dataclass
 class Npm:
-    """One job laid out: the publisher's env, its tree and the stub's log."""
+    """One job laid out: its tree, the stub's log and npm's debug log."""
 
-    env: dict[str, str]
     work: Path
     npm_log: Path
+    debug: Path
 
     def ran(self, status: int, said: tuple[str, str]) -> Run:
         """Read what the publisher's run did.
@@ -131,11 +143,12 @@ class NpmCall(Protocol):
 
 
 @fixture
-def npm(tmp_path: Path) -> NpmCall:
-    """Lay out the publish job's stub npm and dist/.
+def npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NpmCall:
+    """Lay out the publish job's stub npm and dist/, and enter it.
 
     Returns:
-        A function that lays out one job and returns it.
+        A function that lays out one job, sets its environment and
+        working directory on this process, and returns it.
 
     """
     made = itertools.count()
@@ -156,7 +169,7 @@ def npm(tmp_path: Path) -> NpmCall:
                 with config answering nothing, "none" nowhere.
 
         Returns:
-            The job: the publisher's env and working tree.
+            The job: its working tree and the stub's logs.
 
         """
         version = options.get("version", "11.17.0")
@@ -196,7 +209,10 @@ def npm(tmp_path: Path) -> NpmCall:
             env["STUB_WRITE_LOG"] = str(configured)
         elif logs == "home":
             env["STUB_WRITE_LOG"] = str(home / ".npm" / "_logs")
-        return Npm(env, work, tmp / "npm.log")
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.chdir(work)
+        return Npm(work, tmp / "npm.log", debug)
 
     return lay_out
 
@@ -207,7 +223,7 @@ def test_npm_below_the_required_version(
 ) -> None:
     """An npm of 11.5.0 cannot do trusted publishing: bump the pin."""
     job = npm(version="11.5.0")
-    status = publish_npm.run(PACKAGE, job.env, job.work)
+    status = publish_npm.run(PACKAGE)
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
@@ -219,12 +235,22 @@ def test_npm_below_the_required_version(
     assert want == run.npm
 
 
+def test_the_required_version_itself_is_enough(
+    capfd: pytest.CaptureFixture[str], npm: NpmCall
+) -> None:
+    """11.5.1 is the first npm that can, so it publishes."""
+    job = npm(version="11.5.1")
+    status = publish_npm.run(PACKAGE)
+    run = job.ran(status, capfd.readouterr())
+    assert (run.returncode, run.stderr) == (0, "")
+
+
 def test_versions_compare_as_numbers(
     capfd: pytest.CaptureFixture[str], npm: NpmCall
 ) -> None:
     """11.10.0 is newer than 11.5.1, which a string compare gets wrong."""
     job = npm(version="11.10.0")
-    status = publish_npm.run(PACKAGE, job.env, job.work)
+    status = publish_npm.run(PACKAGE)
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
 
@@ -234,7 +260,7 @@ def test_no_oidc_endpoint_in_the_environment(
 ) -> None:
     """#907's second half: npm can, but the runner did not offer it."""
     job = npm(oidc=False)
-    status = publish_npm.run(PACKAGE, job.env, job.work)
+    status = publish_npm.run(PACKAGE)
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
@@ -247,6 +273,26 @@ def test_no_oidc_endpoint_in_the_environment(
     assert "publish" not in " ".join(run.npm)
 
 
+@pytest.mark.parametrize(
+    "offered", ["ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+)
+def test_half_an_oidc_endpoint_is_none(
+    offered: str,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    npm: NpmCall,
+) -> None:
+    """The URL without its token, or the token without its URL, refuses."""
+    job = npm(oidc=False)
+    monkeypatch.setenv(offered, "offered")
+    status = publish_npm.run(PACKAGE)
+    run = job.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert "the OIDC token endpoint is absent" in run.stderr
+    want: list[str] = ["--version"]
+    assert want == run.npm
+
+
 @pytest.mark.parametrize(("tarballs", "count"), [((), 0), (("a.tgz", "b.tgz"), 2)])
 def test_not_exactly_one_tarball(
     tarballs: tuple[()] | tuple[str, str],
@@ -256,7 +302,7 @@ def test_not_exactly_one_tarball(
 ) -> None:
     """None, or two, is refused with the count."""
     job = npm(tarballs=tarballs)
-    status = publish_npm.run(PACKAGE, job.env, job.work)
+    status = publish_npm.run(PACKAGE)
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr.endswith(
@@ -271,7 +317,7 @@ def test_a_hidden_tarball_is_not_a_tarball(
 ) -> None:
     """The shell's `dist/*.tgz` matched no dotfile; neither does this."""
     job = npm(tarballs=("widget-1.2.3.tgz", ".partial.tgz"))
-    status = publish_npm.run(PACKAGE, job.env, job.work)
+    status = publish_npm.run(PACKAGE)
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
 
@@ -282,7 +328,7 @@ def test_the_package_already_on_the_registry_converges(
 ) -> None:
     """A finished leg is success, and nothing is uploaded."""
     job = npm(view_rc=0)
-    status = publish_npm.run(PACKAGE, job.env, job.work)
+    status = publish_npm.run(PACKAGE)
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 0
     assert (
@@ -293,12 +339,22 @@ def test_the_package_already_on_the_registry_converges(
     assert want == run.npm
 
 
+def test_the_line_before_npm_runs_is_flushed(
+    flushed: Callable[[], support.Flushed], npm: NpmCall
+) -> None:
+    """The step's own line reaches the job log before npm's (#907)."""
+    npm(view_rc=0)
+    out = flushed()
+    publish_npm.run(PACKAGE)
+    assert out.at[0] == "trusted publishing: npm 11.17.0, OIDC endpoint present\n"
+
+
 def test_the_one_tarball_is_published_by_its_relative_path(
     capfd: pytest.CaptureFixture[str], npm: NpmCall
 ) -> None:
     """`./dist/<name>.tgz`, never `dist/...`, which npm reads as owner/repo."""
     job = npm()
-    status = publish_npm.run(PACKAGE, job.env, job.work)
+    status = publish_npm.run(PACKAGE)
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert run.npm[-1] == "publish ./dist/widget-1.2.3.tgz --provenance --access public"
@@ -310,7 +366,7 @@ def test_the_log_is_printed_with_the_token_redacted(
 ) -> None:
     """The credential line is dropped and the token-shaped run redacted."""
     job = npm(publish_rc=1)
-    status = publish_npm.run(PACKAGE, job.env, job.work)
+    status = publish_npm.run(PACKAGE)
     run = job.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert NPM_CREDENTIAL not in run.stdout
@@ -321,12 +377,32 @@ def test_the_log_is_printed_with_the_token_redacted(
     assert re.search(
         r"::group::npm debug log \(masked\) — .*-debug-0\.log\n", run.stdout
     )
+    want: list[str] = [
+        "--version",
+        f"view {PACKAGE} version",
+        "publish ./dist/widget-1.2.3.tgz --provenance --access public",
+        "config get logs-dir",
+    ]
+    assert want == run.npm
+    ran_in = Path(f"{job.npm_log}.cwd").read_text().splitlines()
+    assert ran_in == [str(job.work)] * len(want)
+
+
+def test_a_log_that_is_not_utf8_is_printed_with_replacements(
+    capfd: pytest.CaptureFixture[str], npm: NpmCall
+) -> None:
+    """A byte npm wrote that is not UTF-8 is replaced, never a traceback."""
+    job = npm(publish_rc=1)
+    job.debug.write_bytes(b"1 verb publish \xff\n")
+    status = publish_npm.run(PACKAGE)
+    run = job.ran(status, capfd.readouterr())
+    assert "1 verb publish \ufffd\n::endgroup::\n" in run.stdout
 
 
 def test_npm_s_own_exit_is_the_run_s(npm: NpmCall) -> None:
     """A failed upload fails with npm's status, after the log."""
-    job = npm(publish_rc=NPM_FAILED)
-    assert publish_npm.run(PACKAGE, job.env, job.work) == NPM_FAILED
+    npm(publish_rc=NPM_FAILED)
+    assert publish_npm.run(PACKAGE) == NPM_FAILED
 
 
 def test_the_default_log_directory_when_config_names_none(
@@ -334,7 +410,7 @@ def test_the_default_log_directory_when_config_names_none(
 ) -> None:
     """No logs-dir from npm config: ~/.npm/_logs, as npm defaults."""
     job = npm(publish_rc=1, logs="home")
-    status = publish_npm.run(PACKAGE, job.env, job.work)
+    status = publish_npm.run(PACKAGE)
     run = job.ran(status, capfd.readouterr())
     assert "/.npm/_logs/2026-11-18T00_00_00_000Z-debug-0.log\n" in run.stdout
 
@@ -342,7 +418,7 @@ def test_the_default_log_directory_when_config_names_none(
 def test_no_debug_log_is_said(capfd: pytest.CaptureFixture[str], npm: NpmCall) -> None:
     """A failure that left no log says where it looked."""
     job = npm(publish_rc=1, logs="none")
-    status = publish_npm.run(PACKAGE, job.env, job.work)
+    status = publish_npm.run(PACKAGE)
     run = job.ran(status, capfd.readouterr())
     assert re.search(
         r"::warning::npm left no debug log under .*/\.npm/_logs\n$", run.stdout
@@ -357,6 +433,25 @@ def test_only_the_last_300_lines_survive() -> None:
 
 
 # The command's one argument.
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, with the command's line and its argument."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        publish_npm.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr().out == (
+        "usage: belt publish-npm [-h] NAME@VERSION\n\n"
+        "Publish argv's one package from the job's environment\n\n"
+        "positional arguments:\n"
+        "  NAME@VERSION\n\n"
+        "options:\n"
+        "  -h, --help    show this help message and exit\n"
+    )
+
+
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
@@ -393,7 +488,7 @@ def test_a_missing_package_is_a_usage_error(
 def test_the_package_reaches_run_with_the_job_s_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One argument: the job's own environment and directory."""
+    """The one argument is the package `run` publishes."""
     asked: list[tuple[object, ...]] = []
 
     def run(*args: object) -> int:
@@ -402,4 +497,4 @@ def test_the_package_reaches_run_with_the_job_s_environment(
 
     monkeypatch.setattr(publish_npm, "run", run)
     assert publish_npm.main([PACKAGE]) == 0
-    assert asked == [(PACKAGE, os.environ, Path.cwd())]
+    assert asked == [(PACKAGE,)]

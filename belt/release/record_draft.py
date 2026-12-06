@@ -56,6 +56,7 @@ Needs `gh` on PATH and a `GH_TOKEN` that may edit the release.
 from __future__ import annotations
 
 import argparse
+import collections
 import datetime as dt
 import os
 from dataclasses import dataclass
@@ -181,8 +182,9 @@ def explained(draft: Draft, public: list[str], partial: list[str]) -> str:
             " is immutable all the same, so the version number is spent."
         )
     if public or partial:
-        listed = "".join(f"- {name}\n" for name in public) + "".join(
-            f"- {name}: may be partly published\n" for name in partial
+        listed = "".join(
+            [f"- {name}\n" for name in public]
+            + [f"- {name}: may be partly published\n" for name in partial]
         )
         explain = (
             f"`{tag}` was tagged, and its publish run failed after these"
@@ -236,6 +238,36 @@ def written(draft: Draft, public: list[str], partial: list[str], now: str) -> st
     return "\n".join(lines) + "\n\n---\n\n"
 
 
+def release_state(draft: Draft) -> tuple[bool, str]:
+    """Read from the forge whether the release is a draft, and its notes.
+
+    Returns:
+        Whether it is a draft, and its notes without trailing newlines.
+
+    Raises:
+        RefusalError: no release answered, or the answer is not one,
+            saying what the reader refused.
+
+    """
+    read = forge.gh(
+        "release", "view", draft.tag, "--repo", draft.repo, "--json", "isDraft,body"
+    )
+    unread = f"no release at {draft.repo}@{draft.tag}, or it could not be read"
+    if read.returncode != 0:
+        raise RefusalError(unread)
+    try:
+        release = decoded.as_object(decoded.load_json(read.stdout), "gh's answer")
+        body = forge.output(decoded.as_str(release.get("body", ""), "its body"))
+    except decoded.UndecodableError as err:
+        msg = f"{unread}: {err}"
+        raise RefusalError(msg) from err
+    is_draft = release.get("isDraft")
+    if not isinstance(is_draft, bool):
+        msg = f"{unread}: its isDraft is not true or false"
+        raise RefusalError(msg)
+    return is_draft, body
+
+
 def record(draft: Draft) -> int:
     """Write the record onto the draft, unless it needs none.
 
@@ -252,31 +284,19 @@ def record(draft: Draft) -> int:
     try:
         checked(draft)
         public, partial = became_public(draft)
+        is_draft, body = release_state(draft)
     except RefusalError as err:
         findings.finding(err.subject, str(err))
         return 1
     where = f"{draft.repo}@{draft.tag}"
-    read = forge.gh(
-        "release", "view", draft.tag, "--repo", draft.repo, "--json", "isDraft,body"
-    )
-    try:
-        release = decoded.as_object(decoded.load_json(read.stdout), where)
-        is_draft = release.get("isDraft")
-        body = forge.output(decoded.as_str(release.get("body", ""), where))
-    except decoded.UndecodableError:
-        is_draft, body = None, ""
-    if read.returncode != 0 or not isinstance(is_draft, bool):
-        findings.finding("", f"no release at {where}, or it could not be read")
-        return 1
     if not is_draft:
         print(
             f"record-draft: {where} is published — a published release is its"
-            " own record, nothing to annotate",
-            flush=True,
+            " own record, nothing to annotate"
         )
         return 0
     if MARKER in body:
-        print(f"record-draft: {where} already carries a record, leaving it", flush=True)
+        print(f"record-draft: {where} already carries a record, leaving it")
         return 0
     now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     notes = written(draft, public, partial, now) + body
@@ -293,7 +313,7 @@ def record(draft: Draft) -> int:
     if edit.returncode != 0:
         findings.finding("", f"could not write the record onto {where}")
         return edit.returncode
-    print(f"record-draft: recorded {draft.kind} on {where}", flush=True)
+    print(f"record-draft: recorded {draft.kind} on {where}")
     return 0
 
 
@@ -307,14 +327,15 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt record-draft", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    env = os.environ
+    # An unset input reads as empty, as a step's unset variable does.
+    env = collections.defaultdict(str, os.environ)
     return record(
         Draft(
-            repo=env.get("REPO") or env.get("GITHUB_REPOSITORY", ""),
-            tag=env.get("TAG", ""),
-            kind=env.get("KIND", ""),
-            run_url=env.get("RUN_URL", ""),
-            fixed_forward=env.get("FIXED_FORWARD", ""),
-            registries=env.get("REGISTRIES", ""),
+            repo=env["REPO"] or env["GITHUB_REPOSITORY"],
+            tag=env["TAG"],
+            kind=env["KIND"],
+            run_url=env["RUN_URL"],
+            fixed_forward=env["FIXED_FORWARD"],
+            registries=env["REGISTRIES"],
         )
     )
