@@ -84,7 +84,7 @@ def tool_name(key: str) -> str:
         `rust` names `rust`.
 
     """
-    return key.split("[", 1)[0].replace(":", "/").rsplit("/", 1)[-1]
+    return key.partition("[")[0].replace(":", "/").rpartition("/")[2]
 
 
 def first_version(value: object) -> str:
@@ -97,7 +97,7 @@ def first_version(value: object) -> str:
     if decoded.is_array(value):
         value = value[0] if value else ""
     if decoded.is_object(value):
-        value = value.get("version", "")
+        value = value.get("version")
     return value if isinstance(value, str) else ""
 
 
@@ -125,7 +125,7 @@ def parse_majors(spec: str) -> list[int] | None:
 
     """
     try:
-        value = decoded.load_json(spec)
+        value = decoded.load_json(spec.encode())
     except decoded.UndecodableError:
         return None
     majors: list[int] = []
@@ -153,7 +153,7 @@ def select_majors(
     errors: list[str] = []
     pinned = ", ".join(v for v in versions if v) or "none"
     for major in majors:
-        hits = [v for v in versions if v.split(".", 1)[0] == str(major)]
+        hits = [v for v in versions if v.partition(".")[0] == str(major)]
         if not hits:
             errors.append(
                 f"{name} pins no {major}.x in {config} (pinned: {pinned}); this"
@@ -325,7 +325,42 @@ class Args(argparse.Namespace):
     pairs: list[str]
 
 
-def main(argv: list[str], root: Path | None = None) -> int:
+def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
+    """Read the pins an install names.
+
+    Returns:
+        The `install=` line.
+
+    """
+    majors: dict[str, list[int]] = {}
+    for pair in args.major:
+        name, _, spec = pair.partition("=")
+        wanted = parse_majors(spec)
+        if not name or wanted is None:
+            parser.error(f"--major takes TOOL=SPEC, one major or a list: {pair}")
+        majors[name] = wanted
+    if not args.tools and not args.if_pinned and not majors:
+        parser.error("install names at least one tool")
+    pins = read_pins(Path.cwd(), args.tools, args.if_pinned, args.input_of, majors)
+    return ["install=" + " ".join(f"{k}@{v}" for k, vs in pins.values() for v in vs)]
+
+
+def env(parser: argparse.ArgumentParser, args: Args) -> list[str]:
+    """Read the pin each VAR=TOOL pair names.
+
+    Returns:
+        One `VAR=<version>` line per pair.
+
+    """
+    pairs = [p.partition("=") for p in args.pairs]
+    if any(not var or not name for var, _, name in pairs):
+        parser.error("env takes VAR=TOOL pairs")
+    needed = [name for _, _, name in pairs]
+    pins = read_pins(Path.cwd(), needed, [], args.input_of)
+    return [f"{var}={pins[name][1][0]}" for var, _, name in pairs]
+
+
+def main(argv: list[str]) -> int:
     """Print the requested pins, or refuse with one error line per tool.
 
     Returns:
@@ -334,43 +369,23 @@ def main(argv: list[str], root: Path | None = None) -> int:
     """
     parser = argparse.ArgumentParser(prog="belt caller-pins")
     sub = parser.add_subparsers(dest="mode", required=True)
-    install = sub.add_parser("install")
-    install.add_argument("--input-of", required=True)
-    install.add_argument("--if-pinned", action="append", default=list[str]())
-    install.add_argument("--major", action="append", default=list[str]())
-    install.add_argument("tools", nargs="*")
-    env = sub.add_parser("env")
-    env.add_argument("--input-of", required=True)
-    env.add_argument("pairs", nargs="+")
-    args = parser.parse_args(argv, namespace=Args())
-    root = root or Path.cwd()
-    pairs: list[tuple[str, str, str]] = []
-    optional: list[str] = []
-    majors: dict[str, list[int]] = {}
-    if args.mode == "env":
-        pairs = [p.partition("=") for p in args.pairs]
-        if any(not var or not sep or not name for var, sep, name in pairs):
-            parser.error("env takes VAR=TOOL pairs")
-        needed = [name for _, _, name in pairs]
-    else:
-        needed, optional = args.tools, args.if_pinned
-        for pair in args.major:
-            name, sep, spec = pair.partition("=")
-            wanted = parse_majors(spec)
-            if not name or not sep or wanted is None:
-                parser.error(f"--major takes TOOL=SPEC, one major or a list: {pair}")
-            majors[name] = wanted
-        if not needed and not optional and not majors:
-            parser.error("install names at least one tool")
+    installing = sub.add_parser("install")
+    installing.add_argument("--input-of", required=True)
+    installing.add_argument("--if-pinned", action="append", default=list[str]())
+    installing.add_argument("--major", action="append", default=list[str]())
+    installing.add_argument("tools", nargs="*")
+    naming = sub.add_parser("env")
+    naming.add_argument("--input-of", required=True)
+    naming.add_argument("pairs", nargs="+")
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     try:
-        pins = read_pins(root, needed, optional, args.input_of, majors)
+        lines = (env if args.mode == "env" else install)(parser, args)
     except RefusalError as refusal:
         for line in str(refusal).splitlines():
             findings.finding("", line, annotate=True)
         return 1
-    if args.mode == "env":
-        for var, _, name in pairs:
-            print(f"{var}={pins[name][1][0]}")
-    else:
-        print("install=" + " ".join(f"{k}@{v}" for k, vs in pins.values() for v in vs))
+    print(*lines, sep="\n")
     return 0

@@ -31,8 +31,6 @@ from belt.release import derive_coverage_floor
 from belt.testing.typed_pytest import fixture
 from tests import support
 
-GIT = support.tool("git")
-
 SHA = "977d99f0ee27ca9d8a3c9c4cf5911105c88241bf"
 OTHER = "2980f36dba6e88b75ecd97536850263c140a4103"
 LEGS = "python 95.23\npython-branches 91.45\n"
@@ -132,22 +130,75 @@ def test_the_newest_of_two_is_chosen() -> None:
     assert figures.Choice(2, 20) == got
 
 
+def kept(sha: str, head: object, **fields: object) -> dict[str, object]:
+    """Build an artifacts-listing entry kept by a run of `head`.
+
+    Returns:
+        `artifact(sha, ...)`'s entry, its keeping run's head as given,
+        and any of its own fields replaced.
+
+    """
+    run = {"head_sha": head, "id": 44631546473}
+    return artifact(sha, SHA) | {"workflow_run": run} | fields
+
+
+NONE = f"no unexpired gate artifact coverage-figures-{SHA}"
+
+
 @pytest.mark.parametrize(
     ("given", "said"),
     [
         pytest.param(given, said, id=case)
         for case, given, said in [
-            ("none", listing(), f"no unexpired gate artifact coverage-figures-{SHA}"),
-            ("expired", listing(artifact(SHA, SHA, expired=True)), "no unexpired"),
+            ("none", listing(), NONE),
+            ("expired", listing(artifact(SHA, SHA, expired=True)), NONE),
             (
                 "another commit",
                 listing(artifact(SHA, OTHER)),
-                f"was kept by a run of {OTHER}, not {SHA}",
+                (
+                    f"the artifact coverage-figures-{SHA} was kept by a run of {OTHER},"
+                    f" not {SHA}"
+                ),
+            ),
+            (
+                "two other commits",
+                listing(artifact(SHA, SHA[::-1]), artifact(SHA, OTHER)),
+                (
+                    f"the artifact coverage-figures-{SHA} was kept by a run of {OTHER},"
+                    f" {SHA[::-1]}, not {SHA}"
+                ),
             ),
             (
                 "not a listing",
                 ["artifacts"],
                 "the artifacts listing is not one GitHub writes",
+            ),
+            (
+                "an id not a number",
+                listing(kept(SHA, SHA, id="14582536594")),
+                f"the artifact coverage-figures-{SHA}'s id is not an integer",
+            ),
+            (
+                "a run id not a number",
+                listing(
+                    kept(SHA, SHA, workflow_run={"head_sha": SHA, "id": "44631546473"})
+                ),
+                f"the artifact coverage-figures-{SHA}'s run id is not an integer",
+            ),
+            (
+                "an id not a number beside a good one",
+                listing(artifact(SHA, SHA), kept(SHA, SHA, id=True)),
+                f"the artifact coverage-figures-{SHA}'s id is not an integer",
+            ),
+            (
+                "a run not an object",
+                listing(kept(SHA, SHA, workflow_run=44631546473)),
+                f"the artifact coverage-figures-{SHA}'s run is not an object",
+            ),
+            (
+                "no head",
+                listing(kept(SHA, None)),
+                f"the artifact coverage-figures-{SHA}'s run head is not a string",
             ),
         ]
     ],
@@ -156,7 +207,26 @@ def test_refusals_say_why(given: object, said: str) -> None:
     """No artifact, an expired one, another commit's, a strange listing."""
     with pytest.raises(figures.RefusedError) as raised:
         figures.choose(given, SHA)
-    assert said in str(raised.value)
+    assert str(raised.value) == said
+
+
+@pytest.mark.parametrize(
+    "stray",
+    [
+        pytest.param("an artifact", id="entry"),
+        pytest.param(
+            kept(SHA[::-1], SHA, workflow_run=44631546473),
+            id="another name's, its run not an object",
+        ),
+        pytest.param(kept(SHA[::-1], SHA, id="x"), id="another name's, its id bad"),
+        pytest.param(kept(SHA[::-1], None), id="another name's, no head"),
+        pytest.param(kept(SHA, SHA, id="x", expired=True), id="expired, its id bad"),
+    ],
+)
+def test_a_stray_entry_before_the_commits_own_is_passed_over(stray: object) -> None:
+    """An entry not in GitHub's shape is no artifact; the next is read."""
+    got = figures.choose({"artifacts": [stray, artifact(SHA, SHA)]}, SHA)
+    assert figures.Choice(14582536594, 44631546473) == got
 
 
 # The run that kept the artifact judged the tree that lands.
@@ -174,28 +244,42 @@ def test_a_green_merge_group_or_push_run_is_named(event: str) -> None:
     [
         pytest.param(given, said, id=case)
         for case, given, said in [
-            ("another commit", run_record(OTHER), f"is for {OTHER}, not {SHA}"),
+            (
+                "another commit",
+                run_record(OTHER),
+                f"run 44631546473 is for {OTHER}, not {SHA}",
+            ),
             (
                 "pull request",
                 run_record(SHA, event="pull_request"),
-                "is a pull_request run, not merge_group or push",
+                "run 44631546473 is a pull_request run, not merge_group or push",
             ),
             (
                 "in progress",
                 run_record(SHA, status="in_progress", conclusion=None),
-                "is in_progress/None, not completed/success",
+                "run 44631546473 is in_progress/None, not completed/success",
             ),
-            ("failed", run_record(SHA, conclusion="failure"), "completed/failure"),
+            (
+                "failed",
+                run_record(SHA, conclusion="failure"),
+                "run 44631546473 is completed/failure, not completed/success",
+            ),
+            ("not a run", [SHA], "the run is not one GitHub writes"),
         ]
     ],
 )
-def test_judge_refusals_say_why(
-    given: dict[str, str | int] | dict[str, str | int | None], said: str
-) -> None:
-    """Another commit, a pull request's run, a run not green."""
+def test_judge_refusals_say_why(given: object, said: str) -> None:
+    """Another commit, a pull request's run, a run not green, not a run."""
     with pytest.raises(figures.RefusedError) as raised:
         figures.judge(given, SHA)
-    assert said in str(raised.value)
+    assert str(raised.value) == said
+
+
+def test_a_run_with_no_address_is_named_by_its_id() -> None:
+    """The step's log names the run either way."""
+    record = run_record(SHA)
+    del record["html_url"]
+    assert figures.judge(record, SHA) == "run 44631546473"
 
 
 # The file holds `belt coverage-measure`'s leg lines and nothing else.
@@ -368,6 +452,7 @@ if [[ -n ${STUB_NO_MEASURE:-} ]]; then
   exit 97
 fi
 [[ -z ${STUB_CHECK_FAIL:-} ]] || exit 1
+echo "coverage:check: held"
 printf '%s' "${STUB_LEGS}" > "${ORG_COVERAGE_REPORTS}/coverage-figures.txt"
 """
 
@@ -399,11 +484,11 @@ class Derive:
         self.stubs = self.base / "stubs"
         self.stubs.mkdir()
         for path, text in ((self.stubs / "gh", GH), (self.stubs / "mise", MISE)):
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
             path.chmod(0o755)
         self.tree = self.base / "tree"
         self.tree.mkdir()
-        (self.tree / "a.py").write_text("", encoding="utf-8")
+        (self.tree / "a.py").write_text("")
         self.outputs = self.base / "outputs"
         monkeypatch.setattr(sys, "stdin", io.StringIO(LEGS))
         assert not coverage_floor.main([
@@ -413,13 +498,13 @@ class Derive:
         capfd.readouterr()
         environ = env(self.base / "home")
         for argv in (
-            [GIT, "init", "-q"],
-            [GIT, "add", "-A"],
-            [GIT, "commit", "-qm", "plant"],
+            ["git", "init", "-q"],
+            ["git", "add", "-A"],
+            ["git", "commit", "-qm", "plant"],
         ):
             subprocess.run(argv, cwd=self.tree, env=environ, check=True)
         self.sha = subprocess.run(
-            [GIT, "rev-parse", "HEAD"],
+            ["git", "rev-parse", "HEAD"],
             cwd=self.tree,
             env=environ,
             check=True,
@@ -468,19 +553,15 @@ class Derive:
         record = run_record(kept_by or self.sha)
         record["id"] = ident
         record["html_url"] = f"https://example.invalid/runs/{ident}"
-        (self.base / f"listing-{name}.json").write_text(
-            json.dumps(listing(entry)), encoding="utf-8"
-        )
-        (self.base / f"run-{ident}.json").write_text(
-            json.dumps(record), encoding="utf-8"
-        )
+        (self.base / f"listing-{name}.json").write_text(json.dumps(listing(entry)))
+        (self.base / f"run-{ident}.json").write_text(json.dumps(record))
         (self.base / f"zip-{ident}.zip").write_bytes(zipped(text))
         return ident
 
     def none_for(self, leg: str = "") -> None:
         """Plant an empty listing for one artifact name: none was kept."""
         (self.base / f"listing-{figures.name(self.sha, leg)}.json").write_text(
-            json.dumps(listing()), encoding="utf-8"
+            json.dumps(listing())
         )
 
     def derive(self, *, measure: bool, majors: str = "") -> tuple[int, str, str]:
@@ -506,7 +587,7 @@ class Derive:
 
         """
         log = self.base / "measured.log"
-        return log.read_text(encoding="utf-8").split() if log.exists() else []
+        return log.read_text().split() if log.exists() else []
 
     def emitted(self) -> str | None:
         """Read the `files` output the step stated.
@@ -517,7 +598,7 @@ class Derive:
         """
         if not self.outputs.exists():
             return None
-        lines = self.outputs.read_text(encoding="utf-8").splitlines()
+        lines = self.outputs.read_text().splitlines()
         values = [line.removeprefix("files=") for line in lines]
         assert len(values) == 1, lines
         return values[0]
@@ -589,6 +670,12 @@ def test_the_commits_artifact_is_read_and_nothing_measured(
         f" https://example.invalid/runs/{run}\n"
     ) == err
     assert derive_state.emitted() == ".coverage-floor"
+    api = "api repos/monumental-archive/.github/actions"
+    assert (derive_state.base / "gh.log").read_text().splitlines() == [
+        f"{api}/artifacts?name=coverage-figures-{derive_state.sha}&per_page=100",
+        f"{api}/runs/{run}",
+        f"{api}/artifacts/{run}/zip",
+    ]
 
 
 def test_another_commits_artifact_is_refused_and_the_step_measures(
@@ -606,13 +693,16 @@ def test_another_commits_artifact_is_refused_and_the_step_measures(
 def test_no_artifact_measures_saying_so(derive_state: Derive) -> None:
     """A repository with no queue, or a run that kept nothing."""
     derive_state.none_for()
-    status, _, err = derive_state.derive(measure=True)
+    status, out, err = derive_state.derive(measure=True)
     assert status == 0, err
     assert derive_state.measured() == MEASURED_ALL
+    # coverage:check's own output is the log's, on stderr.
+    assert "coverage:check: held" not in out
     assert (
         f"release:coverage-floor: not reading the gate's figures: no unexpired"
         f" gate artifact coverage-figures-{derive_state.sha}\n"
         f"release:coverage-floor: measuring {derive_state.sha}\n"
+        "coverage:check: held\n"
     ) == err
     assert derive_state.emitted() == ".coverage-floor"
 
@@ -649,7 +739,7 @@ def test_a_forge_call_that_fails_measures_naming_it(derive_state: Derive) -> Non
 def test_a_forge_answer_that_is_not_json_measures(derive_state: Derive) -> None:
     """decoded.py's refusal becomes the step's."""
     (derive_state.base / f"listing-{figures.name(derive_state.sha)}.json").write_text(
-        "<html>rate limited</html>", encoding="utf-8"
+        "<html>rate limited</html>"
     )
     status, _, err = derive_state.derive(measure=True)
     assert status == 0, err
@@ -697,19 +787,17 @@ def test_a_floor_the_writer_refuses_carries_nothing(derive_state: Derive) -> Non
 
 def test_the_floor_is_the_same_either_way(derive_state: Derive) -> None:
     """One recorded figure, read or measured: the same file is written."""
-    before = (derive_state.tree / ".coverage-floor").read_text(encoding="utf-8")
+    before = (derive_state.tree / ".coverage-floor").read_text()
     written = {}
     for read in (True, False):
-        (derive_state.tree / ".coverage-floor").write_text(before, encoding="utf-8")
+        (derive_state.tree / ".coverage-floor").write_text(before)
         if read:
             derive_state.offer("", LEGS)
         else:
             derive_state.none_for()
         status, _, err = derive_state.derive(measure=not read)
         assert status == 0, err
-        written[read] = (derive_state.tree / ".coverage-floor").read_text(
-            encoding="utf-8"
-        )
+        written[read] = (derive_state.tree / ".coverage-floor").read_text()
     assert written[True] == written[False]
     assert "v1.1.0" in written[True]
 
@@ -730,9 +818,9 @@ def test_every_majors_figure_is_read_and_nothing_measured(derive_state: Derive) 
             f" coverage-figures-pgrx-pg{major}-{derive_state.sha}"
             f" from https://example.invalid/runs/{run}"
         ) in err
-    floor = (derive_state.tree / ".coverage-floor").read_text(encoding="utf-8")
-    assert "v1.1.0" in floor
-    assert "pgrx-pg18" in floor
+    floor = (derive_state.tree / ".coverage-floor").read_text().splitlines()
+    assert "# derived: v1.1.0" in floor
+    assert "# legs: python python-branches pgrx-pg17 pgrx-pg18" in floor
 
 
 def test_a_missing_major_measures_the_extension_naming_it(derive_state: Derive) -> None:
@@ -785,3 +873,52 @@ def test_another_commits_major_is_refused(derive_state: Derive) -> None:
         in err
     )
     assert "no figure read for the extension at pg17" in err
+
+
+def test_a_floor_a_release_did_not_write_is_not_repaired(
+    derive_state: Derive,
+) -> None:
+    """No record to hold to: refused, never adopted over (#2143)."""
+    floor = derive_state.tree / ".coverage-floor"
+    floor.write_text("python 90\n")
+    derive_state.offer("", LEGS)
+    status, _, err = derive_state.derive(measure=False)
+    assert status == 1
+    assert err.endswith(
+        "release:coverage-floor: a release does not repair a floor it did not"
+        " write — fix the file, then release\n"
+    )
+    assert floor.read_text() == "python 90\n"
+    assert derive_state.emitted() is None
+
+
+def test_a_tree_git_cannot_read_stops_the_step(
+    derive_state: Derive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No commit to read the figure of: git's own failure, nothing measured."""
+    monkeypatch.setenv("GIT_DIR", str(derive_state.base / "no-repository"))
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        derive_state.derive(measure=False)
+    assert failed.value.returncode == support.GIT_FATAL
+    assert not (derive_state.base / "gh.log").exists()
+
+
+def test_the_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and what it does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        derive_coverage_floor.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt derive-coverage-floor [-h]\n\n"
+            "Re-derive the coverage floor from the tree being released\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )
