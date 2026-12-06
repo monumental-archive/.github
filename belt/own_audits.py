@@ -51,7 +51,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -121,7 +120,7 @@ def listed() -> list[str] | None:
 
     """
     try:
-        every = mise_tasks.tasks(shutil.which("mise") or "mise")
+        every = mise_tasks.tasks("mise")
     except mise_tasks.MiseUnanswerableError as err:
         findings.finding(
             "",
@@ -169,8 +168,7 @@ def run(task: str) -> bool:
 
     """
     print(f"{NAME}: running {task}", flush=True)
-    mise = shutil.which("mise") or "mise"
-    return not subprocess.run([mise, "run", task], check=False).returncode
+    return not subprocess.run(["mise", "run", task]).returncode
 
 
 def main(argv: list[str]) -> int:
@@ -189,11 +187,11 @@ def main(argv: list[str]) -> int:
     if own is None:
         return 1
     if not own:
-        print(f"{NAME}: no repo-defined audit:* tasks, skipped", flush=True)
+        print(f"{NAME}: no repo-defined audit:* tasks, skipped")
         return 0
     failed = "".join(f" {t}" for t in own if not run(t))
     if failed:
         findings.finding("", f"repo-defined audit task(s) failed:{failed}")
         return 1
-    print(f"{NAME}: {len(own)} repo-defined audit task(s), all green", flush=True)
+    print(f"{NAME}: {len(own)} repo-defined audit task(s), all green")
     return 0
