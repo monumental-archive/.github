@@ -196,23 +196,24 @@ def format_check(cargo: str, root: str) -> int:
     # (measured): an unknown key, and a nightly-only option on a stable
     # toolchain. Either formats to a weaker standard behind a green gate,
     # so the warnings are the check and the exit code is only half of it.
+    # Both are read from the one run, and one run can hold both (#2500).
+    found: list[str] = []
     if WARNING.search(done.stdout):
-        sys.stderr.write(done.stdout)
-        findings.finding(
-            root, "rustfmt warned — an ignored option means a weaker format, silently"
+        found.append(
+            "rustfmt warned — an ignored option means a weaker format, silently"
         )
-        return 1
     if done.returncode != 0:
+        found.append("formatting differs from the org's — run 'mise run fix:rust'")
+    if found:
         sys.stderr.write(done.stdout)
-        findings.finding(
-            root, "formatting differs from the org's — run 'mise run fix:rust'"
-        )
+        for message in found:
+            findings.finding(root, message)
         return 1
     print(f"lint:rust: {root}: formatting clean")
     return 0
 
 
-def preflight(cargo: str | None) -> tuple[str, list[str]] | None:
+def preflight(cargo: str | None, installed: list[str]) -> int:
     """Check cargo and clippy are there, for lint:rust.
 
     A repo with a Cargo.toml has rust pinned as a build input; cargo
@@ -225,31 +226,37 @@ def preflight(cargo: str | None) -> tuple[str, list[str]] | None:
     every other task driving the toolchain (measured twice on the lab's
     v0.18.0 release PR, #117).
 
+    Neither needs the other, so each one missing is said (#2500).
+
     Returns:
-        cargo and the installed components; None after a finding.
+        0 when both are there, else 1 after the findings.
 
     """
+    status = 0
     if cargo is None:
         findings.finding("", NO_CARGO)
-        return None
-    installed = installed_components()
+        status = 1
     if not has(installed, "clippy"):
         findings.finding(
             "",
             "clippy component missing — declare it with the rust pin in mise.toml:",
             [PIN, "(installed with the toolchain, before tasks run — never mid-run)"],
         )
-        return None
-    return cargo, installed
+        status = 1
+    return status
 
 
 def checks_before_clippy(installed: list[str], manifests: list[str]) -> int:
     """Run lint:rust's checks that read the tracked files, before any cargo.
 
+    None reads another's result, and cargo reads none of theirs, so each
+    runs and says what it found, and so does the clippy leg (#2500).
+
     Returns:
         0 when every one passes, else the task's status.
 
     """
+    status = 0
     local = local_config()
     if local:
         findings.finding(
@@ -268,17 +275,17 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> int:
                 ),
             ],
         )
-        return 1
-    # The rustfmt leg, first because it is seconds against clippy's
-    # minutes. rustfmt is a rustup component of the repo's own pin
-    # exactly like clippy, asserted with a remedy and never installed.
+        status = 1
+    # rustfmt is a rustup component of the repo's own pin exactly like
+    # clippy, asserted with a remedy and never installed; without it the
+    # format check is not run (`lint_root`).
     if not has(installed, "rustfmt"):
         findings.finding(
             "",
             "rustfmt component missing — declare it with the rust pin in mise.toml:",
             [PIN],
         )
-        return 1
+        status = 1
     sources = tracked.tracked(":!vendor/**", "*.rs")
     skips = rustfmt_skips(sources)
     if skips:
@@ -297,13 +304,13 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> int:
                 ),
             ],
         )
-        return 1
+        status = 1
     # EVERY SUPPRESSION IS AN `expect`, and two checks make that true
     # together (#1857): restriction's allow_attributes refuses an outer
     # `#[allow]`, and rust_suppressions.py refuses the inner and manifest
     # forms it cannot see, over the same tracked files. Its docstring
     # carries the measurements.
-    return rust_suppressions.check([*manifests, *sources])
+    return rust_suppressions.check([*manifests, *sources]) or status
 
 
 class Population:
@@ -407,7 +414,9 @@ def verdict(seen: Population, root: str) -> int:
     # A bare `--features NAME` means different things to the two shapes:
     # cargo accepts a name held by ANY member when one pass covers the
     # workspace, and rejects it for a member that lacks it when each
-    # crate gets its own pass (measured, both).
+    # crate gets its own pass (measured, both). Each finding below reads
+    # the passes' output alone, so each is said (#2500).
+    status = 0
     if "does not contain this feature" in seen.output:
         findings.finding(
             root,
@@ -424,7 +433,7 @@ def verdict(seen: Population, root: str) -> int:
                 "that genuinely cannot take it is named in CLIPPY_EXCLUDE instead",
             ],
         )
-        return 1
+        status = 1
     # A lint name rustc does not recognise is warning E0602, and `-D
     # warnings` cannot reach it: it is emitted by the command-line parser
     # before lint levels apply (measured). With levels stated as
@@ -445,7 +454,7 @@ def verdict(seen: Population, root: str) -> int:
                 ),
             ],
         )
-        return 1
+        status = 1
     # The population, printed before the verdict and in BOTH directions,
     # so that no run of this task can read as a whole workspace when it
     # was not one (#726). Each line names its workspace (#2004).
@@ -456,7 +465,7 @@ def verdict(seen: Population, root: str) -> int:
         print(f"{said} pgrx extension(s), linted by lint:pg-clippy:{named}")
     if seen.excluded:
         print(f"{said} excluded by CLIPPY_EXCLUDE:{joined(seen.excluded)}")
-    return seen.status
+    return status or seen.status
 
 
 def lint() -> int:
@@ -466,16 +475,19 @@ def lint() -> int:
         The task's status.
 
     """
-    found = preflight(shutil.which("cargo"))
-    if found is None:
-        return 1
-    cargo, installed = found
-    status = checks_before_clippy(installed, selections.selected("cargo-manifests"))
-    return status or clippy_leg(cargo)
+    cargo = shutil.which("cargo")
+    installed = installed_components()
+    status = preflight(cargo, installed)
+    manifests = selections.selected("cargo-manifests")
+    status = checks_before_clippy(installed, manifests) or status
+    # Every cargo leg needs cargo; nothing else here does (#2500).
+    if cargo is None:
+        return status
+    return clippy_leg(cargo, installed) or status
 
 
-def clippy_leg(cargo: str) -> int:
-    """Run lint:rust's clippy passes, once the checks before them pass.
+def clippy_leg(cargo: str, installed: list[str]) -> int:
+    """Run lint:rust's format checks and clippy passes, every workspace.
 
     Returns:
         The task's status.
@@ -499,7 +511,7 @@ def clippy_leg(cargo: str) -> int:
         # A cargo-fuzz crate is built with `--cfg fuzzing`, as
         # cargo-fuzz builds it (#2093).
         with rust_workspaces.built_as(root):
-            rooted, reds = lint_root(cargo, root, flags)
+            rooted, reds = lint_root(cargo, root, flags, installed)
         red += [f"{name} ({root})" for name in reds]
         status = rooted or status
     if red:
@@ -513,8 +525,13 @@ def clippy_leg(cargo: str) -> int:
     return 0
 
 
-def lint_root(cargo: str, root: str, flags: list[str]) -> tuple[int, list[str]]:
+def lint_root(
+    cargo: str, root: str, flags: list[str], installed: list[str]
+) -> tuple[int, list[str]]:
     """Format-check and lint one workspace.
+
+    Each runs where its component is installed; a missing one is
+    preflight's or checks_before_clippy's finding.
 
     Returns:
         The workspace's status, and the crates that went red.
@@ -524,12 +541,16 @@ def lint_root(cargo: str, root: str, flags: list[str]) -> tuple[int, list[str]]:
     # the pinned toolchain. `cargo fetch --locked` first, the lint:deny
     # precedent — fetching pinned inputs is the same category as fetching
     # the toolchain.
-    status = run([cargo, "fetch", "--locked", "--manifest-path", root])
-    if status != 0:
-        return status, []
-    status = format_check(cargo, root)
-    if status != 0:
-        return status, []
+    fetched = run([cargo, "fetch", "--locked", "--manifest-path", root])
+    # rustfmt reads the sources and not the graph (measured: `cargo fmt
+    # --check` shows its diff where `cargo fetch` cannot resolve a
+    # dependency), and clippy reads no verdict of rustfmt's: a failed
+    # fetch or a red format leaves the other said (#2500).
+    formatted = format_check(cargo, root) if has(installed, "rustfmt") else 0
+    if fetched != 0:
+        return fetched, []
+    if not has(installed, "clippy"):
+        return 1, []
     # Every root is linted past a red one, a root cargo cannot read
     # among them: its status, and the next root.
     try:
@@ -542,7 +563,7 @@ def lint_root(cargo: str, root: str, flags: list[str]) -> tuple[int, list[str]]:
         )
         return 1, []
     seen = lint_members(cargo, root, listed, flags)
-    return verdict(seen, root), seen.red
+    return verdict(seen, root) or formatted, seen.red
 
 
 def fix_extensions(
