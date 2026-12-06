@@ -79,7 +79,7 @@ def split(request: str) -> list[str]:
         The requested fields, in order.
 
     """
-    line = request.replace(" ", "").split("\n", 1)[0]
+    line = request.replace(" ", "").partition("\n")[0]
     if not line:
         return []
     fields = line.split(",")
@@ -95,7 +95,11 @@ def compact(value: object) -> str:
         The compact JSON text.
 
     """
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(
+        value,
+        separators=(",", ":"),
+        ensure_ascii=False,  # pragma: no mutate -- None is as false
+    )
 
 
 def targets(cls: str, request: str) -> tuple[list[str], list[str]]:
@@ -301,7 +305,7 @@ def base_images(mapping: Path) -> tuple[list[str], list[str]]:
             if not digest.startswith("sha256:"):
                 msg = f"{role}.{pg}: no digest in {ref!r}"
                 raise BareRefusalError(msg)
-            repo = name.split(":", 1)[0]
+            repo = name.partition(":")[0]
             if "/" not in repo:
                 repo = f"docker.io/library/{repo}"
             cells.append({
@@ -377,7 +381,10 @@ def main(argv: list[str]) -> int:
         0 when planned, 1 on a refusal, 2 on a malformed command line.
 
     """
-    args = parser().parse_args(argv, namespace=Args())
+    args = parser().parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     try:
         outputs, notices = plan(args)
     except BareRefusalError as refusal:

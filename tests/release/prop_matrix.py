@@ -43,7 +43,7 @@ def escaped(text: str) -> str:
         The text as it appears in the `::error::` line.
 
     """
-    return escape_data(text.encode("utf-8", "backslashreplace").decode("utf-8"))
+    return escape_data(text.encode(errors="backslashreplace").decode())
 
 
 CLASS = st.sampled_from(sorted(matrix.TARGETS))
@@ -109,7 +109,7 @@ def expected(stdout: str) -> list[object]:
     """
     line = next(x for x in stdout.splitlines() if x.startswith("expected="))
     return decoded.as_array(
-        decoded.load_json(line.removeprefix("expected=")), "expected"
+        decoded.load_json(line.removeprefix("expected=").encode()), "expected"
     )
 
 
