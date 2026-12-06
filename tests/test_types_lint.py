@@ -20,6 +20,7 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 
 import re
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -30,7 +31,6 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 TASK = "lint:types"
 FLAGS = support.MISE / "tsc-flags.txt"
@@ -505,9 +505,10 @@ def test_a_tree_entered_by_a_link_is_listed_from_it(
     tsc is Go, which answers its working directory from $PWD where that
     names it, so the command states the directory Python resolved.
     """
-    tree = planted(CLEAN)
-    link = tree.parent / "link"
-    link.symlink_to(tree)
+    planted(CLEAN)
+    # The planted tree is the working directory, entered here by a link.
+    link = Path.cwd().parent / "link"
+    link.symlink_to(Path.cwd())
     monkeypatch.chdir(link)
     monkeypatch.setenv("PWD", str(link))
     status = command()
