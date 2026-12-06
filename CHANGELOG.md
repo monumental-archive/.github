@@ -10,6 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.81.4](https://github.com/monumental-archive/.github/compare/v1.81.3...v1.81.4) - 2026-12-06
+
+### Fixed
+
+- turn off noMisleadingReturnType ([#2571](https://github.com/monumental-archive/.github/pull/2571))
+- update monumental-archive/signer to 2547a78 ([#2573](https://github.com/monumental-archive/.github/pull/2573))
+- update rumdl to 0.3.10 ([#2574](https://github.com/monumental-archive/.github/pull/2574))
+
+### Dependencies
+
+- update monumental-archive-db to 7c08251 ([#2568](https://github.com/monumental-archive/.github/pull/2568))
+
 ## [1.81.3](https://github.com/monumental-archive/.github/compare/v1.81.2...v1.81.3) - 2026-12-06
 
 ### Fixed
