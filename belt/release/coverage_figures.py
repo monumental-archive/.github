@@ -68,34 +68,27 @@ def name(sha: str, leg: str = "") -> str:
     return f"coverage-figures-{leg}-{sha}" if leg else f"coverage-figures-{sha}"
 
 
-def ident(value: object) -> int | None:
-    """Read a decoded id: an integer, never a boolean (`as_int`'s rule).
-
-    Returns:
-        The id, or None when the value is not one.
-
-    """
-    try:
-        return decoded.as_int(value, "id")
-    except decoded.UndecodableError:
-        return None
-
-
 def choose(listing: object, sha: str, leg: str = "") -> Choice:
     """Pick this commit's artifact from an artifacts listing.
+
+    An entry not in GitHub's shape, or another name's, is passed over;
+    one of the commit's name whose ids do not decode is refused, with
+    the reader's reason (#1676).
 
     Returns:
         The newest unexpired artifact of the commit's name (and the leg's,
         when one is named) kept by a run of that commit.
 
     Raises:
-        RefusedError: no such artifact, or only ones for another commit.
+        RefusedError: no such artifact, only ones for another commit, or
+            one whose ids do not decode.
 
     """
     entries = listing.get("artifacts") if decoded.is_object(listing) else None
     if not decoded.is_array(entries):
         msg = "the artifacts listing is not one GitHub writes"
         raise RefusedError(msg)
+    wanted = name(sha, leg)
     named: list[tuple[int, int, str]] = []
     for entry in entries:
         if not decoded.is_object(entry):
@@ -103,27 +96,26 @@ def choose(listing: object, sha: str, leg: str = "") -> Choice:
         kept = entry.get("workflow_run")
         if not decoded.is_object(kept):
             continue
-        artifact, run, head = (
-            ident(entry.get("id")),
-            ident(kept.get("id")),
-            kept.get("head_sha"),
-        )
+        head = kept.get("head_sha")
         if (
-            entry.get("name") != name(sha, leg)
+            entry.get("name") != wanted
             or entry.get("expired") is not False
-            or artifact is None
-            or run is None
             or not isinstance(head, str)
         ):
             continue
+        try:
+            artifact = decoded.as_int(entry.get("id"), f"the artifact {wanted}'s id")
+            run = decoded.as_int(kept.get("id"), f"the artifact {wanted}'s run id")
+        except decoded.UndecodableError as error:
+            raise RefusedError(str(error)) from error
         named.append((artifact, run, head))
     if not named:
-        msg = f"no unexpired gate artifact {name(sha, leg)}"
+        msg = f"no unexpired gate artifact {wanted}"
         raise RefusedError(msg)
     ours = [(artifact, run) for artifact, run, head in named if head == sha]
     if not ours:
         others = ", ".join(sorted({head for _, _, head in named}))
-        msg = f"the artifact {name(sha, leg)} was kept by a run of {others}, not {sha}"
+        msg = f"the artifact {wanted} was kept by a run of {others}, not {sha}"
         raise RefusedError(msg)
     artifact, run = max(ours)
     return Choice(artifact, run)

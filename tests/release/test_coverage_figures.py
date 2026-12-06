@@ -173,13 +173,22 @@ NONE = f"no unexpired gate artifact coverage-figures-{SHA}"
                 ["artifacts"],
                 "the artifacts listing is not one GitHub writes",
             ),
-            ("an id not a number", listing(kept(SHA, SHA, id="14582536594")), NONE),
+            (
+                "an id not a number",
+                listing(kept(SHA, SHA, id="14582536594")),
+                f"the artifact coverage-figures-{SHA}'s id is not an integer",
+            ),
             (
                 "a run id not a number",
                 listing(
                     kept(SHA, SHA, workflow_run={"head_sha": SHA, "id": "44631546473"})
                 ),
-                NONE,
+                f"the artifact coverage-figures-{SHA}'s run id is not an integer",
+            ),
+            (
+                "an id not a number beside a good one",
+                listing(artifact(SHA, SHA), kept(SHA, SHA, id=True)),
+                f"the artifact coverage-figures-{SHA}'s id is not an integer",
             ),
             ("no head", listing(kept(SHA, None)), NONE),
         ]
@@ -197,6 +206,8 @@ def test_refusals_say_why(given: object, said: str) -> None:
     [
         pytest.param("an artifact", id="entry"),
         pytest.param(kept(SHA, SHA, workflow_run=44631546473), id="workflow_run"),
+        pytest.param(kept(SHA[::-1], SHA, id="x"), id="another name's, its id bad"),
+        pytest.param(kept(SHA, SHA, id="x", expired=True), id="expired, its id bad"),
     ],
 )
 def test_a_stray_entry_before_the_commits_own_is_passed_over(stray: object) -> None:

@@ -6,7 +6,8 @@ generated forge answers:
 - C: `choose` never picks an artifact a run of another commit kept, or
   one named for another commit, or an expired one: whatever it picks is
   in the listing, named for the commit, unexpired, kept by a run of
-  that commit, and the newest such.
+  that commit, and the newest such. An entry it was asked for whose
+  ids do not decode is refused, never passed over (#1676).
 - F: `figures` answers only leg lines: every line it returns is one,
   and it returns every non-blank line it was given.
 - R: on any JSON document, any run and any bytes, each decision answers
@@ -58,42 +59,55 @@ ENTRY = st.fixed_dictionaries(
 LEG = st.from_regex(r"[a-z][a-z-]{0,12} [0-9]{1,3}(\.[0-9]{1,2})?", fullmatch=True)
 
 
-def ours(entry: object) -> bool:
-    """Say whether an entry is one `choose` may pick for SHA.
+def asked(entry: object) -> tuple[object, object, object] | None:
+    """Read an entry `choose` is asked for: SHA's name, unexpired, kept.
 
     Returns:
-        True when it is named for SHA, unexpired, with integer ids, and
-        kept by a run of SHA.
+        Its id, its run's id and its run's head; None for any other.
 
     """
     if not decoded.is_object(entry):
-        return False
+        return None
     run = entry.get("workflow_run")
-    return (
-        decoded.is_object(run)
-        and entry.get("name") == figures.name(SHA)
-        and entry.get("expired") is False
-        and figures.ident(entry.get("id")) is not None
-        and figures.ident(run.get("id")) is not None
-        and run.get("head_sha") == SHA
-    )
+    if (
+        not decoded.is_object(run)
+        or entry.get("name") != figures.name(SHA)
+        or entry.get("expired") is not False
+        or not isinstance(run.get("head_sha"), str)
+    ):
+        return None
+    return entry.get("id"), run.get("id"), run.get("head_sha")
 
 
-# C: only this commit's unexpired artifact, the newest of them.
+def whole(value: object) -> bool:
+    """Say whether a decoded id reads as one.
+
+    Returns:
+        True when `as_int` takes it.
+
+    """
+    try:
+        decoded.as_int(value, "id")
+    except decoded.UndecodableError:
+        return False
+    return True
+
+
+# C: only this commit's unexpired artifact, the newest of them; an
+# asked-for entry whose ids do not decode refuses.
 @given(st.lists(ENTRY, max_size=6))
 def test_the_choice(entries: Sequence[object]) -> None:
     """The pick is the newest eligible entry, or a refusal when none is."""
-    ids: list[int] = []
-    for entry in entries:
-        got = figures.ident(entry.get("id")) if decoded.is_object(entry) else None
-        if ours(entry) and got is not None:
-            ids.append(got)
+    read = [got for got in map(asked, entries) if got is not None]
+    broken = any(not whole(ident) or not whole(run) for ident, run, _ in read)
+    ids = [ident for ident, _, head in read if head == SHA]
     try:
         choice = figures.choose({"artifacts": list(entries)}, SHA)
     except figures.RefusedError:
-        assert not ids, "an eligible artifact was refused"
+        assert broken or not ids, "an eligible artifact was refused"
         return
-    assert max(ids) == choice.artifact
+    assert not broken, "an asked-for entry whose ids do not decode was read"
+    assert max(decoded.as_int(ident, "id") for ident in ids) == choice.artifact
 
 
 # F: what comes back is leg lines, all of them.
