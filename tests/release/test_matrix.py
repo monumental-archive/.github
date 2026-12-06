@@ -662,6 +662,19 @@ def test_the_help_names_each_mode(
     ]
 
 
+def test_the_name_is_cut_at_the_first_colon_as_the_build_reads_it(
+    rows_state: Rows, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The name stops at the first `:`, as build-pgrx-extension.yml's `${repo%%:*}`."""
+    ref = "ghcr.io/o/pg:9:x@sha256:1"
+    mapping = rows_state.mapping(f'[build]\n"9" = "{ref}"\n')
+    assert matrix.main(["base-images", mapping]) == 0
+    assert capfd.readouterr().out == (
+        f'matrix={{"include":[{{"role":"build","pg":"9","ref":"{ref}",'
+        '"name":"ghcr.io/o/pg","digest":"sha256:1"}]}\n'
+    )
+
+
 # A malformed command line is a usage error, never a plan.
 @pytest.mark.parametrize(
     ("argv", "error"),

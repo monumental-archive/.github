@@ -190,7 +190,7 @@ def planned_head() -> str:
             text=True,
             check=True,
         ).stdout.strip()
-    owner, _, name = repo.partition("/")  # pragma: no mutate -- one "/" in owner/name
+    owner, name = repo.split("/")
     query = (
         f'{{ repository(owner: "{owner}", name: "{name}")'
         " { defaultBranchRef { target { oid } } } }"
