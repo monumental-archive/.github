@@ -1,6 +1,6 @@
 """publish_crates.py's index reading, on any sparse-index answer.
 
-The properties of `test_publish_rust_crate.py`'s fixed rows (#1556),
+The properties of `test_publish_crates.py`'s fixed rows (#1556),
 over generated index files. The fetch is replaced in-process by the
 row's answer:
 
