@@ -234,11 +234,12 @@ def connect(net: Reads | None) -> tuple[Reads, str] | None:
         gh = shutil.which("gh")
         if gh is None:
             findings.finding("", "gh missing")
-            return None
-        net = Network(gh)
+        else:
+            net = Network(gh)
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
     if not owner:
         findings.finding("", OWNER_UNSET)
+    if net is None or not owner:
         return None
     return net, owner
 

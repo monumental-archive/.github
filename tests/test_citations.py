@@ -177,6 +177,20 @@ def test_no_gh_is_red(
     assert (1, f"{TASK}: gh missing\n") == (status, err)
 
 
+def test_no_gh_and_no_owner_are_both_named(
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    repo: Repo,
+) -> None:
+    """The owner is read whether or not gh is on PATH: both reds."""
+    monkeypatch.setattr("shutil.which", support.answers_none)
+    tree = repo(DOC, owner="")
+    status = citations.main([], net=None, top=tree)
+    err = capfd.readouterr().err
+    assert status == 1
+    assert f"{TASK}: gh missing\n{TASK}: {citations.OWNER_UNSET}\n" == err
+
+
 def test_no_owner_is_red(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """The org is the environment's to name (#579)."""
     tree = repo(DOC, owner="")
