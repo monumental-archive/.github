@@ -4,8 +4,9 @@ The properties of `test_gain.py`'s fixed rows (#1557, #1967):
 
 - R: reading a checkpoint never raises, whatever bytes the file holds,
   and what it read is judged and written into the finding's detail
-  without raising. A checkpoint it cannot read is the reason why, and
-  when it is the newest the run goes red behind. A `next` of Infinity, a timestamp
+  without raising. A checkpoint it cannot read is the reason why, the
+  refusing reader's own words after a fixed prefix, and when it is the
+  newest the run goes red behind. A `next` of Infinity, a timestamp
   past the platform's range and JSON nested past the parser's depth
   each raised a traceback until this file found them.
 - V: with both checkpoints read and the newest short of the log's head,
@@ -157,6 +158,10 @@ def test_never_raises(start: bytes, end: bytes, kept: str) -> None:
     """Read, judged and written; unreadable names why."""
     first = gain.checkpoint_of(start)
     last = gain.checkpoint_of(end)
+    for point in (first, last):
+        if isinstance(point, str):
+            unreadable = point.startswith("the checkpoint file could not be read: ")
+            assert point == "no checkpoint file" or unreadable, point
     outcome = gain.judge(first, kept, last)
     if isinstance(last, str):
         assert outcome.red

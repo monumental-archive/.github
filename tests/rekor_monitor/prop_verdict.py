@@ -4,7 +4,8 @@ The properties of `test_verdict.py`'s fixed rows (#1557):
 
 - R: reading the report never raises, whatever bytes the file holds.
   The tool has no refusal of its own: a report it cannot read is the
-  reason why, and the leg is judged red from it. Bytes that
+  reason why, the refusing reader's own words after a fixed prefix, and
+  the leg is judged red from it. Bytes that
   decode to JSON nested past the parser's depth raised RecursionError,
   a traceback, until this file found it.
 - V: the documented table holds for every combination of exit status,
@@ -175,9 +176,15 @@ CLEAN_EXIT: Reported = {
 @example(b"\xff")
 @example(b'{"target": "assert signer-certificates", "facts": [1]}')
 def test_never_raises(content: bytes) -> None:
-    """A Report comes back, or why it could not be read."""
+    """A Report comes back, or why it could not be read, by name."""
     report = verdict.report_of(content)
-    assert isinstance(report, verdict.Report | str)
+    if isinstance(report, str):
+        named = (
+            verdict.NO_REPORT,
+            f"the report is not stele's {verdict.TARGET} report",
+        )
+        unreadable = report.startswith(f"{verdict.UNREADABLE}: ")
+        assert report in named or unreadable, report
 
 
 # V: the docstring's table, for every combination.

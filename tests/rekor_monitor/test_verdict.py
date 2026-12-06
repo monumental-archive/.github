@@ -297,7 +297,7 @@ def test_facts_not_stele_shape_is_red(
     assert status == 1
     assert err.strip() == (
         "::error::verdict: stele exited 0 and its report could not be judged:"
-        " the report could not be read"
+        " the report could not be read: fact 0 is not an object"
     )
 
 
@@ -324,7 +324,7 @@ def test_report_nested_past_the_parser(
     assert not out
     assert err.strip() == (
         "::error::verdict: stele exited 0 and its report could not be judged:"
-        " the report could not be read"
+        " the report could not be read: nested deeper than 512 levels"
     )
 
 
@@ -337,17 +337,21 @@ def test_a_report_not_of_stele_s_shape_is_unreadable(
     """Each wrong shape, read where the report is decoded: one refusal (#1683)."""
     target = json.dumps("assert signer-certificates")
     rows = {
-        "a fact's value is not a string": (
-            f'{{"target": {target}, "facts": [{{"name": "judged", "value": 3}}]}}'
+        f'{{"target": {target}, "facts": [{{"name": "judged", "value": 3}}]}}': (
+            "fact 0: value is not a string"
         ),
-        "a fact has no value": (
-            f'{{"target": {target}, "facts": [{{"name": "judged"}}]}}'
+        f'{{"target": {target}, "facts": [{{"name": "judged"}}]}}': (
+            "fact 0: value is not a string"
         ),
-        "the facts are not a list": f'{{"target": {target}, "facts": {{}}}}',
-        "the findings are not a list": f'{{"target": {target}, "findings": "x"}}',
-        "the report is not an object": "[]",
-        "a key appears twice": f'{{"target": {target}, "target": {target}}}',
-        "a number JSON does not have": f'{{"target": {target}, "findings": [NaN]}}',
+        f'{{"target": {target}, "facts": [{{"value": "x"}}]}}': (
+            "fact 0: name is not a string"
+        ),
+        f'{{"target": {target}, "facts": [1]}}': "fact 0 is not an object",
+        f'{{"target": {target}, "facts": {{}}}}': "facts is not a list",
+        f'{{"target": {target}, "findings": "x"}}': "findings is not a list",
+        "[]": "the report is not an object",
+        f'{{"target": {target}, "target": {target}}}': 'duplicate key "target"',
+        f'{{"target": {target}, "findings": [NaN]}}': "NaN is not a JSON number",
     }
     argv = [
         "--exit-code",
@@ -357,7 +361,7 @@ def test_a_report_not_of_stele_s_shape_is_unreadable(
         "--saved",
         "true",
     ]
-    for text in rows.values():
+    for text, why in rows.items():
         verdict_state.report.write_text(text)
         as_the_leg(monkeypatch, argv, env)
         status = verdict.main(argv)
@@ -366,7 +370,7 @@ def test_a_report_not_of_stele_s_shape_is_unreadable(
         assert not out
         assert err.strip() == (
             "::error::verdict: stele exited 0 and its report could not"
-            " be judged: the report could not be read"
+            f" be judged: the report could not be read: {why}"
         )
 
 

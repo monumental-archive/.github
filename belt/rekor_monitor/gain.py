@@ -40,7 +40,6 @@ from __future__ import annotations
 
 import argparse
 import collections
-import contextlib
 import datetime as dt
 from dataclasses import dataclass
 from pathlib import Path
@@ -104,7 +103,8 @@ def checkpoint_of(raw: bytes) -> Checkpoint | str:
     Not strict JSON (a `next` of Infinity, JSON nested past the parser's
     depth), a field that is not an integer, or a timestamp past the
     platform's range (overflow, OS and value errors): each was a
-    traceback until prop_gain.py (#1557), and each is one refusal.
+    traceback until prop_gain.py (#1557), and each is one refusal,
+    named by the reader that refused it (#1676).
     decoded.UndecodableError is a ValueError.
 
     Returns:
@@ -113,16 +113,28 @@ def checkpoint_of(raw: bytes) -> Checkpoint | str:
     """
     if not raw:
         return "no checkpoint file"
-    with contextlib.suppress(ValueError, OverflowError, OSError):
-        match decoded.load_json(raw):
-            case {
-                "next": int(nxt),
-                "treeHead": {"treeSize": int(size), "timestamp": int(millis)},
-            } if bool not in {type(nxt), type(size), type(millis)}:
-                # A JSON true is an int to the pattern, and never a position.
-                when = dt.datetime.fromtimestamp(millis / 1000, dt.UTC)
-                return Checkpoint(nxt, size, when)
-    return "the checkpoint file could not be read"
+    try:
+        return decode_checkpoint(raw)
+    except (ValueError, OverflowError, OSError) as error:
+        return f"the checkpoint file could not be read: {error}"
+
+
+def decode_checkpoint(raw: bytes) -> Checkpoint:
+    """Decode a checkpoint's next index, tree size and head time.
+
+    Not strict JSON, or a field that is not an integer, is refused by
+    decoded's readers; a time past the platform's range by datetime.
+
+    Returns:
+        The checkpoint, read.
+
+    """
+    doc = decoded.as_object(decoded.load_json(raw), "the checkpoint")
+    head = decoded.as_object(doc.get("treeHead"), "treeHead")
+    nxt = decoded.as_int(doc.get("next"), "next")
+    size = decoded.as_int(head.get("treeSize"), "treeHead.treeSize")
+    millis = decoded.as_int(head.get("timestamp"), "treeHead.timestamp")
+    return Checkpoint(nxt, size, dt.datetime.fromtimestamp(millis / 1000, dt.UTC))
 
 
 def judge(start: Checkpoint | str, kept: str, end: Checkpoint | str) -> Outcome:

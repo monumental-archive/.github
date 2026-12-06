@@ -76,9 +76,10 @@ def read_report(path: Path) -> Report | str:
 def report_of(raw: bytes) -> Report | str:
     """Read stele's report from its file's bytes.
 
-    Every way the file is not stele's report shape is one refusal: not
-    strict JSON (nested past the parser's depth was a traceback until
-    prop_verdict.py, #1557), or a field of the wrong kind.
+    Every way the file is not stele's report shape is one refusal, named
+    by the reader that refused it (#1676): not strict JSON (nested past
+    the parser's depth was a traceback until prop_verdict.py, #1557), or
+    a field of the wrong kind.
 
     Returns:
         Its facts and finding count, or why it could not be read.
@@ -87,41 +88,33 @@ def report_of(raw: bytes) -> Report | str:
     if not raw:
         return NO_REPORT
     try:
-        doc = decoded.load_json(raw)
-    except decoded.UndecodableError:
-        return UNREADABLE
-    if not decoded.is_object(doc):
-        return UNREADABLE
-    if doc.get("target") != TARGET:
-        return f"the report is not stele's {TARGET} report"
-    facts = read_facts(doc.get("facts"))
-    findings = doc.get("findings")
-    if findings is None:
-        findings = []
-    if facts is None or not decoded.is_array(findings):
-        return UNREADABLE
-    return Report(facts, len(findings))
+        doc = decoded.as_object(decoded.load_json(raw), "the report")
+        if doc.get("target") != TARGET:
+            return f"the report is not stele's {TARGET} report"
+        facts = read_facts(doc.get("facts"))
+        findings = doc.get("findings")
+        count = 0 if findings is None else len(decoded.as_array(findings, "findings"))
+    except decoded.UndecodableError as error:
+        return f"{UNREADABLE}: {error}"
+    return Report(facts, count)
 
 
-def read_facts(value: object) -> dict[str, str] | None:
+def read_facts(value: object) -> dict[str, str]:
     """Read stele's facts: name and value, both strings.
 
+    A fact that is not that shape is refused by decoded's readers.
+
     Returns:
-        Each fact's value by its name; none when there are none; None
-        when they are not a list of that shape.
+        Each fact's value by its name; none when there are none.
 
     """
     if value is None:
         return {}
-    if not decoded.is_array(value):
-        return None
     facts: dict[str, str] = {}
-    for item in value:
-        match item:
-            case {"name": str(name), "value": str(text)}:
-                facts[name] = text
-            case _:
-                return None
+    for index, item in enumerate(decoded.as_array(value, "facts")):
+        fact = decoded.as_object(item, f"fact {index}")
+        name = decoded.as_str(fact.get("name"), f"fact {index}: name")
+        facts[name] = decoded.as_str(fact.get("value"), f"fact {index}: value")
     return facts
 
 
