@@ -32,10 +32,10 @@ VALUE = st.text(
 OID = st.from_regex(r"[0-9a-f]{8}", fullmatch=True)
 REF = st.from_regex(r"refs/(heads|tags)/[a-z]{1,6}", fullmatch=True)
 REFS = st.dictionaries(REF, OID, max_size=5)
-HASH = st.sampled_from(["absent", "aaaa", "bbbb"])
+CONFIG = st.sampled_from([None, b"aaaa", b"bbbb"])
 
 
-def state(refs: dict[str, str], config: str) -> gd.State:
+def state(refs: dict[str, str], config: bytes | None) -> gd.State:
     """Build a decoy state that differs only in refs and config.
 
     Returns:
@@ -46,7 +46,7 @@ def state(refs: dict[str, str], config: str) -> gd.State:
         head="ref: refs/heads/main",
         commit="c0ffee",
         refs=frozenset(f"{oid} {name}" for name, oid in refs.items()),
-        index_hash="1111",
+        index_file=b"1111",
         config=config,
         status="",
     )
@@ -67,19 +67,21 @@ def test_every_git_name_and_nothing_else(environ: dict[str, str]) -> None:
 
 
 # Each change named once; no change, no line.
-@given(REFS, HASH)
-def test_a_state_against_itself_is_nothing(refs: dict[str, str], config: str) -> None:
+@given(REFS, CONFIG)
+def test_a_state_against_itself_is_nothing(
+    refs: dict[str, str], config: bytes | None
+) -> None:
     """Equal states, empty list."""
     one = state(refs, config)
-    assert gd.changes(Path("/nonexistent"), one, one) == list[str]()
+    assert list(gd.changes(Path("/nonexistent"), one, one)) == list[str]()
 
 
-@given(REFS, REFS, HASH, HASH)
+@given(REFS, REFS, CONFIG, CONFIG)
 def test_each_ref_and_config_change_named_once(
-    before: dict[str, str], after: dict[str, str], c1: str, c2: str
+    before: dict[str, str], after: dict[str, str], c1: bytes | None, c2: bytes | None
 ) -> None:
     """New, moved and lost refs, and the config, each once."""
-    got = gd.changes(Path("/nonexistent"), state(before, c1), state(after, c2))
+    got = list(gd.changes(Path("/nonexistent"), state(before, c1), state(after, c2)))
     expected = [
         *(
             f"new or moved ref: {n}"

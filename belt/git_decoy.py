@@ -25,16 +25,15 @@ it runs under the very hook it protects against.
 """
 
 import argparse
-import hashlib
 import os
 import pathlib
-import shutil
 import subprocess
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import findings
 
-GIT = shutil.which("git") or "git"
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 # A git with no user or system config and an identity of its own, so
 # the decoy's one commit needs nothing from the machine.
@@ -68,7 +67,7 @@ def git(decoy: pathlib.Path, *args: str) -> str:
 
     """
     return subprocess.run(
-        [GIT, "-C", str(decoy), *args],
+        ["git", "-C", str(decoy), *args],
         env={**scrubbed(), **_IDENTITY},
         capture_output=True,
         text=True,
@@ -78,20 +77,27 @@ def git(decoy: pathlib.Path, *args: str) -> str:
 
 def plant(decoy: pathlib.Path) -> None:
     """Make the decoy: one empty commit and a clean index."""
-    git(decoy, "init", "-q")
-    git(decoy, "commit", "-q", "--allow-empty", "-m", "decoy")
+    git(decoy, "init")
+    git(
+        decoy,
+        "commit",
+        "--allow-empty",
+        "-m",
+        "decoy",  # pragma: no mutate -- the decoy commit's subject; nothing reads it
+    )
 
 
-def digest(path: pathlib.Path) -> str:
-    """Hash one file, or name its absence.
+def contents(path: pathlib.Path) -> bytes | None:
+    """Read one file whole, or say it is absent.
 
     Returns:
-        The file's SHA-256, or `absent`.
+        The file's bytes; None when there is no file.
 
     """
-    if not path.is_file():
-        return "absent"
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
 
 
 class State(NamedTuple):
@@ -100,8 +106,8 @@ class State(NamedTuple):
     head: str  # what HEAD names, symbolic or not
     commit: str  # the commit HEAD resolves to
     refs: frozenset[str]  # every ref, as `<oid> <name>`
-    index_hash: str  # the index file's hash (`index` is tuple's method)
-    config: str  # the config file's hash
+    index_file: bytes | None  # the index file (`index` is tuple's method)
+    config: bytes | None  # the config file
     status: str  # `git status --porcelain`, which is empty when clean
 
 
@@ -114,46 +120,41 @@ def state(decoy: pathlib.Path) -> State:
     """
     gitdir = decoy / ".git"
     return State(
-        head=(gitdir / "HEAD").read_text(encoding="utf-8").strip(),
+        head=(gitdir / "HEAD").read_text().strip(),
         commit=git(decoy, "rev-parse", "HEAD").strip(),
         refs=frozenset(
             git(decoy, "for-each-ref", "--format=%(objectname) %(refname)").splitlines()
         ),
-        index_hash=digest(gitdir / "index"),
-        config=digest(gitdir / "config"),
+        index_file=contents(gitdir / "index"),
+        config=contents(gitdir / "config"),
         status=git(decoy, "status", "--porcelain", "--untracked-files=all"),
     )
 
 
-def changes(decoy: pathlib.Path, before: State, after: State) -> list[str]:
+def changes(decoy: pathlib.Path, before: State, after: State) -> Iterator[str]:
     """Say what changed in the decoy, in terms that name the fixture.
 
-    Returns:
-        One line per change; empty when nothing changed.
+    Yields:
+        One line per change; none when nothing changed.
 
     """
-    out: list[str] = []
     if after.head != before.head:
-        out.append(f"HEAD moved: {before.head} -> {after.head}")
+        yield f"HEAD moved: {before.head} -> {after.head}"
     if after.commit != before.commit:
-        subjects = git(
-            decoy, "log", "--format=%s", after.commit, "--not", before.commit
-        )
-        out += [f"new commit: {s}" for s in subjects.splitlines()]
-    out += [
-        f"new or moved ref: {r.split(' ', 1)[1]}"
-        for r in sorted(after.refs - before.refs)
-    ]
-    out += [f"lost ref: {r.split(' ', 1)[1]}" for r in sorted(before.refs - after.refs)]
+        subjects = git(decoy, "log", "--format=%s", f"{before.commit}..{after.commit}")
+        yield from (f"new commit: {s}" for s in subjects.splitlines())
+    for ref in sorted(after.refs - before.refs):
+        yield f"new or moved ref: {ref.partition(' ')[2]}"
+    for ref in sorted(before.refs - after.refs):
+        yield f"lost ref: {ref.partition(' ')[2]}"
     if after.config != before.config:
-        out.append("config rewritten")
-    if after.index_hash != before.index_hash or after.status:
-        staged = git(decoy, "diff", "--cached", "--name-status", "HEAD")
-        out += [f"staged: {line}" for line in staged.splitlines()]
-        out += [f"status: {line}" for line in after.status.splitlines()]
+        yield "config rewritten"
+    if after.index_file != before.index_file or after.status:
+        staged = git(decoy, "diff", "--cached", "--name-status")
+        yield from (f"staged: {line}" for line in staged.splitlines())
+        yield from (f"status: {line}" for line in after.status.splitlines())
         if not staged and not after.status:
-            out.append("index rewritten")
-    return out
+            yield "index rewritten"
 
 
 def run(decoy: pathlib.Path, command: list[str]) -> int:
@@ -169,8 +170,8 @@ def run(decoy: pathlib.Path, command: list[str]) -> int:
         "GIT_DIR": str(decoy / ".git"),
         "GIT_INDEX_FILE": str(decoy / ".git" / "index"),
     }
-    status = subprocess.run(command, env=env, check=False).returncode
-    found = changes(decoy, before, state(decoy))
+    status = subprocess.run(command, env=env).returncode
+    found = list(changes(decoy, before, state(decoy)))
     if found:
         findings.finding(
             "",
@@ -205,12 +206,14 @@ def main(argv: list[str]) -> int:
     r = sub.add_parser("run", help="run CMD with git aimed at the decoy")
     r.add_argument("decoy", type=pathlib.Path)
     r.add_argument("command", nargs=argparse.REMAINDER)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     decoy = args.decoy.resolve()
     if args.verb == "plant":
         plant(decoy)
         return 0
-    command = args.command[1:] if args.command[:1] == ["--"] else args.command
-    if not command:
+    if not args.command:
         parser.error("run: no command after the decoy")
-    return run(decoy, command)
+    return run(decoy, args.command)

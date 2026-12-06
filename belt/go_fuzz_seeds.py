@@ -22,7 +22,6 @@ Exit 0 green or skipped, 1 with a finding.
 """
 
 import argparse
-import shutil
 import subprocess
 import sys
 
@@ -32,16 +31,6 @@ NAME = "lint:go-fuzz-seeds"
 TARGETS = "^Fuzz"
 
 
-def go() -> str:
-    """Name the go on PATH, which go_modules.py has found.
-
-    Returns:
-        Its path, or the bare name.
-
-    """
-    return shutil.which("go") or "go"
-
-
 def owners(listed: str) -> list[str]:
     """Name each package that a run of target names is followed by.
 
@@ -49,59 +38,59 @@ def owners(listed: str) -> list[str]:
         The packages, in the listing's order.
 
     """
-    pending = 0
+    targets = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     packages: list[str] = []
-    for line in listed.split("\n"):
+    for line in listed.splitlines():
         if line.startswith("Fuzz"):
-            pending += 1
-        words = line.split()
-        if line.startswith(("ok ", "ok\t")) and pending:
-            packages.append(words[1])
-            pending = 0
+            targets = True
+            continue
+        match line.split():
+            case ["ok", package, *_] if targets:
+                packages.append(package)
+                targets = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     return packages
 
 
-def module(directory: str) -> tuple[int, int]:
+def module(directory: str) -> int | None:
     """List one module's targets and replay their packages' seeds.
 
     Returns:
-        The status, 1 after a finding; and how many targets it holds.
+        How many targets it holds; None after a finding.
 
     """
     done = subprocess.run(
-        [go(), "test", "-list", TARGETS, "./..."],
+        ["go", "test", "-list", TARGETS, "./..."],
         cwd=directory,
         stdout=subprocess.PIPE,
         text=True,
-        check=False,
     )
-    listed = done.stdout.rstrip("\n")
+    listed = done.stdout
     if done.returncode != 0:
-        print(listed, file=sys.stderr, flush=True)
+        sys.stderr.write(listed)
         findings.finding(
             "",
             f"go test -list failed in {directory} — the fuzz targets cannot be"
             " enumerated",
         )
-        return 1, 0
-    count = sum(1 for line in listed.split("\n") if line.startswith("Fuzz"))
+        return None
+    count = sum(1 for line in listed.splitlines() if line.startswith("Fuzz"))
     if count == 0:
-        return 0, 0
+        return 0
     packages = owners(listed)
     if not packages:
-        print(listed, file=sys.stderr, flush=True)
+        sys.stderr.write(listed)
         findings.finding(
             "", f"{count} target(s) listed in {directory} but no package line owns them"
         )
-        return 1, count
-    run = [go(), "test", "-race", "-run", TARGETS, *packages]
-    if subprocess.run(run, cwd=directory, check=False).returncode != 0:
+        return None
+    run = ["go", "test", "-race", "-run", TARGETS, *packages]
+    if subprocess.run(run, cwd=directory).returncode != 0:
         findings.finding(
             "",
             f"a seed corpus failed in {directory} — packages run: {' '.join(packages)}",
         )
-        return 1, count
-    return 0, count
+        return None
+    return count
 
 
 def main(argv: list[str]) -> int:
@@ -119,9 +108,9 @@ def main(argv: list[str]) -> int:
         return status
     total = 0
     for directory in directories:
-        status, count = module(directory)
-        if status:
-            return status
+        count = module(directory)
+        if count is None:
+            return 1
         total += count
     if total == 0:
         print(f"{NAME}: no Go fuzz targets, skipped")
