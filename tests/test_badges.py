@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import badges, decoded, identity, workflow_yaml
+from belt.project_licence import RefusedError
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -1073,6 +1074,86 @@ def test_a_static_claim_with_no_enforcer_is_refused(
     )
 
 
+# Several refusals: each said in one run, the derivation refused once (#2500).
+NO_EXPRESSION = (
+    "REUSE.toml carries no SPDX-License-Identifier — the licence shield has"
+    " nothing to state"
+)
+NO_CLAIM = (
+    "malformed static line — want 'static <path> <label>=<message>':"
+    " static docs/size.md "
+)
+NO_ENFORCER = (
+    "static shield 'size=1 B' names docs/gone.md, which is not a tracked file"
+    " — a claim needs its enforcer"
+)
+
+
+@pytest.mark.parametrize(
+    ("files", "want"),
+    [
+        pytest.param(
+            {
+                "REUSE.toml": reuse_with(),
+                "docs/size.md": "x\n",
+                ".badge-states": "static docs/size.md\n",
+            },
+            [NO_EXPRESSION, NO_CLAIM],
+            id="licence and static",
+        ),
+        pytest.param(
+            {
+                "docs/size.md": "x\n",
+                ".badge-states": "static docs/size.md\nstatic docs/gone.md size=1 B\n",
+            },
+            [NO_CLAIM, NO_ENFORCER],
+            id="two statics",
+        ),
+        pytest.param(
+            {PUBLISH: publish("rust-crate wasm-npm")},
+            [
+                (
+                    "classes include rust-crate but .badge-states names no crate"
+                    " ('crates <name>')"
+                ),
+                (
+                    "classes include wasm-npm but .badge-states names no package"
+                    " ('npm <name>')"
+                ),
+            ],
+            id="crate and npm",
+        ),
+        pytest.param(
+            {".coverage-floor": "80\n", ".badge-states": "static docs/gone.md a=b\n"},
+            [
+                COVERAGE_REFUSAL[0].removeprefix(f"{FIX}: "),
+                *COVERAGE_REFUSAL[1:],
+                (
+                    "static shield 'a=b' names docs/gone.md, which is not a"
+                    " tracked file — a claim needs its enforcer"
+                ),
+            ],
+            id="coverage's detail and static",
+        ),
+    ],
+)
+def test_every_refusal_is_said_in_one_run(
+    files: dict[str, str],
+    want: list[str],
+    render: Render,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+) -> None:
+    """Independent refusals: all said by fix at 0, all red in lint."""
+    head = "the badge block cannot be derived — 2 refusals:"
+    refused(render(files), f"{FIX}: {head}", *(f"  {line}" for line in want))
+    as_task(LINT)
+    same(badges.main(["lint"]), badges.EXIT_RED)
+    out, err = capfd.readouterr()
+    same(out, "")
+    same(err.splitlines(), [f"{LINT}: {head}", *(f"  {line}" for line in want)])
+
+
 def test_a_static_message_keeps_its_inner_spaces(
     render: Render,
 ) -> None:
@@ -1386,7 +1467,9 @@ def test_the_registries_read_the_canon_named(
     planted.write(PUBLISH, publish("oci-image"))
     monkeypatch.delenv("ORG_CANON_DIR")
     tree = badges.Tree(f"monumental-archive/{DB}", badges.States(()), [])
-    same(badges.registries(tree, CANON), [ghcr(DB)])
+    refused: list[RefusedError] = []
+    same(badges.registries(tree, CANON, refused), [ghcr(DB)])
+    same(refused, list[RefusedError]())
 
 
 def test_a_ghcr_state_with_no_image_class_renders_nothing(render: Render) -> None:
