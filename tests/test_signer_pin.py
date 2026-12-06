@@ -316,10 +316,9 @@ def test_literals_in_two_files_are_red_with_their_names(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Two files searched: `file:line:text`, ahead of the pin file."""
+    """Two files searched: `file:line:text`."""
     one = branches.plant("a.yml", workflow())
     two = branches.plant("b.yml", f"x: --signer-digest\t{OTHER}\n")
-    branches.plant(signer_pin.PIN_FILE, f"{SHA}\n")
     branches.enter(monkeypatch)
     status = signer_pin.main(branches.signed(one, two))
     _out, err = capfd.readouterr()
@@ -328,19 +327,14 @@ def test_literals_in_two_files_are_red_with_their_names(
     assert literal_message(found) == err.splitlines()
 
 
-def test_the_pin_file_is_red(
-    branches: Branches,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The pin file back, agreeing or not: red, the split explained."""
-    rel = branches.plant("a.yml", workflow())
-    branches.plant(signer_pin.PIN_FILE, f"{SHA}\n")
-    branches.enter(monkeypatch)
-    status = signer_pin.main(branches.signed(rel))
-    _out, err = capfd.readouterr()
-    assert status == signer_pin.EXIT_RED
-    want = [
+def pin_file_message() -> list[str]:
+    """Build the pin file finding's lines.
+
+    Returns:
+        Its lines.
+
+    """
+    return [
         (
             "lint:signer-pin: security/signer.pin exists — the second copy of"
             " the signer identity was deleted (#316 finding 2)"
@@ -358,7 +352,21 @@ def test_the_pin_file_is_red(
             " two-branch split)"
         ),
     ]
-    assert want == err.splitlines()
+
+
+def test_the_pin_file_is_red(
+    branches: Branches,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The pin file back, agreeing or not: red, the split explained."""
+    rel = branches.plant("a.yml", workflow())
+    branches.plant(signer_pin.PIN_FILE, f"{SHA}\n")
+    branches.enter(monkeypatch)
+    status = signer_pin.main(branches.signed(rel))
+    _out, err = capfd.readouterr()
+    assert status == signer_pin.EXIT_RED
+    assert pin_file_message() == err.splitlines()
 
 
 def test_an_untracked_pin_file_is_no_second_copy(
@@ -412,6 +420,59 @@ def test_not_utf8_is_an_error(
     _out, err = capfd.readouterr()
     assert status == signer_pin.EXIT_ERROR
     assert err.startswith(f"lint:signer-pin: {rel}: cannot be read as UTF-8:"), err
+
+
+def test_every_finding_is_said_in_one_red_run(
+    branches: Branches,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A literal, the pin file, a reader and two digests: all four said (#2500)."""
+    one = branches.plant("a.yml", f"x: {signer()}@{SHA} --signer-digest {SHA}\n")
+    two = branches.plant("b.yml", f"x: {signer()}@{OTHER} security/signer.pin\n")
+    branches.plant(signer_pin.PIN_FILE, f"{SHA}\n")
+    branches.enter(monkeypatch)
+    status = signer_pin.main(branches.signed(one, two))
+    _out, err = capfd.readouterr()
+    assert status == signer_pin.EXIT_RED
+    want = [
+        *literal_message(f"{one}:1:x: {signer()}@{SHA} --signer-digest {SHA}"),
+        *pin_file_message(),
+        (
+            "lint:signer-pin: workflows read security/signer.pin (on a"
+            " non-comment line) but the file is deleted (#316 finding 2) —"
+            f" derive from the sign.yml uses: pin instead:{two}"
+        ),
+        (
+            "lint:signer-pin: sign.yml pinned at more than one digest — a tree"
+            " states the trusted signer once:"
+        ),
+        f"  {signer()}@{SHA}",
+        f"  {signer()}@{OTHER}",
+        (
+            "  a partial bump left the tree disagreeing with itself; move every"
+            " uses: line together"
+        ),
+    ]
+    assert want == err.splitlines()
+
+
+def test_every_unreadable_workflow_is_named(
+    branches: Branches,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two workflows that are not UTF-8: both named, exit 2 once (#2500)."""
+    one = branches.plant("a.yml", b"on: \xff\n")
+    two = branches.plant("b.yml", b"on: \xfe\n")
+    branches.enter(monkeypatch)
+    status = signer_pin.main(branches.signed(one, two))
+    _out, err = capfd.readouterr()
+    assert status == signer_pin.EXIT_ERROR
+    said = [
+        line.partition(": cannot be read as UTF-8: ")[0] for line in err.splitlines()
+    ]
+    assert said == [f"lint:signer-pin: {one}", f"lint:signer-pin: {two}"], err
 
 
 @pytest.mark.parametrize(
