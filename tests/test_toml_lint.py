@@ -3,7 +3,8 @@
 A row per branch, each asserting its message: clean files pass with the
 count, a tracked `taplo.toml` at the top or below it is refused, a
 format difference names fix:toml, a duplicate key (which formats clean)
-is taplo lint's red, and no `--config` is argparse's usage error.
+is taplo lint's red, all three planted at once are each said before
+one red (#2500), and no `--config` is argparse's usage error.
 
 The rows run the belt's taplo at the delivered config, so this file
 runs under the belt's tools (`mise run test`, or `mise x --`).
@@ -97,11 +98,12 @@ def test_a_tracked_taplo_config_is_refused(
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
 ) -> None:
-    """Any name taplo discovers, at any depth: exit 1, named, taplo unrun."""
+    """Any name taplo discovers, at any depth: exit 1, named first."""
     status = run(tmp_path, {"a.toml": CLEAN, local: CLEAN}, monkeypatch, track)
     out, err = capfd.readouterr()
     assert (status, out) == (toml_lint.EXIT_RED, "")
-    assert err.splitlines() == [REFUSED, f"  tracked: {local}", *HOW]
+    block = [REFUSED, f"  tracked: {local}", *HOW]
+    assert err.splitlines()[: len(block)] == block
 
 
 def test_a_format_difference_names_fix_toml(
@@ -110,13 +112,13 @@ def test_a_format_difference_names_fix_toml(
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
 ) -> None:
-    """The diff from taplo, then the one finding, exit 1; lint never runs."""
+    """The diff from taplo, then the one finding, exit 1."""
     status = run(tmp_path, {"a.toml": "a=1\n"}, monkeypatch, track)
     out, err = capfd.readouterr()
     assert status == toml_lint.EXIT_RED
     assert "+a = 1" in out + err
-    assert err.splitlines()[-1] == (
-        "lint:toml: formatting differs from the org's — run fix:toml"
+    assert "lint:toml: formatting differs from the org's — run fix:toml" in (
+        err.splitlines()
     )
     assert "file(s) checked" not in out
 
@@ -133,6 +135,25 @@ def test_a_duplicate_key_is_lint_red(
     assert status != 0
     assert "duplicate key" in out + err
     assert "formatting differs" not in err
+    assert "file(s) checked" not in out
+
+
+def test_every_check_is_said_before_one_red(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    track: support.Track,
+) -> None:
+    """A local config, a format difference and a duplicate key: all said."""
+    files = {"taplo.toml": CLEAN, "a.toml": "a=1\n", "b.toml": "a = 1\na = 2\n"}
+    status = run(tmp_path, files, monkeypatch, track)
+    out, err = capfd.readouterr()
+    assert status == toml_lint.EXIT_RED
+    assert REFUSED in err.splitlines()
+    assert "lint:toml: formatting differs from the org's — run fix:toml" in (
+        err.splitlines()
+    )
+    assert "duplicate key" in out + err
     assert "file(s) checked" not in out
 
 

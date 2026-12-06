@@ -2,8 +2,8 @@
 
 The task's comment in mise/config.toml has the rule; this is its logic
 (#2191). Reads the tracked TOML files on stdin, NUL-separated
-(`org_tracked`, #1986), and judges them in three steps, each stopping
-the run:
+(`org_tracked`, #1986), and judges them in three checks, each run
+whatever the others found:
 
 1. A tracked `taplo.toml` or `.taplo.toml`, at any depth, is refused.
    `--config` replaces a discovered file rather than merging with it,
@@ -16,8 +16,9 @@ the run:
 Usage:
   belt toml-lint --config <taplo-org.toml>   (file list on stdin)
 
-Exit 0 with one line naming the count; otherwise the finding, or
-taplo's own status.
+Every finding is said before the run goes red once (#2500). Exit 0
+with one line naming the count; otherwise 1 after the findings, taplo
+lint's in its own words.
 """
 
 import argparse
@@ -40,8 +41,8 @@ def main(argv: list[str]) -> int:
     """Judge the tracked TOML files piped in.
 
     Returns:
-        0: formatted and lint-clean. 1: a repo-local config, or a format
-        difference. Otherwise taplo lint's own status.
+        0: formatted and lint-clean. 1: a repo-local config, a format
+        difference, or taplo lint red, after every one of them is said.
 
     """
     parser = argparse.ArgumentParser(
@@ -50,6 +51,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--config", required=True, help="the delivered taplo config")
     config: str = parser.parse_args(argv).config
     files = stdin_paths()
+    red = False
     local = tracked(*LOCAL)
     if local:
         findings.finding(
@@ -67,13 +69,15 @@ def main(argv: list[str]) -> int:
                 ),
             ],
         )
-        return EXIT_RED
+        red = True
     fmt = [TAPLO, "fmt", "--config", config, "--check", "--diff", *files]
     if subprocess.run(fmt, check=False).returncode != 0:
         findings.finding("", "formatting differs from the org's — run fix:toml", [])
+        red = True
+    lint = [TAPLO, "lint", "--config", config, *files]
+    if subprocess.run(lint, check=False).returncode != 0:
+        red = True
+    if red:
         return EXIT_RED
-    lint = subprocess.run([TAPLO, "lint", "--config", config, *files], check=False)
-    if lint.returncode != 0:
-        return lint.returncode
     print(f"{NAME}: {len(files)} file(s) checked")
     return 0
