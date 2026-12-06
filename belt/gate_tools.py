@@ -365,13 +365,24 @@ def main(argv: list[str]) -> int:
     parser.add_argument("mode", choices=modes)
     args = parser.parse_args(argv, namespace=Args())
     config = args.table.parent / "config.toml"
+    # The table and the belt's config are read apart, so one run names
+    # what is wrong with each (#2500).
+    table: dict[str, Row] = {}
+    belt: dict[str, object] = {}
+    red = False
     try:
         table = load_table(args.table)
+    except decoded.UndecodableError as err:
+        findings.finding("", str(err), annotate=True)
+        red = True
+    try:
         belt = decoded.as_object(
             decoded.load_toml(config.read_bytes()).get("tools"), f"{config}: [tools]"
         )
     except decoded.UndecodableError as err:
         findings.finding("", str(err), annotate=True)
+        red = True
+    if red:
         return 1
     unknown = sorted(set(belt) ^ set(table))
     if unknown:

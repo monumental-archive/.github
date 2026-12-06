@@ -1367,6 +1367,22 @@ def test_belt_tools_not_a_table(
     ) == err
 
 
+def test_a_bad_table_and_a_bad_config_are_both_named(
+    refusals: Refusals,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Neither read waits on the other: one run names both (#2500)."""
+    table = refusals.enter(monkeypatch, "tools = 1\n", "tools = []\n")
+    status = gate_tools.main(["--table", str(table), "list"])
+    err = capfd.readouterr().err
+    assert status == 1
+    assert err == (
+        f"::error::{STEP}: {table}: [tools] is not an object\n"
+        f"::error::{STEP}: {table.parent / 'config.toml'}: [tools] is not an object\n"
+    )
+
+
 @pytest.mark.usefixtures("refusals")
 def test_a_well_formed_row_decodes() -> None:
     """Absent fields take their defaults; `for` is the row's needs."""
