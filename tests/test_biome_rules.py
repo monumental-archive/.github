@@ -7,7 +7,8 @@ exit status and every line printed: the skip with no config, no biome,
 a failing or unreadable `--version` (red, #2448), an unreachable
 schema, a schema this does not read, a malformed table row, an unnamed
 nursery rule, a rule biome cannot explain, an unnamed domain a rule
-carries, and everything named. The stub answers `biome explain` with
+carries, everything named, and pairs of findings one run says
+before its one red (#2500). The stub answers `biome explain` with
 each rule's domains, as the row plants them. One row
 runs the task's own file; the rest call the command's `main` in this
 process.
@@ -344,6 +345,8 @@ def test_an_unnamed_rule_is_red(
 ) -> None:
     """Nursery rules the config does not name: red, each listed, sorted."""
     planted.publish(schema(["useC", "useA", "useB"]))
+    for rule in ("useA", "useB", "useC"):
+        planted.carry(rule, [])
     planted.table.write_text(TABLE, encoding="utf-8")
     expected = [
         f"{TASK}: biome {VERSION} has nursery rules the org config does not name:",
@@ -394,6 +397,64 @@ def test_a_rule_biome_cannot_explain_is_red(
         "  useS",
         "  useT",
     ]
+    status, out, err = run(planted, capfd)
+    same((status, out), (1, ""))
+    same(err.splitlines(), expected)
+
+
+UNNAMED_VUE = [
+    f"{TASK}: biome {VERSION} has rule domains the org table does not name:",
+    "  vue",
+    "  add each to mise/biome-domains.tsv as identity or org — an unnamed domain runs",
+    "  its rules in every repo regardless of what the repo is",
+]
+
+
+def test_an_unnamed_rule_does_not_hide_an_unnamed_domain(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An unnamed nursery rule and an unnamed domain: both said (#2500)."""
+    planted.publish(schema(["useA", "useB"]))
+    planted.carry("useA", ["vue"])
+    planted.carry("useB", [])
+    planted.table.write_text(TABLE, encoding="utf-8")
+    expected = [
+        f"{TASK}: biome {VERSION} has nursery rules the org config does not name:",
+        "  useB",
+        ADVICE,
+        *UNNAMED_VUE,
+    ]
+    status, out, err = run(planted, capfd)
+    same((status, out), (1, ""))
+    same(err.splitlines(), expected)
+
+
+def test_an_unexplained_rule_does_not_hide_an_unnamed_domain(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A rule biome cannot explain and an unnamed domain: both said (#2500)."""
+    planted.publish(schema(["useA"], ["useS"]))
+    planted.carry("useA", ["vue"])
+    planted.table.write_text(TABLE, encoding="utf-8")
+    expected = [
+        f"{TASK}: biome {VERSION} cannot explain rules its own schema names:",
+        "  useS",
+        *UNNAMED_VUE,
+    ]
+    status, out, err = run(planted, capfd)
+    same((status, out), (1, ""))
+    same(err.splitlines(), expected)
+
+
+def test_an_unread_config_does_not_hide_an_unnamed_domain(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A config this does not read and an unnamed domain: both said (#2500)."""
+    planted.config.write_text("[]", encoding="utf-8")
+    planted.publish(schema(["useA"]))
+    planted.carry("useA", ["vue"])
+    planted.table.write_text(TABLE, encoding="utf-8")
+    expected = [f"{TASK}: biome {VERSION}: the config is not an object", *UNNAMED_VUE]
     status, out, err = run(planted, capfd)
     same((status, out), (1, ""))
     same(err.splitlines(), expected)
@@ -535,6 +596,8 @@ def test_a_malformed_table_row_is_red_by_name(
 ) -> None:
     """A row the domain reader refuses: red, its file, line and text (#2448)."""
     planted.publish(schema(["useA"], ["react"]))
+    planted.carry("useA", [])
+    planted.carry("react", [])
     planted.table.write_text("# a note\n\nreact\tidentity\n", encoding="utf-8")
     said = (
         f"{TASK}: {planted.table}:3: an identity row has four columns:"
