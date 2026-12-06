@@ -164,6 +164,8 @@ def judge() -> int:
             + "".join(f" {f}" for f in missing),
             ("a canon-only audit reds on a missing input, never skips (#738).",),
         )
+    if MATRIX in missing:
+        # The comparison and the coverage both read the pin.
         return 1
     try:
         live = extract(fetch(PAGE))
@@ -191,7 +193,8 @@ def judge() -> int:
             ),
         )
         return 1
-    if coverage(pin, mapped(Path(REQUIREMENTS).read_bytes())):
+    # The coverage reads the mappings, so it runs only when they are there.
+    if missing or coverage(pin, mapped(Path(REQUIREMENTS).read_bytes())):
         return 1
     print(f"{TAG}: {len(pin)} requirement(s), matrix unchanged, all covered")
     return 0

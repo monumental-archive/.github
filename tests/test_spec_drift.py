@@ -1,9 +1,10 @@
 """Table tests for belt/spec_drift.py, audit:spec-drift (#349 S2, #2191).
 
 A row per branch, each asserting its message: an input missing, the
-page unreachable, a page with no requirement rows, the matrix moved, a
-pinned id neither mapped nor declined, a mapped id the pin lacks, both
-together, a mapping that is not well formed, and agreement. Two rows
+mappings missing beside a moved page (both said), the page unreachable,
+a page with no requirement rows, the matrix moved, a pinned id neither
+mapped nor declined, a mapped id the pin lacks, both together, a
+mapping that is not well formed, and agreement. Two rows
 run the task's file: its guard skips a tree with no identity, and on a
 canon tree it starts the command, which reds on the missing inputs.
 
@@ -194,6 +195,33 @@ def test_a_missing_input_is_red(
                 f"{TASK}: on the canon, and input(s) this leg reads are missing:"
                 + named,
                 "  a canon-only audit reds on a missing input, never skips (#738).",
+            ],
+            "",
+        ),
+    )
+
+
+def test_a_missing_mapping_still_compares_the_page(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The mappings gone and the page moved: both said, red once."""
+    (planted.tree / spec_drift.REQUIREMENTS).unlink()
+    planted.serve(PAGE.replace("</table>", '<tr id="zeta"><td>✓</td></tr></table>'))
+    same(
+        planted.run(capfd),
+        (
+            1,
+            [
+                (
+                    f"{TASK}: on the canon, and input(s) this leg reads are missing:"
+                    f" {spec_drift.REQUIREMENTS}"
+                ),
+                "  a canon-only audit reds on a missing input, never skips (#738).",
+                *MOVED,
+                f"  +++ {planted.url}",
+                "  @@ -2,0 +3 @@",
+                "  +zeta 1",
+                *REPIN,
             ],
             "",
         ),
