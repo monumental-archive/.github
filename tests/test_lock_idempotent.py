@@ -274,7 +274,7 @@ def test_a_lock_without_its_config_is_a_stray(
 def test_a_failed_lock_cannot_judge(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`mise lock` exits 1: its output, then CANNOT_JUDGE, and the run ends."""
+    """`mise lock` exits 1 on both: each lock's output and CANNOT_JUDGE."""
     tree.add("a/mise.lock", LOCK)
     tree.add("a/mise.toml", "[tools]\n")
     tree.add("b/mise.lock", LOCK)
@@ -287,9 +287,12 @@ def test_a_failed_lock_cannot_judge(
             "mise ERROR no registry answered\n"
             f"{TASK}: CANNOT_JUDGE a/mise.lock — `mise lock` failed in\n"
             "  scratch (above). Not judged, not passed.\n"
+            "mise ERROR no registry answered\n"
+            f"{TASK}: CANNOT_JUDGE b/mise.lock — `mise lock` failed in\n"
+            "  scratch (above). Not judged, not passed.\n"
         ),
     )
-    assert len(tree.calls()) == 1
+    assert [Path(str(c["cwd"])).name for c in tree.calls()] == ["a", "b"]
 
 
 def test_a_drifted_lock_names_the_entries_that_moved(
@@ -376,6 +379,34 @@ def test_a_changed_tree_is_red(
             "    A  mise.toml\n"
             "    ?? stray.txt\n"
         ),
+    )
+
+
+def test_a_changed_tree_and_a_stray_are_both_said(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tree changes and a lock is a stray: both findings, red once."""
+    tree.add("a/mise.lock", LOCK)
+    tree.add("a/mise.toml", "[tools]\n")
+    tree.add("b/mise.lock", LOCK)
+    tree.commit()
+    monkeypatch.setenv("STUB_MODE", "dirty")
+    status, _, err = judged(capfd)
+    assert status == 1
+    assert err == (
+        f"{TASK}: b/mise.lock has no tracked config beside it —\n"
+        "  nothing to regenerate it from. A lock without its config is a\n"
+        "  stray; delete it or commit the config that produced it.\n"
+        f"{TASK}: the working tree CHANGED during the check —\n"
+        "  it must run entirely in scratch. Before:\n"
+        "    (clean)\n"
+        "  After:\n"
+        "    ?? stray.txt\n"
+        f"{TASK}: drifted from today's resolution: b/mise.lock\n"
+        "  Regenerating is not the whole fix, and that is the accepted cost\n"
+        "  (#904): prove the newly resolved assets actually run (#899 ran every\n"
+        "  binary in ubuntu:24.04 on both architectures), then commit the lock\n"
+        "  in a change of its own.\n"
     )
 
 

@@ -263,12 +263,16 @@ def release_assets(gh: str, repo: str, tag: str) -> list[str] | None:
 def judge(gh: str, found: list[Candidate]) -> int:
     """Ask each candidate's release whether a native asset exists.
 
+    A listing that does not read leaves its candidate unjudged and the
+    rest still asked.
+
     Returns:
         0 when every candidate's release publishes no native asset, 1
         when one does or a listing did not read.
 
     """
     failed = ""
+    unjudged = False
     for c in found:
         assets = release_assets(gh, c.repo, c.tag)
         if assets is None:
@@ -282,7 +286,8 @@ def judge(gh: str, found: list[Candidate]) -> int:
                     )
                 ],
             )
-            return 1
+            unjudged = True
+            continue
         native = next(
             (a for a in assets if re.search(c.native, a, re.IGNORECASE)), None
         )
@@ -312,6 +317,7 @@ def judge(gh: str, found: list[Candidate]) -> int:
                 "mise/aqua-registry.yaml is the delivered channel for an aqua package.",
             ],
         )
+    if failed or unjudged:
         return 1
     print("audit:lock-arch: ok")
     return 0
