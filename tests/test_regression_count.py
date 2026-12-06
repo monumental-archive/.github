@@ -17,10 +17,11 @@ import pytest
 
 from belt import regression_count as rc
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests import support
 
 # The helper's status when it cannot count.
 REFUSED = 2
@@ -53,9 +54,6 @@ _GIT_ENV = {
 }
 
 
-GIT = support.tool("git")
-
-
 def run_git(cwd: pathlib.Path | str, *args: str) -> str:
     """Run git in `cwd`, failing the row if git fails.
 
@@ -64,7 +62,7 @@ def run_git(cwd: pathlib.Path | str, *args: str) -> str:
 
     """
     return subprocess.run(
-        [GIT, "-C", str(cwd), *args],
+        ["git", "-C", str(cwd), *args],
         capture_output=True,
         text=True,
         check=True,
@@ -105,7 +103,7 @@ class Repo:
         for name, content in (files or {}).items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
+            path.write_text(content)
             self.git("add", "--", name)
         for name in delete:
             self.git("rm", "--quiet", "--", name)
@@ -316,7 +314,10 @@ def test_pin_and_logic_is_code(repo_case: RepoCase) -> None:
 def test_docs_only(repo_case: RepoCase) -> None:
     """Prose is not code."""
     repo_case.repo.commit("fix: typo", {"README.md": "started\n"})
-    repo_case.assert_class("fix: typo", rc.NOT_CODE)
+    assert repo_case.repo.verdicts()["fix: typo"] == (
+        rc.NOT_CODE,
+        "docs, lockfiles, data or pins only",
+    )
 
 
 def test_non_fix_types_are_not_counted(repo_case: RepoCase) -> None:
@@ -390,7 +391,7 @@ def test_root_commit_is_classified() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         run_git(tmp, "init", "--quiet")
-        (root / "a.py").write_text("x = 1\n", encoding="utf-8")
+        (root / "a.py").write_text("x = 1\n")
         run_git(tmp, "add", "a.py")
         run_git(tmp, "commit", "--quiet", "-m", "fix: first")
         got = rc.measure(root)
@@ -473,7 +474,7 @@ def test_summary_lists_only_recent_no_test(
             "--summary",
             str(summary),
         ])
-        text = summary.read_text(encoding="utf-8")
+        text = summary.read_text()
     assert status == 0
     assert "since 2019-01-01: **1 of 3 (33.3%)**" in text
     assert "fix: new" in text
@@ -492,7 +493,10 @@ def test_shallow_clone_is_refused(
         status = rc.main(["--repo", tmp])
         err = capfd.readouterr().err
     assert status == REFUSED
-    assert "the clone is shallow" in err
+    assert err == (
+        f"{TASK}: the clone is shallow, so the window is cut short and the"
+        " ratio would be a guess; fetch full history\n"
+    )
 
 
 @pytest.mark.usefixtures("report")
@@ -502,4 +506,256 @@ def test_not_a_repository(capfd: pytest.CaptureFixture[str]) -> None:
         status = rc.main(["--repo", tmp])
         err = capfd.readouterr().err
     assert status == REFUSED
-    assert f"{TASK}: git" in err
+    assert err.startswith(
+        f"{TASK}: git rev-parse --is-shallow-repository: fatal: not a git repository"
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "verdict"),
+    [
+        ("Dockerfile", rc.NO_TEST),
+        ("pnpm-lock.yaml", rc.NOT_CODE),
+        ("docs/LICENSE", rc.NOT_CODE),
+        ("src/app.cts", rc.NO_TEST),
+    ],
+)
+def test_a_name_or_suffix_places_a_path(
+    repo_case: RepoCase, path: str, verdict: str
+) -> None:
+    """A name in the table places a path before its suffix does."""
+    repo_case.repo.commit(f"fix: {path}", {path: "x\n"})
+    repo_case.assert_class(f"fix: {path}", verdict)
+
+
+@pytest.mark.usefixtures("repo_case")
+def test_a_changed_first_character_is_not_a_pin() -> None:
+    """Only the diff marker is cut from a line; the line is compared whole."""
+    assert not rc.is_pin_only("-xa = 1\n+a = 1\n")
+    assert not rc.is_pin_only("-a = 1\n+xa = 1\n")
+
+
+def test_a_pin_bump_is_judged_on_its_own_diff(repo_case: RepoCase) -> None:
+    """A later change to the same file does not make the bump code."""
+    repo_case.repo.commit("ci: add", {"wf.yml": "a: v1.0.0\nb: on\n"})
+    repo_case.repo.commit("fix: bump", {"wf.yml": "a: v1.1.0\nb: on\n"})
+    repo_case.repo.commit("ci: change", {"wf.yml": "a: v1.1.0\nb: off\n"})
+    assert repo_case.repo.verdicts()["fix: bump"] == (
+        rc.NOT_CODE,
+        "docs, lockfiles, data or pins only",
+    )
+
+
+def test_each_path_is_judged_on_its_own_patch(repo_case: RepoCase) -> None:
+    """A pin bump beside new code is not code; the new file is."""
+    repo_case.repo.commit("ci: add", {"wf.yml": "a: v1.0.0\n"})
+    repo_case.repo.commit(
+        "fix: bump and add", {"wf.yml": "a: v1.1.0\n", "b.py": "x = 1\n"}
+    )
+    assert repo_case.repo.verdicts()["fix: bump and add"] == (rc.NO_TEST, "b.py")
+
+
+def test_every_path_is_named(repo_case: RepoCase) -> None:
+    """A reason lists each path that put the commit in its class."""
+    repo_case.repo.commit("fix: code", {"a.py": "1\n", "b.py": "1\n"})
+    repo_case.repo.commit("fix: tests", {"a_test.go": "1\n", "b_test.go": "1\n"})
+    got = repo_case.repo.verdicts()
+    assert got["fix: code"] == (rc.NO_TEST, "a.py, b.py")
+    assert got["fix: tests"] == (rc.TEST_ADDED, "a_test.go, b_test.go")
+
+
+def test_a_path_that_is_not_utf8_is_named_with_a_replacement(
+    repo_case: RepoCase,
+) -> None:
+    """A path that is not UTF-8 is still named, its bad bytes replaced."""
+    blob = subprocess.run(
+        ["git", "-C", str(repo_case.repo.root), "hash-object", "-w", "--stdin"],
+        input="x\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo_case.repo.root),
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"100644,{blob},".encode() + b"name\xff.py",
+        ],
+        check=True,
+    )
+    repo_case.repo.git("commit", "--quiet", "-m", "fix: bytes")
+    assert repo_case.repo.verdicts()["fix: bytes"] == (rc.NO_TEST, "name\ufffd.py")
+
+
+def test_a_subject_is_read_whole(repo_case: RepoCase) -> None:
+    """A subject holding git's field separator is not cut at it."""
+    repo_case.repo.commit("fix: a\x1fb", {"a.py": "1\n"})
+    assert list(repo_case.repo.verdicts()) == ["fix: a\x1fb"]
+
+
+def test_the_window_and_the_branch_are_git_s(
+    repo_case: RepoCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--since, --until and the branch tip are git's, each commit whole.
+
+    The branch is named like a file in the work tree, so git must be
+    told which it is.
+    """
+    repo_case.repo.git("switch", "--quiet", "-c", "topic")
+    for date in ("2020-01-01", "2021-01-01", "2022-01-01"):
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"{date}T00:00:00Z")
+        repo_case.repo.commit(f"fix: {date}", {f"{date}.py": "1\n"})
+    mid = repo_case.repo.git("rev-parse", "HEAD~1").strip()
+    repo_case.repo.git("switch", "--quiet", "main")
+    repo_case.repo.commit("chore: a file named like the branch", {"topic": "t\n"})
+    got = rc.measure(
+        repo_case.repo.root, "topic", since="2020-06-01", until="2021-06-01"
+    )
+    assert got == [
+        rc.Commit(mid, "2021-01-01", "fix: 2021-01-01", rc.NO_TEST, "2021-01-01.py")
+    ]
+
+
+def commit_of(verdict: str, letter: str = "a") -> rc.Commit:
+    """Make a Commit in one class, its id and date from one letter.
+
+    Returns:
+        The commit.
+
+    """
+    return rc.Commit(
+        letter * 40, f"2026-01-0{ord(letter) - 96}", f"fix: {letter}", verdict, "r"
+    )
+
+
+@pytest.mark.usefixtures("repo_case")
+@pytest.mark.parametrize(
+    ("verdicts", "want"),
+    [
+        ((), "no fixes"),
+        ((rc.NOT_CODE, rc.UNCLASSIFIABLE), "no fixes"),
+        ((rc.TEST_ADDED, rc.NO_TEST), "1 of 2 (50.0%)"),
+        ((rc.TEST_ADDED, rc.TEST_ADDED, rc.NO_TEST), "2 of 3 (66.7%)"),
+    ],
+)
+def test_the_ratio(verdicts: tuple[str, ...], want: str) -> None:
+    """Test added over test added and no test; nothing else counts."""
+    assert rc.ratio_text([commit_of(v) for v in verdicts]) == want
+
+
+@pytest.mark.usefixtures("repo_case")
+def test_the_text_report() -> None:
+    """Each class with its members, then the window's ratio."""
+    commits = [commit_of(rc.TEST_ADDED, "a"), commit_of(rc.NO_TEST, "b")]
+    assert rc.text_report(commits, "since then") == (
+        "== test added: 1\n"
+        "  aaaaaaaaaaaa 2026-01-01 fix: a  [r]\n"
+        "== no test: 1\n"
+        "  bbbbbbbbbbbb 2026-01-02 fix: b  [r]\n"
+        "== not a code fix: 0\n"
+        "== unclassifiable: 0\n"
+        "regression-count: since then: test added / (test added + no test)"
+        " = 1 of 2 (50.0%)\n"
+    )
+
+
+@pytest.mark.usefixtures("repo_case")
+def test_the_summary_report() -> None:
+    """The window's ratio, then the recent fixes to look at, by class."""
+    commits = [commit_of(rc.TEST_ADDED, "a"), commit_of(rc.NO_TEST, "b")]
+    recent = [commit_of(rc.NO_TEST, "b"), commit_of(rc.TEST_ADDED, "c")]
+    assert rc.summary_report(commits, recent, "since then", "since now") == (
+        "## Regression tests\n"
+        "\n"
+        "Fixes with a test, since then: **1 of 2 (50.0%)**.\n"
+        "\n"
+        "`fix` commits classed **no test**, since now: 1\n"
+        "\n"
+        "- `bbbbbbbbbbbb` 2026-01-02 fix: b\n"
+        "\n"
+        "`fix` commits classed **unclassifiable**, since now: 0\n"
+        "\n"
+    )
+
+
+def test_the_whole_history_of_the_working_directory(
+    report: Report, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no options, the repository is the working directory's."""
+    report.repo.commit("fix: a", {"a.py": "1\n"})
+    monkeypatch.chdir(report.repo.root)
+    status = rc.main([])
+    out = capfd.readouterr().out
+    assert status == 0
+    assert out.endswith(
+        "regression-count: all history: test added / (test added + no test)"
+        " = 0 of 1 (0.0%)\n"
+    )
+
+
+def test_the_summary_reads_the_window_when_no_recent_is_named(
+    report: Report, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without --recent the summary lists the window's fixes."""
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")
+    report.repo.commit("fix: old", {"old.py": "1\n"})
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2022-01-01T00:00:00Z")
+    report.repo.commit("fix: new", {"new.py": "1\n"})
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2024-01-01T00:00:00Z")
+    report.repo.commit("fix: later", {"later.py": "1\n"})
+    summary = tmp_path / "summary.md"
+    argv = ["--repo", str(report.repo.root), "--since", "2021-01-01"]
+    argv += ["--until", "2023-01-01", "--summary", str(summary)]
+    assert rc.main(argv) == 0
+    text = summary.read_text()
+    assert "Fixes with a test, since 2021-01-01: **0 of 1 (0.0%)**." in text
+    assert "classed **no test**, since 2021-01-01: 1\n" in text
+    assert "fix: new" in text
+
+
+def test_the_recent_fixes_keep_the_window_s_end(
+    report: Report, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """--until bounds the recent list as it bounds the window."""
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2022-01-01T00:00:00Z")
+    report.repo.commit("fix: new", {"new.py": "1\n"})
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2024-01-01T00:00:00Z")
+    report.repo.commit("fix: later", {"later.py": "1\n"})
+    summary = tmp_path / "summary.md"
+    argv = ["--repo", str(report.repo.root), "--recent", "2021-01-01"]
+    argv += ["--until", "2023-01-01", "--summary", str(summary)]
+    assert rc.main(argv) == 0
+    text = summary.read_text()
+    assert "classed **no test**, since 2021-01-01: 1\n" in text
+    assert "fix: later" not in text
+
+
+@pytest.mark.usefixtures("report")
+def test_help_names_the_command_and_its_options(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`--help` says what the command does and what each option is."""
+    with pytest.raises(SystemExit) as done:
+        rc.main(["--help"])
+    assert done.value.code == 0
+    assert capsys.readouterr().out == (
+        "usage: belt regression-count [-h] [--repo REPO] [--rev REV]"
+        " [--since SINCE]\n"
+        "                             [--until UNTIL] [--recent RECENT]\n"
+        "                             [--summary SUMMARY]\n"
+        "\n"
+        "Sort a repository's `fix` commits by whether a test came with them.\n"
+        "\n"
+        "options:\n"
+        "  -h, --help         show this help message and exit\n"
+        "  --repo REPO\n"
+        "  --rev REV          the branch tip to walk\n"
+        "  --since SINCE      window start, any git date\n"
+        "  --until UNTIL      window end, any git date\n"
+        "  --recent RECENT    the summary lists fixes since this\n"
+        "  --summary SUMMARY  append markdown here\n"
+    )

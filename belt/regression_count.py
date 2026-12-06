@@ -31,7 +31,6 @@ import dataclasses
 import os
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -40,8 +39,6 @@ from belt import findings, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
-
-GIT = shutil.which("git") or "git"
 
 FIX_SUBJECT = re.compile(r"^fix(?:\((?P<scope>[^)]*)\))?!?: ")
 
@@ -200,7 +197,7 @@ class GitError(RuntimeError):
 
 
 def git(repo: pathlib.Path, *args: str) -> str:
-    """Run git in `repo`, with paths printed as they are.
+    """Run git in `repo`.
 
     Returns:
         git's standard output.
@@ -210,11 +207,9 @@ def git(repo: pathlib.Path, *args: str) -> str:
 
     """
     proc = subprocess.run(
-        [GIT, "-C", str(repo), "-c", "core.quotePath=false", *args],
+        ["git", "-C", str(repo), *args],
         capture_output=True,
         text=True,
-        check=False,
-        encoding="utf-8",
         errors="replace",
     )
     if proc.returncode != 0:
@@ -231,7 +226,7 @@ def has_commits(repo: pathlib.Path) -> bool:
 
     """
     try:
-        git(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+        git(repo, "rev-parse", "HEAD")
     except GitError:
         return False
     return True
@@ -250,24 +245,26 @@ def is_test_path(path: str) -> bool:
     return any(pattern.match(parts[-1]) for pattern in TEST_NAMES)
 
 
-def path_kind(path: str) -> str:
-    """Place a path that is not a test.
+def is_data(path: str) -> bool:
+    """Decide whether the table names `path` as data.
 
     Returns:
-        `code`, `data` or `unknown`.
+        True for a data name or suffix.
 
     """
-    name = path.rsplit("/", 1)[-1]
-    if name in DATA_NAMES:
-        return "data"
-    if name in CODE_NAMES:
-        return "code"
-    suffix = pathlib.PurePosixPath(name).suffix
-    if suffix in DATA_SUFFIXES:
-        return "data"
-    if suffix in CODE_SUFFIXES:
-        return "code"
-    return "unknown"
+    place = pathlib.PurePosixPath(path)
+    return place.name in DATA_NAMES or place.suffix in DATA_SUFFIXES
+
+
+def is_code(path: str) -> bool:
+    """Decide whether the table names `path` as code.
+
+    Returns:
+        True for a code name or suffix.
+
+    """
+    place = pathlib.PurePosixPath(path)
+    return place.name in CODE_NAMES or place.suffix in CODE_SUFFIXES
 
 
 def normalise_pin_line(line: str) -> str:
@@ -320,7 +317,7 @@ def changes(repo: pathlib.Path, base: str, sha: str) -> list[Change]:
         One Change per path; a rename is a delete and an add.
 
     """
-    out = git(repo, "diff-tree", "-r", "-z", "--no-renames", "--name-status", base, sha)
+    out = git(repo, "diff-tree", "-r", "-z", "--name-status", base, sha)
     fields = [f for f in out.split("\0") if f]
     return [Change(fields[i][0], fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
 
@@ -329,21 +326,10 @@ def patch_of(repo: pathlib.Path, base: str, sha: str, path: str) -> str:
     """Diff one path between `base` and `sha`.
 
     Returns:
-        The zero-context patch.
+        The patch.
 
     """
-    return git(
-        repo,
-        "diff",
-        "-U0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-renames",
-        base,
-        sha,
-        "--",
-        f":(literal){path}",
-    )
+    return git(repo, "diff-tree", "-p", base, sha, f":(literal){path}")
 
 
 def judge_paths(
@@ -360,11 +346,11 @@ def judge_paths(
     code: list[str] = []
     unknown: list[str] = []
     for change in changed:
-        kind = "test" if is_test_path(change.path) else path_kind(change.path)
-        if kind == "unknown":
+        if is_test_path(change.path) or is_data(change.path):
+            continue  # neither code nor a test added: a test here is deleted
+        if not is_code(change.path):
             unknown.append(change.path)
-        if kind != "code":
-            continue  # a deleted test is neither a test added nor code
+            continue
         patch = patch_of(repo, base, sha, change.path)
         if change.path.endswith(".rs") and any(
             RUST_TEST_ATTRS.match(line) for line in patch.splitlines()
@@ -379,16 +365,16 @@ def judge_paths(
     return NOT_CODE, "docs, lockfiles, data or pins only"
 
 
-def classify(repo: pathlib.Path, sha: str, base: str, subject: str) -> tuple[str, str]:
-    """Classify one fix-typed commit.
+def classify(
+    repo: pathlib.Path, sha: str, base: str, scope: str | None
+) -> tuple[str, str]:
+    """Classify one fix-typed commit by its scope and its diff.
 
     Returns:
         (class, reason): the class it landed in and the paths or rule
         that put it there.
 
     """
-    match = FIX_SUBJECT.match(subject)
-    scope = (typed_std.group(match, "scope") if match else None) or ""
     if scope in RENOVATE_SCOPES:
         return NOT_CODE, f"Renovate scope fix({scope})"
     changed = changes(repo, base, sha)
@@ -402,33 +388,27 @@ def classify(repo: pathlib.Path, sha: str, base: str, subject: str) -> tuple[str
 
 def fix_commits(
     repo: pathlib.Path, rev: str, since: str | None, until: str | None
-) -> Iterator[tuple[str, str, str, str]]:
+) -> Iterator[tuple[str, str, str, str, str | None]]:
     """Walk the window for fix-typed commits, newest first.
 
     Yields:
-        (sha, first parent or the empty tree, date, subject).
+        (sha, first parent or the empty tree, date, subject, scope).
 
     """
     if rev == "HEAD" and not has_commits(repo):
         return  # a branch with no commits yet has no fixes to count
-    args = ["log", "--format=%H%x1f%P%x1f%cs%x1f%s%x00"]
+    args = ["log", "-z", "--format=%H%x1f%P%x1f%cs%x1f%s"]
     if since:
         args.append(f"--since={since}")
     if until:
         args.append(f"--until={until}")
-    root = ""
-    for raw in git(repo, *args, rev, "--").split("\0"):
-        record = raw.strip("\n")
-        if not record:
+    records = git(repo, *args, rev, "--").split("\0")
+    for sha, parents, date, subject in (r.split("\x1f", 3) for r in records if r):
+        match = FIX_SUBJECT.match(subject)
+        if match is None:
             continue
-        sha, parents, date, subject = record.split("\x1f", 3)
-        if not FIX_SUBJECT.match(subject):
-            continue
-        base = parents.split(" ", 1)[0]
-        if not base:
-            root = root or empty_tree(repo)
-            base = root
-        yield sha, base, date, subject
+        base = parents.split(" ")[0] or empty_tree(repo)
+        yield sha, base, date, subject, typed_std.group(match, "scope")
 
 
 def measure(
@@ -444,8 +424,8 @@ def measure(
 
     """
     return [
-        Commit(sha, date, subject, *classify(repo, sha, base, subject))
-        for sha, base, date, subject in fix_commits(repo, rev, since, until)
+        Commit(sha, date, subject, *classify(repo, sha, base, scope))
+        for sha, base, date, subject, scope in fix_commits(repo, rev, since, until)
     ]
 
 
@@ -538,13 +518,20 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt regression-count", description=__doc__.splitlines()[0]
     )
-    parser.add_argument("--repo", type=pathlib.Path, default=pathlib.Path())
+    parser.add_argument(
+        "--repo",
+        type=pathlib.Path,  # pragma: no mutate -- git is handed str(repo), the same text from a Path as from the string argparse would leave
+        default=pathlib.Path(),
+    )
     parser.add_argument("--rev", default="HEAD", help="the branch tip to walk")
     parser.add_argument("--since", help="window start, any git date")
     parser.add_argument("--until", help="window end, any git date")
     parser.add_argument("--recent", help="the summary lists fixes since this")
     parser.add_argument("--summary", type=pathlib.Path, help="append markdown here")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     window = f"since {args.since}" if args.since else "all history"
     try:
         if git(args.repo, "rev-parse", "--is-shallow-repository").strip() == "true":
@@ -566,6 +553,6 @@ def main(argv: list[str]) -> int:
     sys.stdout.write(text_report(commits, window))
     if args.summary:
         recent_window = f"since {args.recent}" if args.recent else window
-        with args.summary.open("a", encoding="utf-8") as handle:
+        with args.summary.open("a") as handle:
             handle.write(summary_report(commits, recent, window, recent_window))
     return 0
