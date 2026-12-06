@@ -490,6 +490,41 @@ def test_the_secret_scan_is_gitleaks_alone() -> None:
     assert rule_setting("security", "noSecrets") == "off"
 
 
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "noNull",
+        "useValidTestTitle",
+        "noExcessiveStatementsPerFunction",
+        "noMapSpread",
+    ],
+)
+def test_a_nursery_rule_whose_only_fix_is_worse_code_is_off(rule: str) -> None:
+    """Four nursery rules the org's one JS/TS tree cannot meet well (#2562).
+
+    `noNull` denies the `null` that SQL and JSON carry;
+    `useValidTestTitle` refuses the title `useDescribeFunctionTitle`
+    demands; `noExcessiveStatementsPerFunction` counts highest a flat
+    list of named steps; `noMapSpread`'s remedy mutates the input.
+    """
+    assert rule_setting("nursery", rule) == "off"
+
+
+def test_function_style_is_declaration() -> None:
+    """One style, the one an overload can be written in (#2562).
+
+    The default, "expression", has to exempt overloads; arrow functions
+    stay refused, so there is no second style.
+    """
+    setting = decoded.as_object(
+        rule_setting("nursery", "useConsistentFunctionStyle"),
+        "useConsistentFunctionStyle",
+    )
+    assert setting["level"] == "on"
+    options = decoded.as_object(setting["options"], "options")
+    assert options == {"style": "declaration"}
+
+
 # The closed list, measured across every JS/TS file in the org
 # (monumental-archive is the whole population; the other repos have
 # none). Repeated here as literals ON PURPOSE — this is the mutation
@@ -498,7 +533,6 @@ def test_the_secret_scan_is_gitleaks_alone() -> None:
 GLOBS: list[str] = ["**/*.test.ts", "**/test/**", "**/tests/**"]
 SILENCED: set[tuple[str, str]] = {
     ("complexity", "noExcessiveLinesPerFunction"),
-    ("nursery", "noExcessiveStatementsPerFunction"),
     ("performance", "noAwaitInLoops"),
     ("performance", "useTopLevelRegex"),
     ("style", "noMagicNumbers"),
@@ -516,8 +550,7 @@ class FileOverrideTest:
     (`maxLines`, `skipBlankLines`, `skipIifes` only), so the override is
     per-file and a long helper in a test file is the accepted cost. A
     test's steps run in order on purpose, so `performance/noAwaitInLoops`
-    is off there as well (#2117), and so is
-    `nursery/noExcessiveStatementsPerFunction`, which counts those steps.
+    is off there as well (#2117).
     Everything here is asserted against the literals biome understands
     rather than against a constant in this module: a test that compares
     a value to the thing that produced it passes whatever that thing
@@ -577,10 +610,10 @@ def test_every_named_rule_is_off_against_the_literal(
         assert table(rules, group)[rule] == "off"
 
 
-def test_the_override_silences_those_five_rules_and_no_others(
+def test_the_override_silences_those_four_rules_and_no_others(
     file_override_test: FileOverrideTest,
 ) -> None:
-    """A sixth rule arriving here is a decision, not a drive-by."""
+    """A fifth rule arriving here is a decision, not a drive-by."""
     rules = table(file_override_test.entry(), "linter", "rules")
     named: set[tuple[str, str]] = {(g, r) for g in rules for r in table(rules, g)}
     assert named == SILENCED
@@ -603,9 +636,9 @@ def test_no_named_rule_is_switched_off_at_the_top_level(
 ) -> None:
     """The other direction: a magic number in production still reds.
 
-    The stable four are on by `preset: "all"` not naming them, and the
-    nursery one by its name, so the proof that production is untouched
-    is that none is "off" in the top-level rule block.
+    All four are on by `preset: "all"` not naming them, so the proof
+    that production is untouched is that none is "off" in the top-level
+    rule block.
     """
     top = table(file_override_test.org, "linter", "rules")
     assert top["preset"] == "all"

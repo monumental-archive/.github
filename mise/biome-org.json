@@ -61,7 +61,7 @@
         "noErasingOperation": "on",
         "noExcessiveNestedBlocks": "on",
         "noExcessiveSelectorComplexity": "on",
-        "noExcessiveStatementsPerFunction": "on",
+        "noExcessiveStatementsPerFunction": "off",
         "noExpectToHaveBeenCalledOnce": "on",
         "noExtendNative": "on",
         "noFloatingPromises": "on",
@@ -78,7 +78,7 @@
         "noLateCurrentTargetAccess": "on",
         "noLateEventControl": "on",
         "noMagicArrayFlatDepth": "on",
-        "noMapSpread": "on",
+        "noMapSpread": "off",
         "noMeaninglessVoidOperator": "on",
         "noMisleadingReturnType": "on",
         "noMismatchedMapKey": "on",
@@ -94,7 +94,7 @@
         "noNewArray": "on",
         "noNewRequire": "on",
         "noNonScalableViewport": "on",
-        "noNull": "on",
+        "noNull": "off",
         "noNumberArgumentOutOfRange": "on",
         "noObjectConstructor": "on",
         "noObjectLiteralComparison": "on",
@@ -262,7 +262,12 @@
         "useConsistentBlockLang": "on",
         "useConsistentBooleanName": "on",
         "useConsistentFontWeightNotation": "on",
-        "useConsistentFunctionStyle": "on",
+        "useConsistentFunctionStyle": {
+          "level": "on",
+          "options": {
+            "style": "declaration"
+          }
+        },
         "useConsistentHeadingLevel": "on",
         "useConsistentIndexedObjectStyle": "on",
         "useConsistentJsonFileRead": "on",
@@ -339,7 +344,7 @@
         "useUnaryMinus": "on",
         "useValidCharacterComparison": "on",
         "useValidNamespaceImports": "on",
-        "useValidTestTitle": "on",
+        "useValidTestTitle": "off",
         "useVueBaseImport": "on",
         "useVueBlockOrder": "on",
         "useVueBooleanPropTypeFirst": "on",
@@ -429,9 +434,6 @@
         "rules": {
           "complexity": {
             "noExcessiveLinesPerFunction": "off"
-          },
-          "nursery": {
-            "noExcessiveStatementsPerFunction": "off"
           },
           "performance": {
             "noAwaitInLoops": "off",
