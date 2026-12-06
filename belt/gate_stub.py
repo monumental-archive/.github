@@ -37,9 +37,9 @@ from belt.arguments import repository
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# The canon and at least one workflow.
 # grep's [[:space:]] within one line.
-SPACE = r"[ \t\r\f\v]"
+BLANKS = " \t\r\f\v"
+SPACE = f"[{BLANKS}]"
 PULL_REQUEST = re.compile(rf"^{SPACE}*pull_request")
 EDITED = re.compile(rf"^{SPACE}*-{SPACE}*edited|types:[^#]*\bedited\b")
 MERGE_GROUP = re.compile(rf"^{SPACE}+merge_group:")
@@ -59,7 +59,7 @@ def read(path: Path) -> list[str]:
 
     """
     try:
-        return path.read_bytes().decode("utf-8").split("\n")
+        return path.read_bytes().decode().split("\n")
     except (OSError, UnicodeDecodeError) as err:
         msg = f"{path}: cannot be read as UTF-8: {err}"
         raise ValueError(msg) from err
@@ -72,26 +72,24 @@ def bare(line: str) -> str:
         The line as compared.
 
     """
-    line = re.sub(rf"^{SPACE}+", "", line, count=1)
-    line = re.sub(rf"{SPACE}+#.*$", "", line, count=1)
-    return re.sub(rf"{SPACE}+$", "", line, count=1)
+    return re.sub(rf"{SPACE}+#.*", "", line.lstrip(BLANKS)).rstrip(BLANKS)
 
 
 def grouped(lines: list[str]) -> bool:
     """Judge the concurrency lines of one caller.
 
-    An absent line is red: the shell fed an empty capture to `grep -v`
-    as one empty line, which differs from the wanted one.
-
     Returns:
-        True when every group line carries the key and every cancel line
-        is the wanted one, and there is at least one of each.
+        True when there is at least one of each line, every group line
+        carries the key and every cancel line is the wanted one.
 
     """
-    groups = [line for line in lines if GROUP.search(line)] or [""]
-    cancels = [bare(line) for line in lines if CANCEL.search(line)] or [""]
-    return all(gate_stub_fix.KEY in line for line in groups) and all(
-        line == WANT_CANCEL for line in cancels
+    groups = [line for line in lines if GROUP.search(line)]
+    cancels = [bare(line) for line in lines if CANCEL.search(line)]
+    return (
+        bool(groups)
+        and bool(cancels)
+        and all(gate_stub_fix.KEY in line for line in groups)
+        and all(line == WANT_CANCEL for line in cancels)
     )
 
 
@@ -183,7 +181,10 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("canon", type=repository, metavar="OWNER/REPO")
     parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     bad = unqueued = ungrouped = ""
     for name in args.workflows:
         try:

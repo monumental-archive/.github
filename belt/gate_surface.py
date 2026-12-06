@@ -256,16 +256,16 @@ def stub_inputs(text: str) -> tuple[dict[str, str], list[str]]:
     wanted = {"classes", "exclude", "pg-majors", *CRATE_CLASSES.values()}
     found: dict[str, str] = {}
     unreadable: list[str] = []
-    inside = False
+    inside = False  # pragma: no mutate -- None is as false: only truth is read
     for raw in text.splitlines():
-        line = raw.split("#", 1)[0].rstrip()
+        line = raw.partition("#")[0].rstrip()
         if not line.strip():
             continue
         if re.match(r"^\s*with:\s*$", line):
             inside = True
             continue
         if inside and not line.startswith((" ", "\t")):
-            inside = False
+            inside = False  # pragma: no mutate -- None is as false: only truth is read
         if not inside:
             continue
         hit = re.match(r"^\s+([a-z0-9-]+):\s*(.*)$", line)
@@ -285,6 +285,18 @@ def stub_inputs(text: str) -> tuple[dict[str, str], list[str]]:
     return found, unreadable
 
 
+def items(inputs: dict[str, str], key: str) -> set[str]:
+    """Read a comma-separated input of the stub as its items.
+
+    Returns:
+        Each item, stripped; none when the stub does not state the key.
+
+    """
+    if key not in inputs:
+        return set()
+    return {item.strip() for item in inputs[key].split(",") if item.strip()}
+
+
 def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
     """Work out which crates of this workspace the publish path builds.
 
@@ -294,11 +306,10 @@ def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
         this workspace.
 
     """
-    classes = {c.strip() for c in inputs.get("classes", "").split(",") if c.strip()}
-    excluded = {c.strip() for c in inputs.get("exclude", "").split(",") if c.strip()}
+    classes = items(inputs, "classes")
     built: set[str] = set()
     if classes & WORKSPACE_CLASSES:
-        built |= {crate.name for crate in surface} - excluded
+        built = {crate.name for crate in surface} - items(inputs, "exclude")
     for klass, key in CRATE_CLASSES.items():
         if klass not in classes:
             continue
@@ -367,10 +378,8 @@ def invariant(
         for crate in surface
         if crate.name in built and crate.name in held
     ]
-    stated = inputs.get("pg-majors", "")
-    extension = "pgrx-extension" in {
-        c.strip() for c in inputs.get("classes", "").split(",")
-    }
+    stated = inputs.get("pg-majors")
+    extension = "pgrx-extension" in items(inputs, "classes")
     if extension and not stated:
         findings.append(
             f"{stub} requests pgrx-extension and states no pg-majors — "

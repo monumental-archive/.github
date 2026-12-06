@@ -37,7 +37,7 @@ CANCEL = "${{ github.event_name == 'pull_request' }}"
 BLOCK = re.compile(r"^concurrency:[ \t]*(#.*)?$")
 LINE = re.compile(
     r"^(?P<indent>[ \t]+)(?P<key>group|cancel-in-progress):"
-    r"(?P<value>[^#\n]*?)(?P<comment>[ \t]+#[^\n]*)?(?P<end>\n?)$",
+    r"(?P<value>[^#\n]*?)(?P<comment>[ \t]+#[^\n]*)?$",
 )
 PULL_REQUEST = re.compile(r"^[ \t]*pull_request", re.MULTILINE)
 
@@ -91,7 +91,8 @@ def fix(text: str) -> str | None:
         lines[end][:1] in {" ", "\t"} or not lines[end].strip()
     ):
         end += 1
-    while end > start + 1 and not lines[end - 1].strip():
+    # The block's own line is not blank, so this stops there at the latest.
+    while not lines[end - 1].strip():
         end -= 1
     seen = set()
     indent = "  "
@@ -104,7 +105,7 @@ def fix(text: str) -> str | None:
         indent = match["indent"]
         if not right(key, match["value"]):
             comment = match["comment"] or ""
-            lines[i] = f"{indent}{key}: {wanted(key)}{comment}{match['end'] or chr(10)}"
+            lines[i] = f"{indent}{key}: {wanted(key)}{comment}\n"
     missing = [
         f"{indent}{key}: {wanted(key)}\n"
         for key in ("group", "cancel-in-progress")
@@ -136,18 +137,20 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("canon", type=repository, metavar="OWNER/REPO")
     parser.add_argument("files", nargs="*", metavar="WORKFLOW")
-    args = parser.parse_args(argv, namespace=Args())
-    canon, paths = args.canon, args.files
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     refused = []
-    for path in map(Path, paths):
-        text = path.read_text(encoding="utf-8")
-        if not is_caller(text, canon):
+    for path in map(Path, args.files):
+        text = path.read_text()
+        if not is_caller(text, args.canon):
             continue
         new = fix(text)
         if new is None:
             refused.append(str(path))
         elif new != text:
-            path.write_text(new, encoding="utf-8")
+            path.write_text(new)
             print(f"{NAME}: rewrote the concurrency lines in {path}")
     if refused:
         print(
@@ -158,6 +161,6 @@ def main(argv: list[str]) -> int:
             f"    cancel-in-progress: {CANCEL}\n"
             f"  in: {' '.join(refused)}"
         )
-        return 0
-    print(f"{NAME}: ok")
+    else:
+        print(f"{NAME}: ok")
     return 0
