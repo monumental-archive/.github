@@ -47,7 +47,6 @@ WRITER_MOUNT = (
     " -e ORG_FINDINGS_WRITER=/opt/org/findings.sh"
 )
 TABLE = CANON / "docker" / "pgrx-base-images.toml"
-BASH = support.tool("bash")
 
 VERSION = "1.2.3"
 CRATE = "crates/edtf-postgres"
@@ -115,9 +114,7 @@ def run(
         The finished process, output captured as text.
 
     """
-    return subprocess.run(
-        args, cwd=cwd, capture_output=True, text=True, check=False, env=env
-    )
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env)
 
 
 class Stage:
@@ -139,6 +136,9 @@ class Stage:
         links = {}
         if kw.pop("link", False):
             links[f"pkgroot/usr/lib/postgresql/{pg}/lib/edtf.so"] = "edtf_postgres.so"
+            links[f"pkgroot/usr/share/postgresql/{pg}/extension/edtf.control"] = (
+                "edtf_postgres.control"
+            )
         tarball(self.root / "tarballs" / name, cell(pg, **kw), links)
         return f"tarballs/{name}"
 
@@ -172,16 +172,22 @@ def test_both_architectures_staged(
         "--crate-dir",
         CRATE,
     ])
-    _out, err = capfd.readouterr()
-    assert status == 0, err
+    out, err = capfd.readouterr()
+    assert (status, out) == (0, ""), err
+    assert_staged(stage_state.root / "staged")
+
+
+def assert_staged(staged: Path) -> None:
+    """Assert both architectures' image trees hold the one layout."""
     for arch in ("amd64", "arm64"):
-        image = stage_state.root / "staged" / arch / "image"
+        image = staged / arch / "image"
         found = sorted(
             str(p.relative_to(image)) for p in image.rglob("*") if not p.is_dir()
         )
         want: list[str] = [
             "lib/edtf.so",
             "lib/edtf_postgres.so",
+            "share/extension/edtf.control",
             "share/extension/edtf_postgres--1.2.3.sql",
             "share/extension/edtf_postgres.control",
         ]
@@ -189,6 +195,34 @@ def test_both_architectures_staged(
         so = image / "lib" / "edtf_postgres.so"
         assert stat.S_IMODE(so.stat().st_mode) == EXECUTABLE
         assert (image / "lib" / "edtf.so").is_symlink()
+        assert (image / "share" / "extension" / "edtf.control").is_symlink()
+
+
+def test_a_tarball_directory_named_with_a_slash(
+    stage_state: Stage,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """`--tarballs tarballs/` names the tarball as `tarballs` does."""
+    monkeypatch.chdir(stage_state.root)
+    status = pgrx_images.main([
+        "stage",
+        "--pg",
+        "18",
+        "--version",
+        VERSION,
+        "--crate-dir",
+        CRATE,
+        "--tarballs",
+        "tarballs/",
+    ])
+    _out, err = capfd.readouterr()
+    assert status == 1
+    assert err == (
+        "::error::pgrx-images: missing"
+        " tarballs/edtf_postgres-1.2.3-pg18-linux-amd64.tar.gz"
+        " — the extension build did not produce this cell\n"
+    )
 
 
 def test_a_missing_tarball(
@@ -302,7 +336,7 @@ def build_rows() -> dict[str, str]:
         Postgres major to its digest-pinned build image.
 
     """
-    table = decoded.load_toml(TABLE.read_text("utf-8"))
+    table = decoded.load_toml(TABLE.read_bytes())
     rows = decoded.as_object(table.get("build"), "[build]")
     return {pg: decoded.as_str(ref, f"[build].{pg}") for pg, ref in rows.items()}
 
@@ -311,6 +345,9 @@ A_TABLE_THAT_IS_NOT_MAJORS_TO_REFERENCES_ROWS = [
     ("build = false\n", "[build] in {t} is not a table of majors"),
     ('build = "x16"\n', "[build] in {t} is not a table of majors"),
     ("build = {16 = []}\n", "pg16's build image in {t} is not a reference"),
+    ('build = {16 = ""}\n', "pg16's build image in {t} is not a reference"),
+    ("build = {16 = 16}\n", "pg16's build image in {t} is not a reference"),
+    ("", "pg16 has no build image in {t}"),
 ]
 
 
@@ -346,7 +383,7 @@ def test_a_table_that_is_not_majors_to_references(
     """
     with tempfile.TemporaryDirectory() as tmp:
         table = Path(tmp) / "pgrx-base-images.toml"
-        table.write_text(text, "utf-8")
+        table.write_text(text)
         status = pgrx_images.main(["base-image", "--pg", "16", "--table", str(table)])
         _out, err = capfd.readouterr()
         assert (1, f"::error::pgrx-images: {want.format(t=table)}\n") == (
@@ -518,7 +555,7 @@ class Proof:
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
         docker = bin_dir / "docker"
-        docker.write_text(DOCKER, "utf-8")
+        docker.write_text(DOCKER)
         docker.chmod(0o755)
         self.log = self.root / "docker.log"
         self.record = self.root / "pg.json"
@@ -873,7 +910,7 @@ def copy_proof(tmp_path: Path, env: support.Env) -> CopyProof:
 def test_copy_proof_creates_the_shipped_extension(copy_proof: CopyProof) -> None:
     """Create edtf_postgres, though amcheck sorts first in the destination."""
     result = run(
-        [BASH, str(COPY_PROOF), "edtf_postgres"], copy_proof.root, copy_proof.env
+        ["bash", str(COPY_PROOF), "edtf_postgres"], copy_proof.root, copy_proof.env
     )
     assert result.returncode == 0, result.stderr
     want: list[str] = ["-c CREATE EXTENSION edtf_postgres;"]
@@ -885,7 +922,7 @@ def test_a_copy_that_did_not_land(copy_proof: CopyProof) -> None:
     """The shipped control file is absent from the destination: refused."""
     (copy_proof.share / "edtf_postgres.control").unlink()
     result = run(
-        [BASH, str(COPY_PROOF), "edtf_postgres"], copy_proof.root, copy_proof.env
+        ["bash", str(COPY_PROOF), "edtf_postgres"], copy_proof.root, copy_proof.env
     )
     assert result.returncode == 1
     assert result.stderr == (
@@ -894,3 +931,92 @@ def test_a_copy_that_did_not_land(copy_proof: CopyProof) -> None:
         " place the shipped extension\n"
     )
     assert not copy_proof.log.exists()
+
+
+# Each verb's arguments, every one required: dropping any is a usage
+# error naming it, before anything is read.
+VERBS = {
+    "stage": ["--version", "1", "--crate-dir", "c", "--pg", "17"],
+    "consumer-dockerfile": [
+        "--recipe",
+        "copy",
+        "--image",
+        "i",
+        "--base",
+        "b",
+        "--pg",
+        "17",
+    ],
+    "extension-name": ["--tree", "t"],
+    "base-image": ["--pg", "17", "--table", "t"],
+    "prove": [
+        "--image",
+        "i",
+        "--record",
+        "r",
+        "--pg",
+        "17",
+        "--canon",
+        "c",
+        "--staged",
+        "s",
+    ],
+}
+
+
+def usage_error(
+    argv: list[str], capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """Run the command into a usage error.
+
+    Returns:
+        The last line it writes, the error itself.
+
+    """
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        pgrx_images.main(argv)
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    return err.splitlines()[-1]
+
+
+@pytest.mark.parametrize(
+    ("verb", "dropped"),
+    [(verb, i) for verb, argv in VERBS.items() for i in range(0, len(argv), 2)],
+)
+def test_every_argument_is_required(
+    verb: str,
+    dropped: int,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A verb without one of its arguments names it and does nothing."""
+    argv = VERBS[verb]
+    rest = argv[:dropped] + argv[dropped + 2 :]
+    assert usage_error([verb, *rest], capfd, monkeypatch) == (
+        f"belt pgrx-images {verb}: error:"
+        f" the following arguments are required: {argv[dropped]}"
+    )
+
+
+def test_a_verb_is_required(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No verb: a usage error naming the missing verb."""
+    assert usage_error([], capfd, monkeypatch) == (
+        "belt pgrx-images: error: the following arguments are required: verb"
+    )
+
+
+def test_a_recipe_is_one_of_the_two(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recipe the proof does not have is a usage error listing both."""
+    argv = ["consumer-dockerfile", *VERBS["consumer-dockerfile"]]
+    argv[2] = "other"
+    assert usage_error(argv, capfd, monkeypatch) == (
+        "belt pgrx-images consumer-dockerfile: error: argument --recipe:"
+        " invalid choice: 'other' (choose from 'copy', 'path')"
+    )

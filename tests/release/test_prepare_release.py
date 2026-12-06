@@ -59,7 +59,7 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
-from typing import NamedTuple, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import pytest
 
@@ -68,9 +68,11 @@ from belt.release import prepare_release
 from belt.testing.typed_pytest import fixture
 from tests import support
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 COMMAND = "prepare-release"
 CANON = support.CANON
-GIT = support.tool("git")
 CARGO = support.optional_tool("cargo")
 STELE = support.optional_tool("stele")
 
@@ -104,17 +106,20 @@ REAL_SECTION = """\
 """
 
 # A stand-in cargo for the refresh's two paths: it logs each call to
-# ${STUB_CARGO_LOG}, refuses every --offline call as a missing index
-# does, and answers an online call with ${STUB_CARGO_ONLINE} (0 unset).
+# ${STUB_CARGO_LOG}, answers an --offline call with
+# ${STUB_CARGO_OFFLINE}, refusing it as a missing index does when that
+# is not 0, and answers an online call with ${STUB_CARGO_ONLINE}.
 CARGO_STUB = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${STUB_CARGO_LOG}"
 for word; do
   if [[ ${word} == --offline ]]; then
-    echo "error: no matching package named demo found (offline)" >&2
-    exit 101
+    if [[ ${STUB_CARGO_OFFLINE} != 0 ]]; then
+      echo "error: no matching package named demo found (offline)" >&2
+    fi
+    exit "${STUB_CARGO_OFFLINE}"
   fi
 done
-exit "${STUB_CARGO_ONLINE:-0}"
+exit "${STUB_CARGO_ONLINE}"
 """
 
 # The status the stand-in's online update fails with, so the row can
@@ -123,7 +128,7 @@ ONLINE_FAILS = 7
 
 STUB_REFUSAL = (
     f"{COMMAND}: --next.sql stubs are retired; upgrade scripts are derived by\n"
-    "  belt generate-pgrx-upgrade. Delete: sql/demo--next.sql\n"
+    "  belt generate-pgrx-upgrade. Delete: sql/addon--next.sql sql/demo--next.sql\n"
     "  (A data migration for this cycle belongs in sql/next-data.sql.)\n"
 )
 
@@ -213,13 +218,13 @@ class Tree:
     def git(self, *args: str) -> None:
         """Run one git command in the fixture, failing the test if it does."""
         subprocess.run(
-            [GIT, *args], cwd=self.root, env=self.env, check=True, capture_output=True
+            ["git", *args], cwd=self.root, env=self.env, check=True, capture_output=True
         )
 
     def cargo(self, cwd: Path, *args: str) -> None:
         """Run one cargo command in the fixture."""
         subprocess.run(
-            [support.tool("cargo"), *args],
+            ["cargo", *args],
             cwd=cwd,
             env=self.env,
             check=True,
@@ -265,7 +270,7 @@ class Tree:
         self.cargo(self.root / "fuzz", "generate-lockfile", "--offline")
         self.commit("feat: add the fuzz workspace")
 
-    def stub_cargo(self, online: int = 0) -> Path:
+    def stub_cargo(self, online: int = 0, offline: int = 101) -> Path:
         """Put the stand-in cargo first on PATH for `prepare`.
 
         Returns:
@@ -279,6 +284,7 @@ class Tree:
         self.env["PATH"] = f"{self.stubs}{os.pathsep}{self.env['PATH']}"
         self.env["STUB_CARGO_LOG"] = str(log)
         self.env["STUB_CARGO_ONLINE"] = str(online)
+        self.env["STUB_CARGO_OFFLINE"] = str(offline)
         return log
 
     def prepare(self) -> tuple[int, str, str, dict[str, str]]:
@@ -315,8 +321,8 @@ class Tree:
             the release commit will carry.
 
         """
-        text = (self.runner_temp / "release-plan.json").read_text()
-        return decoded.as_object(decoded.load_json(text), "the plan")
+        document = (self.runner_temp / "release-plan.json").read_bytes()
+        return decoded.as_object(decoded.load_json(document), "the plan")
 
 
 class MakeTree(Protocol):
@@ -362,6 +368,76 @@ def test_each_runner_input_is_required(
     status = prepare_release.main([])
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", f"{COMMAND}: {name} must be set\n")
+
+
+def test_the_help_says_what_the_command_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the description, read from argv."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        prepare_release.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt prepare-release [-h]",
+        "",
+        "Derive the release plan and write the tree it describes",
+    ]
+
+
+def derived(_repo: str, _plan: Path, _locks: tuple[str, ...]) -> int:
+    """Stand in for stele's derivation of a plan already on disk.
+
+    Returns:
+        0, stele's status for a plan derived.
+
+    """
+    return 0
+
+
+# A plan stele could not have written is refused by the reader that
+# meets it, naming the part that is wrong.
+@pytest.mark.parametrize(
+    ("document", "refusal"),
+    [
+        (b"[]", "the release plan is not an object"),
+        (b'{"release": true, "version": 1}', "the plan's version is not a string"),
+        (
+            b'{"release": true, "version": "1.0.0", "base": 1}',
+            "the plan's base is not a string",
+        ),
+        (
+            b'{"release": true, "version": "1.0.0", "commit": "x"}',
+            "the plan's commit is not an object",
+        ),
+        (
+            b'{"release": true, "version": "1.0.0", "commit": {"additions": "x"}}',
+            "commit.additions is not a list",
+        ),
+        (
+            b'{"release": true, "version": "1.0.0", "commit": {"additions": [1]}}',
+            "an addition is not a string",
+        ),
+    ],
+)
+def test_a_plan_of_the_wrong_shape_is_refused_by_name(
+    document: bytes,
+    refusal: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each part the step reads is checked as it is read."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    plan = tmp_path / "release-plan.json"
+    plan.write_bytes(document)
+    monkeypatch.setattr(prepare_release, "derive", derived)
+    with pytest.raises(decoded.UndecodableError) as refused:
+        prepare_release.prepare("o/r", plan, tmp_path / "outputs")
+    assert str(refused.value) == refusal
 
 
 # Decide, from a changelog's text, whether a version has a section.
@@ -422,8 +498,11 @@ def test_the_scaffold_reports_no_section_for_any_version(make_tree: MakeTree) ->
     }
     assert "current: 1.2.3\nnext:    1.3.0\n" in out
     assert out.endswith("prepared 1.3.0 (CHANGELOG.md Cargo.lock Cargo.toml)\n")
-    assert "1.3.0" in written
-    assert "add a helper" in written
+    assert (
+        "## [1.3.0](https://github.com/monumental-archive/under-test"
+        "/compare/v1.2.3...v1.3.0)"
+    ) in written
+    assert "### Added\n\n- add a helper\n" in written
 
 
 def test_a_first_release_names_no_tag_and_refreshes_no_lockfile(
@@ -490,6 +569,20 @@ def test_an_offline_refresh_that_fails_is_retried_online(make_tree: MakeTree) ->
     assert emitted["release"] == "true"
 
 
+def test_an_offline_refresh_that_works_is_not_repeated(make_tree: MakeTree) -> None:
+    """A workspace cargo updates offline is not updated again online."""
+    tree = make_tree()
+    tree.add_fuzz_workspace()
+    log = tree.stub_cargo(online=ONLINE_FAILS, offline=0)
+    status, _, err, emitted = tree.prepare()
+    assert status == 0, err
+    assert log.read_text().splitlines() == [
+        "update --workspace --offline",
+        "update --workspace --manifest-path fuzz/Cargo.toml --offline",
+    ]
+    assert emitted["release"] == "true"
+
+
 def test_an_online_refresh_that_fails_fails_the_step(make_tree: MakeTree) -> None:
     """Cargo's status is the step's, and nothing is stated as released."""
     tree = make_tree()
@@ -540,19 +633,26 @@ def test_the_release_branch_is_emitted_on_both_paths_and_agrees(
     assert releasing["branch"] == quiet["branch"]
 
 
-def test_a_leftover_next_sql_stub_refuses_with_the_remedy(make_tree: MakeTree) -> None:
+def test_a_leftover_next_sql_stub_refuses_with_the_remedy(
+    make_tree: MakeTree, flushed: Callable[[], support.Flushed]
+) -> None:
     """Derived state written by hand is a refusal, never a rename (#132).
 
     The stub is checked AFTER the plan is derived, so this row also
     pins that a refusal at this point spends no version: the step
-    fails before the release is stated.
+    fails before the release is stated. Every stub is named, and the
+    versions stated before it reach the log ahead of the refusal: a
+    tree with no lockfile starts no command between them.
     """
-    tree = make_tree()
+    tree = make_tree(crate=False)
     tree.write("sql/demo--next.sql", "-- hand-authored\n")
-    tree.commit("feat: leave a stub behind")
-    status, out, err, emitted = tree.prepare()
-    assert status == 1, out
+    tree.write("sql/addon--next.sql", "-- hand-authored\n")
+    tree.commit("feat: leave two stubs behind")
+    out = flushed()
+    status, _, err, emitted = tree.prepare()
+    assert status == 1, err
     assert err.endswith(STUB_REFUSAL)
+    assert out.at[-1] == "current: <no tag yet>\nnext:    0.1.0\n"
     assert emitted == {"branch": "release/next"}
 
 

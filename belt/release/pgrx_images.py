@@ -94,7 +94,7 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import archives, decoded, findings, typed_std
+from belt import archives, decoded, findings
 
 ARCHES = ("amd64", "arm64")
 
@@ -125,7 +125,6 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
     if not tarball.is_file():
         msg = f"missing {shown} — the extension build did not produce this cell"
         raise RefusalError(msg)
-    arch_dir.mkdir(parents=True, exist_ok=True)
     archives.extract(tarball, arch_dir)
     lib = Path("pkgroot/usr/lib/postgresql") / pg / "lib"
     share = Path("pkgroot/usr/share/postgresql") / pg / "extension"
@@ -282,7 +281,7 @@ def record_digest(record: Path) -> str:
         )
     except decoded.UndecodableError as undecodable:
         raise RefusalError(str(undecodable)) from undecodable
-    digest = fields.get("digest", "")
+    digest = fields.get("digest")
     return digest if isinstance(digest, str) else ""
 
 
@@ -306,7 +305,7 @@ def docker(*args: str) -> int:
         Its exit status.
 
     """
-    return subprocess.run([typed_std.on_path("docker"), *args], check=False).returncode
+    return subprocess.run(["docker", *args]).returncode
 
 
 def prove(proof: Proof) -> int:
@@ -347,7 +346,7 @@ def prove(proof: Proof) -> int:
     with tempfile.TemporaryDirectory() as context:
         for recipe, text in rendered.items():
             dockerfile = Path(context) / f"{recipe}.Dockerfile"
-            dockerfile.write_text(text, "utf-8")
+            dockerfile.write_text(text)
             build = ["buildx", "build", "--file", str(dockerfile), "--load"]
             calls = (
                 [*build, "--tag", tags[recipe], context],
@@ -416,7 +415,10 @@ def main(argv: list[str]) -> int:
     proving.add_argument("--pg", required=True)
     proving.add_argument("--canon", type=Path, required=True)
     proving.add_argument("--staged", type=Path, required=True)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     try:
         if args.verb == "prove":
             return prove(

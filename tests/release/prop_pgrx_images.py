@@ -143,7 +143,7 @@ def test_base_image(build: object, pg: str) -> None:
     """One reference, or the step's own refusal."""
     with tempfile.TemporaryDirectory() as tmp:
         table = Path(tmp) / "pgrx-base-images.toml"
-        table.write_text(f"build = {toml_value(build)}\n", "utf-8")
+        table.write_text(f"build = {toml_value(build)}\n")
         stdout, stderr = io.StringIO(), io.StringIO()
         with (
             redirect_stdout(stdout),
@@ -170,7 +170,7 @@ def test_extension_name(files: list[str]) -> None:
     """One name, or the step's own refusal."""
     with tempfile.TemporaryDirectory() as tmp:
         for f in files:
-            (Path(tmp) / f).write_text("", "utf-8")
+            (Path(tmp) / f).write_text("")
         stdout, stderr = io.StringIO(), io.StringIO()
         with (
             redirect_stdout(stdout),

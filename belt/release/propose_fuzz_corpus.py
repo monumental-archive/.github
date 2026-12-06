@@ -102,25 +102,42 @@ def corpus_path_refusal(path: str) -> str:
     return _OUTSIDE
 
 
+def _raised(error: OSError) -> None:
+    """End a walk at the first directory it cannot read, raising its error."""
+    raise error
+
+
 def entries(root: Path) -> list[Path]:
     """List everything under a directory, links never followed.
 
-    A directory that cannot be read is os.scandir's OSError.
+    A directory that cannot be read is the walk's OSError.
 
     Returns:
         Every entry below `root`, in byte order of its path, so a
         proposal's commit lists its files the same way every time.
 
     """
-    found: list[Path] = []
-    pending = [root]
-    while pending:
-        with os.scandir(pending.pop()) as listing:
-            for entry in listing:
-                found.append(Path(entry.path))
-                if entry.is_dir(follow_symlinks=False):
-                    pending.append(Path(entry.path))
+    found = [
+        top / name
+        for top, dirs, files in root.walk(on_error=_raised)
+        for name in (*dirs, *files)
+    ]
     return sorted(found, key=os.fsencode)
+
+
+def entry_refusal(entry: Path, path: str) -> str:
+    """Say why an entry of the artifact, at `path`, is no corpus file.
+
+    Returns:
+        The reason, or the empty string for a regular file at a corpus
+        path.
+
+    """
+    if entry.is_symlink():
+        return "a symbolic link"
+    if not entry.is_file():
+        return "not a regular file"
+    return corpus_path_refusal(path)
 
 
 def check(candidates: Path) -> list[str]:
@@ -143,23 +160,19 @@ def check(candidates: Path) -> list[str]:
         findings.finding("", f"could not list {candidates}")
         raise RefusedError from None
     files: list[str] = []
-    refused = False
+    refusals: list[str] = []
     for entry in listed:
+        if entry.is_dir() and not entry.is_symlink():
+            continue
         path = entry.relative_to(candidates).as_posix()
-        if entry.is_symlink():
-            why = "a symbolic link"
-        elif entry.is_dir():
-            continue
-        elif not entry.is_file():
-            why = "not a regular file"
-        else:
-            why = corpus_path_refusal(path)
+        why = entry_refusal(entry, path)
         if why:
-            findings.finding("", f"refused {path}: {why}")
-            refused = True
-            continue
-        files.append(path)
-    if refused:
+            refusals.append(f"refused {path}: {why}")
+        else:
+            files.append(path)
+    for refusal in refusals:
+        findings.finding("", refusal)
+    if refusals:
         findings.finding("", "the artifact is refused whole; nothing is committed")
         raise RefusedError
     if not files:
@@ -183,7 +196,7 @@ def staged() -> bool:
     anything = candidates.is_dir() and any(
         not p.is_symlink() and p.is_file() for p in entries(candidates)
     )
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"staged={str(anything).lower()}\n")
     return anything
 
@@ -198,8 +211,8 @@ def handover() -> None:
     summary = Path(os.environ["SUMMARY"])
     if summary.is_file():
         page = Path(os.environ["GITHUB_STEP_SUMMARY"])
-        with page.open("a", encoding="utf-8") as out:
-            out.write(summary.read_text(encoding="utf-8"))
+        with page.open("a") as out:
+            out.write(summary.read_text())
     if staged():
         print("the search staged inputs; the propose job opens them as a pull request")
     else:
@@ -223,7 +236,7 @@ def branch_head(repo: str) -> str:
             "--jq",
             ".object.sha",
         )
-        print(f"{BRANCH} exists at {head}; adding to it", flush=True)
+        print(f"{BRANCH} exists at {head}; adding to it")
         return head
     default = os.environ["DEFAULT_BRANCH"]
     base = forge.api(
@@ -242,7 +255,7 @@ def branch_head(repo: str) -> str:
         "-f",
         f"sha={base}",
     )
-    print(f"created {BRANCH} at {base}", flush=True)
+    print(f"created {BRANCH} at {base}")
     return base
 
 
@@ -258,7 +271,7 @@ def body(summaries: Path) -> str:
     said = ""
     if summaries.is_dir():
         files = [p for p in entries(summaries) if not p.is_symlink() and p.is_file()]
-        said = "".join(p.read_text(encoding="utf-8") for p in files).rstrip("\n")
+        said = "".join(p.read_text() for p in files).rstrip("\n")
     return (
         "The scheduled fuzz search kept these inputs (#1897):\n\n"
         "each raised its target's corpus coverage, or crashed it.\n\n"
@@ -303,7 +316,7 @@ def propose(candidates: Path, files: list[str]) -> None:
             changes={"additions": additions, "deletions": []},
         )
     )
-    print(f"committed {oid} to {BRANCH}, signature verified", flush=True)
+    print(f"committed {oid} to {BRANCH}, signature verified")
     words = body(Path(os.environ["SUMMARIES"]))
     # No checkout here, so no git remote for gh to read the repository
     # from: every pull-request call names it.
@@ -322,16 +335,23 @@ def propose(candidates: Path, files: list[str]) -> None:
         ".[0].number // empty",
     )
     if existing:
-        edit = ("pr", "edit", existing, "--repo", repo)
-        if forge.gh(*edit, "--title", TITLE, "--body", words, capture=False).returncode:
-            raise FailedError
-        print(f"updated PR #{existing}", flush=True)
-        return
-    default = os.environ["DEFAULT_BRANCH"]
-    create = ("pr", "create", "--repo", repo, "--head", BRANCH, "--base", default)
-    if forge.gh(*create, "--title", TITLE, "--body", words, capture=False).returncode:
+        call: tuple[str, ...] = ("edit", existing, "--repo", repo)
+        done = f"updated PR #{existing}"
+    else:
+        default = os.environ["DEFAULT_BRANCH"]
+        call = ("create", "--repo", repo, "--head", BRANCH, "--base", default)
+        done = "opened the fuzz corpus PR"
+    if forge.gh(
+        "pr",
+        *call,
+        "--title",
+        TITLE,
+        "--body",
+        words,
+        capture=False,  # pragma: no mutate -- None leaves gh's output uncaptured as False does
+    ).returncode:
         raise FailedError
-    print("opened the fuzz corpus PR", flush=True)
+    print(done)
 
 
 def handover_mode() -> int:
@@ -419,7 +439,11 @@ def main(argv: list[str]) -> int:
     modes = parser.add_subparsers(dest="mode", required=True)
     for name, (_, _, words) in MODES.items():
         modes.add_parser(name, help=words)
-    mode, inputs, _ = MODES[parser.parse_args(argv, namespace=Args()).mode]
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
+    mode, inputs, _ = MODES[args.mode]
     if unset(inputs):
         return 1
     return mode()
