@@ -10,6 +10,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.81.2](https://github.com/monumental-archive/.github/compare/v1.81.1...v1.81.2) - 2026-12-06
+
+### Fixed
+
+- leave the mise ceiling to .miserc.toml in the org hooks ([#2557](https://github.com/monumental-archive/.github/pull/2557))
+- update first-party canon ([#2560](https://github.com/monumental-archive/.github/pull/2560))
+- update monumental-archive/signer to e1fe226 ([#2561](https://github.com/monumental-archive/.github/pull/2561))
+- turn off four nursery rules and set declaration style ([#2563](https://github.com/monumental-archive/.github/pull/2563))
+
+### Documentation
+
+- point a new repository's CLAUDE.md at the code standard ([#2556](https://github.com/monumental-archive/.github/pull/2556))
+
+### Dependencies
+
+- update monumental-archive-db to f650160 ([#2559](https://github.com/monumental-archive/.github/pull/2559))
+
 ## [1.81.1](https://github.com/monumental-archive/.github/compare/v1.81.0...v1.81.1) - 2026-12-06
 
 ### Changed
