@@ -2,9 +2,9 @@
 
 A row per branch, each asserting its message: the declaration missing,
 gh missing, the signer unreadable, no signer in the identity, a
-declaration that is not well formed, an allowlist arm with no row, a
-row not on the allowlist, a caller gone, a caller that no longer
-requests its type, an empty declaration, every disagreement reported
+declaration that is not well formed, every input that cannot be read
+said in one run, an allowlist arm with no row, a row not on the
+allowlist, a caller gone, a caller that no longer requests its type, an empty declaration, every disagreement reported
 together, and agreement. Two rows run the task's file: its guard skips
 a tree with no identity, and on a canon tree it starts the command.
 
@@ -234,6 +234,57 @@ def test_no_signer_in_the_identity_reds(
                     f"{TASK}: field 'signer-workflow' missing from {path} —"
                     " declare it; a task never defaults an identity (#579)"
                 )
+            ],
+            "",
+        ),
+    )
+
+
+def test_every_missing_input_is_said(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No declaration, no gh, no signer in the identity: all three said."""
+    (planted.tree / "security" / "signing-surface.toml").unlink()
+    planted.monkeypatch.setattr(signer_surface, "GH", None)
+    planted.identity('owner = "o"\n')
+    path = planted.canon / "security" / "identity.toml"
+    status, err, out = planted.run(capfd)
+    same(
+        (status, err[0], err[4:], out),
+        (
+            1,
+            (
+                f"{TASK}: on the canon, and the input this leg reads is"
+                " missing: security/signing-surface.toml"
+            ),
+            [
+                f"{TASK}: gh missing",
+                (
+                    f"{TASK}: field 'signer-workflow' missing from {path} —"
+                    " declare it; a task never defaults an identity (#579)"
+                ),
+            ],
+            "",
+        ),
+    )
+
+
+def test_a_malformed_declaration_does_not_hide_the_signer(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A declaration that is not rows and a signer gh cannot read: both."""
+    planted.write("security/signing-surface.toml", "surface = 1\n")
+    planted.identity('signer-workflow = "o/r/.github/workflows/sign.yml"\n')
+    same(
+        planted.run(capfd),
+        (
+            1,
+            [
+                f"{TASK}: surface is not a list",
+                (
+                    f"{TASK}: could not read the signer's sign.yml —"
+                    " no comparison was made"
+                ),
             ],
             "",
         ),

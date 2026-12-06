@@ -135,12 +135,15 @@ def disagreements(live: set[str], rows: list[tuple[str, str]]) -> list[str]:
 def judge() -> int:
     """Read the inputs and reconcile them.
 
+    The declaration and the signer are read independently, so each one
+    that cannot be read (missing, malformed, no gh, no identity, a
+    failed read) is said in the same run before the red.
+
     Returns:
-        The process exit status. An input that cannot be read (the
-        signer, the identity, a malformed declaration) is the reader's
-        refusal, for `main` to report.
+        The process exit status.
 
     """
+    rows: list[tuple[str, str]] | None = None
     if not tracked.has(SURFACE):
         findings.finding(
             "",
@@ -151,12 +154,26 @@ def judge() -> int:
                 "reds on a missing input, never skips (#738).",
             ),
         )
-        return 1
+    else:
+        try:
+            rows = declared(Path(SURFACE).read_bytes())
+        except decoded.UndecodableError as err:
+            findings.finding("", str(err))
     if GH is None:
         findings.finding("", "gh missing")
+    live: set[str] | None = None
+    try:
+        workflow = identity.field("signer-workflow")
+    except identity.IdentityError as err:
+        findings.finding("", str(err))
+    else:
+        if GH is not None:
+            try:
+                live = allowlist(gh_raw(GH, workflow))
+            except SurfaceError as err:
+                findings.finding("", str(err))
+    if rows is None or live is None:
         return 1
-    rows = declared(Path(SURFACE).read_bytes())
-    live = allowlist(gh_raw(GH, identity.field("signer-workflow")))
     fail = disagreements(live, rows)
     if fail:
         findings.finding(
@@ -184,8 +201,4 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt signer-surface", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    try:
-        return judge()
-    except (SurfaceError, identity.IdentityError, decoded.UndecodableError) as err:
-        findings.finding("", str(err))
-        return 1
+    return judge()
