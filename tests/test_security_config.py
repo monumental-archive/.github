@@ -402,6 +402,27 @@ def test_org_403_is_cannot_judge_naming_the_grant(
     ) in err
 
 
+def test_blind_listing_still_compares_the_records(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A refused listing does not hide a record that disagrees (#2500)."""
+    live = Live()
+    live.answers[LISTING] = (403, None)
+    recs = records()
+    recs.public["secret_scanning_validity_checks"] = OFF
+    rc = sc.report(sc.Audit(OWNER, recs, live).run())
+    err = capfd.readouterr().err
+    assert rc == 1
+    assert (
+        f"CANNOT_JUDGE {LISTING} "
+        "(HTTP 403) — needs repository permission Metadata: read"
+    ) in err
+    assert (
+        'org-default.json states secret_scanning_validity_checks="disabled"; '
+        'configuration 265775 has "enabled"'
+    ) in err
+
+
 def test_no_public_default_reds(capfd: pytest.CaptureFixture[str]) -> None:
     """With no default for new public repositories there is nothing to describe."""
     live = Live()
@@ -496,6 +517,15 @@ def test_records_and_roster(call: Callable[[], object], message: str) -> None:
     with pytest.raises(decoded.UndecodableError) as cm:
         call()
     assert str(cm.value) == message
+
+
+def test_every_wrongly_shaped_input_is_refused() -> None:
+    """A wrong-shape record does not hide a roster without names (#2500)."""
+    with pytest.raises(decoded.UndecodableError) as cm:
+        sc.read_records([], {}, {"population": {}})
+    assert str(cm.value) == (
+        f"org-default.json is not an object; {REPOS} is absent or empty"
+    )
 
 
 def test_pages_flatten() -> None:
@@ -644,3 +674,24 @@ def test_main_without_an_owner_is_red(
     monkeypatch.delenv("ORG_CANON_DIR")
     assert sc.main([], Live()) == 1
     assert capfd.readouterr().err == f"{TASK}: {identity.NO_BELT}\n"
+
+
+def test_main_names_every_missing_input(
+    canon: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No gh, no owner and two unread records are all named (#2500)."""
+    monkeypatch.setattr(sc, "GH", "gh-not-on-path")
+    monkeypatch.delenv("ORG_CANON_DIR")
+    (canon / sc.RECORD).unlink()
+    (canon / sc.PRIVATE_RECORD).unlink()
+    assert sc.main([]) == 1
+    assert capfd.readouterr().err == (
+        f"{TASK}: gh missing\n"
+        f"{TASK}: {identity.NO_BELT}\n"
+        f"{TASK}: cannot read an input: [Errno 2] No such file or directory: "
+        "'security/org-default.json'\n"
+        f"{TASK}: cannot read an input: [Errno 2] No such file or directory: "
+        "'security/org-private.json'\n"
+    )

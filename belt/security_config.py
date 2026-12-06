@@ -121,18 +121,36 @@ def shapes(records: Records) -> tuple[Shape, Shape]:
 def read_records(public: object, private: object, roster: object) -> Records:
     """Decode the two records and the roster.
 
-    A record that is not an object, or a roster without its names,
-    raises `UndecodableError` naming the field.
+    Each is decoded whatever the others are; a record that is not an
+    object and a roster without its names are all refused in one
+    `UndecodableError`, each refusal naming its field.
 
     Returns:
         The records.
 
+    Raises:
+        UndecodableError: any of the three is wrongly shaped.
+
     """
-    return Records(
-        public=decoded.as_object(public, "org-default.json"),
-        private=decoded.as_object(private, "org-private.json"),
-        roster=roster_names(roster),
-    )
+    refused: list[str] = []
+    public_record: dict[str, object] = {}
+    private_record: dict[str, object] = {}
+    names: tuple[str, ...] = ()
+    try:
+        public_record = decoded.as_object(public, "org-default.json")
+    except decoded.UndecodableError as err:
+        refused.append(str(err))
+    try:
+        private_record = decoded.as_object(private, "org-private.json")
+    except decoded.UndecodableError as err:
+        refused.append(str(err))
+    try:
+        names = roster_names(roster)
+    except decoded.UndecodableError as err:
+        refused.append(str(err))
+    if refused:
+        raise decoded.UndecodableError("; ".join(refused))
+    return Records(public=public_record, private=private_record, roster=names)
 
 
 def pages(endpoint: str, body: object) -> list[object]:
@@ -412,29 +430,29 @@ class Audit:
             )
 
     def run(self) -> Verdict:
-        """Run every comparison.
+        """Run every comparison each read allows.
+
+        A blind listing leaves the records still compared; blind
+        defaults leave the roster still checked against the listing.
 
         Returns:
             The collected verdict.
 
         """
-        names = self.records.roster
         private = self.visibility()
-        if private is None:
-            return self.verdict
         rows = self.defaults()
-        if rows is None:
-            return self.verdict
-        for shape in shapes(self.records):
-            self.judge_configuration(shape, rows)
-        for repo in names:
-            if repo not in private:
-                self.verdict.red.append(
-                    f"{repo}: in the roster and not in the org listing — gone, "
-                    "or the token cannot see it"
-                )
-            else:
-                self.judge_member(repo, private=private[repo])
+        if rows is not None:
+            for shape in shapes(self.records):
+                self.judge_configuration(shape, rows)
+        if private is not None:
+            for repo in self.records.roster:
+                if repo not in private:
+                    self.verdict.red.append(
+                        f"{repo}: in the roster and not in the org listing — "
+                        "gone, or the token cannot see it"
+                    )
+                else:
+                    self.judge_member(repo, private=private[repo])
         return self.verdict
 
 
@@ -467,13 +485,15 @@ def report(verdict: Verdict) -> int:
 RECORD = Path("security/org-default.json")
 PRIVATE_RECORD = Path("security/org-private.json")
 ROSTER = Path("slsa/assert-policy.json")
+INPUTS = (RECORD, PRIVATE_RECORD, ROSTER)
 
 
 def main(argv: list[str], fetch: Fetch | None = None) -> int:
     """Load the records and the roster, then judge them against live.
 
     The owner is the canon's (`identity.field`); `fetch` stands in for
-    `gh api`, which is otherwise required on PATH.
+    `gh api`, which is otherwise required on PATH. A missing gh, an
+    unread owner and each unreadable input are all named in one run.
 
     Returns:
         The process exit status.
@@ -483,21 +503,28 @@ def main(argv: list[str], fetch: Fetch | None = None) -> int:
         prog="belt security-config", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
-    if fetch is None:
-        if shutil.which(GH) is None:
-            findings.finding("", "gh missing")
-            return 1
+    if fetch is None and shutil.which(GH) is not None:
         fetch = gh_fetch
+    if fetch is None:
+        findings.finding("", "gh missing")
+    owner = None
     try:
         owner = identity.field("owner")
     except identity.IdentityError as err:
         findings.finding("", str(err))
+    loaded: dict[Path, object] = {}
+    for path in INPUTS:
+        try:
+            loaded[path] = decoded.load_json(path.read_bytes())
+        except (OSError, ValueError) as err:
+            findings.finding("", f"cannot read an input: {err}")
+    if fetch is None or owner is None or len(loaded) < len(INPUTS):
         return 1
     try:
         records = read_records(
-            public=decoded.load_json(RECORD.read_bytes()),
-            private=decoded.load_json(PRIVATE_RECORD.read_bytes()),
-            roster=decoded.load_json(ROSTER.read_bytes()),
+            public=loaded[RECORD],
+            private=loaded[PRIVATE_RECORD],
+            roster=loaded[ROSTER],
         )
         verdict = Audit(owner, records, fetch).run()
     except (OSError, ValueError) as err:
