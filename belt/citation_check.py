@@ -31,6 +31,7 @@ import tempfile
 from pathlib import Path
 
 from belt import citation, findings, tracked
+from belt.project_licence import RefusedError
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -106,7 +107,11 @@ def compare() -> int:
         refused.
 
     """
-    render = citation.derive()
+    try:
+        render = citation.derive()
+    except RefusedError as refusal:
+        findings.finding("", refusal.message, refusal.detail)
+        return EXIT_RED
     if render is None:
         return EXIT_RED
     handle, name = tempfile.mkstemp()

@@ -159,3 +159,15 @@ def test_usage(argv: list[str], error: str, capfd: pytest.CaptureFixture[str]) -
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt project-licence "), err
     assert err.splitlines()[-1] == error
+
+
+# The refusal its callers say (#2496).
+def test_a_refusal_reads_as_its_message() -> None:
+    """The exception's text is the finding's message, not its detail."""
+    assert str(pl.RefusedError("the message", "a detail")) == "the message"
+
+
+def test_a_refusal_is_said_under_the_task_s_name() -> None:
+    """The message after the task's name, then each detail line indented."""
+    refusal = pl.RefusedError("the message", "one", "two")
+    assert refusal.said("fix:x") == "fix:x: the message\n  one\n  two\n"

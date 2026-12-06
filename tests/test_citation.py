@@ -149,9 +149,9 @@ def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], list[str]]:
     return status, out.splitlines(), err.splitlines()
 
 
-def red(capfd: pytest.CaptureFixture[str], repo: Repo, *want: str) -> None:
-    """Assert the command refuses with these lines, writing nothing."""
-    assert run(capfd) == (citation.EXIT_RED, [], list(want))
+def refused(capfd: pytest.CaptureFixture[str], repo: Repo, *want: str) -> None:
+    """Assert the fixer says these lines at 0 and writes nothing (#2496)."""
+    assert run(capfd) == (0, list(want), [])
     assert not (repo.root / "CITATION.cff").exists()
 
 
@@ -196,7 +196,7 @@ def test_no_licence_expression_is_named(
 ) -> None:
     """No licence identifier at all: the licence guard speaks."""
     repo.plant({"REUSE.toml": "version = 1\n" + SUPPLIER + LOCATION})
-    red(
+    refused(
         capfd,
         repo,
         f"{TASK}: REUSE.toml declares no licence expression"
@@ -210,7 +210,7 @@ def test_the_stubs_placeholder_is_no_licence(
     """The scaffold's `<SPDX expression>` is not filled in."""
     stub = LICENCE.replace("0BSD", "<SPDX expression>")
     repo.plant({"REUSE.toml": "version = 1\n" + SUPPLIER + LOCATION + stub})
-    red(
+    refused(
         capfd,
         repo,
         f"{TASK}: REUSE.toml declares no licence expression"
@@ -221,7 +221,7 @@ def test_the_stubs_placeholder_is_no_licence(
 def test_no_supplier_is_named(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """No SPDX-PackageSupplier: the author guard speaks."""
     repo.plant({"REUSE.toml": "version = 1\n" + LOCATION + LICENCE})
-    red(
+    refused(
         capfd,
         repo,
         f"{TASK}: REUSE.toml carries no SPDX-PackageSupplier"
@@ -235,7 +235,7 @@ def test_a_supplier_that_is_not_a_string_is_none(
     """A supplier that is not a string names no author."""
     reuse = "version = 1\nSPDX-PackageSupplier = 1\n" + LOCATION + LICENCE
     repo.plant({"REUSE.toml": reuse})
-    red(
+    refused(
         capfd,
         repo,
         f"{TASK}: REUSE.toml carries no SPDX-PackageSupplier"
@@ -248,7 +248,7 @@ def test_no_download_location_is_named(
 ) -> None:
     """No SPDX-PackageDownloadLocation: the repository guard speaks."""
     repo.plant({"REUSE.toml": "version = 1\n" + SUPPLIER + LICENCE})
-    red(capfd, repo, f"{TASK}: REUSE.toml carries no SPDX-PackageDownloadLocation")
+    refused(capfd, repo, f"{TASK}: REUSE.toml carries no SPDX-PackageDownloadLocation")
 
 
 # The render.
@@ -367,7 +367,7 @@ def test_several_without_a_declaration_are_refused(
 ) -> None:
     """No line: refused, naming the line to add, as the badges do."""
     repo.plant({"REUSE.toml": TWO})
-    red(
+    refused(
         capfd,
         repo,
         f"{TASK}: REUSE.toml names several licence expressions:",
@@ -382,7 +382,7 @@ def test_a_declaration_reuse_does_not_name_is_red(
 ) -> None:
     """A licence no file is under is not the project's."""
     repo.plant({"REUSE.toml": TWO, ".badge-states": "licence MIT\n"})
-    red(
+    refused(
         capfd,
         repo,
         f"{TASK}: .badge-states declares licence MIT,"
@@ -397,7 +397,7 @@ def test_a_declaration_is_held_with_one_expression_too(
 ) -> None:
     """One expression and a line that contradicts it: red, not ignored."""
     repo.plant({"REUSE.toml": SOURCES, ".badge-states": "licence MIT\n"})
-    red(
+    refused(
         capfd,
         repo,
         f"{TASK}: .badge-states declares licence MIT,"
