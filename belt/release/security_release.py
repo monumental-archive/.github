@@ -478,9 +478,7 @@ def compare(
         ecosystem = typed_std.required(match, 1)
         if ecosystem not in ecosystems:
             continue
-        package = assertion.partition(  # pragma: no mutate -- no package of an ecosystem this tree resolves holds a colon, so rpartition splits it as partition does
-            ":",
-        )[2]
+        _, package = assertion.split(":")
         if (ecosystem, package) in resolves:
             standing.append(assertion)
         else:
@@ -564,9 +562,7 @@ def decide(plan_path: Path, repo: str, canon: Path) -> tuple[int, str]:
         The Release PR's number and the reason to merge it.
 
     """
-    name = repo.rpartition(  # pragma: no mutate -- GITHUB_REPOSITORY holds one slash, so partition reads it as rpartition does
-        "/",
-    )[2]
+    _, name = repo.split("/")
     plan = decoded.as_object(
         read_json(plan_path.read_bytes(), "the release plan"), "the plan"
     )
