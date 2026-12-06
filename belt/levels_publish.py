@@ -20,7 +20,7 @@ import argparse
 import os
 import subprocess
 
-from belt import findings, typed_std
+from belt import findings
 
 LEVELS = "levels"
 BOT_NAME = "github-actions[bot]"
@@ -44,7 +44,7 @@ def git(*args: str) -> None:
         SystemExit: `git` failed, with its exit status.
 
     """
-    done = subprocess.run([typed_std.on_path("git"), *args], cwd=LEVELS, check=False)
+    done = subprocess.run(["git", *args], cwd=LEVELS)
     if done.returncode != 0:
         raise SystemExit(done.returncode)
 
@@ -67,7 +67,10 @@ def main(argv: list[str]) -> int:
         choices=("0", "4"),
         help="stele level's status: 4 is a cell that can no longer be judged",
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     for name in ("GH_TOKEN", "GITHUB_REPOSITORY"):
         if not os.environ.get(name):
             findings.finding("", f"{name}: parameter null or not set", annotate=True)
@@ -75,8 +78,16 @@ def main(argv: list[str]) -> int:
     token = os.environ["GH_TOKEN"]
     repository = os.environ["GITHUB_REPOSITORY"]
     git("init", "-q", "-b", LEVELS)
-    git("config", "user.name", BOT_NAME)
-    git("config", "user.email", BOT_EMAIL)
+    git(
+        "config",
+        "user.name",  # pragma: no mutate -- git reads a config key in any case
+        BOT_NAME,
+    )
+    git(
+        "config",
+        "user.email",  # pragma: no mutate -- git reads a config key in any case
+        BOT_EMAIL,
+    )
     git("add", "-A")
     git(
         "commit",

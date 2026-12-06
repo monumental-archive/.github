@@ -8,7 +8,7 @@
 The repository's `test` task names its command through this command,
 and nothing else interposes: the measurement is applied by the command
 line that runs the suite, in whatever task, shell, file task or script
-that line sits in. It ends in `os.execve`, as the shell it replaced
+that line sits in. It ends in `os.execvpe`, as the shell it replaced
 ended in `exec` (#2313): this process becomes the command, so the exit
 status and the signals are the command's.
 
@@ -92,9 +92,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import errno
 import os
-import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -211,16 +209,14 @@ def toplevel() -> str:
     """Ask git for the repository's root.
 
     Returns:
-        The root, or "" outside a repository.
+        The root, or "" outside a repository, where git prints the
+        root nowhere and its refusal on stderr.
 
     """
     done = subprocess.run(
-        [tracked.GIT, "rev-parse", "--show-toplevel"],
-        capture_output=True,
-        text=True,
-        check=False,
+        ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True
     )
-    return done.stdout.strip() if done.returncode == 0 else ""
+    return done.stdout.strip()
 
 
 def words(command: list[str]) -> list[str]:
@@ -240,7 +236,7 @@ def pytest_skip(command: list[str]) -> int:
         1 for `pytest …`, 3 for `<python> -m pytest …`, 0 for any other.
 
     """
-    first = command[0].rsplit("/", 1)[-1]
+    first = Path(command[0]).name
     if first == "pytest":
         return 1
     python = first in PYTHONS or first.startswith("python3.")
@@ -298,9 +294,9 @@ def measure_python(command: list[str], run: Path, root: str) -> list[str]:
         raise RefusedError
     rc = run / "coverage.rc"
     if not rc.is_file():
-        (run / "python").mkdir(parents=True, exist_ok=True)
+        (run / "python").mkdir(exist_ok=True)
         partial = run / f"coverage.rc.{os.getpid()}"
-        partial.write_text(RC.format(root=root, run=run), encoding="utf-8")
+        partial.write_text(RC.format(root=root, run=run))
         partial.replace(rc)
     return [
         venv,
@@ -356,21 +352,19 @@ def measure_go(command: list[str], env: dict[str, str], run: Path) -> None:
         where = f"is set (GOCOVERDIR={env['GOCOVERDIR']})"
         what = "the environment's GOCOVERDIR"
         raise GoRefusedError(what, where)
-    for word in env.get("GOFLAGS", "").split():
+    goflags = env.get("GOFLAGS", "")
+    for word in goflags.split():
         check_cover_flag("is in GOFLAGS", word)
     # A go test starts a span that ends at `-args` (the test's own
     # arguments follow) or at a command separator.
-    prev, in_test = "", False
+    in_test, after_go = False, False
     for word in words(command):
-        if word in GO_SPAN_ENDS:
-            in_test = False
-        elif word == "test":
-            in_test = in_test or prev.rsplit("/", 1)[-1] == "go"
-        elif in_test:
+        if in_test:
             check_cover_flag("on its go test", word)
-        if word.endswith(";"):
-            in_test = False
-        prev = word
+        starts = word == "test" and after_go
+        ends = word in GO_SPAN_ENDS or word.endswith(";")
+        in_test = (in_test or starts) and not ends
+        after_go = Path(word).name == "go"
     # GOFLAGS splits on spaces and takes one level of quoting (go help
     # environment), and `-exec` splits its value the same way: the
     # program's words are quoted, so a quote in one cannot be carried.
@@ -379,11 +373,11 @@ def measure_go(command: list[str], env: dict[str, str], run: Path) -> None:
     if quoted is not None:
         msg = f"measured: '{quoted}' holds a quote, which GOFLAGS cannot carry\n"
         raise RefusedError(msg)
-    (run / "go").mkdir(parents=True, exist_ok=True)
+    (run / "go").mkdir(exist_ok=True)
     env["GOCOVERDIR"] = str(run / "go")
     exec_flag = f"\"-exec='{sys.executable}' -I '{BELT}' go-test-exec\""
     cover = f"{GO_COVER} {exec_flag}"
-    env["GOFLAGS"] = f"{env['GOFLAGS']} {cover}" if env.get("GOFLAGS") else cover
+    env["GOFLAGS"] = f"{goflags} {cover}" if goflags else cover
 
 
 def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
@@ -428,17 +422,17 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
         if env.get(name):
             what = f"the environment's {name} is set ({name}={env[name]})"
             raise RustRefusedError(what)
-    prev = ""
+    after_cargo = False
     for word in words(command):
-        base = word.rsplit("/", 1)[-1]
+        base = Path(word).name
         if base == "cargo-llvm-cov":
             what = f"{word} is in the test command"
             raise RustRefusedError(what)
-        if base == "llvm-cov" and prev.rsplit("/", 1)[-1] == "cargo":
+        if base == "llvm-cov" and after_cargo:
             what = "cargo llvm-cov is in the test command"
             raise RustRefusedError(what)
         if not word.startswith("+"):
-            prev = word
+            after_cargo = base == "cargo"
     try:
         env.update(coverage_run.rust_env("measured"))
     except coverage_run.RustEnvError as err:
@@ -574,7 +568,10 @@ def main(argv: list[str]) -> int:
         prog="belt measured", description=__doc__.splitlines()[0]
     )
     parser.add_argument("command", nargs=argparse.REMAINDER, help="the test command")
-    command = parser.parse_args(argv, namespace=Args()).command
+    command = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    ).command
     if not command:
         sys.stderr.write(USAGE)
         return 2
@@ -587,22 +584,17 @@ def main(argv: list[str]) -> int:
             return 1
     command = pytest_arguments(command)
     env = dict(os.environ)
-    run = env.get("ORG_COVERAGE_RUN", "")
-    root = toplevel() if run else ""
-    if run and root and Path(root, ".coverage-floor").is_file():
+    run = env.get("ORG_COVERAGE_RUN")
+    if run and (root := toplevel()) and Path(root, ".coverage-floor").is_file():
         try:
             command = measure(command, env, Path(run), root)
         except RefusedError as err:
             sys.stderr.write(str(err))
             return 1
-    path = shutil.which(command[0], path=env.get("PATH"))
-    if path is None:
-        sys.stderr.write(f"measured: {command[0]}: {os.strerror(errno.ENOENT)}\n")
-        return 127
     sys.stdout.flush()
     sys.stderr.flush()
     try:
-        os.execve(path, command, env)
+        os.execvpe(command[0], command, env)
     except OSError as err:
         sys.stderr.write(f"measured: {command[0]}: {err.strerror}\n")
         return 127 if isinstance(err, FileNotFoundError) else 126

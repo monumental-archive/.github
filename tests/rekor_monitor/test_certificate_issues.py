@@ -21,13 +21,13 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import decoded
 from belt.rekor_monitor import certificate_issues
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
-    import pytest
-
     from tests import support
 
 COMMAND = "certificate-issues"
@@ -42,7 +42,7 @@ OTHER = "example-owner/other/.github/workflows/x.yml"
 
 STUB = """\
 import json, os, sys
-with open(os.environ["STUB_CALLS"], "a", encoding="utf-8") as f:
+with open(os.environ["STUB_CALLS"], "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
 if sys.argv[1:3] == ["issue", "list"]:
     if os.environ.get("STUB_LIST_FAIL"):
@@ -51,6 +51,8 @@ if sys.argv[1:3] == ["issue", "list"]:
     print(os.environ["STUB_LIST"])
 if sys.argv[1:3] == ["issue", "create"] and os.environ.get("STUB_CREATE_FAIL"):
     print("HTTP 403: Resource not accessible by integration", file=sys.stderr)
+    sys.exit(1)
+if sys.argv[1:3] == ["issue", "create"] and os.environ.get("STUB_CREATE_QUIET"):
     sys.exit(1)
 """
 
@@ -100,12 +102,12 @@ class Harness:
         bin_dir = self.dir / "bin"
         bin_dir.mkdir()
         stub = bin_dir / "gh"
-        stub.write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
+        stub.write_text(f"#!{sys.executable}\n{STUB}")
         stub.chmod(0o755)
         self.calls = self.dir / "calls.jsonl"
         self.report = self.dir / "report.json"
-        text = (DATA / "report-budget.json").read_text(encoding="utf-8")
-        self.doc = decoded.as_object(decoded.load_json(text), "the report")
+        raw = (DATA / "report-budget.json").read_bytes()
+        self.doc = decoded.as_object(decoded.load_json(raw), "the report")
         # False: the row writes the report file itself (or none at all).
         self.write_report = True
         self.env = self.make_env(
@@ -123,7 +125,7 @@ class Harness:
 
         """
         if self.write_report:
-            self.report.write_text(json.dumps(self.doc), encoding="utf-8")
+            self.report.write_text(json.dumps(self.doc))
         argv = ["--report", str(self.report), "--run-url", RUN]
         # The leg runs `belt certificate-issues` with no mise task around
         # it, so the finding writer names the command (#1934).
@@ -141,7 +143,7 @@ class Harness:
         """
         if not self.calls.exists():
             return []
-        lines = self.calls.read_text(encoding="utf-8").splitlines()
+        lines = self.calls.read_bytes().splitlines()
         return [
             [
                 decoded.as_str(arg, "an argument")
@@ -314,7 +316,7 @@ def test_no_report(
 ) -> None:
     """Stele refused before judging (empty stdout): exit 2 by name."""
     harness.write_report = False
-    harness.report.write_text("", encoding="utf-8")
+    harness.report.write_text("")
     argv = harness.enter(monkeypatch)
     status = certificate_issues.main(argv)
     err = capfd.readouterr().err
@@ -333,7 +335,7 @@ def test_report_not_json(
     """A report that is not JSON: exit 2 by name."""
     harness.write_report = False
     text = "stele assert: the run could not see enough\n"
-    harness.report.write_text(text, encoding="utf-8")
+    harness.report.write_text(text)
     argv = harness.enter(monkeypatch)
     status = certificate_issues.main(argv)
     err = capfd.readouterr().err
@@ -390,20 +392,30 @@ def test_report_from_another_target(
 def test_subject_not_a_ct_index(
     harness: Harness, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A finding whose subject is not a CT index: exit 2, nothing filed."""
-    harness.doc["findings"] = [
-        {"subject": "population", "assertion": "run", "detail": "x"}
-    ]
-    argv = harness.enter(monkeypatch)
-    status = certificate_issues.main(argv)
-    err = capfd.readouterr().err
-    assert status == certificate_issues.EXIT_ERROR
-    assert harness.gh_calls() == list[list[str]]()
-    assert err.strip() == (
-        "certificate-issues:"
-        " a finding's subject is not a CT index: 'population';"
-        " the checkpoint is not saved"
-    )
+    """A finding that is no CT index's, or no object: exit 2, nothing filed."""
+    rows: dict[str, tuple[object, str]] = {
+        "another subject": (
+            {"subject": "population", "assertion": "run", "detail": "x"},
+            "a finding's subject is not a CT index: 'population'",
+        ),
+        "a subject that is not text": (
+            {"subject": 7, "assertion": "run", "detail": "x"},
+            "a finding's subject is not a CT index: 7",
+        ),
+        "no subject": (
+            {"assertion": "run", "detail": "x"},
+            "a finding's subject is not a CT index: ''",
+        ),
+        "no object": (7, "a finding is not an object: 7"),
+    }
+    for item, why in rows.values():
+        harness.doc["findings"] = [item]
+        argv = harness.enter(monkeypatch)
+        status = certificate_issues.main(argv)
+        err = capfd.readouterr().err
+        assert status == certificate_issues.EXIT_ERROR
+        assert harness.gh_calls() == list[list[str]]()
+        assert err.strip() == f"certificate-issues: {why}; the checkpoint is not saved"
 
 
 def test_no_repository(
@@ -480,7 +492,7 @@ def test_report_with_a_key_twice(
 ) -> None:
     """A report that is not strict JSON is not JSON here: exit 2 by name."""
     harness.write_report = False
-    harness.report.write_text('{"target": "x", "target": "y"}', encoding="utf-8")
+    harness.report.write_text('{"target": "x", "target": "y"}')
     argv = harness.enter(monkeypatch)
     status = certificate_issues.main(argv)
     err = capfd.readouterr().err
@@ -489,4 +501,157 @@ def test_report_with_a_key_twice(
         "certificate-issues:"
         ' stele\'s report is not JSON: duplicate key "target";'
         " the checkpoint is not saved"
+    )
+
+
+def test_the_issue_filed(
+    harness: Harness, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A certificate's issue, every argument and the whole body."""
+    harness.doc["findings"] = [finding(448200001, "run", "gone")]
+    argv = harness.enter(monkeypatch)
+    status = certificate_issues.main(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    detail = finding(448200001, "run", "gone")["detail"]
+    body = "\n".join([
+        "The signer-identity watch found a certificate at CT index 448200001",
+        "that does not reconcile against a signing the org performed.",
+        "",
+        f"- CT index: 448200001 ({LOG})",
+        f"- Found by: {RUN}",
+        "",
+        "Failed, with stele's reason and the claims it read:",
+        f"- **run**: {detail}",
+        "",
+        'Runbook: docs/runbook.md, "rekor-monitor: a certificate did not reconcile".',
+        "",
+    ])
+    create = [
+        "issue",
+        "create",
+        "--repo",
+        REPO,
+        "--title",
+        f"{PREFIX} 448200001 did not reconcile (run)",
+        "--body",
+        body,
+    ]
+    assert harness.gh_calls()[1] == create
+
+
+def test_fields_left_out_are_empty(
+    harness: Harness, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No log, no condition, no reason: each written empty, never "None"."""
+    del harness.doc["subject"]
+    harness.doc["findings"] = [{"subject": "CT index 5"}]
+    argv = harness.enter(monkeypatch)
+    status = certificate_issues.main(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    call = harness.gh_calls()[1]
+    assert call[5] == f"{PREFIX} 5 did not reconcile ()"
+    assert "\n- CT index: 5 ()\n" in call[7]
+    assert "\n- ****: \n" in call[7]
+
+
+def test_a_filed_certificate_does_not_stop_the_next(
+    harness: Harness, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first index already filed: the second is still filed."""
+    harness.doc["findings"] = [
+        finding(448200001, "run", "gone"),
+        finding(448200002, "run", "gone"),
+    ]
+    listing = [{"number": 6, "title": f"{PREFIX} 448200001 did not reconcile (run)"}]
+    argv = harness.enter(monkeypatch, STUB_LIST=json.dumps(listing))
+    status = certificate_issues.main(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    heads = [c[:2] for c in harness.gh_calls()]
+    assert heads == [["issue", "list"], ["issue", "list"], ["issue", "create"]]
+    assert out.splitlines() == [
+        "findings: CT index 448200001: already filed as #6",
+        "findings: CT index 448200002: filed (run)",
+        "findings: 2 certificate(s) did not reconcile",
+    ]
+
+
+def test_a_failure_that_says_nothing(
+    harness: Harness, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The forge failing with no output: exit 2, the absence named."""
+    harness.doc["findings"] = [finding(448200001, "run", "gone")]
+    argv = harness.enter(monkeypatch, STUB_CREATE_QUIET="1")
+    status = certificate_issues.main(argv)
+    err = capfd.readouterr().err
+    assert status == certificate_issues.EXIT_ERROR
+    assert err.strip() == (
+        "certificate-issues:"
+        " gh issue create failed (exit 1): no output; the checkpoint is not saved"
+    )
+
+
+def test_no_report_file(
+    harness: Harness, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No report file at all: exit 2, named as stele writing none."""
+    harness.write_report = False
+    argv = harness.enter(monkeypatch)
+    status = certificate_issues.main(argv)
+    err = capfd.readouterr().err
+    assert status == certificate_issues.EXIT_ERROR
+    assert err.strip() == (
+        "certificate-issues:"
+        " stele wrote no report: it refused before judging (its reason"
+        " is in its own step); the checkpoint is not saved"
+    )
+
+
+def test_repository_unset(
+    harness: Harness, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GITHUB_REPOSITORY absent, not only empty: exit 2 by name."""
+    argv = harness.enter(monkeypatch)
+    monkeypatch.delenv("GITHUB_REPOSITORY")
+    status = certificate_issues.main(argv)
+    err = capfd.readouterr().err
+    assert status == certificate_issues.EXIT_ERROR
+    assert harness.gh_calls() == list[list[str]]()
+    assert err.strip() == f"{COMMAND}: GITHUB_REPOSITORY is not set"
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", [COMMAND])
+    with pytest.raises(SystemExit) as ended:
+        certificate_issues.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = out.splitlines()
+    assert said[0] == (
+        "usage: belt certificate-issues [-h] --report REPORT --run-url RUN_URL"
+    )
+    assert (
+        "File one issue per certificate that did not reconcile (#1250, #1339)." in said
+    )
+
+
+def test_each_argument_is_required(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No arguments: a usage error naming both, nothing filed."""
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        certificate_issues.main([])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
+        "belt certificate-issues: error: the following arguments are required:"
+        " --report, --run-url"
     )

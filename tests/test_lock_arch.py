@@ -119,7 +119,7 @@ def _lock(body: str) -> pathlib.Path:
     """
     tmp = tempfile.mkdtemp()
     path = pathlib.Path(tmp) / "mise.lock"
-    path.write_text(body, encoding="utf-8")
+    path.write_text(body)
     return path
 
 
@@ -188,6 +188,67 @@ def test_an_unreadable_lock_is_named_and_skipped(
     assert err.startswith(f"lock-arch: cannot read {path}: {said}"), err
 
 
+def test_a_lock_that_is_not_utf8_is_named_and_skipped(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Bytes that are not UTF-8 are the loader's refusal, never a traceback."""
+    path = _lock("")
+    path.write_bytes(b"[tools] # \xff\n")
+    assert lock_arch.candidates(path) == NO_CANDIDATES
+    err = capfd.readouterr().err
+    assert err.startswith(f"lock-arch: cannot read {path}: "), err
+
+
+def test_a_lock_with_no_tools_says_nothing(capfd: pytest.CaptureFixture[str]) -> None:
+    """No `tools` table at all: no candidate, nothing said."""
+    assert lock_arch.candidates(_lock("lockfile_version = 4\n")) == NO_CANDIDATES
+    assert capfd.readouterr() == ("", "")
+
+
+WASM_PACK = (
+    "https://github.com/wasm-bindgen/wasm-pack/releases/download/v0.15.0/"
+    "wasm-pack-v0.15.0-x86_64-apple-darwin.tar.gz"
+)
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        pytest.param(
+            f'[tools.wasm-pack."platforms.macos-arm64"]\nurl = "{WASM_PACK}"\n',
+            id="one table, not an array",
+        ),
+        pytest.param(
+            f'tools.wasm-pack = [1, {{ "platforms.macos-arm64" = {{ url ='
+            f' "{WASM_PACK}" }} }}]\n',
+            id="a block that is not a table, then one that is",
+        ),
+    ],
+)
+def test_every_block_of_a_tool_is_judged(tool: str) -> None:
+    """A tool's entry is read whatever shape holds it."""
+    found = lock_arch.candidates(_lock(tool))
+    assert [(c.tool, c.platform) for c in found] == [("wasm-pack", "macos-arm64")]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        pytest.param("macos-arm64", {"url": WASM_PACK}, id="not a platform key"),
+        pytest.param("platforms.macos-arm64", WASM_PACK, id="not a table"),
+        pytest.param("platforms.macos-arm64", {"url": 1}, id="a url not a string"),
+        pytest.param(
+            "platforms.macos-arm64",
+            {"url": WASM_PACK.replace("x86_64-apple-darwin", "universal-apple-darwin")},
+            id="a universal build",
+        ),
+    ],
+)
+def test_an_entry_that_cannot_disagree_is_not_judged(key: str, value: object) -> None:
+    """Each case `entry` leaves alone: no candidate."""
+    assert lock_arch.entry(pathlib.Path("mise.lock"), "t", key, value) is None
+
+
 def test_empty_lock_is_clean() -> None:
     """A lock with no tools is not an error."""
     assert lock_arch.candidates(_lock("[tools]\n")) == NO_CANDIDATES
@@ -253,19 +314,18 @@ class Planted:
         """
         self.monkeypatch = monkeypatch
         self.lock = tmp_path / "mise.lock"
-        self.lock.write_text(DEFECT, encoding="utf-8")
+        self.lock.write_text(DEFECT)
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
         listing = tmp_path / "assets"
         answer = "exit 1\n"
         if assets is not None:
-            listing.write_text(assets, encoding="utf-8")
+            listing.write_text(assets)
             answer = f'cat "{listing}"\n'
         gh = self.bin / "gh"
         gh.write_text(
             "#!/bin/sh\n"
-            f'[ "$*" = "api {ENDPOINT} --jq .assets[].name" ] || exit 2\n' + answer,
-            encoding="utf-8",
+            f'[ "$*" = "api {ENDPOINT} --jq .assets[].name" ] || exit 2\n' + answer
         )
         gh.chmod(0o755)
         monkeypatch.setenv("PATH", f"{self.bin}:/usr/bin:/bin")
@@ -314,7 +374,7 @@ def test_every_red_entry_is_named_then_summed(
     tree = Planted(tmp_path, monkeypatch, f"{NATIVE}\n")
     other = tmp_path / "sub" / "mise.lock"
     other.parent.mkdir()
-    other.write_text(DEFECT, encoding="utf-8")
+    other.write_text(DEFECT)
     both = f"{SUMMED} {TOOL}[macos-arm64] {TOOL}[macos-arm64]\n"
     want = red_entry(tree.lock, NATIVE) + red_entry(other, NATIVE) + both + REMEDY
     assert tree.run(capfd, str(tree.lock), str(other)) == (1, "", want)
@@ -353,7 +413,7 @@ def test_an_unread_listing_leaves_the_rest_judged(
     tree = Planted(tmp_path, monkeypatch, f"{NATIVE}\n")
     older = tmp_path / "older" / "mise.lock"
     older.parent.mkdir()
-    older.write_text(DEFECT.replace("v0.15.0", "v0.14.0"), encoding="utf-8")
+    older.write_text(DEFECT.replace("v0.15.0", "v0.14.0"))
     want = (
         f"{TASK}: CANNOT_JUDGE wasm-bindgen/wasm-pack@v0.14.0 — the release"
         " listing did not read\n"
@@ -387,9 +447,29 @@ def test_agreeing_and_absent_locks_are_ok(
 ) -> None:
     """No candidate asks nothing; an empty entry and a missing file pass."""
     tree = Planted(tmp_path, monkeypatch, None)
-    tree.lock.write_text(DEFECT.replace(ASSET, NATIVE), encoding="utf-8")
+    tree.lock.write_text(DEFECT.replace(ASSET, NATIVE))
     absent = str(tmp_path / "absent")
     assert tree.run(capfd, "", str(tree.lock), absent) == (0, OK, "")
+
+
+def test_the_help_is_argparses(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and what it does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as raised:
+        lock_arch.main(["--help"])
+    assert raised.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt lock-arch [-h]\n\n"
+            "Judge every lock on stdin against the releases it names\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )
 
 
 def test_arguments_are_refused(capfd: pytest.CaptureFixture[str]) -> None:
@@ -407,7 +487,7 @@ def test_the_task_skips_a_tree_with_no_lock(
     track: support.Track,
 ) -> None:
     """No tracked mise.lock: the guard skips before the belt starts."""
-    (tmp_path / "README.md").write_text("x\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("x\n")
     track(tmp_path)
     as_mise = task_run(TASK)
     done = subprocess.run(
@@ -416,7 +496,6 @@ def test_the_task_skips_a_tree_with_no_lock(
         env=env(ORG_FINDINGS="") | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     skipped = f"{TASK}: no mise.lock tracked, skipped\n"
     assert (done.returncode, done.stdout) == (0, skipped), done.stderr
@@ -432,7 +511,7 @@ def test_the_task_hands_its_locks_to_the_command(
     """Tracked locks reach the command; one under vendor/ does not."""
     tree = Planted(tmp_path, monkeypatch, f"{ASSET}\n")
     (tmp_path / "vendor").mkdir()
-    (tmp_path / "vendor" / "mise.lock").write_text(DEFECT, encoding="utf-8")
+    (tmp_path / "vendor" / "mise.lock").write_text(DEFECT)
     track(tmp_path)
     as_mise = task_run(TASK)
     environ = env(ORG_PYTHON=sys.executable, ORG_FINDINGS="")
@@ -443,6 +522,5 @@ def test_the_task_hands_its_locks_to_the_command(
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert (done.returncode, done.stdout) == (0, EMULATED + OK), done.stderr

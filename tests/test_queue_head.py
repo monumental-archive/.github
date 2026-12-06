@@ -17,7 +17,10 @@ header, so the text linters would read it as text.
 
 from __future__ import annotations
 
+import base64
 import gzip
+import http
+import http.server
 import json
 import pathlib
 import re
@@ -25,8 +28,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
-from typing import NamedTuple
+from typing import ClassVar, NamedTuple
 
 import pytest
 
@@ -43,7 +47,6 @@ BUNDLE = (
     Path(__file__).resolve().parent / "testdata" / "queue-head" / "edtf-265.bundle.gz"
 )
 CI = HERE.parent / ".github" / "workflows" / "ci.yml"
-GIT = support.tool("git")
 # An empty HOME for every fixture, made once for the module.
 HOME_DIR = tempfile.mkdtemp()
 
@@ -85,7 +88,7 @@ def git(repo: pathlib.Path, *args: str, env: support.Env) -> str:
 
     """
     done = subprocess.run(
-        [GIT, "-C", str(repo), *args],
+        ["git", "-C", str(repo), *args],
         env=scrubbed(env=env),
         capture_output=True,
         text=True,
@@ -120,7 +123,7 @@ class Repos:
 
     def write(self, name: str, text: str) -> None:
         """Write a file in `origin`'s work tree."""
-        (self.origin / name).write_text(text, encoding="utf-8")
+        (self.origin / name).write_text(text)
 
     def commit(self, message: str) -> str:
         """Commit everything in `origin`'s work tree.
@@ -199,7 +202,7 @@ def event_file(where: pathlib.Path, ref: str, base: str, group: str) -> str:
     path = where / "event.json"
     queued: dict[str, str] = {"base_sha": base, "head_sha": group, "head_ref": ref}
     event: dict[str, object] = {"action": "checks_requested", "merge_group": queued}
-    path.write_text(json.dumps(event), encoding="utf-8")
+    path.write_text(json.dumps(event))
     return str(path)
 
 
@@ -350,7 +353,7 @@ def test_edtf_265_is_refused(
         git(queue_head_state.tmp, "init", "-q", str(repo), env=env)
         # The bundle holds the four commits and no history behind
         # the base, so both repositories treat the base as a root.
-        (repo / ".git" / "shallow").write_text(f"{EDTF_BASE}\n", encoding="utf-8")
+        (repo / ".git" / "shallow").write_text(f"{EDTF_BASE}\n")
     git(
         checkout,
         "fetch",
@@ -705,7 +708,7 @@ def test_an_event_file_that_cannot_be_decoded_is_refused(
 ) -> None:
     """A file that is not a JSON object is red, with the reason."""
     path = tmp_path / "event.json"
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text)
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
     unread(
         monkeypatch,
@@ -728,7 +731,7 @@ def test_an_event_with_no_merge_group_is_refused(
 ) -> None:
     """Another event's file names no merge group: red."""
     path = tmp_path / "event.json"
-    path.write_text(json.dumps(event), encoding="utf-8")
+    path.write_text(json.dumps(event))
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
     unread(
         monkeypatch,
@@ -759,11 +762,141 @@ def test_a_merge_group_without_a_field_is_refused(
         group[key] = value
     path = tmp_path / "event.json"
     event: dict[str, object] = {"merge_group": group}
-    path.write_text(json.dumps(event), encoding="utf-8")
+    path.write_text(json.dumps(event))
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(path))
     unread(
         monkeypatch,
         capfd,
         f"the event in {path} has no merge_group.{key}, so the merge group is"
         " unverified",
+    )
+
+
+def test_a_head_unrelated_to_the_base_is_refused(
+    queue_head_state: QueueHead,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A head git cannot merge at all is red with git's own words."""
+    repos = Repos(queue_head_state.tmp, env=env)
+    git(repos.origin, "checkout", "-q", "--orphan", "lone", env=env)
+    lone = repos.commit("unrelated head")
+    repos.publish(NUMBER, lone)
+    repos.clone()
+    as_the_step(
+        monkeypatch,
+        repos.checkout,
+        Queued(queue_ref(NUMBER, repos.base), repos.base, repos.base),
+        env=env,
+    )
+    status = queue_head.main([])
+    refused(
+        (status, *capfd.readouterr()),
+        f"merging pull request #{NUMBER}'s current head {lone} onto the"
+        f" group's base {repos.base} failed, so the group is unverified:"
+        " fatal: refusing to merge unrelated histories",
+    )
+
+
+def test_the_fetch_brings_no_tags(
+    queue_head_state: QueueHead,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tag on the head stays on origin: the step writes one ref."""
+    repos, _, current = queue_head_state.moved()
+    repos.clone()
+    git(repos.origin, "tag", "on-the-head", current, env=env)
+    group = repos.squash(repos.base, current)
+    as_the_step(
+        monkeypatch,
+        repos.checkout,
+        Queued(queue_ref(NUMBER, repos.base), repos.base, group),
+        env=env,
+    )
+    status = queue_head.main([])
+    passed((status, *capfd.readouterr()), group, current, repos.base)
+    assert not git(repos.checkout, "tag", "--list", env=env)
+
+
+@pytest.mark.parametrize("name", ["", "{base}..{head}"], ids=["empty", "range"])
+def test_a_name_that_is_not_one_commit_is_refused(
+    name: str,
+    queue_head_state: QueueHead,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A base must name one commit, never a range of them."""
+    repos, _, current = queue_head_state.moved()
+    repos.clone()
+    sha = name.format(base=repos.base, head=current)
+    monkeypatch.chdir(repos.checkout)
+    with pytest.raises(queue_head.StepError) as refusal:
+        queue_head.commit(sha, "base")
+    assert str(refusal.value) == (
+        f"the merge group's base commit {sha!r} is not in the checkout,"
+        " so the group is unverified"
+    )
+
+
+class Origin(http.server.BaseHTTPRequestHandler):
+    """An `origin` that records each request's headers and has no refs."""
+
+    seen: ClassVar[list[tuple[str | None, str | None]]] = []
+
+    def do_GET(self) -> None:
+        """Record the two headers, then answer that nothing is here."""
+        self.seen.append((self.headers["Authorization"], self.headers["X-Probe"]))
+        self.send_error(http.HTTPStatus.NOT_FOUND)
+
+
+@pytest.mark.parametrize("token", [None, "a-token"], ids=["unset", "set"])
+def test_the_token_reaches_origin_beside_the_callers_config(
+    token: str | None,
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The token is git's basic auth header, added after any config set.
+
+    The fetch is refused by an origin that holds nothing; what it was
+    sent is the answer.
+    """
+    git(tmp_path, "init", "-q", env=env)
+    Origin.seen.clear()
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin) as origin:
+        threading.Thread(target=origin.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{origin.server_port}/repo.git"
+        git(tmp_path, "remote", "add", "origin", url, env=env)
+        for name, value in scrubbed(env=env).items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", "http.extraheader")
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", "X-Probe: kept")
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(queue_head.StepError):
+            queue_head.fetch_head(NUMBER, token)
+        origin.shutdown()
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    authorization = f"basic {basic}" if token else None
+    assert Origin.seen
+    assert set(Origin.seen) == {(authorization, "kept")}
+
+
+def test_help_names_the_command_and_what_it_does(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is the one argument, and it says what the step is."""
+    monkeypatch.setenv("COLUMNS", "80")
+    with pytest.raises(SystemExit) as done:
+        queue_head.main(["--help"])
+    assert done.value.code == 0
+    assert capsys.readouterr().out == (
+        "usage: belt queue-head [-h]\n"
+        "\n"
+        "Verify the merge group against its pull request's current head\n"
+        "\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n"
     )

@@ -17,8 +17,8 @@ interpreter has, and mypy says so by file and line.
 """
 
 from pathlib import PurePosixPath
+from typing import NamedTuple
 
-POPULATIONS = ("venv", "python3")
 # The names pytest reads as tests, properties and their fixtures.
 TEST_PREFIXES = ("test_", "prop_")
 CONFTEST = "conftest.py"
@@ -47,13 +47,23 @@ def on_venv(path: PurePosixPath, tracked: frozenset[str]) -> bool:
     return False
 
 
-def population(files: list[str], name: str) -> list[str]:
-    """Name the files one population holds.
+class Populations(NamedTuple):
+    """The files on each interpreter, each in the order given."""
+
+    python3: list[str]
+    venv: list[str]
+
+
+def populations(files: list[str]) -> Populations:
+    """Split the files between the two interpreters, each file once.
 
     Returns:
-        The files of `name`, in the order given.
+        The files on `python3`, then the venv's.
 
     """
     tracked = frozenset(files)
-    venv = name == "venv"
-    return [f for f in files if on_venv(PurePosixPath(f), tracked) is venv]
+    split = Populations([], [])
+    for name in files:
+        on = split.venv if on_venv(PurePosixPath(name), tracked) else split.python3
+        on.append(name)
+    return split

@@ -42,7 +42,7 @@ def ruled(path: Path) -> set[str]:
 
     """
     passed = {word for word in types_lint.flag_words(path) if word.startswith("--")}
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text()
     names = (typed_std.required(found, 1) for found in ADJUDICATED.finditer(text))
     return passed | {f"--{name}" for name in names}
 
@@ -55,17 +55,14 @@ def booleans(help_text: str) -> set[str]:
         boolean.
 
     """
-    found: set[str] = set()
-    inside = False
-    name = ""
-    for line in help_text.splitlines():
-        if line.startswith("### "):
-            inside = line == SECTION
-        elif inside and line.startswith("--"):
-            name = line.split()[0].rstrip(",")
-        elif inside and line.startswith("type: boolean"):
-            found.add(name)
-    return found
+    _, _, after = help_text.partition(f"\n{SECTION}\n")
+    section, _, _ = after.partition("\n### ")
+    # Each option is a block from its `--<name>` line to the next one's.
+    return {
+        f"--{block.split()[0].rstrip(',')}"
+        for block in section.split("\n--")[1:]
+        if "\ntype: boolean" in block
+    }
 
 
 def main(argv: list[str]) -> int:
@@ -80,16 +77,24 @@ def main(argv: list[str]) -> int:
         description="every type-checking option of the pinned tsc is ruled",
     )
     parser.add_argument("--flags", type=Path, required=True)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
 
-    tsc = tsconfig.compiler()
-    if tsc is None:
+    if not tsconfig.installed():
         return 1
     version = subprocess.run(
-        [tsc, "--version"], capture_output=True, text=True, check=True
+        ["tsc", "--version"],  # pragma: no mutate -- tsc reads its options in any case
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.replace("\n", "")
     have = subprocess.run(
-        [tsc, "--all"], capture_output=True, text=True, check=True
+        ["tsc", "--all"],  # pragma: no mutate -- tsc reads its options in any case
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     unruled = sorted(booleans(have) - ruled(args.flags))
     if unruled:

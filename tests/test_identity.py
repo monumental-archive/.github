@@ -39,7 +39,7 @@ def declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """
     path = tmp_path / "security" / "identity.toml"
     path.parent.mkdir()
-    path.write_text(DECLARED, encoding="utf-8")
+    path.write_text(DECLARED)
     monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path))
     return path
 
@@ -94,7 +94,7 @@ def test_a_declaration_that_is_not_toml_is_refused(
     declared: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A broken file is named, never read as an absent field."""
-    declared.write_text('owner = "\n', encoding="utf-8")
+    declared.write_text('owner = "\n')
     assert identity.main(["owner"]) == 1
     err = capfd.readouterr().err
     assert err.startswith(f"{TASK}: {declared} is not TOML: ")
@@ -116,6 +116,27 @@ def test_no_belt_is_refused(
     assert capfd.readouterr().err == (
         f"{TASK}: ORG_CANON_DIR unset — no belt (CI: MISE_GLOBAL_CONFIG_FILE;"
         " local: lefthook run post-checkout)\n"
+    )
+
+
+def test_the_help_is_argparses(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--help` names the command, what it does and its one argument."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        identity.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt identity [-h] field\n\n"
+            "Print one field of the canon identity\n\n"
+            "positional arguments:\n"
+            "  field       a key of security/identity.toml\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
     )
 
 

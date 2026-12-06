@@ -112,7 +112,7 @@ class Nested:
         if isinstance(text, bytes):
             path.write_bytes(text)
         else:
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         return rel
 
     def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -136,7 +136,6 @@ class Nested:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -173,7 +172,10 @@ def test_offender_is_red_through_the_task(nested: Nested) -> None:
 def test_stated_permissions_are_clean(
     nested: Nested, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every uses: job states permissions; only files with one count."""
+    """Every uses: job states permissions; only files with one count.
+
+    The file with none comes first, so the files after it are read too.
+    """
     one = nested.plant("one.yml", "jobs:\n  ci:\n" + CALL + GRANT)
     two = nested.plant(
         "two.yml",
@@ -181,7 +183,7 @@ def test_stated_permissions_are_clean(
     )
     none = nested.plant("none.yml", "jobs:\n  build:\n" + STEP)
     nested.enter(monkeypatch)
-    status = nested_permissions.main([one, two, none])
+    status = nested_permissions.main([none, one, two])
     out, err = capfd.readouterr()
     same(status, 0, err)
     same(out.splitlines(), ok(2))
@@ -213,6 +215,19 @@ def test_keys_before_jobs_are_not_jobs(
 ) -> None:
     """A two-space key above `jobs:` opens no job."""
     text = "on:\n  workflow_call:\n" + CALL + "jobs:\n  ci:\n" + CALL + GRANT
+    rel = nested.plant("wf.yml", text)
+    nested.enter(monkeypatch)
+    status = nested_permissions.main([rel])
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same(out.splitlines(), ok(1))
+
+
+def test_a_line_before_the_first_job_belongs_to_none(
+    nested: Nested, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `uses:` line between `jobs:` and the first job opens nothing."""
+    text = "jobs:\n" + CALL + "  ci:\n" + GRANT
     rel = nested.plant("wf.yml", text)
     nested.enter(monkeypatch)
     status = nested_permissions.main([rel])
@@ -314,3 +329,21 @@ def test_no_workflows_is_a_usage_error(
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt nested-permissions "), err
     assert err.splitlines()[-1] == error
+
+
+def test_the_help_names_the_command_and_its_workflows(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, for `belt nested-permissions WORKFLOW...`."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        nested_permissions.main(["--help"])
+    out, _err = capfd.readouterr()
+    same(ended.value.code, 0)
+    same(
+        out,
+        "usage: belt nested-permissions [-h] WORKFLOW [WORKFLOW ...]\n\n"
+        "Check every workflow named\n\n"
+        "positional arguments:\n  WORKFLOW\n\n"
+        "options:\n  -h, --help  show this help message and exit\n",
+    )

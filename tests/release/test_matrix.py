@@ -61,8 +61,8 @@ def recorded(name: str) -> tuple[str, str]:
     """
     notices = TESTDATA / f"{name}.notices"
     return (
-        (TESTDATA / f"{name}.outputs").read_text("utf-8"),
-        notices.read_text("utf-8") if notices.exists() else "",
+        (TESTDATA / f"{name}.outputs").read_text(),
+        notices.read_text() if notices.exists() else "",
     )
 
 
@@ -82,7 +82,7 @@ class Rows:
         """
         tmp = tempfile.mkdtemp(dir=self.tmp)
         path = Path(tmp) / "pgrx-base-images.toml"
-        path.write_text(text, "utf-8")
+        path.write_text(text)
         return str(path)
 
 
@@ -281,7 +281,13 @@ def test_an_unknown_target_is_named_before_a_duplicate(
 
 @pytest.mark.usefixtures("rows_state")
 @pytest.mark.parametrize(
-    "asked", [" linux-amd64 ", "linux-amd64,", "linux-amd64\ndarwin-arm64"]
+    "asked",
+    [
+        " linux-amd64 ",
+        "linux-amd64,",
+        "linux-amd64\ndarwin-arm64",
+        "linux-amd64\ndarwin-arm64\nlinux-arm64",
+    ],
 )
 def test_the_request_splits_as_the_shell_split_it(
     asked: str, capfd: pytest.CaptureFixture[str]
@@ -555,7 +561,13 @@ def test_a_clean_list_is_returned_in_order() -> None:
 
 
 @pytest.mark.parametrize(
-    "ref", ["postgres:14-bookworm", "postgres:14@sha512:ab", "postgres@"]
+    "ref",
+    [
+        "postgres:14-bookworm",
+        "postgres:14@sha512:ab",
+        "postgres@",
+        "postgres:14@x@sha256:1",
+    ],
 )
 def test_a_reference_with_no_digest_is_refused_bare(
     rows_state: Rows, ref: str, capfd: pytest.CaptureFixture[str]
@@ -612,6 +624,57 @@ def test_a_cell_names_the_repository_without_its_tag(
     )
 
 
+def test_a_reference_is_carried_as_the_mapping_spells_it(
+    rows_state: Rows, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """UTF-8 is left as is in the outputs and the notices, as `jq -c` left it."""
+    ref = "ghcr.io/o/pg-é:9@sha256:1"
+    mapping = rows_state.mapping(f'[build]\n"9" = "{ref}"\n')
+    cell = (
+        f'{{"role":"build","pg":"9","ref":"{ref}",'
+        '"name":"ghcr.io/o/pg-é","digest":"sha256:1"}'
+    )
+    status = matrix.main(["base-images", mapping])
+    assert capfd.readouterr() == (
+        f'matrix={{"include":[{cell}]}}\n',
+        f"::notice::will attest build pg9: {ref}\n",
+    )
+    assert status == 0
+
+
+def test_the_help_names_each_mode(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the description, then each mode with what it plans."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        matrix.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[2] == "Plan a release class's build matrix"
+    assert said[6:10] == [
+        "targets a binary class's targets",
+        "pgrx-extension a pgrx extension's cells",
+        "pgrx-images the pgrx images",
+        "base-images the base images",
+    ]
+
+
+def test_the_name_is_cut_at_the_first_colon_as_the_build_reads_it(
+    rows_state: Rows, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The name stops at the first `:`, as build-pgrx-extension.yml's `${repo%%:*}`."""
+    ref = "ghcr.io/o/pg:9:x@sha256:1"
+    mapping = rows_state.mapping(f'[build]\n"9" = "{ref}"\n')
+    assert matrix.main(["base-images", mapping]) == 0
+    assert capfd.readouterr().out == (
+        f'matrix={{"include":[{{"role":"build","pg":"9","ref":"{ref}",'
+        '"name":"ghcr.io/o/pg","digest":"sha256:1"}]}\n'
+    )
+
+
 # A malformed command line is a usage error, never a plan.
 @pytest.mark.parametrize(
     ("argv", "error"),
@@ -649,6 +712,14 @@ def test_a_cell_names_the_repository_without_its_tag(
                 "required: MAPPING"
             ),
             id='["base-images"]',
+        ),
+        pytest.param(
+            ["pgrx-extension"],
+            (
+                "belt matrix pgrx-extension: error: the following arguments are "
+                "required: MAPPING, REQUEST"
+            ),
+            id='["pgrx-extension"]',
         ),
         pytest.param(
             ["pgrx-extension", MAPPING],

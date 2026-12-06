@@ -253,20 +253,82 @@ def test_all_three_unmet_name_every_caller(
     same(err.splitlines(), expected)
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param(
+            f"\t cancel-in-progress: {gate_stub_fix.CANCEL} \t# why  \n",
+            id="indent and comment",
+        ),
+        pytest.param(
+            f"  cancel-in-progress: {gate_stub_fix.CANCEL} \t\r\n", id="trailing blanks"
+        ),
+    ],
+)
 def test_a_cancel_line_compares_without_its_comment(
-    lint: Lint, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    line: str,
+    lint: Lint,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Indent, a trailing comment and trailing blanks are dropped first."""
-    commented = GOOD.replace(
-        f"  cancel-in-progress: {gate_stub_fix.CANCEL}\n",
-        f"\t cancel-in-progress: {gate_stub_fix.CANCEL} \t# why  \n",
-    )
+    commented = GOOD.replace(f"  cancel-in-progress: {gate_stub_fix.CANCEL}\n", line)
     rel = lint.plant("gate.yml", commented)
     lint.enter(monkeypatch)
     status = gate_stub.main([CANON, rel])
     out, err = capfd.readouterr()
     same(status, 0, err)
     same(out.splitlines(), OK)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        pytest.param(f"  group: {gate_stub_fix.GROUP}\n", "", id="no group"),
+        pytest.param(
+            f"  cancel-in-progress: {gate_stub_fix.CANCEL}\n", "", id="no cancel"
+        ),
+        pytest.param(
+            f"  group: {gate_stub_fix.GROUP}\n",
+            "  group: ${{ github.workflow }}-${{ github.ref }}\n",
+            id="a group without the key",
+        ),
+        pytest.param(
+            f"  cancel-in-progress: {gate_stub_fix.CANCEL}\n",
+            "  cancel-in-progress: true\n",
+            id="another cancel",
+        ),
+    ],
+)
+def test_each_concurrency_line_is_held_alone(
+    old: str,
+    new: str,
+    lint: Lint,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Either line absent, or either one wrong, with the other right: red."""
+    rel = lint.plant("gate.yml", GOOD.replace(old, new))
+    lint.enter(monkeypatch)
+    status = gate_stub.main([CANON, rel])
+    out, err = capfd.readouterr()
+    same(status, gate_stub.EXIT_RED)
+    same(err.splitlines(), ungrouped(f" {rel}"))
+    same(out, "")
+
+
+def test_a_caller_after_one_that_is_not_is_held(
+    lint: Lint, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A workflow that is no gate caller does not end the walk."""
+    other = lint.plant("other.yml", "on:\n  push:\n" + JOB)
+    bare = lint.plant("bare.yml", "on:\n  pull_request:\n" + JOB)
+    lint.enter(monkeypatch)
+    status = gate_stub.main([CANON, other, bare])
+    _out, err = capfd.readouterr()
+    same(status, gate_stub.EXIT_RED)
+    files = f" {bare}"
+    same(err.splitlines(), [*unedited(files), *unqueued(files), *ungrouped(files)])
 
 
 def test_not_utf8_is_an_error(
@@ -331,3 +393,28 @@ def test_a_bad_call_is_a_usage_error(
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt gate-stub "), err
     assert err.splitlines()[-1] == error
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command, what it does and its arguments."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        gate_stub.main(["--help"])
+    same(ended.value.code, 0)
+    same(
+        capfd.readouterr(),
+        (
+            (
+                "usage: belt gate-stub [-h] OWNER/REPO WORKFLOW [WORKFLOW ...]\n\n"
+                "Judge every gate caller named\n\n"
+                "positional arguments:\n"
+                "  OWNER/REPO\n"
+                "  WORKFLOW\n\n"
+                "options:\n"
+                "  -h, --help  show this help message and exit\n"
+            ),
+            "",
+        ),
+    )

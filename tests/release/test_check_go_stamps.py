@@ -130,7 +130,7 @@ def git(cwd: Path, *args: str, env: support.Env) -> str:
 
     """
     return subprocess.run(
-        [support.tool("git"), *args],
+        ["git", *args],
         cwd=cwd,
         capture_output=True,
         text=True,
@@ -400,3 +400,24 @@ def test_outside_a_repository_git_fails_the_step(
     run = stamping.ran(status, capfd.readouterr())
     assert run.returncode == support.GIT_FATAL
     assert not run.stdout
+
+
+def test_the_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and what it does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        check_go_stamps.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt check-go-stamps [-h]\n\n"
+            "Run the step\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )

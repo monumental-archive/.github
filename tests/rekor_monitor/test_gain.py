@@ -18,16 +18,17 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+import pytest
 
 from belt import decoded
 from belt.rekor_monitor import gain
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
-    import pytest
-
     from tests import support
 
 COMMAND = "gain"
@@ -62,8 +63,7 @@ def checkpoint(name: str = "checkpoint-budget.json", **edits: int) -> dict[str, 
         The checkpoint document.
 
     """
-    text = (DATA / name).read_text(encoding="utf-8")
-    doc = decoded.as_object(decoded.load_json(text), name)
+    doc = decoded.as_object(decoded.load_json((DATA / name).read_bytes()), name)
     if "next" in edits:
         doc["next"] = edits["next"]
     if "size" in edits:
@@ -88,8 +88,8 @@ def report(stopped: str | None) -> dict[str, object]:
         The report; None removes the fact.
 
     """
-    text = (DATA / "report-budget.json").read_text(encoding="utf-8")
-    doc = decoded.as_object(decoded.load_json(text), "report-budget.json")
+    raw = (DATA / "report-budget.json").read_bytes()
+    doc = decoded.as_object(decoded.load_json(raw), "report-budget.json")
     facts = [
         decoded.as_object(f, "a fact") for f in decoded.as_array(doc["facts"], "facts")
     ]
@@ -183,7 +183,7 @@ class Rows:
         """
         if not self.findings.exists():
             return []
-        lines = self.findings.read_text(encoding="utf-8").splitlines()
+        lines = self.findings.read_bytes().splitlines()
         return [
             decoded.as_object(decoded.load_json(line), "a record") for line in lines
         ]
@@ -228,7 +228,7 @@ def rows_state(tmp_path: Path, env: support.Env) -> Rows:
 def write(path: Path, doc: dict[str, object]) -> None:
     """Write a checkpoint or report where the helper reads it."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(doc), encoding="utf-8")
+    path.write_text(json.dumps(doc))
 
 
 def test_did_not_advance(
@@ -328,7 +328,9 @@ def test_kept_but_not_restored(
     status = gain.main(argv)
     err = capfd.readouterr().err
     assert status == 1, err
-    assert rows_state.detail()[4] == (
+    lines = rows_state.detail()
+    assert lines[2] == f"{STARTED}unknown: no checkpoint file"
+    assert lines[4] == (
         f"{THIS_RUN}the checkpoint the run started from was not kept"
         " (no checkpoint file)"
     )
@@ -369,7 +371,7 @@ def test_empty_report_is_no_report(
     rows_state.legs([THROTTLED] * 13)
     empty = rows_state.reports / "watch-report-14" / "report.json"
     empty.parent.mkdir()
-    empty.write_text("", encoding="utf-8")
+    empty.write_text("")
     argv = rows_state.enter(monkeypatch)
     status = gain.main(argv)
     err = capfd.readouterr().err
@@ -419,13 +421,15 @@ def test_unreadable_report(
     rows_state.legs([BUDGET] * 13)
     bad = rows_state.reports / "watch-report-14" / "report.json"
     bad.parent.mkdir()
-    bad.write_text("[", encoding="utf-8")
+    bad.write_text("[")
     argv = rows_state.enter(monkeypatch)
     status = gain.main(argv)
     err = capfd.readouterr().err
     assert status == 1, err
     assert rows_state.detail()[5:] == expect(
-        f"13 legs: {BUDGET}", "1 leg: the report could not be read"
+        f"13 legs: {BUDGET}",
+        "1 leg: the report could not be read: Expecting value: line 1 column 2"
+        " (char 1)",
     )
 
 
@@ -484,30 +488,56 @@ def test_founded(
     )
 
 
-def test_a_checkpoint_field_that_is_not_an_integer(
+def test_a_checkpoint_of_another_shape(
     rows_state: Rows, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """next, treeSize or timestamp of another kind: named unreadable."""
-    rows: dict[str, tuple[str, object]] = {
-        "next as text": ("next", "448196522"),
-        "next as a boolean": ("next", True),
-        "a tree size with a fraction": ("treeSize", 448222427.5),
-        "a timestamp as text": ("timestamp", "1794940328655"),
+    """Each wrong shape: unreadable, named by the reader that refused it."""
+    rows: dict[str, tuple[str, object, str]] = {
+        "next as text": ("next", "448196522", "next is not an integer"),
+        "next as a boolean": ("next", True, "next is not an integer"),
+        "a tree size as a boolean": (
+            "treeSize",
+            True,
+            "treeHead.treeSize is not an integer",
+        ),
+        "a tree size with a fraction": (
+            "treeSize",
+            448222427.5,
+            "treeHead.treeSize is not an integer",
+        ),
+        "a timestamp as text": (
+            "timestamp",
+            "1794940328655",
+            "treeHead.timestamp is not an integer",
+        ),
+        "a timestamp past the calendar": (
+            "timestamp",
+            10**18,
+            "year must be in 1..9999, not 31690708",
+        ),
+        "a timestamp past the platform": (
+            "timestamp",
+            10**30,
+            "timestamp out of range for platform time_t",
+        ),
+        "a tree head that is no object": ("treeHead", 3, "treeHead is not an object"),
+        "a checkpoint that is no object": ("", [], "the checkpoint is not an object"),
     }
-    for field, value in rows.values():
+    for field, value, why in rows.values():
         rows_state.findings.unlink(missing_ok=True)
         doc = checkpoint()
-        if field == "next":
-            doc["next"] = value
-        else:
+        if field in {"next", "treeHead"}:
+            doc[field] = value
+        elif field:
             tree_head(doc)[field] = value
-        write(rows_state.end, doc)
+        rows_state.end.write_text(json.dumps(doc if field else value))
         argv = rows_state.enter(monkeypatch)
         status = gain.main(argv)
         err = capfd.readouterr().err
         assert status == 1, err
         assert rows_state.detail()[4] == (
-            f"{THIS_RUN}the newest checkpoint: the checkpoint file could not be read"
+            f"{THIS_RUN}the newest checkpoint: the checkpoint file could not be"
+            f" read: {why}"
         )
 
 
@@ -517,8 +547,7 @@ def test_next_infinity_is_unreadable(
     """A `next` of Infinity: named unreadable, never a traceback (#1557)."""
     text = json.dumps(checkpoint())
     rows_state.end.write_text(
-        text.replace(f'"next": {BEHIND_NEXT}', '"next": Infinity'),
-        encoding="utf-8",
+        text.replace(f'"next": {BEHIND_NEXT}', '"next": Infinity')
     )
     argv = rows_state.enter(monkeypatch)
     status = gain.main(argv)
@@ -526,7 +555,8 @@ def test_next_infinity_is_unreadable(
     assert status == 1, err
     assert (
         rows_state.detail()[0]
-        == f"{NEXT}unknown: the checkpoint file could not be read"
+        == f"{NEXT}unknown: the checkpoint file could not be read:"
+        " Infinity is not a JSON number"
     )
 
 
@@ -547,7 +577,8 @@ def test_timestamp_out_of_range_is_unreadable(
     assert status == 1, err
     assert rows_state.detail()[4] == (
         f"{THIS_RUN}the checkpoint the run started from was not kept"
-        " (the checkpoint file could not be read)"
+        " (the checkpoint file could not be read:"
+        " treeHead.timestamp is not an integer)"
     )
 
 
@@ -562,6 +593,97 @@ def test_nested_past_the_parser_is_unreadable(
     assert status == 1, err
     assert (
         rows_state.detail()[4]
-        == f"{THIS_RUN}the newest checkpoint: the checkpoint file could not be read"
+        == f"{THIS_RUN}the newest checkpoint: the checkpoint file could not be"
+        " read: nested deeper than 512 levels"
     )
     assert f"::error::gain: {MESSAGE}\n" in err
+
+
+def test_an_empty_report_beside_missing_ones(
+    rows_state: Rows, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty report and a leg that handed none on: both one count."""
+    rows_state.legs([THROTTLED] * 12)
+    empty = rows_state.reports / "watch-report-13" / "report.json"
+    empty.parent.mkdir()
+    empty.write_text("")
+    argv = rows_state.enter(monkeypatch)
+    status = gain.main(argv)
+    err = capfd.readouterr().err
+    assert status == 1, err
+    assert rows_state.detail()[5:] == expect(
+        f"12 legs: {THROTTLED}", "2 legs: no report"
+    )
+
+
+def test_the_head_time_is_utc_in_any_zone(
+    rows_state: Rows, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The signed tree head's time is UTC, whatever the machine's zone."""
+    argv = rows_state.enter(monkeypatch)
+    monkeypatch.setenv("TZ", "Asia/Kolkata")
+    time.tzset()
+    try:
+        status = gain.main(argv)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    err = capfd.readouterr().err
+    assert status == 1, err
+    assert rows_state.detail()[1] == f"{HEAD}448,222,427 at 2026-11-17T18:32:08Z"
+
+
+def test_green_outcomes_are_not_red() -> None:
+    """At the head, founded and gaining: red is False, never only falsy."""
+    behind = gain.checkpoint_of(json.dumps(checkpoint()).encode())
+    head = gain.checkpoint_of(json.dumps(checkpoint("checkpoint-pass.json")).encode())
+    ahead = gain.checkpoint_of(
+        json.dumps(checkpoint(next=BEHIND_NEXT + 10000)).encode()
+    )
+    rows = [
+        (gain.judge(behind, "true", head), gain.AT_HEAD),
+        (
+            gain.judge("no checkpoint file", "false", behind),
+            "advanced to 448196522; no earlier count, this run founded it",
+        ),
+        (
+            gain.judge(behind, "true", ahead),
+            "gaining: outstanding 25,905 at the start, 15,905 now",
+        ),
+    ]
+    for outcome, why in rows:
+        assert outcome == gain.Outcome(red=False, why=why)
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", [COMMAND])
+    with pytest.raises(SystemExit) as ended:
+        gain.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = out.splitlines()
+    assert said[0] == (
+        "usage: belt gain [-h] --start START --start-kept START_KEPT"
+        " --checkpoint CHECKPOINT --reports REPORTS --legs LEGS"
+    )
+    assert "Judge whether a run of the signer-identity watch gained on the log." in said
+
+
+def test_each_argument_is_required(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No arguments: a usage error naming all five, never a verdict."""
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        gain.main([])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
+        "belt gain: error: the following arguments are required:"
+        " --start, --start-kept, --checkpoint, --reports, --legs"
+    )

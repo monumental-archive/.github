@@ -10,6 +10,7 @@ command's `main` in this process.
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
+import datetime as dt
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -24,7 +25,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-GIT = support.tool("git")
 CANON = str(support.CANON)
 LINT = "lint:tracks"
 FIX = "fix:tracks"
@@ -121,14 +121,14 @@ class Planted:
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
         subprocess.run(
-            [GIT, *args], cwd=self.tree, env=self.env, capture_output=True, check=True
+            ["git", *args], cwd=self.tree, env=self.env, capture_output=True, check=True
         )
 
     def write(self, rel: str, text: str, *, track: bool = True) -> None:
         """Write one file, tracked unless asked otherwise."""
         path = self.tree / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         if track:
             self.git("add", "--", rel)
 
@@ -148,7 +148,7 @@ class Planted:
             Its text.
 
         """
-        return (self.tree / rel).read_text(encoding="utf-8")
+        return (self.tree / rel).read_text()
 
 
 @fixture
@@ -189,7 +189,6 @@ def test_the_task_files_start_the_belt(
         env=planted.env | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(done.returncode, 0, done.stderr)
     same((done.stdout.splitlines(), done.stderr), (want, ""))
@@ -250,7 +249,7 @@ def test_a_failed_render_is_red_in_lint(
 ) -> None:
     """A source the render cannot read: red, sent to fix:tracks for why."""
     planted.canon()
-    (planted.tree / rel).write_bytes(text.encode("utf-8", "surrogateescape"))
+    (planted.tree / rel).write_bytes(text.encode(errors="surrogateescape"))
     status = tracks.main(["lint"])
     out, err = capfd.readouterr()
     same(status, tracks.EXIT_RED)
@@ -386,6 +385,27 @@ def test_a_failed_render_is_said_in_fix_and_red_in_lint(
     same(tracks.main(["lint"]), tracks.EXIT_RED)
 
 
+def test_a_source_that_is_not_utf8_is_said_by_the_loader(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+) -> None:
+    """Bytes that are not UTF-8: the loader's refusal, named, at 0."""
+    as_task(FIX)
+    planted.canon(identity=False)
+    (planted.tree / tracks.LEVELS).write_bytes(b"\xff")
+    status = tracks.main(["fix"])
+    out, err = capfd.readouterr()
+    same(status, 0)
+    same(
+        (out, err),
+        (
+            f"{FIX}: {FAILED}: {tracks.LEVELS}: not UTF-8: byte 0 cannot be decoded\n",
+            "",
+        ),
+    )
+
+
 def test_a_document_gone_from_disk_is_a_failed_render(
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
@@ -411,6 +431,7 @@ def test_a_document_gone_from_disk_is_a_failed_render(
         pytest.param(True, "true", id="a boolean"),
         pytest.param(None, "null", id="missing"),
         pytest.param({"a": [1, "x"]}, '{"a":[1,"x"]}', id="compact JSON"),
+        pytest.param(dt.date(2026, 12, 7), '"2026-12-07"', id="a TOML date"),
     ],
 )
 def test_a_cell(value: object, want: str) -> None:
@@ -449,4 +470,34 @@ def test_no_half_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     same(
         err.splitlines()[-1],
         "belt tracks: error: the following arguments are required: {fix,lint}",
+    )
+
+
+def test_another_half_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """A half that is neither: argparse's exit 2, the choices named."""
+    with pytest.raises(SystemExit) as ended:
+        tracks.main(["check"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, out), (2, ""))
+    same(
+        err.splitlines()[-1],
+        "belt tracks: error: argument {fix,lint}: invalid choice: 'check'"
+        " (choose from 'fix', 'lint')",
+    )
+
+
+def test_the_help_names_both_halves(capfd: pytest.CaptureFixture[str]) -> None:
+    """`--help`: the usage line and what the command does."""
+    with pytest.raises(SystemExit) as ended:
+        tracks.main(["--help"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, err), (0, ""))
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    same(
+        said[:3],
+        [
+            "usage: belt tracks [-h] {fix,lint}",
+            "",
+            "Render the four SLSA track tables, or check them",
+        ],
     )

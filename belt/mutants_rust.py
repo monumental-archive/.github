@@ -142,8 +142,9 @@ POSITION = re.compile(r":[0-9]+:[0-9]+:")
 # The record of an equivalent mutant, at its site (#1987).
 MARK = "// mutants:equivalent"
 SPELLING = f"{MARK} <mutation>: <reason>"
-# What follows the mark: the mutation text, then `: ` and the reason.
-RECORD = re.compile(r"^(?P<mutation>.*?)(?::[ \t]+(?P<reason>.*)|:?)$")
+# What follows the mark: the mutation text, then a colon and blanks,
+# then the reason.
+SEPARATOR = re.compile(r":[ \t]+")
 # A mutant's name in a listing: `path:line:col: mutation`.
 NAME = re.compile(r"^(?P<path>.+?):[0-9]+:[0-9]+: ")
 # What Rust's `regex::escape` escapes: the pattern is cargo-mutants'.
@@ -160,19 +161,6 @@ class StoppedError(Exception):
     """The leg ends red here; what stopped it is already said."""
 
 
-def lines_of(text: str) -> list[str]:
-    """Split text into lines as awk does: on newline only.
-
-    Returns:
-        The lines, without a last empty one after a final newline.
-
-    """
-    lines = text.split("\n")
-    if not lines[-1]:
-        lines.pop()
-    return lines
-
-
 def entry_text(line: str) -> str:
     """Spell a list entry as the message names it.
 
@@ -180,7 +168,7 @@ def entry_text(line: str) -> str:
         The line without its indentation or its trailing comma.
 
     """
-    return TRAILING_COMMA.sub("", line.lstrip(SPACE))
+    return TRAILING_COMMA.sub("", line.lstrip())
 
 
 @dataclass(frozen=True)
@@ -208,32 +196,28 @@ def entries(text: str) -> list[Entry]:
 
     """
     found: list[Entry] = []
-    inside = False
-    key = ""
-    prev = ""
-    for number, line in enumerate(lines_of(text), start=1):
+    lines = enumerate(text.split("\n"), start=1)
+    for number, line in lines:
         match = KEY_LINE.match(line)
-        if match:
-            key = typed_std.required(match, 1)
-            rest = OPENING.sub("", line, count=1)
-            if QUOTED.match(rest):
-                opening = "an entry on the opening line"
-                found.append(Entry(number, key, opening, explained=False))
-            inside = "]" not in line
-            prev = ""
+        if not match:
             continue
-        if not inside:
+        key = typed_std.required(match, 1)
+        if QUOTED.match(OPENING.sub("", line)):
+            opening = "an entry on the opening line"
+            found.append(Entry(number, key, opening, explained=False))
+        if "]" in line:
             continue
-        if CLOSING.match(line):
-            inside = False
-            continue
-        if QUOTED.match(line):
-            explained = COMMENT.match(prev) is not None
-            found.append(Entry(number, key, entry_text(line), explained=explained))
-            if CLOSED_AT_END.search(line):
-                inside = False
-        if not BLANK.match(line):
-            prev = line
+        # The list's own lines, from the same iterator, to its end.
+        reason = False
+        for row, content in lines:
+            if CLOSING.match(content):
+                break
+            if QUOTED.match(content):
+                found.append(Entry(row, key, entry_text(content), explained=reason))
+                if CLOSED_AT_END.search(content):
+                    break
+            if not BLANK.match(content):
+                reason = COMMENT.match(content) is not None
     return found
 
 
@@ -265,7 +249,7 @@ def pinned(text: str) -> list[tuple[int, str]]:
     ]
 
 
-def reasons(root: Path) -> int:
+def reasons() -> int:
     """Hold every exclusion to its reason line, and to naming no position.
 
     Returns:
@@ -273,7 +257,7 @@ def reasons(root: Path) -> int:
         otherwise.
 
     """
-    text = (root / ADOPTION).read_text(errors="replace")
+    text = Path(ADOPTION).read_text(errors="replace")
     found = unexplained(text)
     for number, key, entry in found:
         findings.finding(
@@ -345,26 +329,29 @@ def records_in(path: str, text: str) -> list[Record]:
 
     """
     found = []
-    for line, content in enumerate(lines_of(text), start=1):
+    for line, content in enumerate(text.split("\n"), start=1):
         before, mark, after = content.partition(MARK)
         if not mark:
             continue
-        match = RECORD.match(after.strip())
-        mutation = typed_std.required(match, "mutation") if match else None
-        reason = typed_std.group(match, "reason") if match else None
+        said = after.strip()
+        split = SEPARATOR.search(said)
+        if split:
+            mutation, reason = said[: split.start()], said[split.end() :]
+        else:
+            mutation, reason = said.removesuffix(":"), ""
         found.append(
             Record(
                 path=path,
                 line=line,
                 site=line if before.strip() else line + 1,
-                mutation=(mutation or "").strip(),
-                reason=(reason or "").strip(),
+                mutation=mutation.strip(),
+                reason=reason.strip(),
             )
         )
     return found
 
 
-def read_records(root: Path) -> list[Record]:
+def read_records() -> list[Record]:
     """Parse every record in a tracked Rust file outside `vendor/`.
 
     Returns:
@@ -373,12 +360,12 @@ def read_records(root: Path) -> list[Record]:
     """
     return [
         record
-        for path in tracked(*SOURCES, root=root)
-        for record in records_in(path, (root / path).read_text())
+        for path in tracked(*SOURCES)
+        for record in records_in(path, Path(path).read_text())
     ]
 
 
-def skips(root: Path) -> list[str]:
+def skips() -> list[str]:
     """Find every `#[mutants::skip]` in a tracked Rust file outside `vendor/`.
 
     Returns:
@@ -387,8 +374,8 @@ def skips(root: Path) -> list[str]:
     """
     return [
         f"{path}:{line}:{content}"
-        for path in tracked(*SOURCES, root=root)
-        for line, content in enumerate(lines_of((root / path).read_text()), start=1)
+        for path in tracked(*SOURCES)
+        for line, content in enumerate(Path(path).read_text().split("\n"), start=1)
         if SKIP in content
     ]
 
@@ -438,18 +425,14 @@ def unmatched(found: Sequence[Record], names: Sequence[str]) -> list[str]:
         One message per record in no mutated file, or matching nothing.
 
     """
-    population = set()
-    for name in names:
-        match = NAME.match(name)
-        if match:
-            population.add(typed_std.required(match, "path"))
+    population = {
+        typed_std.required(match, "path") for match in map(NAME.match, names) if match
+    }
     reds = []
     for r in found:
         if r.path not in population:
             reds.append(f"{r.spelled} {r.mutation} is in no mutated file")
-            continue
-        pattern = re.compile(r.pattern)
-        if not any(pattern.search(name) for name in names):
+        elif not any(re.search(r.pattern, name) for name in names):
             reds.append(
                 f"{r.spelled} {r.mutation} is stale: no such mutant"
                 f" at line {r.site} — delete it"
@@ -457,14 +440,14 @@ def unmatched(found: Sequence[Record], names: Sequence[str]) -> list[str]:
     return reds
 
 
-def count_listed(text: str) -> int:
-    """Count the mutants a `cargo mutants --list` printed.
+def mutant_names(listing: str) -> list[str]:
+    """Read the mutants a `cargo mutants --list` printed, one a line.
 
     Returns:
-        The number of lines with anything but blanks and tabs on them.
+        Each line with anything but whitespace on it.
 
     """
-    return sum(1 for line in lines_of(text) if line.strip(" \t"))
+    return [line for line in listing.split("\n") if line.strip()]
 
 
 @dataclass
@@ -543,8 +526,17 @@ class Run:
     # Every mutant the `--no-config` listing names.
     names: list[str]
     out: Path
-    # cargo mutants' exit status; None when the shard had nothing to run.
-    status: int | None
+    # cargo mutants' exit status.
+    status: int
+
+
+@dataclass(frozen=True)
+class EmptyShard:
+    """A run whose shard held no mutant: its listings, and nothing run."""
+
+    plan: Plan
+    # Every mutant the `--no-config` listing names.
+    names: list[str]
 
 
 @dataclass
@@ -563,11 +555,11 @@ class Verdict:
     records: list[str] = field(default_factory=list)
 
 
-def judge_run(verdict: Verdict, run: Run) -> None:
+def judge_run(verdict: Verdict, run: Run | EmptyShard) -> None:
     """Add one cargo-mutants run to the verdict."""
     verdict.excluded += run.plan.excluded
     verdict.names.extend(run.names)
-    if run.status is None:
+    if isinstance(run, EmptyShard):
         return
     if run.status not in JUDGED:
         verdict.runs.append(
@@ -594,12 +586,12 @@ def judge_run(verdict: Verdict, run: Run) -> None:
     verdict.total += total
     verdict.killed += killed
     verdict.survived += missed
-    if missed > 0:
-        text = (run.out / "mutants.out" / "missed.txt").read_text()
-        verdict.survivors.extend(line for line in lines_of(text) if line)
+    # cargo-mutants makes missed.txt with its output directory.
+    text = (run.out / "mutants.out" / "missed.txt").read_text()
+    verdict.survivors.extend(line for line in text.split("\n") if line)
 
 
-def judge(log: Sequence[Run | str], found: Sequence[Record]) -> Verdict:
+def judge(log: Sequence[Run | EmptyShard | str], found: Sequence[Record]) -> Verdict:
     """Judge every run in the order it was made; then hold the records.
 
     A string in the log is a crate the leg could not run, as said.
@@ -631,7 +623,7 @@ def red(verdict: Verdict) -> bool:
 
 def summary(row: str) -> None:
     """Write the shard's row for the totals job, where it reads one."""
-    folder = os.environ.get("MUTANTS_SUMMARY_DIR", "")
+    folder = os.environ.get("MUTANTS_SUMMARY_DIR")
     if not folder:
         return
     Path(folder).mkdir(parents=True, exist_ok=True)
@@ -685,7 +677,7 @@ class Leg:
     named: tuple[int, int]
     excludes: list[str]
     scratch: Path
-    log: list[Run | str] = field(default_factory=list)
+    log: list[Run | EmptyShard | str] = field(default_factory=list)
 
     @property
     def sharding(self) -> list[str]:
@@ -701,11 +693,11 @@ class Leg:
         k, n = self.named
         return f", shard {k}/{n}" if n > 1 else ""
 
-    def listing(self, flags: list[str], env: Mapping[str, str]) -> str:
+    def listing(self, flags: list[str], env: Mapping[str, str]) -> list[str]:
         """List the mutants cargo-mutants would run under `flags`.
 
         Returns:
-            The listing, one mutant a line.
+            Each mutant's name.
 
         Raises:
             StoppedError: cargo-mutants failed, its own words above.
@@ -716,11 +708,11 @@ class Leg:
             [self.cargo, "mutants", "--list", *flags],
             stdout=subprocess.PIPE,
             text=True,
-            env=dict(env),
+            env=env,
         )
         if done.returncode != 0:
             raise StoppedError
-        return done.stdout
+        return mutant_names(done.stdout)
 
     def mutate(self, name: str, flags: list[str], env: Mapping[str, str]) -> None:
         """List one run's mutants, say what it mutates, and run it.
@@ -728,17 +720,12 @@ class Leg:
         The records' exclusions cut every listing but the `--no-config`
         one, which is the population they are counted and held against.
         """
-        every = self.listing(["--no-config", *flags], env)
-        listed = count_listed(self.listing([*self.excludes, *flags], env))
+        names = self.listing(["--no-config", *flags], env)
+        listed = len(self.listing([*self.excludes, *flags], env))
         here = listed
         if self.sharding:
-            here = count_listed(
-                self.listing([*self.sharding, *self.excludes, *flags], env)
-            )
-        plan = Plan(count_listed(every), listed, here)
-        out = self.scratch / name
-        out.mkdir(parents=True, exist_ok=True)
-        names = [line for line in lines_of(every) if line.strip(" \t")]
+            here = len(self.listing([*self.sharding, *self.excludes, *flags], env))
+        plan = Plan(len(names), listed, here)
         print(
             f"{LABEL}: mutating {name}{self.where}"
             f" ({plan.here} mutants, {plan.excluded} excluded)"
@@ -747,8 +734,10 @@ class Leg:
             print(
                 f"{LABEL}: {name}{self.where}: no mutants in this shard, nothing to run"
             )
-            self.log.append(Run(name, plan, names, out, None))
+            self.log.append(EmptyShard(plan, names))
             return
+        out = self.scratch / name
+        out.mkdir()
         sys.stdout.flush()
         status = subprocess.run(
             [
@@ -760,7 +749,7 @@ class Leg:
                 *self.excludes,
                 *flags,
             ],
-            env=dict(env),
+            env=env,
         ).returncode
         self.log.append(Run(name, plan, names, out, status))
 
@@ -813,30 +802,28 @@ def extensions(
     except decoded.UndecodableError as err:
         findings.finding(LANGUAGE, f"cargo metadata: {err}")
         raise StoppedError from err
-    env = dict(os.environ)
+    env = os.environ
     for name in pgrx:
         major = pgrx_env.default_major(packages, name)
+        digits = major.removeprefix("pg")
         if not major:
             leg.log.append(f"{name}: {NO_SINGLE_MAJOR}")
-            continue
-        if not provisioned:
+        elif not provisioned:
             leg.log.append(f"{name} at {major}: no Postgres could be provisioned")
-            continue
-        digits = major.removeprefix("pg")
-        if not pinned_icu(digits, env):
+        elif not pinned_icu(digits, env):
             leg.log.append(
                 f"{name} at {major}: no ICU headers for it are pinned (above)"
             )
-            continue
-        print(
-            f"{LABEL}: {name} is a pgrx extension,"
-            f" mutated under its default major, {major}"
-        )
-        leg.mutate(
-            f"{name}-{major}",
-            ["--package", name, "--features", "pg_test"],
-            at(digits, env),
-        )
+        else:
+            print(
+                f"{LABEL}: {name} is a pgrx extension,"
+                f" mutated under its default major, {major}"
+            )
+            leg.mutate(
+                f"{name}-{major}",
+                ["--package", name, "--features", "pg_test"],
+                at(digits, env),
+            )
 
 
 def mutated(leg: Leg, document: dict[str, object]) -> None:
@@ -857,14 +844,14 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
     if not plain and not pgrx:
         findings.finding(LANGUAGE, f"{ADOPTION} tracked but no crate in the workspace")
         raise StoppedError
-    env = dict(os.environ)
-    default = ""
+    env = os.environ
+    default = ""  # pragma: no mutate -- None reads as no major, as "" does
     provisioned = True
     if pgrx:
         try:
             default = pgrx_env.provision(env)
         except pgrx_env.RefusedError:
-            provisioned = False
+            provisioned = False  # pragma: no mutate -- None reads as False
     if plain:
         flags = [flag for name in plain for flag in ("--package", name)]
         if default and not pinned_icu(default, env):
@@ -922,8 +909,8 @@ def mutate_all(named: tuple[int, int], found: Sequence[Record]) -> Verdict:
         return judge(leg.log, found)
 
 
-def run(root: Path, named: tuple[int, int]) -> int:
-    """Run the leg on this shard of the tree at `root`.
+def run(named: tuple[int, int]) -> int:
+    """Run the leg on this shard of the tree in the working directory.
 
     The reasons, the skips and the records are held first: cheap, and
     a malformed exclusion is red whatever the run would have found.
@@ -933,13 +920,13 @@ def run(root: Path, named: tuple[int, int]) -> int:
 
     """
     k, n = named
-    if not has(ADOPTION, root=root):
+    if not has(ADOPTION):
         print(f"{LABEL}: no {ADOPTION} tracked, skipped")
         summary(f"{k}/{n}\tskipped")
         return 0
-    if reasons(root):
+    if reasons():
         return EXIT_RED
-    skipped = skips(root)
+    skipped = skips()
     if skipped:
         findings.finding(
             LANGUAGE,
@@ -950,7 +937,7 @@ def run(root: Path, named: tuple[int, int]) -> int:
             ],
         )
         return EXIT_RED
-    found = read_records(root)
+    found = read_records()
     if not sound(found):
         return EXIT_RED
     try:
@@ -975,4 +962,4 @@ def main(argv: list[str]) -> int:
     except shard.ShardError as bad:
         findings.finding("", str(bad))
         return EXIT_RED
-    return run(Path.cwd().resolve(), named or (1, 1))
+    return run(named or (1, 1))

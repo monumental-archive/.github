@@ -18,13 +18,18 @@ import re
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import gate_cache_key
 from belt.testing.typed_pytest import fixture
 from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 LOGGED = (
     "mise-v2-linux-x64-ubuntu26-2026.11.6-p692-"
@@ -159,7 +164,7 @@ def test_no_pin_is_red() -> None:
 def test_the_gate_pins_one_version() -> None:
     """The real ci.yml reads clean."""
     ci = support.CANON / ".github" / "workflows" / "ci.yml"
-    assert re.search(r"^\d{4}\.", gate_cache_key.mise_version(ci.read_text("utf-8")))
+    assert re.search(r"^\d{4}\.", gate_cache_key.mise_version(ci.read_text()))
 
 
 def test_targets() -> None:
@@ -168,6 +173,18 @@ def test_targets() -> None:
     assert gate_cache_key.target("Darwin", "arm64") == "macos-arm64"
     with pytest.raises(ValueError, match="no mise-action target"):
         gate_cache_key.target("Windows", "AMD64")
+
+
+@pytest.mark.parametrize(
+    ("system", "machine"),
+    [("Windows", "x86_64"), ("Linux", "riscv64")],
+    ids=["an unknown system", "an unknown machine"],
+)
+def test_either_half_unknown_is_no_target(system: str, machine: str) -> None:
+    """A known system on an unknown machine is no target, nor the reverse."""
+    with pytest.raises(ValueError, match=r".") as caught:
+        gate_cache_key.target(system, machine)
+    assert str(caught.value) == f"no mise-action target for {system}/{machine}"
 
 
 LOCK = """[[tools.ruff]]
@@ -218,9 +235,9 @@ def canon(root: Path, ruff: str = "0.17.4", body: str = "ruff check") -> Path:
     (root / ".github" / "workflows").mkdir(parents=True)
     (root / "mise").mkdir()
     ci = root / ".github" / "workflows" / "ci.yml"
-    ci.write_text("          version: 2026.11.6\n", "utf-8")
-    (root / "mise" / "mise.lock").write_text(LOCK.format(ruff), "utf-8")
-    (root / "mise" / "config.toml").write_text(CONFIG.format(body), "utf-8")
+    ci.write_text("          version: 2026.11.6\n")
+    (root / "mise" / "mise.lock").write_text(LOCK.format(ruff))
+    (root / "mise" / "config.toml").write_text(CONFIG.format(body))
     return root
 
 
@@ -243,7 +260,7 @@ def test_writes_the_outputs(runner: Path, tmp_path: Path) -> None:
     """key, prefix and dir land in GITHUB_OUTPUT."""
     tree = canon(tmp_path / "canon")
     status = gate_cache_key.main(["tool", "mise-v2", str(tree)], now=WHEN)
-    got = outputs(runner.read_text("utf-8"))
+    got = outputs(runner.read_text())
     belt = hashlib.sha256((tree / "mise" / "mise.lock").read_bytes()).hexdigest()
     assert status == 0
     assert f"{LOGGED}-b{belt}" == got["key"]
@@ -282,11 +299,11 @@ def test_a_belt_tool_bump_names_a_new_cache(runner: Path, tmp_path: Path) -> Non
     first = gate_cache_key.main(
         ["tool", "mise-v2", str(canon(tmp_path / "a", ruff="0.17.4"))], now=WHEN
     )
-    old = outputs(runner.read_text("utf-8"))
+    old = outputs(runner.read_text())
     second = gate_cache_key.main(
         ["tool", "mise-v2", str(canon(tmp_path / "b", ruff="0.17.5"))], now=WHEN
     )
-    new = outputs(runner.read_text("utf-8"))
+    new = outputs(runner.read_text())
     assert (first, second) == (0, 0)
     assert old["key"] != new["key"]
     assert old["prefix"] == new["prefix"]
@@ -297,12 +314,12 @@ def test_a_task_body_change_keeps_the_cache(runner: Path, tmp_path: Path) -> Non
     first = gate_cache_key.main(
         ["tool", "mise-v2", str(canon(tmp_path / "a", body="ruff check"))], now=WHEN
     )
-    old = outputs(runner.read_text("utf-8"))
+    old = outputs(runner.read_text())
     second = gate_cache_key.main(
         ["tool", "mise-v2", str(canon(tmp_path / "b", body="ruff check --preview"))],
         now=WHEN,
     )
-    new = outputs(runner.read_text("utf-8"))
+    new = outputs(runner.read_text())
     assert (first, second) == (0, 0)
     assert old["key"] == new["key"]
 
@@ -311,7 +328,7 @@ def test_the_real_belt_lockfile_is_read(runner: Path) -> None:
     """The tree's own mise/mise.lock is what the key digests."""
     tree = support.CANON
     status = gate_cache_key.main(["tool", "mise-v2", str(tree)], now=WHEN)
-    got = outputs(runner.read_text("utf-8"))
+    got = outputs(runner.read_text())
     lock = (tree / "mise" / "mise.lock").read_bytes()
     assert status == 0
     assert got["key"].endswith("-b" + hashlib.sha256(lock).hexdigest())
@@ -383,11 +400,126 @@ def test_main_reads_the_list(runner: Path, tmp_path: Path) -> None:
     tree = canon(tmp_path / "canon")
     argv = ["tool", "mise-pgrx-v1-pg18", str(tree), "--install", "jq rust@1"]
     status = gate_cache_key.main(argv, now=WHEN)
-    written = runner.read_text("utf-8")
+    written = runner.read_text()
     digest = gate_cache_key.install_digest("jq rust@1")
     assert status == 0
     assert f"-i{digest}-b" in written
     assert "prefix=mise-pgrx-v1-pg18-linux-x64-ubuntu26-\n" in written
+
+
+def test_the_tool_cache_says_its_names(
+    runner: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One line on stdout: the key, its fallback and the path.
+
+    No `now`: the period is the clock's, read around the call.
+    """
+    tree = canon(tmp_path / "canon")
+    before = int(time.time()) // gate_cache_key.PERIOD_SECONDS
+    status = gate_cache_key.main(["tool", "mise-v2", str(tree)])
+    after = int(time.time()) // gate_cache_key.PERIOD_SECONDS
+    got = outputs(runner.read_text())
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert any(f"-p{period}-" in got["key"] for period in {before, after})
+    assert out == (
+        f"gate-cache-key: {got['key']} (fallback mise-v2-linux-x64-ubuntu26-,"
+        " path /home/runner/.local/share/mise)\n"
+    )
+
+
+def test_a_tool_cache_that_cannot_be_named_is_one_finding(
+    runner: Path,
+    tmp_path: Path,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No mise pin in ci.yml: the reason, under the step's task, nothing else."""
+    as_task("gate")
+    tree = canon(tmp_path / "canon")
+    (tree / ".github" / "workflows" / "ci.yml").write_text("jobs: {}\n")
+    status = gate_cache_key.main(["tool", "mise-v2", str(tree)])
+    out, err = capfd.readouterr()
+    assert (status, out, runner.read_text()) == (1, "", "")
+    assert err == (
+        "gate: expected one mise version pinned in the workflow, found none\n"
+    )
+
+
+def help_text(argv: list[str], capfd: pytest.CaptureFixture[str]) -> list[str]:
+    """Run `--help` as a terminal of 200 columns, without colour.
+
+    Returns:
+        Each line of the help, its runs of spaces closed up.
+
+    """
+    with pytest.raises(SystemExit) as ended:
+        gate_cache_key.main(argv)
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    return [" ".join(line.split()) for line in out.splitlines()]
+
+
+@fixture
+def wide(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Print help on one line per entry, with no colour."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+
+
+@pytest.mark.usefixtures("wide")
+def test_the_help_names_each_cache(capfd: pytest.CaptureFixture[str]) -> None:
+    """--help: the usage, the docstring's first line, and each cache's help."""
+    said = help_text(["--help"], capfd)
+    assert said[0] == "usage: gate-cache-key [-h] {tool,cargo,digest} ..."
+    assert said[2] == (
+        "Name the gate's caches: the tool cache, and the cargo caches' inputs."
+    )
+    assert "tool name the tool cache (#1406)" in said, said
+    assert "cargo digest the compiler and the inputs the cargo caches hold" in said, (
+        said
+    )
+    assert (
+        "digest print the compiler's short digest, for a directory (#1877)" in said
+    ), said
+
+
+@pytest.mark.usefixtures("wide")
+def test_the_tool_help_names_each_argument(capfd: pytest.CaptureFixture[str]) -> None:
+    """`tool --help`: the name, the canon tree and the install list."""
+    said = help_text(["tool", "--help"], capfd)
+    assert said[0] == "usage: gate-cache-key tool [-h] [--install INSTALL] name canon"
+    assert "name the cache's hand-moved name (#1165)" in said, said
+    assert (
+        "canon the canon tree: its ci.yml pins mise, its mise/mise.lock the belt"
+        in said
+    ), said
+    assert (
+        "--install INSTALL the job's install_args, for a job that installs a list"
+        " (#1408)" in said
+    ), said
+
+
+@pytest.mark.usefixtures("wide")
+def test_the_cargo_help_names_the_canon_ref(capfd: pytest.CaptureFixture[str]) -> None:
+    """`cargo --help`: the canon ref the run resolved."""
+    said = help_text(["cargo", "--help"], capfd)
+    assert said[0] == "usage: gate-cache-key cargo [-h] [--canon-ref CANON_REF]"
+    at = said.index("--canon-ref CANON_REF")
+    assert said[at + 1] == (
+        "the canon ref the run resolved, the canon action's `ref` (#2045)"
+    )
+
+
+def test_a_cache_must_be_named(capfd: pytest.CaptureFixture[str]) -> None:
+    """No cache: argparse's exit 2, before anything is read."""
+    with pytest.raises(SystemExit) as ended:
+        gate_cache_key.main([])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
+        "gate-cache-key: error: the following arguments are required: cache"
+    )
 
 
 # `rustc -vV` as Rust 1.97.1 prints it on the gate's runner. The rows
@@ -402,8 +534,18 @@ LLVM version: 21.1.2
 """
 
 
+def asked(args: str, script: str) -> str:
+    """Make a stub's script answer only the arguments the belt asks.
+
+    Returns:
+        `script`, behind a first line that exits 9 on any other words.
+
+    """
+    return f'[ "$*" = "{args}" ] || exit 9\n{script}'
+
+
 def rustc_on_path(tmp: Path, script: str) -> str:
-    """Write a `rustc` that runs `script`, in a directory of its own.
+    """Write a `rustc` that runs `script` on `-vV`, alone in a directory.
 
     Returns:
         A PATH holding only that directory.
@@ -412,7 +554,7 @@ def rustc_on_path(tmp: Path, script: str) -> str:
     bin_dir = tmp / "bin"
     bin_dir.mkdir()
     rustc = bin_dir / "rustc"
-    rustc.write_text(f"#!/bin/sh\n{script}\n", "utf-8")
+    rustc.write_text(f"#!/bin/sh\n{asked('-vV', script)}\n")
     rustc.chmod(rustc.stat().st_mode | stat.S_IXUSR)
     return str(bin_dir)
 
@@ -423,7 +565,7 @@ CI = support.CANON / ".github" / "workflows" / "ci.yml"
 GLOBS = "\n".join(
     line.strip()
     for line in CI
-    .read_text("utf-8")
+    .read_text()
     .split("ORG_MISE_CONFIG_GLOBS: |-\n", 1)[1]
     .split("\n\n", 1)[0]
     .splitlines()
@@ -439,20 +581,20 @@ TREE = {
 CARGO = ["cargo", "--canon-ref", CANON_REF]
 
 
-def git_tree(
-    root: Path, files: dict[str, str], git: str, environ: dict[str, str]
-) -> Path:
+def git_tree(root: Path, files: dict[str, str], environ: dict[str, str]) -> Path:
     """Write `files` into a fresh repository at `root` and track them.
 
     Returns:
         `root`.
 
     """
-    subprocess.run([git, "init", "-q", str(root)], env=environ, check=True)
+    subprocess.run(["git", "init", "-q", str(root)], env=environ, check=True)
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text, "utf-8")
-    subprocess.run([git, "-C", str(root), "add", "--", *files], env=environ, check=True)
+        (root / name).write_text(text)
+    subprocess.run(
+        ["git", "-C", str(root), "add", "--", *files], env=environ, check=True
+    )
     return root
 
 
@@ -465,7 +607,6 @@ class Cargo:
         """Put a `rustc` on PATH and set the step's environment, nothing else."""
         self.tmp = tmp_path
         self.git_env = env()
-        self.git = support.tool("git")
         self.path = rustc_on_path(tmp_path, f"printf '%s' '{RUSTC}'")
         self.out = tmp_path / "out"
         self.out.touch()
@@ -492,10 +633,10 @@ class Cargo:
 
         """
         self.trees += 1
-        tree = git_tree(self.tmp / f"tree{self.trees}", files, self.git, self.git_env)
+        tree = git_tree(self.tmp / f"tree{self.trees}", files, self.git_env)
         for name, text in (untracked or {}).items():
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
-            (tree / name).write_text(text, "utf-8")
+            (tree / name).write_text(text)
         return tree
 
     def stub(self, name: str, script: str) -> Path:
@@ -506,7 +647,7 @@ class Cargo:
 
         """
         tool = Path(self.path) / name
-        tool.write_text(f"#!/bin/sh\n{script}\n", "utf-8")
+        tool.write_text(f"#!/bin/sh\n{script}\n")
         tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
         return tool
 
@@ -517,7 +658,7 @@ class Cargo:
             Each name's last value.
 
         """
-        return outputs(self.out.read_text("utf-8"))
+        return outputs(self.out.read_text())
 
 
 @fixture
@@ -559,16 +700,21 @@ def test_text_naming_no_compiler_is_red(text: str) -> None:
 
 
 def test_main_writes_the_digest_of_the_rustc_on_path(
-    cargo: Cargo, monkeypatch: pytest.MonkeyPatch
+    cargo: Cargo, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`cargo` asks PATH's rustc and writes `digest` for the key."""
+    """`cargo` asks PATH's rustc, writes `digest` for the key and says so."""
     monkeypatch.chdir(cargo.tree())
     status = gate_cache_key.main(CARGO)
     got = cargo.written()
-    assert status == 0
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
     assert gate_cache_key.rustc_digest(RUSTC) == got["digest"]
     want: set[str] = {"digest", "inputs"}
     assert want == set(got)
+    assert out == (
+        f"gate-cache-key: {got['digest']} for rustc 1.97.1 (6b00bc388 2026-08-05),"
+        f" inputs {got['inputs']}\n"
+    )
 
 
 def test_two_releases_on_path_give_two_keys(
@@ -595,7 +741,7 @@ def test_no_rustc_is_red(
     status = gate_cache_key.main(CARGO)
     _out, err = capfd.readouterr()
     assert status == 1
-    assert not cargo.out.read_text("utf-8")
+    assert not cargo.out.read_text()
     assert "no rustc on PATH" in err
 
 
@@ -608,8 +754,20 @@ def test_a_failing_rustc_is_red(
     status = gate_cache_key.main(CARGO)
     _out, err = capfd.readouterr()
     assert status == 1
-    assert not cargo.out.read_text("utf-8")
+    assert not cargo.out.read_text()
     assert "-vV exited 1: toolchain 1.100.0 is not installed" in err
+
+
+def test_rustc_runs_under_the_environment_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A RUSTUP_TOOLCHAIN the caller names reaches the rustup proxy."""
+    path = rustc_on_path(tmp_path, 'echo "release: ${RUSTUP_TOOLCHAIN:-none}"')
+    monkeypatch.setenv("PATH", path)
+    monkeypatch.delenv("RUSTUP_TOOLCHAIN", raising=False)
+    asked_for = {"PATH": path, "RUSTUP_TOOLCHAIN": "nightly-2026-07-20"}
+    assert gate_cache_key.rustc_verbose(asked_for) == "release: nightly-2026-07-20\n"
+    assert gate_cache_key.rustc_verbose() == "release: none\n"
 
 
 # The cargo key names every declared input of its builds (#2045).
@@ -716,16 +874,25 @@ def test_an_untracked_manifest_changes_nothing(
     assert before == cargo.written()
 
 
+@pytest.mark.parametrize(
+    "argv", [["cargo", "--canon-ref", ""], ["cargo"]], ids=["empty", "unset"]
+)
 def test_no_canon_ref_is_red(
-    cargo: Cargo, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    argv: list[str],
+    cargo: Cargo,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """An empty ref is refused, never hashed into a key."""
+    """An empty or absent ref is refused, never hashed into a key."""
+    as_task("gate")
     monkeypatch.chdir(cargo.tree())
-    status = gate_cache_key.main(["cargo", "--canon-ref", ""])
-    _out, err = capfd.readouterr()
-    assert status == 1
-    assert not cargo.out.read_text("utf-8")
-    assert "no --canon-ref" in err
+    status = gate_cache_key.main(argv)
+    out, err = capfd.readouterr()
+    assert (status, out, cargo.out.read_text()) == (1, "", "")
+    assert err == (
+        "gate: no --canon-ref: the cargo key would omit the belt that drives cargo\n"
+    )
 
 
 def test_no_globs_is_red(
@@ -737,8 +904,46 @@ def test_no_globs_is_red(
     status = gate_cache_key.main(CARGO)
     _out, err = capfd.readouterr()
     assert status == 1
-    assert not cargo.out.read_text("utf-8")
+    assert not cargo.out.read_text()
     assert "ORG_MISE_CONFIG_GLOBS is unset" in err
+
+
+@pytest.mark.parametrize(
+    "env", [{}, {"ORG_MISE_CONFIG_GLOBS": " \n\n"}], ids=["unset", "blank lines"]
+)
+def test_globs_unset_or_blank_are_refused(env: dict[str, str]) -> None:
+    """No glob at all is the same refusal as an empty variable."""
+    with pytest.raises(ValueError, match=r".") as caught:
+        gate_cache_key.mise_globs(env)
+    assert str(caught.value) == (
+        "ORG_MISE_CONFIG_GLOBS is unset: the cargo key would omit the tool pins"
+    )
+
+
+def test_each_glob_is_one_line_trimmed() -> None:
+    """Blank lines go; each glob keeps its own words."""
+    env = {"ORG_MISE_CONFIG_GLOBS": " mise.toml \n\n.config/mise/*.toml\n"}
+    assert gate_cache_key.mise_globs(env) == ["mise.toml", ".config/mise/*.toml"]
+
+
+def test_the_inputs_are_their_documented_digest(
+    cargo: Cargo, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The image, the toolchain, the ref, then each tracked input in order.
+
+    Run from outside the tree: the root is the argument, not the working
+    directory. No compiler and no `ldd` on PATH: each entry is absent.
+    """
+    tree = cargo.tree()
+    monkeypatch.chdir(tmp_path)
+    tools = "".join(f"{name}\0absent\n" for name in ("cc", "c++", "clang", "libc"))
+    want = hashlib.sha256(f"ubuntu26\0{tools}{CANON_REF}\n".encode())
+    for name in sorted(TREE):
+        content = hashlib.sha256(TREE[name].encode()).hexdigest()
+        want.update(f"{name}\0{content}\n".encode())
+    env = {"ImageOS": "ubuntu26", "ORG_MISE_CONFIG_GLOBS": GLOBS}
+    got = gate_cache_key.cargo_inputs(tree, env, CANON_REF)
+    assert got == want.hexdigest()
 
 
 def test_the_globs_are_the_tool_keys() -> None:
@@ -765,9 +970,9 @@ def toolchain(cargo: Cargo, monkeypatch: pytest.MonkeyPatch) -> Cargo:
         The cargo step's runner, standing in the tree.
 
     """
-    cargo.stub("xcrun", "command -v clang || exit 1")
+    cargo.stub("xcrun", asked("--find clang", "command -v clang || exit 1"))
     for name, text in (("cc", CC), ("c++", CC), ("clang", CLANG), ("ldd", LDD)):
-        cargo.stub(name, f"echo '{text}'")
+        cargo.stub(name, asked("--version", f"echo '{text}'"))
     monkeypatch.chdir(cargo.tree())
     return cargo
 
@@ -885,8 +1090,94 @@ def test_a_clang_that_cannot_report_is_red(
     status = gate_cache_key.main(CARGO)
     _out, err = capfd.readouterr()
     assert status == 1
-    assert not toolchain.out.read_text("utf-8")
+    assert not toolchain.out.read_text()
     assert "clang --version exited 3" in err
+
+
+# Each toolchain entry, read where the step reads it (#2066).
+def test_a_compiler_is_its_real_path_and_its_version(toolchain: Cargo) -> None:
+    """A `cc` that is a link names the file it resolves to, then `--version`."""
+    gcc = toolchain.stub("gcc-15", asked("--version", f"echo '{CC}'"))
+    link = Path(toolchain.path) / "cc"
+    link.unlink()
+    link.symlink_to(gcc)
+    real = os.path.realpath(gcc)
+    assert gate_cache_key.compiler_identity("cc") == f"{real}\n{CC}\n"
+
+
+@pytest.mark.usefixtures("toolchain")
+def test_a_compiler_not_found_is_absent() -> None:
+    """A name PATH does not resolve is absent, never run."""
+    assert gate_cache_key.compiler_identity("gcc-99") == gate_cache_key.ABSENT
+
+
+def test_the_toolchain_is_each_entry_in_order(toolchain: Cargo) -> None:
+    """`cc`, `c++`, `clang`, `libc`: a name, a NUL, its identity, a newline."""
+    bin_dir = os.path.realpath(toolchain.path)
+    want = (
+        f"cc\0{bin_dir}/cc\n{CC}\n\n"
+        f"c++\0{bin_dir}/c++\n{CC}\n\n"
+        f"clang\0{bin_dir}/clang\n{CLANG}\n\n"
+        f"libc\0{LDD}\n"
+    )
+    assert gate_cache_key.toolchain({}) == want
+
+
+def test_the_c_library_is_the_first_line(toolchain: Cargo) -> None:
+    """`ldd --version` prints its copyright after: only the first line names it."""
+    toolchain.stub("ldd", asked("--version", f"echo '{LDD}'; echo 'Copyright'"))
+    assert gate_cache_key.libc_identity() == LDD
+
+
+def test_an_ldd_that_says_nothing_is_absent(toolchain: Cargo) -> None:
+    """Exit 0 and no output names no C library."""
+    toolchain.stub("ldd", asked("--version", "exit 0"))
+    assert gate_cache_key.libc_identity() == gate_cache_key.ABSENT
+
+
+def system_is(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Make `platform.system()` answer `name`."""
+
+    def system() -> str:
+        return name
+
+    monkeypatch.setattr(platform, "system", system)
+
+
+def test_off_darwin_clang_is_the_one_on_path(
+    toolchain: Cargo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Linux: PATH's `clang`, never what `xcrun` would find."""
+    system_is(monkeypatch, "Linux")
+    toolchain.stub("xcrun", asked("--find clang", "echo /xcode/clang"))
+    assert gate_cache_key.clang_driver({}) == str(Path(toolchain.path) / "clang")
+
+
+@pytest.mark.parametrize(
+    ("script", "want"),
+    [
+        ("echo /xcode/clang", "/xcode/clang"),
+        ("echo /xcode/clang; exit 1", None),
+        ("echo ' '", None),
+    ],
+    ids=["found", "failing", "blank"],
+)
+def test_on_darwin_clang_is_the_one_xcrun_finds(
+    toolchain: Cargo, monkeypatch: pytest.MonkeyPatch, script: str, want: str | None
+) -> None:
+    """Darwin: what `xcrun --find clang` prints, where it succeeds with a path."""
+    system_is(monkeypatch, "Darwin")
+    toolchain.stub("xcrun", asked("--find clang", script))
+    assert gate_cache_key.clang_driver({}) == want
+
+
+def test_on_darwin_without_xcrun_there_is_no_clang(
+    toolchain: Cargo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No `xcrun`: no driver, though a `clang` is on PATH."""
+    system_is(monkeypatch, "Darwin")
+    (Path(toolchain.path) / "xcrun").unlink()
+    assert gate_cache_key.clang_driver({}) is None
 
 
 # Every coverage directory names its compiler (#1877).
@@ -941,7 +1232,10 @@ def test_directory_no_rustc_is_red(
     status = gate_cache_key.main(["digest"])
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert "coverage:check: no rustc on PATH" in err
+    assert err == (
+        "coverage:check: no rustc on PATH: a cargo cache or a measurement"
+        " directory must name the compiler that fills it\n"
+    )
 
 
 @pytest.mark.usefixtures("coverage_step")

@@ -85,10 +85,6 @@ _LEAD = (
 )
 
 
-tool_name = caller_pins.tool_name
-pinned_names = caller_pins.pinned_names
-
-
 def strip_literals(text: str) -> str:
     """Blank out quoted text that cannot run a command.
 
@@ -119,28 +115,20 @@ def shell_calls(text: str, commands: list[str]) -> int | None:
         The 0-based line index of the first call, or None.
 
     """
-    pattern = _call_pattern(tuple(commands))
+    pattern = _call_pattern(commands)
     for i, line in enumerate(strip_literals(text).splitlines()):
         if not re.match(r"\s*#", line) and pattern.search(line):
             return i
     return None
 
 
-# One compiled pattern per command list, built on first use.
-_PATTERNS: dict[tuple[str, ...], re.Pattern[str]] = {}
-
-
-def _call_pattern(commands: tuple[str, ...]) -> re.Pattern[str]:
-    if commands in _PATTERNS:
-        return _PATTERNS[commands]
+def _call_pattern(commands: list[str]) -> re.Pattern[str]:
     forms: list[str] = []
     for cmd in commands:
         forms.append(re.escape(cmd))
         if cmd.startswith("cargo-"):
-            forms.append(r"cargo\s+" + re.escape(cmd[len("cargo-") :]))
-    pattern = re.compile(_LEAD + "(?:" + "|".join(forms) + r")(?![\w./-]|\+?=)")
-    _PATTERNS[commands] = pattern
-    return pattern
+            forms.append(r"cargo\s+" + re.escape(cmd.removeprefix("cargo-")))
+    return re.compile(_LEAD + "(?:" + "|".join(forms) + r")(?![\w./-]|\+?=)")
 
 
 def matches(pattern: str, path: str) -> bool:
@@ -232,7 +220,7 @@ def commands(key: str, row: Row) -> list[str]:
         The row's `run` list, or the key's tool name.
 
     """
-    return list(row.run) if row.run is not None else [tool_name(key)]
+    return list(row.run) if row.run is not None else [caller_pins.tool_name(key)]
 
 
 def caller_text(root: Path, tracked: list[str]) -> str:
@@ -252,12 +240,15 @@ def caller_text(root: Path, tracked: list[str]) -> str:
     ]
     while pending:
         path = pending.pop()
-        if path in seen or not (root / path).is_file():
+        file = root / path
+        if path in seen or not file.is_file():
             continue
         seen.add(path)
-        text = (root / path).read_text("utf-8", errors="replace")
-        if path.endswith(".toml"):
-            text = _task_bodies(text)
+        text = (
+            _task_bodies(file.read_bytes())
+            if path.endswith(".toml")
+            else file.read_text(errors="replace")
+        )
         out.append(text)
         named = {w.removeprefix("./") for w in _words(text)}
         pending += sorted((named & files) - seen)
@@ -274,19 +265,19 @@ def _words(text: str) -> list[str]:
     return [typed_std.required(found) for found in re.finditer(r"[\w./-]+", text)]
 
 
-def _task_bodies(text: str) -> str:
+def _task_bodies(config: bytes) -> str:
     try:
-        doc = decoded.load_toml(text)
+        doc = decoded.load_toml(config)
     except decoded.UndecodableError:
-        return text
+        return config.decode(errors="replace")
     tasks = doc.get("tasks", {})
     if not decoded.is_object(tasks):
         # A config this cannot read as tasks is searched as text, as one
         # that is not TOML at all is.
-        return text
+        return config.decode(errors="replace")
     bodies: list[object] = []
     for task in tasks.values():
-        run = task.get("run", "") if decoded.is_object(task) else task
+        run = task.get("run") if decoded.is_object(task) else task
         bodies.extend(run if decoded.is_array(run) else [run])
         # A file task's path, so the caller's walk follows it (#2189).
         if decoded.is_object(task):
@@ -297,8 +288,8 @@ def _task_bodies(text: str) -> str:
 def needed(
     table: dict[str, Row],
     tracked: list[str],
-    caller: str = "",
-    pinned: frozenset[str] | set[str] = frozenset(),
+    caller: str,
+    pinned: set[str],
 ) -> dict[str, str]:
     """Decide which belt tools this tree needs, and why.
 
@@ -312,13 +303,14 @@ def needed(
         if when is None:
             reasons[key] = "needed: every repository"
             continue
-        if tool_name(key) in pinned:
-            reasons[key] = f"needed: this repository pins {tool_name(key)} itself"
+        name = caller_pins.tool_name(key)
+        if name in pinned:
+            reasons[key] = f"needed: this repository pins {name} itself"
             continue
         hit = next((p for p in tracked for w in when if matches(w, p)), None)
         if hit:
             reasons[key] = f"needed: {hit} is tracked"
-        elif caller and shell_calls(caller, commands(key, row)) is not None:
+        elif shell_calls(caller, commands(key, row)) is not None:
             reasons[key] = "needed: this repository's own tasks call it"
         else:
             reasons[key] = "not needed: " + (
@@ -329,17 +321,6 @@ def needed(
         if users and not reasons[key].startswith("needed"):
             reasons[key] = f"needed: installs {users[0]}"
     return reasons
-
-
-def tracked_files(root: Path) -> list[str]:
-    """List the tree's tracked files.
-
-    Returns:
-        The tracked files in the root, from belt/tracked.py (#1986),
-        which keeps every `GIT_*` variable from git (#857).
-
-    """
-    return git_tracked(root=root)
 
 
 class Args(argparse.Namespace):
@@ -361,9 +342,11 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="belt gate-tools")
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--table", type=Path, default=TABLE)
-    modes: tuple[str, ...] = ("list", "disable")
-    parser.add_argument("mode", choices=modes)
-    args = parser.parse_args(argv, namespace=Args())
+    parser.add_argument("mode", choices=("list", "disable"))
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     config = args.table.parent / "config.toml"
     # The table and the belt's config are read apart, so one run names
     # what is wrong with each (#2500).
@@ -394,7 +377,7 @@ def main(argv: list[str]) -> int:
                 annotate=True,
             )
         return 1
-    tracked = tracked_files(args.root)
+    tracked = git_tracked(root=args.root)
     reasons = needed(
         table,
         tracked,
@@ -411,7 +394,7 @@ def main(argv: list[str]) -> int:
         return 0
     lines = disable_env([k for k in reasons if k not in keys])
     if lines:
-        with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as fh:
+        with Path(os.environ["GITHUB_ENV"]).open("a") as fh:
             fh.write(lines)
     return 0
 

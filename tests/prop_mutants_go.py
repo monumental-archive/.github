@@ -101,12 +101,12 @@ def test_profile_reads_back(drawn: Profile) -> None:
     assert mg.read_coverage(text, packages) == expected
 
 
-# A path from the root, either way the root is spelt.
-@given(PATH, st.lists(SEGMENT, min_size=1, max_size=3), st.sampled_from(["", "/"]))
-def test_relative_strips_the_root(path: str, root: list[str], slash: str) -> None:
+# A path from the root, as the leg spells the root: a resolved Path's.
+@given(PATH, st.lists(SEGMENT, min_size=1, max_size=3))
+def test_relative_strips_the_root(path: str, root: list[str]) -> None:
     """root/path is path; the root itself is empty."""
     top = "/" + "/".join(root)
-    assert mg.relative(f"{top}/{path}", top + slash) == path
+    assert mg.relative(f"{top}/{path}", top) == path
     assert not mg.relative(top, top)
 
 
@@ -136,7 +136,7 @@ def test_three_classes(
         )
     records = data.draw(st.permutations(records))
     covered = {} if how == "uncovered" else {path: [range(line, line + 1)]}
-    shard = mg.Shard("/r", {}, {path}, {path}, covered, records)
+    shard = mg.Shard("/r", {path}, {path}, covered, records)
     verdict = mg.Verdict()
     mutant = mg.Mutant(file=f"/r/{path}", line=line, column=1, kind=kind)
     mg.class_survivor(shard, verdict, mutant, "site")

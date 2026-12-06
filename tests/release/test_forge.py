@@ -1,0 +1,342 @@
+"""The forge calls the release path writes with, in process (#633, #1897).
+
+WHAT RUNS. `belt.release.forge`'s functions, called in this process,
+with a stub `gh` (and, for a release event, a stub `git`) first on
+PATH. Each stub records its argv, and its stdin where the call sends
+one with `--input -`, then answers the next answer the row planted, in
+call order: the bytes it prints and the status it exits with.
+
+THE ANSWERS ARE GH'S SHAPE: a call made with `--include` is answered
+with the status line and headers, CRLF-terminated, a blank line, then
+the body `--jq` filtered, as `gh api --include` prints them.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import decoded
+from belt.release import forge
+from belt.testing.typed_pytest import fixture
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+COMMAND = "release-pr"
+REPO = "org/repo"
+OID = "a" * 40
+MOVED = "b" * 40
+QUERY = (
+    'query={ repository(owner: "org", name: "repo")'
+    " { defaultBranchRef { target { oid } } } }"
+)
+HEAD_READ = [
+    "gh",
+    "api",
+    "graphql",
+    "-f",
+    QUERY,
+    "--jq",
+    ".data.repository.defaultBranchRef.target.oid",
+]
+HEADERS = "HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n"
+REFUSAL = (
+    "HTTP/2.0 403 Forbidden\r\n"
+    "Content-Type: application/json\r\n"
+    "X-Github-Request-Id: STUB:633\r\n"
+    "X-Accepted-Github-Permissions: contents=write\r\n"
+    "\r\n"
+    '{"message":"Resource not accessible by integration","status":"403"}\n'
+)
+
+STUB = """#!/usr/bin/env bash
+n=$(($(cat "${STUB}/count") + 1))
+echo "${n}" > "${STUB}/count"
+printf '%s\\0' "$(basename "$0")" "$@" > "${STUB}/${n}.argv"
+if [[ " $* " == *" --input - "* ]]; then cat > "${STUB}/${n}.stdin"; fi
+if [[ -f ${STUB}/${n}.out ]]; then cat "${STUB}/${n}.out"; fi
+exit "$(cat "${STUB}/${n}.status")"
+"""
+
+
+@dataclass
+class Call:
+    """One call a stub saw: its argv, the tool's name first, and its stdin."""
+
+    argv: list[str]
+    stdin: bytes | None
+
+
+@dataclass
+class Forge:
+    """The stub tools' state: the answers planted, the calls made."""
+
+    root: Path
+    planted: int = 0
+
+    def answer(self, out: str = "", status: int = 0) -> None:
+        """Plant the next call's answer."""
+        self.planted += 1
+        (self.root / f"{self.planted}.out").write_bytes(out.encode())
+        (self.root / f"{self.planted}.status").write_text(f"{status}\n")
+
+    def calls(self) -> list[Call]:
+        """Read the calls the stubs saw, in order.
+
+        Returns:
+            Each call's argv and stdin.
+
+        """
+        made = int((self.root / "count").read_text())
+        seen = []
+        for n in range(1, made + 1):
+            argv = (self.root / f"{n}.argv").read_bytes().decode().split("\0")[:-1]
+            stdin = self.root / f"{n}.stdin"
+            seen.append(Call(argv, stdin.read_bytes() if stdin.exists() else None))
+        return seen
+
+
+@fixture
+def stub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Forge:
+    """Put the stub `gh` and `git` first on PATH, named as a run outside mise.
+
+    Returns:
+        The stubs' state, with no answer planted.
+
+    """
+    bin_dir, state = tmp_path / "bin", tmp_path / "state"
+    bin_dir.mkdir()
+    state.mkdir()
+    (state / "count").write_text("0\n")
+    for name in ("gh", "git"):
+        (bin_dir / name).write_text(STUB)
+        (bin_dir / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("STUB", str(state))
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    monkeypatch.setenv("GITHUB_SHA", OID)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    monkeypatch.setattr(sys, "argv", [COMMAND])
+    monkeypatch.delenv("MISE_TASK_NAME", raising=False)
+    monkeypatch.setenv("ORG_FINDINGS", "")
+    return Forge(state)
+
+
+@pytest.mark.parametrize(
+    ("text", "read"),
+    [("oid\n\n", "oid"), ("oid \n", "oid "), ("\nHEAD\n", "\nHEAD"), ("", "")],
+)
+def test_output_drops_only_trailing_newlines(text: str, read: str) -> None:
+    """As `$(...)` reads: every trailing newline goes, and nothing else."""
+    assert forge.output(text) == read
+
+
+def test_gh_returns_the_status_and_output_unraised(stub: Forge) -> None:
+    """A failing `gh` is a status to read, not an exception."""
+    stub.answer("listed\n", status=4)
+    done = forge.gh("pr", "list", "--head", "x")
+    assert (done.returncode, done.stdout) == (4, b"listed\n")
+    assert [c.argv for c in stub.calls()] == [["gh", "pr", "list", "--head", "x"]]
+
+
+@pytest.mark.parametrize(
+    ("answer", "body"),
+    [
+        (f"{HEADERS}first\nsecond\n\n", "first\nsecond"),
+        (f"{HEADERS}\n", ""),
+        ("HTTP/2.0 204 No Content\r\n\r\n", ""),
+        ("", ""),
+    ],
+    ids=["body", "blank-body", "no-content", "nothing"],
+)
+def test_api_returns_the_body_after_the_headers(
+    answer: str, body: str, stub: Forge
+) -> None:
+    """The headers and the blank line go; the body reads as `$(...)` would."""
+    stub.answer(answer)
+    assert forge.api("read x", "repos/org/repo/x", "--jq", ".x") == body
+    assert stub.calls() == [
+        Call(["gh", "api", "repos/org/repo/x", "--jq", ".x", "--include"], None)
+    ]
+
+
+def test_a_refused_call_is_named_with_what_the_forge_said(
+    capfd: pytest.CaptureFixture[str], stub: Forge
+) -> None:
+    """The finding names the call and quotes the status and request lines."""
+    stub.answer(REFUSAL, status=1)
+    with pytest.raises(forge.RefusedError) as refused:
+        forge.api("read x", "repos/org/repo/x")
+    assert (str(refused.value), refused.value.answer) == ("could not read x", REFUSAL)
+    assert refused.value.said(r"^HTTP/[0-9.]+ 403")
+    assert not refused.value.said("queued for merging")
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"{COMMAND}: could not read x\n"
+            "  HTTP/2.0 403 Forbidden\n"
+            "  X-Github-Request-Id: STUB:633\n"
+            "  X-Accepted-Github-Permissions: contents=write\n"
+        ),
+    )
+
+
+def test_quietly_says_only_whether_the_call_succeeded(
+    capfd: pytest.CaptureFixture[str], stub: Forge
+) -> None:
+    """Its answer and its complaint go unsaid."""
+    ref = "repos/org/repo/git/ref/heads/x"
+    stub.answer(f"{HEADERS}{{}}\n")
+    stub.answer(REFUSAL, status=1)
+    assert (forge.quietly(ref), forge.quietly(ref)) == (True, False)
+    assert capfd.readouterr() == ("", "")
+    assert [c.argv for c in stub.calls()] == [["gh", "api", ref]] * 2
+
+
+def test_the_planned_head_is_returned_when_main_is_still_there(stub: Forge) -> None:
+    """On a push the plan is GITHUB_SHA's; one GraphQL read of the head."""
+    stub.answer(f"{OID}\n")
+    assert forge.planned_head() == OID
+    assert [c.argv for c in stub.calls()] == [HEAD_READ]
+
+
+def test_a_release_event_plans_from_the_commit_checked_out(
+    monkeypatch: pytest.MonkeyPatch, stub: Forge
+) -> None:
+    """GITHUB_SHA is the tag's commit; the plan is HEAD's."""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "release")
+    monkeypatch.setenv("GITHUB_SHA", MOVED)
+    stub.answer(f"{OID}\n")
+    stub.answer(f"{OID}\n")
+    assert forge.planned_head() == OID
+    assert [c.argv for c in stub.calls()] == [["git", "rev-parse", "HEAD"], HEAD_READ]
+
+
+def test_a_checkout_that_names_no_head_ends_the_read(
+    monkeypatch: pytest.MonkeyPatch, stub: Forge
+) -> None:
+    """A `git rev-parse` that fails raises; the head is never asked."""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "release")
+    stub.answer(status=128)
+    with pytest.raises(subprocess.CalledProcessError):
+        forge.planned_head()
+    assert [c.argv for c in stub.calls()] == [["git", "rev-parse", "HEAD"]]
+
+
+def test_a_moved_branch_writes_nothing_and_says_why(
+    capfd: pytest.CaptureFixture[str], stub: Forge
+) -> None:
+    """MovedError carries the new head; the reason goes to stdout."""
+    stub.answer(f"{MOVED}\n")
+    with pytest.raises(forge.MovedError) as moved:
+        forge.planned_head()
+    assert str(moved.value) == MOVED
+    assert capfd.readouterr() == (
+        (
+            f"main moved to {MOVED} while this run was planning;"
+            " the run for that commit maintains the Release PR\n"
+        ),
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    ("out", "status"),
+    [(f"{OID}\n", 1), ("null\n", 0), ("", 0), (f"{OID} \n", 0)],
+    ids=["failed-naming-the-plan", "null", "nothing", "not-whole"],
+)
+def test_a_head_that_cannot_be_read_is_refused_by_name(
+    out: str, status: int, capfd: pytest.CaptureFixture[str], stub: Forge
+) -> None:
+    """Never "unchanged": a failed read is refused even when it named the plan."""
+    stub.answer(out, status=status)
+    message = f"could not read the default branch head of {REPO}"
+    with pytest.raises(forge.RefusedError) as refused:
+        forge.planned_head()
+    assert (str(refused.value), refused.value.answer) == (message, "")
+    assert capfd.readouterr() == ("", f"{COMMAND}: {message}\n")
+
+
+COMMIT = forge.Commit(
+    noun="release commit",
+    branch="release-please",
+    head=OID,
+    headline="chore: release v1.2.3",
+    body="the notes",
+    changes={"additions": [{"path": "VERSION", "contents": "MS4yLjMK"}]},
+)
+CREATE = [
+    "gh",
+    "api",
+    "graphql",
+    "--input",
+    "-",
+    "--jq",
+    ".data.createCommitOnBranch.commit.oid",
+    "--include",
+]
+READ_BACK = [
+    "gh",
+    "api",
+    f"repos/{REPO}/commits/{MOVED}",
+    "--jq",
+    ".commit.verification.verified",
+    "--include",
+]
+
+
+def test_a_signed_commit_is_written_and_proved(stub: Forge) -> None:
+    """One createCommitOnBranch, then the commit read back verified."""
+    stub.answer(f"{HEADERS}{MOVED}\n")
+    stub.answer(f"{HEADERS}true\n")
+    assert forge.signed_commit(COMMIT) == MOVED
+    create, read_back = stub.calls()
+    assert (create.argv, read_back) == (CREATE, Call(READ_BACK, None))
+    assert decoded.load_json(create.stdin or b"") == {
+        "query": (
+            "mutation($input: CreateCommitOnBranchInput!) {"
+            "  createCommitOnBranch(input: $input) { commit { oid } }"
+            "}"
+        ),
+        "variables": {
+            "input": {
+                "branch": {
+                    "repositoryNameWithOwner": REPO,
+                    "branchName": "release-please",
+                },
+                "message": {"headline": "chore: release v1.2.3", "body": "the notes"},
+                "fileChanges": COMMIT.changes,
+                "expectedHeadOid": OID,
+            }
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("answers", "message"),
+    [
+        ([HEADERS], "the API returned no commit"),
+        (
+            [f"{HEADERS}{MOVED}\n", f"{HEADERS}false\n"],
+            f"release commit {MOVED} is unsigned; the PR would be unmergeable",
+        ),
+    ],
+    ids=["no-commit", "unsigned"],
+)
+def test_a_commit_not_proved_signed_is_refused_by_name(
+    answers: list[str], message: str, capfd: pytest.CaptureFixture[str], stub: Forge
+) -> None:
+    """The finding and the error say the same; the forge said nothing more."""
+    for answer in answers:
+        stub.answer(answer)
+    with pytest.raises(forge.RefusedError) as refused:
+        forge.signed_commit(COMMIT)
+    assert (str(refused.value), refused.value.answer) == (message, "")
+    assert capfd.readouterr() == ("", f"{COMMAND}: {message}\n")
+    assert len(stub.calls()) == len(answers)

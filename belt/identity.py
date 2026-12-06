@@ -103,7 +103,10 @@ def main(argv: list[str]) -> int:
         prog="belt identity", description="Print one field of the canon identity"
     )
     parser.add_argument("field", help="a key of security/identity.toml")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     try:
         value = field(args.field)
     except IdentityError as err:

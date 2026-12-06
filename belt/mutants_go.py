@@ -115,6 +115,7 @@ from pathlib import Path
 from belt import decoded, findings, go_toolchain, shard
 from belt.go_toolchain import RefusedError, Toolchain, run_tool
 from belt.tracked import has, tracked
+from belt.typed_std import required
 
 # The leg's language: the subject of its findings, as its label names it.
 LANGUAGE = "go"
@@ -131,6 +132,11 @@ SKIPPED = ("(error:", "(execution error:")
 COMPILER = re.compile(r"\.go:\d+:\d+: ")
 # Go's generated-code marker, which must precede the package clause.
 GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
+# One block of a coverage profile: `file:start.col,end.col statements count`.
+# The `mode:` line, and any other, is no block.
+BLOCK = re.compile(
+    r"(?P<file>.+):(?P<start>\d+)\.\d+,(?P<end>\d+)\.\d+ \d+ (?P<count>\d+)"
+)
 # Every package: its import path, its directory, its files, tab-separated.
 LISTING = (
     '{{.ImportPath}}{{"\\t"}}{{.Dir}}{{range .GoFiles}}{{"\\t"}}{{.}}{{end}}'
@@ -200,7 +206,6 @@ class Shard:
     """The population, this shard's share of it, its coverage and records."""
 
     root: str
-    packages: dict[str, str]
     population: set[str]
     mine: set[str]
     covered: dict[str, list[range]]
@@ -279,15 +284,11 @@ def read_report(source: bytes) -> Report:
 
     """
     data = decoded.as_object(decoded.load_json(source), "the report")
-    results = data.get("results")
-    counted = data.get("totalMutants", 0)
+    results = decoded.as_array(data.get("results") or [], "results")
     return Report(
-        counted=decoded.as_int(counted, "totalMutants"),
+        counted=decoded.as_int(data.get("totalMutants", 0), "totalMutants"),
         results=tuple(
-            read_result(item, f"results[{index}]")
-            for index, item in enumerate(
-                decoded.as_array(results, "results") if results else []
-            )
+            read_result(item, f"results[{index}]") for index, item in enumerate(results)
         ),
     )
 
@@ -301,7 +302,7 @@ def relative(path: str, root: str) -> str:
     """
     if path == root:
         return ""
-    return path.removeprefix(root.rstrip("/") + "/")
+    return path.removeprefix(f"{root}/")
 
 
 def records_in(path: str, text: str) -> list[Record]:
@@ -339,7 +340,7 @@ def read_records(root: Path) -> list[Record]:
     return [
         record
         for path in tracked("*.go", ":!vendor/**", root=root)
-        for record in records_in(path, (root / path).read_text(encoding="utf-8"))
+        for record in records_in(path, (root / path).read_text())
     ]
 
 
@@ -356,18 +357,16 @@ def read_coverage(text: str, packages: dict[str, str]) -> dict[str, list[range]]
     """
     covered: dict[str, list[range]] = {}
     for entry in text.splitlines():
-        if not entry or entry.startswith("mode:"):
+        block = BLOCK.fullmatch(entry)
+        if block is None:
             continue
-        spec, _statements, count = entry.rsplit(" ", 2)
-        name, span = spec.rsplit(":", 1)
-        package, _, base = name.rpartition("/")
+        package, _, base = required(block, "file").rpartition("/")
         directory = packages.get(package)
-        if int(count) == 0 or directory is None:
+        if int(required(block, "count")) == 0 or directory is None:
             continue
-        start, end = span.split(",")
         path = f"{directory}/{base}" if directory else base
-        block = range(int(start.split(".")[0]), int(end.split(".")[0]) + 1)
-        covered.setdefault(path, []).append(block)
+        lines = range(int(required(block, "start")), int(required(block, "end")) + 1)
+        covered.setdefault(path, []).append(lines)
     return covered
 
 
@@ -381,7 +380,7 @@ def patterns(root: Path) -> list[str]:
     """
     found = []
     for path in tracked(ADOPTION, f"*/{ADOPTION}", root=root):
-        text = (root / path).read_text(encoding="utf-8")
+        text = (root / path).read_text()
         for number, line in enumerate(text.splitlines(), 1):
             bare = line.strip()
             if bare and not bare.startswith("#"):
@@ -428,7 +427,7 @@ def generated(path: Path) -> bool:
         True for a generated file.
 
     """
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text().splitlines():
         if line.startswith("package "):
             return False
         if GENERATED.match(line):
@@ -449,14 +448,12 @@ def timeout(baseline: str, package: str) -> int:
                 try:
                     seconds = float(spent.removesuffix("s"))
                 except ValueError:
-                    seconds = 0
+                    return FLOOR
                 return max(FLOOR, int(seconds * FACTOR) + 1)
-            case _:
-                pass
     return FLOOR
 
 
-def baseline(tools: Toolchain, scratch: Path, packages: list[str]) -> str:
+def baseline(tools: Toolchain, root: Path, scratch: Path, packages: list[str]) -> str:
     """Run the shard's packages' own tests once, for coverage and time.
 
     Returns:
@@ -478,8 +475,8 @@ def baseline(tools: Toolchain, scratch: Path, packages: list[str]) -> str:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        check=False,
         env=tools.env,
+        cwd=root,
     )
     if done.returncode != 0:
         sys.stderr.write(done.stdout)
@@ -495,7 +492,6 @@ def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, s
         gomu's exit status and its output.
 
     """
-    run.mkdir()
     done = subprocess.run(
         [
             tools.binary,
@@ -513,7 +509,6 @@ def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, s
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        check=False,
         env=tools.env,
         cwd=run,
     )
@@ -647,11 +642,11 @@ def unmatched(shard: Shard, verdict: Verdict) -> list[str]:
 
 def summary(row: str) -> None:
     """Write the shard's counts for the totals job, where it reads them."""
-    folder = os.environ.get("MUTANTS_SUMMARY_DIR", "")
+    folder = os.environ.get("MUTANTS_SUMMARY_DIR")
     if not folder:
         return
     Path(folder).mkdir(parents=True, exist_ok=True)
-    (Path(folder) / "go.tsv").write_text(f"{row}\n", encoding="utf-8")
+    (Path(folder) / "go.tsv").write_text(f"{row}\n")
 
 
 def report(named: tuple[int, int], verdict: Verdict, excluded: int) -> None:
@@ -710,15 +705,15 @@ def judge(shard_: Shard, runs: Runs, named: tuple[int, int]) -> int:
 
 def mutate_shard(
     tools: Toolchain,
+    root: Path,
     scratch: Path,
     mine: list[Package],
     files: list[tuple[str, str]],
-    top: str,
 ) -> Runs:
     """Measure the shard's packages, then run gomu on each of their files.
 
     `files` holds every unmarked file as (import path, absolute file);
-    each is named from `top`, the repository root.
+    each is named from `root`, the repository's.
 
     Returns:
         What the runs left.
@@ -727,14 +722,14 @@ def mutate_shard(
     runs = Runs()
     if not mine:
         return runs
-    seen = baseline(tools, scratch, [p.path for p in mine])
+    seen = baseline(tools, root, scratch, [p.path for p in mine])
     for package in mine:
         seconds = timeout(seen, package.path)
         for owner, file in files:
             if owner == package.path:
-                run = scratch / f"run-{len(runs.log) + 1}"
+                run = Path(tempfile.mkdtemp(dir=scratch))
                 done = mutate(tools, run, file, seconds)
-                gather(runs, tools.binary, run, relative(file, top), done)
+                gather(runs, tools.binary, run, relative(file, str(root)), done)
     return runs
 
 
@@ -759,18 +754,15 @@ def mutated(root: Path, named: tuple[int, int], scratch: Path) -> int:
     if mine:
         where = f", shard {k}/{n}" if n > 1 else ""
         print(f"{LABEL}: measuring coverage of {len(mine)} package(s){where}")
-    runs = mutate_shard(tools, scratch, mine, files, top)
+    runs = mutate_shard(tools, root, scratch, mine, files)
     cover = scratch / "cover.out"
     packages = {p.path: relative(p.directory, top) for p in every}
     picked = {p.path for p in mine}
     shard_ = Shard(
         root=top,
-        packages=packages,
         population={relative(f, top) for _, f in files},
         mine={relative(f, top) for o, f in files if o in picked},
-        covered=read_coverage(
-            cover.read_text(encoding="utf-8") if cover.is_file() else "", packages
-        ),
+        covered=read_coverage(cover.read_text() if cover.is_file() else "", packages),
         records=read_records(root),
     )
     return judge(shard_, runs, named)

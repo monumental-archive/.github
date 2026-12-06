@@ -144,7 +144,7 @@ def test_a_child_runs_the_package() -> None:
 
 
 def test_its_source_is_read() -> None:
-    assert "def shout(" in (ROOT / "pkg" / "core.py").read_text(encoding="utf-8")
+    assert "def shout(" in (ROOT / "pkg" / "core.py").read_text()
 
 
 def test_the_tree_tracks_its_module() -> None:
@@ -220,11 +220,11 @@ def plant(
     package = root / options.get("package", "pkg")
     package.mkdir(parents=True)
     (root / "tests").mkdir()
-    (package / "__init__.py").write_text('"""A package."""\n', encoding="utf-8")
-    (package / f"{module}.py").write_text(source, encoding="utf-8")
-    (root / "tests" / f"test_{module}.py").write_text(tests, encoding="utf-8")
+    (package / "__init__.py").write_text('"""A package."""\n')
+    (package / f"{module}.py").write_text(source)
+    (root / "tests" / f"test_{module}.py").write_text(tests)
     if setup:
-        (root / "setup.cfg").write_text(setup, encoding="utf-8")
+        (root / "setup.cfg").write_text(setup)
     track(root)
     return root
 
@@ -381,7 +381,7 @@ def test_a_refused_pragma_and_a_tracked_copy_are_both_said(
 ) -> None:
     """Every refusal before anything runs, in one run (#2500)."""
     (tmp_path / "mutants").mkdir()
-    (tmp_path / "mutants" / "stale.txt").write_text("a copy\n", encoding="utf-8")
+    (tmp_path / "mutants" / "stale.txt").write_text("a copy\n")
     source = CALC.replace(
         "    return a + b\n", "    return a + b  # pragma: no mutate\n"
     )
@@ -406,7 +406,7 @@ def test_a_refusal_and_a_missing_pytest_are_both_said(
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "mutants").mkdir()
-    (repo / "mutants" / "stale.txt").write_text("a copy\n", encoding="utf-8")
+    (repo / "mutants" / "stale.txt").write_text("a copy\n")
     leg(plant(repo, "calc", CALC, CALC_TESTS, track=track))
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -439,7 +439,7 @@ def test_a_shard_runs_its_share_of_the_modules(
     """
     shard, mutants = row
     root = plant(tmp_path / "repo", "add", ADD, SHARED_TESTS, track=track)
-    (root / "pkg" / "sub.py").write_text(SUB, encoding="utf-8")
+    (root / "pkg" / "sub.py").write_text(SUB)
     track(root)
     leg(root, shard)
     status = mutants_python.main([])
@@ -447,7 +447,7 @@ def test_a_shard_runs_its_share_of_the_modules(
     assert status == 0, err
     said = f"{mutants} mutant(s), {mutants} killed, shard {shard}"
     assert out.endswith(f"audit:mutants: python: {said}\n")
-    tsv = (tmp_path / "summary" / "python.tsv").read_text(encoding="utf-8")
+    tsv = (tmp_path / "summary" / "python.tsv").read_text()
     assert tsv == f"{shard}\t{mutants}\t{mutants}\t0\t0\tshard\n"
 
 
@@ -493,7 +493,7 @@ def planted_chain(root: Path, tests: str, track: support.Track) -> Path:
 
     """
     plant(root, "chain", CHAIN, tests, track=track)
-    (root / "pkg" / "__main__.py").write_text(MAIN, encoding="utf-8")
+    (root / "pkg" / "__main__.py").write_text(MAIN)
     track(root)
     return root
 
@@ -517,7 +517,7 @@ def test_a_shard_whose_modules_hold_no_mutant_is_green_by_name(
     assert out.endswith(
         "audit:mutants: python: shard 1/3 holds none of the 1 mutant(s)\n"
     )
-    tsv = (tmp_path / "summary" / "python.tsv").read_text(encoding="utf-8")
+    tsv = (tmp_path / "summary" / "python.tsv").read_text()
     assert tsv == "1/3\t0\t0\t0\t0\tshard\n"
 
 
@@ -683,9 +683,8 @@ def test_no_configuration_skips_clean_by_name(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """No [mutmut] tracked: 0, the skip named, and a skipped row for the totals."""
-    summary = tmp_path / "summary"
     root = plant(tmp_path / "repo", "calc", CALC, CALC_TESTS, setup="", track=track)
-    leg(root)
+    leg(root, "1/2")
     status = mutants_python.main([])
     out = capfd.readouterr().out
     assert status == 0
@@ -693,7 +692,7 @@ def test_no_configuration_skips_clean_by_name(
         "audit:mutants: python: no mutmut configuration tracked"
         " (setup.cfg [mutmut]), skipped\n"
     )
-    assert not summary.exists()
+    assert (tmp_path / "summary" / "python.tsv").read_text() == "1/2\tskipped\n"
 
 
 @pytest.mark.parametrize(
@@ -749,13 +748,15 @@ def test_an_unknown_argument_is_a_usage_error(
     [
         ("belt.decoded.x_load_json__mutmut_3", ("belt.decoded", "load_json")),
         ("belt.findings.xǁReportǁadd__mutmut_1", ("belt.findings", "Report.add")),
+        ("belt.tracked.x__where__mutmut_2", ("belt.tracked", "_where")),
+        ("belt.m.xǁXmlǁ__init____mutmut_1", ("belt.m", "Xml.__init__")),
         ("not a mutant", ("not a mutant", "")),
     ],
 )
 def test_a_mutants_name_reads_as_its_module_and_function(
     name: str, where: tuple[str, str]
 ) -> None:
-    """Mutmut's mangled names, read back."""
+    """Mutmut's mangled names, read back: a leading underscore is the name's."""
     assert mutants_python.function_of(name) == where
 
 
@@ -765,3 +766,196 @@ def test_a_modules_pattern_reaches_none_of_a_submodules_mutants() -> None:
         "belt.release.x*",
         "belt.release.matrix.x*",
     ]
+
+
+@pytest.mark.parametrize("argv", [[], ["adopted"]], ids=["the leg", "adopted"])
+def test_a_setup_cfg_that_does_not_parse_is_red_by_name(
+    argv: list[str],
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The file named, then configparser's own words, in both commands."""
+    setup = "[mutmut]\n[mutmut]\n"
+    leg(plant(tmp_path, "calc", CALC, CALC_TESTS, setup=setup, track=track))
+    status = mutants_python.main(argv)
+    out, err = capfd.readouterr()
+    assert (status, out) == (RED, "")
+    assert err == (
+        "audit:mutants: python: setup.cfg does not parse: While reading from"
+        " '<string>' [line  2]: section 'mutmut' already exists\n"
+    )
+
+
+def test_a_section_naming_no_source_paths_is_red(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Nothing to mutate is refused by name, never a run of nothing."""
+    setup = "[mutmut]\npytest_add_cli_args_test_selection = tests/\n"
+    leg(plant(tmp_path, "calc", CALC, CALC_TESTS, setup=setup, track=track))
+    status = mutants_python.main([])
+    assert (status, capfd.readouterr()) == (
+        RED,
+        ("", "audit:mutants: python: setup.cfg [mutmut] names no source_paths\n"),
+    )
+
+
+def test_an_adopted_tree_with_no_pytest_is_red_by_name(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Nothing refused, and no pytest to run mutmut under: its remedy."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    leg(plant(repo, "calc", CALC, CALC_TESTS, track=track))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").symlink_to(support.tool("git"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    status = mutants_python.main([])
+    out, err = capfd.readouterr()
+    assert (status, out) == (RED, "")
+    assert err == (
+        "audit:mutants: python: pytest missing — the belt pins pipx:pytest;"
+        " run: mise install\n"
+    )
+
+
+def test_a_shard_that_holds_no_module_is_green_by_name(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """pkg, pkg.__main__ and pkg.chain: 4/4 holds none, and nothing runs."""
+    leg(planted_chain(tmp_path / "repo", CHAIN_TESTS, track), "4/4")
+    status = mutants_python.main([])
+    assert (status, capfd.readouterr()) == (
+        0,
+        ("audit:mutants: python: shard 4/4 holds none of the 3 module(s)\n", ""),
+    )
+    tsv = (tmp_path / "summary" / "python.tsv").read_text()
+    assert tsv == "4/4\t0\t0\t0\t0\tshard\n"
+    assert not (tmp_path / "repo" / "mutants").exists()
+
+
+def test_mutmut_runs_the_shards_modules_and_lists_every_mutant(
+    tmp_path: Path,
+    leg: Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """2/2 of pkg, pkg.add and pkg.sub runs pkg.add's mutants alone.
+
+    The list is every mutant mutmut generated, killed ones included.
+    """
+    called: list[tuple[str, ...]] = []
+
+    def recorded(_venv: str, *args: str) -> subprocess.CompletedProcess[str]:
+        called.append(args)
+        out = "    pkg.add.x_add__mutmut_1: killed\n"
+        return subprocess.CompletedProcess(["mutmut", *args], 0, out, "")
+
+    monkeypatch.setattr(mutants_python, "mutmut", recorded)
+    root = plant(tmp_path / "repo", "add", ADD, SHARED_TESTS, track=track)
+    (root / "pkg" / "sub.py").write_text(SUB)
+    track(root)
+    leg(root, "2/2")
+    status = mutants_python.main([])
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert called == [("run", "pkg.add.x*"), ("results", "--all", "true")]
+    assert out == "audit:mutants: python: 1 mutant(s), 1 killed, shard 2/2\n"
+
+
+def test_the_help_is_argparses(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--help` names the command, what it does and its one verb."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        mutants_python.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt mutants-python [-h] {adopted} ...\n\n"
+            "Run this shard's Python mutants\n\n"
+            "positional arguments:\n"
+            "  {adopted}\n"
+            "    adopted   print whether the tree adopted mutation\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "paths"),
+    [
+        pytest.param("pkg/", ["pkg/"], id="one"),
+        pytest.param("\npkg/\nmy lib/", ["pkg/", "my lib/"], id="a line each"),
+        pytest.param("['pkg/', 'lib/']", ["['pkg/', 'lib/']"], id="a list is a path"),
+    ],
+)
+def test_source_paths_are_read_one_a_line_as_mutmut_reads_them(
+    value: str, paths: list[str]
+) -> None:
+    """Each line whole, blank ones dropped; no list syntax is mutmut's."""
+    assert mutants_python.source_paths({"source_paths": value}) == paths
+
+
+@pytest.mark.parametrize(
+    ("path", "module"),
+    [
+        ("pkg/add.py", "pkg.add"),
+        ("pkg/__init__.py", "pkg"),
+        ("belt/release/__init__.py", "belt.release"),
+        ("belt/release/matrix.py", "belt.release.matrix"),
+    ],
+)
+def test_a_files_module_is_its_dotted_path(path: str, module: str) -> None:
+    """A package's `__init__` is the package, at any depth."""
+    assert mutants_python.module_of(path) == module
+
+
+def test_every_outcome_that_is_not_a_kill_is_named() -> None:
+    """A survivor by its function; any other outcome by its status."""
+    judged = {
+        "pkg.a.x_f__mutmut_1": "survived",
+        "pkg.a.x_f__mutmut_2": "killed",
+        "pkg.a.x_g__mutmut_1": "suspicious",
+        "pkg.a.x_g__mutmut_2": "no tests",
+    }
+    assert mutants_python.verdict(judged) == [
+        ("pkg.a.f", "1 mutant(s) survived", ["pkg.a.x_f__mutmut_1"]),
+        (
+            "",
+            "1 mutant(s) no tests: no test reaches them in process",
+            ["pkg.a.x_g__mutmut_2"],
+        ),
+        (
+            "",
+            "1 mutant(s) suspicious: an outcome that is not a kill",
+            ["pkg.a.x_g__mutmut_1"],
+        ),
+    ]
+
+
+def test_the_summary_directory_is_made_and_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every parent it lacks is made; one already there is written into."""
+    folder = tmp_path / "a" / "b"
+    monkeypatch.setenv("MUTANTS_SUMMARY_DIR", str(folder))
+    mutants_python.summary("1/2", "skipped")
+    mutants_python.summary("1/2", "0\t0\t0\t0\tshard")
+    assert (folder / "python.tsv").read_text() == "1/2\t0\t0\t0\t0\tshard\n"

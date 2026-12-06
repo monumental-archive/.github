@@ -178,6 +178,16 @@ def children(lines: list[str], span: Span) -> dict[str, Span]:
     return blocks(lines, indent_of(lines[first]), start, end)
 
 
+def under(lines: list[str], spans: dict[str, Span], key: str) -> dict[str, Span]:
+    """Map the keys of the mapping that is `key`'s body.
+
+    Returns:
+        key -> span, empty when `spans` has no `key`.
+
+    """
+    return children(lines, spans[key]) if key in spans else {}
+
+
 def publish_calls(path: pathlib.Path) -> list[dict[str, str]]:
     """Read the `with:` scalars of each job in a workflow calling publish.yml.
 
@@ -185,18 +195,14 @@ def publish_calls(path: pathlib.Path) -> list[dict[str, str]]:
         One input map per calling job.
 
     """
-    lines = path.read_text(encoding="utf-8").splitlines()
-    top = blocks(lines, 0, 0, len(lines))
-    if "jobs" not in top:
-        return []
+    lines = path.read_text().splitlines()
     calls = []
-    for job in children(lines, top["jobs"]).values():
+    for job in under(lines, blocks(lines, 0, 0, len(lines)), "jobs").values():
         keys = children(lines, job)
-        uses = COMMENT.sub("", keys.get("uses", (0, 0, ""))[2]).strip(" '\"")
-        if not PUBLISH_USES.match(uses):
-            continue
-        with_keys = children(lines, keys["with"]) if "with" in keys else {}
-        calls.append({key: span[2] for key, span in with_keys.items()})
+        uses = COMMENT.sub("", keys["uses"][2]) if "uses" in keys else ""
+        if PUBLISH_USES.match(uses.strip(" '\"")):
+            inputs = under(lines, keys, "with")
+            calls.append({key: span[2] for key, span in inputs.items()})
     return calls
 
 
@@ -210,14 +216,12 @@ def canon_defaults(path: pathlib.Path) -> dict[str, str]:
         UnreadableError: an input is absent or carries no plain default.
 
     """
-    lines = path.read_text(encoding="utf-8").splitlines()
-    top = blocks(lines, 0, 0, len(lines))
-    trigger = children(lines, top.get("on", (0, 0, "")))
-    call = children(lines, trigger.get("workflow_call", (0, 0, "")))
-    inputs = children(lines, call.get("inputs", (0, 0, "")))
+    lines = path.read_text().splitlines()
+    trigger = under(lines, blocks(lines, 0, 0, len(lines)), "on")
+    inputs = under(lines, under(lines, trigger, "workflow_call"), "inputs")
     out: dict[str, str] = {}
     for name in CLASS_INPUT.values():
-        spec = children(lines, inputs[name]) if name in inputs else {}
+        spec = under(lines, inputs, name)
         if "default" not in spec:
             msg = f"{path}: no default declared for input {name}"
             raise UnreadableError(msg)
@@ -238,8 +242,11 @@ def targets_of(
             target no runner platform is known for.
 
     """
-    raw_classes = inputs.get("classes", "")
-    classes = scalar(raw_classes, f"{wf} classes").split(",") if raw_classes else []
+    classes = (
+        scalar(inputs["classes"], f"{wf} classes").split(",")
+        if "classes" in inputs
+        else []
+    )
     out = []
     for cls in (c.strip() for c in classes):
         name = CLASS_INPUT.get(cls)
@@ -290,7 +297,7 @@ def configured(path: pathlib.Path) -> dict[str, Rows]:
         TOML, or whose `tools` is not a table, is refused by `decoded`.
 
     """
-    doc = load_toml(path.read_text(encoding="utf-8"))
+    doc = load_toml(path.read_bytes())
     tools = as_object(doc.get("tools", {}), "tools")
     out: dict[str, Rows] = {}
     for tool, value in tools.items():
@@ -326,7 +333,7 @@ def installs_on(rows: Rows, version: str, key: str) -> bool:
     restrictions = [r[1] for r in match]
     if not restrictions or any(r is None for r in restrictions):
         return True
-    os_name, _, arch = key.partition("-")
+    os_name, arch = key.split("-")
     allowed = {o for r in restrictions if r for o in r}
     return bool(allowed & {os_name, f"{os_name}-{arch}", f"{os_name}/{arch}"})
 
@@ -340,7 +347,7 @@ def lock_entries(path: pathlib.Path) -> list[tuple[str, str, set[str]]]:
         `decoded`, naming which.
 
     """
-    data = load_toml(path.read_text(encoding="utf-8"))
+    data = load_toml(path.read_bytes())
     out: list[tuple[str, str, set[str]]] = []
     for tool, entries in as_object(data.get("tools", {}), "tools").items():
         listed: list[object] = entries if is_array(entries) else [entries]
@@ -357,20 +364,23 @@ def lock_entries(path: pathlib.Path) -> list[tuple[str, str, set[str]]]:
 
 
 def report(
-    lock: pathlib.Path, platforms: dict[str, list[str]], missing: dict[str, list[str]]
+    lock: pathlib.Path,
+    platforms: dict[str, list[str]],
+    missing: dict[str, list[tuple[str, str]]],
 ) -> None:
     """Print the missing entries, their sources and the resolve commands."""
     detail: list[str] = []
     for key in sorted(missing):
-        detail.append(f"{key}: {' '.join(missing[key])}")
+        entries = " ".join(f"{tool}@{version}" for tool, version in missing[key])
+        detail.append(f"{key}: {entries}")
         detail.extend(f"  declared by {source}" for source in platforms[key])
     detail += [
         "each binary leg runs `mise install --locked` on its target's own runner",
         "and fails there, after the tag is minted (#810). Resolve them with:",
     ]
     for key in sorted(missing):
-        tools = sorted({t.rsplit("@", 1)[0] for t in missing[key]})
-        detail.append(f"  mise lock --platform {key} {' '.join(tools)}")
+        tools = " ".join(sorted({tool for tool, _ in missing[key]}))
+        detail.append(f"  mise lock --platform {key} {tools}")
     findings.finding("", f"{lock} lacks platforms the release builds on:", detail)
 
 
@@ -441,11 +451,11 @@ def covered(
         return 2
     tools, locked = documents
     entries = [e for e in locked if e[0] in tools]
-    missing: dict[str, list[str]] = {}
+    missing: dict[str, list[tuple[str, str]]] = {}
     for tool, version, keys in entries:
         for key in sorted(platforms):
             if key not in keys and installs_on(tools[tool], version, key):
-                missing.setdefault(key, []).append(f"{tool}@{version}")
+                missing.setdefault(key, []).append((tool, version))
     if missing:
         report(lock, platforms, missing)
         return 1
@@ -467,16 +477,19 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--defaults", required=True, type=pathlib.Path)
     parser.add_argument("--config", type=pathlib.Path)
     parser.add_argument("--lock", type=pathlib.Path)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     # The listing is read whole first, so the writer is never cut off by
     # a skip below.
     workflows = [pathlib.Path(path) for path in stdin_paths()]
-    found = located(NAME) if args.config is None or args.lock is None else None
-    if found is not None:
-        args.config, args.lock = found
-    if args.config is None or args.lock is None:
-        return 0
     config, lock = args.config, args.lock
+    if config is None or lock is None:
+        found = located(NAME)
+        if found is None:
+            return 0
+        config, lock = found
     try:
         platforms, stubs = declared(workflows, canon_defaults(args.defaults))
     except UnreadableError as err:

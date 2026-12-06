@@ -677,5 +677,7 @@ def test_the_lint_and_the_audit_read_one_list(task: str) -> None:
 @pytest.mark.parametrize("key", ["aqua:suzuki-shunsuke/pinact", "zizmor"])
 def test_a_top_level_action_alone_installs_pinact_and_zizmor(key: str) -> None:
     """A tree whose only action file is actions/x/action.yml."""
-    reasons = gate_tools.needed(gate_tools.load_table(), ["actions/x/action.yml"])
+    reasons = gate_tools.needed(
+        gate_tools.load_table(), ["actions/x/action.yml"], "", set()
+    )
     assert reasons[key] == "needed: actions/x/action.yml is tracked"

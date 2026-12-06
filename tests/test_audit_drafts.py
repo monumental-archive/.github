@@ -455,15 +455,15 @@ ENDPOINT = "repos/example/canon/releases"
 class Forge:
     """A stand-in for `forge.gh`: the calls it saw, one fixed answer."""
 
-    def __init__(self, status: int, stdout: str) -> None:
+    def __init__(self, status: int, stdout: bytes) -> None:
         """Answer every call with this status and output."""
         self.status = status
         self.stdout = stdout
         self.calls: list[tuple[str, ...]] = []
 
     def gh(
-        self, *args: str, capture: bool = True, stdin: str | None = None
-    ) -> subprocess.CompletedProcess[str]:
+        self, *args: str, capture: bool = True, stdin: bytes | None = None
+    ) -> subprocess.CompletedProcess[bytes]:
         """Record the call; answer it.
 
         Returns:
@@ -472,10 +472,10 @@ class Forge:
         """
         del capture, stdin
         self.calls.append(args)
-        return subprocess.CompletedProcess(list(args), self.status, self.stdout, "")
+        return subprocess.CompletedProcess(list(args), self.status, self.stdout, b"")
 
 
-def answer(monkeypatch: pytest.MonkeyPatch, status: int, stdout: str) -> Forge:
+def answer(monkeypatch: pytest.MonkeyPatch, status: int, stdout: bytes) -> Forge:
     """Stand a Forge in for `forge.gh`.
 
     Returns:
@@ -489,7 +489,7 @@ def answer(monkeypatch: pytest.MonkeyPatch, status: int, stdout: str) -> Forge:
 
 def test_a_listing_is_read_whole_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
     """One paginated, slurped call; every page's objects, in order."""
-    stand_in = answer(monkeypatch, 0, '[[{"a": 1}], [{"b": 2}, {"c": 3}]]')
+    stand_in = answer(monkeypatch, 0, b'[[{"a": 1}], [{"b": 2}, {"c": 3}]]')
     got = audit_drafts.listed(ENDPOINT)
     want: list[dict[str, object]] = [{"a": 1}, {"b": 2}, {"c": 3}]
     assert got == want
@@ -500,14 +500,14 @@ def test_a_listing_is_read_whole_every_page(monkeypatch: pytest.MonkeyPatch) -> 
 @pytest.mark.parametrize(
     ("status", "stdout", "cause"),
     [
-        pytest.param(1, "", None, id="the call failed"),
-        pytest.param(0, "{}", f"{ENDPOINT} is not a list", id="not a list"),
-        pytest.param(0, "[1]", f"{ENDPOINT} is not a list", id="a page not a list"),
-        pytest.param(0, "[[1]]", f"{ENDPOINT} is not an object", id="an item"),
+        pytest.param(1, b"", None, id="the call failed"),
+        pytest.param(0, b"{}", f"{ENDPOINT} is not a list", id="not a list"),
+        pytest.param(0, b"[1]", f"{ENDPOINT} is not a list", id="a page not a list"),
+        pytest.param(0, b"[[1]]", f"{ENDPOINT} is not an object", id="an item"),
     ],
 )
 def test_an_unreadable_listing_is_blind_naming_it(
-    monkeypatch: pytest.MonkeyPatch, status: int, stdout: str, cause: str | None
+    monkeypatch: pytest.MonkeyPatch, status: int, stdout: bytes, cause: str | None
 ) -> None:
     """Every refusal names the endpoint, and the decoder's own words name it."""
     answer(monkeypatch, status, stdout)
@@ -552,7 +552,7 @@ def test_the_probe_asks_for_a_marked_draft_by_name(
     """The create call, every argument: a draft, its name, its marked body."""
     calls: list[tuple[str, ...]] = []
 
-    def api(what: str, *args: str, stdin: str | None = None) -> str:
+    def api(what: str, *args: str, stdin: bytes | None = None) -> str:
         del stdin
         calls.append((what, *args))
         return "4242"

@@ -34,6 +34,9 @@ WHY = "  an exclusion records a mutant the suite cannot kill; say why at the sit
         ("# pragma: no mutate block", "block"),
         ("# pragma: no mutate: start, why", "start"),
         ("# pragma: no mutate end", "end"),
+        ("# pragma: no mutate: start, why, and more", "start"),
+        ("# pragma: no mutate block -- not no mutate", "block"),
+        ("# pragma: no mutate Xblock", "Xblock"),
     ],
 )
 def test_the_word_is_read_as_mutmut_reads_it(comment: str, word: str) -> None:
@@ -47,6 +50,11 @@ def test_the_word_is_read_as_mutmut_reads_it(comment: str, word: str) -> None:
         pytest.param("# pragma: no mutate -- the fixture's width", None, id="reasoned"),
         pytest.param("# pragma: no mutate", NO_REASON, id="no reason"),
         pytest.param("# pragma: no mutate --   ", NO_REASON, id="an empty reason"),
+        pytest.param(
+            "# pragma: no mutate -- no mutate, said again", None, id="said again"
+        ),
+        pytest.param("# pragma: no mutate -- why -- ", None, id="a dash in the reason"),
+        pytest.param("# pragma: no mutate --  -- why", None, id="a dash first"),
         pytest.param(
             "# pragma: no mutate block -- why",
             f"# pragma: no mutate block — {LINE_ONLY}",
@@ -69,6 +77,51 @@ def test_each_pragma_is_judged(comment: str, refused: str | None) -> None:
     assert mp.refusal(comment) == refused
 
 
+def test_a_refused_pragma_alone_is_red(
+    tmp_path: Path,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """One file, one pragma with no reason: named, exit 1."""
+    as_task(TASK)
+    path = tmp_path / "f.py"
+    path.write_text("x = 1  # pragma: no mutate\n")
+    status = mp.main([str(path)])
+    _out, err = capfd.readouterr()
+    assert (status, err) == (1, f"{TASK}: {path}:1: {NO_REASON}\n{WHY}")
+
+
+def test_an_unreadable_file_alone_is_red(
+    tmp_path: Path,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A file the tokenizer cannot read is a site nobody checked: exit 1."""
+    as_task(TASK)
+    path = tmp_path / "gone.py"
+    status = mp.main([str(path)])
+    _out, err = capfd.readouterr()
+    assert status == 1
+    assert err.startswith(f"{TASK}: {path}: could not tokenize: "), err
+
+
+def test_the_help_names_the_command_and_its_files(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, for `belt mutation-pragmas FILE...`."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        mp.main(["--help"])
+    out, _err = capfd.readouterr()
+    assert ended.value.code == 0
+    assert out == (
+        "usage: belt mutation-pragmas [-h] [FILE ...]\n\n"
+        "Judge every pragma comment in the named files\n\n"
+        "positional arguments:\n  FILE\n\n"
+        "options:\n  -h, --help  show this help message and exit\n"
+    )
+
+
 def test_a_pragma_in_a_string_is_not_a_site(
     tmp_path: Path,
     as_task: Callable[[str], None],
@@ -77,7 +130,7 @@ def test_a_pragma_in_a_string_is_not_a_site(
     """A fixture's planted pragma text is string, not comment."""
     as_task(TASK)
     path = tmp_path / "f.py"
-    path.write_text('X = "# pragma: no mutate block"\n', encoding="utf-8")
+    path.write_text('X = "# pragma: no mutate block"\n')
     status = mp.main([str(path)])
     _out, err = capfd.readouterr()
     assert (status, err) == (0, "")
@@ -93,7 +146,7 @@ def test_invalid_utf8_is_named_and_the_rest_read(
     bad = tmp_path / "bad.py"
     bad.write_bytes(b"\r\xc2\x80")
     good = tmp_path / "good.py"
-    good.write_text("x = 1  # pragma: no mutate\n", encoding="utf-8")
+    good.write_text("x = 1  # pragma: no mutate\n")
     status = mp.main([str(bad), str(good)])
     _out, err = capfd.readouterr()
     assert status == 1

@@ -105,7 +105,9 @@ class RefusedError(Exception):
 
     def __init__(self, status: int = EXIT_RED) -> None:
         """Carry the status the run exits with."""
-        super().__init__(status)
+        super().__init__(
+            status,  # pragma: no mutate -- no caller reads args, each reads .status
+        )
         self.status = status
 
 
@@ -247,18 +249,20 @@ def ready_to_measure(env: Mapping[str, str]) -> None:
         raise RefusedError
 
 
-def runs_of(crates: tuple[gate_surface.Crate, ...], only: str) -> list[Run]:
-    """List the suites this invocation owes, every crate at each major.
+def runs_of(
+    crates: tuple[gate_surface.Crate, ...], majors: tuple[int, ...]
+) -> list[Run]:
+    """List the suites this invocation owes, every crate at each major owed.
 
     Returns:
-        One Run per crate and major, `only` alone where it is named.
+        One Run per crate and major it declares among `majors`.
 
     """
     return [
         Run(dir=crate.dir, crate=crate.name, major=major)
         for crate in crates
         for major in crate.majors
-        if not only or str(major) == only
+        if major in majors
     ]
 
 
@@ -509,17 +513,22 @@ def alone(run: Run, env: Mapping[str, str], *, measured: bool) -> None:
     raise RefusedError(done.returncode)
 
 
-def side_by_side(
-    runs: list[Run],
-    envs: list[dict[str, str]],
-    logs: Path,
-    *,
-    measured: bool,
-) -> None:
+def every_suite(prepared: list[tuple[Run, dict[str, str]]], *, measured: bool) -> None:
+    """Run the suites owed: one in the foreground, several side by side.
+
+    A suite that fails raises RefusedError, named, through this.
+    """
+    if len(prepared) == 1:
+        alone(*prepared[0], measured=measured)
+    else:
+        side_by_side(prepared, measured=measured)
+
+
+def side_by_side(prepared: list[tuple[Run, dict[str, str]]], *, measured: bool) -> None:
     """Run every suite at once, each with its own log.
 
     Their Postgres is already separate: a data directory and a port per
-    major.
+    major. The logs are scratch, removed once the failed ones are shown.
 
     Raises:
         RefusedError: any suite failed; each failed one's log is printed.
@@ -527,7 +536,8 @@ def side_by_side(
     """
     started: list[tuple[Run, subprocess.Popen[bytes]]] = []
     with contextlib.ExitStack() as stack:
-        for run, env in zip(runs, envs, strict=True):
+        logs = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        for run, env in prepared:
             print(f"{LABEL}: {run.dir} at pg{run.major} (concurrent)", flush=True)
             log = stack.enter_context((logs / f"pg{run.major}.log").open("wb"))
             child = subprocess.Popen(
@@ -535,17 +545,17 @@ def side_by_side(
             )
             started.append((run, child))
         failed = [run for run, child in started if child.wait() != 0]
-    for run in failed:
-        sys.stderr.write(
-            f"---- {LABEL}: pg{run.major} failed; its output follows ----\n"
-        )
-        sys.stderr.write((logs / f"pg{run.major}.log").read_text(errors="replace"))
-        if measured:
-            writer.finding(
-                "",
-                f"{run.dir} at pg{run.major} failed — a suite that does not pass"
-                " measures nothing",
+        for run in failed:
+            sys.stderr.write(
+                f"---- {LABEL}: pg{run.major} failed; its output follows ----\n"
             )
+            sys.stderr.write((logs / f"pg{run.major}.log").read_text(errors="replace"))
+            if measured:
+                writer.finding(
+                    "",
+                    f"{run.dir} at pg{run.major} failed — a suite that does not pass"
+                    " measures nothing",
+                )
     if failed:
         writer.finding("", "failed at:" + "".join(f" pg{run.major}" for run in failed))
         raise RefusedError
@@ -563,7 +573,7 @@ def reports_dir(stack: contextlib.ExitStack, env: Mapping[str, str]) -> Path:
         The directory, made.
 
     """
-    named = env.get("ORG_COVERAGE_REPORTS", "")
+    named = env.get("ORG_COVERAGE_REPORTS")
     if not named:
         return Path(stack.enter_context(tempfile.TemporaryDirectory()))
     Path(named).mkdir(parents=True, exist_ok=True)
@@ -609,15 +619,16 @@ def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
     measured = measure or floor
     if measured:
         ready_to_measure(env)
-    only = env.get("ORG_PGRX_MAJOR", "")
+    only = env.get("ORG_PGRX_MAJOR")
     if only and only not in declared.split(","):
         writer.finding("", f"asked for pg{only}; the crate declares [{declared}]")
         raise RefusedError
+    majors = (int(only),) if only else plan.declared
     return Owed(
         cargo=cargo,
         plan=plan,
-        runs=tuple(runs_of(plan.crates, only)),
-        majors=(int(only),) if only else plan.declared,
+        runs=tuple(runs_of(plan.crates, majors)),
+        majors=majors,
         floor=floor,
         measured=measured,
     )
@@ -659,28 +670,25 @@ def execute(job: Owed, base: Mapping[str, str], env: Mapping[str, str]) -> list[
     lines: list[str] = []
     runs = list(job.runs)
     root = job.plan.root
-    with contextlib.ExitStack() as stack:
-        reports = reports_dir(stack, env) if job.measured else Path()
-        if job.measured:
-            envs = [measured_env(run, root, base) for run in runs]
-        else:
-            envs = [plain_env(r, root, base, apart=len(runs) > 1) for r in runs]
-        if len(runs) == 1:
-            alone(runs[0], envs[0], measured=job.measured)
-        else:
-            logs = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-            side_by_side(runs, envs, logs, measured=job.measured)
-        if job.measured:
-            lines = [
-                figure(run, one, reports) for run, one in zip(runs, envs, strict=True)
-            ]
+    if job.measured:
+        with contextlib.ExitStack() as stack:
+            reports = reports_dir(stack, env)
+            prepared = [(run, measured_env(run, root, base)) for run in runs]
+            every_suite(prepared, measured=True)
+            lines = [figure(run, one, reports) for run, one in prepared]
             hold(lines, runs, floor=job.floor)
             keep(lines, reports)
+    else:
+        apart = len(runs) > 1
+        every_suite(
+            [(run, plain_env(run, root, base, apart=apart)) for run in runs],
+            measured=False,
+        )
     if len(runs) == 1:
         print(f"{LABEL}: 1 suite run: {runs[0].dir}(pg{runs[0].major})")
-        return lines
-    tested = "".join(f" {run.dir}(pg{run.major})" for run in runs)
-    print(f"{LABEL}: {len(runs)} suite run(s):{tested}")
+    else:
+        tested = "".join(f" {run.dir}(pg{run.major})" for run in runs)
+        print(f"{LABEL}: {len(runs)} suite run(s):{tested}")
     return lines
 
 

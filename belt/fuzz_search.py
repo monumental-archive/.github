@@ -69,7 +69,7 @@ def budget() -> int:
 
 def unknown(target: str, what: str) -> None:
     """Say that FUZZ_TARGET names no target the task can find."""
-    package = os.environ.get("FUZZ_PACKAGE", "")
+    package = os.environ.get("FUZZ_PACKAGE")
     where = f" in '{package}'" if package else ""
     findings.finding(
         "",
@@ -95,7 +95,7 @@ def stage_dir() -> Path:
         when it is unset or empty.
 
     """
-    named = os.environ.get("ORG_FUZZ_CANDIDATES", "")
+    named = os.environ.get("ORG_FUZZ_CANDIDATES")
     if not named:
         return Path(tempfile.mkdtemp())
     Path(named).mkdir(parents=True, exist_ok=True)
@@ -145,14 +145,13 @@ def teed(
     """
     start = time.monotonic()
     with (
-        log.open("w", encoding="utf-8") as out,
+        log.open("w") as out,
         subprocess.Popen(
             argv,
             cwd=cwd,
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
             errors="replace",
         ) as run,
     ):
@@ -178,10 +177,13 @@ def last_new_rust(log: str) -> int | None:
     return int(stamps[-1]) if stamps else None
 
 
-# A Go search's progress line: the last `elapsed: <duration>,` and the
-# last `new interesting: <count>` on it.
-ELAPSED = re.compile(r".*elapsed: ([^,]*)")
-INTERESTING = re.compile(r".*new interesting: ([0-9]*)")
+# A Go search's progress line, `fuzz: elapsed: <duration>, …, new
+# interesting: <count> …`: its last such duration and count.
+PROGRESS = re.compile(r".*fuzz: elapsed: ([^,]*),.*new interesting: ([0-9]+)")
+
+# A Go duration's parts, each a number and its unit.
+PART = re.compile(r"([\d.]+)([hms])")
+UNIT = {"h": 3600, "m": 60, "s": 1}
 
 
 def seconds(duration: str) -> int:
@@ -191,16 +193,8 @@ def seconds(duration: str) -> int:
         The whole seconds.
 
     """
-    total = 0.0
-    number = ""
-    for c in duration:
-        if c.isdecimal() or c == ".":
-            number += c
-            continue
-        value = float(number) if number else 0.0
-        total += {"h": 3600, "m": 60, "s": 1}.get(c, 0) * value
-        number = ""
-    return int(total)
+    parts = PART.finditer(duration)
+    return int(sum(float(str(part[1])) * UNIT[str(part[2])] for part in parts))
 
 
 def last_new_go(log: str) -> int | None:
@@ -213,16 +207,14 @@ def last_new_go(log: str) -> int | None:
     """
     last = None
     seen = 0
-    for line in log.splitlines():
-        elapsed = ELAPSED.match(line)
-        count = INTERESTING.match(line)
-        if "fuzz: elapsed: " not in line or elapsed is None or count is None:
+    for progress in map(PROGRESS.match, log.splitlines()):
+        if progress is None:
             continue
-        found = int(str(count.group(1)) or 0)
+        found = int(str(progress.group(2)))
         if found <= seen:
             continue
         seen = found
-        last = seconds(str(elapsed.group(1)))
+        last = seconds(str(progress.group(1)))
     return last
 
 
@@ -237,7 +229,7 @@ def failure_lines_rust(log: str) -> list[str]:
     """
     quoted: list[str] = []
     for stamped in log.splitlines():
-        line = re.sub(r"^[0-9]+ ", "", stamped, count=1)
+        line = re.sub(r"^[0-9]+ ", "", stamped)
         if not quoted and "panicked at" not in line and "ERROR: " not in line:
             continue
         quoted.append(line)
@@ -299,12 +291,12 @@ def timing(last: int | None, budget: int) -> str:
 def summary(line: str) -> None:
     """Print one line of the run's summary, and append it to ORG_FUZZ_SUMMARY."""
     print(line, flush=True)
-    named = os.environ.get("ORG_FUZZ_SUMMARY", "")
+    named = os.environ.get("ORG_FUZZ_SUMMARY")
     if not named:
         return
     try:
         Path(named).parent.mkdir(parents=True, exist_ok=True)
-        with Path(named).open("a", encoding="utf-8") as out:
+        with Path(named).open("a") as out:
             out.write(f"{line}\n")
     except OSError:
         findings.finding("", f"could not write the summary to {named}")
@@ -326,16 +318,14 @@ def proposed(directory: str, dest: Path) -> list[str] | None:
 
     """
     there = subprocess.run(
-        [tracked.GIT, "rev-parse", "-q", "--verify", f"{PROPOSAL}^{{commit}}"],
+        ["git", "rev-parse", "--verify", f"{PROPOSAL}^{{commit}}"],
         capture_output=True,
-        check=False,
     )
     if there.returncode != 0:
         return []
     listing = subprocess.run(
-        [tracked.GIT, "ls-tree", "-z", "--full-tree", PROPOSAL, "--", f"{directory}/"],
+        ["git", "ls-tree", "-z", "--full-tree", PROPOSAL, "--", f"{directory}/"],
         capture_output=True,
-        check=False,
     )
     if listing.returncode != 0:
         findings.finding(
@@ -367,9 +357,7 @@ def _blob(oid: str, to: Path) -> bool:
         Whether git read it and the file was written.
 
     """
-    blob = subprocess.run(
-        [tracked.GIT, "cat-file", "blob", oid], capture_output=True, check=False
-    )
+    blob = subprocess.run(["git", "cat-file", "blob", oid], capture_output=True)
     if blob.returncode != 0:
         return False
     try:
@@ -378,16 +366,6 @@ def _blob(oid: str, to: Path) -> bool:
     except OSError:
         return False
     return True
-
-
-def name_order(file: Path) -> str:
-    """Order candidates by name, then by path.
-
-    Returns:
-        The key: the name and the path, tab-separated.
-
-    """
-    return f"{file.name}\t{file}"
 
 
 def select(
@@ -399,7 +377,8 @@ def select(
 ) -> tuple[str, str, int] | None:
     """Keep the candidates that raise the figure (#1897 item 2).
 
-    `measure` takes the figure of `corpus` as it is. Measured once as
+    `measure` takes the figure of `corpus` as it is. The candidates
+    are files of one directory, the search's finds. Measured once as
     found, then with each candidate added in name order: a candidate
     whose figure is strictly higher is kept, handed to `keep` (which
     stages it), and stays in `corpus` for the next one's measurement;
@@ -425,7 +404,7 @@ def select(
     kept = 0
     added: list[Path] = []
     try:
-        for file in sorted(candidates, key=name_order):
+        for file in sorted(candidates):
             into = corpus / file.name
             if into.exists():
                 continue

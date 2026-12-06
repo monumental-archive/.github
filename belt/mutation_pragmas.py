@@ -67,7 +67,7 @@ def word(comment: str) -> str:
 
     """
     rest = comment.partition("no mutate")[2].strip()
-    words = rest.lstrip(": ").split(",", 1)[0].split()
+    words = rest.lstrip(": ").partition(",")[0].split()
     return words[0] if words else ""
 
 
@@ -84,8 +84,8 @@ def refusal(comment: str) -> str | None:
             f"# pragma: no mutate {said} — only the line form exists;"
             " mark each line, with its reason"
         )
-    rest = comment.partition("no mutate")[2]
-    if REASON not in rest or not rest.split(REASON, 1)[1].strip():
+    reason = comment.partition("no mutate")[2].partition(REASON)[2]
+    if not reason.strip():
         return "# pragma: no mutate with no reason — write it after ' -- '"
     return None
 
@@ -108,7 +108,10 @@ def main(argv: list[str]) -> int:
         description="Judge every pragma comment in the named files",
     )
     parser.add_argument("files", nargs="*", metavar="FILE")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     status = 0
     for name in args.files:
         try:

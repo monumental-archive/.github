@@ -109,8 +109,9 @@ EXIT_RED = 1
 EXIT_USAGE = 2
 # One result line of `mutmut results --all true`.
 RESULT = re.compile(r"\s*(\S+): (.+)")
-# A mutant's name: its module, its mangled function, its number.
-MUTANT = re.compile(r"(?P<module>.+)\.x(?P<function>[^.]+)__mutmut_(?P<n>[0-9]+)")
+# A mutant's name: its module, then mutmut's key for its function
+# (`x_<function>`, or `xǁ<class>ǁ<method>`), then its number.
+MUTANT = re.compile(r"(?P<module>.+)\.x[_ǁ](?P<function>[^.]+)__mutmut_[0-9]+")
 
 # Run in mutmut's own process: the belt's policy added to the
 # repository's configuration, the tree the belt package sits in at the
@@ -141,7 +142,7 @@ class AdoptionError(ValueError):
     """The repository's mutmut configuration cannot be read as the leg needs."""
 
 
-def configuration(root: Path) -> tuple[str, dict[str, str]] | None:
+def configuration() -> tuple[str, dict[str, str]] | None:
     """Read the repository's tracked `setup.cfg` [mutmut] section.
 
     Returns:
@@ -152,11 +153,11 @@ def configuration(root: Path) -> tuple[str, dict[str, str]] | None:
         AdoptionError: the file does not parse.
 
     """
-    if not has(SETUP, root=root):
+    if not has(SETUP):
         return None
     parser = configparser.ConfigParser()
     try:
-        parser.read_string((root / SETUP).read_text(encoding="utf-8"))
+        parser.read_string(Path(SETUP).read_text())
     except (OSError, configparser.Error) as bad:
         msg = f"{SETUP} does not parse: {bad}"
         raise AdoptionError(msg) from bad
@@ -166,15 +167,17 @@ def configuration(root: Path) -> tuple[str, dict[str, str]] | None:
 
 
 def source_paths(keys: dict[str, str]) -> list[str]:
-    """Read what the repository mutates.
+    """Read what the repository mutates, as mutmut 3.8.1 reads it.
+
+    The value is a list one path a line: configparser has stripped
+    each line, and mutmut drops the empty ones and keeps each other
+    line whole.
 
     Returns:
-        Each source path, as mutmut reads the list (one per line).
+        Each source path.
 
     """
-    raw = keys.get("source_paths", "")
-    words = raw.strip("[]").replace(",", "\n").split("\n")
-    return [w.strip().strip("'\"") for w in words if w.strip().strip("'\"")]
+    return [line for line in keys.get("source_paths", "").split("\n") if line]
 
 
 def module_of(path: str) -> str:
@@ -188,17 +191,6 @@ def module_of(path: str) -> str:
     if parts[-1] == "__init__":
         parts.pop()
     return ".".join(parts)
-
-
-def population(root: Path, sources: list[str]) -> list[str]:
-    """List the modules mutmut mutates, sorted.
-
-    Returns:
-        The dotted name of every tracked `.py` under the source paths.
-
-    """
-    files = tracked(*(f"{s.rstrip('/')}/*.py" for s in sources), root=root)
-    return sorted({module_of(f) for f in files})
 
 
 def patterns(modules: list[str]) -> list[str]:
@@ -226,7 +218,7 @@ def function_of(name: str) -> tuple[str, str]:
         return name, ""
     module = typed_std.required(found, "module")
     function = typed_std.required(found, "function")
-    return module, function.lstrip("_ǁ").replace("ǁ", ".")
+    return module, function.replace("ǁ", ".")
 
 
 def listed(text: str) -> dict[str, str]:
@@ -263,7 +255,6 @@ def verdict(judged: dict[str, str]) -> list[tuple[str, str, list[str]]]:
         mutants it names, survivors by module and function.
 
     """
-    out: list[tuple[str, str, list[str]]] = []
     survivors: dict[str, list[str]] = defaultdict(list)
     others: dict[str, list[str]] = defaultdict(list)
     for name, status in sorted(judged.items()):
@@ -274,7 +265,7 @@ def verdict(judged: dict[str, str]) -> list[tuple[str, str, list[str]]]:
             survivors[f"{module}.{function}"].append(name)
         else:
             others[status].append(name)
-    out += [
+    out = [
         (where, f"{len(names)} mutant(s) survived", names)
         for where, names in sorted(survivors.items())
     ]
@@ -290,14 +281,14 @@ def verdict(judged: dict[str, str]) -> list[tuple[str, str, list[str]]]:
 
 def summary(where: str, row: str) -> None:
     """Write the shard's counts for the totals job, where it reads them."""
-    folder = os.environ.get("MUTANTS_SUMMARY_DIR", "")
+    folder = os.environ.get("MUTANTS_SUMMARY_DIR")
     if not folder:
         return
     Path(folder).mkdir(parents=True, exist_ok=True)
-    (Path(folder) / "python.tsv").write_text(f"{where}\t{row}\n", encoding="utf-8")
+    (Path(folder) / "python.tsv").write_text(f"{where}\t{row}\n")
 
 
-def adopted(root: Path) -> int:
+def adopted() -> int:
     """Print whether the repository adopts the leg, for GITHUB_OUTPUT.
 
     Returns:
@@ -305,7 +296,7 @@ def adopted(root: Path) -> int:
 
     """
     try:
-        found = configuration(root)
+        found = configuration()
     except AdoptionError as bad:
         findings.finding("python", str(bad))
         return EXIT_RED
@@ -320,7 +311,7 @@ def mutmut(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
         The finished process; `results` is read from its output.
 
     """
-    copied = sorted({p.split("/", 1)[0] for p in tracked(root=Path.cwd())} - {COPY})
+    copied = sorted({Path(p).parts[0] for p in tracked()} - {COPY})
     return subprocess.run(
         [
             venv,
@@ -333,7 +324,6 @@ def mutmut(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
         ],
         capture_output=args[0] == "results",
         text=True,
-        check=False,
     )
 
 
@@ -346,11 +336,12 @@ class RefusedError(Exception):
         self.messages = messages
 
 
-def prepare(root: Path) -> list[str] | None:
+def prepare() -> list[str] | None:
     """Read the adoption and hold it to the leg's rules, before anything runs.
 
     Returns:
-        The source paths, or None when the repository adopts nothing.
+        The tracked Python files under the source paths, or None when
+        the repository adopts nothing.
 
     Raises:
         RefusedError: a configuration the leg refuses, or every refusal
@@ -358,7 +349,7 @@ def prepare(root: Path) -> list[str] | None:
 
     """
     try:
-        found = configuration(root)
+        found = configuration()
     except AdoptionError as bad:
         raise RefusedError(str(bad)) from bad
     if found is None:
@@ -369,17 +360,17 @@ def prepare(root: Path) -> list[str] | None:
         msg = f"{name} [mutmut] names no source_paths"
         raise RefusedError(msg)
     refused: list[str] = []
-    files = tracked(*(f"{s.rstrip('/')}/*.py" for s in sources), root=root)
+    files = tracked(*(str(Path(s) / "*.py") for s in sources))
     if mutation_pragmas.main(files) != 0:
         refused.append("a pragma above is refused; nothing was mutated")
-    if tracked(f"{COPY}/", root=root):
+    if tracked(f"{COPY}/"):
         refused.append(f"{COPY}/ is tracked; mutmut writes its copy there")
     if refused:
         raise RefusedError(*refused)
-    return sources
+    return files
 
 
-def judge(root: Path, venv: str, mine: list[str], where: str) -> int:
+def judge(venv: str, mine: list[str], where: str) -> int:
     """Run mutmut on this shard's modules and judge what it found.
 
     mutmut's list is read whatever the run's exit: the one place the
@@ -391,10 +382,16 @@ def judge(root: Path, venv: str, mine: list[str], where: str) -> int:
         otherwise.
 
     """
-    shutil.rmtree(root / COPY, ignore_errors=True)
-    cores = str(os.cpu_count() or 1)
-    done = mutmut(venv, "run", "--max-children", cores, *patterns(mine))
-    every = listed(mutmut(venv, "results", "--all", "true").stdout)
+    shutil.rmtree(COPY, ignore_errors=True)
+    done = mutmut(venv, "run", *patterns(mine))
+    every = listed(
+        mutmut(
+            venv,
+            "results",
+            "--all",
+            "true",  # pragma: no mutate -- click reads a bool's word in any case
+        ).stdout
+    )
     judged = results(every, mine)
     if every and not judged:
         print(f"{LABEL}: shard {where} holds none of the {len(every)} mutant(s)")
@@ -415,7 +412,7 @@ def judge(root: Path, venv: str, mine: list[str], where: str) -> int:
     return EXIT_RED if red else 0
 
 
-def run(root: Path, where: str) -> int:
+def run(where: str) -> int:
     """Run the leg on this shard.
 
     Returns:
@@ -424,27 +421,27 @@ def run(root: Path, where: str) -> int:
 
     """
     try:
-        sources = prepare(root)
+        files = prepare()
     except RefusedError as bad:
         for message in bad.messages:
             findings.finding("python", message)
         tool_python.check(LABEL, "pytest")
         return EXIT_RED
-    if sources is None:
+    if files is None:
         print(f"{LABEL}: no mutmut configuration tracked ({SETUP} [mutmut]), skipped")
         summary(where, "skipped")
         return 0
     venv = tool_python.check(LABEL, "pytest")
     if venv is None:
         return EXIT_RED
-    every = population(root, sources)
+    every = sorted({module_of(f) for f in files})
     k, n = (int(x) for x in where.split("/"))
     mine = every[k - 1 :: n]
     if not mine:
         print(f"{LABEL}: shard {where} holds none of the {len(every)} module(s)")
         summary(where, "0\t0\t0\t0\tshard")
         return 0
-    return judge(root, venv, mine, where)
+    return judge(venv, mine, where)
 
 
 class Args(argparse.Namespace):
@@ -465,14 +462,16 @@ def main(argv: list[str]) -> int:
     )
     modes = parser.add_subparsers(dest="mode")
     modes.add_parser("adopted", help="print whether the tree adopted mutation")
-    args = parser.parse_args(argv, namespace=Args())
-    root = Path.cwd()
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     if args.mode == "adopted":
-        return adopted(root)
+        return adopted()
     try:
         named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     except shard.ShardError as bad:
         findings.finding("python", str(bad))
         return EXIT_USAGE
     k, n = named or (1, 1)
-    return run(root, f"{k}/{n}")
+    return run(f"{k}/{n}")

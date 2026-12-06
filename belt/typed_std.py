@@ -16,6 +16,10 @@ with no cast, so no helper writes its own reader.
   (#2431).
 - `stdin_text()`: all of standard input, refusing by name a process
   started without one.
+- `stdin_bytes()`: the same, as the bytes the process was given, for
+  a reader that decodes them itself (a document's loader, a list of
+  file names). A stream that carries text only (a test's
+  `io.StringIO`) is its text, encoded.
 - `request(url, data=, headers=, method=)`: the one place the canon
   builds a request, for an http or https URL only; any other scheme
   (`file:`, a custom one) is refused by name, never opened (#2177).
@@ -41,6 +45,9 @@ from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
 if TYPE_CHECKING:
     import re
     from collections.abc import Mapping
+
+
+NO_STDIN = "no standard input: the process was started without one"
 
 
 class AbsentGroupError(LookupError):
@@ -186,6 +193,28 @@ def required(match: re.Match[str], group: int | str = 0) -> str:
     return match.string[start:end]
 
 
+def stdin_bytes() -> bytes:
+    """Read all of standard input, as bytes.
+
+    Returns:
+        The bytes, from the stream's own descriptor; a stream that
+        carries text only gives its text, encoded.
+
+    Raises:
+        NoStdinError: the process has no standard input.
+
+    """
+    stream: object = sys.stdin
+    if isinstance(stream, io.TextIOWrapper):
+        # From the stream's own descriptor: typeshed types the wrapper's
+        # buffer as `Any`.
+        with open(stream.fileno(), "rb", closefd=False) as raw:
+            return raw.read()
+    if isinstance(stream, io.TextIOBase):
+        return stream.read().encode()
+    raise NoStdinError(NO_STDIN)
+
+
 def stdin_text() -> str:
     """Read all of standard input.
 
@@ -198,6 +227,5 @@ def stdin_text() -> str:
     """
     stream: object = sys.stdin
     if not isinstance(stream, io.TextIOBase):
-        msg = "no standard input: the process was started without one"
-        raise NoStdinError(msg)
+        raise NoStdinError(NO_STDIN)
     return stream.read()

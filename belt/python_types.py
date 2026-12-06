@@ -58,9 +58,6 @@ from belt import (
 )
 from belt.tree import MISE
 
-# Every tracked Python source and stub, less a vendored tree: the task
-# file's guard lists the same, and skips clean when it is empty.
-
 
 def pinned(belt: Path) -> str:
     """Read the belt's mypy pin.
@@ -74,18 +71,19 @@ def pinned(belt: Path) -> str:
     return decoded.as_str(tools.get("pipx:mypy"), '[tools] "pipx:mypy"')
 
 
-def running(mypy: str) -> str:
-    """Ask a mypy for its version.
+def running() -> str:
+    """Ask the mypy on PATH for its version.
 
     Returns:
         The version `mypy --version` names, or "" when it names none.
 
     """
-    done = subprocess.run(
-        [mypy, "--version"], capture_output=True, text=True, check=False
-    )
-    words = done.stdout.split() if done.returncode == 0 else []
-    return words[1] if len(words) > 1 else ""
+    done = subprocess.run(["mypy", "--version"], capture_output=True, text=True)
+    match done.stdout.split():
+        case [_, version, *_] if done.returncode == 0:
+            return version
+        case _:
+            return ""
 
 
 def seams(files: list[str]) -> bool:
@@ -105,7 +103,7 @@ def seams(files: list[str]) -> bool:
     return bool(lines)
 
 
-def check(mypy: str, cfg: Path, exe: str, files: list[str], roots: str) -> bool:
+def check(cfg: Path, exe: str, files: list[str], roots: str) -> bool:
     """Run mypy once, on one interpreter, its findings printed.
 
     Returns:
@@ -113,12 +111,11 @@ def check(mypy: str, cfg: Path, exe: str, files: list[str], roots: str) -> bool:
 
     """
     done = subprocess.run(
-        [mypy, "--config-file", str(cfg), "--python-executable", exe, *files],
+        ["mypy", "--config-file", str(cfg), "--python-executable", exe, *files],
         env={**os.environ, "MYPYPATH": roots},
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        check=False,
     )
     out = done.stdout.rstrip("\n")
     if out:
@@ -140,22 +137,21 @@ def check(mypy: str, cfg: Path, exe: str, files: list[str], roots: str) -> bool:
     return red
 
 
-def pinned_mypy(belt: Path) -> tuple[str, str] | None:
+def pinned_mypy(belt: Path) -> str | None:
     """Find mypy on PATH and hold it to the belt's pin.
 
     Returns:
-        mypy's path and version; None with the refusal recorded.
+        mypy's version; None with the refusal recorded.
 
     """
-    mypy = shutil.which("mypy")
-    if mypy is None:
+    if shutil.which("mypy") is None:
         findings.finding(
             "",
             "Python tracked but mypy is missing — the belt pins pipx:mypy;"
             " run: mise install",
         )
         return None
-    pin, version = pinned(belt), running(mypy)
+    pin, version = pinned(belt), running()
     if version != pin:
         findings.finding(
             "",
@@ -163,7 +159,7 @@ def pinned_mypy(belt: Path) -> tuple[str, str] | None:
             ["reinstall: mise install -f pipx:mypy"],
         )
         return None
-    return mypy, version
+    return version
 
 
 def interpreters(task: str, files: list[str]) -> list[tuple[str, list[str]]] | None:
@@ -175,16 +171,13 @@ def interpreters(task: str, files: list[str]) -> list[tuple[str, list[str]]] | N
         recorded.
 
     """
-    python3 = shutil.which("python3") or "python3"
     if shutil.which("pytest") is None:
-        return [(python3, files)]
+        return [("python3", files)]
     venv = tool_python.check(task, "pytest")
     if venv is None:
         return None
-    return [
-        (python3, python_populations.population(files, "python3")),
-        (venv, python_populations.population(files, "venv")),
-    ]
+    split = python_populations.populations(files)
+    return [("python3", split.python3), (venv, split.venv)]
 
 
 def import_roots(files: list[str], belt: Path) -> str | None:
@@ -222,21 +215,24 @@ def main(argv: list[str]) -> int:
     )
     parser.parse_args(argv)
     task = findings.task_name()
+    # Every tracked Python source and stub, less a vendored tree: the
+    # task file's guard lists the same, and skips clean when it is empty.
     files = selections.selected("python")
     belt = Path(os.environ.get("ORG_BELT_DIR") or MISE)
-    found = pinned_mypy(belt)
-    runs = None if found is None else interpreters(task, files)
-    if found is None or runs is None:
+    version = pinned_mypy(belt)
+    if version is None:
         return 1
-    mypy, version = found
+    runs = interpreters(task, files)
+    if runs is None:
+        return 1
     red = seams(files)
     roots = import_roots(files, belt)
     if roots is None:
         return 1
     for exe, population in runs:
         if population:
-            red = check(mypy, belt / "mypy.ini", exe, population, roots) or red
+            red = check(belt / "mypy.ini", exe, population, roots) or red
     if red:
         return 1
-    print(f"{task}: {len(files)} file(s) clean under mypy {version}", flush=True)
+    print(f"{task}: {len(files)} file(s) clean under mypy {version}")
     return 0

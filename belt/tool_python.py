@@ -58,7 +58,6 @@ def ask(python: str, code: str, *args: str) -> str:
             [python, "-c", code, *args],
             capture_output=True,
             text=True,
-            check=False,
         )
     except OSError:
         return ""
@@ -98,11 +97,10 @@ def check(label: str, command: str, site: str | None = None) -> str | None:
         )
         return None
     python = str(Path(os.path.realpath(found)).parent / "python")
-    where = ""
     if site is None:
-        have = ask(python, VERSION)
+        answer, have = python, ask(python, VERSION)
     else:
-        where, _, have = ask(python, SITE, site).partition("\n")
+        answer, _, have = ask(python, SITE, site).partition("\n")
     suite = shutil.which("python3")
     want = "" if suite is None else ask(suite, VERSION)
     if not have or have != want:
@@ -114,7 +112,7 @@ def check(label: str, command: str, site: str | None = None) -> str | None:
             f" (reinstall: mise install -f pipx:{command})",
         )
         return None
-    return python if site is None else where
+    return answer
 
 
 class Args(argparse.Namespace):
@@ -137,7 +135,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("label")
     parser.add_argument("command")
     parser.add_argument("--site", metavar="MODULE")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     found = check(args.label, args.command, args.site)
     if found is None:
         return 1

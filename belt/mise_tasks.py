@@ -80,7 +80,6 @@ def tasks(
         cwd=cwd,
         env=env,
         capture_output=True,
-        check=False,
     )
     if done.returncode:
         said = os.fsdecode(done.stderr).strip()

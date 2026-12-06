@@ -104,11 +104,8 @@ def _entry(value: object, where: str) -> tuple[str, bool]:
 
     """
     entry = decoded.as_object(value, where)
-    prefix = entry.get("prefix", "")
+    prefix = decoded.as_str(entry.get("prefix", ""), f"{where}.prefix")
     planned = entry.get("planned", False)
-    if not isinstance(prefix, str):
-        msg = f"{where}.prefix is not a string"
-        raise decoded.UndecodableError(msg)
     if not isinstance(planned, bool):
         msg = f"{where}.planned is not a boolean"
         raise decoded.UndecodableError(msg)
@@ -405,7 +402,10 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="belt plan-producers", description=__doc__)
     parser.add_argument("--policy", required=True, type=Path)
     parser.add_argument("workflows", nargs="*", type=Path)
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
 
     policy: Policy | None = None
     try:
@@ -422,7 +422,7 @@ def main(argv: list[str]) -> int:
     unread = False
     for path in args.workflows:
         try:
-            files[str(path)] = path.read_text(encoding="utf-8")
+            files[str(path)] = path.read_text()
         except OSError as bad:
             writer.finding("", f"{path} does not read", [str(bad)])
             unread = True

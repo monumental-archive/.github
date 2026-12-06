@@ -28,7 +28,6 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import typed_std
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -38,21 +37,6 @@ if TYPE_CHECKING:
 OUTPUTS = ("facts=", "epoch=")
 
 
-def stele(*args: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
-    """Run the belt's stele, its standard error passed through.
-
-    Returns:
-        The finished process; its standard output when captured.
-
-    """
-    return subprocess.run(
-        [typed_std.on_path("stele"), "derive", *args],
-        stdout=subprocess.PIPE if capture else None,
-        text=True,
-        check=False,
-    )
-
-
 def facts(env: Mapping[str, str]) -> int:
     """Derive the facts, the outputs to GITHUB_OUTPUT.
 
@@ -60,30 +44,37 @@ def facts(env: Mapping[str, str]) -> int:
         stele's exit status; nothing is written when it failed.
 
     """
-    done = stele(
-        "facts",
-        "--archetype",
-        "versioned",
-        "--version",
-        env["VERSION"],
-        "--repo",
-        env["GITHUB_REPOSITORY"],
-        "--server-url",
-        env["GITHUB_SERVER_URL"],
-        "--git-dir",
-        ".",
-        "--title",
-        env["IMAGE_TITLE"],
-        "--description",
-        env["IMAGE_DESCRIPTION"],
-        capture=True,
+    done = subprocess.run(
+        [
+            "stele",
+            "derive",
+            "facts",
+            "--archetype",
+            "versioned",
+            "--version",
+            env["VERSION"],
+            "--repo",
+            env["GITHUB_REPOSITORY"],
+            "--server-url",
+            env["GITHUB_SERVER_URL"],
+            "--git-dir",
+            ".",
+            "--title",
+            env["IMAGE_TITLE"],
+            "--description",
+            env["IMAGE_DESCRIPTION"],
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
     )
     if done.returncode != 0:
         return done.returncode
-    lines = done.stdout.splitlines()
-    with Path(env["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
-        out.write("".join(f"{x}\n" for x in lines if x.startswith(OUTPUTS)))
-    print("".join(f"{x}\n" for x in lines if not x.startswith(OUTPUTS)), end="")
+    with Path(env["GITHUB_OUTPUT"]).open("a") as out:
+        for line in done.stdout.splitlines():
+            if line.startswith(OUTPUTS):
+                out.write(f"{line}\n")
+            else:
+                print(line)
     return 0
 
 
@@ -98,9 +89,11 @@ def vex(env: Mapping[str, str]) -> int:
 
     """
     version = env["VERSION"]
-    named = env["SBOM_BASENAME"] or env["GITHUB_REPOSITORY"].rpartition("/")[2]
-    base = named.removeprefix(".")
-    return stele(
+    _, repository = env["GITHUB_REPOSITORY"].split("/")
+    base = (env["SBOM_BASENAME"] or repository).removeprefix(".")
+    return subprocess.run([
+        "stele",
+        "derive",
         "vex",
         "--policy",
         f"{ROOT}/slsa/assert-policy.json",
@@ -120,7 +113,7 @@ def vex(env: Mapping[str, str]) -> int:
         env["SBOM_CREATED"],
         "--out",
         f"dist/{base}-{version}.vex.openvex.json",
-    ).returncode
+    ]).returncode
 
 
 MODES: dict[str, Callable[[Mapping[str, str]], int]] = {"facts": facts, "vex": vex}
@@ -132,7 +125,7 @@ class Args(argparse.Namespace):
     mode: str
 
 
-def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
+def main(argv: list[str]) -> int:
     """Run one derivation.
 
     Returns:
@@ -145,5 +138,8 @@ def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
     )
     modes: tuple[str, ...] = tuple(MODES)
     parser.add_argument("mode", choices=modes)
-    args = parser.parse_args(argv, namespace=Args())
-    return MODES[args.mode](os.environ if env is None else env)
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
+    return MODES[args.mode](os.environ)

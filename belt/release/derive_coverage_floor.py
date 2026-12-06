@@ -138,12 +138,10 @@ def extension(sha: str) -> str:
     majors = coverage_measure.lines(LABEL, "pgrx-majors")
     if not majors:
         return ""
-    read_legs = [read(sha, f"pgrx-pg{major}") for major in majors]
-    unread = [
-        f"pg{major}" for major, got in zip(majors, read_legs, strict=True) if not got
-    ]
+    read_legs = [(major, read(sha, f"pgrx-pg{major}")) for major in majors]
+    unread = [f"pg{major}" for major, got in read_legs if not got]
     if not unread:
-        return "".join(read_legs)
+        return "".join(got for _, got in read_legs)
     print(
         f"{LABEL}: no figure read for the extension at {' '.join(unread)};"
         " measuring every major",
@@ -188,7 +186,10 @@ def derive(version: str) -> int:
         return failed.status
     source = f"{legs}\n{pgrx}\n"
     status = coverage_floor.derive(
-        coverage_floor.DEFAULT_PATH, source, f"v{version}", adopt=False
+        coverage_floor.DEFAULT_PATH,
+        source,
+        f"v{version}",
+        adopt=False,  # pragma: no mutate -- None is as false to the writer
     )
     if status == 0:
         emit(str(coverage_floor.DEFAULT_PATH))

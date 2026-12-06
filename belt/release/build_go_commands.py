@@ -19,43 +19,13 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from belt import findings, typed_std
+from belt import findings
 
 MAINS = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
 
 
 class RefusedError(Exception):
     """The build is refused; the message says why."""
-
-
-class GoFailedError(Exception):
-    """go failed; its own output already said why."""
-
-    def __init__(self, status: int) -> None:
-        """Keep go's exit status, which the step exits with."""
-        super().__init__(status)
-        self.status = status
-
-
-def go(*args: str) -> str:
-    """Run the go tool.
-
-    Returns:
-        Its standard output.
-
-    Raises:
-        GoFailedError: go exited non-zero.
-
-    """
-    done = subprocess.run(
-        [typed_std.on_path("go"), *args],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if done.returncode != 0:
-        raise GoFailedError(done.returncode)
-    return done.stdout
 
 
 def build() -> None:
@@ -66,8 +36,14 @@ def build() -> None:
 
     """
     staged = Path("staged")
-    staged.mkdir(parents=True, exist_ok=True)
-    pkgs = [p for p in go("list", "-f", MAINS, "./...").splitlines() if p]
+    staged.mkdir(exist_ok=True)
+    listed = subprocess.run(
+        ["go", "list", "-f", MAINS, "./..."],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    ).stdout
+    pkgs = [p for p in listed.splitlines() if p]
     if not pkgs:
         msg = "no main packages in this module — go-binary is the wrong class"
         raise RefusedError(msg)
@@ -76,7 +52,7 @@ def build() -> None:
         if (staged / b).exists():
             msg = f"two main packages both build a binary named {b}"
             raise RefusedError(msg)
-        go("build", "-o", str(staged / b), p)
+        subprocess.run(["go", "build", "-o", str(staged / b), p], check=True)
 
 
 def main(argv: list[str]) -> int:
@@ -94,6 +70,6 @@ def main(argv: list[str]) -> int:
     except RefusedError as e:
         findings.finding("", str(e), annotate=True)
         return 1
-    except GoFailedError as e:
-        return e.status
+    except subprocess.CalledProcessError as e:
+        return e.returncode
     return 0

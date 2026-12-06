@@ -27,15 +27,14 @@ from tests import support
 
 HERE = support.MISE
 TASK = "audit:links"
-GIT = support.tool("git")
 NOT_FOUND = "File not found. Check if file exists and path is correct"
 
 STUB = """\
 import os, sys
-with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+with open(os.environ["STUB_LOG"], "a") as log:
     log.write("\\t".join(sys.argv[1:]) + "\\n")
 print("stub lychee: checking", file=sys.stderr)
-with open(os.environ["STUB_DOC"], encoding="utf-8") as doc:
+with open(os.environ["STUB_DOC"]) as doc:
     sys.stdout.write(doc.read())
 sys.exit(int(os.environ["STUB_RC"]))
 """
@@ -94,7 +93,7 @@ def records(file: Path) -> list[dict[str, object]]:
         return []
     return [
         decoded.as_object(decoded.load_json(line), "a record")
-        for line in file.read_text(encoding="utf-8").splitlines()
+        for line in file.read_bytes().splitlines()
     ]
 
 
@@ -116,22 +115,16 @@ class Adapter:
         self.bin = self.dir / "bin"
         self.bin.mkdir()
         stub = self.bin / "lychee"
-        stub.write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
+        stub.write_text(f"#!{sys.executable}\n{STUB}")
         stub.chmod(0o755)
         self.log = self.dir / "lychee.log"
         self.doc = self.dir / "doc.json"
         self.file = self.dir / "findings" / "job.jsonl"
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
-        """Stand in the row's directory as a task runs the adapter, under `env`.
-
-        The tool is looked up on `env`'s PATH, as a process started with
-        it would find it.
-        """
-        found = support.optional_tool("lychee", path=env["PATH"]) or "lychee"
+        """Stand in the row's directory as a task runs the adapter, under `env`."""
         for name, value in env.items():
             monkeypatch.setenv(name, value)
-        monkeypatch.setattr(lychee_findings, "LYCHEE", found)
         monkeypatch.chdir(self.dir)
 
     def answer(
@@ -142,7 +135,7 @@ class Adapter:
         path: str | None = None,
     ) -> None:
         """Have the stub answer `document` and `status` when the adapter runs."""
-        self.doc.write_text(document, encoding="utf-8")
+        self.doc.write_text(document)
         env = self.make_env(
             PATH=path or f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             ORG_FINDINGS=str(self.file),
@@ -150,7 +143,6 @@ class Adapter:
             STUB_LOG=str(self.log),
             STUB_DOC=str(self.doc),
             STUB_RC=str(status),
-            PYTHONUTF8="1",
         )
         self.enter(monkeypatch, env)
 
@@ -275,6 +267,93 @@ def test_a_malformed_entry_records_none(
     refused(adapter.file, err)
 
 
+def one(**fields: object) -> bytes:
+    """Write a report whose `a.md` lists one entry of `fields`.
+
+    Returns:
+        The document's bytes.
+
+    """
+    entries: list[object] = [fields]
+    report: dict[str, object] = {"error_map": {"a.md": entries}}
+    return json.dumps(report).encode()
+
+
+LINE = {"line": 3}
+GONE = {"text": NOT_FOUND}
+
+
+@pytest.mark.parametrize(
+    ("output", "why"),
+    [
+        pytest.param(b"[]", "the report is not an object", id="report"),
+        pytest.param(b'{"error_map": []}', "error_map is not an object", id="map"),
+        pytest.param(
+            b'{"error_map": {"a.md": {}}}', "error_map[a.md] is not a list", id="file"
+        ),
+        pytest.param(
+            b'{"error_map": {"a.md": [1]}}',
+            "error_map[a.md][0] is not an object",
+            id="entry",
+        ),
+        pytest.param(
+            one(status=GONE, span=LINE),
+            "error_map[a.md][0]: url is not a string",
+            id="url",
+        ),
+        pytest.param(
+            one(url="x.md", span=LINE),
+            "error_map[a.md][0]: status is not an object",
+            id="status",
+        ),
+        pytest.param(
+            one(url="x.md", status={}, span=LINE),
+            "error_map[a.md][0]: status.text is not a string",
+            id="status.text",
+        ),
+        pytest.param(
+            one(url="x.md", status=GONE),
+            "error_map[a.md][0]: span is not an object",
+            id="span",
+        ),
+        pytest.param(
+            one(url="x.md", status=GONE, span={}),
+            "error_map[a.md][0]: span.line is not an integer",
+            id="span.line",
+        ),
+    ],
+)
+def test_each_unread_field_is_named(output: bytes, why: str) -> None:
+    """A report short of a field the reader reads: refused, the field named."""
+    with pytest.raises(lychee_findings.NotAReportError) as refused_with:
+        lychee_findings.read_report(output)
+    same(str(refused_with.value), f"the output is not lychee's report: {why}")
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        lychee_findings.main(["--help"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, err), (0, ""))
+    same(
+        out.splitlines()[:5],
+        [
+            "usage: belt lychee-findings [-h] [ARGUMENT ...]",
+            "",
+            "Run lychee and record each link it found broken",
+            "",
+            "positional arguments:",
+        ],
+    )
+    same(out.splitlines()[5].split(), ["ARGUMENT"])
+
+
 def test_lychee_s_status_is_the_exit(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -296,7 +375,7 @@ def test_arguments_pass_unchanged_after_the_format(
     _out, err = capfd.readouterr()
     same(status, 0, err)
     same(
-        adapter.log.read_text(encoding="utf-8").splitlines(),
+        adapter.log.read_text().splitlines(),
         ["\t".join(["--format", "json", *args])],
     )
 
@@ -328,8 +407,8 @@ class Task:
         self.root = self.tmp / "tree"
         self.root.mkdir()
         self.file = self.tmp / "findings" / "job.jsonl"
-        (self.root / "a.md").write_text("# a\n\nsee [o](other.md)\n", encoding="utf-8")
-        git = [GIT, "-C", str(self.root)]
+        (self.root / "a.md").write_text("# a\n\nsee [o](other.md)\n")
+        git = ["git", "-C", str(self.root)]
         subprocess.run([*git, "init", "-q"], env=self.make_env(), check=True)
 
     def run_task(self) -> subprocess.CompletedProcess[str]:
@@ -339,23 +418,20 @@ class Task:
             The finished process.
 
         """
-        git = [GIT, "-C", str(self.root)]
+        git = ["git", "-C", str(self.root)]
         subprocess.run([*git, "add", "-A"], env=self.make_env(), check=True)
         run = self.task_run(TASK)
         return subprocess.run(
             run.argv,
             capture_output=True,
             text=True,
-            encoding="utf-8",
             env=self.make_env(
                 **run.env,
                 ORG_BELT_DIR=str(HERE),
                 ORG_PYTHON=sys.executable,
                 ORG_FINDINGS=str(self.file),
-                PYTHONUTF8="1",
             ),
             cwd=self.root,
-            check=False,
         )
 
 
@@ -389,7 +465,7 @@ def test_a_broken_link_is_the_record_and_lychee_s_red(task: Task) -> None:
 
 def test_a_sound_link_is_no_record_and_lychee_s_green(task: Task) -> None:
     """`other.md` present: no record, lychee's 0."""
-    (task.root / "other.md").write_text("# other\n", encoding="utf-8")
+    (task.root / "other.md").write_text("# other\n")
     done = task.run_task()
     same(done.returncode, 0, done.stderr)
     same(records(task.file), [])

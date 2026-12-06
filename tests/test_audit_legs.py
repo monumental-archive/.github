@@ -51,6 +51,7 @@ from belt import (
     workflow_yaml,
 )
 from belt.testing.typed_pytest import fixture
+from belt.tracked import tracked as git_tracked
 from tests import support
 from tests import test_gate_tools as reading
 
@@ -861,7 +862,7 @@ def test_a_floor_leg_must_be_recorded(env: support.Env) -> None:
     ):
         root = git_tree(files, env=env)
         rows = audit_legs.load_table()["repo-deep-tests"]
-        reasons = audit_legs.applies(rows, root, gate_tools.tracked_files(root))
+        reasons = audit_legs.applies(rows, root, git_tracked(root=root))
         assert want == reasons["coverage-go-branches"]
 
 
@@ -910,7 +911,7 @@ def test_a_lock_without_proptest_skips_the_job(
 def test_the_skip_names_what_was_read(env: support.Env) -> None:
     """The reason says the lock was read and held no proptest."""
     root = git_tree({"Cargo.lock": RAND_LOCK}, env=env)
-    tracked = gate_tools.tracked_files(root)
+    tracked = git_tracked(root=root)
     rows = audit_legs.load_table()["repo-deep-tests"]
     reasons = audit_legs.refine(
         "repo-deep-tests", audit_legs.applies(rows, root, tracked), root, tracked
@@ -1022,7 +1023,7 @@ def test_a_fuzz_crate_with_no_bin_is_skipped_by_name(env: support.Env) -> None:
     """fuzz/ applies by the table, but no [[bin]] means no runner."""
     root = git_tree({"fuzz/Cargo.toml": fuzz_manifest()}, env=env)
     rows = audit_legs.load_table()["repo-deep-tests"]
-    tracked = gate_tools.tracked_files(root)
+    tracked = git_tracked(root=root)
     reasons, lists = audit_legs.matrices(
         "repo-deep-tests", audit_legs.applies(rows, root, tracked), root, tracked
     )
@@ -1063,7 +1064,7 @@ def test_the_list_names_every_target_and_its_leg(env: support.Env) -> None:
             t["target"],
             t.get("module", "-"),
         )
-        for t in audit_legs.fuzz_targets(root, gate_tools.tracked_files(root))
+        for t in audit_legs.fuzz_targets(root, git_tracked(root=root))
     ]
     want: list[Record] = [
         ("fuzz-parse", "rust", "-", "parse", "-"),
@@ -1086,7 +1087,7 @@ def test_two_packages_sharing_a_fuzz_name_get_two_legs(env: support.Env) -> None
         },
         env=env,
     )
-    entries = audit_legs.fuzz_targets(root, gate_tools.tracked_files(root))
+    entries = audit_legs.fuzz_targets(root, git_tracked(root=root))
     legs: list[str] = [t["leg"] for t in entries]
     targets: list[str] = [t["target"] for t in entries]
     want_legs: list[str] = ["fuzz-a-load", "fuzz-b-load"]
@@ -1228,8 +1229,7 @@ def test_a_test_no_module_owns_does_not_end_the_search(env: support.Env) -> None
         env=env,
     )
     targets: list[str] = [
-        t["target"]
-        for t in audit_legs.fuzz_targets(root, gate_tools.tracked_files(root))
+        t["target"] for t in audit_legs.fuzz_targets(root, git_tracked(root=root))
     ]
     want: list[str] = ["FuzzB"]
     assert want == targets

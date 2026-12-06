@@ -39,6 +39,7 @@ leading integer of a field, or 0 where it has none.
 from __future__ import annotations
 
 import argparse
+import itertools
 import os
 import re
 from pathlib import Path
@@ -95,7 +96,7 @@ def rows(directory: Path, language: str) -> list[str]:
     if not directory.is_dir():
         return []
     files = sorted(p for p in directory.rglob(f"{language}.tsv") if p.is_file())
-    text = "".join(p.read_text(encoding="utf-8") for p in files).rstrip("\n")
+    text = "".join(p.read_text() for p in files).rstrip("\n")
     if not text:
         return []
     return sorted(text.split("\n"), key=shard_order)
@@ -104,27 +105,32 @@ def rows(directory: Path, language: str) -> list[str]:
 class Tally:
     """What the shards' rows add up to, and every refusal on the way."""
 
-    def __init__(self, language: str) -> None:
-        """Start an empty tally for one language."""
+    def __init__(self, language: str, first: str) -> None:
+        """Start an empty tally for one language.
+
+        `first` is the first row in shard order: its n is the one every
+        row must state.
+        """
         self.language = language
         self.refusals: list[str] = []
-        self.n = ""
+        self.n = first.partition("\t")[0].partition("/")[2]
         self.seen: set[str] = set()
-        self.skipped = 0
-        self.judged = 0
+        # Whether each shard that reported judged its mutants: one answer
+        # across the population, or a refusal.
+        self.adopted: set[bool] = set()
         self.mutants = 0
         self.killed = 0
         self.survived = 0
-        self.covers = ""
-        self.excluded = ""
+        self.covers: str | None = None
+        self.excluded: str | None = None
 
     def add(self, row: str) -> None:
         """Take one shard's row, or refuse it by name."""
-        fields = [*row.split("\t"), "", "", "", "", "", ""]
-        shard_of = fields[0]
+        # The six columns, each "" where the row stops short.
+        shard_of, mutants, killed, survived, excluded, covers = itertools.islice(
+            itertools.chain(row.split("\t"), itertools.repeat("")), 6
+        )
         k, _, n = shard_of.partition("/")
-        if not self.n:
-            self.n = n
         if n != self.n:
             self.refusals.append(f"shards disagree about n ({self.n}, {n})")
             return
@@ -132,14 +138,14 @@ class Tally:
             self.refusals.append(f"shard {shard_of} reported twice")
             return
         self.seen.add(k)
-        if fields[1] == "skipped":
-            self.skipped += 1
+        skipped = mutants == "skipped"
+        self.adopted.add(not skipped)
+        if skipped:
             return
-        self.judged += 1
-        self.mutants += number(fields[1])
-        self.killed += number(fields[2])
-        self.survived += number(fields[3])
-        self.exclusions(shard_of, fields[4], fields[5])
+        self.mutants += number(mutants)
+        self.killed += number(killed)
+        self.survived += number(survived)
+        self.exclusions(shard_of, excluded, covers)
 
     def exclusions(self, shard_of: str, excluded: str, covers: str) -> None:
         """Take one judged row's excluded count, by what it covers (#2153)."""
@@ -149,17 +155,17 @@ class Tally:
                 " not whole or shard"
             )
             return
-        if not self.covers:
+        if self.covers is None:
             self.covers = covers
         elif covers != self.covers:
             self.refusals.append(
                 f"shards disagree about what excluded covers ({self.covers}, {covers})"
             )
             return
-        if self.covers == "shard":
+        if self.excluded is None:
+            self.excluded = str(number(excluded)) if covers == "shard" else excluded
+        elif covers == "shard":
             self.excluded = str(number(self.excluded) + number(excluded))
-        elif not self.excluded:
-            self.excluded = excluded
         elif excluded != self.excluded:
             self.refusals.append(
                 f"shards disagree about excluded ({self.excluded}, {excluded})"
@@ -167,7 +173,7 @@ class Tally:
 
     def close(self) -> None:
         """Refuse what only the whole set of rows can show."""
-        if self.skipped and self.judged:
+        if len(self.adopted) > 1:
             self.refusals.append("some shards skipped and some judged")
         self.refusals.extend(
             f"shard {k}/{self.n} reported nothing — it died or judged nothing"
@@ -193,8 +199,8 @@ def verdict(tally: Tally, label: str) -> int:
     for refusal in tally.refusals:
         findings.finding(lang, refusal)
     if not red:
-        if not tally.judged:
-            print(f"{label}: not adopted, skipped in all {n} shards", flush=True)
+        if not any(tally.adopted):
+            print(f"{label}: not adopted, skipped in all {n} shards")
         elif not tally.mutants:
             findings.finding(
                 lang, f"no shard mutated anything — across {n} shards, 0 mutants"
@@ -222,7 +228,7 @@ def main(argv: list[str]) -> int:
 
     """
     parser = argparse.ArgumentParser(
-        prog="mutation-totals",
+        prog="belt mutation-totals",
         description="State the one answer across a language's mutation shards",
     )
     parser.add_argument(
@@ -233,7 +239,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "language", metavar="<language>", help="the leg whose rows are read"
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     os.environ.setdefault("MISE_TASK_NAME", TASK)
     lang = args.language
     found = rows(Path(args.directory), lang)
@@ -242,7 +251,7 @@ def main(argv: list[str]) -> int:
             lang, "no shard reported a summary — every shard died before its last line"
         )
         return EXIT_RED
-    tally = Tally(lang)
+    tally = Tally(lang, found[0])
     for row in found:
         tally.add(row)
     tally.close()

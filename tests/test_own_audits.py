@@ -58,7 +58,7 @@ class Planted:
         self.belt = tmp_path / "belt"
         self.belt.mkdir()
         self.config = self.belt / "config.toml"
-        self.config.write_text(CONFIG, encoding="utf-8")
+        self.config.write_text(CONFIG)
         self.bin = tmp_path / "bin"
         monkeypatch.setenv("ORG_BELT_DIR", str(self.belt))
 
@@ -75,7 +75,7 @@ class Planted:
 
         """
         log = self.bin / "ran"
-        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return log.read_text().splitlines() if log.exists() else []
 
 
 def run(
@@ -148,7 +148,7 @@ def test_a_belt_config_not_toml_is_refused(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A config that is not TOML: refused by name, with the decoder's fault."""
-    planted.config.write_text("[tasks\n", encoding="utf-8")
+    planted.config.write_text("[tasks\n")
     planted.mise(support.listing("audit:custom"))
     status, out, err = run(capfd)
     same((status, out, len(err)), (1, [], 1))
@@ -165,7 +165,7 @@ def test_a_belt_config_with_no_audit_task_is_refused(
     planted: Planted, text: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Zero belt audit tasks: the file is not the one meant; refused."""
-    planted.config.write_text(text, encoding="utf-8")
+    planted.config.write_text(text)
     planted.mise(support.listing("audit:custom"))
     status, out, err = run(capfd)
     same((status, out), (1, []))
@@ -259,6 +259,22 @@ def test_every_own_task_runs_green(
     same(planted.ran(), ["audit:custom", "audit:web:links"])
 
 
+def test_each_running_line_reaches_the_log_before_its_task(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The line naming a task is flushed before the task writes its own."""
+    planted.mise(support.listing("audit:a", "audit:b"))
+    out = flushed()
+    same(own_audits.main([]), 0)
+    same(
+        out.at,
+        [
+            "audit: running audit:a\n",
+            "audit: running audit:a\naudit: running audit:b\n",
+        ],
+    )
+
+
 def test_a_red_task_hides_none_of_the_rest(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -323,7 +339,6 @@ def test_the_task_runs_the_command(
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(done.returncode, 0, done.stderr)
     same(
@@ -334,3 +349,20 @@ def test_the_task_runs_the_command(
         ],
     )
     same(planted.ran(), ["audit:custom"])
+
+
+def test_the_help_names_the_command_and_its_purpose(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, for `belt own-audits`."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        own_audits.main(["--help"])
+    out, _err = capfd.readouterr()
+    same(ended.value.code, 0)
+    same(
+        out,
+        "usage: belt own-audits [-h]\n\n"
+        "Run this repository's own audit:* tasks\n\n"
+        "options:\n  -h, --help  show this help message and exit\n",
+    )

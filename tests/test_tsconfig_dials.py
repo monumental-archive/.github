@@ -26,6 +26,15 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 FLAGS_FILE = support.MISE / "tsc-flags.txt"
+TASK = "lint:tsconfig-dials"
+ABSENT = (
+    '"strict" is absent — the belt forces it for tsc, but every other'
+    " type-aware tool reads this file and would not"
+)
+UNCOMPARABLE = (
+    "--target es2025 — a value this check cannot compare; teach it the shape"
+    " rather than letting the dial go unenforced"
+)
 REQUIRED, UNREADABLE = tsconfig_dials.dials(FLAGS_FILE)
 # What a row expects when nothing is unreadable or nothing is found.
 NONE: list[str] = []
@@ -39,7 +48,7 @@ def flags(*lines: str) -> Path:
 
     """
     path = Path(tempfile.mkdtemp()) / "tsc-flags.txt"
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_text("\n".join(lines) + "\n")
     return path
 
 
@@ -120,15 +129,17 @@ def test_comments_and_blanks_are_not_dials() -> None:
 def test_a_value_the_check_cannot_compare_stops_it() -> None:
     """Guessing at an unknown shape would leave a dial unenforced."""
     _required, unreadable = tsconfig_dials.dials(flags("--target es2025"))
-    assert len(unreadable) == 1
-    assert "target" in unreadable[0]
+    assert unreadable == [UNCOMPARABLE]
 
 
 def test_a_line_that_is_not_a_flag_stops_it() -> None:
-    """A stray word must not be silently skipped."""
-    _required, unreadable = tsconfig_dials.dials(flags("strict"))
-    assert len(unreadable) == 1
-    assert "not a flag" in unreadable[0]
+    """A stray word must not be silently skipped, nor end the reading."""
+    read = tsconfig_dials.dials(flags("strict", "--noEmit"))
+    want: tuple[dict[str, bool], list[str]] = (
+        {"noEmit": True},
+        ["strict — not a flag"],
+    )
+    assert read == want
 
 
 # Comparing one resolved config against the level.
@@ -146,22 +157,23 @@ def test_a_config_at_the_level_passes() -> None:
 def test_an_absent_dial_fails() -> None:
     """Absent is the defect #699 is about, so absent must fail."""
     findings = tsconfig_dials.judge({}, {"strict": True})
-    assert len(findings) == 1
-    assert "absent" in findings[0]
-    assert "strict" in findings[0]
+    assert findings == [ABSENT]
 
 
 def test_a_weaker_dial_fails_in_both_polarities() -> None:
     """`false` where the org wants true, and true where it wants false."""
-    pairs: tuple[tuple[dict[str, object], bool], ...] = (
-        ({"strict": False}, True),
-        ({"skipLibCheck": True}, False),
+    pairs: tuple[tuple[dict[str, object], bool, str], ...] = (
+        ({"strict": False}, True, '"strict": false is weaker than the org\'s true'),
+        (
+            {"skipLibCheck": True},
+            False,
+            '"skipLibCheck": true is weaker than the org\'s false',
+        ),
     )
-    for stated, want in pairs:
+    for stated, want, said in pairs:
         key = next(iter(stated))
         findings = tsconfig_dials.judge(stated, {key: want})
-        assert len(findings) == 1
-        assert "weaker" in findings[0]
+        assert findings == [said]
 
 
 def test_the_live_finding_from_the_fixture() -> None:
@@ -203,8 +215,8 @@ def judged(doc: object, flags_file: Path = FLAGS_FILE) -> int:
         The status; None judges a truncated document.
 
     """
-    text = json.dumps(doc) if doc is not None else "{"
-    return tsconfig_dials.check(flags_file, "tsconfig.json", text)
+    document = json.dumps(doc).encode() if doc is not None else b"{"
+    return tsconfig_dials.check(flags_file, "tsconfig.json", document)
 
 
 def test_a_config_at_the_org_level_passes(capfd: pytest.CaptureFixture[str]) -> None:
@@ -220,9 +232,7 @@ def test_the_scaffold_stub_passes_its_own_check(
 ) -> None:
     """A scaffold that fails the org's gate is worse than none."""
     stub = decoded.load_json(
-        (support.CANON / "scaffold" / "tsconfig.json").read_text(
-            encoding="utf-8",
-        ),
+        (support.CANON / "scaffold" / "tsconfig.json").read_bytes()
     )
     status = judged(stub)
     err = capfd.readouterr().err
@@ -264,20 +274,37 @@ def test_a_config_without_ts_extension_imports_fails(
     assert '"allowImportingTsExtensions" is absent' in err
 
 
-def test_a_config_with_no_compiler_options_fails() -> None:
-    """Nothing stated is nothing enforced."""
-    status = judged({})
-    assert status == 1
+def test_a_config_with_no_compiler_options_fails(
+    capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
+) -> None:
+    """Nothing stated is nothing enforced: every dial absent, with the remedy."""
+    as_task(TASK)
+    status = judged({}, flags("--strict"))
+    assert (status, capfd.readouterr()) == (
+        1,
+        (
+            "",
+            (
+                f"{TASK}: tsconfig.json does not state the org's level\n"
+                f"  {ABSENT}\n"
+                "  copy the dials from scaffold/tsconfig.json, or extend a config"
+                " that has them —\n"
+                "  stricter than the org is always allowed and is never inspected\n"
+            ),
+        ),
+    )
 
 
 def test_a_compileroptions_that_is_not_an_object_fails(
-    capfd: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
 ) -> None:
     """Malformed input gets a sentence, not a traceback."""
+    as_task(TASK)
     status = judged({"compilerOptions": []})
-    err = capfd.readouterr().err
-    assert status == 1
-    assert "not an object" in err
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", f"{TASK}: tsconfig.json: compilerOptions is not an object\n"),
+    )
 
 
 def test_a_resolved_config_that_is_not_an_object_fails(
@@ -292,31 +319,49 @@ def test_a_resolved_config_that_is_not_an_object_fails(
         assert "did not resolve to an object" in err
 
 
-def test_unresolvable_json_fails(capfd: pytest.CaptureFixture[str]) -> None:
-    """Output from tsc that is not JSON must not pass."""
+def test_unresolvable_json_fails(
+    capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
+) -> None:
+    """Output from tsc that is not JSON must not pass: the loader's words."""
+    as_task(TASK)
     status = judged(None)
-    err = capfd.readouterr().err
-    assert status == 1
-    assert "did not resolve" in err
+    assert (status, capfd.readouterr()) == (
+        1,
+        (
+            "",
+            (
+                f"{TASK}: tsconfig.json: tsc did not resolve to JSON\n"
+                "  Expecting property name enclosed in double quotes:"
+                " line 1 column 2 (char 1)\n"
+            ),
+        ),
+    )
 
 
-def test_a_flags_file_naming_no_dial_fails(capfd: pytest.CaptureFixture[str]) -> None:
+def test_a_flags_file_naming_no_dial_fails(
+    capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
+) -> None:
     """An empty level would silently pass every repo in the org."""
-    status = judged({"compilerOptions": {}}, flags("# nothing but prose"))
-    err = capfd.readouterr().err
-    assert status == 1
-    assert "no dial" in err
+    as_task(TASK)
+    level = flags("# nothing but prose")
+    status = judged({"compilerOptions": {}}, level)
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", f"{TASK}: {level} names no dial at all\n"),
+    )
 
 
 def test_a_flags_file_the_check_cannot_read_fails(
-    capfd: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
 ) -> None:
-    """Refuse rather than enforce a subset nobody chose."""
+    """Refuse rather than enforce a subset nobody chose: each line named."""
+    as_task(TASK)
     level = flags("--strict", "--target es2025")
     status = judged({"compilerOptions": {"strict": True}}, level)
-    err = capfd.readouterr().err
-    assert status == 1
-    assert "cannot read" in err
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", f"{TASK}: {level} has a flag this check cannot read\n  {UNCOMPARABLE}\n"),
+    )
 
 
 def test_a_broken_level_and_a_broken_config_are_both_said(
@@ -331,8 +376,7 @@ def test_a_broken_level_and_a_broken_config_are_both_said(
 
 
 # The command: every tracked project, resolved and judged (#2191).
-TASK = "lint:tsconfig-dials"
-SCAFFOLD = (support.CANON / "scaffold" / "tsconfig.json").read_text(encoding="utf-8")
+SCAFFOLD = (support.CANON / "scaffold" / "tsconfig.json").read_text()
 # A config tsc refuses: the scaffold's, with one option tsc does not know.
 UNKNOWN = SCAFFOLD.replace(
     '"compilerOptions": {', '"compilerOptions": {\n    "nonsense": true,', 1
@@ -358,7 +402,7 @@ def planted(
         as_task(TASK)
         for name, text in files.items():
             (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / name).write_text(text, encoding="utf-8")
+            (tmp_path / name).write_text(text)
         track(tmp_path)
         monkeypatch.chdir(tmp_path)
 
@@ -382,7 +426,7 @@ def test_no_tracked_tsconfig_is_a_skip(
 ) -> None:
     """An untracked config is not a project."""
     planted({"README": "x\n"})
-    (tmp_path / "tsconfig.json").write_text("{", encoding="utf-8")
+    (tmp_path / "tsconfig.json").write_text("{")
     status = command()
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"{TASK}: no tsconfig.json tracked, skipped\n", "")
@@ -442,3 +486,28 @@ def test_a_project_below_the_level_is_named_then_counted(
     assert lines[0] == f"{TASK}: tsconfig.json does not state the org's level"
     said = f"{TASK}: 1 config(s) checked, at least one below the org's level"
     assert lines[-1] == said
+
+
+def test_no_flags_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """No --flags: argparse's exit 2 and its error."""
+    with pytest.raises(SystemExit) as ended:
+        tsconfig_dials.main([])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
+        "belt tsconfig-dials: error: the following arguments are required: --flags"
+    )
+
+
+def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """`--help`: the usage line and what the command holds."""
+    with pytest.raises(SystemExit) as ended:
+        tsconfig_dials.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[:3] == [
+        "usage: belt tsconfig-dials [-h] --flags FLAGS",
+        "",
+        "the org's TypeScript level",
+    ]
