@@ -64,37 +64,47 @@ def called(document: dict[str, object], canon: str, stub: str) -> bool:
     )
 
 
-def broken(canon: str) -> list[str]:
-    """Judge the archetype's two stubs.
+def broken(canon: str) -> tuple[list[str], list[str]]:
+    """Judge the archetype's two stubs, each whatever the other's state.
 
-    A git that cannot say whether a stub is tracked, and a tracked stub
-    yq cannot read, are the errors `tracked.has` and
-    `workflow_yaml.document` raise.
+    A git that cannot say whether a stub is tracked is the error
+    `tracked.has` raises. A tracked stub yq cannot read is refused by
+    name and judged no further; the other stub is still judged (#2500).
 
     Returns:
-        One `<stub>(<fault>)` per broken stub, in STUBS's order.
+        One `<stub>(<fault>)` per broken stub, in STUBS's order; then
+        yq's refusal of each stub it cannot read.
 
     """
     bad = []
+    refused = []
     for stub in STUBS:
         if not tracked.has(stub):
             bad.append(f"{stub}(missing)")
             continue
-        document = workflow_yaml.document(stub)
+        try:
+            document = workflow_yaml.document(stub)
+        except ValueError as err:
+            refused.append(str(err))
+            continue
         if calls_workflow(document):
             continue
         if not called(document, canon, stub):
             bad.append(f"{stub}(no pinned org uses)")
-    return bad
+    return bad, refused
 
 
 def main(argv: list[str]) -> int:
     """Hold a versioned repo to its release stubs and changelog.
 
+    Every stub and the changelog are judged before the one return: a
+    stub that cannot be read hides neither the other nor the changelog
+    (#2500).
+
     Returns:
         0 when both are in place; EXIT_RED with a finding for each
         fault, or when the identity cannot be read; EXIT_ERROR when a stub
-        cannot be read.
+        cannot be read, after every other finding is said.
 
     """
     argparse.ArgumentParser(
@@ -105,12 +115,10 @@ def main(argv: list[str]) -> int:
     except identity.IdentityError as err:
         findings.finding("", str(err))
         return EXIT_RED
-    try:
-        bad = broken(canon)
-        changelog = tracked.has(CHANGELOG)
-    except ValueError as err:
-        findings.finding("", str(err))
-        return EXIT_ERROR
+    bad, refused = broken(canon)
+    changelog = tracked.has(CHANGELOG)
+    for refusal in refused:
+        findings.finding("", refusal)
     if bad:
         remedy = (
             f"copy scaffold/ from {canon}; the publish.yml filename is load-bearing"
@@ -126,6 +134,8 @@ def main(argv: list[str]) -> int:
         findings.finding(
             "", f"versioned repo with no tracked root {CHANGELOG}", [remedy]
         )
+    if refused:
+        return EXIT_ERROR
     if bad or not changelog:
         return EXIT_RED
     print("lint:release-stub: ok")

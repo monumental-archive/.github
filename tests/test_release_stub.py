@@ -357,6 +357,19 @@ def test_a_stub_yq_cannot_read_is_an_error(tree: Tree) -> None:
     assert err[0].startswith(f"lint:release-stub: {PUBLISH}: "), err
 
 
+def test_an_unreadable_stub_hides_neither_stub_nor_changelog(tree: Tree) -> None:
+    """A release.yml yq refuses, a tagged publish.yml, no changelog: all said."""
+    tree.plant(RELEASE, "on: [\n")
+    tree.plant(PUBLISH, caller(f"{CANON}/.github/workflows/publish.yml@v1.79.2"))
+    status, out, err = tree.judged()
+    same(status, release_stub.EXIT_ERROR)
+    same(out, [])
+    assert err, "no refusal printed"
+    assert err[0].startswith(f"lint:release-stub: {RELEASE}: "), err
+    rest = [*broken(f"{PUBLISH}(no pinned org uses)"), *NO_CHANGELOG]
+    same(err[-len(rest) :], rest, "\n".join(err))
+
+
 def test_git_that_cannot_answer_is_an_error(tree: Tree) -> None:
     """Outside a repository git cannot say what is tracked: the one error."""
     tree.versioned()
