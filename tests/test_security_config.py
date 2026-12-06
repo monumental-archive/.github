@@ -519,6 +519,15 @@ def test_records_and_roster(call: Callable[[], object], message: str) -> None:
     assert str(cm.value) == message
 
 
+def test_every_wrongly_shaped_input_is_refused() -> None:
+    """A wrong-shape record does not hide a roster without names (#2500)."""
+    with pytest.raises(decoded.UndecodableError) as cm:
+        sc.read_records([], {}, {"population": {}})
+    assert str(cm.value) == (
+        f"org-default.json is not an object; {REPOS} is absent or empty"
+    )
+
+
 def test_pages_flatten() -> None:
     """A paginated read's pages are one list, in order."""
     flat: list[object] = [1, 2, 3]

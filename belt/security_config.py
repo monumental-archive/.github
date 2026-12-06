@@ -121,18 +121,36 @@ def shapes(records: Records) -> tuple[Shape, Shape]:
 def read_records(public: object, private: object, roster: object) -> Records:
     """Decode the two records and the roster.
 
-    A record that is not an object, or a roster without its names,
-    raises `UndecodableError` naming the field.
+    Each is decoded whatever the others are; a record that is not an
+    object and a roster without its names are all refused in one
+    `UndecodableError`, each refusal naming its field.
 
     Returns:
         The records.
 
+    Raises:
+        UndecodableError: any of the three is wrongly shaped.
+
     """
-    return Records(
-        public=decoded.as_object(public, "org-default.json"),
-        private=decoded.as_object(private, "org-private.json"),
-        roster=roster_names(roster),
-    )
+    refused: list[str] = []
+    public_record: dict[str, object] = {}
+    private_record: dict[str, object] = {}
+    names: tuple[str, ...] = ()
+    try:
+        public_record = decoded.as_object(public, "org-default.json")
+    except decoded.UndecodableError as err:
+        refused.append(str(err))
+    try:
+        private_record = decoded.as_object(private, "org-private.json")
+    except decoded.UndecodableError as err:
+        refused.append(str(err))
+    try:
+        names = roster_names(roster)
+    except decoded.UndecodableError as err:
+        refused.append(str(err))
+    if refused:
+        raise decoded.UndecodableError("; ".join(refused))
+    return Records(public=public_record, private=private_record, roster=names)
 
 
 def pages(endpoint: str, body: object) -> list[object]:
