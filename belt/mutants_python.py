@@ -338,13 +338,12 @@ def mutmut(venv: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 class RefusedError(Exception):
-    """The leg cannot run: its finding's message and detail."""
+    """The leg cannot run: one finding's message per refusal."""
 
-    def __init__(self, message: str, detail: list[str] | None = None) -> None:
-        """Hold the finding."""
-        super().__init__(message)
-        self.message = message
-        self.detail = detail or []
+    def __init__(self, *messages: str) -> None:
+        """Hold the refusals, said in order."""
+        super().__init__(*messages)
+        self.messages = messages
 
 
 def prepare(root: Path) -> list[str] | None:
@@ -354,7 +353,8 @@ def prepare(root: Path) -> list[str] | None:
         The source paths, or None when the repository adopts nothing.
 
     Raises:
-        RefusedError: a configuration, a pragma or the tree the leg refuses.
+        RefusedError: a configuration the leg refuses, or every refusal
+            of the pragmas and the tree at once.
 
     """
     try:
@@ -368,13 +368,14 @@ def prepare(root: Path) -> list[str] | None:
     if not sources:
         msg = f"{name} [mutmut] names no source_paths"
         raise RefusedError(msg)
+    refused: list[str] = []
     files = tracked(*(f"{s.rstrip('/')}/*.py" for s in sources), root=root)
     if mutation_pragmas.main(files) != 0:
-        msg = "a pragma above is refused; nothing was mutated"
-        raise RefusedError(msg)
+        refused.append("a pragma above is refused; nothing was mutated")
     if tracked(f"{COPY}/", root=root):
-        msg = f"{COPY}/ is tracked; mutmut writes its copy there"
-        raise RefusedError(msg)
+        refused.append(f"{COPY}/ is tracked; mutmut writes its copy there")
+    if refused:
+        raise RefusedError(*refused)
     return sources
 
 
@@ -425,7 +426,9 @@ def run(root: Path, where: str) -> int:
     try:
         sources = prepare(root)
     except RefusedError as bad:
-        findings.finding("python", bad.message, bad.detail)
+        for message in bad.messages:
+            findings.finding("python", message)
+        tool_python.check(LABEL, "pytest")
         return EXIT_RED
     if sources is None:
         print(f"{LABEL}: no mutmut configuration tracked ({SETUP} [mutmut]), skipped")
