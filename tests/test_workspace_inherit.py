@@ -257,11 +257,13 @@ def test_a_workspace_without_the_table_reads_empty() -> None:
         assert wi.workspace_package(root) == none
 
 
-def test_an_unreadable_manifest_stops_the_task(tmp_path: Path) -> None:
+def test_an_unreadable_manifest_is_a_finding(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     """A manifest missing where cargo named the root is broken."""
-    with pytest.raises(SystemExit) as stop:
-        wi.workspace_package(tmp_path)
-    assert stop.value.code == 1
+    assert wi.workspace_package(tmp_path) is None
+    err = capfd.readouterr().err
+    assert f"{TASK}: {tmp_path}/Cargo.toml is unreadable (" in err
 
 
 # Each wrong-shaped account, and where its refusal says it is wrong.
@@ -381,15 +383,13 @@ def test_metadata_of_the_wrong_shape_stops_the_task_by_where(
     assert f"{said} ({where})\n" == err
 
 
-def test_a_manifest_of_the_wrong_shape_stops_the_task(
+def test_a_manifest_of_the_wrong_shape_is_a_finding(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`[workspace]` that is not a table is named, never a crash."""
     (tmp_path / "Cargo.toml").write_text("workspace = 1\n", encoding="utf-8")
-    with pytest.raises(SystemExit) as stop:
-        wi.workspace_package(tmp_path)
+    assert wi.workspace_package(tmp_path) is None
     err = capfd.readouterr().err
-    assert stop.value.code == 1
     assert (
         f"{TASK}: {tmp_path}/Cargo.toml is unreadable (workspace is not an object)\n"
         == err
@@ -598,6 +598,27 @@ def test_a_failing_cargo_is_red_with_its_text_and_the_rest_judged(
     assert (
         f"{TASK}: Cargo.toml: cargo fetch failed\n"
         "  error: planted: failed to fetch for Cargo.toml\n"
+    ) in err
+    assert INERT_IN_FUZZ in err
+
+
+def test_an_unreadable_top_manifest_is_red_and_the_rest_judged(
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    task_run: support.TaskRunner,
+) -> None:
+    """The top root's manifest will not decode: said; fuzz still judged."""
+    planted = TwoRoots(tmp_path, env=env, task_run=task_run)
+    (planted.tree / "Cargo.toml").write_text("workspace = 1\n", encoding="utf-8")
+    planted.enter(monkeypatch)
+    status = wi.main([])
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert (
+        f"{TASK}: {planted.tree}/Cargo.toml is unreadable "
+        "(workspace is not an object)\n"
     ) in err
     assert INERT_IN_FUZZ in err
 

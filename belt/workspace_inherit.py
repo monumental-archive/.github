@@ -163,14 +163,12 @@ class Finding(NamedTuple):
     takers: list[str]
 
 
-def workspace_package(root: Path) -> dict[str, object]:
+def workspace_package(root: Path) -> dict[str, object] | None:
     """Read the [workspace.package] table of a workspace root manifest.
 
     Returns:
-        The declared table, empty when the manifest declares none.
-
-    Raises:
-        SystemExit: the manifest is unreadable, said as a finding.
+        The declared table, empty when the manifest declares none; None
+        when the manifest is unreadable, after the finding.
 
     """
     manifest = root / "Cargo.toml"
@@ -180,7 +178,7 @@ def workspace_package(root: Path) -> dict[str, object]:
         return as_object(workspace.get("package", {}), "workspace.package")
     except (OSError, UndecodableError) as exc:
         writer.finding("", f"{manifest} is unreadable ({exc})")
-        raise SystemExit(1) from None
+        return None
 
 
 def same_file(declared: str, reported: str, root: Path, manifest: Path) -> bool:
@@ -320,6 +318,8 @@ def check(document: object, where: str) -> int:
         return 1
 
     table = workspace_package(root)
+    if table is None:
+        return 1
     if not table:
         print(f"lint:workspace-inherit: {where}: no [workspace.package] table, skipped")
         return 0
