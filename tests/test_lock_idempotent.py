@@ -5,7 +5,7 @@ directory holding a `config.toml`, and on a PATH of its own a stub
 `mise`. The stub logs the directory it ran in and the environment the
 check handed it, then does what STUB_MODE says: `same` leaves the
 copied lock as it is, `fresh` writes STUB_FRESH over it, `fail` prints
-a line and exits 1, `dirty` writes a file into the planted tree. The
+a line to each stream and exits 1, `dirty` writes a file into the planted tree. The
 skip row runs the task's own file, whose guard it is; the rest call
 the command's `main` in this process. Each branch's message is
 asserted whole.
@@ -17,6 +17,8 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import decoded, lock_idempotent
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -24,10 +26,9 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    import pytest
-
-GIT = support.tool("git")
 TASK = "audit:lock-idempotent"
+# git's own status for a command it could not carry out.
+GIT_FATAL = 128
 MISE = """\
 import json, os, pathlib, sys
 here = pathlib.Path.cwd()
@@ -48,7 +49,8 @@ mode = os.environ["STUB_MODE"]
 if mode == "fresh":
     (here / "mise.lock").write_text(os.environ["STUB_FRESH"])
 elif mode == "fail":
-    print("mise ERROR no registry answered")
+    print("mise resolving", flush=True)
+    print("mise ERROR no registry answered", file=sys.stderr)
     sys.exit(1)
 elif mode == "dirty":
     (pathlib.Path(os.environ["TOP"]) / "stray.txt").write_text("x")
@@ -81,14 +83,14 @@ class Tree:
         """Plant a file, and track it unless told not to."""
         path = self.dir / where
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         if track:
-            add = [GIT, "add", "--", where]
+            add = ["git", "add", "--", where]
             subprocess.run(add, cwd=self.dir, env=self.env, check=True)
 
     def commit(self) -> None:
         """Commit what is tracked, so the tree is clean."""
-        commit = [GIT, "commit", "-q", "--no-gpg-sign", "-m", "planted"]
+        commit = ["git", "commit", "-q", "--no-gpg-sign", "-m", "planted"]
         subprocess.run(commit, cwd=self.dir, env=self.env, check=True)
 
     def calls(self) -> list[dict[str, object]]:
@@ -100,7 +102,7 @@ class Tree:
         """
         if not self.log.exists():
             return []
-        lines = self.log.read_text(encoding="utf-8").splitlines()
+        lines = self.log.read_bytes().splitlines()
         return [decoded.as_object(decoded.load_json(line), "log") for line in lines]
 
 
@@ -123,14 +125,15 @@ def tree(
     belt = base / "belt"
     for made in (root, bin_dir, belt):
         made.mkdir()
-    (belt / "config.toml").write_text(BELT, encoding="utf-8")
+    (belt / "config.toml").write_text(BELT)
     stub = bin_dir / "mise"
-    stub.write_text(f"#!{sys.executable}\n{MISE}", encoding="utf-8")
+    stub.write_text(f"#!{sys.executable}\n{MISE}")
     stub.chmod(0o755)
     planted = Tree(root, bin_dir / "log", env=env)
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{Path(GIT).parent}")
+    git = Path(support.tool("git")).parent
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{git}")
     monkeypatch.setenv("TOP", str(root))
     monkeypatch.setenv("STUB_LOG", str(planted.log))
     monkeypatch.setenv("STUB_MODE", "same")
@@ -138,7 +141,7 @@ def tree(
     monkeypatch.setenv("MISE_LOCKED", "1")
     monkeypatch.chdir(root)
     as_task(TASK)
-    subprocess.run([GIT, "init", "-q"], cwd=root, env=planted.env, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
     return planted
 
 
@@ -274,7 +277,7 @@ def test_a_lock_without_its_config_is_a_stray(
 def test_a_failed_lock_cannot_judge(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`mise lock` exits 1 on both: each lock's output and CANNOT_JUDGE."""
+    """`mise lock` exits 1 on both: each lock's output, in order, and CANNOT_JUDGE."""
     tree.add("a/mise.lock", LOCK)
     tree.add("a/mise.toml", "[tools]\n")
     tree.add("b/mise.lock", LOCK)
@@ -284,9 +287,11 @@ def test_a_failed_lock_cannot_judge(
         1,
         "",
         (
+            "mise resolving\n"
             "mise ERROR no registry answered\n"
             f"{TASK}: CANNOT_JUDGE a/mise.lock — `mise lock` failed in\n"
             "  scratch (above). Not judged, not passed.\n"
+            "mise resolving\n"
             "mise ERROR no registry answered\n"
             f"{TASK}: CANNOT_JUDGE b/mise.lock — `mise lock` failed in\n"
             "  scratch (above). Not judged, not passed.\n"
@@ -428,6 +433,117 @@ def test_a_clean_tree_that_changes_says_clean(
     )
 
 
+def test_every_stray_is_named_in_the_sum(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two strays: both judged, both named in the one drifted finding."""
+    tree.add("a/mise.lock", LOCK)
+    tree.add("b/mise.lock", LOCK)
+    stray = (
+        "has no tracked config beside it —\n"
+        "  nothing to regenerate it from. A lock without its config is a\n"
+        "  stray; delete it or commit the config that produced it.\n"
+    )
+    status, out, err = judged(capfd)
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{TASK}: a/mise.lock {stray}"
+        f"{TASK}: b/mise.lock {stray}"
+        f"{TASK}: drifted from today's resolution: a/mise.lock b/mise.lock\n"
+        "  Regenerating is not the whole fix, and that is the accepted cost\n"
+        "  (#904): prove the newly resolved assets actually run (#899 ran every\n"
+        "  binary in ubuntu:24.04 on both architectures), then commit the lock\n"
+        "  in a change of its own.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("fresh", "where"),
+    [
+        pytest.param("tools = 1\n", "tools is not an object", id="tools"),
+        pytest.param("[tools]\nrg = 1\n", "rg is not a list", id="a tool"),
+    ],
+)
+def test_a_fresh_lock_of_the_wrong_shape_is_refused_naming_it(
+    fresh: str,
+    where: str,
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loader's refusal ends the task, naming the lock it read."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    monkeypatch.setenv("STUB_MODE", "fresh")
+    monkeypatch.setenv("STUB_FRESH", fresh)
+    with pytest.raises(decoded.UndecodableError) as refused:
+        lock_idempotent.main([])
+    capfd.readouterr()
+    [call] = tree.calls()
+    assert str(refused.value) == f"{call['cwd']}/mise.lock: {where}"
+
+
+def test_a_committed_lock_of_the_wrong_shape_is_refused_naming_it(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The committed lock is named by its path in the tree."""
+    tree.add("mise.lock", "tools = 1\n")
+    tree.add("mise.toml", "[tools]\n")
+    monkeypatch.setenv("STUB_MODE", "fresh")
+    monkeypatch.setenv("STUB_FRESH", LOCK)
+    with pytest.raises(decoded.UndecodableError, match=r"^mise\.lock: tools is not"):
+        lock_idempotent.main([])
+    capfd.readouterr()
+
+
+def test_a_git_that_cannot_say_the_trees_state_ends_the_task(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`git status` failing is git's error, never two empty states that agree."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    real = support.tool("git")
+    wrapper = tree.log.parent / "git"
+    wrapper.write_text(
+        f'#!/bin/sh\n[ "$1" = status ] && exit {GIT_FATAL}\nexec "{real}" "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        lock_idempotent.main([])
+    capfd.readouterr()
+    assert failed.value.returncode == GIT_FATAL
+
+
+def test_arguments_are_refused(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command takes none: argparse's refusal, nothing run."""
+    tree.add("mise.lock", LOCK)
+    monkeypatch.setattr(sys, "argv", [TASK])
+    with pytest.raises(SystemExit) as ended:
+        lock_idempotent.main(["extra"])
+    assert ended.value.code == support.USAGE
+    assert capfd.readouterr().err.endswith("error: unrecognized arguments: extra\n")
+    assert tree.calls() == []
+
+
+def test_the_help_is_the_modules_own(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the task and opens with the module's account of it."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        lock_idempotent.main(["--help"])
+    assert ended.value.code == 0
+    out, err = capfd.readouterr()
+    assert not err
+    assert out.startswith(
+        f"usage: {TASK} [-h]\n\n"
+        f"The body of `{TASK}`: each lock is what `mise lock` writes. Usage:"
+    ), out
+
+
 def test_no_lock_prints_the_skip_line(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -435,7 +551,7 @@ def test_no_lock_prints_the_skip_line(
 
     The selection is the belt's (`belt selections mise-locks`, #2295).
     """
-    subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env())
     as_mise = task_run(TASK)
     done = subprocess.run(
         as_mise.argv,
@@ -443,7 +559,6 @@ def test_no_lock_prints_the_skip_line(
         env=env() | {"ORG_PYTHON": str(support.tool("python3"))} | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert (done.returncode, done.stdout) == (
         0,

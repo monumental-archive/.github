@@ -44,6 +44,10 @@ TASK = "audit:lock-idempotent"
 CONFIGS = ("mise.toml", ".mise.toml", "config.toml")
 
 
+class LockFailedError(Exception):
+    """`mise lock` failed; the text is its output, stderr merged in order."""
+
+
 def status() -> list[str]:
     """Read the working tree's state, untracked files included.
 
@@ -52,7 +56,7 @@ def status() -> list[str]:
 
     """
     listed = subprocess.run(
-        [tracked.GIT, "status", "--porcelain=v1", "--untracked-files=all"],
+        ["git", "status", "--porcelain=v1", "--untracked-files=all"],
         capture_output=True,
         check=True,
         text=True,
@@ -60,7 +64,17 @@ def status() -> list[str]:
     return listed.splitlines()
 
 
-def entries(text: str, where: str) -> dict[str, object]:
+def spelled(state: list[str]) -> list[str]:
+    """Indent a working tree's state as a finding's detail.
+
+    Returns:
+        One line per changed path, or `(clean)`.
+
+    """
+    return [f"  {line}" for line in state or ["(clean)"]]
+
+
+def entries(text: bytes, where: str) -> dict[str, object]:
     """Key a lock's [[tools.*]] entries by tool and occurrence.
 
     A tool pinned as an array has several entries: `tool#1`, `tool#2`.
@@ -98,15 +112,19 @@ def drift(lock: str, fresh: Path) -> list[str]:
         The finding's detail lines.
 
     """
-    old = Path(lock).read_text(encoding="utf-8")
-    new = fresh.read_text(encoding="utf-8")
+    old = Path(lock).read_bytes()
+    new = fresh.read_bytes()
     named = moved(entries(old, lock), entries(new, str(fresh)))
     if named:
         detail = ["entries that moved (tool#occurrence):", *named]
     else:
         detail = ["the difference is outside every [[tools.*]] entry:"]
     diff = difflib.unified_diff(
-        old.splitlines(), new.splitlines(), lock, str(fresh), lineterm=""
+        old.decode().splitlines(),
+        new.decode().splitlines(),
+        lock,
+        str(fresh),
+        lineterm="",
     )
     return detail + [f"  {line}" for line in diff]
 
@@ -118,7 +136,7 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
         The fresh lock; None when no tracked config sits beside it.
 
     Raises:
-        CalledProcessError: `mise lock` failed, its output already printed.
+        LockFailedError: `mise lock` failed.
 
     """
     d = Path(lock).parent
@@ -137,17 +155,15 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
         "MISE_TRUSTED_CONFIG_PATHS": str(scratch),
     }
     done = subprocess.run(
-        [shutil.which("mise") or "mise", "lock"],
+        ["mise", "lock"],
         cwd=work,
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        check=False,
     )
     if done.returncode:
-        print(done.stdout, end="", file=sys.stderr)
-        raise subprocess.CalledProcessError(done.returncode, "mise lock")
+        raise LockFailedError(done.stdout)
     return work / "mise.lock"
 
 
@@ -160,7 +176,7 @@ def main(argv: list[str]) -> int:
     """
     argparse.ArgumentParser(prog=TASK, description=__doc__).parse_args(argv)
     locks = selections.selected("mise-locks")
-    belt_dir = os.environ.get("ORG_BELT_DIR", "")
+    belt_dir = os.environ.get("ORG_BELT_DIR")
     if not belt_dir or not (Path(belt_dir) / "config.toml").is_file():
         findings.finding(
             "",
@@ -174,7 +190,7 @@ def main(argv: list[str]) -> int:
     belt = Path(belt_dir).resolve()
     before = status()
     drifted: list[str] = []
-    red = False
+    unjudged: list[str] = []
     with tempfile.TemporaryDirectory() as made:
         scratch = Path(made).resolve()
         (scratch / "conf").mkdir()
@@ -186,13 +202,14 @@ def main(argv: list[str]) -> int:
             chosen = "empty.toml" if here == belt else "belt/config.toml"
             try:
                 fresh = regenerated(lock, scratch, n, scratch / chosen)
-            except subprocess.CalledProcessError:
+            except LockFailedError as failed:
+                print(failed, end="", file=sys.stderr)
                 findings.finding(
                     "",
                     f"CANNOT_JUDGE {lock} — `mise lock` failed in",
                     ["scratch (above). Not judged, not passed."],
                 )
-                red = True
+                unjudged.append(lock)
                 continue
             if fresh is None:
                 findings.finding(
@@ -204,29 +221,28 @@ def main(argv: list[str]) -> int:
                     ],
                 )
                 drifted.append(lock)
-                continue
-            if Path(lock).read_bytes() == fresh.read_bytes():
+            elif Path(lock).read_bytes() == fresh.read_bytes():
                 print(f"{TASK}: {lock} is what `mise lock` writes today")
-                continue
-            drifted.append(lock)
-            findings.finding(
-                "",
-                f"{lock} is NOT what `mise lock` writes today.",
-                drift(lock, fresh),
-            )
+            else:
+                drifted.append(lock)
+                findings.finding(
+                    "",
+                    f"{lock} is NOT what `mise lock` writes today.",
+                    drift(lock, fresh),
+                )
     after = status()
-    if before != after:
+    changed = before != after
+    if changed:
         findings.finding(
             "",
             "the working tree CHANGED during the check —",
             [
                 "it must run entirely in scratch. Before:",
-                *[f"  {line}" for line in before or ["(clean)"]],
+                *spelled(before),
                 "After:",
-                *[f"  {line}" for line in after or ["(clean)"]],
+                *spelled(after),
             ],
         )
-        red = True
     if drifted:
         findings.finding(
             "",
@@ -238,8 +254,7 @@ def main(argv: list[str]) -> int:
                 "in a change of its own.",
             ],
         )
-        red = True
-    if red:
+    if unjudged or changed or drifted:
         return 1
     print(f"{TASK}: ok — {len(locks)} lock(s), working tree unchanged")
     return 0

@@ -4,11 +4,13 @@ Each row calls the command's `main` in this process, from a working
 directory holding `levels/` with one rendered cell. The push is real:
 git's `url.<base>.insteadOf` sends the exact URL the command builds,
 token and all, to a bare repository in the row's scratch, so a row that
-finds the cells there has proved the URL too.
+finds the cells there has proved the URL too, and the refspec: every
+row's git pushes nothing by default (`push.default=nothing`).
 """
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -25,7 +27,6 @@ if TYPE_CHECKING:
 COMMAND = "levels-publish"
 REPO = "org/repo"
 URL = f"https://x-access-token:{support.FAKE_CREDENTIAL}@github.com/{REPO}.git"
-GIT = support.tool("git")
 CELL = "build.json"
 # git's own status for a push it could not make.
 GIT_FATAL = 128
@@ -40,7 +41,7 @@ class LevelsPublish:
         self.tmp = tmp_path
         self.work = tmp_path / "work"
         (self.work / "levels").mkdir(parents=True)
-        (self.work / "levels" / CELL).write_text('{"level": 3}\n', "utf-8")
+        (self.work / "levels" / CELL).write_text('{"level": 3}\n')
         self.remote = tmp_path / "remote.git"
 
     def enter(
@@ -53,7 +54,7 @@ class LevelsPublish:
         """
         if remote:
             subprocess.run(
-                [GIT, "init", "-q", "--bare", str(self.remote)],
+                ["git", "init", "-q", "--bare", str(self.remote)],
                 check=True,
                 env=self.make_env(self.tmp / "home"),
             )
@@ -62,9 +63,13 @@ class LevelsPublish:
             GH_TOKEN=support.FAKE_CREDENTIAL,
             GITHUB_REPOSITORY=REPO,
             GIT_CONFIG_NOSYSTEM="1",
-            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_COUNT="2",
             GIT_CONFIG_KEY_0=f"url.{self.remote.as_uri()}.insteadOf",
             GIT_CONFIG_VALUE_0=URL,
+            # A runner's git may push nothing by default: the refspec is
+            # the command's own.
+            GIT_CONFIG_KEY_1="push.default",
+            GIT_CONFIG_VALUE_1="nothing",
             # A workflow step's: the writer names the command (#1934).
             MISE_TASK_NAME="",
             ORG_FINDINGS="",
@@ -89,7 +94,7 @@ class LevelsPublish:
 
         """
         return subprocess.run(
-            [GIT, "-C", str(self.remote), *args],
+            ["git", "-C", str(self.remote), *args],
             check=True,
             capture_output=True,
             text=True,
@@ -124,6 +129,23 @@ def test_the_cells_are_pushed_to_the_levels_branch(
         "chore: publish measured levels\n\n"
         f"Rendered by stele level in {REPO}; this repository judges itself.\n\n"
     )
+
+
+def test_a_published_branch_is_replaced(
+    levels: LevelsPublish,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each run publishes one commit of its own, over whatever was there."""
+    levels.enter(monkeypatch)
+    assert levels_publish.main(["--investigate", "0"]) == 0
+    shutil.rmtree(levels.work / "levels" / ".git")
+    (levels.work / "levels" / CELL).write_text('{"level": 2}\n')
+    status = levels_publish.main(["--investigate", "0"])
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (0, "", "")
+    assert levels.published("rev-list", "--count", "levels") == "1\n"
+    assert levels.published("show", f"levels:{CELL}") == '{"level": 2}\n'
 
 
 def test_a_regression_is_refused_after_the_push(
@@ -187,3 +209,42 @@ def test_an_investigate_that_is_not_steles_is_a_usage_error(
     assert ended.value.code == support.USAGE
     assert "argument --investigate: invalid choice: '1'" in err
     assert not (levels.work / "levels" / ".git").exists()
+
+
+def test_no_investigate_is_a_usage_error(
+    levels: LevelsPublish,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The step always hands stele's status: without it, nothing runs."""
+    levels.enter(monkeypatch)
+    with pytest.raises(SystemExit) as ended:
+        levels_publish.main([])
+    _, err = capfd.readouterr()
+    assert ended.value.code == support.USAGE
+    assert err.endswith(
+        "levels-publish: error: the following arguments are required: --investigate\n"
+    )
+    assert not (levels.work / "levels" / ".git").exists()
+
+
+def test_the_help_is_argparses(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--help` names the command, what it does and its one option."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        levels_publish.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: levels-publish [-h] --investigate {0,4}\n\n"
+            "Publish the measured levels to the levels branch\n\n"
+            "options:\n"
+            "  -h, --help           show this help message and exit\n"
+            "  --investigate {0,4}  stele level's status: 4 is a cell that can no"
+            " longer be judged\n"
+        ),
+        "",
+    )

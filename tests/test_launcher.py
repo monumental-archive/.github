@@ -42,7 +42,6 @@ def run(
         env=make_env(**env),
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
@@ -52,9 +51,9 @@ def test_a_planted_belt_on_pythonpath_never_answers(
     """-I: a `belt` package on PYTHONPATH is not the one that runs."""
     planted = tmp_path / "belt"
     planted.mkdir()
-    (planted / "__init__.py").write_text("", encoding="utf-8")
+    (planted / "__init__.py").write_text("")
     (planted / "testing_adoption.py").write_text(
-        "def main(argv):\n    print('planted')\n    return 0\n", encoding="utf-8"
+        "def main(argv):\n    print('planted')\n    return 0\n"
     )
     done = run(
         "testing-adoption", "--no-such-flag", PYTHONPATH=str(tmp_path), make_env=env
@@ -79,7 +78,7 @@ def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
     """`python-types` with a flag it lacks is its usage error, 2, through the shell."""
     done = subprocess.run(
         [
-            support.tool("bash"),
+            "bash",
             "-c",
             (
                 f'"{PYTHON}" -I "{support.PACKAGE}" python-types --no-such-flag;'
@@ -89,7 +88,6 @@ def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
         env=env(),
         capture_output=True,
         text=True,
-        check=False,
     )
     assert done.stdout == "status 2\n"
     assert done.stderr == TYPES_REFUSED
@@ -213,6 +211,7 @@ class Planted:
         """Hold the status `main` returns and the finding it writes, if any."""
         self.status = status
         self.finding = finding
+        self.argv: list[str] | None = None
 
     def main(self, argv: list[str]) -> int:
         """Write the finding when there is one, and return the status.
@@ -221,7 +220,7 @@ class Planted:
             The planted status.
 
         """
-        assert not argv
+        self.argv = argv
         if self.finding:
             findings.finding("", self.finding)
         return self.status
@@ -260,6 +259,43 @@ def test_a_command_that_wrote_a_finding_never_exits_0(
     assert launcher.launch(["planted"]) == want
     said = f"planted: {finding}\n" if finding else ""
     assert capsys.readouterr().err == said
+    assert planted.argv == []
+
+
+def test_main_is_handed_the_rest_of_argv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The arguments after the command reach `main` itself, as typed."""
+    monkeypatch.setattr(findings, "_count", [0])
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    planted = Planted(0, "")
+
+    def found(command: str) -> Planted:
+        assert command == "planted"
+        return planted
+
+    monkeypatch.setattr(launcher, "found", found)
+    assert launcher.launch(["planted", "--flag", "--", "x"]) == 0
+    assert planted.argv == ["--flag", "--", "x"]
+
+
+def test_the_help_is_argparses(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`belt --help` names the launcher, what it does and its argument."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        launcher.launch(["--help"])
+    assert ended.value.code == 0
+    assert capsys.readouterr() == (
+        (
+            f"{USAGE}\n"
+            "Run one of the belt's commands\n\n"
+            "positional arguments:\n"
+            "  command     a module's name, dashes for underscores\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )
 
 
 class Raising:
