@@ -301,6 +301,7 @@ def test_a_workstation_is_refused_by_name(planted_state: Planted) -> None:
 def test_stryker_missing_is_red_by_name(planted_state: Planted) -> None:
     """Adopted with no StrykerJS installed: red, naming what to add."""
     planted_state.track("stryker.config.json", json.dumps(CONFIG))
+    planted_state.git("commit", "-q", "-m", "plant")
     done, _log = planted_state.run_leg()
     assert done.returncode == 1
     want = [
@@ -315,6 +316,48 @@ def test_stryker_missing_is_red_by_name(planted_state: Planted) -> None:
         ),
     ]
     assert done.stderr.splitlines() == want
+
+
+def test_a_workstation_and_a_dirty_tree_are_both_said(planted_state: Planted) -> None:
+    """Two refusals before the run: both named, red once (#2500)."""
+    planted_state.plant(*KILLED)
+    planted_state.monkeypatch.delenv("CI")
+    (planted_state.tree / "src/add.ts").write_text("// edited\n", encoding="utf-8")
+    done, log = planted_state.run_leg()
+    assert done.returncode == 1
+    want = [
+        (
+            f"{LABEL}: CI is unset — mutants run in place with the tree's own"
+            " environment,"
+        ),
+        ("  so this leg runs on a runner only (repo-mutants.yml), never a workstation"),
+        f"{LABEL}: uncommitted:  M src/add.ts",
+        ("  the leg mutates tracked files in place; it runs on a clean tree only"),
+    ]
+    assert done.stderr.splitlines() == want
+    assert log == list[str]()
+
+
+def test_another_config_form_and_a_refusal_are_both_said(
+    planted_state: Planted,
+) -> None:
+    """A config the leg cannot read does not hide a refusal (#2500)."""
+    planted_state.track("stryker.config.mjs", "export default {};\n")
+    planted_state.plant(*KILLED)
+    planted_state.monkeypatch.delenv("CI")
+    done, log = planted_state.run_leg()
+    assert done.returncode == 1
+    want = [
+        f"{LABEL}: a StrykerJS config the leg cannot read: stryker.config.mjs",
+        "  the leg reads stryker.config.json only; move the config there",
+        (
+            f"{LABEL}: CI is unset — mutants run in place with the tree's own"
+            " environment,"
+        ),
+        ("  so this leg runs on a runner only (repo-mutants.yml), never a workstation"),
+    ]
+    assert done.stderr.splitlines() == want
+    assert log == list[str]()
 
 
 @pytest.mark.parametrize(("shard", "file"), [("1/2", "add"), ("2/2", "sub")])
@@ -1031,6 +1074,37 @@ def test_a_tree_left_changed_is_red(planted_state: Planted) -> None:
             "  StrykerJS did not restore the tree it mutated in place; restore"
             " it with git"
         ),
+    ]
+    assert done.stderr.splitlines() == want
+    want = [CALL]
+    assert log == want
+
+
+def test_a_tree_left_changed_and_a_survivor_are_both_said(
+    planted_state: Planted,
+) -> None:
+    """A tree left changed does not hide the report's survivor (#2500)."""
+    planted_state.plant(*KILLED, mutant("Survived", 7))
+    done, log = planted_state.run_leg(
+        PLANT_DIRTY=str(planted_state.tree / "src/add.ts")
+    )
+    assert done.returncode == 1
+    want = [
+        SHARED,
+        f"{LABEL}: survived: src/add.ts:7:54: ArithmeticOperator: a - b",
+        (
+            f"{LABEL}: 3 mutants, 2 killed, 1 survived, 0 not covered,"
+            " 0 not viable, 0 excluded"
+        ),
+    ]
+    assert done.stdout.splitlines() == want
+    want = [
+        f"{LABEL}: left changed after the run:  M src/add.ts",
+        (
+            "  StrykerJS did not restore the tree it mutated in place; restore"
+            " it with git"
+        ),
+        RED_TAIL,
     ]
     assert done.stderr.splitlines() == want
     want = [CALL]

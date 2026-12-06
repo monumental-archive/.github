@@ -781,6 +781,7 @@ def refused(root: Path) -> bool:
         True when a finding refuses the run.
 
     """
+    red = False
     if not os.environ.get("CI"):
         writer.finding(
             LANGUAGE,
@@ -792,9 +793,9 @@ def refused(root: Path) -> bool:
                 )
             ],
         )
-        return True
+        red = True
     if check_config(ADOPTION) != 0:
-        return True
+        red = True
     if not os.access(root / STRYKER, os.X_OK):
         writer.finding(
             LANGUAGE,
@@ -806,13 +807,13 @@ def refused(root: Path) -> bool:
                 )
             ],
         )
-        return True
+        red = True
     if tracked.has(REPORT, root=root):
         writer.finding(
             LANGUAGE,
             f"{REPORT} is tracked; it is StrykerJS's output, and the leg replaces it",
         )
-        return True
+        red = True
     dirty = changed(root)
     for item in dirty:
         writer.finding(
@@ -820,7 +821,7 @@ def refused(root: Path) -> bool:
             f"uncommitted: {item}",
             ["the leg mutates tracked files in place; it runs on a clean tree only"],
         )
-    return bool(dirty)
+    return red or bool(dirty)
 
 
 def mutated(root: Path, mutate: str, shard: str, summary_dir: str) -> int:
@@ -845,8 +846,6 @@ def mutated(root: Path, mutate: str, shard: str, summary_dir: str) -> int:
                 )
             ],
         )
-    if left:
-        return 1
     if status != 0:
         writer.finding(
             LANGUAGE, f"StrykerJS exited {status} — nothing judged; its output:"
@@ -858,9 +857,10 @@ def mutated(root: Path, mutate: str, shard: str, summary_dir: str) -> int:
         writer.finding(LANGUAGE, f"StrykerJS wrote no {REPORT}")
         return 1
     try:
-        return judge(REPORT, summary_dir, shard)
+        judged = judge(REPORT, summary_dir, shard)
     finally:
         report.unlink()
+    return 1 if left else judged
 
 
 def run(root: Path) -> int:
@@ -880,13 +880,13 @@ def run(root: Path) -> int:
             f"a StrykerJS config the leg cannot read: {item}",
             [f"the leg reads {ADOPTION} only; move the config there"],
         )
-    if others:
-        return 1
     if not tracked.has(ADOPTION, root=root):
+        if others:
+            return 1
         print(f"{LABEL}: no {ADOPTION} tracked, skipped")
         summary(summary_dir, f"{shard}\tskipped")
         return 0
-    if refused(root):
+    if refused(root) or others:
         return 1
     mutate = share(ADOPTION, shard, summary_dir)
     if mutate is None:
