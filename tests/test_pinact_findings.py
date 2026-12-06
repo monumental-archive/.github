@@ -46,7 +46,6 @@ if TYPE_CHECKING:
 
 HERE = support.MISE
 TASK = "audit:action-pins"
-GIT = support.tool("git")
 WORKFLOW = ".github/workflows/a.yml"
 LIED = "8ade135a41bc03ea155e62e844d188df1ea18608"
 FIXED = "11d5960a326750d5838078e36cf38b85af677262"
@@ -90,7 +89,7 @@ def result(rule: str, text: str, line: int) -> dict[str, object]:
     }
 
 
-def sarif(*results: dict[str, object], version: str = "2.1.0") -> str:
+def sarif(*results: object, version: str = "2.1.0") -> str:
     """Write a SARIF log as pinact 5.0.2 prints it.
 
     Returns:
@@ -172,10 +171,10 @@ QUOTED_RECORDS: list[dict[str, object]] = [
 
 STUB = """\
 import os, sys
-with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+with open(os.environ["STUB_LOG"], "a") as log:
     log.write("\\t".join(sys.argv[1:]) + "\\n")
 print("-       - uses: actions/checkout@v4", file=sys.stderr)
-with open(os.environ["STUB_DOC"], encoding="utf-8") as doc:
+with open(os.environ["STUB_DOC"]) as doc:
     sys.stdout.write(doc.read())
 sys.exit(int(os.environ["STUB_RC"]))
 """
@@ -197,7 +196,7 @@ def records(file: Path) -> list[dict[str, object]]:
         return []
     return [
         decoded.as_object(decoded.load_json(line), "a record")
-        for line in file.read_text(encoding="utf-8").splitlines()
+        for line in file.read_bytes().splitlines()
     ]
 
 
@@ -219,24 +218,18 @@ class Stubbed:
         self.bin = self.dir / "bin"
         self.bin.mkdir()
         stub = self.bin / "pinact"
-        stub.write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
+        stub.write_text(f"#!{sys.executable}\n{STUB}")
         stub.chmod(0o755)
         self.log = self.dir / "pinact.log"
         self.doc = self.dir / "doc.json"
         self.file = self.dir / "findings" / "job.jsonl"
         (self.dir / ".github" / "workflows").mkdir(parents=True)
-        (self.dir / WORKFLOW).write_text(SOURCE, encoding="utf-8")
+        (self.dir / WORKFLOW).write_text(SOURCE)
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
-        """Stand in the row's directory as a task runs the adapter, under `env`.
-
-        The tool is looked up on `env`'s PATH, as a process started with
-        it would find it.
-        """
-        found = support.optional_tool("pinact", path=env["PATH"]) or "pinact"
+        """Stand in the row's directory as a task runs the adapter, under `env`."""
         for name, value in env.items():
             monkeypatch.setenv(name, value)
-        monkeypatch.setattr(pinact_findings, "PINACT", found)
         monkeypatch.chdir(self.dir)
 
     def stub_env(self, document: str, status: int, path: str | None) -> dict[str, str]:
@@ -246,7 +239,7 @@ class Stubbed:
             The environment.
 
         """
-        self.doc.write_text(document, encoding="utf-8")
+        self.doc.write_text(document)
         return self.make_env(
             PATH=path or f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             ORG_FINDINGS=str(self.file),
@@ -254,7 +247,6 @@ class Stubbed:
             STUB_LOG=str(self.log),
             STUB_DOC=str(self.doc),
             STUB_RC=str(status),
-            PYTHONUTF8="1",
         )
 
 
@@ -384,6 +376,93 @@ def test_a_malformed_result_records_none(
     refused(adapter.file, err)
 
 
+RESULT = "runs[0].results[0]"
+AT = f"{RESULT}: locations[0]"
+LOCATED = result("parse-error", MISMATCH, 6)
+
+
+def at(physical: dict[str, object]) -> dict[str, object]:
+    """Write the result with one physical location, as a row shapes it.
+
+    Returns:
+        The result.
+
+    """
+    return LOCATED | {"locations": [{"physicalLocation": physical}]}
+
+
+# Each field the reader reads, wrongly shaped in turn, and the path its
+# refusal names.
+WRONG_FIELDS: list[tuple[object, str]] = [
+    (1, f"{RESULT} is not an object"),
+    (LOCATED | {"message": 1}, f"{RESULT}: message is not an object"),
+    (LOCATED | {"message": {}}, f"{RESULT}: message.text is not a string"),
+    (LOCATED | {"locations": {}}, f"{RESULT}: locations is not a list"),
+    (LOCATED | {"locations": [1]}, f"{AT} is not an object"),
+    (LOCATED | {"locations": [{}]}, f"{AT}: physicalLocation is not an object"),
+    (at({}), f"{AT}: artifactLocation is not an object"),
+    (at({"artifactLocation": {}}), f"{AT}: artifactLocation.uri is not a string"),
+    (at({"artifactLocation": {"uri": WORKFLOW}}), f"{AT}: region is not an object"),
+    (
+        at({"artifactLocation": {"uri": WORKFLOW}, "region": {"startLine": "6"}}),
+        f"{AT}: region.startLine is not an integer",
+    ),
+    (
+        {k: v for k, v in LOCATED.items() if k != "ruleId"},
+        f"{RESULT}: ruleId is not a string",
+    ),
+]
+
+
+@pytest.mark.parametrize(("item", "message"), WRONG_FIELDS)
+def test_each_wrong_field_is_refused_by_its_path(
+    stubbed: Stubbed, monkeypatch: pytest.MonkeyPatch, item: object, message: str
+) -> None:
+    """Every field of a result, wrongly shaped: the refusal names where."""
+    monkeypatch.chdir(stubbed.dir)
+    with pytest.raises(pinact_findings.NotAReportError) as refused:
+        pinact_findings.read_report(sarif(item).encode())
+    same(str(refused.value), f"the output is not pinact's report: {message}")
+
+
+WRONG_LOGS: list[tuple[object, str]] = [
+    ([], "the report is not an object"),
+    ({"version": 2}, "version is not a string"),
+    ({"version": "2.1.0", "runs": [1]}, "runs[0] is not an object"),
+    ({"version": "2.1.0", "runs": [{"results": {}}]}, "runs[0]: results is not a list"),
+]
+
+
+@pytest.mark.parametrize(("doc", "message"), WRONG_LOGS)
+def test_each_wrong_log_is_refused_by_its_path(doc: object, message: str) -> None:
+    """The log and its runs, wrongly shaped: the refusal names where."""
+    with pytest.raises(pinact_findings.NotAReportError) as refused:
+        pinact_findings.read_report(json.dumps(doc).encode())
+    same(str(refused.value), f"the output is not pinact's report: {message}")
+
+
+def test_help_names_the_command_and_its_arguments(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` says what the command runs and what it passes on."""
+    monkeypatch.setenv("COLUMNS", "80")
+    with pytest.raises(SystemExit) as done:
+        pinact_findings.main(["--help"])
+    same(done.value.code, 0)
+    same(
+        capsys.readouterr().out,
+        "usage: belt pinact-findings [-h] [ARGUMENT ...]\n"
+        "\n"
+        "Run pinact and record each result of its log\n"
+        "\n"
+        "positional arguments:\n"
+        "  ARGUMENT\n"
+        "\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n",
+    )
+
+
 def test_another_resolved_sha_leaves_the_message(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -447,7 +526,7 @@ def test_arguments_pass_unchanged_after_the_format(
     _out, err = capfd.readouterr()
     same(status, 0, err)
     same(
-        adapter.log.read_text(encoding="utf-8").splitlines(),
+        adapter.log.read_text().splitlines(),
         ["\t".join(["run", "--format", "sarif", *args])],
     )
 
@@ -479,12 +558,11 @@ def test_the_pinned_pinact_offline_gives_two_messages(
     (adapter.dir / WORKFLOW).write_text(
         "on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
         "      - uses: actions/checkout@v4\n"
-        "      - uses: actions/setup-go@v5\n",
-        encoding="utf-8",
+        "      - uses: actions/setup-go@v5\n"
     )
     adapter.enter(
         monkeypatch,
-        env(ORG_FINDINGS=str(adapter.file), MISE_TASK_NAME=TASK, PYTHONUTF8="1"),
+        env(ORG_FINDINGS=str(adapter.file), MISE_TASK_NAME=TASK),
     )
     status = pinact_findings.main(["--", "--fix=false", "--no-api", WORKFLOW])
     _out, err = capfd.readouterr()
@@ -523,8 +601,8 @@ class Task(Stubbed):
         """
         root = self.dir / "tree"
         (root / ".github" / "workflows").mkdir(parents=True)
-        (root / WORKFLOW).write_text(SOURCE, encoding="utf-8")
-        git = [GIT, "-C", str(root)]
+        (root / WORKFLOW).write_text(SOURCE)
+        git = ["git", "-C", str(root)]
         subprocess.run([*git, "init", "-q"], env=self.make_env(), check=True)
         subprocess.run([*git, "add", "-A"], env=self.make_env(), check=True)
         run = task_run(TASK)
@@ -532,12 +610,10 @@ class Task(Stubbed):
             run.argv,
             capture_output=True,
             text=True,
-            encoding="utf-8",
             env=self.stub_env(document, status, None)
             | run.env
             | {"ORG_BELT_DIR": str(HERE), "ORG_PYTHON": sys.executable},
             cwd=root,
-            check=False,
         )
 
 
@@ -559,7 +635,7 @@ def test_the_quoted_report_is_the_records_and_pinact_s_red(
     done = task.run_task(QUOTED, 3, task_run=task_run)
     same(done.returncode, 3, done.stderr)
     same(records(task.file), QUOTED_RECORDS)
-    same(len(task.log.read_text(encoding="utf-8").splitlines()), 1)
+    same(len(task.log.read_text().splitlines()), 1)
 
 
 def test_a_clean_report_is_no_record_and_pinact_s_green(

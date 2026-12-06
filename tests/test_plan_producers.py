@@ -17,8 +17,6 @@ is written to catch.
 """
 
 import json
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -30,10 +28,7 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-# The findings of a leg whose prefix no producer claims: the prefix,
-# and the plan it names.
-UNCLAIMED = 2
+    from pathlib import Path
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:plan-producers"
@@ -139,12 +134,10 @@ def delivered() -> tuple[pp.Policy, dict[str, str]]:
     """
     root = REPO
     policy_file = root / POLICY.relative_to(REPO)
-    policy = pp.read_policy(decoded.load_json(policy_file.read_text(encoding="utf-8")))
+    policy = pp.read_policy(decoded.load_json(policy_file.read_bytes()))
     workflows = root / WORKFLOWS.relative_to(REPO)
     paths = [*sorted(workflows.glob("build-*.yml")), workflows / "publish.yml"]
-    return policy, {
-        str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in paths
-    }
+    return policy, {str(p.relative_to(root)): p.read_text() for p in paths}
 
 
 WHOLE = crate(CRATE_LEG)
@@ -221,18 +214,21 @@ def test_a_class_with_no_producer_is_named() -> None:
     assert "sbom-cargo-" in findings[0]
 
 
-def test_restoring_the_producer_makes_it_green() -> None:
-    """The other direction of the same row."""
-    assert pp.judge(POLICY_UNDER_TEST, WHOLE) == list[str]()
-
-
 def test_the_emission_alone_does_not_satisfy_the_class() -> None:
     """A leg that emits the prefix but claims it for nobody."""
     leg = CRATE_LEG.replace("# plan-producer: rust-crate sbom-cargo-\n", "")
     findings = pp.judge(POLICY_UNDER_TEST, crate(leg))
-    assert len(findings) == UNCLAIMED
-    assert any("declares itself its producer" in f for f in findings)
-    assert any("marker claims it for a class" in f for f in findings)
+    assert findings == [
+        (
+            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
+            " no workflow declares itself its producer — a release declaring the"
+            " class refuses pre-publish in `stele assert plans`"
+        ),
+        (
+            ".github/workflows/build-rust-crate.yml: emits plans under"
+            " 'sbom-cargo-' and no `# plan-producer:` marker claims it for a class"
+        ),
+    ]
 
 
 def test_a_sibling_producer_does_not_satisfy_the_obligation() -> None:
@@ -267,7 +263,7 @@ def test_a_prefix_the_class_never_declared_is_refused() -> None:
 
 def test_a_rename_on_the_policy_side_only_is_refused() -> None:
     """The same drift, arrived at from the other file."""
-    policy = decoded.load_json(json.dumps(POLICY_DOC))
+    policy = decoded.load_json(json.dumps(POLICY_DOC).encode())
     evidence = decoded.as_object(
         decoded.as_object(policy, "policy")["evidence"], "evidence"
     )
@@ -289,7 +285,20 @@ def test_a_marker_no_leg_emits_is_refused() -> None:
         if "sbom-cargo-" not in line or "plan-producer" in line
     )
     findings = pp.judge(POLICY_UNDER_TEST, crate(leg))
-    assert any("renamed" in f or "removed" in f for f in findings)
+    assert findings == [
+        (
+            ".github/workflows/build-rust-crate.yml: uploads an sbom-plan artifact"
+            " and states no document prefix this check can read — state it as"
+            " `PLAN_DOC_PREFIX:`, as the leading literal of `doc:`, or through"
+            " `stele derive inventory-plan --class` for a class that declares a"
+            " planned prefix"
+        ),
+        (
+            ".github/workflows/build-rust-crate.yml: a marker claims 'sbom-cargo-'"
+            " and no workflow emits a document under it — the producer was"
+            " renamed or removed on one side only"
+        ),
+    ]
 
 
 def test_a_plan_upload_with_no_readable_prefix_is_refused() -> None:
@@ -315,7 +324,16 @@ def test_a_malformed_marker_is_refused() -> None:
         "# plan-producer: rust-crate",
     )
     findings = pp.judge(POLICY_UNDER_TEST, crate(leg))
-    assert any("is not `# plan-producer:" in f for f in findings)
+    assert (
+        ".github/workflows/build-rust-crate.yml: marker"
+        " '# plan-producer: rust-crate' is not `# plan-producer: <class> <prefix>`"
+    ) in findings
+
+
+def test_a_malformed_marker_does_not_hide_the_next() -> None:
+    """Each marker is read on its own: one nobody can read stops nothing."""
+    text = "  # plan-producer: a\n# plan-producer: b sbom-b-\n"
+    assert pp.markers(text) == ([("b", "sbom-b-")], ["# plan-producer: a"])
 
 
 # The two emission idioms and the marker, read off real shapes.
@@ -383,8 +401,8 @@ def test_an_upload_is_an_upload() -> None:
 
 def test_a_marker_is_not_its_own_evidence() -> None:
     """The placement tie reads the file without its markers."""
-    parked = "name: build-oci-image\n# plan-producer: rust-crate sbom-cargo-\n"
-    assert "rust-crate" not in pp.strip_markers(parked)
+    parked = "name: build-oci-image\n# plan-producer: rust-crate sbom-cargo-\nend\n"
+    assert pp.strip_markers(parked) == "name: build-oci-image\nend"
 
 
 # The exits, which are what the gate actually reads.
@@ -445,6 +463,18 @@ def test_each_wrong_shape_names_its_field(doc: object, message: str) -> None:
     assert str(cm.value) == message
 
 
+def test_a_planned_entry_with_no_prefix_owes_nothing() -> None:
+    """A prefix is a document's name: an entry stating none plans none."""
+    doc = {"evidence": {"classes": {"x": {"assetPrefixes": [{"planned": True}]}}}}
+    assert pp.read_policy(doc) == pp.Policy(frozenset({"x"}), frozenset())
+
+
+@pytest.mark.parametrize("doc", [{}, {"evidence": {}}])
+def test_a_policy_with_no_classes_declares_none(doc: object) -> None:
+    """No evidence, or evidence with no classes: nothing declared."""
+    assert pp.read_policy(doc) == pp.Policy(frozenset(), frozenset())
+
+
 def test_the_fixture_decodes() -> None:
     """Classes are every declared class; obligations only the planned."""
     assert (
@@ -460,26 +490,24 @@ def test_the_fixture_decodes() -> None:
 
 
 def test_main_refuses_a_wrongly_shaped_policy(
-    capfd: pytest.CaptureFixture[str],
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The refusal reaches the exit, by file and field."""
-    with tempfile.TemporaryDirectory() as tmp:
-        bad = Path(tmp) / "policy.json"
-        bad.write_text('{"evidence": {"classes": []}}', encoding="utf-8")
-        assert pp.main(["--policy", str(bad)]) == 1
-        err = capfd.readouterr().err
+    bad = tmp_path / "policy.json"
+    bad.write_text('{"evidence": {"classes": []}}')
+    assert pp.main(["--policy", str(bad)]) == 1
+    err = capfd.readouterr().err
     assert err == f"{TASK}: {bad}: evidence.classes is not an object\n"
 
 
 def test_main_refuses_a_duplicate_key_as_json(
-    capfd: pytest.CaptureFixture[str],
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The strict loader's refusal keeps the check's own words."""
-    with tempfile.TemporaryDirectory() as tmp:
-        bad = Path(tmp) / "policy.json"
-        bad.write_text('{"evidence": {}, "evidence": {}}', encoding="utf-8")
-        assert pp.main(["--policy", str(bad)]) == 1
-        err = capfd.readouterr().err
+    bad = tmp_path / "policy.json"
+    bad.write_text('{"evidence": {}, "evidence": {}}')
+    assert pp.main(["--policy", str(bad)]) == 1
+    err = capfd.readouterr().err
     assert err == f'{TASK}: {bad} does not read as JSON\n  duplicate key "evidence"\n'
 
 
@@ -488,11 +516,119 @@ def test_every_unreadable_input_is_said(
 ) -> None:
     """A bad policy does not hide the workflows that do not read either."""
     policy = tmp_path / "policy.json"
-    policy.write_text('{"evidence": {"classes": []}}', encoding="utf-8")
+    policy.write_text('{"evidence": {"classes": []}}')
     first = tmp_path / "first.yml"
     second = tmp_path / "second.yml"
     assert pp.main(["--policy", str(policy), str(first), str(second)]) == 1
     err = capfd.readouterr().err
-    assert f"{policy}: evidence.classes is not an object" in err
-    assert f"{first} does not read" in err
-    assert f"{second} does not read" in err
+    assert err == (
+        f"{TASK}: {policy}: evidence.classes is not an object\n"
+        f"{TASK}: {first} does not read\n"
+        f"  [Errno 2] No such file or directory: '{first}'\n"
+        f"{TASK}: {second} does not read\n"
+        f"  [Errno 2] No such file or directory: '{second}'\n"
+    )
+
+
+def planted_policy(tmp_path: Path, doc: object) -> Path:
+    """Write a policy document beside the row.
+
+    Returns:
+        Its path.
+
+    """
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(doc))
+    return path
+
+
+def planted_workflows(tmp_path: Path, files: dict[str, str]) -> list[str]:
+    """Write workflow files beside the row, as `tree` names them.
+
+    Returns:
+        Their paths, as the command line names them.
+
+    """
+    paths: list[str] = []
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        paths.append(str(path))
+    return paths
+
+
+def test_main_joins_the_planted_tree_clean(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every obligation produced: 0, and the join counted on stdout."""
+    policy = planted_policy(tmp_path, POLICY_DOC)
+    workflows = planted_workflows(tmp_path, WHOLE)
+    assert pp.main(["--policy", str(policy), *workflows]) == 0
+    out, err = capfd.readouterr()
+    assert not err
+    assert out == (
+        "plan-producers: 2 planned obligation(s) joined to their producers"
+        " across 2 workflow(s)\n"
+    )
+
+
+def test_main_says_every_broken_join_once(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A class with no producer: 1, one finding, each break in its detail."""
+    policy = planted_policy(tmp_path, POLICY_DOC)
+    workflows = planted_workflows(tmp_path, tree(**{"build-pgrx-extension": PGRX_LEG}))
+    assert pp.main(["--policy", str(policy), *workflows]) == 1
+    out, err = capfd.readouterr()
+    assert not out
+    assert err == (
+        f"{TASK}: the planned obligations and their producers disagree\n"
+        "  class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
+        " no workflow declares itself its producer — a release declaring the"
+        " class refuses pre-publish in `stele assert plans`\n"
+        "  a planned obligation is a document some build leg must emit an"
+        " inventory plan for;\n"
+        "  declare the producer with `# plan-producer: <class> <prefix>` beside"
+        " the class name.\n"
+    )
+
+
+def test_main_with_nothing_planned_has_nothing_to_join(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A policy that plans nothing: 0, said, whatever the workflows hold."""
+    empty = {"evidence": {"classes": {"source-archive": {"bundles": ["a"]}}}}
+    policy = planted_policy(tmp_path, empty)
+    workflows = planted_workflows(tmp_path, WHOLE)
+    assert pp.main(["--policy", str(policy), *workflows]) == 0
+    out, err = capfd.readouterr()
+    assert not err
+    assert out == (
+        "plan-producers: the policy declares no planned obligations, nothing to join\n"
+    )
+
+
+def test_help_names_the_command_and_its_inputs(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help`: the policy is required, the workflows are positional."""
+    monkeypatch.setenv("COLUMNS", "80")
+    with pytest.raises(SystemExit) as done:
+        pp.main(["--help"])
+    assert done.value.code == 0
+    out = capsys.readouterr().out
+    assert out.startswith(
+        "usage: belt plan-producers [-h] --policy POLICY [workflows ...]\n"
+        "\n"
+        "Join the policy's planned SBOM obligations to the legs that produce"
+        " them. Org\n"
+    )
+    assert out.endswith(
+        "positional arguments:\n"
+        "  workflows\n"
+        "\n"
+        "options:\n"
+        "  -h, --help       show this help message and exit\n"
+        "  --policy POLICY\n"
+    )
