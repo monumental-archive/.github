@@ -159,6 +159,14 @@ def test_shards_disagreeing_about_n_is_red(totals: Totals) -> None:
     ]
 
 
+def test_a_first_row_with_no_n_disagrees_with_the_rest(totals: Totals) -> None:
+    """The first row's n is the one, even when it states none: red."""
+    totals.shard(1, "1\t3\t3\t0\t0\twhole")
+    totals.shard(2, "2/2\t3\t3\t0\t0\twhole")
+    assert totals.run_totals() == RED
+    assert totals.err == [f"{LABEL}: shards disagree about n (, 2)"]
+
+
 def test_a_shard_reported_twice_is_red(totals: Totals) -> None:
     """Two artifacts claiming one shard: the second is named, the first counts."""
     totals.shard(1, "1/2\t3\t3\t0\t0\twhole")
@@ -185,6 +193,14 @@ def test_whole_shards_disagreeing_about_excluded_is_red(totals: Totals) -> None:
     totals.shard(2, "2/2\t3\t3\t0\t2\twhole")
     assert totals.run_totals() == RED
     assert totals.err == [f"{LABEL}: shards disagree about excluded (1, 2)"]
+
+
+def test_a_first_whole_row_with_no_excluded_count_disagrees(totals: Totals) -> None:
+    """An empty count is a count: the next row's must match it."""
+    totals.shard(1, "1/2\t3\t3\t0\t\twhole")
+    totals.shard(2, "2/2\t3\t3\t0\t2\twhole")
+    assert totals.run_totals() == RED
+    assert totals.err == [f"{LABEL}: shards disagree about excluded (, 2)"]
 
 
 def test_shard_rows_sum_their_excluded_counts(totals: Totals) -> None:

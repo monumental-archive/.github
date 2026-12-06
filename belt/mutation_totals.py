@@ -105,11 +105,15 @@ def rows(directory: Path, language: str) -> list[str]:
 class Tally:
     """What the shards' rows add up to, and every refusal on the way."""
 
-    def __init__(self, language: str) -> None:
-        """Start an empty tally for one language."""
+    def __init__(self, language: str, first: str) -> None:
+        """Start an empty tally for one language.
+
+        `first` is the first row in shard order: its n is the one every
+        row must state.
+        """
         self.language = language
         self.refusals: list[str] = []
-        self.n = ""  # pragma: no mutate -- unset until the first row; None reads alike at its one `not`
+        self.n = first.partition("\t")[0].partition("/")[2]
         self.seen: set[str] = set()
         # Whether each shard that reported judged its mutants: one answer
         # across the population, or a refusal.
@@ -117,8 +121,8 @@ class Tally:
         self.mutants = 0
         self.killed = 0
         self.survived = 0
-        self.covers = ""  # pragma: no mutate -- unset until the first judged row; None reads alike at its one `not`
-        self.excluded = ""
+        self.covers: str | None = None
+        self.excluded: str | None = None
 
     def add(self, row: str) -> None:
         """Take one shard's row, or refuse it by name."""
@@ -127,8 +131,6 @@ class Tally:
             itertools.chain(row.split("\t"), itertools.repeat("")), 6
         )
         k, _, n = shard_of.partition("/")
-        if not self.n:
-            self.n = n
         if n != self.n:
             self.refusals.append(f"shards disagree about n ({self.n}, {n})")
             return
@@ -153,17 +155,17 @@ class Tally:
                 " not whole or shard"
             )
             return
-        if not self.covers:
+        if self.covers is None:
             self.covers = covers
         elif covers != self.covers:
             self.refusals.append(
                 f"shards disagree about what excluded covers ({self.covers}, {covers})"
             )
             return
-        if self.covers == "shard":
+        if self.excluded is None:
+            self.excluded = str(number(excluded)) if covers == "shard" else excluded
+        elif covers == "shard":
             self.excluded = str(number(self.excluded) + number(excluded))
-        elif not self.excluded:
-            self.excluded = excluded
         elif excluded != self.excluded:
             self.refusals.append(
                 f"shards disagree about excluded ({self.excluded}, {excluded})"
@@ -249,7 +251,7 @@ def main(argv: list[str]) -> int:
             lang, "no shard reported a summary — every shard died before its last line"
         )
         return EXIT_RED
-    tally = Tally(lang)
+    tally = Tally(lang, found[0])
     for row in found:
         tally.add(row)
     tally.close()
