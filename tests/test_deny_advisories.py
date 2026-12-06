@@ -540,6 +540,19 @@ def test_no_vex_directory_is_red_by_name(audit_deny: AuditDeny) -> None:
     assert len(calls) == 0, calls
 
 
+def test_every_missing_input_is_said(audit_deny: AuditDeny) -> None:
+    """No stele and no security/vex/: both are said, then red once."""
+    audit_deny.plant()
+    (audit_deny.bin / "stele").unlink()
+    vex = audit_deny.canon / "security" / "vex"
+    vex.rmdir()
+    done, calls = audit_deny.audit()
+    assert done.returncode == 1
+    assert f"{TASK}: stele missing from the belt\n" in done.stderr
+    assert f"{TASK}: {vex} is not a directory," in done.stderr
+    assert len(calls) == 0, calls
+
+
 def test_audit_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     """audit:deny's command: its prog and its description (#1872)."""
     with pytest.raises(SystemExit) as ended:
