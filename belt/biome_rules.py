@@ -38,16 +38,11 @@ their owners' one reader each (#2448): belt/biome_domains.py's
 from __future__ import annotations
 
 import argparse
-import functools
 import shutil
 import urllib.error
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from belt import biome_domains, decoded, findings, typed_std
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 EXIT_RED = 1
 # The belt's biome, as PATH answers it.
@@ -195,15 +190,20 @@ def nursery_named(version: str, defs: dict[str, object], config: Path) -> bool:
     """Hold the schema's nursery rules against the org config.
 
     Returns:
-        True when a nursery rule is unnamed, its finding written.
+        True when a nursery rule is unnamed, or the schema's nursery or
+        the config is not one this reads, its finding written.
 
     """
-    upstream = shipped_rules(defs)
-    named = named_rules(
-        config.read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+    try:
+        upstream = shipped_rules(defs)
+        named = named_rules(
+            config.read_text(
+                encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+            )
         )
-    )
+    except decoded.UndecodableError as err:
+        findings.finding("", f"biome {version}: {err}")
+        return True
     missing = [rule for rule in upstream if rule not in named]
     if missing:
         findings.finding(
@@ -217,22 +217,31 @@ def nursery_named(version: str, defs: dict[str, object], config: Path) -> bool:
 def domains_named(version: str, defs: dict[str, object], table: Path) -> bool:
     """Hold the domains the schema's rules carry against the table.
 
-    A rule biome cannot explain carries no domain, so the table is still
-    held against the rest.
+    A rule biome cannot explain carries no domain, so it is said before
+    the table is read, and the table is still held against the rest.
 
     Returns:
-        True when a rule is unexplained or a domain unnamed, each
-        finding written.
+        True when the schema's groups are not ones this reads, a rule
+        is unexplained, a table row is malformed or a domain unnamed,
+        each finding written.
 
     """
-    carried, unknown = carried_domains(shipped_rules_everywhere(defs))
+    try:
+        carried, unknown = carried_domains(shipped_rules_everywhere(defs))
+    except decoded.UndecodableError as err:
+        findings.finding("", f"biome {version}: {err}")
+        return True
     if unknown:
         findings.finding(
             "",
             f"biome {version} cannot explain rules its own schema names:",
             unknown,
         )
-    recorded = {row.name for row in biome_domains.domains(table)}
+    try:
+        recorded = {row.name for row in biome_domains.domains(table)}
+    except biome_domains.TableError as err:
+        findings.finding("", str(err))
+        return True
     unnamed = [d for d in carried if d not in recorded]
     if unnamed:
         findings.finding(
@@ -241,25 +250,6 @@ def domains_named(version: str, defs: dict[str, object], table: Path) -> bool:
             [*unnamed, *DOMAINS_ADVICE],
         )
     return bool(unknown or unnamed)
-
-
-def held(version: str, half: Callable[[], bool]) -> bool:
-    """Run one half of the judgement, its refusal written as a finding.
-
-    A schema or config this does not read is decoded's UndecodableError,
-    and a malformed table row biome_domains' TableError.
-
-    Returns:
-        True when the half wrote a finding or was refused.
-
-    """
-    try:
-        return half()
-    except decoded.UndecodableError as err:
-        findings.finding("", f"biome {version}: {err}")
-    except biome_domains.TableError as err:
-        findings.finding("", str(err))
-    return True
 
 
 def judge(version: str, schema: bytes, args: Args) -> int:
@@ -278,12 +268,10 @@ def judge(version: str, schema: bytes, args: Args) -> int:
     except decoded.UndecodableError as err:
         findings.finding("", f"biome {version}: {err}")
         return EXIT_RED
-    halves = [functools.partial(nursery_named, version, defs, args.config)]
+    red = nursery_named(version, defs, args.config)
     if args.table.is_file():
-        halves.append(functools.partial(domains_named, version, defs, args.table))
-    # Every half runs, whatever an earlier one found.
-    red = [held(version, half) for half in halves]
-    if any(red):
+        red = domains_named(version, defs, args.table) or red
+    if red:
         return EXIT_RED
     print(
         f"{task}: all {len(shipped_rules(defs))} nursery rules of {version} are named",
