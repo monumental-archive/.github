@@ -120,13 +120,17 @@ def main(argv: list[str]) -> int:
         prog="belt deny-audit",
         description="Judge each Rust workspace's advisories against the canon's VEX",
     ).parse_args(argv)
+    # The scan needs cargo, stele and the canon's decisions, and none
+    # needs another, so every one missing is said before the scan is
+    # refused (#2500); only the roots need cargo.
+    red = False
     cargo = shutil.which("cargo")
     if cargo is None:
         findings.finding("", NO_CARGO)
-        return 1
+        red = True
     if shutil.which("stele") is None:
         findings.finding("", "stele missing from the belt")
-        return 1
+        red = True
     vex = vex_dir()
     if not vex.is_dir():
         findings.finding(
@@ -139,12 +143,13 @@ def main(argv: list[str]) -> int:
                 )
             ],
         )
+        red = True
+    if cargo is None:
         return 1
     roots = rust_workspaces.resolved()
-    if roots is None:
-        return 1
-    if not roots:
+    if roots == []:
         findings.finding("", NO_MANIFEST)
+    if red or not roots:
         return 1
     status = 0
     with tempfile.TemporaryDirectory() as scratch:
