@@ -106,6 +106,9 @@ def main(argv: list[str]) -> int:
         return 1
     vex = deny_audit.vex_dir()
     with tempfile.TemporaryDirectory() as scratch:
-        scan = Path(scratch) / "scan.json"  # pragma: no mutate -- a scratch file's name; only stele reads it, by the path handed it
+        scan = Path(
+            scratch,
+            "scan.json",  # pragma: no mutate -- a scratch file's name; only stele reads it, by the path handed it
+        )
         statuses = [judged(scanner, directory, scan, vex) for directory in directories]
     return next((status for status in statuses if status), 0)

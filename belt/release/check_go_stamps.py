@@ -42,7 +42,7 @@ def check(binary: Path, head: str) -> None:
     """
     name = binary.name
     try:
-        info = go_toolchain.build_info("go", str(binary))
+        info = go_toolchain.build_info(str(binary))
     except go_toolchain.NoBuildInfoError as e:
         if e.status:
             raise
