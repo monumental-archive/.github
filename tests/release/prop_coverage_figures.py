@@ -7,7 +7,8 @@ generated forge answers:
   one named for another commit, or an expired one: whatever it picks is
   in the listing, named for the commit, unexpired, kept by a run of
   that commit, and the newest such. An entry it was asked for whose
-  ids or run head do not decode is refused, never passed over (#1676).
+  run, ids or run head do not decode is refused, never passed over
+  (#1676).
 - F: `figures` answers only leg lines: every line it returns is one,
   and it returns every non-blank line it was given.
 - R: on any JSON document, any run and any bytes, each decision answers
@@ -60,21 +61,22 @@ LEG = st.from_regex(r"[a-z][a-z-]{0,12} [0-9]{1,3}(\.[0-9]{1,2})?", fullmatch=Tr
 
 
 def asked(entry: object) -> tuple[object, object, object] | None:
-    """Read an entry `choose` is asked for: SHA's name, unexpired, kept.
+    """Read an entry `choose` is asked for: SHA's name, unexpired.
 
     Returns:
-        Its id, its run's id and its run's head; None for any other.
+        Its id, its run's id and its run's head, both None where the
+        run is not an object; None for any other entry.
 
     """
-    if not decoded.is_object(entry):
-        return None
-    run = entry.get("workflow_run")
     if (
-        not decoded.is_object(run)
+        not decoded.is_object(entry)
         or entry.get("name") != figures.name(SHA)
         or entry.get("expired") is not False
     ):
         return None
+    run = entry.get("workflow_run")
+    if not decoded.is_object(run):
+        return entry.get("id"), None, None
     return entry.get("id"), run.get("id"), run.get("head_sha")
 
 

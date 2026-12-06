@@ -72,8 +72,8 @@ def choose(listing: object, sha: str, leg: str = "") -> Choice:
     """Pick this commit's artifact from an artifacts listing.
 
     An entry not in GitHub's shape, or another name's, is passed over;
-    one of the commit's name whose ids or run head do not decode is
-    refused, with the reader's reason (#1676).
+    one of the commit's name whose run, ids or run head do not decode
+    is refused, with the reader's reason (#1676).
 
     Returns:
         The newest unexpired artifact of the commit's name (and the leg's,
@@ -81,7 +81,7 @@ def choose(listing: object, sha: str, leg: str = "") -> Choice:
 
     Raises:
         RefusedError: no such artifact, only ones for another commit, or
-            one whose ids or run head do not decode.
+            one whose run, ids or run head do not decode.
 
     """
     entries = listing.get("artifacts") if decoded.is_object(listing) else None
@@ -91,14 +91,16 @@ def choose(listing: object, sha: str, leg: str = "") -> Choice:
     wanted = name(sha, leg)
     named: list[tuple[int, int, str]] = []
     for entry in entries:
-        if not decoded.is_object(entry):
-            continue
-        kept = entry.get("workflow_run")
-        if not decoded.is_object(kept):
-            continue
-        if entry.get("name") != wanted or entry.get("expired") is not False:
+        if (
+            not decoded.is_object(entry)
+            or entry.get("name") != wanted
+            or entry.get("expired") is not False
+        ):
             continue
         try:
+            kept = decoded.as_object(
+                entry.get("workflow_run"), f"the artifact {wanted}'s run"
+            )
             artifact = decoded.as_int(entry.get("id"), f"the artifact {wanted}'s id")
             run = decoded.as_int(kept.get("id"), f"the artifact {wanted}'s run id")
             head = decoded.as_str(
