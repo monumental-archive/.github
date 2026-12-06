@@ -11,7 +11,7 @@ shape, refused by name.
 
 WHAT RUNS. `members`, in process, over a document shaped like cargo
 metadata's. The callers' rows (test_build_rust_crate.py,
-test_publish_rust_crate.py) run it under a stub `cargo`.
+test_publish_crates.py) run it under a stub `cargo`.
 """
 
 import pytest
