@@ -45,9 +45,6 @@ CALLS = 2
 # A shell's status for a command it cannot find.
 NOT_FOUND = 127
 
-GIT = support.tool("git")
-SH = support.tool("sh")
-PYTEST = support.tool("pytest")
 TASK = "test"
 # The belt's Python running the belt: the one way a task starts it.
 LAUNCHER = [sys.executable, "-I", str(support.CANON / "belt"), "measured"]
@@ -97,21 +94,22 @@ pytestmark = pytest.mark.usefixtures("_task")
 class ExecdError(Exception):
     """The command `measured` would have become, and its environment."""
 
-    def __init__(self, args: list[str], env: Mapping[str, str]) -> None:
+    def __init__(self, path: str, args: list[str], env: Mapping[str, str]) -> None:
         """Hold what exec was handed."""
         super().__init__(args)
+        self.path = path
         self.argv = list(args)
         self.env = dict(env)
 
 
-def recorded(_path: str, args: list[str], env: Mapping[str, str]) -> NoReturn:
+def recorded(path: str, args: list[str], env: Mapping[str, str]) -> NoReturn:
     """Stand in for `os.execve`: raise what it was handed.
 
     Raises:
         ExecdError: always.
 
     """
-    raise ExecdError(args, env)
+    raise ExecdError(path, args, env)
 
 
 def found(name: str, path: str | None = None) -> str:
@@ -151,13 +149,13 @@ class Measured:
 
         """
         self.tree.mkdir()
-        subprocess.run([GIT, "init", "-q", str(self.tree)], check=True)
+        subprocess.run(["git", "init", "-q", str(self.tree)], check=True)
         if floor:
             (self.tree / ".coverage-floor").write_text("python 50.0\n")
         for name, text in (tracked or {}).items():
-            (self.tree / name).write_text(text, encoding="utf-8")
+            (self.tree / name).write_text(text)
         if tracked:
-            subprocess.run([GIT, "add", *tracked], cwd=self.tree, check=True)
+            subprocess.run(["git", "add", *tracked], cwd=self.tree, check=True)
         self.monkeypatch.chdir(self.tree)
         return self.tree.resolve()
 
@@ -211,7 +209,7 @@ def test_no_floor_leaves_the_environment_unchanged(
     row.in_run()
     monkeypatch.setenv("PYTHONPATH", "src")
     seen = reached(["true", "x"])
-    assert seen.argv == ["true", "x"]
+    assert (seen.path, seen.argv) == ("true", ["true", "x"])
     assert seen.env == os.environ
     assert not row.run_dir.exists()
 
@@ -238,6 +236,28 @@ def test_no_command_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
     assert measured.main([]) == support.USAGE
     assert capsys.readouterr().err == measured.USAGE
     assert measured.USAGE.startswith("measured: no command — usage: ")
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        measured.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = out.splitlines()
+    assert said[:5] == [
+        "usage: belt measured [-h] ...",
+        "",
+        "Run a repository's test command, measured where it runs (#1667).",
+        "",
+        "positional arguments:",
+    ]
+    assert said[5].split() == ["command", "the", "test", "command"]
 
 
 def test_a_command_not_found_is_a_shells_127(
@@ -290,7 +310,6 @@ def launched(
         env=support.environment(**env),
         capture_output=True,
         text=True,
-        check=False,
         timeout=60,
     )
 
@@ -298,14 +317,14 @@ def launched(
 def test_the_exit_status_is_the_commands(row: Measured) -> None:
     """Run as its own: the status comes back unchanged."""
     tree = row.plant(floor=False)
-    done = launched(tree, [SH, "-c", f"exit {CHILD_STATUS}"])
+    done = launched(tree, ["sh", "-c", f"exit {CHILD_STATUS}"])
     assert done.returncode == CHILD_STATUS, done.stderr
 
 
 def test_a_signal_is_the_commands(row: Measured) -> None:
     """A command killed by a signal is reported killed by that signal."""
     tree = row.plant(floor=False)
-    done = launched(tree, [SH, "-c", "kill -TERM $$"])
+    done = launched(tree, ["sh", "-c", "kill -TERM $$"])
     assert done.returncode == -signal.SIGTERM, done.stderr
 
 
@@ -313,7 +332,7 @@ def test_the_launched_process_is_the_command(row: Measured) -> None:
     """Exec, not a child: the pid the command prints is the launcher's."""
     tree = row.plant(floor=False)
     call = subprocess.Popen(
-        [*LAUNCHER, SH, "-c", "echo $$"],
+        [*LAUNCHER, "sh", "-c", "echo $$"],
         cwd=tree,
         env=support.environment(),
         stdout=subprocess.PIPE,
@@ -332,12 +351,11 @@ def test_it_starts_from_an_sh_line(row: Measured) -> None:
         + " sh -c 'printf %s \"$PYTHONPATH\"'"
     )
     done = subprocess.run(
-        [SH, "-c", line],
+        ["sh", "-c", line],
         cwd=tree,
         env=support.environment(ORG_COVERAGE_RUN=str(row.run_dir), PYTHONPATH="src"),
         capture_output=True,
         text=True,
-        check=False,
         timeout=60,
     )
     assert (done.returncode, done.stdout) == (0, "src"), done.stderr
@@ -461,9 +479,9 @@ def test_a_repository_that_is_not_the_canon_imports_the_typed_fixture(
     tree = row.plant(floor=False)
     (tree / "tests").mkdir()
     (tree / "tests" / "test_typed.py").write_text(
-        TYPED_TESTS.format(mark=mark), encoding="utf-8"
+        TYPED_TESTS.format(mark=mark)
     )
-    done = launched(tree, [PYTEST, "tests"])
+    done = launched(tree, ["pytest", "tests"])
     assert done.returncode == status, done.stdout + done.stderr
     assert said in done.stdout
 
@@ -471,7 +489,7 @@ def test_a_repository_that_is_not_the_canon_imports_the_typed_fixture(
 @pytest.mark.parametrize(
     "argv",
     [
-        [SH, "-c", "pytest"],
+        ["sh", "-c", "pytest"],
         ["python3", "-m", "pip", "install"],
         ["python3", "-c", "pytest"],
         ["pythonista", "-m", "pytest"],
@@ -519,6 +537,27 @@ def test_the_rc_file_is_written_once_per_run(row: Measured) -> None:
     assert len(row.checked) == CALLS
 
 
+def test_a_call_beside_the_first_writes_the_rc_file_too(row: Measured) -> None:
+    """The run's python directory made, the rc file not yet: written whole."""
+    tree = row.plant()
+    row.in_run()
+    row.venv()
+    (row.run_dir / "python").mkdir(parents=True)
+    reached(["pytest"])
+    rc = (row.run_dir / "coverage.rc").read_text()
+    assert rc == measured.RC.format(root=tree, run=row.run_dir)
+
+
+def test_a_run_directory_is_made_with_its_parents(row: Measured) -> None:
+    """A run named under a directory not yet made: both are made."""
+    row.plant()
+    run = row.tmp / "runs" / "run"
+    row.in_run(run)
+    row.venv()
+    assert reached(["pytest"]).argv == rewritten(run)
+    assert (run / "python").is_dir()
+
+
 def test_a_refused_venv_runs_nothing(
     row: Measured, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -564,7 +603,7 @@ def dead_pid() -> int:
 
     """
     done = subprocess.run(
-        [SH, "-c", "echo $$"], capture_output=True, text=True, check=True
+        ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
     )
     return int(done.stdout)
 
@@ -636,6 +675,24 @@ def test_the_tasks_own_goflags_are_kept_in_front(
     assert (row.run_dir / "go").is_dir()
 
 
+def test_two_go_calls_in_one_run_share_its_directory(row: Measured) -> None:
+    """The second `go test` of a run writes its counters beside the first's."""
+    row.plant(GO_TREE)
+    row.in_run()
+    reached(["go", "test", "./..."])
+    seen = reached(["go", "test", "./..."])
+    assert str(row.run_dir / "go") == seen.env["GOCOVERDIR"]
+
+
+def test_a_go_tree_is_read_from_the_root(row: Measured) -> None:
+    """Called from a subdirectory, go.mod is the root's."""
+    tree = row.plant(GO_TREE)
+    (tree / "cmd").mkdir()
+    row.monkeypatch.chdir(tree / "cmd")
+    row.in_run()
+    assert reached(["go", "test", "./..."]).env["GOFLAGS"] == go_cover()
+
+
 def test_no_go_mod_leaves_goflags_alone(row: Measured) -> None:
     """A tree that is not Go is handed no Go flag."""
     row.plant()
@@ -662,9 +719,9 @@ def test_an_untracked_go_mod_is_no_go_tree(row: Measured) -> None:
             {},
             "-coverprofile=x.out on its go test",
         ),
-        ([SH, "-c", "go test --cover ./..."], {}, "--cover on its go test"),
+        (["sh", "-c", "go test --cover ./..."], {}, "--cover on its go test"),
         (
-            [SH, "-c", "go vet ./... && /usr/local/go/bin/go test -exec=x ./..."],
+            ["sh", "-c", "go vet ./... && /usr/local/go/bin/go test -exec=x ./..."],
             {},
             "-exec=x on its go test",
         ),
@@ -713,19 +770,20 @@ def test_words_outside_a_go_test_are_not_go_flags(row: Measured, line: str) -> N
     """`find -exec`, an `-args` tail, a later command: the command's, not go's."""
     row.plant(GO_TREE)
     row.in_run()
-    assert reached([SH, "-c", line]).argv == [SH, "-c", line]
+    assert reached(["sh", "-c", line]).argv == ["sh", "-c", line]
 
 
+@pytest.mark.parametrize("belt", ["/it's/belt", '/say "belt"'])
 def test_a_quote_in_the_program_is_refused(
-    row: Measured, capsys: pytest.CaptureFixture[str]
+    row: Measured, capsys: pytest.CaptureFixture[str], belt: str
 ) -> None:
     """GOFLAGS carries the program's words quoted, so not a quote in one."""
     row.plant(GO_TREE)
     row.in_run()
-    row.monkeypatch.setattr(measured, "BELT", Path("/it's/belt"))
+    row.monkeypatch.setattr(measured, "BELT", Path(belt))
     assert measured.main(["go", "test"]) == 1
     assert capsys.readouterr().err == (
-        "measured: '/it's/belt' holds a quote, which GOFLAGS cannot carry\n"
+        f"measured: '{belt}' holds a quote, which GOFLAGS cannot carry\n"
     )
 
 
@@ -790,7 +848,7 @@ class Rust:
         self.tree = row.plant({"Cargo.toml": "[workspace]\n"})
         stubs = row.tmp / "stubs"
         stubs.mkdir()
-        (stubs / "cargo").write_text(CARGO, encoding="utf-8")
+        (stubs / "cargo").write_text(CARGO)
         (stubs / "cargo").chmod(0o755)
         rustc(stubs)
         self.stubs = stubs
@@ -868,6 +926,20 @@ def test_old_profiles_are_cleaned_once_per_run(rust: Rust) -> None:
     assert twice == cleaned
 
 
+def test_the_build_directory_is_claimed_for_this_run(rust: Rust) -> None:
+    """The claim names the run that measures into the directory (#2062)."""
+    rust.call(["true"])
+    owner = rust.target / ".org-coverage-owner"
+    assert owner.read_text() == f"{rust.row.tmp / 'run'}\n"
+
+
+def test_a_rust_tree_is_read_from_the_root(rust: Rust) -> None:
+    """Called from a subdirectory, Cargo.toml is the root's."""
+    (rust.tree / "crate").mkdir()
+    rust.row.monkeypatch.chdir(rust.tree / "crate")
+    assert "CARGO_TARGET_DIR" in rust.call(["true"]).env
+
+
 def test_a_directory_another_live_run_holds_is_refused(
     rust: Rust, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -907,8 +979,7 @@ def test_a_refused_clean_ends_the_call(
     monkeypatch.setenv("STUB_REFUSE_UNTAGGED", "1")
     stub = rust.stubs / "cargo"
     stub.write_text(
-        stub.read_text().replace("! -f ${CARGO_TARGET_DIR}", "-n x || ! -f x"),
-        encoding="utf-8",
+        stub.read_text().replace("! -f ${CARGO_TARGET_DIR}", "-n x || ! -f x")
     )
     assert rust.refused(["cargo", "test"]) == 1
     err = capfd.readouterr().err
@@ -948,7 +1019,7 @@ def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:
     )
     calls = [
         subprocess.Popen(
-            [*LAUNCHER, SH, "-c", f"cargo test --{name}"],
+            [*LAUNCHER, "sh", "-c", f"cargo test --{name}"],
             cwd=rust.tree,
             env=environ,
             stdout=subprocess.DEVNULL,
@@ -1030,7 +1101,7 @@ def test_a_metadata_with_no_target_directory_is_refused(
             ),
         ),
         (
-            [SH, "-c", "cargo test && cargo llvm-cov --lcov"],
+            ["sh", "-c", "cargo test && cargo llvm-cov --lcov"],
             {},
             "cargo llvm-cov is in the test command",
         ),
@@ -1062,11 +1133,11 @@ def test_a_task_that_measures_itself_is_refused(
 
 
 @pytest.mark.parametrize(
-    "line", ["echo llvm-cov", "cargo +nightly build; echo llvm-cov"]
+    "line", ["echo llvm-cov", "cargo +nightly build; echo llvm-cov", "llvm-cov"]
 )
 def test_llvm_cov_outside_a_cargo_is_not_refused(rust: Rust, line: str) -> None:
     """A word `llvm-cov` no cargo starts is the command's own."""
-    assert rust.call([SH, "-c", line]).argv == [SH, "-c", line]
+    assert rust.call(["sh", "-c", line]).argv == ["sh", "-c", line]
 
 
 # typescript: the vitest run carries the coverage flags (#2105).
@@ -1156,7 +1227,7 @@ def test_two_vitest_tasks_in_one_run_are_one_figure(
         directory = reports_directory(reached(VITEST_RUN).argv)
         assert directory == typescript / measured.task_directory(task)
         assert directory.is_dir()
-        (directory / "lcov.info").write_text(text, "utf-8")
+        (directory / "lcov.info").write_text(text)
     want: list[str] = ["test%3Aa", "test%3Ab"]
     assert want == sorted(p.name for p in typescript.iterdir())
     data = coverage_merge.merged_files(sorted(typescript.glob("*/lcov.info")))
@@ -1200,7 +1271,9 @@ def test_an_unreadable_manifest_runs_nothing(
     """A package.json that cannot be read is named, and nothing runs."""
     (vitest_tree.tree / "package.json").write_bytes(b"\xff")
     assert measured.main(VITEST_RUN) == 1
-    assert capsys.readouterr().err.startswith(f"{TASK}: package.json: ")
+    assert capsys.readouterr().err == (
+        f"{TASK}: package.json: not UTF-8: byte 0 cannot be decoded\n"
+    )
 
 
 def test_a_tree_with_no_lockfile_is_not_vitests(
@@ -1210,6 +1283,13 @@ def test_a_tree_with_no_lockfile_is_not_vitests(
     row.plant({"package.json": "{}"})
     row.in_run()
     monkeypatch.setattr(coverage_js_runner, "runner", support.answers_none)
+    assert reached(VITEST_RUN).argv == VITEST_RUN
+
+
+def test_a_lockfile_with_no_manifest_is_not_vitests(row: Measured) -> None:
+    """Lockfiles pinning vitest, no package.json: the command as given."""
+    row.plant({"pnpm-lock.yaml": LOCK, "package-lock.json": "{}"})
+    row.in_run()
     assert reached(VITEST_RUN).argv == VITEST_RUN
 
 

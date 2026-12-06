@@ -71,7 +71,7 @@ def read(text: str) -> list[dict[str, str]]:
     """
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "release.yml"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         return lp.publish_calls(path)
 
 

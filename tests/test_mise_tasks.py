@@ -24,11 +24,11 @@ import os, pathlib, sys
 here = pathlib.Path(__file__).parent
 if sys.argv[1:] != ["tasks", "ls", "--hidden", "--json"]:
     sys.exit(f"stand-in mise: no answer for {sys.argv[1:]}")
-(here / "cwd").write_text(os.getcwd(), encoding="utf-8")
-(here / "probe").write_text(os.environ.get("MISE_ENV_PROBE", ""), encoding="utf-8")
-sys.stderr.write((here / "said").read_text(encoding="utf-8"))
-sys.stdout.write((here / "listing").read_text(encoding="utf-8"))
-sys.exit(int((here / "status").read_text(encoding="utf-8")))
+(here / "cwd").write_text(os.getcwd())
+(here / "probe").write_text(os.environ.get("MISE_ENV_PROBE", ""))
+sys.stderr.write((here / "said").read_text())
+sys.stdout.write((here / "listing").read_text())
+sys.exit(int((here / "status").read_text()))
 """
 
 TEST: dict[str, object] = {"name": "test", "run": ["pytest"], "hide": False}
@@ -53,11 +53,11 @@ def stub(tmp_path: Path, listing: str, *, status: int = 0, said: str = "") -> st
         Its path.
 
     """
-    (tmp_path / "listing").write_text(listing, encoding="utf-8")
-    (tmp_path / "status").write_text(str(status), encoding="utf-8")
-    (tmp_path / "said").write_text(said, encoding="utf-8")
+    (tmp_path / "listing").write_text(listing)
+    (tmp_path / "status").write_text(str(status))
+    (tmp_path / "said").write_text(said)
     mise = tmp_path / "mise"
-    mise.write_text(f"#!{sys.executable}\n{MISE}", encoding="utf-8")
+    mise.write_text(f"#!{sys.executable}\n{MISE}")
     mise.chmod(0o755)
     return str(mise)
 
@@ -87,11 +87,19 @@ def test_a_mise_that_exits_1_raises(tmp_path: Path, said: str, want: str) -> Non
 @pytest.mark.parametrize(
     ("listing", "why"),
     [
-        pytest.param("not json", "", id="not-json"),
-        pytest.param('{"name": "test"}', "mise tasks ls --hidden --json", id="object"),
+        pytest.param(
+            "not json", "Expecting value: line 1 column 1 (char 0)", id="not-json"
+        ),
+        pytest.param(
+            '{"name": "test"}',
+            "mise tasks ls --hidden --json is not a list",
+            id="object",
+        ),
         pytest.param('["test"]', "a task is not an object", id="not-a-task"),
-        pytest.param('[{"run": "x"}]', "a task's name", id="no-name"),
-        pytest.param('[{"name": 1}]', "a task's name", id="name-not-a-string"),
+        pytest.param('[{"run": "x"}]', "a task's name is not a string", id="no-name"),
+        pytest.param(
+            '[{"name": 1}]', "a task's name is not a string", id="name-not-a-string"
+        ),
     ],
 )
 def test_a_listing_that_is_not_tasks_raises(
@@ -101,9 +109,9 @@ def test_a_listing_that_is_not_tasks_raises(
     mise = stub(tmp_path, listing)
     with pytest.raises(mise_tasks.MiseUnanswerableError) as raised:
         mise_tasks.tasks(mise)
-    said = str(raised.value)
-    assert said.startswith("'mise tasks ls --hidden --json' printed no task listing: ")
-    assert why in said, said
+    assert str(raised.value) == (
+        f"'mise tasks ls --hidden --json' printed no task listing: {why}"
+    )
 
 
 def test_the_listing_decodes_to_the_tasks_by_name(tmp_path: Path) -> None:
@@ -126,5 +134,5 @@ def test_the_query_runs_where_and_as_told(tmp_path: Path) -> None:
     mise = stub(bin_dir, "[]")
     env = {"MISE_ENV_PROBE": "given"}
     assert mise_tasks.tasks(mise, cwd=there, env=env) == {}
-    got = (bin_dir / "cwd").read_text("utf-8"), (bin_dir / "probe").read_text("utf-8")
+    got = (bin_dir / "cwd").read_text(), (bin_dir / "probe").read_text()
     assert got == (str(there.resolve()), "given")

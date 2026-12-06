@@ -37,8 +37,6 @@ REFUSED = 2
 
 CANON = support.CANON
 BELT = CANON / "mise"
-BASH = support.tool("bash")
-GIT = support.tool("git")
 DEFAULTS = CANON / ".github" / "workflows" / "publish.yml"
 
 NAME = "lint:lock-platforms"
@@ -134,11 +132,11 @@ def lint(
         for rel, text in (files | (untracked or {})).items():
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        subprocess.run([GIT, "init", "-q"], cwd=root, env=environ, check=True)
+            path.write_text(text)
+        subprocess.run(["git", "init", "-q"], cwd=root, env=environ, check=True)
         if files:
             subprocess.run(
-                [GIT, "add", "--", *files], cwd=root, env=environ, check=True
+                ["git", "add", "--", *files], cwd=root, env=environ, check=True
             )
         as_mise = task_run("lint:lock-platforms")
         return subprocess.run(
@@ -147,7 +145,6 @@ def lint(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -159,10 +156,10 @@ def plant(
     for rel, text in (files | untracked).items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-    subprocess.run([GIT, "init", "-q"], cwd=root, env=environ, check=True)
+        path.write_text(text)
+    subprocess.run(["git", "init", "-q"], cwd=root, env=environ, check=True)
     if files:
-        subprocess.run([GIT, "add", "--", *files], cwd=root, env=environ, check=True)
+        subprocess.run(["git", "add", "--", *files], cwd=root, env=environ, check=True)
 
 
 # What the task body hands the helper when the tree holds both files.
@@ -508,15 +505,16 @@ def assert_refused(
     capfd: pytest.CaptureFixture[str],
     checked: Checked,
 ) -> None:
-    """Assert exit 2 and the refusal naming `detail`."""
+    """Assert exit 2 and the refusal naming `detail`, with its remedy."""
     checked(files)
     status = lock_platforms.main(CHECK)
     out, err = capfd.readouterr()
-    assert status == REFUSED, out
-    assert not out
-    first = err.splitlines()[0]
-    assert first.startswith(f"{NAME}: cannot read the declared release targets"), first
-    assert detail in first
+    assert (status, out) == (REFUSED, "")
+    assert err == (
+        f"{NAME}: cannot read the declared release targets — {detail}\n"
+        "  declare them as one plain line, e.g. binary-targets: a,b — a target\n"
+        "  list this cannot read is not one it may pass\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -559,7 +557,7 @@ def test_a_block_scalar_is_refused(
     )
     assert_refused(
         tree(stub=folded),
-        "'>-' is not a plain comma-separated scalar",
+        f"{STUB_PATH} binary-targets: '>-' is not a plain comma-separated scalar",
         capfd=capfd,
         checked=checked,
     )
@@ -572,7 +570,21 @@ def test_an_expression_is_refused(
     expr = stub("      classes: ${{ vars.CLASSES }}\n")
     assert_refused(
         tree(stub=expr),
-        "is not a plain comma-separated scalar",
+        f"{STUB_PATH} classes: '${{{{ vars.CLASSES }}}}' is not a plain"
+        " comma-separated scalar",
+        capfd=capfd,
+        checked=checked,
+    )
+
+
+def test_a_block_sequence_of_classes_is_refused(
+    capfd: pytest.CaptureFixture[str], checked: Checked
+) -> None:
+    """A list under `classes:` would otherwise read as no class at all."""
+    listed = stub("      classes:\n        - rust-binary\n")
+    assert_refused(
+        tree(stub=listed),
+        f"{STUB_PATH} classes: '' is not a plain comma-separated scalar",
         capfd=capfd,
         checked=checked,
     )
@@ -587,7 +599,8 @@ def test_an_unknown_target_is_refused(
     )
     assert_refused(
         tree(stub=win),
-        "'x86_64-pc-windows-msvc' has no known runner platform",
+        f"{STUB_PATH}: rust-binary target 'x86_64-pc-windows-msvc' has no known"
+        " runner platform",
         capfd=capfd,
         checked=checked,
     )
@@ -617,8 +630,8 @@ def documents(root: Path, config: str, lock: str) -> tuple[Path, Path]:
 
     """
     config_path, lock_path = root / "mise.toml", root / "mise.lock"
-    config_path.write_text(config, encoding="utf-8")
-    lock_path.write_text(lock, encoding="utf-8")
+    config_path.write_text(config)
+    lock_path.write_text(lock)
     return config_path, lock_path
 
 
@@ -774,3 +787,410 @@ def test_a_found_lock_is_named_in_the_red(
     assert status == 1, out + err
     assert err == RED.replace("mise.lock", "mise/mise.lock", 1)
     assert not out
+
+
+# The readers in process: what each key's span holds, and what it refuses.
+def workflow(tmp_path: Path, text: str) -> Path:
+    """Write a workflow to read.
+
+    Returns:
+        Its path.
+
+    """
+    path = tmp_path / "release.yml"
+    path.write_text(text)
+    return path
+
+
+def test_a_publish_call_after_another_job_is_read(tmp_path: Path) -> None:
+    """Every job is read: one that calls something else ends nothing."""
+    text = (
+        "jobs:\n"
+        "  lint:\n"
+        "    runs-on: ubuntu-latest\n"
+        "  build:\n"
+        "    uses: ./.github/workflows/build.yml\n"
+        "  publish:\n"
+        f"    uses: '{REMOTE}'\n"
+        "    with:\n"
+        "      classes: rust-binary\n"
+    )
+    calls = lock_platforms.publish_calls(workflow(tmp_path, text))
+    assert calls == [{"classes": "rust-binary"}]
+
+
+def test_an_empty_with_takes_none_of_its_siblings_keys(tmp_path: Path) -> None:
+    """A key's body ends at its next sibling, whatever follows."""
+    text = (
+        "jobs:\n"
+        "  publish:\n"
+        "    uses: ./.github/workflows/publish.yml\n"
+        "    with:\n"
+        "    classes: rust-binary\n"
+        "    secrets: inherit\n"
+    )
+    assert lock_platforms.publish_calls(workflow(tmp_path, text)) == [{}]
+
+
+def test_a_comment_at_the_margin_closes_no_mapping(tmp_path: Path) -> None:
+    """A comment is no content line, wherever it starts."""
+    text = (
+        "jobs:\n"
+        "# the release\n"
+        "  publish:\n"
+        "# its call\n"
+        "    uses: ./.github/workflows/publish.yml\n"
+        "    with:\n"
+        "      classes: go-binary\n"
+    )
+    calls = lock_platforms.publish_calls(workflow(tmp_path, text))
+    assert calls == [{"classes": "go-binary"}]
+
+
+def publish(tmp_path: Path, inputs: str) -> Path:
+    """Write a canon publish.yml whose `workflow_call` declares `inputs`.
+
+    Returns:
+        Its path.
+
+    """
+    path = tmp_path / "publish.yml"
+    path.write_text(f'"on":\n  workflow_call:\n{inputs}')
+    return path
+
+
+TARGET_INPUTS = (
+    "    inputs:\n"
+    "      binary-targets:\n"
+    "        default: x86_64-apple-darwin # the one\n"
+    "      go-targets:\n"
+    "        type: string\n"
+    "        default: 'darwin-arm64'\n"
+)
+
+
+def test_the_canon_defaults_are_read(tmp_path: Path) -> None:
+    """Each target input's default, comment and quotes stripped."""
+    got = lock_platforms.canon_defaults(publish(tmp_path, TARGET_INPUTS))
+    assert got == {
+        "binary-targets": "x86_64-apple-darwin",
+        "go-targets": "darwin-arm64",
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param('"on":\n  push:\n', id="no workflow_call"),
+        pytest.param('"on":\n  workflow_call:\n', id="no inputs"),
+        pytest.param("name: publish\n", id="no on"),
+        pytest.param(
+            '"on":\n  workflow_call:\n  workflow_dispatch:\n' + TARGET_INPUTS,
+            id="inputs of another trigger",
+        ),
+        pytest.param(
+            '"on":\n  workflow_call:\n    inputs:\n      binary-targets:\n'
+            "      go-targets:\n        default: linux-amd64\n",
+            id="no default of its own",
+        ),
+    ],
+)
+def test_an_input_with_no_default_is_refused(tmp_path: Path, text: str) -> None:
+    """No default for binary-targets: refused, the input named."""
+    path = tmp_path / "publish.yml"
+    path.write_text(text)
+    with pytest.raises(lock_platforms.UnreadableError) as refused:
+        lock_platforms.canon_defaults(path)
+    assert str(refused.value) == f"{path}: no default declared for input binary-targets"
+
+
+def test_a_default_that_is_no_plain_scalar_is_refused(tmp_path: Path) -> None:
+    """The default named, with what it holds."""
+    path = publish(
+        tmp_path, TARGET_INPUTS.replace("x86_64-apple-darwin # the one", "|")
+    )
+    with pytest.raises(lock_platforms.UnreadableError) as refused:
+        lock_platforms.canon_defaults(path)
+    assert str(refused.value) == (
+        f"{path} binary-targets default: '|' is not a plain comma-separated scalar"
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "want"),
+    [
+        ("a", "a"),
+        ("'a'", "a"),
+        ('"a"', "a"),
+        ("'", "'"),
+        ("a' # note", "a'"),
+    ],
+)
+def test_a_plain_scalar_reads_bare(raw: str, want: str) -> None:
+    """Quotes stripped only when they open and close the value."""
+    assert lock_platforms.scalar(raw, "w") == want
+
+
+@pytest.mark.parametrize(
+    "raw", ["''", '""', ">-", "|", "[a]", "{a: b}", "&x", "*x", "${{ x }}", ""]
+)
+def test_any_other_form_is_refused(raw: str) -> None:
+    """Empty, block, flow, anchor, alias or expression: refused, by name."""
+    with pytest.raises(lock_platforms.UnreadableError) as refused:
+        lock_platforms.scalar(raw, "w")
+    assert str(refused.value) == f"w: {raw!r} is not a plain comma-separated scalar"
+
+
+@pytest.mark.parametrize(
+    ("inputs", "named"),
+    [
+        ({"classes": "${{ x }}"}, "wf classes: '${{ x }}'"),
+        (
+            {"classes": "rust-binary", "binary-targets": "[a]"},
+            "wf binary-targets: '[a]'",
+        ),
+        ({"classes": ""}, "wf classes: ''"),
+    ],
+    ids=["classes", "targets", "a block under classes"],
+)
+def test_a_declaration_is_refused_by_its_name(
+    inputs: dict[str, str], named: str
+) -> None:
+    """The refusal names the input it could not read."""
+    with pytest.raises(lock_platforms.UnreadableError) as refused:
+        lock_platforms.targets_of(Path("wf"), inputs, {})
+    assert str(refused.value) == f"{named} is not a plain comma-separated scalar"
+
+
+def test_no_classes_is_no_target() -> None:
+    """A publish call naming no class builds nothing on a target runner."""
+    assert lock_platforms.targets_of(Path("wf"), {}, {}) == []
+
+
+def test_each_configured_element_is_a_row(tmp_path: Path) -> None:
+    """A version, a table, an array of both; `os` read only as a list."""
+    path = tmp_path / "mise.toml"
+    path.write_text(
+        "[tools]\n"
+        'node = "26.5.1"\n'
+        'icu = { version = 78, os = ["macos", "linux/x64"] }\n'
+        'go = ["1.26", { version = "1.25", os = ["linux"] }, { os = "linux" }]\n'
+    )
+    assert lock_platforms.configured(path) == {
+        "node": [("26.5.1", None)],
+        "icu": [("78", ["macos", "linux/x64"])],
+        "go": [("1.26", None), ("1.25", ["linux"]), (None, None)],
+    }
+
+
+def test_a_config_with_no_tools_configures_nothing(tmp_path: Path) -> None:
+    """No [tools]: no tool, never a refusal."""
+    path = tmp_path / "mise.toml"
+    path.write_text('[env]\nA = "1"\n')
+    assert lock_platforms.configured(path) == {}
+
+
+def test_each_locked_entry_with_tables_is_read(tmp_path: Path) -> None:
+    """Flattened and nested platform tables both count; none, no entry."""
+    path = tmp_path / "mise.lock"
+    path.write_text(
+        '[tools.node]\nversion = "26.5.1"\n'
+        '"platforms.linux-x64" = { checksum = "x" }\n'
+        'platforms = { macos-arm64 = { checksum = "y" } }\n'
+        "[[tools.gh]]\n"
+        '"platforms.macos-x64" = { checksum = "z" }\n'
+        "[[tools.ruff]]\n"
+        'version = "1"\n'
+    )
+    assert lock_platforms.lock_entries(path) == [
+        ("node", "26.5.1", {"linux-x64", "macos-arm64"}),
+        ("gh", "?", {"macos-x64"}),
+    ]
+
+
+def test_a_lock_with_no_tools_locks_nothing(tmp_path: Path) -> None:
+    """No [tools]: no entry, never a refusal."""
+    path = tmp_path / "mise.lock"
+    path.write_text("")
+    assert lock_platforms.lock_entries(path) == []
+
+
+def test_an_entry_that_is_no_table_is_named(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The entry is named by its tool and its place."""
+    config_path, lock_path = documents(tmp_path, CONFIG, '[tools]\nnode = ["1"]\n')
+    assert lock_platforms.read_documents(config_path, lock_path) is None
+    assert capfd.readouterr().err == (
+        f"{NAME}: cannot read {lock_path} — tools.node[0] is not an object\n"
+        "  a file this cannot read is not one it may pass\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("rows", "version", "key", "installs"),
+    [
+        ([("1.0", ["linux"]), ("2.0", ["macos"])], "2.0", "linux-x64", False),
+        ([("1.0", ["linux"]), ("2.0", ["macos"])], "1.0", "linux-x64", True),
+        ([("1.0", ["macos"])], "9", "linux-x64", False),
+        ([("1.0", ["macos"]), ("2.0", ["macos"])], "9", "linux-x64", True),
+        ([("1.0", ["linux/arm64"])], "1.0", "linux-arm64", True),
+        ([("1.0", ["linux-arm64"])], "1.0", "linux-x64", False),
+        ([("1.0", None), ("1.0", ["macos"])], "1.0", "linux-x64", True),
+    ],
+    ids=[
+        "the locked version's row",
+        "the other row",
+        "the only row",
+        "no row attributable",
+        "os/arch",
+        "os-arch of another arch",
+        "one row unrestricted",
+    ],
+)
+def test_the_row_that_restricts_is_the_locked_ones(
+    rows: lock_platforms.Rows, version: str, key: str, *, installs: bool
+) -> None:
+    """The element locked, else the only one; else held everywhere."""
+    assert lock_platforms.installs_on(rows, version, key) is installs
+
+
+def test_two_tools_missing_one_platform_share_its_line(
+    capfd: pytest.CaptureFixture[str], checked: Checked
+) -> None:
+    """Each tool once in the resolve line, sorted, beside its version."""
+    config = CONFIG + 'deno = "2.0"\n'
+    lock = LOCK + entry("deno", "2.0", THREE)
+    assert_red(
+        tree(config=config, lock=lock),
+        RED.replace("node@26.5.1", "node@26.5.1 deno@2.0").replace(
+            "macos-x64 node", "macos-x64 deno node"
+        ),
+        capfd=capfd,
+        checked=checked,
+    )
+
+
+def test_the_locked_versions_restriction_is_the_one_held(
+    capfd: pytest.CaptureFixture[str], checked: Checked
+) -> None:
+    """Two icu elements: the one locked is macos-only, so linux is not owed."""
+    config = (
+        "[tools]\n"
+        'node = "26.5.1"\n'
+        '"github:unicode-org/icu" = [{ version = "78.3", os = ["macos"] },'
+        ' { version = "77.1", os = ["linux"] }]\n'
+    )
+    lock = entry("node", "26.5.1", FOUR) + entry(
+        "github:unicode-org/icu", "78.3", ("macos-arm64", "macos-x64")
+    )
+    assert_ok(tree(config=config, lock=lock), 2, ALL, capfd=capfd, checked=checked)
+
+
+def test_a_config_it_cannot_read_ends_2_in_process(
+    capfd: pytest.CaptureFixture[str], checked: Checked
+) -> None:
+    """The refusal's status is the helper's own."""
+    checked(tree(config="tools = 1\n"))
+    assert lock_platforms.main(CHECK) == REFUSED
+    assert capfd.readouterr().err == (
+        f"{NAME}: cannot read mise.toml — tools is not an object\n"
+        "  a file this cannot read is not one it may pass\n"
+    )
+
+
+def test_two_stubs_with_no_binary_class_are_both_named(
+    capfd: pytest.CaptureFixture[str], checked: Checked
+) -> None:
+    """Each stub read is named once, sorted."""
+    files = tree(stub=stub("      classes: source-archive\n"))
+    files[".github/workflows/again.yml"] = stub("      classes: oci-image\n")
+    assert_out(
+        files,
+        f".github/workflows/again.yml, {STUB_PATH} declares no binary class, skipped",
+        capfd=capfd,
+        checked=checked,
+    )
+
+
+def test_a_publish_call_with_no_classes_skips(
+    capfd: pytest.CaptureFixture[str], checked: Checked
+) -> None:
+    """No `classes:` at all: no binary class."""
+    assert_out(
+        tree(stub=stub("      dry-run: true\n")),
+        f"{STUB_PATH} declares no binary class, skipped",
+        capfd=capfd,
+        checked=checked,
+    )
+
+
+def test_the_given_files_are_read_wherever_they_are(
+    capfd: pytest.CaptureFixture[str], checked: Checked
+) -> None:
+    """--config and --lock name files no lookup would find."""
+    checked({"tools.toml": CONFIG, "tools.lock": LOCK, STUB_PATH: RUST_BINARY})
+    argv = ["--defaults", str(DEFAULTS), "--config", "tools.toml"]
+    status = lock_platforms.main([*argv, "--lock", "tools.lock"])
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == RED.replace("mise.lock", "tools.lock", 1)
+
+
+def test_a_config_alone_is_not_enough_to_skip_the_lookup(
+    capfd: pytest.CaptureFixture[str], checked: Checked
+) -> None:
+    """--config without --lock: the tree's pair is found and read."""
+    checked(tree())
+    status = lock_platforms.main(["--defaults", str(DEFAULTS), "--config", "x.toml"])
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (1, "", RED)
+
+
+def test_the_defaults_are_required(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No --defaults: argparse's usage error, never a guess."""
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        lock_platforms.main([])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
+        "belt lock-platforms: error: the following arguments are required: --defaults"
+    )
+
+
+def test_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        lock_platforms.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[0] == (
+        "usage: belt lock-platforms [-h] --defaults DEFAULTS [--config CONFIG]"
+        " [--lock LOCK]"
+    )
+
+
+def test_the_lookup_asks_the_tree_not_the_environments_git(
+    capfd: pytest.CaptureFixture[str],
+    located: Callable[[dict[str, str]], None],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    env: support.Env,
+) -> None:
+    """A GIT_DIR naming another repository is not the tree's answer (#2013)."""
+    other = tmp_path / "other"
+    other.mkdir()
+    plant(other, {}, {}, env=env)
+    located({STUB_PATH: RUST_BINARY, "mise.toml": CONFIG, "mise.lock": LOCK})
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    status = lock_platforms.main(["--defaults", str(DEFAULTS)])
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (1, "", RED)

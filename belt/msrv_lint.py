@@ -100,7 +100,7 @@ def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
 UNPLANNED = msrv_plan.Plan((), ())
 
 
-def planned(root: str, listing: str) -> tuple[int, msrv_plan.Plan, list[int]]:
+def planned(root: str, listing: bytes) -> tuple[int, msrv_plan.Plan, list[int]]:
     """Read one workspace and plan its checks.
 
     `cargo fetch --locked` first, the lint:rust precedent, so nothing
@@ -125,7 +125,7 @@ def planned(root: str, listing: str) -> tuple[int, msrv_plan.Plan, list[int]]:
     if status != 0:
         return status, UNPLANNED, []
     try:
-        document = decoded.load_json(metadata)
+        document = decoded.load_json(metadata.encode())
     except decoded.UndecodableError as bad:
         findings.finding("", "cargo metadata did not give JSON", [str(bad)])
         return 1, UNPLANNED, []
@@ -169,7 +169,7 @@ def compile_plan(
     return status, len(plan.checks)
 
 
-def workspace(root: str, listing: str) -> tuple[int, int]:
+def workspace(root: str, listing: bytes) -> tuple[int, int]:
     """Plan one workspace's declared minimums and compile each.
 
     `root` is the workspace's manifest, as rust_workspaces.py names it.
@@ -181,18 +181,18 @@ def workspace(root: str, listing: str) -> tuple[int, int]:
     """
     status, plan, majors = planned(root, listing)
     if status != 0:
-        return status, 0
+        return status, 0  # pragma: no mutate -- a red root's count is never read: main ends with the status
     # Only when an extension is in the plan, so a repo without one pays
     # nothing.
     prepared: dict[str, str] = {}
     if any(each.major is not None for each in plan.checks):
         status, prepared = rust_task.register(majors)
         if status != 0:
-            return status, 0
+            return status, 0  # pragma: no mutate -- a red root's count is never read: main ends with the status
     return compile_plan(plan, root, prepared)
 
 
-def every_root(roots: Sequence[str], listing: str) -> tuple[int, int]:
+def every_root(roots: Sequence[str], listing: bytes) -> tuple[int, int]:
     """Run every workspace, an earlier red stopping none after it.
 
     Returns:
@@ -212,7 +212,7 @@ def every_root(roots: Sequence[str], listing: str) -> tuple[int, int]:
     return status, checked
 
 
-def verified(mise: str) -> tuple[int, int]:
+def verified() -> tuple[int, int]:
     """Read the tree's workspaces and the pins once, then run every root.
 
     The roots and the pins are read whatever the other gave: neither
@@ -227,12 +227,12 @@ def verified(mise: str) -> tuple[int, int]:
     roots = rust_workspaces.resolved()
     # Read once, before any workspace: the pins are the machine's, not a
     # workspace's.
-    status, listed = output([mise, "ls", "rust", "--json"])
+    status, listed = output(["mise", "ls", "rust", "--json"])
     if roots is None:
-        return status or 1, 0
+        return status or 1, 0  # pragma: no mutate -- a red run's count is never read: main ends with the status
     if status != 0:
-        return status, 0
-    return every_root(roots, listed)
+        return status, 0  # pragma: no mutate -- a red run's count is never read: main ends with the status
+    return every_root(roots, listed.encode())
 
 
 def main(argv: list[str]) -> int:
@@ -256,13 +256,12 @@ def main(argv: list[str]) -> int:
     # anyway, because the alternative to a red here is a check that
     # silently sees no pins and calls a repo unpinned. Neither tool
     # needs the other, so a run missing both says both, then is red once.
-    mise = shutil.which("mise")
-    if mise is None:
+    if shutil.which("mise") is None:
         findings.finding("", NO_MISE)
         return 1
     if red:
         return 1
-    status, checked = verified(mise)
+    status, checked = verified()
     if status != 0:
         return status
     # Both directions printed, the lint:rust precedent: a run that

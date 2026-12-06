@@ -27,15 +27,11 @@ counts as broken links, so they are not recorded.
 """
 
 import argparse
-import shutil
 import subprocess
 from dataclasses import dataclass
 
 from belt import decoded, findings
 
-# The belt's lychee, as PATH answers it; read as the command by the job
-# install law (tests/release/test_job_installs.py).
-LYCHEE = shutil.which("lychee") or "lychee"
 EXIT_REFUSED = 1
 
 
@@ -124,13 +120,14 @@ def main(argv: list[str]) -> int:
         description="Run lychee and record each link it found broken",
     )
     parser.add_argument("args", nargs="*", metavar="ARGUMENT")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     task = findings.task_name()
     try:
         ran = subprocess.run(
-            [LYCHEE, "--format", "json", *args.args],
-            stdout=subprocess.PIPE,
-            check=False,
+            ["lychee", "--format", "json", *args.args], stdout=subprocess.PIPE
         )
     except FileNotFoundError:
         findings.finding("", "lychee is not on PATH")
@@ -142,5 +139,5 @@ def main(argv: list[str]) -> int:
         return EXIT_REFUSED
     for each in report:
         findings.finding(each.subject, each.message, each.detail)
-    print(f"{task}: lychee: {len(report)} broken link(s)", flush=True)
+    print(f"{task}: lychee: {len(report)} broken link(s)")
     return ran.returncode
