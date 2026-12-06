@@ -286,7 +286,7 @@ def test_fix_rust_fixes_each_extension_at_its_own_major(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """fix:rust registers 16,17 and fixes first at pg17, second at pg16.
+    """fix:rust registers 16,17, fixes first at pg17, second at pg16, then formats.
 
     Before #1795 it registered `14,15,16`, the last extension's
     majors, and fixed both extensions with `--features pg16`.
@@ -297,7 +297,6 @@ def test_fix_rust_fixes_each_extension_at_its_own_major(
     own = "--no-deps --all-targets --locked --no-default-features"
     at = "--manifest-path Cargo.toml"
     want = [
-        f"cargo fmt --all {at} -- --config-path {two_extensions.belt}/rustfmt.toml",
         f"cargo fetch --locked {at}",
         f"{METADATA} {at}",
         "belt gate-surface --exclude ",
@@ -308,12 +307,13 @@ def test_fix_rust_fixes_each_extension_at_its_own_major(
         *REGISTER,
         f"{fix} -p first {own} --features pg17 {at} -- -D warnings [-Iicu-pg17]",
         f"{fix} -p second {own} --features pg16 {at} -- -D warnings [-Iicu-pg16]",
+        f"cargo fmt --all {at} -- --config-path {two_extensions.belt}/rustfmt.toml",
     ]
     assert want == two_extensions.logged()
     said = [
-        "fix:rust: Cargo.toml: formatted",
         "fix:rust: Cargo.toml: plain rewritten where clippy could",
         "fix:rust: Cargo.toml: pgrx extension(s) fixed: first(pg17) second(pg16)",
+        "fix:rust: Cargo.toml: formatted",
         "fix:rust: applied what is machine-applicable — the rest is judgement",
     ]
     assert said == out.splitlines()
