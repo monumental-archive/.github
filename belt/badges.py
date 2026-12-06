@@ -23,8 +23,10 @@ belt/identity.py (#579), the continuous publisher's stub from
 Each refusal names its cause, never a mute exit 1 (#905): `lint`'s is
 a finding, and `fix` says it and exits 0, on the fixer contract (#2496)
 — both halves skip the same states, and what `fix` cannot render
-`lint` reds. A reader of REUSE.toml that refuses writes its own
-finding, so either half is red then. Exit 0 on a skip, a render, a
+`lint` reds. The refusal is belt/project_licence.py's RefusedError,
+the licence reader's own included. A REUSE.toml that does not parse,
+or an annotation that does not decode, is a file the reader cannot
+read: its finding, and either half is red. Exit 0 on a skip, a render, a
 refusal `fix` said, or no drift; 1 with a finding; 2 on a usage error.
 """
 
@@ -40,6 +42,7 @@ from pathlib import Path
 
 from belt import citation, decoded, findings, identity, project_licence, selections
 from belt import tracked as git_tracked
+from belt.project_licence import RefusedError
 
 EXIT_RED = 1
 FIX = "fix:badges"
@@ -90,17 +93,7 @@ ESCAPES = (
 
 
 class SaidError(Exception):
-    """A reader refused, and has said why as its own finding."""
-
-
-class RefusedError(Exception):
-    """The block cannot be derived: the message, then its detail lines."""
-
-    def __init__(self, message: str, *detail: str) -> None:
-        """Hold the finding the refusal is said as."""
-        super().__init__(message)
-        self.message = message
-        self.detail = detail
+    """A reader could not read REUSE.toml, and has said why as its finding."""
 
 
 def has(path: str) -> bool:
@@ -368,7 +361,7 @@ def licence(config: dict[str, object]) -> list[str]:
         The shield.
 
     Raises:
-        SaidError: the reader refused the expressions, and said why.
+        SaidError: an annotation did not decode, and the reader said why.
         RefusedError: REUSE.toml names no expression.
 
     """
@@ -757,8 +750,8 @@ def derive() -> list[str] | None:
     derivation is the caller's to say, in its half's way.
 
     Returns:
-        The block's lines, or None when a reader of REUSE.toml refused,
-        which it says as its own finding.
+        The block's lines, or None when REUSE.toml cannot be read,
+        which its reader writes as a finding.
 
     """
     config = project_licence.reuse()
@@ -818,13 +811,13 @@ def fix() -> int:
     """Render the block into README.md.
 
     On the fixer contract (#2496): what lint skips is skipped, and what
-    lint reds and no render can mend is said and left, at 0. A reader
-    of REUSE.toml that refuses writes its own finding, which the
-    launcher reds (#2280).
+    lint reds and no render can mend is said and left, at 0. A
+    REUSE.toml its reader cannot read is that reader's finding, which
+    the launcher reds (#2280).
 
     Returns:
-        0 on a skip, a render or a refusal said; EXIT_RED when a reader
-        of REUSE.toml refused.
+        0 on a skip, a render or a refusal said; EXIT_RED when
+        REUSE.toml cannot be read.
 
     """
     text = adopted(FIX)
@@ -840,8 +833,7 @@ def fix() -> int:
     try:
         lines = derive()
     except RefusedError as refusal:
-        detail = "".join(f"\n  {line}" for line in refusal.detail)
-        print(f"{FIX}: {refusal.message}{detail}", flush=True)
+        print(refusal.said(FIX), end="", flush=True)
         return 0
     if lines is None:
         return EXIT_RED

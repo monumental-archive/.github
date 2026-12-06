@@ -23,10 +23,14 @@ mise/config.toml. In order:
   else today) and the concept DOI are kept from a tracked
   CITATION.cff.
 
-Each absent field is said by name, never a mute exit 1 (#911).
+Each absent field is said by name, never a mute exit 1 (#911). A
+refusal is `derive`'s `RefusedError`, and each caller says it its own
+way (#2496): lint:citation writes it as a finding and is red; `main`,
+the fixer, prints it, writes nothing and exits 0. A REUSE.toml that
+does not parse is the reader's finding, and red.
 
 Usage: belt citation, in the repository root. Exit 0 with one line,
-1 with the finding.
+or with a refusal said; 1 with a finding.
 """
 
 from __future__ import annotations
@@ -39,7 +43,8 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import findings, project_licence, tracked
+from belt import project_licence, tracked
+from belt.project_licence import RefusedError
 
 EXIT_RED = 1
 CALLER = "fix:citation"
@@ -196,11 +201,14 @@ def render(licence: str, person: str, repo_url: str, kept: Kept) -> str:
 def derive() -> Render | None:
     """Derive the citation from the working directory's sources.
 
-    REUSE.toml must be tracked; the caller asks. Each refusal is
-    reported as a finding.
+    REUSE.toml must be tracked; the caller asks.
 
     Returns:
-        The render, or None when a source refuses it.
+        The render, or None when REUSE.toml cannot be read, which its
+        reader writes as a finding.
+
+    Raises:
+        RefusedError: a source refuses the render; the caller says it.
 
     """
     config = project_licence.reuse()
@@ -208,22 +216,18 @@ def derive() -> Render | None:
     if config is None or licence is None:
         return None
     if licence in {"", PLACEHOLDER}:
-        findings.finding(
-            "",
-            "REUSE.toml declares no licence expression — fill it first (lint:licence)",
-        )
-        return None
+        msg = "REUSE.toml declares no licence expression — fill it first (lint:licence)"
+        raise RefusedError(msg)
     person = supplied(config, "SPDX-PackageSupplier").partition(" <")[0]
     if not person:
-        findings.finding(
-            "",
-            "REUSE.toml carries no SPDX-PackageSupplier — the citation needs an author",
+        msg = (
+            "REUSE.toml carries no SPDX-PackageSupplier — the citation needs an author"
         )
-        return None
+        raise RefusedError(msg)
     repo_url = supplied(config, "SPDX-PackageDownloadLocation")
     if not repo_url:
-        findings.finding("", "REUSE.toml carries no SPDX-PackageDownloadLocation")
-        return None
+        msg = "REUSE.toml carries no SPDX-PackageDownloadLocation"
+        raise RefusedError(msg)
     kept = Kept(
         title=repo_url.rpartition("/")[2],
         version="0.0.0",
@@ -238,8 +242,8 @@ def main(argv: list[str]) -> int:
     """Render CITATION.cff in place from REUSE.toml.
 
     Returns:
-        0 when it is rendered or there is no source, EXIT_RED when a
-        source refuses it.
+        0 when it is rendered, refused and said, or there is no source;
+        EXIT_RED when REUSE.toml cannot be read.
 
     """
     argparse.ArgumentParser(
@@ -251,7 +255,11 @@ def main(argv: list[str]) -> int:
     if not tracked.has("REUSE.toml", root=Path.cwd()):
         print(f"{CALLER}: no REUSE.toml, nothing to derive from")
         return 0
-    done = derive()
+    try:
+        done = derive()
+    except RefusedError as refusal:
+        print(refusal.said(CALLER), end="", flush=True)
+        return 0
     if done is None:
         return EXIT_RED
     Path(OUT).write_text(done.text)

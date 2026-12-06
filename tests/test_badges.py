@@ -248,12 +248,6 @@ def refused(done: Rendered, *lines: str) -> None:
     same((done.err, done.block), ("", list[str]()))
 
 
-def licence_refused(done: Rendered, *lines: str) -> None:
-    """Assert the licence reader's finding in these stderr lines, nothing written."""
-    same((done.status, done.err.splitlines()), (badges.EXIT_RED, list(lines)))
-    same((done.out, done.block), ("", list[str]()))
-
-
 def ghcr_lines(block: list[str]) -> list[str]:
     """Return the block's ghcr shield lines.
 
@@ -391,16 +385,24 @@ def test_the_shield_states_the_expression_reuse_declares(
     ) in block
 
 
-def test_two_expressions_are_refused_by_name(render: Render) -> None:
-    """Annotations that disagree leave the shield nothing true to say."""
+def test_two_expressions_are_refused_by_name(
+    render: Render,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+) -> None:
+    """Annotations that disagree: said by fix at 0, red in lint (#2496)."""
     done = render({"REUSE.toml": reuse_with("0BSD", "MIT")})
-    licence_refused(
+    refused(
         done,
         f"{FIX}: REUSE.toml names several licence expressions:",
         "  0BSD",
         "  MIT",
         "  say which is the project's in .badge-states: 'licence <SPDX expression>'",
     )
+    as_task(LINT)
+    same(badges.main(["lint"]), badges.EXIT_RED)
+    err = capfd.readouterr().err
+    assert err.startswith(f"{LINT}: REUSE.toml names several licence"), err
 
 
 def test_the_declared_expression_is_the_shields(
@@ -424,7 +426,7 @@ def test_a_declaration_reuse_does_not_name_is_red(
         "REUSE.toml": reuse_with("0BSD", "MIT OR Apache-2.0"),
         ".badge-states": "licence MIT\n",
     })
-    licence_refused(
+    refused(
         done,
         f"{FIX}: .badge-states declares licence MIT, and REUSE.toml names no"
         " such expression:",
@@ -1250,11 +1252,6 @@ def test_a_shield_outside_the_block_is_red(
 
 
 # The helpers one by one, and each printed line flushed (#1872).
-def test_a_refusal_reads_as_its_message() -> None:
-    """The exception's text is the finding's message, not its detail."""
-    same(str(badges.RefusedError("the message", "a detail")), "the message")
-
-
 def test_tracked_is_asked_of_the_working_tree(
     planted: Planted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

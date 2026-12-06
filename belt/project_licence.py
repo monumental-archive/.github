@@ -17,6 +17,14 @@ Usage: `belt project-licence <caller>`, run in the repository root
 prefixes each message. Prints the expression and exits 0; prints
 nothing and exits 0 when `REUSE.toml` names none, which each caller
 reports in its own words; exits 1 with the reason on stderr otherwise.
+
+A refusal the derivation makes is a `RefusedError`, raised and never
+written here: each caller says it its own way (#2496). A lint, and
+this command, write it as a finding and are red; a fixer prints it
+under its task's name, writes nothing and exits 0, because what the
+fixer cannot write is its lint's to report. A `REUSE.toml` that does
+not parse, or an annotation that does not decode, is a file the
+caller cannot read, so it stays a finding here.
 """
 
 import argparse
@@ -26,6 +34,28 @@ from belt import findings, tracked
 from belt.decoded import UndecodableError, as_array, as_object, is_strings, load_toml
 
 DECLARE = "  say which is the project's in .badge-states: 'licence <SPDX expression>'"
+
+
+class RefusedError(Exception):
+    """A derivation refused: the message, then its detail lines."""
+
+    def __init__(self, message: str, *detail: str) -> None:
+        """Hold the refusal its caller says."""
+        super().__init__(message)
+        self.message = message
+        self.detail = detail
+
+    def said(self, task: str) -> str:
+        """Write the refusal as a fixer says it, under the task's name.
+
+        Returns:
+            The message's line, then each detail line indented.
+
+        """
+        return "".join([
+            f"{task}: {self.message}\n",
+            *(f"  {d}\n" for d in self.detail),
+        ])
 
 
 def expressions(config: dict[str, object]) -> list[str]:
@@ -115,11 +145,12 @@ def reuse() -> dict[str, object] | None:
 def licence(caller: str, config: dict[str, object]) -> str | None:
     """Decide the project's licence expression from REUSE.toml's table.
 
-    Each refusal is reported as a finding.
-
     Returns:
-        The expression ("" when REUSE.toml names none), or None when it
-        is refused.
+        The expression ("" when REUSE.toml names none), or None when an
+        annotation does not decode, written as a finding.
+
+    Raises:
+        RefusedError: the expressions leave the choice undecided.
 
     """
     try:
@@ -135,12 +166,10 @@ def licence(caller: str, config: dict[str, object]) -> str | None:
     choice, errors = decide(caller, names, declared(text))
     if errors:
         head, *rest = errors
-        findings.finding(
-            "",
+        raise RefusedError(
             head.removeprefix(f"{caller}: "),
-            [line.removeprefix("  ") for line in rest],
+            *(line.removeprefix("  ") for line in rest),
         )
-        return None
     return choice
 
 
@@ -164,7 +193,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("caller")
     args = parser.parse_args(argv, namespace=Args())
     config = reuse()
-    choice = None if config is None else licence(args.caller, config)
+    try:
+        choice = None if config is None else licence(args.caller, config)
+    except RefusedError as refusal:
+        findings.finding("", refusal.message, refusal.detail)
+        return 1
     if choice is None:
         return 1
     if choice:

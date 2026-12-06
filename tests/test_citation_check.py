@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import citation_check
+from belt import citation_check, project_licence
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -193,6 +193,20 @@ def test_a_failed_render_is_its_own_status(citation_state: Citation) -> None:
         )
     ]
     same(done.stderr.splitlines(), want)
+    same(done.stdout, "")
+
+
+def test_an_undecided_licence_is_red_with_the_refusal(
+    citation_state: Citation,
+) -> None:
+    """Several expressions and no `.badge-states` line: the refusal is red (#2496)."""
+    citation_state.plant("REUSE.toml", source("REUSE.toml"))
+    citation_state.plant("CITATION.cff", source("CITATION.cff"))
+    done = citation_state.task("REUSE.toml", "CITATION.cff")
+    same(done.returncode, citation_check.EXIT_RED)
+    err = done.stderr.splitlines()
+    same(err[0], "lint:citation: REUSE.toml names several licence expressions:")
+    same(err[-1], project_licence.DECLARE)
     same(done.stdout, "")
 
 
