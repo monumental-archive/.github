@@ -287,6 +287,24 @@ def test_a_tracked_lock_gone_from_disk_is_red(tree: Planter) -> None:
     )
 
 
+def test_every_unreadable_lock_and_an_old_one_are_all_said(tree: Planter) -> None:
+    """One unreadable lock hides neither another nor an old proptest."""
+    got = tree({
+        "a/Cargo.lock": "[[package\n",
+        "b/Cargo.lock": '[[package]]\nname = "proptest"\n',
+        "c/Cargo.lock": lock(("proptest", "1.6.0")),
+    }).run("lint")
+    assert got.returncode == 1
+    lines = got.stderr.splitlines()
+    assert lines[0] == "lint:rust-properties: a tracked Cargo.lock could not be read:"
+    assert lines[1].startswith("  a/Cargo.lock: ")
+    assert lines[2].startswith("  b/Cargo.lock: ")
+    assert "proptest version" in lines[2]
+    assert "\n".join(lines[3:]) + "\n" == (
+        f"{SLOW}  c/Cargo.lock: proptest 1.6.0 is below 1.7.0\n{UPDATE}"
+    )
+
+
 SEED_LINE = re.compile(
     r"^audit:rust-properties: seed (\d+) \(reproduce: ORG_PROPERTY_SEED=(\d+)\)$",
     re.MULTILINE,
@@ -373,6 +391,18 @@ def test_no_test_task_is_red_by_lock_file(tree: Planter) -> None:
     assert (got.returncode, got.stdout) == (1, "")
     assert got.stderr == (
         f"audit:rust-properties: crates/a/Cargo.lock crates/b/Cargo.lock{NO_TEST}"
+    )
+    assert got.calls == ["tasks ls --hidden --json"]
+
+
+def test_no_test_task_and_a_bad_seed_are_both_said(tree: Planter) -> None:
+    """Neither check reads the other's result: one run says both."""
+    got = tree(LOCKED).run("audit", STUB_HAS_TEST="0", ORG_PROPERTY_SEED="-1")
+    assert (got.returncode, got.stdout) == (rp.EXIT_USAGE, "")
+    assert got.stderr == (
+        f"audit:rust-properties: Cargo.lock{NO_TEST}"
+        "audit:rust-properties: ORG_PROPERTY_SEED must be an integer from 0 to"
+        " 2^64-1, got '-1'\n"
     )
     assert got.calls == ["tasks ls --hidden --json"]
 
