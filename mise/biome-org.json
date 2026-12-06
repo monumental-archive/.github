@@ -278,7 +278,7 @@
         "useControlLabel": "on",
         "useDescribeFunctionTitle": "on",
         "useDisposables": "on",
-        "useEarlyContinue": "on",
+        "useEarlyContinue": "off",
         "useExhaustiveSwitchCases": "on",
         "useExpectEqualityMatcher": "on",
         "useExpectToContain": "on",
