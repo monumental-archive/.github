@@ -24,7 +24,9 @@ Each refusal names its cause, never a mute exit 1 (#905): `lint`'s is
 a finding, and `fix` says it and exits 0, on the fixer contract (#2496)
 — both halves skip the same states, and what `fix` cannot render
 `lint` reds. The refusal is belt/project_licence.py's RefusedError,
-the licence reader's own included. A REUSE.toml that does not parse,
+the licence reader's own included, raised once (#2500): every refusal
+that leaves the others readable is collected, one says itself and
+several are one refusal naming each. A REUSE.toml that does not parse,
 or an annotation that does not decode, is a file the reader cannot
 read: its finding, and either half is red. Exit 0 on a skip, a render, a
 refusal `fix` said, or no drift; 1 with a finding; 2 on a usage error.
@@ -354,18 +356,24 @@ def reuse_shield(tree: Tree) -> list[str]:
     ]
 
 
-def licence(config: dict[str, object]) -> list[str]:
+def licence(config: dict[str, object], refused: list[RefusedError]) -> list[str]:
     """Render the licence shield (#1161), from the one reader (#1589).
 
+    A REUSE.toml that names no expression, or whose expressions leave
+    the choice undecided, is refused into `refused`.
+
     Returns:
-        The shield.
+        The shield, or none when refused.
 
     Raises:
         SaidError: an annotation did not decode, and the reader said why.
-        RefusedError: REUSE.toml names no expression.
 
     """
-    chosen = project_licence.licence(findings.task_name(), config)
+    try:
+        chosen = project_licence.licence(findings.task_name(), config)
+    except RefusedError as refusal:
+        refused.append(refusal)
+        return []
     if chosen is None:
         raise SaidError
     if not chosen:
@@ -373,23 +381,22 @@ def licence(config: dict[str, object]) -> list[str]:
             "REUSE.toml carries no SPDX-License-Identifier — the licence shield"
             " has nothing to state"
         )
-        raise RefusedError(msg)
+        refused.append(RefusedError(msg))
+        return []
     badge = f"https://img.shields.io/badge/license-{shield_esc(chosen)}-blue"
     return [f"[![license]({badge})](LICENSES/)"]
 
 
-def coverage(tree: Tree) -> list[str]:
+def coverage(tree: Tree, refused: list[RefusedError]) -> list[str]:
     """Render the coverage shield, where a floor is tracked (#347).
 
     Its one producer is the gate's coverage upload, which skips clean
     unless the gate stub passes `codecov-token`: a floor with no token
-    is a shield that reads "unknown" for ever (#1161).
+    is a shield that reads "unknown" for ever (#1161). A floor no
+    workflow feeds is refused into `refused`.
 
     Returns:
-        The shield, or none with no floor.
-
-    Raises:
-        RefusedError: a floor, and no workflow passes the token.
+        The shield, or none with no floor or when refused.
 
     """
     if not has(".coverage-floor"):
@@ -399,14 +406,17 @@ def coverage(tree: Tree) -> list[str]:
             ".coverage-floor is tracked and no workflow passes codecov-token —"
             " the coverage shield has no producer"
         )
-        raise RefusedError(
-            msg,
-            "add under the gate stub's ci job:",
-            "  secrets:",
-            # The ci job's `secrets:` in workflow-templates/ci.yml, which
-            # test_badges.py decodes and compares (#1923).
-            "    codecov-token: ${{ secrets.CODECOV_TOKEN }}",
+        refused.append(
+            RefusedError(
+                msg,
+                "add under the gate stub's ci job:",
+                "  secrets:",
+                # The ci job's `secrets:` in workflow-templates/ci.yml, which
+                # test_badges.py decodes and compares (#1923).
+                "    codecov-token: ${{ secrets.CODECOV_TOKEN }}",
+            )
         )
+        return []
     codecov = f"https://codecov.io/gh/{tree.org_path}"
     return [f"[![coverage]({codecov}/branch/main/graph/badge.svg)]({codecov})"]
 
@@ -564,18 +574,20 @@ class Org:
             raise RefusedError(str(error)) from None
 
 
-def registries(tree: Tree, canon: Path) -> list[str]:
+def registries(tree: Tree, canon: Path, refused: list[RefusedError]) -> list[str]:
     """Render the registry shields the publish classes imply.
+
+    A class whose name the tree does not state is refused into
+    `refused`, and the other classes still render. The canon's policy
+    or identity failing to give what the shields spell is a refusal
+    the classes after it read, so it is raised, from continuous_image
+    and Org.load.
 
     Returns:
         crates.io and docs.rs, npm, and one per ghcr image.
 
-    Raises:
-        RefusedError: a class whose name the tree does not state.
-
     """
     published = classes()
-    cont_img = continuous_image(tree, canon)
     shields: list[str] = []
     if "rust-crate" in published:
         crate = tree.states.get("crates")
@@ -584,17 +596,19 @@ def registries(tree: Tree, canon: Path) -> list[str]:
                 "classes include rust-crate but .badge-states names no crate"
                 " ('crates <name>')"
             )
-            raise RefusedError(msg)
-        shields = [
-            (
-                f"[![crates.io](https://img.shields.io/crates/v/{crate}.svg)]"
-                f"(https://crates.io/crates/{crate})"
-            ),
-            (
-                f"[![docs.rs](https://img.shields.io/docsrs/{crate})]"
-                f"(https://docs.rs/{crate})"
-            ),
-        ]
+            refused.append(RefusedError(msg))
+        else:
+            shields = [
+                (
+                    f"[![crates.io](https://img.shields.io/crates/v/{crate}.svg)]"
+                    f"(https://crates.io/crates/{crate})"
+                ),
+                (
+                    f"[![docs.rs](https://img.shields.io/docsrs/{crate})]"
+                    f"(https://docs.rs/{crate})"
+                ),
+            ]
+    cont_img = continuous_image(tree, canon)
     imaged = any(c in published for c in ("oci-image", "pgrx-extension")) or cont_img
     if "wasm-npm" not in published and not imaged:
         return shields
@@ -606,17 +620,20 @@ def registries(tree: Tree, canon: Path) -> list[str]:
                 "classes include wasm-npm but .badge-states names no package"
                 " ('npm <name>')"
             )
-            raise RefusedError(msg)
-        shields.append(
-            f"[![npm](https://img.shields.io/npm/v/%40{org.owner}%2F{pkg}.svg)]"
-            f"(https://www.npmjs.com/package/@{org.owner}/{pkg})"
-        )
+            refused.append(RefusedError(msg))
+        else:
+            shields.append(
+                f"[![npm](https://img.shields.io/npm/v/%40{org.owner}%2F{pkg}.svg)]"
+                f"(https://www.npmjs.com/package/@{org.owner}/{pkg})"
+            )
     if imaged:
-        shields += images(tree, org, published, cont_img)
+        shields += images(tree, org, published, cont_img, refused)
     return shields
 
 
-def images(tree: Tree, org: Org, published: str, cont_img: str) -> list[str]:
+def images(
+    tree: Tree, org: Org, published: str, cont_img: str, refused: list[RefusedError]
+) -> list[str]:
     """Render one ghcr shield per image, each once.
 
     Which images is read per class, since each names its image its own
@@ -624,13 +641,12 @@ def images(tree: Tree, org: Org, published: str, cont_img: str) -> list[str]:
     its crate dir's, a continuous publisher its repository's lowercased,
     and a `ghcr <name>` state line adds one no class implies. The shield
     links the image's own package page: an org-level link returns 200
-    for any org and proves nothing (#316 addendum C).
+    for any org and proves nothing (#316 addendum C). pgrx-extension
+    with no stub naming its crate dir is refused into `refused`, and
+    the other images still render.
 
     Returns:
         The shields.
-
-    Raises:
-        RefusedError: pgrx-extension, and no stub names its crate dir.
 
     """
     names = [tree.repo] if "oci-image" in published else []
@@ -643,7 +659,7 @@ def images(tree: Tree, org: Org, published: str, cont_img: str) -> list[str]:
                 "classes include pgrx-extension but the publish stub names no"
                 " extension-crate-dir"
             )
-            raise RefusedError(msg)
+            refused.append(RefusedError(msg))
     if cont_img:
         names.append(cont_img)
     names += tree.states.all("ghcr")
@@ -654,19 +670,17 @@ def images(tree: Tree, org: Org, published: str, cont_img: str) -> list[str]:
     ]
 
 
-def statics(tree: Tree) -> list[str]:
+def statics(tree: Tree, refused: list[RefusedError]) -> list[str]:
     """Render the repository's own shields (#1161).
 
     Declared in `.badge-states` as `static <path> <label>=<message>`,
     and rendered like every other, so no README badge is written by
     hand. The price of the sentence is its enforcer: <path> is a tracked
-    file, and the shield links it.
+    file, and the shield links it. A malformed line, or a path git does
+    not track, is refused into `refused`, and the next line is read.
 
     Returns:
-        One shield per static line, in the file's order.
-
-    Raises:
-        RefusedError: a malformed line, or a path git does not track.
+        One shield per well-formed static line, in the file's order.
 
     """
     shields: list[str] = []
@@ -681,13 +695,15 @@ def statics(tree: Tree) -> list[str]:
                 "malformed static line — want 'static <path> <label>=<message>':"
                 f" static {path} {rest}"
             )
-            raise RefusedError(msg)
+            refused.append(RefusedError(msg))
+            continue
         if not has(path):
             msg = (
                 f"static shield '{rest}' names {path}, which is not a tracked file"
                 " — a claim needs its enforcer"
             )
-            raise RefusedError(msg)
+            refused.append(RefusedError(msg))
+            continue
         badge = f"https://img.shields.io/badge/{shield_esc(label)}-{shield_esc(message)}-blue"
         shields.append(f"[![{label}]({badge})]({path})")
     return shields
@@ -716,6 +732,11 @@ def fair(*, registry: bool, cited: bool, checklist: bool) -> str:
 def block(config: dict[str, object]) -> list[str]:
     """Derive the block from the working directory's tree.
 
+    Every refusal that leaves the others readable is collected, and
+    the derivation refuses once (#2500): one refusal as it is, several
+    as one naming each. The identity is read first, since every shield
+    after it spells it.
+
     Returns:
         Its lines, in render order.
 
@@ -728,16 +749,34 @@ def block(config: dict[str, object]) -> list[str]:
         States.load(),
         selections.selected("workflows", root=Path.cwd()),
     )
+    refused: list[RefusedError] = []
     lines = gate(tree) + scorecard(tree) + levels(tree)
-    lines += bestpractices(tree) + reuse_shield(tree) + licence(config)
-    lines += coverage(tree)
+    lines += bestpractices(tree) + reuse_shield(tree) + licence(config, refused)
+    lines += coverage(tree, refused)
     cited = has("CITATION.cff")
     lines += doi(tree, cited=cited) + release(tree)
     canon = os.environ.get("ORG_CANON_DIR")
+    published: list[str] = []
     if not canon:
-        raise RefusedError(identity.NO_BELT)
-    published = registries(tree, Path(canon))
-    lines += published + statics(tree)
+        refused.append(RefusedError(identity.NO_BELT))
+    else:
+        try:
+            published = registries(tree, Path(canon), refused)
+        except RefusedError as refusal:
+            refused.append(refusal)
+    lines += published + statics(tree, refused)
+    if len(refused) == 1:
+        raise refused[0]
+    if refused:
+        msg = f"the badge block cannot be derived — {len(refused)} refusals:"
+        raise RefusedError(
+            msg,
+            *[
+                line
+                for each in refused
+                for line in (each.message, *(f"  {d}" for d in each.detail))
+            ],
+        )
     live = tree.states.get("bestpractices") not in {"", "pending"}
     lines.append(fair(registry=bool(published), cited=cited, checklist=live))
     return lines
