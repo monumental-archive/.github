@@ -191,7 +191,7 @@ def test_a_tsc_that_fails_ends_the_run(
     monkeypatch.setenv("PATH", str(stubs))
     with pytest.raises(subprocess.CalledProcessError) as ended:
         tsc_flags.main(["--flags", str(flags)])
-    argv = [str(stubs / "tsc"), failing]
+    argv = ["tsc", failing]
     assert str(ended.value) == f"Command {argv!r} returned non-zero exit status 1."
 
 

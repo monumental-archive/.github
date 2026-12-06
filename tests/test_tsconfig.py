@@ -134,7 +134,7 @@ def test_each_malformed_config_is_refused_by_its_diagnostic(
 ) -> None:
     """One row per way `--showConfig` reads a bad config as a good one."""
     plant(tree, config)
-    resolved = tsconfig.resolve("tsc", "tsconfig.json")
+    resolved = tsconfig.resolve("tsconfig.json")
     out, err = capfd.readouterr()
     assert (resolved, out) == (None, "")
     lines = err.splitlines()
@@ -151,7 +151,7 @@ def test_a_malformed_parent_is_named_through_extends(
     (tree / "base.json").write_text(
         '{"compilerOptions": {"strict": true, "nonsense": 1}}'
     )
-    resolved = tsconfig.resolve("tsc", "tsconfig.json")
+    resolved = tsconfig.resolve("tsconfig.json")
     lines = capfd.readouterr().err.splitlines()
     assert resolved is None
     assert lines[0] == f"{TASK}: tsconfig.json does not resolve"
@@ -163,7 +163,7 @@ def test_a_tsconfig_that_is_not_there_carries_the_reason(
 ) -> None:
     """TS5058 is printed on stdout; the finding has it all the same."""
     assert not (tree / "tsconfig.json").exists()
-    resolved = tsconfig.resolve("tsc", "tsconfig.json")
+    resolved = tsconfig.resolve("tsconfig.json")
     lines = capfd.readouterr().err.splitlines()
     assert resolved is None
     assert lines[0] == f"{TASK}: tsconfig.json does not resolve"
@@ -180,7 +180,7 @@ def test_each_parsed_config_resolves_whatever_its_tree(
 ) -> None:
     """The document is returned and nothing is said or left behind."""
     plant(tree, config, source)
-    resolved = tsconfig.resolve("tsc", "tsconfig.json")
+    resolved = tsconfig.resolve("tsconfig.json")
     assert capfd.readouterr() == ("", "")
     assert options(resolved)["strict"] == STRICT
     leftovers = sorted(p.name for p in tree.iterdir())
@@ -193,13 +193,13 @@ def test_a_value_inherited_through_extends_is_resolved(tree: Path) -> None:
     plant(tree, '{"extends": "./base.json", "include": ["src"]}')
     (tree / "base.json").write_text('{"compilerOptions": {"types": ["node"]}}')
     types: list[str] = ["node"]
-    assert options(tsconfig.resolve("tsc", "tsconfig.json"))["types"] == types
+    assert options(tsconfig.resolve("tsconfig.json"))["types"] == types
 
 
 def test_the_scaffold_stub_resolves_with_no_source_beside_it(tree: Path) -> None:
     """The canon tracks the stub alone; its `include` matches nothing."""
     (tree / "tsconfig.json").write_bytes(SCAFFOLD.read_bytes())
-    assert options(tsconfig.resolve("tsc", "tsconfig.json"))["strict"] == STRICT
+    assert options(tsconfig.resolve("tsconfig.json"))["strict"] == STRICT
 
 
 # What a refusal shows of tsc's output.
@@ -245,7 +245,7 @@ def test_what_tsc_says_on_either_stream_is_shown(
     )
     (stubs / "tsc").chmod(0o755)
     monkeypatch.setenv("PATH", str(stubs))
-    resolved = tsconfig.resolve("tsc", "tsconfig.json")
+    resolved = tsconfig.resolve("tsconfig.json")
     assert (resolved, capfd.readouterr()) == (
         None,
         (
@@ -258,15 +258,15 @@ def test_what_tsc_says_on_either_stream_is_shown(
 def test_tsc_missing_is_named(
     tree: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """None, and the finding."""
+    """False, and the finding."""
     monkeypatch.setenv("PATH", str(tree))
-    assert tsconfig.compiler() is None
+    assert not tsconfig.installed()
     assert capfd.readouterr() == ("", f"{TASK}: tsc missing from the belt\n")
 
 
 def test_tsc_on_path_is_found(capfd: pytest.CaptureFixture[str]) -> None:
-    """Its path, and nothing said."""
-    assert tsconfig.compiler() == support.tool("tsc")
+    """True, and nothing said."""
+    assert tsconfig.installed()
     assert capfd.readouterr() == ("", "")
 
 

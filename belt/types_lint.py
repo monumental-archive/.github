@@ -147,7 +147,7 @@ def listed(text: str, here: str) -> set[str]:
     return {line.removeprefix(prefix) for line in text.splitlines()}
 
 
-def check(tsc: str, configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
+def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
     """Check each project, and list what each one's program holds.
 
     Returns:
@@ -166,7 +166,7 @@ def check(tsc: str, configs: list[str], flags: list[str]) -> tuple[int, set[str]
             info = str(Path(work) / f"{count}.tsbuildinfo")
             done = subprocess.run(
                 [
-                    tsc,
+                    "tsc",
                     "-p",  # pragma: no mutate -- tsc reads its options in any case
                     cfg,
                     "--tsBuildInfoFile",  # pragma: no mutate -- tsc reads its options in any case
@@ -180,7 +180,7 @@ def check(tsc: str, configs: list[str], flags: list[str]) -> tuple[int, set[str]
                 continue
             files = subprocess.run(
                 [
-                    tsc,
+                    "tsc",
                     "-p",  # pragma: no mutate -- tsc reads its options in any case
                     cfg,
                     "--noEmit",  # pragma: no mutate -- tsc reads its options in any case
@@ -236,13 +236,13 @@ def main(argv: list[str]) -> int:
                 )
             ],
         )
-    tsc = tsconfig.compiler()
+    compiler = tsconfig.installed()
     red = suppressions(sources)
     missing = uninstalled()
     # tsc reads a project, and resolves each dependency's types.
-    if not configs or tsc is None or missing:
+    if not configs or not compiler or missing:
         return 1
-    status, seen = check(tsc, configs, flag_words(args.flags))
+    status, seen = check(configs, flag_words(args.flags))
     if status:
         return status
     escaped = sorted(set(sources) - seen)

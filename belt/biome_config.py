@@ -550,11 +550,10 @@ def write_config(args: Args) -> int:
     shown: dict[str, bytes] = {}
     projects = tsconfig.projects()
     if projects:
-        tsc = tsconfig.compiler()
-        if tsc is None:
+        if not tsconfig.installed():
             return 1
         for cfg in projects:
-            document = tsconfig.resolve(tsc, cfg)
+            document = tsconfig.resolve(cfg)
             if document is None:
                 return 1
             shown[cfg] = document

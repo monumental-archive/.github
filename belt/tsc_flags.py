@@ -82,17 +82,16 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
 
-    tsc = tsconfig.compiler()
-    if tsc is None:
+    if not tsconfig.installed():
         return 1
     version = subprocess.run(
-        [tsc, "--version"],  # pragma: no mutate -- tsc reads its options in any case
+        ["tsc", "--version"],  # pragma: no mutate -- tsc reads its options in any case
         capture_output=True,
         text=True,
         check=True,
     ).stdout.replace("\n", "")
     have = subprocess.run(
-        [tsc, "--all"],  # pragma: no mutate -- tsc reads its options in any case
+        ["tsc", "--all"],  # pragma: no mutate -- tsc reads its options in any case
         capture_output=True,
         text=True,
         check=True,

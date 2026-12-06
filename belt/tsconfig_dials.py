@@ -196,12 +196,11 @@ def main(argv: list[str]) -> int:
     if not configs:
         print(f"{TASK}: no tsconfig.json tracked, skipped")
         return 0
-    tsc = tsconfig.compiler()
-    if tsc is None:
+    if not tsconfig.installed():
         return 1
     status = 0
     for cfg in configs:
-        document = tsconfig.resolve(tsc, cfg)
+        document = tsconfig.resolve(cfg)
         if document is None or check(args.flags, cfg, document):
             status = 1
     if status:

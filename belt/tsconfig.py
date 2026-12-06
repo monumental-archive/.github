@@ -13,7 +13,7 @@ default meaning, where `*` crosses `/`: `tsconfig.json` is the root's
 and `*/tsconfig.json` every other, at any depth, which no
 `xtsconfig.json` matches.
 
-`resolve(tsc, cfg)` is the one place a belt task asks tsc what a
+`resolve(cfg)` is the one place a belt task asks tsc what a
 tsconfig says. `--showConfig`'s exit status says nothing. Measured on
 tsc 7.0.2: `tsc -p <config> --showConfig` exits 0 on a tsconfig it
 cannot parse (`{`, an unknown option, a bad enum value, a value of the
@@ -88,17 +88,17 @@ def projects() -> list[str]:
     return tracked.tracked(*PATHSPECS)
 
 
-def compiler() -> str | None:
-    """Find the belt's tsc, or say it is missing.
+def installed() -> bool:
+    """Say whether the belt's tsc is on PATH, with a finding when it is not.
 
     Returns:
-        tsc's path; None after the finding.
+        True when it is; False after the finding.
 
     """
-    found = shutil.which("tsc")
-    if found is None:
+    if shutil.which("tsc") is None:
         findings.finding("", "tsc missing from the belt")
-    return found
+        return False
+    return True
 
 
 def said(text: str) -> list[str]:
@@ -125,7 +125,7 @@ def refuse(cfg: str, output: bytes) -> None:
     )
 
 
-def resolve(tsc: str, cfg: str) -> bytes | None:
+def resolve(cfg: str) -> bytes | None:
     """Resolve one tsconfig with tsc, or refuse it.
 
     Returns:
@@ -136,7 +136,7 @@ def resolve(tsc: str, cfg: str) -> bytes | None:
     """
     shown = subprocess.run(
         [
-            tsc,
+            "tsc",
             "-p",  # pragma: no mutate -- tsc reads its options in any case
             cfg,
             "--showConfig",  # pragma: no mutate -- tsc reads its options in any case
@@ -158,7 +158,7 @@ def resolve(tsc: str, cfg: str) -> bytes | None:
         config.write_text(json.dumps(stub))
         parsed = subprocess.run(
             [
-                tsc,
+                "tsc",
                 "-p",  # pragma: no mutate -- tsc reads its options in any case
                 str(config),
                 "--listFilesOnly",  # pragma: no mutate -- tsc reads its options in any case
