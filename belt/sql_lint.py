@@ -16,8 +16,11 @@ The task keeps its guard (tracked SQL) and its skip message, as
 lint:rust does; only the belt's snapshots tracked is a skip that says
 so here.
 `lint` reds with a finding when sqlfluff does and otherwise counts what
-it linted; `fix` runs sqlfluff's non-interactive fixer, whose status is
-the task's.
+it linted; `fix` runs sqlfluff's non-interactive fixer on the fixer
+contract (#2496): sqlfluff's 1, violations left once the fixable ones
+are written, is 0, because what remains is lint:sql's to report; any
+other status is the task's, a config it cannot use among them (none
+there, or no dialect named: 2).
 
 THE DELIVERED CONFIG IS THE ONLY ONE (#2415). sqlfluff is passed
 --ignore-local-config, so a repository's own .sqlfluff, which could
@@ -46,6 +49,8 @@ from belt import findings, pg_snapshots, selections, typed_std
 from belt.rust_task import belt
 
 EXIT_RED = 1
+# sqlfluff fix's status for violations it left; its fixes are written.
+VIOLATIONS_LEFT = 1
 # The tool's arguments, per mode, before the config and the files.
 MODES = {"lint": ["lint"], "fix": ["fix"]}
 # The repository's keyword-named columns, declared in its mise.toml.
@@ -125,8 +130,9 @@ def sqlfluff(mode: str, linted: list[str], skipped: int, config: Path) -> int:
     """Run sqlfluff over the files under the one config it is handed.
 
     Returns:
-        `fix`: sqlfluff's status. `lint`: 0 with the count said, or
-        EXIT_RED with a finding. EXIT_RED when there is no sqlfluff.
+        `fix`: 0 for violations left, else sqlfluff's status. `lint`: 0
+        with the count said, or EXIT_RED with a finding. EXIT_RED when
+        there is no sqlfluff.
 
     """
     argv = [
@@ -142,7 +148,7 @@ def sqlfluff(mode: str, linted: list[str], skipped: int, config: Path) -> int:
         findings.finding("", "sqlfluff is not on PATH — run: mise install")
         return EXIT_RED
     if mode == "fix":
-        return status
+        return 0 if status == VIOLATIONS_LEFT else status
     if status != 0:
         findings.finding(
             "", "findings above — run fix:sql for the fixable ones; the rest by hand"
@@ -162,7 +168,7 @@ def main(argv: list[str]) -> int:
     Returns:
         0 on a skip or a pass, the derivation's status when it is red,
         EXIT_RED on a lint finding or a value of ORG_SQL_KEYWORD_COLUMNS
-        that is not words, sqlfluff's status for `fix`;
+        that is not words, `fix`'s status from `sqlfluff`;
         argparse's 2 on a usage error.
 
     """

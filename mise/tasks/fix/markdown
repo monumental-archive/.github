@@ -5,4 +5,4 @@ files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CA
   echo "fix:markdown: no markdown tracked, skipped"
   exit 0
 }
-printf '%s\0' "${files[@]}" | xargs -0 rumdl check --config "${ORG_BELT_DIR:?}/rumdl.toml" --fix
+printf '%s\0' "${files[@]}" | xargs -0 rumdl check --config "${ORG_BELT_DIR:?}/rumdl.toml" --fix --fail-on never

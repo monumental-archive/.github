@@ -20,9 +20,12 @@ belt/identity.py (#579), the continuous publisher's stub from
 `slsa/assert-policy.json` (#1303). A file counts when git tracks it
 (#2013).
 
-Each refusal is a finding naming its cause, never a mute exit 1 (#905).
-Exit 0 on a skip, a render or no drift; 1 with the finding; 2 on a
-usage error.
+Each refusal names its cause, never a mute exit 1 (#905): `lint`'s is
+a finding, and `fix` says it and exits 0, on the fixer contract (#2496)
+— both halves skip the same states, and what `fix` cannot render
+`lint` reds. A reader of REUSE.toml that refuses writes its own
+finding, so either half is red then. Exit 0 on a skip, a render, a
+refusal `fix` said, or no drift; 1 with a finding; 2 on a usage error.
 """
 
 from __future__ import annotations
@@ -748,12 +751,14 @@ def block(config: dict[str, object]) -> list[str]:
 
 
 def derive() -> list[str] | None:
-    """Derive the block, saying any refusal as a finding.
+    """Derive the block.
 
-    REUSE.toml must be tracked; the caller asks.
+    REUSE.toml must be tracked; the caller asks. A RefusedError from the
+    derivation is the caller's to say, in its half's way.
 
     Returns:
-        The block's lines, or None when it is refused.
+        The block's lines, or None when a reader of REUSE.toml refused,
+        which it says as its own finding.
 
     """
     config = project_licence.reuse()
@@ -763,9 +768,29 @@ def derive() -> list[str] | None:
         return block(config)
     except SaidError:
         return None
-    except RefusedError as refused:
-        findings.finding("", refused.message, refused.detail)
+
+
+def adopted(half: str) -> str | None:
+    """Read README.md where the badge machinery is adopted, else skip.
+
+    Both halves skip the same states (#2496): a fixer skips what its
+    lint skips.
+
+    Returns:
+        README.md's text, or None on a skip, said under the half's name.
+
+    """
+    if not (has(README) and has(REUSE)):
+        print(f"{half}: no README or REUSE.toml, skipped", flush=True)
         return None
+    text = read(README)
+    if BEGIN not in text:
+        print(
+            f"{half}: no badges:begin marker, machinery not adopted here yet, skipped",
+            flush=True,
+        )
+        return None
+    return text
 
 
 def spliced(text: str, lines: list[str]) -> str:
@@ -792,26 +817,33 @@ def spliced(text: str, lines: list[str]) -> str:
 def fix() -> int:
     """Render the block into README.md.
 
+    On the fixer contract (#2496): what lint skips is skipped, and what
+    lint reds and no render can mend is said and left, at 0. A reader
+    of REUSE.toml that refuses writes its own finding, which the
+    launcher reds (#2280).
+
     Returns:
-        0 on a skip or a render, EXIT_RED when it is refused.
+        0 on a skip, a render or a refusal said; EXIT_RED when a reader
+        of REUSE.toml refused.
 
     """
-    if not has(REUSE):
-        print(f"{FIX}: no REUSE.toml, no badge surface, skipped", flush=True)
+    text = adopted(FIX)
+    if text is None:
         return 0
-    lines = derive()
-    if lines is None:
-        return EXIT_RED
-    if not has(README):
-        findings.finding("", "no README.md")
-        return EXIT_RED
-    text = read(README)
-    if BEGIN not in text or END not in text:
-        findings.finding(
-            "",
-            "README.md carries no badges:begin/badges:end markers — add the pair"
-            " where the block belongs",
+    if END not in text:
+        print(
+            f"{FIX}: README.md carries badges:begin and no badges:end — add it"
+            " where the block ends; nothing written",
+            flush=True,
         )
+        return 0
+    try:
+        lines = derive()
+    except RefusedError as refusal:
+        detail = "".join(f"\n  {line}" for line in refusal.detail)
+        print(f"{FIX}: {refusal.message}{detail}", flush=True)
+        return 0
+    if lines is None:
         return EXIT_RED
     Path(README).write_text(
         spliced(text, lines),
@@ -851,17 +883,14 @@ def lint() -> int:
         0 on a skip or agreement, EXIT_RED on a refusal or a finding.
 
     """
-    if not (has(README) and has(REUSE)):
-        print(f"{LINT}: no README or REUSE.toml, skipped", flush=True)
+    text = adopted(LINT)
+    if text is None:
         return 0
-    text = read(README)
-    if BEGIN not in text:
-        print(
-            f"{LINT}: no badges:begin marker, machinery not adopted here yet, skipped",
-            flush=True,
-        )
-        return 0
-    lines = derive()
+    try:
+        lines = derive()
+    except RefusedError as refusal:
+        findings.finding("", refusal.message, refusal.detail)
+        return EXIT_RED
     if lines is None:
         return EXIT_RED
     current, outside = regions(text)

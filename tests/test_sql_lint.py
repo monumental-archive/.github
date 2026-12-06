@@ -445,16 +445,31 @@ def test_a_red_derivation_reds_before_sqlfluff(
     same(planted.handed(), [])
 
 
-def test_a_fix_is_sqlfluffs_status(planted: Planted, run: Run) -> None:
-    """fix:sql's status is sqlfluff fix's own: 1 for what it cannot fix.
+def test_a_violation_left_by_fix_is_status_0(planted: Planted, run: Run) -> None:
+    """A violation sqlfluff fix leaves is 0, and the fixable is written (#2496).
 
-    `SELECT *` is AM04, which sqlfluff reports and never rewrites.
+    `SELECT *` is AM04, which sqlfluff reports and never rewrites; the
+    lowercase `from` is CP01, which it does.
     """
-    planted.sql("db/up.sql", "SELECT * FROM a;\n")
+    planted.sql("db/up.sql", "SELECT * from a;\n")
     status, _, err = run("fix")
-    same(status, 1)
+    same(status, 0)
     same(planted.handed(), ["db/up.sql"])
+    same((planted.root / "db/up.sql").read_text(encoding="utf-8"), "SELECT * FROM a;\n")
     assert "findings above" not in err, err
+
+
+def test_a_config_sqlfluff_refuses_is_its_status(planted: Planted, run: Run) -> None:
+    """A config naming no dialect is sqlfluff's 2, never read as a finding (#2496)."""
+    belt = planted.shims / "belt"
+    belt.mkdir()
+    (belt / "sqlfluff.cfg").write_text(
+        "[sqlfluff]\ntemplater = raw\n", encoding="utf-8"
+    )
+    planted.env["ORG_BELT_DIR"] = str(belt)
+    planted.sql("db/up.sql", "SELECT 1 FROM a;\n")
+    status, _, _ = run("fix")
+    same(status, 2)
 
 
 @pytest.mark.parametrize("mode", ["lint", "fix"])

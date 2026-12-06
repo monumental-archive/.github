@@ -7,7 +7,8 @@ the generated config is gone after the run: the skip, the nested config
 and the tracked generated config refused, a file-wide suppression, a
 tsconfig tsc refuses and tsc missing (both ending the generator), a
 generator finding, the clean and red lint, the summary shape refused,
-the fix written and the fix's status.
+the fix written, a finding the fix leaves at 0, and the fix's status
+when biome writes no summary (#2496).
 
 The generator's own rows are tests/test_biome_config.py's; the task end
 to end, through mise, is tests/test_biome_suppressions.py's and
@@ -388,13 +389,38 @@ def test_fix_writes_the_safe_fixes(
 
 
 def test_fix_s_status_is_biome_s(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
-    """A fix biome refuses is the command's red, with biome's code."""
+    """A fix with no summary written is the command's red, with biome's code."""
     tree.plant({"a.ts": SOURCE})
     tree.stub("", REFUSED)
     status = tree.run("fix")
     out, _err = capfd.readouterr()
     assert status == REFUSED
-    assert out.splitlines()[-1] == "stub biome: --config-path --write"
+    assert out.splitlines()[-1] == (
+        "stub biome: --config-path --write --reporter --reporter-file"
+    )
+
+
+def test_a_finding_left_by_fix_is_status_0(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A finding biome cannot fix: 0, and the other file rewritten (#2496)."""
+    tree.plant({"a.ts": NOT_FORMATTED, "b.ts": DEBUGGER})
+    status = tree.run("fix")
+    _out, err = capfd.readouterr()
+    assert status == 0, err
+    assert (tree.root / "a.ts").read_text() == SOURCE
+    assert (tree.root / "b.ts").read_text() == DEBUGGER
+
+
+def test_a_config_biome_refuses_is_red(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No generated config to read: biome writes no summary, its 1 stands."""
+    tree.plant({"a.ts": NOT_FORMATTED})
+    tree.as_task("fix:biome")
+    assert biome.fix(["a.ts"]) == 1
+    assert "biome-org.generated.json" in capfd.readouterr().err
+    assert (tree.root / "a.ts").read_text() == NOT_FORMATTED
 
 
 # Counts that cancel under a sign flipped still fail (#1872).

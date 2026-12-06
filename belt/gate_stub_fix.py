@@ -12,8 +12,10 @@ only the top-level `concurrency:` block's `group` and
 `cancel-in-progress` lines: a wrong line is rewritten in place, its
 indent and any trailing comment kept; a missing one is written at the
 end of the block; a right one is left byte for byte. A caller with no
-concurrency block is refused by name and left as it is: where to put a
-block in someone's workflow is a decision, not a rewrite.
+concurrency block is named and left as it is: where to put a block in
+someone's workflow is a decision, not a rewrite. That is said, not a
+finding, and the status is 0: lint:gate-stub reds the absent lines,
+and a fixer leaves what it cannot write to its lint (#2496).
 
 The wanted text is the lint's, restated; the rows in
 tests/test_gate_stub.py run this helper and then the lint on its output,
@@ -24,7 +26,6 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings
 from belt.arguments import repository
 
 NAME = "fix:gate-stub"
@@ -126,8 +127,7 @@ def main(argv: list[str]) -> int:
     """Fix every gate caller named on the command line.
 
     Returns:
-        0 when every caller now carries the wanted lines, 1 when one has
-        no concurrency block to rewrite.
+        0, whether or not a caller had no concurrency block to rewrite.
 
     """
     parser = argparse.ArgumentParser(
@@ -150,17 +150,14 @@ def main(argv: list[str]) -> int:
             path.write_text(new, encoding="utf-8")
             print(f"{NAME}: rewrote the concurrency lines in {path}")
     if refused:
-        findings.finding(
-            "",
-            "no top-level concurrency block to rewrite, so none was"
-            " written; add one by hand under the triggers:",
-            [
-                "concurrency:",
-                f"  group: {GROUP}",
-                f"  cancel-in-progress: {CANCEL}",
-                f"in: {' '.join(refused)}",
-            ],
+        print(
+            f"{NAME}: no top-level concurrency block to rewrite, so none was"
+            " written; add one by hand under the triggers:\n"
+            "  concurrency:\n"
+            f"    group: {GROUP}\n"
+            f"    cancel-in-progress: {CANCEL}\n"
+            f"  in: {' '.join(refused)}"
         )
-        return 1
+        return 0
     print(f"{NAME}: ok")
     return 0

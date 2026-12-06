@@ -86,7 +86,13 @@ shared lives here and nowhere else. Five layers:
    gets the canon's default, `mise/gate-shards.toml`. Repos never
    define `ci` or a leg;
    adding a `lint:<tool>` task here enforces that tool in every repo
-   with no repo change. `fix:*` are write-mode siblings, never in the gate. `audit:*`
+   with no repo change. `fix:*` are write-mode siblings, never in the gate,
+   on one contract (#2496): a fixer writes what the machine can and
+   exits 0, non-zero only when it could not run, and what remains is
+   its lint's to report. Every `fix:*` stanza takes `lock = "worktree"`,
+   so one fixer writes the tree at a time; a fixer that reads what
+   another writes names it in `depends`; and within a fixer the
+   formatter is the last pass. `audit:*`
    are network-bound or noisy checks, structurally outside the gate.
    A belt-defined TEST task is named in a leg explicitly rather than
    collected — there are three, `test:pgrx` (#813),

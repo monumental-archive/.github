@@ -170,7 +170,7 @@ def test_fix_tidies_each_module_silently(
 def test_fix_stops_at_the_first_failure_with_its_status(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failing tidy ends the run with go's status, as `set -e` did."""
+    """A failing tidy ends the run with go's status (#2496)."""
     tree.track("a/go.mod", "b/go.mod")
     monkeypatch.setenv("RED_IN", "a")
     assert judged(capfd, "--fix") == (1, DIFF, "")

@@ -623,7 +623,7 @@ def fix() -> int:
 
 
 def fix_leg(cargo: str) -> int:
-    """Run fix:rust's formatter and fix passes, once cargo and its components are.
+    """Run fix:rust's fix passes and formatter, once cargo and its components are.
 
     Returns:
         The task's status.
@@ -647,16 +647,22 @@ def fix_leg(cargo: str) -> int:
 
 
 def fix_root(cargo: str, root: str, flags: list[str]) -> int:
-    """Format and fix one workspace.
+    """Fix one workspace, then format it.
 
     Returns:
-        The workspace's status.
+        The workspace's status: the fix passes' first, else the
+        formatter's.
 
     """
-    # Format first: clippy --fix rewrites source, and handing it
-    # canonically formatted input keeps its edits from arriving
-    # pre-mangled.
-    status = run([
+    # The formatter is the last pass: clippy --fix writes its edits
+    # unformatted, so a pass after `cargo fmt` hands the tree back
+    # unformatted (measured: a range check rewritten into one
+    # 133-column line, `cargo fmt --check` then exit 1). It runs
+    # whatever the fix passes returned, because rustfmt needs only a
+    # parse, and cargo has no status that separates "does not compile"
+    # from "could not run" (#2496).
+    status = fix_passes(cargo, root, flags)
+    formatted = run([
         cargo,
         "fmt",
         "--all",
@@ -666,9 +672,18 @@ def fix_root(cargo: str, root: str, flags: list[str]) -> int:
         "--config-path",
         str(belt() / "rustfmt.toml"),
     ])
-    if status != 0:
-        return status
-    print(f"fix:rust: {root}: formatted")
+    if formatted == 0:
+        print(f"fix:rust: {root}: formatted")
+    return status or formatted
+
+
+def fix_passes(cargo: str, root: str, flags: list[str]) -> int:
+    """Fetch one workspace's dependencies and run its clippy fix passes.
+
+    Returns:
+        The first failing step's status, else the passes'.
+
+    """
     status = run([cargo, "fetch", "--locked", "--manifest-path", root])
     if status != 0:
         return status

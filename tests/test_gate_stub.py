@@ -466,22 +466,27 @@ def test_a_conforming_stub_is_left_byte_for_byte(
         assert after == workflow
 
 
-def test_a_stub_with_no_concurrency_block_is_refused_by_name(
-    capfd: pytest.CaptureFixture[str], caller: Callable[[str], Path]
+def test_a_stub_with_no_concurrency_block_is_named_and_left(
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    track: support.Track,
+    caller: Callable[[str], Path],
+    task_run: support.TaskRunner,
 ) -> None:
-    """No block is never given one silently."""
+    """No block is never given one silently: said, 0, and the lint reds (#2496)."""
     workflow = planted("concurrency:\n" + GROUP + CANCEL, "")
     gate = caller(workflow)
     status = gate_stub_fix.main([CANON_NAME, ".github/workflows/gate.yml"])
     out, err = capfd.readouterr()
     after = gate.read_text(encoding="utf-8")
-    assert status == 1, out
+    assert status == 0, err
     assert after == workflow
-    assert not out
-    assert err.startswith(
+    assert not err
+    assert out.startswith(
         "fix:gate-stub: no top-level concurrency block to rewrite",
-    ), err
-    assert err.endswith("  in: .github/workflows/gate.yml\n"), err
+    ), out
+    assert out.endswith("  in: .github/workflows/gate.yml\n"), out
+    assert lint(after, env=env, track=track, task_run=task_run).returncode == 1
 
 
 def test_a_workflow_that_is_not_a_gate_caller_is_not_touched(

@@ -742,6 +742,32 @@ dir = "{{cwd}}"
 # the same caveat: mise's `*` matches within ONE colon group, so a repo's
 # `fix:web:types` would be silently uncollected — name fixers with a
 # single colon.
+#
+# THE FIXER CONTRACT (#2496). A fixer writes what the machine can and
+# exits 0; it exits non-zero only when it could not run — a tool
+# missing, a config refused, a file unreadable. What remains is
+# reported by its lint and by nothing else: a state its lint skips the
+# fixer skips, and a state its lint reports the fixer leaves, may say,
+# and exits 0. Each fixer reaches that by its tool's own switch (ruff's
+# --exit-zero, rumdl's --fail-on never, golangci-lint's
+# --issues-exit-code 0). So a red `fix` means a fixer could not run,
+# and mise's stop at the first failure stops only for that (#860's
+# rule holds: a red fixer is a red `fix`).
+#
+# ONE FIXER AT A TIME. Every fixer writes the working tree, several
+# rewrite the same files (the workflows, the Markdown), and each reads
+# a file, changes it and writes it back, so two at once can lose one's
+# edit. Every `fix:*` stanza therefore takes `lock = "worktree"`, and a
+# fixer a repository defines takes it too: mise runs the tasks that
+# share a lock one at a time, in one run and across runs.
+#
+# ORDER IS A PREREQUISITE. A fixer that reads what another writes
+# names it in `depends`: fix:go on fix:go-tidy (golangci-lint loads the
+# module), fix:task-shell on fix:shell (it counts the lines of the
+# bodies shfmt rewrites), fix:pg-schema on fix:rust (the snapshot is
+# generated from the source fix:rust rewrites). No other pair has an
+# order. Within a fixer the formatter is the last pass, so no pass
+# after it hands the tree back unformatted.
 depends = ["fix:*"]
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/_default"
 
@@ -827,6 +853,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/toml"
 [tasks."fix:toml"]
 description = "Rewrite TOML to canonical format (taplo, the delivered org format)"
 dir = "{{cwd}}"
+lock = "worktree"
 # The same delivered config the check reads, on the fix:biome rule: a
 # fixer working from a different config than the check that judges it
 # produces edits the gate then rejects.
@@ -885,6 +912,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/sql"
 [tasks."fix:sql"]
 description = "Apply sqlfluff's fixes and rewrite SQL to canonical form"
 dir = "{{cwd}}"
+lock = "worktree"
 # The write-mode sibling, never in the gate. sqlfluff fix runs
 # non-interactively by default since 3.0, so it is handed no --force
 # (#2284), and it applies only its own rule fixes, the same class as
@@ -1020,6 +1048,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/yaml"
 [tasks."fix:markdown"]
 description = "Auto-fix markdown (rumdl)"
 dir = "{{cwd}}"
+lock = "worktree"
 # Guarded on its own subject, like lint:markdown beside it (#860). What
 # this replaced piped the tracked list straight into xargs, and an empty
 # list is not the same event on the two platforms the org runs on: BSD
@@ -1534,6 +1563,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/biome"
 [tasks."fix:biome"]
 description = "Rewrite JS/TS/JSON to canonical format and apply safe fixes (biome)"
 dir = "{{cwd}}"
+lock = "worktree"
 # Safe fixes only: --unsafe is never wired into a belt task, because an
 # unsafe fix may change behaviour and a fixer must be runnable without
 # reading its diff first.
@@ -1630,6 +1660,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/action-pins"
 [tasks."fix:actions"]
 description = "Pin every `uses:` to a SHA and write its version comment (pinact)"
 dir = "{{cwd}}"
+lock = "worktree"
 # The fixer nine other fix:* tasks had and action pins did not — pinning
 # by hand meant looking up a commit and pasting it. Network-bound, which
 # is fine: fix:* never runs in the gate. --update is deliberately NOT
@@ -1640,6 +1671,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/fix/actions"
 [tasks."fix:python"]
 description = "Apply ruff's safe fixes and rewrite Python to canonical format"
 dir = "{{cwd}}"
+lock = "worktree"
 # Safe fixes only: --unsafe-fixes is never wired into a belt task, on the
 # same rule as fix:biome — a fixer must be runnable without reading its
 # diff first.
@@ -1747,6 +1779,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/workflow-shell"
 [tasks."fix:workflow-shell"]
 description = "Lower shrunk entries in the workflow-shell debt file and remove stale ones"
 dir = "{{cwd}}"
+lock = "worktree"
 # The write-mode sibling of lint:workflow-shell (#1352). It settles the
 # debt down — a listed block that shrank but is still over the ceiling
 # gets its new number, an entry whose block is gone or now fits is
@@ -1791,6 +1824,8 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/task-shell"
 [tasks."fix:task-shell"]
 description = "Generate the task-shell debt file, or lower shrunk entries and remove stale ones"
 dir = "{{cwd}}"
+depends = ["fix:shell"]
+lock = "worktree"
 # The write-mode sibling of lint:task-shell (#1544). With no debt file it
 # generates one listing every body over the ceiling: that is how the file
 # is written, in the pull request that takes the pin, and never by hand.
@@ -1802,6 +1837,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/fix/task-shell"
 [tasks."fix:shell"]
 description = "Rewrite shell to canonical format (shfmt)"
 dir = "{{cwd}}"
+lock = "worktree"
 # The same list lint:shell computes, from `belt shell` (#2191). With
 # no shell tracked it skips and never starts shfmt: given no file,
 # `shfmt -w` reads standard input and refuses, which made `mise run fix`
@@ -2068,6 +2104,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/rust"
 [tasks."fix:rust"]
 description = "Apply clippy's machine-applicable suggestions (write mode, never in the gate)"
 dir = "{{cwd}}"
+lock = "worktree"
 # The write-mode sibling. `cargo clippy --fix` implies --no-deps and
 # --all-targets. Only a subset of lints is machine-applicable; the rest
 # are the author's judgement, which is why this is a sibling and not a
@@ -2075,9 +2112,9 @@ dir = "{{cwd}}"
 #
 # `cargo fix` also refuses to run against uncommitted work, and this task
 # used to leave that refusal in place on the reasoning that "a dirty tree
-# is the caller's to resolve" (#892). No caller could: the dirt is this
-# task's OWN. `cargo fmt` runs first, before clippy, so every
-# repository whose Rust is not already canonical at the belt's
+# is the caller's to resolve" (#892). No caller could: the dirt was this
+# task's OWN. `cargo fmt` then ran first, before clippy, so every
+# repository whose Rust was not already canonical at the belt's
 # rustfmt.toml handed cargo a tree the task had dirtied one step earlier
 # — and `mise run fix`'s other fixers dirtied it again from the side.
 # Measured 2026-08-24 on a pristine clone of iiif-server with no other
@@ -2086,14 +2123,19 @@ dir = "{{cwd}}"
 # therefore never run in such a repository at all.
 #
 # --allow-dirty is the answer rather than an ordering change, because
-# there is no order that helps: the formatter must run first (see below)
-# and its output is the dirt. What the refusal protects against is
-# supplied here by the same thing that supplies it for the other fourteen
+# there is no order that helps: fix:toml still writes before `cargo fix`
+# reads in the same run, and a branch with work on it is dirty by
+# nature. What the refusal protects against is
+# supplied here by the same thing that supplies it for the other
 # fixers, none of which asks for a clean tree — a fixer runs on a branch
 # and its diff reaches a gate. One flag and not two: measured on cargo
 # 1.97.1, --allow-dirty admits STAGED changes as well as unstaged, so
 # --allow-staged would add nothing (`git add -p` then `mise run fix` is
 # the case that would otherwise still red).
+#
+# The formatter is the last pass, after the clippy passes (#2496):
+# clippy writes its edits unformatted. belt/rust_lint.py's `fix_root`
+# has the measurement.
 #
 # The body after its guard is belt/rust_lint.py's `fix` (#1911).
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/rust"
@@ -2245,6 +2287,8 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/pg-schema"
 [tasks."fix:pg-schema"]
 description = "Write the pgrx extension's SQL surface snapshot (read the diff before committing)"
 dir = "{{cwd}}"
+depends = ["fix:rust"]
+lock = "worktree"
 # The write-mode sibling of `lint:pg-schema`, never in the gate: it
 # generates the surface exactly as the lint does and writes the
 # normalised result to `schema.snapshot.sql` beside the extension. It is
@@ -2616,6 +2660,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/go-tidy"
 [tasks."fix:go-tidy"]
 description = "Rewrite go.mod and go.sum to match the source (go mod tidy)"
 dir = "{{cwd}}"
+lock = "worktree"
 # The write-mode sibling, and the same command without -diff. Safe by the
 # fix:* rule — tidy adds what the source imports and removes what it does
 # not, so it is derivable from the tree rather than a judgement call.
@@ -2665,16 +2710,22 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/go-fuzz-seeds"
 [tasks."fix:go"]
 description = "Apply golangci-lint's auto-fixes and rewrite Go to canonical format (gofumpt, gci)"
 dir = "{{cwd}}"
+depends = ["fix:go-tidy"]
+lock = "worktree"
 # The write-mode sibling. `run --fix` applies only fixes the analyzers
 # themselves mark safe, and `fmt` applies the formatters — the same
 # no-unsafe rule as fix:biome and fix:python: a fixer must be runnable
 # without reading its diff first.
 #
-# Same per-checkout cache as lint:go (#572), and the reason it is an
-# `export` rather than a `VAR=x cmd` prefix is here: a prefix binds to one
-# command, so `fmt` after the && would have run on the user-global cache.
-# A fixer reading another checkout's analysis state would WRITE that
+# Same per-checkout cache as lint:go (#572), handed to BOTH runs: a
+# fixer reading another checkout's analysis state would WRITE that
 # mistake into this one's source.
+#
+# A finding left does not end the run, a failure does (#2496): `run`
+# takes --issues-exit-code 0, so `fmt` still formats after a finding
+# no analyzer can fix, code that does not compile included, and only
+# a failure (a missing config, a broken toolchain) ends the run with
+# its status. What remains is lint:go's to report.
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/go"
 
 [tasks."audit:go-vulns"]
@@ -3174,13 +3225,15 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/gate-stub"
 [tasks."fix:gate-stub"]
 description = "Rewrite a gate stub's concurrency group and cancel lines to the wanted ones (#1617)"
 dir = "{{cwd}}"
+lock = "worktree"
 # The write-mode sibling of lint:gate-stub. The stub's concurrency block
 # is in each repository's own workflow, out of reach of the shared
 # workflow and of Renovate, so a change to the wanted group reds every
 # repository on its pin bump; this makes the bump `mise run fix`. It
 # rewrites only the top-level block's group and cancel-in-progress lines
 # in the callers the lint judges, leaves a conforming stub byte for byte,
-# and refuses by name a caller with no block rather than invent one.
+# and names a caller with no block rather than invent one, at status 0:
+# the lint reds it (#2496).
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/gate-stub"
 
 [tasks."lint:belt-link"]
@@ -3803,6 +3856,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/audit/spec-drift"
 [tasks."fix:tracks"]
 description = "Render the four track tables from slsa/*.toml into their documents"
 dir = "{{cwd}}"
+lock = "worktree"
 # S2 of #349: claims as data, prose rendered. The four tables other
 # repos conform to — direction.md's track table and the three per-track
 # mappings — render from slsa/levels.toml and slsa/requirements.toml
@@ -3812,8 +3866,8 @@ dir = "{{cwd}}"
 # so neither half runs the other (#82, #764): no hand parsing.
 #
 # Guarded on the DATA IT RENDERS, not on the identity anchor lint:tracks
-# took in #858, because no fixer guards on identity — all fifteen guard
-# on their own subject, the way fix:rust asks for a Cargo.toml and
+# took in #858, because no fixer guards on identity — every one guards
+# on its own subject, the way fix:rust asks for a Cargo.toml and
 # fix:citation for a REUSE.toml. That rule and #738's are not in
 # tension: #738 is about a CHECK going quietly green, and lint:tracks
 # still reds BY NAME on any input missing on the canon. A fixer that
@@ -4258,6 +4312,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/vendored"
 [tasks."fix:citation"]
 description = "Render CITATION.cff from REUSE.toml (licence, authors, repository) plus the preserved human fields"
 dir = "{{cwd}}"
+lock = "worktree"
 # CFF has no extends:, so shared has to mean DERIVED (#316 findings 1+6,
 # one fix): REUSE.toml is the single root for licence and authorship,
 # and every field of CITATION.cff except two is a fact read from it or a
@@ -4298,6 +4353,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/citation"
 [tasks."fix:badges"]
 description = "Render the README badge block from the repository's own tree facts (derive, never assert)"
 dir = "{{cwd}}"
+lock = "worktree"
 # The canon is consumer #1 (#316 finding 5 and its working session):
 # it publishes badge machinery it must itself consume, and the badge
 # block is where that law was broken — a hand-authored block drifted
