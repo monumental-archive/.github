@@ -378,6 +378,26 @@ def test_a_directory_written_with_a_slash_names_its_crate() -> None:
     )
 
 
+def test_an_absent_crate_dir_is_publish_ymls_default() -> None:
+    """`crate-dir` defaults to `.`: the crate at the workspace root."""
+    crates = [
+        *surface(),
+        gate_surface.Crate("root", "root@1.3.1", (), ".", excluded=False),
+        gate_surface.Crate("lost", "lost@1.3.1", (), "", excluded=False),
+    ]
+    built: set[str] = {"root"}
+    assert gate_surface.published({"classes": "wasm-npm"}, crates) == built
+
+
+def test_an_absent_extension_crate_dir_builds_nothing() -> None:
+    """An empty `extension-crate-dir` is refused by its build, not guessed."""
+    crates = [
+        *surface(),
+        gate_surface.Crate("lost", "lost@1.3.1", (17,), "", excluded=False),
+    ]
+    assert gate_surface.published({"classes": "pgrx-extension"}, crates) == NONE_BUILT
+
+
 def test_classes_that_build_no_crate_constrain_nothing() -> None:
     """A repo publishing only an image or an archive."""
     assert (
