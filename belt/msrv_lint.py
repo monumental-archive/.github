@@ -96,11 +96,16 @@ def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
     return status
 
 
-# What a workspace that could not be planned hands on: nothing to compile.
-UNPLANNED = msrv_plan.Plan((), ())
+class RedError(Exception):
+    """A step was red, with the task's status for it, its words already said."""
+
+    def __init__(self, status: int) -> None:
+        """Hold the status the task ends with."""
+        super().__init__(status)
+        self.status = status
 
 
-def planned(root: str, listing: str) -> tuple[int, msrv_plan.Plan, list[int]]:
+def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
     """Read one workspace and plan its checks.
 
     `cargo fetch --locked` first, the lint:rust precedent, so nothing
@@ -111,27 +116,28 @@ def planned(root: str, listing: str) -> tuple[int, msrv_plan.Plan, list[int]]:
     not. `listing` is `mise ls rust --json`, read once for every root.
 
     Returns:
-        The status: the first failure's, else 0; the plan, and the
-        majors its extensions are built at.
+        The plan, and the majors its extensions are built at.
+
+    Raises:
+        RedError: a step failed, with the first failure's status.
 
     """
     at = ["--manifest-path", root]
-    cargo = "cargo"
-    status = run([cargo, "fetch", "--locked", *at])
+    status = run(["cargo", "fetch", "--locked", *at])
     if status != 0:
-        return status, UNPLANNED, []
-    graph = [cargo, "metadata", "--format-version", "1", "--locked", *at, *features()]
-    status, metadata = output(graph)
+        raise RedError(status)
+    graph = ["cargo", "metadata", "--format-version", "1", "--locked", *at]
+    status, metadata = output([*graph, *features()])
     if status != 0:
-        return status, UNPLANNED, []
+        raise RedError(status)
     try:
-        document = decoded.load_json(metadata)
+        document = decoded.load_json(metadata.encode())
     except decoded.UndecodableError as bad:
         findings.finding("", "cargo metadata did not give JSON", [str(bad)])
-        return 1, UNPLANNED, []
+        raise RedError(1) from bad
     if not decoded.is_object(document):
         findings.finding("", cargo_workspace.NOT_AN_OBJECT)
-        return 1, UNPLANNED, []
+        raise RedError(1)
     held = rust_task.held()
     # belt/pgrx_env.py says, once, which major each extension is built at:
     # its highest, the same major lint:pg-clippy and fix:rust build it
@@ -139,27 +145,24 @@ def planned(root: str, listing: str) -> tuple[int, msrv_plan.Plan, list[int]]:
     # --all-features, so its own major rides the plan rather than this
     # task guessing.
     pairs, majors = rust_task.pgrx_pairs(gate_surface.surface(document, held))
-    inputs = msrv_plan.Inputs(
-        document, listing.encode(), belt() / "rust-floor.toml", root
-    )
+    inputs = msrv_plan.Inputs(document, listing, belt() / "rust-floor.toml", root)
     try:
-        plan = msrv_plan.checks(inputs, held, pairs)
-    except msrv_plan.RefusedError:
-        return 1, UNPLANNED, []
-    return 0, plan, majors
+        return msrv_plan.checks(inputs, held, pairs), majors
+    except msrv_plan.RefusedError as refused:
+        raise RedError(1) from refused
 
 
-def compile_plan(
-    plan: msrv_plan.Plan, root: str, prepared: Mapping[str, str]
-) -> tuple[int, int]:
+def compile_plan(plan: msrv_plan.Plan, root: str, prepared: Mapping[str, str]) -> int:
     """Say each note, then compile each check, in the plan's order.
 
     Every group is compiled, an earlier red stopping none after it: no
     group reads another's result.
 
     Returns:
-        The status: the first failure's, else 0; and how many groups
-        were compiled.
+        How many groups were compiled.
+
+    Raises:
+        RedError: a compile was red, with the first red one's status.
 
     """
     for note in plan.notes:
@@ -168,38 +171,42 @@ def compile_plan(
     for each in plan.checks:
         red = check(each, root, prepared)
         status = status or red
-    return status, len(plan.checks)
+    if status != 0:
+        raise RedError(status)
+    return len(plan.checks)
 
 
-def workspace(root: str, listing: str) -> tuple[int, int]:
+def workspace(root: str, listing: bytes) -> int:
     """Plan one workspace's declared minimums and compile each.
 
     `root` is the workspace's manifest, as rust_workspaces.py names it.
 
     Returns:
-        The status: the first failure's, else 0; and how many groups
-        were compiled.
+        How many groups were compiled.
+
+    Raises:
+        RedError: a step was red, with the first failure's status.
 
     """
-    status, plan, majors = planned(root, listing)
-    if status != 0:
-        return status, 0
+    plan, majors = planned(root, listing)
     # Only when an extension is in the plan, so a repo without one pays
     # nothing.
     prepared: dict[str, str] = {}
     if any(each.major is not None for each in plan.checks):
         status, prepared = rust_task.register(majors)
         if status != 0:
-            return status, 0
+            raise RedError(status)
     return compile_plan(plan, root, prepared)
 
 
-def every_root(roots: Sequence[str], listing: str) -> tuple[int, int]:
+def every_root(roots: Sequence[str], listing: bytes) -> int:
     """Run every workspace, an earlier red stopping none after it.
 
     Returns:
-        The status: the first red root's, else 0; and how many groups
-        were compiled across every root.
+        How many groups were compiled across every root.
+
+    Raises:
+        RedError: a root was red, with the first red root's status.
 
     """
     status = 0
@@ -207,34 +214,40 @@ def every_root(roots: Sequence[str], listing: str) -> tuple[int, int]:
     for root in roots:
         # A cargo-fuzz crate is compiled with `--cfg fuzzing`, as
         # cargo-fuzz builds it (#2093).
-        with rust_workspaces.built_as(root):
-            red, compiled = workspace(root, listing)
-        status = status or red
-        checked += compiled
-    return status, checked
+        try:
+            with rust_workspaces.built_as(root):
+                checked += workspace(root, listing)
+        except RedError as red:
+            status = status or red.status
+    if status != 0:
+        raise RedError(status)
+    return checked
 
 
-def verified(mise: str) -> tuple[int, int]:
+def verified() -> int:
     """Read the tree's workspaces and the pins once, then run every root.
 
     The roots and the pins are read whatever the other gave: neither
     reads the other, so a run missing both says both.
 
     Returns:
-        The status: mise's when the pins could not be read, else 1 when
-        the roots could not be named (said by rust_workspaces.py), else
-        every_root's; and how many groups were compiled.
+        How many groups were compiled.
+
+    Raises:
+        RedError: with mise's status when the pins could not be read,
+            else 1 when the roots could not be named (said by
+            rust_workspaces.py), else every_root's.
 
     """
     roots = rust_workspaces.resolved()
     # Read once, before any workspace: the pins are the machine's, not a
     # workspace's.
-    status, listed = output([mise, "ls", "rust", "--json"])
+    status, listed = output(["mise", "ls", "rust", "--json"])
     if roots is None:
-        return status or 1, 0
+        raise RedError(status or 1)
     if status != 0:
-        return status, 0
-    return every_root(roots, listed)
+        raise RedError(status)
+    return every_root(roots, listed.encode())
 
 
 def main(argv: list[str]) -> int:
@@ -258,15 +271,15 @@ def main(argv: list[str]) -> int:
     # anyway, because the alternative to a red here is a check that
     # silently sees no pins and calls a repo unpinned. Neither tool
     # needs the other, so a run missing both says both, then is red once.
-    mise = shutil.which("mise")
-    if mise is None:
+    if shutil.which("mise") is None:
         findings.finding("", NO_MISE)
         return 1
     if red:
         return 1
-    status, checked = verified(mise)
-    if status != 0:
-        return status
+    try:
+        checked = verified()
+    except RedError as failed:
+        return failed.status
     # Both directions printed, the lint:rust precedent: a run that
     # verified nothing must not read like a run that verified everything.
     if checked == 0:
