@@ -7,7 +7,7 @@ generated forge answers:
   one named for another commit, or an expired one: whatever it picks is
   in the listing, named for the commit, unexpired, kept by a run of
   that commit, and the newest such. An entry it was asked for whose
-  ids do not decode is refused, never passed over (#1676).
+  ids or run head do not decode is refused, never passed over (#1676).
 - F: `figures` answers only leg lines: every line it returns is one,
   and it returns every non-blank line it was given.
 - R: on any JSON document, any run and any bytes, each decision answers
@@ -73,7 +73,6 @@ def asked(entry: object) -> tuple[object, object, object] | None:
         not decoded.is_object(run)
         or entry.get("name") != figures.name(SHA)
         or entry.get("expired") is not False
-        or not isinstance(run.get("head_sha"), str)
     ):
         return None
     return entry.get("id"), run.get("id"), run.get("head_sha")
@@ -99,7 +98,10 @@ def whole(value: object) -> bool:
 def test_the_choice(entries: Sequence[object]) -> None:
     """The pick is the newest eligible entry, or a refusal when none is."""
     read = [got for got in map(asked, entries) if got is not None]
-    broken = any(not whole(ident) or not whole(run) for ident, run, _ in read)
+    broken = any(
+        not whole(ident) or not whole(run) or not isinstance(head, str)
+        for ident, run, head in read
+    )
     ids = [ident for ident, _, head in read if head == SHA]
     try:
         choice = figures.choose({"artifacts": list(entries)}, SHA)

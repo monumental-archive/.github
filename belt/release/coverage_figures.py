@@ -72,8 +72,8 @@ def choose(listing: object, sha: str, leg: str = "") -> Choice:
     """Pick this commit's artifact from an artifacts listing.
 
     An entry not in GitHub's shape, or another name's, is passed over;
-    one of the commit's name whose ids do not decode is refused, with
-    the reader's reason (#1676).
+    one of the commit's name whose ids or run head do not decode is
+    refused, with the reader's reason (#1676).
 
     Returns:
         The newest unexpired artifact of the commit's name (and the leg's,
@@ -81,7 +81,7 @@ def choose(listing: object, sha: str, leg: str = "") -> Choice:
 
     Raises:
         RefusedError: no such artifact, only ones for another commit, or
-            one whose ids do not decode.
+            one whose ids or run head do not decode.
 
     """
     entries = listing.get("artifacts") if decoded.is_object(listing) else None
@@ -96,16 +96,14 @@ def choose(listing: object, sha: str, leg: str = "") -> Choice:
         kept = entry.get("workflow_run")
         if not decoded.is_object(kept):
             continue
-        head = kept.get("head_sha")
-        if (
-            entry.get("name") != wanted
-            or entry.get("expired") is not False
-            or not isinstance(head, str)
-        ):
+        if entry.get("name") != wanted or entry.get("expired") is not False:
             continue
         try:
             artifact = decoded.as_int(entry.get("id"), f"the artifact {wanted}'s id")
             run = decoded.as_int(kept.get("id"), f"the artifact {wanted}'s run id")
+            head = decoded.as_str(
+                kept.get("head_sha"), f"the artifact {wanted}'s run head"
+            )
         except decoded.UndecodableError as error:
             raise RefusedError(str(error)) from error
         named.append((artifact, run, head))

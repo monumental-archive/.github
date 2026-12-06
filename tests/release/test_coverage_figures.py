@@ -190,7 +190,11 @@ NONE = f"no unexpired gate artifact coverage-figures-{SHA}"
                 listing(artifact(SHA, SHA), kept(SHA, SHA, id=True)),
                 f"the artifact coverage-figures-{SHA}'s id is not an integer",
             ),
-            ("no head", listing(kept(SHA, None)), NONE),
+            (
+                "no head",
+                listing(kept(SHA, None)),
+                f"the artifact coverage-figures-{SHA}'s run head is not a string",
+            ),
         ]
     ],
 )
@@ -207,6 +211,7 @@ def test_refusals_say_why(given: object, said: str) -> None:
         pytest.param("an artifact", id="entry"),
         pytest.param(kept(SHA, SHA, workflow_run=44631546473), id="workflow_run"),
         pytest.param(kept(SHA[::-1], SHA, id="x"), id="another name's, its id bad"),
+        pytest.param(kept(SHA[::-1], None), id="another name's, no head"),
         pytest.param(kept(SHA, SHA, id="x", expired=True), id="expired, its id bad"),
     ],
 )
