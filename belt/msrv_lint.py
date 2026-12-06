@@ -139,7 +139,9 @@ def planned(root: str, listing: str) -> tuple[int, msrv_plan.Plan, list[int]]:
     # --all-features, so its own major rides the plan rather than this
     # task guessing.
     pairs, majors = rust_task.pgrx_pairs(gate_surface.surface(document, held))
-    inputs = msrv_plan.Inputs(document, listing, belt() / "rust-floor.toml", root)
+    inputs = msrv_plan.Inputs(
+        document, listing.encode(), belt() / "rust-floor.toml", root
+    )
     try:
         plan = msrv_plan.checks(inputs, held, pairs)
     except msrv_plan.RefusedError:

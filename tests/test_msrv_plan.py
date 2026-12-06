@@ -156,8 +156,7 @@ def floor_file(debian: str) -> Path:
     """
     path = Path(tempfile.mkdtemp()) / "rust-floor.toml"
     path.write_text(
-        f'# renovate: debian-stable-rustc\ndebian_stable_rustc = "{debian}"\n',
-        encoding="utf-8",
+        f'# renovate: debian-stable-rustc\ndebian_stable_rustc = "{debian}"\n'
     )
     return path
 
@@ -441,7 +440,7 @@ def plan() -> Planner:
         extensions: Sequence[tuple[gate_surface.Crate, int]] = (),
         floor: str = PIN_ROWS_FLOOR,
     ) -> msrv_plan.Plan:
-        text = json.dumps(listing) if listing is not None else "{"
+        text = json.dumps(listing).encode() if listing is not None else b"{"
         inputs = msrv_plan.Inputs(doc, text, floor_file(floor), "")
         return msrv_plan.checks(inputs, held, extensions)
 
@@ -616,7 +615,7 @@ def test_a_root_is_the_subject_of_each_finding_about_its_members(
     }
     floor = floor_file(PIN_ROWS_FLOOR)
     for said, (doc, listing) in rows.items():
-        inputs = msrv_plan.Inputs(doc, json.dumps(listing), floor, fuzz)
+        inputs = msrv_plan.Inputs(doc, json.dumps(listing).encode(), floor, fuzz)
         with pytest.raises(msrv_plan.RefusedError):
             msrv_plan.checks(inputs, set(), ())
         err = capfd.readouterr().err
@@ -1117,3 +1116,221 @@ def test_an_unreadable_floor_file_is_red_and_named(
         plan(converted("1.85"), [pin("1.85.0")], floor="1.85")
     err = capfd.readouterr().err
     assert "the floor file" in err
+
+
+@pytest.mark.parametrize(
+    ("doc", "said"),
+    [
+        ([], "cargo metadata is not an object"),
+        ({"packages": 1}, "packages is not a list"),
+        ({"packages": [{}, 1]}, "packages[0].name is not a string"),
+        ({"packages": [PLAIN, 1]}, "packages[1] is not an object"),
+        ({"packages": [PLAIN | {"version": 1}]}, "packages[0].version is not a string"),
+        ({"packages": [PLAIN | {"id": None}]}, "packages[0].id is not a string"),
+        (
+            {"packages": [PLAIN]},
+            "no resolve graph: the dependencies were not read (--no-deps?)",
+        ),
+        ({"resolve": 1}, "resolve is not an object"),
+        ({"resolve": {}}, "resolve.nodes is not a list"),
+        ({"resolve": {"nodes": [node(PLAIN), 1]}}, "resolve.nodes[1] is not an object"),
+        ({"resolve": {"nodes": [{}]}}, "resolve.nodes[0].id is not a string"),
+        ({"resolve": {"nodes": [{"id": "x"}]}}, "resolve.nodes[0].deps is not a list"),
+        (
+            {"resolve": {"nodes": [{"id": "x", "deps": [edge(DEEP), 1]}]}},
+            "resolve.nodes[0].deps[1] is not an object",
+        ),
+        (
+            {"resolve": {"nodes": [node(PLAIN, {})]}},
+            "resolve.nodes[0].deps[0].dep_kinds is not a list",
+        ),
+        (
+            {"resolve": {"nodes": [node(PLAIN, {"dep_kinds": [{"kind": None}, 1]})]}},
+            "resolve.nodes[0].deps[0].dep_kinds[1] is not an object",
+        ),
+        (
+            {"resolve": {"nodes": [node(PLAIN, {"dep_kinds": [{"kind": None}]})]}},
+            "resolve.nodes[0].deps[0].pkg is not a string",
+        ),
+    ],
+)
+def test_a_graph_of_the_wrong_shape_is_refused_by_where(doc: object, said: str) -> None:
+    """Every field the graph reads is named where it is not cargo's shape.
+
+    A package carries its id: the graph is keyed by it (cargo always
+    writes one), so one without an id is refused, never keyed "".
+    """
+    with pytest.raises(decoded.UndecodableError) as refused:
+        msrv_plan.graph(doc)
+    assert str(refused.value) == said
+
+
+@pytest.mark.parametrize(
+    ("doc", "said"),
+    [
+        ([], "cargo metadata is not an object"),
+        ({"packages": 1}, "packages is not a list"),
+    ],
+)
+def test_members_of_the_wrong_shape_are_refused_by_where(
+    doc: object, said: str
+) -> None:
+    """The members are read from the same packages, named the same way."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        msrv_plan.members(doc)
+    assert str(refused.value) == said
+
+
+def test_a_dev_only_edge_is_not_followed() -> None:
+    """No kind normal or build: the edge is no part of the promise."""
+    assert msrv_plan.followed(edge(DEVONLY, "dev"), "e") is False
+    assert msrv_plan.followed(edge(DEVONLY, "dev", "build"), "e") is True
+
+
+@pytest.mark.parametrize(
+    ("edges", "want"),
+    [
+        ({"a": ["b"]}, {"b"}),
+        ({"a": ["b"], "b": ["a", "c"], "c": ["b"]}, {"b", "c"}),
+        ({"z": ["y"]}, set()),
+    ],
+)
+def test_the_walk_reaches_each_package_once_and_never_its_start(
+    edges: dict[str, list[str]], want: set[str]
+) -> None:
+    """A cycle ends; a package with no node of its own has no edges."""
+    assert msrv_plan.reached("a", edges) == want
+
+
+def test_an_entry_with_no_version_reads_as_none() -> None:
+    """Each field is read by truth or as text, a missing one as nothing."""
+    assert msrv_plan.toolchains([{}]) == [
+        msrv_plan.Toolchain("", active=False, installed=False)
+    ]
+
+
+def test_every_pin_after_one_that_is_not_is_read() -> None:
+    """An entry that is not an active bare version does not end the reading."""
+    listing = msrv_plan.toolchains([
+        pin("1.80.0", active=False),
+        pin("nightly-2026-07-20"),
+        pin("1.82.0"),
+        pin("1.83.0", installed=False),
+    ])
+    pinned, absent = msrv_plan.pins(listing)
+    assert (pinned, absent) == ({(1, 82, 0): "1.82.0"}, ["1.83.0"])
+
+
+def test_promises_read_every_member_after_one_they_skip() -> None:
+    """Each member is judged on its own, in order, named exactly."""
+    groups, unreachable, unreadable = msrv_plan.promises(
+        typed([
+            member("none"),
+            member("held", "1.82"),
+            member("odd", "stable"),
+            member("odder", "1.x"),
+            member("a", "1.82"),
+        ]),
+        {"held"},
+    )
+    assert groups == {(1, 82, 0): ["a@1.3.1"]}
+    assert unreachable == [
+        (
+            "held@1.3.1 promises rust-version 1.82 and is excluded from the"
+            " gate's compile surface by CLIPPY_EXCLUDE — unverified"
+        )
+    ]
+    assert unreadable == [
+        (
+            f'{name}@1.3.1 declares rust-version = "{said}", which is not a bare'
+            " version this check can pin a toolchain to"
+        )
+        for name, said in (("odd", "stable"), ("odder", "1.x"))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("pinned", "have"),
+    [([], "no bare version at all"), (["1.97.1", "1.85.0"], "1.85.0, 1.97.1")],
+)
+def test_the_remedy_names_both_files(pinned: list[str], have: str) -> None:
+    """The promise and every pin, sorted, then the two ways to mend it."""
+    assert msrv_plan.remedy((1, 82, 0), ["a@1", "b@2"], pinned) == [
+        "Cargo.toml promises rust-version 1.82.0: a@1, b@2",
+        f"mise.toml pins rust: {have}",
+        '  add the MSRV toolchain beside the stable pin: { version = "1.82.0" }',
+        "  or change Cargo.toml's rust-version to the version this repo pins —",
+        "  whichever is edited, the two must name the same toolchain",
+    ]
+
+
+def test_every_uncovered_minimum_is_named_with_every_absent_pin(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """One finding for the whole plan: each group's remedy, then the absent."""
+    listing = [pin("1.85.0", installed=False), pin("1.86.0", installed=False)]
+    with pytest.raises(msrv_plan.RefusedError):
+        msrv_plan.plan(
+            {(1, 82, 0): ["a@1"], (1, 90, 0): ["b@1"]},
+            [],
+            msrv_plan.toolchains(listing),
+            {},
+            "w/Cargo.toml",
+        )
+    lines = [
+        *msrv_plan.remedy((1, 82, 0), ["a@1"], ["1.85.0", "1.86.0"]),
+        *msrv_plan.remedy((1, 90, 0), ["b@1"], ["1.85.0", "1.86.0"]),
+        "(1.85.0, 1.86.0 is pinned but not installed)",
+    ]
+    assert capfd.readouterr() == (
+        "",
+        f"{TASK}: w/Cargo.toml: the declared minimum and the pinned toolchain"
+        " disagree\n" + "".join(f"  {line}\n" for line in lines),
+    )
+
+
+def test_the_rule_finding_says_how_the_number_is_derived(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each member that differs, then the remedy, under the manifest."""
+    doc = converted("1.82", SERDE)
+    assert not msrv_plan.rule(
+        doc, msrv_plan.members(doc), floor_file(TRIXIE), "w/Cargo.toml"
+    )
+    said = (
+        f"{TASK}: w/Cargo.toml: a minimum is undeclared or differs from the one"
+        " the rule derives\n"
+        "  edtf-core@1.3.5 declares rust-version 1.82; the rule derives 1.85:"
+        f" the floor: Debian stable's rustc is {TRIXIE}\n"
+        "  declare each rust-version in Cargo.toml as exactly the number\n"
+        "  derived, a crate declaring none included, and the MSRV pin in\n"
+        "  mise.toml to match it\n"
+        "  the number is derived, never chosen: the higher of Debian stable's\n"
+        "  rustc (mise/rust-floor.toml in the canon) and the highest\n"
+        "  rust-version the crate's normal and build dependencies declare;\n"
+        "  a crate's own code never raises it\n"
+        "  raising it past 1.83 turns on clippy's MSRV-gated lints\n"
+        "  (missing_const_for_fn): fix what they find in code, never suppress\n"
+    )
+    assert capfd.readouterr() == ("", said)
+
+
+def test_the_rule_names_what_it_could_not_read(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The floor file by its path and why; the graph as cargo metadata."""
+    doc = converted("1.85")
+    floor = floor_file("1.85")
+    assert not msrv_plan.rule(doc, msrv_plan.members(doc), floor, "w")
+    said = (
+        f'{TASK}: the floor file {floor}: debian_stable_rustc = "1.85" is not'
+        " a Debian rustc package version\n"
+    )
+    assert capfd.readouterr() == ("", said)
+    doc.pop("resolve")
+    assert not msrv_plan.rule(doc, msrv_plan.members(doc), floor_file(TRIXIE), "w")
+    said = (
+        f"{TASK}: cargo metadata: no resolve graph: the dependencies were not"
+        " read (--no-deps?)\n"
+    )
+    assert capfd.readouterr() == ("", said)

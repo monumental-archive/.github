@@ -232,7 +232,8 @@ class Planted:
         pgrx = ",".join(f"{crate.name}:{major}" for crate, major in extensions)
         self.log_line(
             f"plan --root {inputs.root} --exclude {' '.join(sorted(held))}"
-            f" --pgrx {pgrx} --floor {inputs.floor} --listing {inputs.listing.strip()}"
+            f" --pgrx {pgrx} --floor {inputs.floor}"
+            f" --listing {inputs.listing.decode().strip()}"
             f" <{json.dumps(inputs.metadata)}>"
         )
         if os.environ.get("PLANT_FAIL") == "plan":
