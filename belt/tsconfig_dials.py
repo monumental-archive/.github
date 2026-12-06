@@ -129,32 +129,33 @@ def check(flags: Path, name: str, text: str) -> int:
     """Judge one resolved tsconfig against the org's level.
 
     Returns:
-        A process exit status: 0 at the level, 1 with the finding.
+        A process exit status: 0 at the level, 1 with every finding.
 
     """
+    # The level and the config are two inputs, each said when it is
+    # wrong; the dials are compared only when both are whole.
     required, unreadable = dials(flags)
     if unreadable:
         writer.finding("", f"{flags} has a flag this check cannot read", unreadable)
-        return 1
-    if not required:
+    elif not required:
         writer.finding("", f"{flags} names no dial at all")
-        return 1
 
+    stated: object = None
     try:
         resolved = load_json(text)
     except UndecodableError as bad:
         writer.finding(name, "tsc did not resolve to JSON", [str(bad)])
-        return 1
+    else:
+        # tsc --showConfig prints an object; anything else is not a config
+        # this can judge (#1555: an array raised AttributeError).
+        whole = is_object(resolved)
+        stated = resolved.get("compilerOptions", {}) if is_object(resolved) else None
+        if not is_object(stated):
+            what = "compilerOptions is not" if whole else "tsc did not resolve to"
+            writer.finding(name, f"{what} an object")
 
-    # tsc --showConfig prints an object; anything else is not a config
-    # this can judge (#1555: an array raised AttributeError).
-    whole = is_object(resolved)
-    stated = resolved.get("compilerOptions", {}) if is_object(resolved) else None
-    if not is_object(stated):
-        what = "compilerOptions is not" if whole else "tsc did not resolve to"
-        writer.finding(name, f"{what} an object")
+    if unreadable or not required or not is_object(stated):
         return 1
-
     findings = judge(stated, required)
     if findings:
         writer.finding(
