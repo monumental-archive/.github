@@ -308,6 +308,18 @@ def test_an_unlistable_org_is_red(org: Org) -> None:
     )
 
 
+def test_unlistable_tags_and_org_are_both_said(org: Org) -> None:
+    """The tags and the org's listing are read apart; neither hides the other."""
+    org.forge.tags_status = 128
+    org.forge.listing_status = 1
+    assert org.run() == (
+        1,
+        "",
+        red(f"could not list the tags of https://github.com/{CANON}")
+        + red(f"orgs/{OWNER}/repos could not be listed (gh exit 1)"),
+    )
+
+
 def test_an_undecodable_listing_is_red(org: Org) -> None:
     """A listing that is not pages of repositories is unreadable."""
     org.forge.listing = '[{"name": "alpha"}]'
@@ -347,7 +359,7 @@ def test_an_unreadable_roster_is_refused(org: Org) -> None:
 def test_an_unreadable_repository_is_cannot_judge(org: Org) -> None:
     """A failed clone is about the token, not the repository (#692)."""
     org.repo("alpha", None)
-    org.repo("beta", {})
+    org.repo("beta", references())
     org.repo("gamma", None)
     assert org.run() == (
         1,
@@ -377,6 +389,33 @@ def test_a_repository_with_no_reference_is_red(org: Org) -> None:
             "Every org repo pins the canon by construction (scaffold/), so",
             "zero references means the repo — or this extraction — is broken.",
         ),
+    )
+
+
+def test_every_clone_finding_is_said_in_one_run(org: Org) -> None:
+    """An unreadable clone hides neither a bare repository nor a stale one."""
+    org.repo("alpha", None)
+    org.repo("beta", {})
+    org.repo("gamma", references("v1.1.0"))
+    org.forge.dated(LATEST, 2 * DAY)
+    stale = " ".join(f"gamma/{f}:v1.1.0" for f in references())
+    status, out, err = org.run()
+    assert (status, out) == (1, "")
+    assert err == (
+        red(
+            "CANNOT_JUDGE — the token could not read: alpha",
+            "This is a statement about the credential, NOT a finding against",
+            "those repositories: the walk never saw them, so it knows nothing",
+            "about their canon references. Red because unknown is not clean",
+            "(#266). Grant the token Contents: read on every member of the",
+            "population — a private member needs it (#692).",
+        )
+        + red(
+            "cloned clean and carry no canon reference: beta(no canon references)",
+            "Every org repo pins the canon by construction (scaffold/), so",
+            "zero references means the repo — or this extraction — is broken.",
+        )
+        + red(f"references behind canon {LATEST} for over 24h: {stale}", *STALE_PAST)
     )
 
 
@@ -655,6 +694,38 @@ def test_no_identity_is_red(
             " declaration (#579)"
         ),
     )
+
+
+def test_every_missing_part_is_said_in_one_run(
+    org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """No gh, token, owner or identity: four findings, one red."""
+    monkeypatch.setenv("PATH", str(tmp_path / "tree"))
+    monkeypatch.setenv("GH_TOKEN", "")
+    monkeypatch.delenv("GITHUB_REPOSITORY_OWNER")
+    monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path / "tree"))
+    assert org_pins.main([]) == 1
+    declaration = tmp_path / "tree" / "security" / "identity.toml"
+    assert org.capfd.readouterr() == (
+        "",
+        red("gh missing")
+        + red(
+            "GH_TOKEN is unset — CANNOT_JUDGE. This walk lists,",
+            "clones and reads tags for every member of the population, and a",
+            "private member is invisible without a credential. A tokenless run",
+            "would clone what it can and print the rest as findings against",
+            "repositories it never saw (#692).",
+        )
+        + red(
+            "GITHUB_REPOSITORY_OWNER unset — audit:org-pins walks an org the"
+            " environment names (#579) — Actions sets it; a local run exports it"
+        )
+        + red(
+            f"{declaration} missing — a tree carrying the belt owes the identity"
+            " declaration (#579)"
+        ),
+    )
+    assert org.forge.calls == []
 
 
 def test_an_argument_is_a_usage_error(org: Org) -> None:

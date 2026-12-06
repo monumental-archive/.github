@@ -24,7 +24,7 @@ Every git read carries GH_TOKEN as an `http.extraheader` in the
 ENVIRONMENT (git's GIT_CONFIG_COUNT channel): the token never reaches
 argv, a config file, or a clone's remote.
 
-Exit 0 with one line, or the post-release window's three; 1 with the
+Exit 0 with one line, or the post-release window's three; 1 with every
 finding; the roster's refusal, 2, when the roster cannot be read.
 """
 
@@ -172,6 +172,7 @@ class Walk:
             grace; 1 otherwise.
 
         """
+        red = 0
         if self.unreadable:
             findings.finding(
                 "",
@@ -185,7 +186,7 @@ class Walk:
                     "population — a private member needs it (#692).",
                 ],
             )
-            return 1
+            red = 1
         if self.failed:
             findings.finding(
                 "",
@@ -196,14 +197,15 @@ class Walk:
                     "zero references means the repo — or this extraction — is broken.",
                 ],
             )
-            return 1
+            red = 1
         if self.stale:
-            return self.graced(repos)
-        print(
-            f"{TASK}: {self.total} canon references across {repos} repos,"
-            f" all at {self.latest}"
-        )
-        return 0
+            red = self.graced(repos) or red
+        elif not red:
+            print(
+                f"{TASK}: {self.total} canon references across {repos} repos,"
+                f" all at {self.latest}"
+            )
+        return red
 
 
 def listing(owner: str, env: Mapping[str, str]) -> list[str] | None:
@@ -245,9 +247,10 @@ def setting() -> Setting | None:
         The setting, or None when a part is missing (said).
 
     """
+    red = False
     if shutil.which("gh") is None:
         findings.finding("", "gh missing")
-        return None
+        red = True
     token = os.environ.get("GH_TOKEN", "")
     if not token:
         findings.finding(
@@ -260,7 +263,7 @@ def setting() -> Setting | None:
                 "repositories it never saw (#692).",
             ],
         )
-        return None
+        red = True
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
     if not owner:
         findings.finding(
@@ -268,11 +271,14 @@ def setting() -> Setting | None:
             "GITHUB_REPOSITORY_OWNER unset — audit:org-pins walks an org the"
             " environment names (#579) — Actions sets it; a local run exports it",
         )
-        return None
+        red = True
+    canon = ""
     try:
         canon = f"{identity.field('owner')}/{identity.field('repo')}"
     except identity.IdentityError as err:
         findings.finding("", str(err))
+        red = True
+    if red:
         return None
     return Setting(token, owner, canon)
 
@@ -298,12 +304,11 @@ def main(argv: list[str]) -> int:
         findings.finding(
             "", f"could not list the tags of https://github.com/{given.canon}"
         )
-        return 1
-    if not tags:
+    elif not tags:
         print(f"{TASK}: canon has no tags, skipped")
         return 0
     repos = listing(given.owner, env)
-    if repos is None:
+    if tags is None or repos is None:
         return 1
     status = roster.reconcile(repos, Path.cwd())
     if status:
