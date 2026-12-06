@@ -166,10 +166,10 @@ def main(argv: list[str]) -> int:
     """Run sqlfluff over the tracked SQL the belt does not own.
 
     Returns:
-        0 on a skip or a pass, the derivation's status when it is red,
-        EXIT_RED on a lint finding or a value of ORG_SQL_KEYWORD_COLUMNS
-        that is not words, `fix`'s status from `sqlfluff`;
-        argparse's 2 on a usage error.
+        0 on a skip or a pass, the derivation's status when it is red
+        (a value of ORG_SQL_KEYWORD_COLUMNS that is not words said
+        beside it), EXIT_RED on a lint finding or such a value,
+        `fix`'s status from `sqlfluff`; argparse's 2 on a usage error.
 
     """
     parser = argparse.ArgumentParser(
@@ -178,7 +178,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("mode", choices=("fix", "lint"))
     args = parser.parse_args(argv, namespace=Args())
     status, linted, skipped = selected(args.mode)
-    if linted is None:
+    if linted is None and status == 0:
         return status
     try:
         columns = keyword_columns(os.environ.get(INPUT, ""))
@@ -188,7 +188,9 @@ def main(argv: list[str]) -> int:
             f'{INPUT} holds "{err}", which is not a word',
             ['expected a comma-separated list of column names, e.g. "year,zone"'],
         )
-        return EXIT_RED
+        return status or EXIT_RED
+    if linted is None:
+        return status
     delivered = belt() / "sqlfluff.cfg"
     if not columns:
         return sqlfluff(args.mode, linted, skipped, delivered)
