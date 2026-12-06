@@ -92,34 +92,48 @@ def run_tool(
         The finished process.
 
     """
-    return subprocess.run(
-        argv, stdout=subprocess.PIPE, text=True, check=False, env=env, cwd=cwd
-    )
+    return subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env, cwd=cwd)
 
 
-def decode(report: str) -> BuildInfo:
-    """Decode `go version -m -json`'s object; decoded refuses any other.
+def decode(report: bytes) -> BuildInfo | None:
+    """Decode `go version -m -json`'s object.
 
     Returns:
-        The build information.
+        The build information; None for a report that is not that object.
 
     """
-    info = decoded.as_object(decoded.load_json(report), "build info")
-    main = decoded.as_object(info.get("Main", {}), "Main")
+    try:
+        info = decoded.load_json(report)
+    except decoded.UndecodableError:
+        return None
+    if not decoded.is_object(info):
+        return None
+    go_version = info.get("GoVersion")
+    main = info.get("Main", {})
+    listed = info.get("Settings", [])
+    if not (
+        isinstance(go_version, str)
+        and decoded.is_object(main)
+        and decoded.is_array(listed)
+    ):
+        return None
+    path = main.get("Path", "")
+    if not isinstance(path, str):
+        return None
     settings: dict[str, str] = {}
-    for item in decoded.as_array(info.get("Settings", []), "Settings"):
-        setting = decoded.as_object(item, "a setting")
-        key = decoded.as_str(setting.get("Key"), "a setting's Key")
-        settings.setdefault(key, decoded.as_str(setting.get("Value"), key))
-    return BuildInfo(
-        decoded.as_str(info.get("GoVersion"), "GoVersion"),
-        decoded.as_str(main.get("Path", ""), "Main's Path"),
-        settings,
-    )
+    for item in listed:
+        match item:
+            case {"Key": str(key), "Value": str(value)}:
+                settings.setdefault(key, value)
+            case _:
+                return None
+    return BuildInfo(go_version, path, settings)
 
 
-def build_info(go: str, binary: str, env: dict[str, str] | None = None) -> BuildInfo:
+def build_info(binary: str, env: dict[str, str] | None = None) -> BuildInfo:
     """Read a binary's build information with `go version -m -json`.
+
+    `env` is the environment go runs in; its PATH says which go that is.
 
     Returns:
         The build information.
@@ -129,13 +143,15 @@ def build_info(go: str, binary: str, env: dict[str, str] | None = None) -> Build
             decode.
 
     """
-    done = run_tool([go, "version", "-m", "-json", binary], env)
+    done = subprocess.run(
+        ["go", "version", "-m", "-json", binary], stdout=subprocess.PIPE, env=env
+    )
     if done.returncode != 0:
         raise NoBuildInfoError(done.returncode)
-    try:
-        return decode(done.stdout)
-    except decoded.UndecodableError:
-        raise NoBuildInfoError(0) from None
+    info = decode(done.stdout)
+    if info is None:
+        raise NoBuildInfoError(0)
+    return info
 
 
 def release(spelled: str) -> tuple[int, int, int] | None:
@@ -145,7 +161,7 @@ def release(spelled: str) -> tuple[int, int, int] | None:
         (major, minor, patch), a missing patch as 0; None when unreadable.
 
     """
-    found = GO_RELEASE.fullmatch(spelled) or GO_RELEASE.match(spelled)
+    found = GO_RELEASE.match(spelled)
     if not found:
         return None
     major, minor = typed_std.required(found, 1), typed_std.required(found, 2)
@@ -189,7 +205,7 @@ def binary(found: str, name: str) -> str:
     return named
 
 
-def built_with(go: str, tool: str, pin: str, env: dict[str, str]) -> str:
+def built_with(tool: str, pin: str, env: dict[str, str]) -> str:
     """Read the Go a tool's binary was built with.
 
     Returns:
@@ -200,13 +216,14 @@ def built_with(go: str, tool: str, pin: str, env: dict[str, str]) -> str:
 
     """
     try:
-        version = build_info(go, tool, env).go_version
+        version = build_info(tool, env).go_version
     except NoBuildInfoError:
-        version = ""
-    if not GO_RELEASE.fullmatch(version):
-        msg = f"{tool} carries no Go build information — {REBUILD}"
-        raise RefusedError(msg, [f"  mise install {pin}"])
-    return version
+        pass
+    else:
+        if GO_RELEASE.fullmatch(version):
+            return version
+    msg = f"{tool} carries no Go build information — {REBUILD}"
+    raise RefusedError(msg, [f"  mise install {pin}"])
 
 
 def toolchain(name: str, pin: str, needed: str) -> Toolchain:
@@ -242,8 +259,8 @@ def toolchain(name: str, pin: str, needed: str) -> Toolchain:
     if resolved != go:
         msg = f"go resolves to {resolved}, not {go}"
         raise RefusedError(msg)
-    built = built_with(go, tool, pin, env)
-    running = run_tool([go, "env", "GOVERSION"], env).stdout.strip()
+    built = built_with(tool, pin, env)
+    running = run_tool([go, "env", "GOVERSION"]).stdout.strip()
     if older(built, running):
         msg = f"{tool} was built with {built}, older than the {running} it runs under —"
         raise RefusedError(msg, [REBUILD, f"  mise install {pin}"])

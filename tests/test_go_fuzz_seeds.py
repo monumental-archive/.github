@@ -27,17 +27,14 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+
+import pytest
 
 from belt import go_fuzz_seeds as command
 from belt.testing.typed_pytest import fixture
 from tests import support
 
-if TYPE_CHECKING:
-    import pytest
-
 BASH = support.tool("bash")
-GIT = support.tool("git")
 # A scratch repository must not inherit the caller's git: under a hook,
 # GIT_DIR and GIT_INDEX_FILE point every `git` at the repository being
 # pushed, and the planted go.mod would be staged into the canon's index.
@@ -46,9 +43,9 @@ GIT_ISOLATED = {
     "GIT_CONFIG_NOSYSTEM": "1",
 }
 
-# `cat` for the stub, linked into a PATH of its own so the go-missing
-# row can leave go off it on any machine.
-TOOLS = ("cat",)
+# `cat` for the stub and `git` for the belt, linked into a PATH of its
+# own so the go-missing row can leave go off it on any machine.
+TOOLS = ("cat", "git")
 
 # Stands in for go. `test -list` prints the planted listing and exits
 # with the planted status; the run prints a seed failure naming each
@@ -96,6 +93,10 @@ BROKEN = (
     "FAIL\n"
 )
 
+# FIVE's lines, composed: a package with tests and no target (a) sorts
+# before one with a target (b), so an `ok` line comes before any name.
+LATE = "ok  \texample.com/probe/a\t1.443s\nFuzzB\nok  \texample.com/probe/b\t0.843s\n"
+
 # Names with no `ok` line after them, which no toolchain prints: planted.
 UNOWNED = "FuzzA\nFuzzB\n?   \texample.com/probe/d\t[no test files]\n"
 
@@ -136,14 +137,14 @@ class GoFuzzSeeds:
             functools.partial(shutil.rmtree, self.stubs, ignore_errors=True)
         )
         stub = self.stubs / "go"
-        stub.write_text(GO_STUB.replace("{bash}", BASH), encoding="utf-8")
+        stub.write_text(GO_STUB.replace("{bash}", BASH))
         stub.chmod(0o755)
         self.log = self.stubs / "calls.log"
 
     def git(self, *args: str) -> None:
         """Run git in the planted checkout."""
         subprocess.run(
-            [GIT, *args], cwd=self.root, env=self.make_env(**GIT_ISOLATED), check=True
+            ["git", *args], cwd=self.root, env=self.make_env(**GIT_ISOLATED), check=True
         )
 
     def module(self, rel: str, listing: str, *, status: int = 0) -> Path:
@@ -155,10 +156,10 @@ class GoFuzzSeeds:
         """
         d = self.root / rel
         d.mkdir(parents=True, exist_ok=True)
-        (d / "go.mod").write_text("module example.com/probe\n", encoding="utf-8")
-        (d / ".listing").write_text(listing, encoding="utf-8")
+        (d / "go.mod").write_text("module example.com/probe\n")
+        (d / ".listing").write_text(listing)
         if status:
-            (d / ".list-status").write_text(f"{status}\n", encoding="utf-8")
+            (d / ".list-status").write_text(f"{status}\n")
         self.git("add", str(d / "go.mod"))
         return d
 
@@ -186,11 +187,7 @@ class GoFuzzSeeds:
         out, err = self.capfd.readouterr()
         calls = [
             line.replace(f"{self.root}/", "").replace(str(self.root), ".")
-            for line in (
-                self.log.read_text(encoding="utf-8").splitlines()
-                if self.log.exists()
-                else []
-            )
+            for line in (self.log.read_text().splitlines() if self.log.exists() else [])
         ]
         return code, out, err, calls
 
@@ -260,7 +257,7 @@ def test_a_failing_seed_is_red_and_names_the_package(
 ) -> None:
     """A seed that fails reds the task, go's FAIL line and ours naming it."""
     d = go_fuzz_seeds.module(".", FIVE)
-    (d / ".seed-fails").write_text("", encoding="utf-8")
+    (d / ".seed-fails").write_text("")
     code, out, err, calls = go_fuzz_seeds.run_lint()
     assert code == 1
     assert "FAIL\texample.com/probe/a\t" in out
@@ -308,7 +305,6 @@ def test_no_go_mod_skips(
         env=env(**GIT_ISOLATED) | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert (done.returncode, done.stdout, done.stderr) == (0, NO_MOD, "")
     assert not go_fuzz_seeds.log.exists()
@@ -325,3 +321,43 @@ def test_targets_no_package_line_owns_are_red(go_fuzz_seeds: GoFuzzSeeds) -> Non
     )
     want: list[str] = [f".|{LIST}"]
     assert calls == want
+
+
+def test_targets_in_every_module_are_counted(go_fuzz_seeds: GoFuzzSeeds) -> None:
+    """Green counts the targets of every module, not the last one's."""
+    go_fuzz_seeds.module(".", FIVE)
+    go_fuzz_seeds.module("tools/gen", FIVE)
+    code, out, err, _calls = go_fuzz_seeds.run_lint()
+    assert (code, err) == (0, "")
+    assert out.endswith(
+        "\nlint:go-fuzz-seeds: 4 target(s) built, seed corpora clean\n"
+    ), out
+
+
+def test_a_package_before_the_first_target_is_not_run(
+    go_fuzz_seeds: GoFuzzSeeds,
+) -> None:
+    """An `ok` line with no name above it owns nothing."""
+    go_fuzz_seeds.module(".", LATE)
+    code, _out, err, calls = go_fuzz_seeds.run_lint()
+    assert code == 0, err
+    want: list[str] = [f".|{LIST}", f".|{RUN} example.com/probe/b"]
+    assert calls == want
+
+
+def test_help_says_what_it_checks(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the docstring's first line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        command.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0] == "usage: belt go-fuzz-seeds [-h]", said[0]
+    assert (
+        "lint:go-fuzz-seeds: every Go fuzz target's seed corpus passes, race on."
+        in said
+    )

@@ -46,9 +46,8 @@ def module_path(directory: str) -> str:
         The module's path.
 
     """
-    go = shutil.which("go") or "go"
     printed = subprocess.run(
-        [go, "mod", "edit", "-json"],
+        ["go", "mod", "edit", "-json"],
         cwd=directory,
         capture_output=True,
         check=True,
@@ -66,9 +65,7 @@ def judged(scanner: str, directory: str, scan: Path, vex: Path) -> int:
 
     """
     with scan.open("wb") as out:
-        ran = subprocess.run(
-            [scanner, "-json", "./..."], cwd=directory, stdout=out, check=False
-        )
+        ran = subprocess.run([scanner, "-json", "./..."], cwd=directory, stdout=out)
     if ran.returncode:
         findings.finding(
             directory,
@@ -108,10 +105,7 @@ def main(argv: list[str]) -> int:
         findings.finding("", NO_SCANNER, [PIN])
         return 1
     vex = deny_audit.vex_dir()
-    red = 0
     with tempfile.TemporaryDirectory() as scratch:
-        scan = Path(scratch) / "scan.json"
-        for directory in directories:
-            status = judged(scanner, directory, scan, vex)
-            red = red or status
-    return red
+        scan = Path(scratch) / "scan.json"  # pragma: no mutate -- a scratch file's name; only stele reads it, by the path handed it
+        statuses = [judged(scanner, directory, scan, vex) for directory in directories]
+    return next((status for status in statuses if status), 0)

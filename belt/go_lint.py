@@ -42,7 +42,6 @@ import subprocess
 
 from belt import findings, go_modules, tracked
 
-GIT = shutil.which("git") or "git"
 CONFIG = ".golangci.yml"
 DEFAULTS = (
     "without it golangci-lint runs its five default linters, not the org's default: all"
@@ -55,37 +54,33 @@ class Args(argparse.Namespace):
     fix: bool
 
 
-def cache(directory: str) -> str:
-    """Name a module's golangci-lint cache, inside this checkout's git dir.
+def cache() -> str:
+    """Name the golangci-lint cache, inside this checkout's git dir.
 
     Returns:
         The cache directory's path.
 
     """
     git_dir = subprocess.run(
-        [GIT, "rev-parse", "--absolute-git-dir"],
-        cwd=directory,
+        ["git", "rev-parse", "--absolute-git-dir"],
         capture_output=True,
         text=True,
         check=True,
-    ).stdout.rstrip("\n")
+    ).stdout.removesuffix("\n")
     return f"{git_dir}/golangci-lint"
 
 
-def golangci(directory: str, *args: str) -> int:
-    """Run golangci-lint in a module's directory with its cache pinned.
+def golangci(directory: str, env: dict[str, str], *args: str) -> int:
+    """Run golangci-lint in a module's directory, in `env`.
 
     Returns:
         golangci-lint's status.
 
     """
-    env = {**os.environ, "GOLANGCI_LINT_CACHE": cache(directory)}
-    linter = shutil.which("golangci-lint") or "golangci-lint"
-    done = subprocess.run([linter, *args], cwd=directory, env=env, check=False)
-    return done.returncode
+    return subprocess.run(["golangci-lint", *args], cwd=directory, env=env).returncode
 
 
-def fix(directories: list[str]) -> int:
+def fix(directories: list[str], env: dict[str, str]) -> int:
     """Apply golangci-lint's fixes and format in each module.
 
     Returns:
@@ -94,21 +89,21 @@ def fix(directories: list[str]) -> int:
     """
     for directory in directories:
         status = golangci(
-            directory, "run", "--fix", "--issues-exit-code", "0"
-        ) or golangci(directory, "fmt")
+            directory, env, "run", "--fix", "--issues-exit-code", "0"
+        ) or golangci(directory, env, "fmt")
         if status:
             return status
     return 0
 
 
-def lint(directories: list[str]) -> int:
+def lint(directories: list[str], env: dict[str, str]) -> int:
     """Lint and format-check each module.
 
     Returns:
         0 all clean, 1 with a finding.
 
     """
-    red = False
+    red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     if shutil.which("golangci-lint") is None:
         findings.finding("", "golangci-lint missing from the belt")
         red = True
@@ -122,7 +117,7 @@ def lint(directories: list[str]) -> int:
     if red:
         return 1
     for directory in directories:
-        if golangci(directory, "run"):
+        if golangci(directory, env, "run"):
             findings.finding(
                 directory,
                 "findings above — run fix:go for the fixable ones and the format;"
@@ -146,8 +141,12 @@ def main(argv: list[str]) -> int:
         prog="belt go-lint", description=__doc__.splitlines()[0]
     )
     parser.add_argument("--fix", action="store_true")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     status, directories = go_modules.found()
     if status:
         return status
-    return fix(directories) if args.fix else lint(directories)
+    env = {**os.environ, "GOLANGCI_LINT_CACHE": cache()}
+    return fix(directories, env) if args.fix else lint(directories, env)
