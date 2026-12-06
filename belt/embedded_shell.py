@@ -592,24 +592,31 @@ class Verdict(NamedTuple):
     findings: list[str]  # red
     lowered: dict[int, int]  # debt line number -> the block's new count
     stale: set[int]  # debt line numbers naming no block over the ceiling
+    refused: list[str]  # red: a file not read, so nothing in it was judged
 
 
-def measure(files: list[str]) -> list[tuple[str, Run, int]]:
+def measure(files: list[str]) -> tuple[list[tuple[str, Run, int]], dict[str, str]]:
     """Weigh every `run:` value in files, whatever its style (#1846).
 
     An alias is not weighed again: its text is its anchor's, held to
-    the ceiling where the anchor is.
+    the ceiling where the anchor is. A file yq cannot parse stops only
+    its own weighing (#2500).
 
     Returns:
-        (file, value, weight) for every value, in file order.
+        (file, value, weight) for every value, in file order, and the
+        refusal of each file that could not be read, by file.
 
     """
-    return [
-        (f, run, weight(run.source))
-        for f in files
-        for run in runs(Path(f))
-        if not run.alias
-    ]
+    weighed: list[tuple[str, Run, int]] = []
+    refused: dict[str, str] = {}
+    for f in files:
+        try:
+            weighed += [
+                (f, run, weight(run.source)) for run in runs(Path(f)) if not run.alias
+            ]
+        except ValueError as err:
+            refused[f] = str(err)
+    return weighed, refused
 
 
 def over_block(
@@ -658,13 +665,16 @@ def over_block(
 def judge(files: list[str], debt: Path) -> Verdict:
     """Hold every `run:` block in files to the ceiling, net of the debt.
 
+    A file that cannot be read is a finding by name; its blocks are
+    unknown, so its debt entries are not judged.
+
     Returns:
         The findings, plus the entries that shrank or went stale.
 
     """
     entries, findings = read_debt(debt)
     listed = {(e.file, e.step): e for e in entries}
-    weighed = measure(files)
+    weighed, refused = measure(files)
     named: dict[tuple[str, str], list[int]] = {}
     for f, run, n in weighed:
         if run.name is not None:
@@ -677,7 +687,7 @@ def judge(files: list[str], debt: Path) -> Verdict:
             findings.append(finding)
     lowered: dict[int, int] = {}
     stale: set[int] = set()
-    for e in entries:
+    for e in (x for x in entries if x.file not in refused):
         at = f"{debt}:{e.lineno}: step '{e.step}' in {e.file}"
         if (e.file, e.step) not in named:
             stale.add(e.lineno)
@@ -692,7 +702,7 @@ def judge(files: list[str], debt: Path) -> Verdict:
         findings.append(
             f"{at} now fits the ceiling ({top} lines) — remove the entry ({SETTLE})"
         )
-    return Verdict(findings, lowered, stale)
+    return Verdict(findings, lowered, stale, list(refused.values()))
 
 
 def settled(text: str, verdict: Verdict) -> str:
@@ -727,12 +737,13 @@ def ceiling(files: list[str], debt: Path, *, write: bool) -> int:
         The process exit status.
 
     """
-    try:
-        verdict = judge(files, debt)
-    except ValueError as err:
-        writer.finding("", str(err))
-        return 1
+    verdict = judge(files, debt)
     if write:
+        if verdict.refused:
+            # Settling without a file's blocks would drop its entries.
+            for line in verdict.refused:
+                writer.finding("", line)
+            return 1
         settle(debt, verdict)
         print(
             f"fix:workflow-shell: {len(verdict.lowered)} entry(ies) lowered, "
@@ -743,12 +754,13 @@ def ceiling(files: list[str], debt: Path, *, write: bool) -> int:
         print(
             f"{debt}:{n}: the block now holds {count} lines — {SETTLE} lowers the entry"
         )
-    for line in verdict.findings:
+    found = [*verdict.refused, *verdict.findings]
+    for line in found:
         writer.finding("", line)
-    if verdict.findings:
+    if found:
         writer.finding(
             "",
-            f"{len(verdict.findings)} finding(s) — a run: block holds "
+            f"{len(found)} finding(s) — a run: block holds "
             f"at most {CEILING} lines, and the debt file only shrinks",
         )
         return 1
@@ -1031,23 +1043,35 @@ def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
     return bodies, findings
 
 
-def task_files(files: list[str]) -> tuple[list[TaskBody], list[str]]:
+def task_files(
+    files: list[str],
+) -> tuple[list[TaskBody], list[str], dict[str, str]]:
     """Read every task's shell from the configs and task files named.
 
     A task file a config's stanza names is that stanza's body; one no
     stanza names is a task of its own, by its path in mise's task
-    directory.
+    directory. A config that cannot be decoded stops only its own
+    reading (#2500); with one unread, no task file is known to be
+    undeclared, so none is read as a task of its own.
 
     Returns:
-        Each body with its key, and the configs' findings.
+        Each body with its key, the configs' findings, and the refusal
+        of each config that could not be decoded, by config.
 
     """
     bodies: list[TaskBody] = []
     findings: list[str] = []
+    refused: dict[str, str] = {}
     for f in (x for x in files if x.endswith(".toml")):
-        declared, found = config_tasks(f)
+        try:
+            declared, found = config_tasks(f)
+        except decoded.UndecodableError as err:
+            refused[f] = str(err)
+            continue
         bodies += declared
         findings += found
+    if refused:
+        return bodies, findings, refused
     claimed = {b.file.resolve() for b in bodies}
     for f in (x for x in files if not x.endswith(".toml")):
         name = task_name(f)
@@ -1055,7 +1079,7 @@ def task_files(files: list[str]) -> tuple[list[TaskBody], list[str]]:
         if name is None or target.resolve() in claimed or not target.is_file():
             continue
         bodies.append(task_body(f, name, target))
-    return bodies, findings
+    return bodies, findings, refused
 
 
 class Scanned(NamedTuple):
@@ -1245,9 +1269,13 @@ def nested(bodies: list[TaskBody]) -> list[str]:
 
 
 def judge_tasks(
-    bodies: list[TaskBody], debt: Path
+    bodies: list[TaskBody], debt: Path, refused: Mapping[str, str]
 ) -> tuple[Verdict, dict[tuple[str, str], int]]:
     """Hold every task body to the ceiling, net of the debt.
+
+    `refused` holds each config that could not be decoded. Its bodies
+    are unknown, and so, with one unread, are the task files no config
+    declares: an entry keyed by either is not judged.
 
     Returns:
         The verdict, and the weight of each body over the ceiling, by
@@ -1274,7 +1302,12 @@ def judge_tasks(
             )
     lowered: dict[int, int] = {}
     stale: set[int] = set()
-    for e in entries:
+    judged = (
+        e
+        for e in entries
+        if e.file not in refused and (not refused or e.file.endswith(".toml"))
+    )
+    for e in judged:
         at = f"{debt}:{e.lineno}: task '{e.step}' in {e.file}"
         n = weighed.get((e.file, e.step))
         if n is not None and n > CEILING:
@@ -1291,7 +1324,7 @@ def judge_tasks(
                 f"{at} now fits the ceiling ({n} lines) — remove the entry "
                 f"({TASK_SETTLE})"
             )
-    return Verdict(findings, lowered, stale), over
+    return Verdict(findings, lowered, stale, list(refused.values())), over
 
 
 def generated(over: Mapping[tuple[str, str], int]) -> str:
@@ -1323,13 +1356,14 @@ def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
         The process exit status.
 
     """
-    try:
-        bodies, shaped = task_files(files)
-    except decoded.UndecodableError as err:
-        writer.finding("", str(err))
-        return 1
-    verdict, over = judge_tasks(bodies, debt)
+    bodies, shaped, refused = task_files(files)
+    verdict, over = judge_tasks(bodies, debt, refused)
     if write:
+        if verdict.refused:
+            # Writing without a config's bodies would drop its entries.
+            for line in verdict.refused:
+                writer.finding("", line)
+            return 1
         if not debt.is_file():
             if over:
                 debt.parent.mkdir(parents=True, exist_ok=True)
@@ -1352,7 +1386,7 @@ def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
             f"{debt}:{n}: the body now holds {count} lines — {TASK_SETTLE} "
             "lowers the entry"
         )
-    found = [*shaped, *nested(bodies), *verdict.findings]
+    found = [*verdict.refused, *shaped, *nested(bodies), *verdict.findings]
     for line in found:
         writer.finding("", line)
     if found:
@@ -1413,8 +1447,10 @@ def main(argv: list[str]) -> int:
     if args.task_ceiling:
         return task_ceiling(args.files, Path(args.task_ceiling), write=args.write)
 
+    if not args.write:
+        return lint_all(args)
     try:
-        return rewrite_all(args.files) if args.write else lint_all(args)
+        return rewrite_all(args.files)
     except ValueError as err:
         # A file yq cannot parse is refused by name, never read as empty.
         writer.finding("", str(err))
@@ -1436,6 +1472,9 @@ def rewrite_all(files: list[str]) -> int:
 def lint_all(args: Args) -> int:
     """Run shfmt and shellcheck over every `run:` value in the files.
 
+    A file yq cannot parse is refused by name, never read as empty, and
+    stops only its own checking (#2500).
+
     Returns:
         The process exit status.
 
@@ -1443,12 +1482,15 @@ def lint_all(args: Args) -> int:
     findings: list[str] = []
     with canon_source_path() as source_path:
         for f in args.files:
-            findings += check(
-                Path(f),
-                fmt=not args.no_format,
-                lint=not args.no_lint,
-                source_path=source_path,
-            )
+            try:
+                findings += check(
+                    Path(f),
+                    fmt=not args.no_format,
+                    lint=not args.no_lint,
+                    source_path=source_path,
+                )
+            except ValueError as err:
+                findings.append(str(err))
     for line in findings:
         writer.finding("", line)
     if findings:
