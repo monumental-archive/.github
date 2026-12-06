@@ -35,11 +35,13 @@ NO_CONFIG = (
 )
 NO_GO = "lint:go: go.mod present but go missing — pin go in mise.toml\n"
 # The planted golangci-lint: log where it ran, its cache and arguments,
-# then exit 3 in the module RED_IN names, a path from the tree's top.
+# then exit 3 in each module RED_IN names, paths from the tree's top.
 LINTER = """#!{sh}
 here=$(pwd -P)
 printf '%s|%s|%s\\n' "$here" "$GOLANGCI_LINT_CACHE" "$*" >> "{log}"
-[ "$here" != "$(cd "$TOP/${{RED_IN:-none}}" 2> /dev/null && pwd -P)" ] || exit 3
+for red in ${{RED_IN:-}}; do
+  [ "$here" != "$(cd "$TOP/$red" 2> /dev/null && pwd -P)" ] || exit 3
+done
 """
 
 
@@ -150,14 +152,14 @@ def test_every_module_is_linted_in_its_directory(
     ]
 
 
-def test_the_first_red_module_is_named_and_stops_the_run(
+def test_every_red_module_is_named_in_one_run(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A red module is the subject, and no module after it runs."""
+    """A red module does not stop the run: each red one is the subject."""
     tree.track("a/go.mod", "b/go.mod", "c/go.mod")
-    monkeypatch.setenv("RED_IN", "b")
-    assert judged(capfd) == (1, "", RED.format("b"))
-    assert [run.split("|")[0] for run in tree.runs()] == ["./a", "./b"]
+    monkeypatch.setenv("RED_IN", "a c")
+    assert judged(capfd) == (1, "", RED.format("a") + RED.format("c"))
+    assert [run.split("|")[0] for run in tree.runs()] == ["./a", "./b", "./c"]
 
 
 def test_a_red_root_module_is_named_as_the_top(
@@ -189,6 +191,22 @@ def test_no_linter_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None
     (tree.bin / "golangci-lint").unlink()
     tree.track("go.mod")
     assert judged(capfd) == (1, "", "lint:go: golangci-lint missing from the belt\n")
+
+
+def test_no_linter_and_no_config_are_both_said(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two missing inputs are each said, then red once, and nothing runs."""
+    (tree.bin / "golangci-lint").unlink()
+    subprocess.run(
+        [GIT, "rm", "-q", "--cached", ".golangci.yml"],
+        cwd=tree.dir,
+        env=tree.env,
+        check=True,
+    )
+    tree.track("go.mod")
+    missing = "lint:go: golangci-lint missing from the belt\n"
+    assert judged(capfd) == (1, "", missing + NO_CONFIG)
 
 
 def test_no_go_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
