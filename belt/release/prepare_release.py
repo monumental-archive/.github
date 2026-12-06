@@ -65,7 +65,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from belt import decoded, findings, tracked, typed_std
+from belt import decoded, findings, tracked
 from belt.release.notes import GROUPS, ORDER
 
 RELEASE_BRANCH = "release/next"
@@ -86,22 +86,17 @@ def run(*argv: str, quiet: bool = False) -> int:
 
     """
     sys.stdout.flush()
-    return subprocess.run(
-        [typed_std.on_path(argv[0]), *argv[1:]],
-        stderr=subprocess.DEVNULL if quiet else None,
-        check=False,
-    ).returncode
+    return subprocess.run(argv, stderr=subprocess.DEVNULL if quiet else None).returncode
 
 
-def derive(repo: str, plan: Path) -> int:
-    """Derive the plan and write the tree it describes.
+def derive(repo: str, plan: Path, locks: tuple[str, ...]) -> int:
+    """Derive the plan, carrying `locks`, and write the tree it describes.
 
     Returns:
         stele's exit status.
 
     """
     url = f"https://github.com/{repo}"
-    also = ",".join(lock for lock in LOCKFILES if tracked.has(lock))
     return run(
         "stele",
         "derive",
@@ -110,7 +105,8 @@ def derive(repo: str, plan: Path) -> int:
         ".",
         "--changelog",
         "CHANGELOG.md",
-        *(("--also", also) if also else ()),
+        "--also",
+        ",".join(locks),
         "--groups",
         GROUPS,
         "--group-order",
@@ -131,17 +127,15 @@ def derive(repo: str, plan: Path) -> int:
     )
 
 
-def refresh_lockfiles() -> int:
-    """Refresh each cargo workspace's lockfile, offline first, by cargo.
+def refresh_lockfiles(locks: tuple[str, ...]) -> int:
+    """Refresh each of `locks`' cargo workspaces, offline first, by cargo.
 
     Returns:
         0, or the status of the cargo update that failed online.
 
     """
-    for lock, where in LOCKFILES.items():
-        if not tracked.has(lock):
-            continue
-        update = ("cargo", "update", "--workspace", *where)
+    for lock in locks:
+        update = ("cargo", "update", "--workspace", *LOCKFILES[lock])
         if run(*update, "--offline", quiet=True) == 0:
             continue
         status = run(*update)
@@ -152,7 +146,7 @@ def refresh_lockfiles() -> int:
 
 def emit(outputs: Path, *lines: str) -> None:
     """Append step outputs."""
-    with outputs.open("a", encoding="utf-8") as out:
+    with outputs.open("a") as out:
         out.writelines(f"{line}\n" for line in lines)
 
 
@@ -163,23 +157,25 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
         The step's exit status.
 
     """
-    status = derive(repo, plan_path)
+    locks = tuple(lock for lock in LOCKFILES if tracked.has(lock))
+    status = derive(repo, plan_path, locks)
     if status != 0:
         return status
     plan = decoded.as_object(
-        decoded.load_json(plan_path.read_text(encoding="utf-8")), "the release plan"
+        decoded.load_json(plan_path.read_bytes()), "the release plan"
     )
     emit(outputs, f"branch={RELEASE_BRANCH}")
     if plan.get("release") is not True:
-        print("nothing to release", flush=True)
+        print("nothing to release")
         emit(outputs, "release=false")
         return 0
     version = decoded.as_str(plan.get("version"), "the plan's version")
     base = plan.get("base")
     current = decoded.as_str(base, "the plan's base") if base is not None else ""
-    print(f"current: {current or '<no tag yet>'}", flush=True)
+    print(f"current: {current or '<no tag yet>'}")
+    # Flushed: a refusal below goes to stderr with no command between.
     print(f"next:    {version}", flush=True)
-    status = refresh_lockfiles()
+    status = refresh_lockfiles(locks)
     if status != 0:
         return status
     stubs = tracked.tracked("*--next.sql")
@@ -203,7 +199,7 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
     commit = decoded.as_object(plan.get("commit") or {}, "the plan's commit")
     additions = decoded.as_array(commit.get("additions") or [], "commit.additions")
     carries = " ".join(decoded.as_str(a, "an addition") for a in additions)
-    print(f"prepared {version} ({carries})", flush=True)
+    print(f"prepared {version} ({carries})")
     return 0
 
 
