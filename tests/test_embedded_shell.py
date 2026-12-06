@@ -40,6 +40,8 @@ FINDINGS = 2
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:shell-embedded"
+# A literal block's format finding, naming the task that fixes it (#2499).
+UNFORMATTED = "run: block is not shfmt-formatted — run fix:shell-embedded"
 
 
 @fixture
@@ -535,7 +537,7 @@ def test_a_clean_folded_block_passes_and_shfmt_does_not_read_it(
 def test_literal_headers_get_both_passes(folded_state: Folded, header: str) -> None:
     """`|+`, an indicator and a commented header get shfmt and shellcheck."""
     path, found = folded_state.check(action(header, "if true;then echo ${X};fi"))
-    assert f"{path}:8: run: block is not shfmt-formatted" in found
+    assert f"{path}:8: {UNFORMATTED}" in found
     assert any("SC2086" in f for f in found), found
 
 
@@ -969,7 +971,7 @@ def test_unformatted_shell_before_a_blank_line_stays_red(
     """The shell itself still reds, and the fix keeps the blank line."""
     path = trailing_blank.write(blank_after("if true;then echo x;fi"))
     found = es.check(path, fmt=True, lint=True, source_path=trailing_blank.tmp)
-    want: list[str] = [f"{path}:6: run: block is not shfmt-formatted"]
+    want: list[str] = [f"{path}:6: {UNFORMATTED}"]
     assert found == want
     assert es.rewrite(path) == 1
     assert path.read_text() == blank_after("if true; then echo x; fi")
@@ -1193,6 +1195,7 @@ def task_state(tmp_path: Path, env: support.Env) -> Task:
             "fix:workflow-shell",
             "no workflows, actions or templates, nothing to fix",
         ),
+        ("fix:shell-embedded", "no workflows or actions, skipped"),
     ],
 )
 def test_no_workflows_skips_clean(
@@ -1202,7 +1205,7 @@ def test_no_workflows_skips_clean(
     env: support.Env,
     task_run: support.TaskRunner,
 ) -> None:
-    """A tree tracking no workflow skips both tasks by name."""
+    """A tree tracking no workflow skips each task by name."""
     root = task_state.repo()
     r = run_task(root, name, env=env, task_run=task_run)
     assert r.returncode == 0, r.stderr
@@ -1227,6 +1230,30 @@ def test_tracked_workflow_is_held(
         "over the 15-line ceiling, and security/workflow-shell-debt.txt does "
         "not list it"
     ) in r.stderr
+
+
+def test_fix_formats_a_tracked_literal_block_and_nothing_else(
+    task_state: Task, env: support.Env, task_run: support.TaskRunner
+) -> None:
+    """fix:shell-embedded rewrites the block; every other byte is kept."""
+    root = task_state.repo()
+    wf = root / ".github" / "workflows" / "w.yml"
+    wf.parent.mkdir(parents=True)
+    wf.write_text(
+        workflow(
+            "- run: |\n    if true;then echo x;fi\n",
+            "- run: echo  next\n",
+        )
+    )
+    subprocess.run(
+        [GIT, "-C", str(root), "add", "."], check=True, env=env(**GIT_ISOLATED)
+    )
+    r = run_task(root, "fix:shell-embedded", env=env, task_run=task_run)
+    assert r.returncode == 0, r.stderr
+    assert wf.read_text() == workflow(
+        "- run: |\n    if true; then echo x; fi\n",
+        "- run: echo  next\n",
+    )
 
 
 def test_untracked_workflow_is_not_read(
@@ -2237,8 +2264,8 @@ def test_every_unformatted_value_is_named_without_the_lint(tmp_path: Path) -> No
     )
     found = es.check(path, fmt=True, lint=False, source_path=tmp_path)
     assert found == [
-        f"{path}:7: run: block is not shfmt-formatted",
-        f"{path}:9: run: block is not shfmt-formatted",
+        f"{path}:7: {UNFORMATTED}",
+        f"{path}:9: {UNFORMATTED}",
     ]
 
 

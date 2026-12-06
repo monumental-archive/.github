@@ -764,10 +764,12 @@ dir = "{{cwd}}"
 # ORDER IS A PREREQUISITE. A fixer that reads what another writes
 # names it in `depends`: fix:go on fix:go-tidy (golangci-lint loads the
 # module), fix:task-shell on fix:shell (it counts the lines of the
-# bodies shfmt rewrites), fix:pg-schema on fix:rust (the snapshot is
-# generated from the source fix:rust rewrites). No other pair has an
-# order. Within a fixer the formatter is the last pass, so no pass
-# after it hands the tree back unformatted.
+# bodies shfmt rewrites), fix:workflow-shell on fix:shell-embedded (it
+# counts the lines of the run: blocks shfmt rewrites), fix:pg-schema on
+# fix:rust (the snapshot is generated from the source fix:rust
+# rewrites). No other pair has an order. Within a fixer the formatter
+# is the last pass, so no pass after it hands the tree back
+# unformatted.
 depends = ["fix:*"]
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/_default"
 
@@ -1745,6 +1747,16 @@ dir = "{{cwd}}"
 # alias is linted where its anchor is.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/shell-embedded"
 
+[tasks."fix:shell-embedded"]
+description = "Format the shell inside literal `run:` blocks in place"
+dir = "{{cwd}}"
+lock = "worktree"
+# The write-mode sibling of lint:shell-embedded (#2499): shfmt rewrites
+# each literal block at its indent, and every other byte of the file is
+# kept. A single-line value is not rewritten and a folded block is not
+# format-checked, so the lint's finding for either stays to fix by hand.
+file = "{{ env.ORG_BELT_DIR }}/tasks/fix/shell-embedded"
+
 [tasks."lint:workflow-shell"]
 description = "A `run:` block holds at most 15 lines; the blocks over it are a debt file that only shrinks"
 dir = "{{cwd}}"
@@ -1779,6 +1791,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/workflow-shell"
 [tasks."fix:workflow-shell"]
 description = "Lower shrunk entries in the workflow-shell debt file and remove stale ones"
 dir = "{{cwd}}"
+depends = ["fix:shell-embedded"]
 lock = "worktree"
 # The write-mode sibling of lint:workflow-shell (#1352). It settles the
 # debt down — a listed block that shrank but is still over the ceiling
