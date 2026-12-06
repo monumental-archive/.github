@@ -5,7 +5,9 @@ process with the belt's own tsc and the delivered `mise/tsc-flags.txt`,
 then asserts the status and every line said: the skip, each refusal
 before tsc runs (no project, tsc missing, `@ts-nocheck`, a bare
 `@ts-expect-error`, dependencies not installed), tsc's own red, a
-listing that fails, the escaped file and the pass.
+listing that fails, the escaped file and the pass. Every check that
+can run, runs (#2500): each refusal is said in one run, tsc runs past
+a suppression, and every project is checked and listed.
 
 Three rows hold the cull of #2191: a tsconfig tsc cannot parse, and a
 project declaring `references` beside a program of its own, are tsc's
@@ -146,7 +148,11 @@ def test_tsc_missing_is_a_finding(
 def test_ts_nocheck_is_refused_by_file_and_line(
     planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Before a bare directive; a tracked file gone from the tree is passed over."""
+    """Beside a bare directive.
+
+    A tracked file gone from the tree has no line to show, and no project
+    lists it.
+    """
     tree = planted(
         CLEAN
         | {
@@ -162,13 +168,23 @@ def test_ts_nocheck_is_refused_by_file_and_line(
         f"{TASK}: @ts-nocheck disables checking for an entire file",
         "  src/b.ts:2:// @ts-nocheck",
         NOCHECK_REMEDY,
+        f"{TASK}: @ts-expect-error without a written reason",
+        "  src/b.ts:3:// @ts-expect-error",
+        BARE_REMEDY,
+        f"{TASK}: tracked TypeScript that no project checks",
+        "  src/gone.ts",
+        "  add it to a project's include, or give it a project — an excluded file is",
+        "  unchecked, and the gate cannot tell that apart from checked-and-clean",
     ]
 
 
 def test_a_bare_ts_expect_error_is_refused_by_file_and_line(
     planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Trailing whitespace, a CR included, is still no reason; a reason is."""
+    """Trailing whitespace, a CR included, is still no reason; a reason is.
+
+    tsc runs past the finding, and says each directive covers nothing.
+    """
     planted(
         CLEAN
         | {
@@ -181,12 +197,56 @@ def test_a_bare_ts_expect_error_is_refused_by_file_and_line(
     )
     status = command()
     out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
+    assert status == 1
     assert err.splitlines() == [
         f"{TASK}: @ts-expect-error without a written reason",
         "  src/b.ts:1:// @ts-expect-error   ",
         "  src/b.ts:3:// @ts-expect-error\\r",
         BARE_REMEDY,
+    ]
+    assert out.splitlines() == [
+        f"src/b.ts({line},1): error TS2578: Unused '@ts-expect-error' directive."
+        for line in (1, 2, 3)
+    ]
+
+
+def test_every_refusal_before_tsc_is_said_in_one_run(
+    planted: Callable[[dict[str, str]], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No project, no tsc, both suppressions and no node_modules: five reds, one."""
+    tree = planted({
+        "package.json": MODULE,
+        "src/b.ts": "// @ts-nocheck\n// @ts-expect-error\n",
+    })
+    (tree / "node_modules").rmdir()
+    monkeypatch.setenv("PATH", str(tree / "nothing"))
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines() == [
+        (
+            f"{TASK}: TypeScript is tracked but no tsconfig.json is — copy"
+            " scaffold/tsconfig.json"
+        ),
+        (
+            "  tsc refuses a file list when a project exists, so a project is how"
+            " the org checks"
+        ),
+        f"{TASK}: tsc missing from the belt",
+        f"{TASK}: @ts-nocheck disables checking for an entire file",
+        "  src/b.ts:1:// @ts-nocheck",
+        NOCHECK_REMEDY,
+        f"{TASK}: @ts-expect-error without a written reason",
+        "  src/b.ts:2:// @ts-expect-error",
+        BARE_REMEDY,
+        f"{TASK}: dependencies are not installed, so their types cannot be read",
+        (
+            "  install from the tracked lockfile before checking (a check against"
+            " absent types"
+        ),
+        "  is not a weaker check, it is a green one that resolved nothing)",
     ]
 
 
@@ -249,6 +309,27 @@ def test_tsc_s_own_red_is_the_status(
     out, err = capfd.readouterr()
     assert status != 0
     assert "src/b.ts(1,14): error TS2322:" in out
+    assert "covered" not in out
+    assert not err
+
+
+def test_every_project_tsc_reds_is_said(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A red project does not end the run: the next is checked too."""
+    planted(
+        CLEAN
+        | {
+            "src/b.ts": 'export const b: number = "two";\n',
+            "apps/x/tsconfig.json": SCAFFOLD,
+            "apps/x/src/c.ts": "export const c: string = 3;\n",
+        }
+    )
+    status = command()
+    out, err = capfd.readouterr()
+    assert status != 0
+    assert "src/b.ts(1,14): error TS2322:" in out
+    assert "src/c.ts(1,14): error TS2322:" in out
     assert "covered" not in out
     assert not err
 
@@ -350,8 +431,8 @@ def test_a_listing_that_fails_is_the_status(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """What the listing printed is shown, and its status returned."""
-    tree = planted(CLEAN)
+    """What each project's listing printed is shown, and the status returned."""
+    tree = planted(CLEAN | {"apps/x/tsconfig.json": SCAFFOLD, "apps/x/c.ts": SOURCE})
     stubs = tree / "stubs"
     stubs.mkdir()
     (stubs / "tsc").write_text(f"#!{sys.executable}\n{NO_LISTING}", encoding="utf-8")
@@ -359,7 +440,7 @@ def test_a_listing_that_fails_is_the_status(
     monkeypatch.setenv("PATH", str(stubs))
     status = command()
     out, err = capfd.readouterr()
-    assert (status, out, err) == (LISTING_FAILED, "the listing failed\n", "")
+    assert (status, out, err) == (LISTING_FAILED, "the listing failed\n" * 2, "")
 
 
 def test_the_flags_are_every_word_outside_the_comments(tmp_path: Path) -> None:

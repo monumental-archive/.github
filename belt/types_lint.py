@@ -6,7 +6,7 @@
 the same key in the project's own config. Then every tracked
 TypeScript file must be one a project checked.
 
-In order, each a red that ends the run:
+Every check that can run, runs, and the run is red once:
 
 - TypeScript tracked and no project: tsc refuses a file list when a
   project exists, so a project is how the org checks.
@@ -23,8 +23,12 @@ In order, each a red that ends the run:
 - `@ts-expect-error` with no written reason after it.
 - A package.json tracked and no node_modules: a check against absent
   types is not a weaker check, it is a green one that resolved nothing.
-- tsc's own red on a project, with its status: tsc printed why.
-- Tracked TypeScript no project's program lists.
+- tsc's own red on a project, with its status: tsc printed why. tsc
+  runs only with a project, itself and the dependencies' types, and
+  judges every project.
+- Tracked TypeScript no project's program lists, judged only when every
+  project's program was listed: a project tsc refuses may be a config
+  it cannot read.
 
 Neither a tsconfig tsc cannot parse nor `references` is asked of the
 config before the run (#2191, measured on tsc 7.0.2). The first is
@@ -104,6 +108,7 @@ def suppressions(sources: list[str]) -> bool:
 
     """
     banned = marked(sources, NOCHECK)
+    bare = marked(sources, BARE)
     if banned:
         findings.finding(
             "",
@@ -116,8 +121,6 @@ def suppressions(sources: list[str]) -> bool:
                 ),
             ],
         )
-        return True
-    bare = marked(sources, BARE)
     if bare:
         findings.finding(
             "",
@@ -130,8 +133,7 @@ def suppressions(sources: list[str]) -> bool:
                 ),
             ],
         )
-        return True
-    return False
+    return bool(banned or bare)
 
 
 def listed(text: str, here: str) -> set[str]:
@@ -150,9 +152,10 @@ def check(tsc: str, configs: list[str], flags: list[str]) -> tuple[int, set[str]
 
     Returns:
         tsc's status on the first project it reds (0 when none does),
-        and every file the programs list.
+        and every file the programs it listed hold.
 
     """
+    status = 0
     seen: set[str] = set()
     here = str(Path.cwd())
     # tsc is Go, whose working directory is $PWD where that names this
@@ -167,7 +170,8 @@ def check(tsc: str, configs: list[str], flags: list[str]) -> tuple[int, set[str]
                 check=False,
             )
             if done.returncode != 0:
-                return done.returncode, seen
+                status = status or done.returncode
+                continue
             files = subprocess.run(
                 [
                     tsc,
@@ -186,9 +190,10 @@ def check(tsc: str, configs: list[str], flags: list[str]) -> tuple[int, set[str]
             )
             if files.returncode != 0:
                 print(files.stdout, end="")
-                return files.returncode, seen
+                status = status or files.returncode
+                continue
             seen |= listed(files.stdout, here)
-    return 0, seen
+    return status, seen
 
 
 def main(argv: list[str]) -> int:
@@ -223,9 +228,11 @@ def main(argv: list[str]) -> int:
                 )
             ],
         )
-        return 1
     tsc = tsconfig.compiler()
-    if tsc is None or suppressions(sources) or uninstalled():
+    red = suppressions(sources)
+    missing = uninstalled()
+    # tsc reads a project, and resolves each dependency's types.
+    if not configs or tsc is None or missing:
         return 1
     status, seen = check(tsc, configs, flag_words(args.flags))
     if status:
@@ -244,6 +251,8 @@ def main(argv: list[str]) -> int:
                 "unchecked, and the gate cannot tell that apart from checked-and-clean",
             ],
         )
+        red = True
+    if red:
         return 1
     covered = len(set(sources))
     print(f"{TASK}: {len(configs)} project(s) checked, {covered} files covered")
