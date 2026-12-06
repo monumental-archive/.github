@@ -148,7 +148,7 @@ class Package:
     # The declared minimum, "" where the package declares none.
     rust_version: str
     # Cargo's package id, the key of its resolve graph.
-    id: str = ""
+    id: str
 
     def order(self) -> tuple[str, str]:
         """Sort key: by name, then version.
@@ -237,13 +237,23 @@ def package(raw: object, where: str) -> Package:
     """
     obj = as_object(raw, where)
     promise = obj.get("rust_version")
-    package_id = obj.get("id")
     return Package(
         name=as_str(obj.get("name"), f"{where}.name"),
         version=as_str(obj.get("version"), f"{where}.version"),
         rust_version=as_str(promise, f"{where}.rust_version") if promise else "",
-        id=package_id if isinstance(package_id, str) else "",
+        id=as_str(obj.get("id"), f"{where}.id"),
     )
+
+
+def packages_of(doc: Mapping[str, object]) -> list[Package]:
+    """Decode every package cargo metadata reports, member or not.
+
+    Returns:
+        The packages, in the order cargo reported them.
+
+    """
+    listed = as_array(doc.get("packages") or [], "packages")
+    return [package(raw, f"packages[{index}]") for index, raw in enumerate(listed)]
 
 
 def toolchains(listing: object) -> list[Toolchain]:
@@ -294,8 +304,8 @@ def parse_version(raw: str) -> tuple[int, int, int] | None:
     parts = raw.strip().split(".")
     if len(parts) not in VERSION_PARTS or not all(digits(p) for p in parts):
         return None
-    parts += ["0"] * (3 - len(parts))
-    return (int(parts[0]), int(parts[1]), int(parts[2]))
+    major, minor, *patch = (int(part) for part in parts)
+    return (major, minor, patch[0] if patch else 0)
 
 
 def show(version: tuple[int, int, int]) -> str:
@@ -312,8 +322,7 @@ def members(metadata: object) -> list[Package]:
     """Take cargo's own account of which packages are workspace members.
 
     Returns:
-        The member packages that carry a name and a version, in the
-        order cargo reported them.
+        The member packages, in the order cargo reported them.
 
     Raises:
         UndecodableError: the document is not that shape, naming where.
@@ -325,16 +334,7 @@ def members(metadata: object) -> list[Package]:
         msg = "workspace_members is not a list of strings"
         raise UndecodableError(msg)
     ids = set(listed)
-    found: list[Package] = []
-    for index, raw in enumerate(as_array(doc.get("packages") or [], "packages")):
-        where = f"packages[{index}]"
-        pkg = as_object(raw, where)
-        package_id = pkg.get("id")
-        if not isinstance(package_id, str) or package_id not in ids:
-            continue
-        if pkg.get("name") and pkg.get("version"):
-            found.append(package(pkg, where))
-    return found
+    return [pkg for pkg in packages_of(doc) if pkg.id in ids]
 
 
 def read_floor(source: bytes) -> Floor:
@@ -368,18 +368,19 @@ def followed(dep: dict[str, object], where: str) -> bool:
             have when this was written.
 
     """
-    kinds = as_array(dep.get("dep_kinds"), f"{where}.dep_kinds")
-    if not kinds:
+    listed = as_array(dep.get("dep_kinds"), f"{where}.dep_kinds")
+    if not listed:
         msg = f"{where}.dep_kinds is empty"
         raise UndecodableError(msg)
-    found = False
-    for index, raw in enumerate(kinds):
-        kind = as_object(raw, f"{where}.dep_kinds[{index}]").get("kind")
+    kinds = [
+        as_object(raw, f"{where}.dep_kinds[{index}]").get("kind")
+        for index, raw in enumerate(listed)
+    ]
+    for index, kind in enumerate(kinds):
         if kind not in KNOWN_KINDS:
             msg = f"{where}.dep_kinds[{index}].kind {kind!r} is not one this reads"
             raise UndecodableError(msg)
-        found = found or kind in FOLLOWED_KINDS
-    return found
+    return any(kind in FOLLOWED_KINDS for kind in kinds)
 
 
 def graph(metadata: object) -> tuple[dict[str, Package], dict[str, list[str]]]:
@@ -396,10 +397,7 @@ def graph(metadata: object) -> tuple[dict[str, Package], dict[str, list[str]]]:
 
     """
     doc = as_object(metadata, "cargo metadata")
-    packages: dict[str, Package] = {}
-    for index, raw in enumerate(as_array(doc.get("packages") or [], "packages")):
-        pkg = package(raw, f"packages[{index}]")
-        packages[pkg.id] = pkg
+    packages = {pkg.id: pkg for pkg in packages_of(doc)}
     resolve = doc.get("resolve")
     if resolve is None:
         msg = "no resolve graph: the dependencies were not read (--no-deps?)"
@@ -619,19 +617,19 @@ def rule_remedy() -> list[str]:
     """Say how a promise that differs from the rule is mended.
 
     Returns:
-        The lines after the findings, already indented for the caller.
+        The lines after the findings.
 
     """
     return [
-        "  declare each rust-version in Cargo.toml as exactly the number",
-        "  derived, a crate declaring none included, and the MSRV pin in",
-        "  mise.toml to match it",
-        "  the number is derived, never chosen: the higher of Debian stable's",
-        "  rustc (mise/rust-floor.toml in the canon) and the highest",
-        "  rust-version the crate's normal and build dependencies declare;",
-        "  a crate's own code never raises it",
-        "  raising it past 1.83 turns on clippy's MSRV-gated lints",
-        "  (missing_const_for_fn): fix what they find in code, never suppress",
+        "declare each rust-version in Cargo.toml as exactly the number",
+        "derived, a crate declaring none included, and the MSRV pin in",
+        "mise.toml to match it",
+        "the number is derived, never chosen: the higher of Debian stable's",
+        "rustc (mise/rust-floor.toml in the canon) and the highest",
+        "rust-version the crate's normal and build dependencies declare;",
+        "a crate's own code never raises it",
+        "raising it past 1.83 turns on clippy's MSRV-gated lints",
+        "(missing_const_for_fn): fix what they find in code, never suppress",
     ]
 
 
@@ -690,7 +688,7 @@ def rule(
     metadata: object,
     workspace: list[Package],
     floor_file: Path,
-    root: str = "",
+    root: str,
 ) -> bool:
     """Hold every workspace member to the derived number.
 
@@ -719,7 +717,7 @@ def rule(
         writer.finding(
             root,
             "a minimum is undeclared or differs from the one the rule derives",
-            [*found, *(line.removeprefix("  ") for line in rule_remedy())],
+            [*found, *rule_remedy()],
         )
     return not found
 
@@ -758,7 +756,7 @@ def plan(
     unreachable: list[str],
     pinned_toolchains: list[Toolchain],
     majors: Mapping[str, int],
-    root: str = "",
+    root: str,
 ) -> Plan:
     """Plan one check per declared minimum, or name the pins that disagree.
 

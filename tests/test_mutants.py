@@ -128,3 +128,20 @@ def test_an_argument_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> Non
         mutants.main(["go"])
     assert stopped.value.code == support.USAGE
     assert "unrecognized arguments: go" in capsys.readouterr().err
+
+
+def test_help_names_the_command_and_what_it_does(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`belt mutants -h` is the task's own usage."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        mutants.main(["--help"])
+    out, err = capsys.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt mutants [-h]",
+        "",
+        "Run audit:mutants' legs; MUTANTS_LEG selects one",
+    ]
