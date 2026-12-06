@@ -79,7 +79,12 @@ def draw_workspace(draw: st.DrawFn) -> list[Member]:
     out: list[Member] = []
     for name in names:
         promise = draw(st.one_of(st.none(), VERSION.map(mp.show)))
-        out.append({"name": name, "version": "0.1.0", "rust_version": promise})
+        out.append({
+            "id": name,
+            "name": name,
+            "version": "0.1.0",
+            "rust_version": promise,
+        })
     return out
 
 

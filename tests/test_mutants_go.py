@@ -9,10 +9,11 @@ audit job's.
 
 `go` answers `env GOROOT` with the planted GOROOT, `list` with the
 planted package table, and `test` (the baseline coverage run) by
-writing the planted profile and printing the planted log. The planted
-GOROOT holds the real `go`; a second `go`, standing in for mise's shim,
-is first on PATH, so the row that asserts which `go` gomu saw is red if
-the leg stops putting the real toolchain first.
+writing the planted profile and printing the planted log; for `list`
+and `test` it logs the `go` its PATH finds and the directory it runs
+from. The planted GOROOT holds the real `go`; a second `go`, standing
+in for mise's shim, is first on PATH, so the row that asserts which
+`go` gomu saw is red if the leg stops putting the real toolchain first.
 
 `gomu` logs its arguments, its working directory and the `go` it
 resolves, copies the planted JSON report for the file it is given into
@@ -28,13 +29,14 @@ caller's index when this suite runs from the pre-push hook.
 
 import json
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, mutants_go
+from belt import decoded, go_toolchain, mutants_go
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -58,7 +60,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-GIT = support.tool("git")
 LABEL = "audit:mutants: go"
 MODULE = "example.com/p"
 RED_TAIL = (
@@ -78,8 +79,14 @@ case "$*" in
     [[ -z ${PLANT_GOMU_TAIL:-} ]] \\
       || head -c "${PLANT_GOMU_TAIL}" /dev/zero | tr '\\0' '\\n'
     ;;
-  list*) cat "${PLANT_LIST}"; exit "${PLANT_LIST_STATUS:-0}" ;;
+  list*)
+    printf 'list sees %s from %s\n' "$(command -v go)" "$(pwd -P)" >> "${PLANT_LOG}"
+    cat "${PLANT_LIST}"
+    exit "${PLANT_LIST_STATUS:-0}"
+    ;;
   test*)
+    printf 'test sees %s from %s\n' "$(command -v go)" "$(pwd -P)" >> "${PLANT_LOG}"
+    [[ -z ${PLANT_TEST_NOISE:-} ]] || printf '%s\n' "${PLANT_TEST_NOISE}" >&2
     for a in "$@"; do
       [[ ${a} != -coverprofile=* ]] || cp "${PLANT_COVER}" "${a#-coverprofile=}"
     done
@@ -111,6 +118,7 @@ found="${dir}/.gomuignore"
 [[ ! -f ${found} ]] || printf 'ignore %s\\n' "${found}" >> "${PLANT_LOG}"
 base=$(basename "$2" .go)
 [[ ! -f ${PLANT_REPORTS}/${base}.log ]] || cat "${PLANT_REPORTS}/${base}.log"
+[[ ! -f ${PLANT_REPORTS}/${base}.err ]] || cat "${PLANT_REPORTS}/${base}.err" >&2
 json="${PLANT_REPORTS}/${base}.json"
 [[ ! -f ${json} ]] || cp "${json}" mutation-report.json
 echo '{}' > .gomu_history.json
@@ -229,7 +237,7 @@ class Planted:
             shims / "go": SHIM_GO_STUB,
             shims / "gomu": GOMU_STUB,
         }.items():
-            path.write_text(body, encoding="utf-8")
+            path.write_text(body)
             path.chmod(0o755)
         self.reports = self.tmp / "reports"
         self.reports.mkdir()
@@ -256,14 +264,12 @@ class Planted:
         root = self.tree.resolve()
         self.root = root
         self.listing.write_text(
-            f"{MODULE}/a\t{root}/a\ta.go\n{MODULE}/b\t{root}/b\tb.go\n",
-            encoding="utf-8",
+            f"{MODULE}/a\t{root}/a\ta.go\n{MODULE}/b\t{root}/b\tb.go\n"
         )
         self.cover_lines(a=[(3, 5, 1), (7, 12, 1)], b=[(3, 5, 1)])
         self.baseline.write_text(
             f"ok  \t{MODULE}/a\t0.5s\tcoverage: 100.0% of statements\n"
-            f"ok  \t{MODULE}/b\t12.3s\tcoverage: 100.0% of statements\n",
-            encoding="utf-8",
+            f"ok  \t{MODULE}/b\t12.3s\tcoverage: 100.0% of statements\n"
         )
         self.write("go.mod", f"module {MODULE}\n")
         self.write("a/a.go", A_GO)
@@ -272,12 +278,12 @@ class Planted:
     def git(self, *args: str) -> None:
         """Run git in the planted tree, scrubbed of the caller's git state."""
         subprocess.run(
-            [GIT, *args], cwd=self.tree, env=clean_env(env=self.make_env), check=True
+            ["git", *args], cwd=self.tree, env=clean_env(env=self.make_env), check=True
         )
 
     def write(self, name: str, text: str) -> None:
         """Write and track one file in the planted tree."""
-        (self.tree / name).write_text(text, encoding="utf-8")
+        (self.tree / name).write_text(text)
         self.git("add", name)
 
     def adopt(
@@ -294,7 +300,7 @@ class Planted:
                 f"{MODULE}/{pkg}/{pkg}.go:{first}.1,{last}.2 1 {count}"
                 for first, last, count in blocks
             )
-        self.cover.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.cover.write_text("\n".join(lines) + "\n")
 
     def report(
         self, pkg: str, *results: tuple[str, int, str], total: int | None = None
@@ -319,7 +325,7 @@ class Planted:
                 for i, (status, line, kind) in enumerate(results)
             ],
         }
-        (self.reports / f"{pkg}.json").write_text(json.dumps(body), encoding="utf-8")
+        (self.reports / f"{pkg}.json").write_text(json.dumps(body))
 
     def clean_reports(self) -> None:
         """Plant an all-killed report for both packages."""
@@ -348,7 +354,7 @@ class Planted:
             The matching lines.
 
         """
-        lines = self.log.read_text(encoding="utf-8").splitlines()
+        lines = self.log.read_text().splitlines()
         return [line for line in lines if line.startswith(prefix)]
 
 
@@ -369,14 +375,18 @@ def planted(
 
 
 def test_no_gomuignore_skips_clean_by_name(planted: Planted) -> None:
-    """Without the adoption file nothing runs, and the totals hear so."""
-    planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.summary)
+    """Without the adoption file nothing runs, and the totals hear so.
+
+    The summary directory is made with every parent it lacks.
+    """
+    folder = planted.summary / "deep" / "er"
+    planted.env["MUTANTS_SUMMARY_DIR"] = str(folder)
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
     assert got.stdout == f"{LABEL}: no .gomuignore tracked, skipped\n"
     assert not got.stderr
-    assert not planted.log.read_text(encoding="utf-8")
-    assert (planted.summary / "go.tsv").read_text(encoding="utf-8") == "1/1\tskipped\n"
+    assert not planted.log.read_text()
+    assert (folder / "go.tsv").read_text() == "1/1\tskipped\n"
 
 
 def test_a_pattern_in_the_root_gomuignore_is_red_by_name(planted: Planted) -> None:
@@ -410,21 +420,21 @@ def test_clean_run_is_green_with_the_summary(planted: Planted) -> None:
     """Killed and timed out are killed; not viable is its own count."""
     planted.adopt()
     planted.errors["a", 9] = COMPILE_ERROR
+    planted.errors["a", 10] = COMPILE_ERROR
     planted.report(
         "a",
         ("KILLED", 4, "arithmetic"),
         ("TIMED_OUT", 8, "conditional"),
         ("NOT_VIABLE", 9, "return"),
+        ("NOT_VIABLE", 10, "return"),
     )
     planted.report("b", ("KILLED", 4, "arithmetic"))
     planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.summary)
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
-    assert got.stdout == measuring() + summary_line((4, 3, 0, 0, 1, 0))
+    assert got.stdout == measuring() + summary_line((5, 3, 0, 0, 2, 0))
     assert not got.stderr
-    assert (planted.summary / "go.tsv").read_text(
-        encoding="utf-8"
-    ) == "1/1\t4\t3\t0\t0\twhole\n"
+    assert (planted.summary / "go.tsv").read_text() == "1/1\t5\t3\t0\t0\twhole\n"
 
 
 def test_one_survivor_is_red_with_file_and_line(planted: Planted) -> None:
@@ -446,16 +456,26 @@ def test_a_survivor_no_test_runs_is_not_covered(planted: Planted) -> None:
     """Gomu says SURVIVED; the profile says no test executed the line."""
     planted.adopt()
     planted.cover_lines(a=[(3, 5, 1), (7, 12, 0)], b=[(3, 5, 1)])
-    planted.report("a", ("KILLED", 4, "arithmetic"), ("SURVIVED", 9, "return"))
-    planted.report("b", ("KILLED", 4, "arithmetic"))
+    planted.report(
+        "a",
+        ("KILLED", 4, "arithmetic"),
+        ("SURVIVED", 9, "return"),
+        ("SURVIVED", 10, "return"),
+    )
+    planted.report("b", ("SURVIVED", 4, "arithmetic"))
+    planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.summary)
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stdout == (
         measuring()
+        + f"{LABEL}: survived: b/b.go:4:9 arithmetic\n"
         + f"{LABEL}: not covered: a/a.go:9:9 return\n"
-        + summary_line((3, 2, 0, 1, 0, 0))
+        + f"{LABEL}: not covered: a/a.go:10:9 return\n"
+        + summary_line((4, 1, 1, 2, 0, 0))
     )
     assert got.stderr == RED_TAIL
+    # Red is survived and not covered together: 1 + 2.
+    assert (planted.summary / "go.tsv").read_text() == "1/1\t4\t1\t3\t0\twhole\n"
 
 
 def test_an_error_result_is_not_judged(planted: Planted) -> None:
@@ -488,9 +508,7 @@ def test_a_file_gomu_skipped_with_an_error_is_red(planted: Planted) -> None:
     """Gomu prints "(error: ...)" for a file it skipped, and exits 0."""
     planted.adopt()
     planted.clean_reports()
-    (planted.reports / "b.log").write_text(
-        "[1/1] b.go (error: parse failed)\n", encoding="utf-8"
-    )
+    (planted.reports / "b.log").write_text("[1/1] b.go (error: parse failed)\n")
     (planted.reports / "b.json").unlink()
     planted.env["MUTANTS_SUMMARY_DIR"] = str(planted.summary)
     got = planted.run_leg()
@@ -503,13 +521,15 @@ def test_a_file_gomu_skipped_with_an_error_is_red(planted: Planted) -> None:
 
 
 def test_a_failing_gomu_shows_its_own_output_once(planted: Planted) -> None:
-    """Exit 2 on every file, as on stele's first run: the cause is shown."""
+    """Exit 2 on every file, as on stele's first run: the cause is shown.
+
+    A panic is written to stderr, which is read with the rest.
+    """
     planted.adopt()
     planted.env["PLANT_GOMU_STATUS"] = "2"
-    (planted.reports / "a.log").write_text(
-        "panic: boom\ngoroutine 1 [running]:\n", encoding="utf-8"
-    )
-    (planted.reports / "b.log").write_text("panic: boom\n", encoding="utf-8")
+    (planted.reports / "a.log").write_text("panic: boom\n")
+    (planted.reports / "a.err").write_text("goroutine 1 [running]:\n")
+    (planted.reports / "b.err").write_text("panic: boom\n")
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
@@ -525,10 +545,10 @@ def test_the_verdict_counts_results_never_the_reports_totals(planted: Planted) -
     """The report said killedMutants 0 beside nine KILLED results (0.3.0)."""
     planted.adopt()
     planted.clean_reports()
-    text = (planted.reports / "a.json").read_text(encoding="utf-8")
+    text = (planted.reports / "a.json").read_bytes()
     body = decoded.as_object(decoded.load_json(text), "a.json")
     body |= {"killedMutants": 0, "statistics": {"killed": 0, "survived": 9}}
-    (planted.reports / "a.json").write_text(json.dumps(body), encoding="utf-8")
+    (planted.reports / "a.json").write_text(json.dumps(body))
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
     assert got.stdout == measuring() + summary_line((3, 3, 0, 0, 0, 0))
@@ -588,7 +608,7 @@ def test_a_report_of_the_wrong_shape_is_not_judged(planted: Planted) -> None:
     planted.adopt()
     planted.report("b", ("KILLED", 4, "arithmetic"))
     for text, why in rows:
-        (planted.reports / "a.json").write_text(text, encoding="utf-8")
+        (planted.reports / "a.json").write_text(text)
         got = planted.run_leg()
         assert got.returncode == 1
         assert got.stderr == f"{LABEL}: not judged: 1.json: {why}\n" + RED_TAIL
@@ -599,7 +619,7 @@ def test_a_red_baseline_is_red_before_any_mutant(planted: Planted) -> None:
     planted.adopt()
     planted.clean_reports()
     planted.env["PLANT_TEST_STATUS"] = "1"
-    planted.baseline.write_text("FAIL\texample.com/p/a\n", encoding="utf-8")
+    planted.baseline.write_text("FAIL\texample.com/p/a\n")
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
@@ -676,7 +696,11 @@ def test_a_record_with_no_reason_is_red(records: Records) -> None:
     records.survive_at_sign(9)
     got = records.run_leg()
     assert got.returncode == 1
-    assert f"{LABEL}: survived: a/a.go:9:9 conditional\n" in got.stdout
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: survived: a/a.go:9:9 conditional\n"
+        + summary_line((3, 2, 1, 0, 0, 0))
+    )
     assert got.stderr == (
         f"{LABEL}: a/a.go:8: //mutants:equivalent conditional gives no reason\n"
         + RED_TAIL
@@ -690,15 +714,21 @@ def test_a_record_of_the_wrong_type_is_red(records: Records) -> None:
         "a/a.go",
         A_GO.replace(
             "\tif x < 0 {",
-            "\t//mutants:equivalent branch the sign is total\n\tif x < 0 {",
+            "\t//mutants:equivalent return the sign is total\n\tif x < 0 {",
         ),
     )
-    records.survive_at_sign(9)
+    records.report(
+        "a",
+        ("KILLED", 4, "arithmetic"),
+        ("SURVIVED", 9, "conditional"),
+        ("SURVIVED", 9, "branch"),
+    )
+    records.report("b", ("KILLED", 4, "arithmetic"))
     got = records.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
-        f"{LABEL}: a/a.go:8: //mutants:equivalent branch names branch,"
-        " but what survives here is conditional\n" + RED_TAIL
+        f"{LABEL}: a/a.go:8: //mutants:equivalent return names return,"
+        " but what survives here is branch, conditional\n" + RED_TAIL
     )
 
 
@@ -782,7 +812,7 @@ def test_a_mise_shim_is_resolved_to_the_binary(planted: Planted) -> None:
     planted.clean_reports()
     misebin = planted.tmp / "misebin"
     misebin.mkdir()
-    (misebin / "mise").write_text(MISE_STUB, encoding="utf-8")
+    (misebin / "mise").write_text(MISE_STUB)
     (misebin / "mise").chmod(0o755)
     (misebin / "gomu").symlink_to(misebin / "mise")
     planted.env["PATH"] = f"{misebin}{os.pathsep}{planted.env['PATH']}"
@@ -871,9 +901,7 @@ def test_the_first_shard_mutates_the_first_package(planted: Planted) -> None:
         " 0 not covered, 0 not viable, 0 excluded\n"
     )
     assert len(planted.calls("gomu")) == 1
-    assert (planted.summary / "go.tsv").read_text(
-        encoding="utf-8"
-    ) == "1/2\t1\t1\t0\t0\twhole\n"
+    assert (planted.summary / "go.tsv").read_text() == "1/2\t1\t1\t0\t0\twhole\n"
 
 
 def test_the_last_shard_mutates_its_packages_and_writes_its_counts(
@@ -896,9 +924,7 @@ def test_the_last_shard_mutates_its_packages_and_writes_its_counts(
         " 0 not covered, 0 not viable, 1 excluded\n"
     )
     assert len(planted.calls("gomu")) == 1
-    assert (planted.summary / "go.tsv").read_text(
-        encoding="utf-8"
-    ) == "2/2\t2\t1\t1\t1\twhole\n"
+    assert (planted.summary / "go.tsv").read_text() == "2/2\t2\t1\t1\t1\twhole\n"
 
 
 @pytest.mark.parametrize("bad", ["0/2", "3/2", "1", "a/2"])
@@ -967,7 +993,7 @@ def test_a_mise_shim_naming_no_binary_is_red(planted: Planted) -> None:
     planted.adopt()
     misebin = planted.tmp / "misebin"
     misebin.mkdir()
-    (misebin / "mise").write_text(MISE_STUB, encoding="utf-8")
+    (misebin / "mise").write_text(MISE_STUB)
     (misebin / "mise").chmod(0o755)
     (misebin / "gomu").symlink_to(misebin / "mise")
     planted.env["PATH"] = f"{misebin}{os.pathsep}{planted.env['PATH']}"
@@ -1017,9 +1043,7 @@ def test_a_shard_holding_no_package_mutates_nothing(planted: Planted) -> None:
     none: list[str] = []
     assert planted.calls("go test") == none
     assert planted.calls("gomu") == none
-    assert (planted.summary / "go.tsv").read_text(
-        encoding="utf-8"
-    ) == "3/3\t0\t0\t0\t0\twhole\n"
+    assert (planted.summary / "go.tsv").read_text() == "3/3\t0\t0\t0\t0\twhole\n"
 
 
 # A package's timeout: ten times its own test time, at least 30 s.
@@ -1056,5 +1080,257 @@ def test_the_generated_marker_counts_only_before_the_package(
 ) -> None:
     """Go's marker, exactly, above the package clause, and nowhere else."""
     path = tmp_path / "x.go"
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text)
     assert mutants_go.generated(path) is want
+
+
+def test_the_leg_reads_the_tree_it_is_handed_from_anywhere(planted: Planted) -> None:
+    """`run` lists and measures its root, with real go first, from any CWD.
+
+    What go test says on stderr is read with its output, never shown on
+    a green run.
+    """
+    planted.adopt()
+    planted.clean_reports()
+    planted.env["PLANT_TEST_NOISE"] = "go: downloading example.com/q v1.0.0"
+    for name, value in planted.env.items():
+        planted.monkeypatch.setenv(name, value)
+    planted.monkeypatch.chdir(planted.tmp)
+    planted.capfd.readouterr()
+    assert mutants_go.run(planted.root, (1, 1)) == 0
+    out, err = planted.capfd.readouterr()
+    assert (out, err) == (measuring() + summary_line((3, 3, 0, 0, 0, 0)), "")
+    go = f"{planted.goroot}/bin/go"
+    assert planted.calls("go list") == [f"go list -f {mutants_go.LISTING} ./..."]
+    assert planted.calls("list sees") == [f"list sees {go} from {planted.root}"]
+    (tested,) = planted.calls("go test")
+    # The profile goes to the leg's own scratch directory, named by tempfile.
+    profile = r"-coverprofile=/\S+/cover\.out"
+    module = re.escape(MODULE)
+    want = rf"go test -vet=off -covermode=set {profile} {module}/a {module}/b"
+    assert re.fullmatch(want, tested), tested
+    assert planted.calls("test sees") == [f"test sees {go} from {planted.root}"]
+
+
+def test_a_report_with_no_results_counts_none(planted: Planted) -> None:
+    """Gomu leaves `results` and `totalMutants` out of an empty report."""
+    planted.adopt()
+    planted.clean_reports()
+    (planted.reports / "a.json").write_text("{}")
+    got = planted.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((1, 1, 0, 0, 0, 0))
+
+
+def test_a_not_viable_mutant_with_no_error_says_so(planted: Planted) -> None:
+    """Gomu leaves `error` out when it has none: nothing named the compiler."""
+    planted.adopt()
+    planted.report("b", ("KILLED", 4, "arithmetic"))
+    mutant: dict[str, object] = {
+        "filePath": f"{planted.root}/a/a.go",
+        "line": 9,
+        "column": 9,
+        "type": "return",
+    }
+    result: dict[str, object] = {"mutant": mutant, "status": "NOT_VIABLE"}
+    report: dict[str, object] = {"totalMutants": 1, "results": [result]}
+    (planted.reports / "a.json").write_text(json.dumps(report))
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: not judged: NOT_VIABLE: a/a.go:9:9 return — not the"
+        " compiler: no error given\n" + RED_TAIL
+    )
+
+
+def test_a_survivor_in_a_file_no_block_covers_is_not_covered(
+    planted: Planted,
+) -> None:
+    """A file the profile never names ran no test at all."""
+    planted.adopt()
+    planted.cover_lines(b=[(3, 5, 1)])
+    planted.report("a", ("SURVIVED", 4, "arithmetic"))
+    planted.report("b", ("KILLED", 4, "arithmetic"))
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stdout == (
+        measuring()
+        + f"{LABEL}: not covered: a/a.go:4:9 arithmetic\n"
+        + summary_line((2, 1, 0, 1, 0, 0))
+    )
+
+
+def test_a_record_of_another_type_at_an_untested_site_names_the_type(
+    records: Records,
+) -> None:
+    """Only a record of the not-covered mutant's own type is told to test."""
+    records.adopt()
+    records.cover_lines(a=[(3, 5, 1), (7, 13, 0)], b=[(3, 5, 1)])
+    records.write("a/a.go", A_GO.replace(IF_LINE, ABOVE))
+    records.survive_at_sign(9, "branch")
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: a/a.go:8: //mutants:equivalent conditional names conditional,"
+        " but what survives here is branch\n" + RED_TAIL
+    )
+
+
+def test_every_record_after_a_used_one_is_still_held(records: Records) -> None:
+    """A record that explained its survivor does not end the reading."""
+    records.adopt()
+    records.write("a/a.go", A_GO.replace(IF_LINE, ABOVE))
+    records.write(
+        "b/b.go",
+        B_GO.replace("x * 2", "x * 2 //mutants:equivalent arithmetic doubling"),
+    )
+    records.survive_at_sign(9)
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: b/b.go:4: //mutants:equivalent arithmetic is stale:"
+        " nothing survives at line 4 — delete it\n" + RED_TAIL
+    )
+
+
+def test_a_bare_mark_names_no_mutator(records: Records) -> None:
+    """The mark with nothing after it explains nothing."""
+    records.adopt()
+    records.write(
+        "a/a.go", A_GO.replace(IF_LINE, "\t//mutants:equivalent\n\tif x < 0 {")
+    )
+    records.survive_at_sign(9)
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: a/a.go:8: //mutants:equivalent names no mutator\n" + RED_TAIL
+    )
+
+
+def test_a_record_in_a_generated_file_is_in_no_mutated_file(
+    records: Records,
+) -> None:
+    """A file out of the population has no mutant to explain."""
+    records.adopt()
+    records.write(
+        "b/b.go",
+        "// Code generated by hand. DO NOT EDIT.\n\n"
+        + B_GO.replace("x * 2", "x * 2 //mutants:equivalent arithmetic doubling"),
+    )
+    records.report("a", ("KILLED", 4, "arithmetic"))
+    got = records.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == (
+        f"{LABEL}: b/b.go:6: //mutants:equivalent is in no mutated file\n" + RED_TAIL
+    )
+
+
+def test_a_mark_outside_a_tracked_go_file_of_the_module_is_not_read(
+    records: Records,
+) -> None:
+    """Vendored code and prose that quote the mark hold no record."""
+    records.adopt()
+    records.clean_reports()
+    (records.tree / "vendor" / "v").mkdir(parents=True)
+    records.write("vendor/v/v.go", "package v // //mutants:equivalent x why\n")
+    records.write("NOTES.md", "//mutants:equivalent conditional quoted here\n")
+    got = records.run_leg()
+    assert (got.returncode, got.stderr) == (0, "")
+    assert got.stdout == measuring() + summary_line((3, 3, 0, 0, 0, 0))
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        (
+            "\t//mutants:equivalent conditional zero takes either branch\n",
+            ("conditional", "zero takes either branch", 3),
+        ),
+        (
+            "\tif x < 0 { //mutants:equivalent branch quoting //mutants:equivalent\n",
+            ("branch", "quoting //mutants:equivalent", 2),
+        ),
+        ("//mutants:equivalent\n", ("", "", 3)),
+        ("//mutants:equivalent  return \t  why  \n", ("return", "why", 3)),
+    ],
+)
+def test_a_record_is_its_type_its_reason_and_its_site(
+    text: str, want: tuple[str, str, int]
+) -> None:
+    """The first word is the type, the rest the reason; code before: own line."""
+    kind, reason, site = want
+    assert mutants_go.records_in("x.go", f"package x\n{text}") == [
+        mutants_go.Record("x.go", 2, site, kind, reason)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("profile", "want"),
+    [
+        (
+            f"mode: set\n{MODULE}/a/a.go:3.14,5.2 1 1\n{MODULE}/a/a.go:7.2,12.16 3 0\n",
+            {"a/a.go": [range(3, 6)]},
+        ),
+        (
+            f"{MODULE}/a/a.go:7.2,12.16 3 0\n{MODULE}/a/a.go:3.14,5.2 1 2\n",
+            {"a/a.go": [range(3, 6)]},
+        ),
+        (f"{MODULE}/root.go:1.1,2.2 1 1\n", {"root.go": [range(1, 3)]}),
+        (f"{MODULE}/a/a b.go:4.1,4.9 1 1\n", {"a/a b.go": [range(4, 5)]}),
+        (
+            f"example.org/other/o.go:1.1,9.1 1 1\n{MODULE}/a/a.go:2.1,3.1 1 1\n",
+            {"a/a.go": [range(2, 4)]},
+        ),
+    ],
+)
+def test_the_profile_is_read_as_lines_a_test_executed(
+    profile: str, want: dict[str, list[range]]
+) -> None:
+    """Each counted block's first to last line, by file from the root.
+
+    A block counted zero, or of a package not in the tree, is dropped,
+    and the next is read; the module's own package lives at the root.
+    """
+    packages = {MODULE: "", f"{MODULE}/a": "a"}
+    assert mutants_go.read_coverage(profile, packages) == want
+
+
+def test_the_listing_is_split_on_tabs_and_sorted(planted: Planted) -> None:
+    """A directory may hold a space: only go's tab separates the fields."""
+    planted.listing.write_text(
+        f"{MODULE}/b\t/r/b c\tb.go\tc.go\n{MODULE}/a\t/r/a\ta.go\n"
+    )
+    env = planted.make_env(**planted.env)
+    tools = go_toolchain.Toolchain(f"{planted.goroot}/bin/go", "", env)
+    assert mutants_go.listing(planted.root, tools) == [
+        mutants_go.Package(f"{MODULE}/a", "/r/a", ("a.go",)),
+        mutants_go.Package(f"{MODULE}/b", "/r/b c", ("b.go", "c.go")),
+    ]
+
+
+def test_help_names_the_command_and_what_it_does(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`belt mutants-go -h` is the leg's own usage."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        mutants_go.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt mutants-go [-h]",
+        "",
+        "Run this shard's Go mutants",
+    ]
+
+
+def test_an_argument_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The leg takes none: the words it is given, not the process's."""
+    monkeypatch.setattr("sys.argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        mutants_go.main(["go"])
+    assert ended.value.code == support.USAGE
+    assert "unrecognized arguments: go" in capfd.readouterr().err
