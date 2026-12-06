@@ -37,10 +37,11 @@ THE INVARIANT (`invariant`). Every crate the publish path builds must
 be compiled by the gate. The publish path's crates are read from the
 stub's own `with:` block — `rust-crate`/`rust-binary` take every member
 except the declared `exclude`, `pgrx-extension` takes
-`extension-crate-dir`, `wasm-npm` takes `crate-dir` — and a crate that the
-publish path builds while the gate holds it out is a finding. That is what
-makes release-lab's blind spot impossible to recreate: the exclusion
-itself becomes the red.
+`extension-crate-dir`, `wasm-npm` takes `crate-dir`, an absent key read
+as publish.yml's default for it — and a crate that the publish path
+builds while the gate holds it out is a finding. That is what makes
+release-lab's blind spot impossible to recreate: the exclusion itself
+becomes the red.
 
 The stub is parsed line by line rather than with a YAML library, the way
 every other belt check that reads a workflow does. The parser is strict:
@@ -61,12 +62,15 @@ from belt.tree import ROOT
 # feature. Anchored both ends so neither can pass.
 MAJOR = re.compile(r"^pg([0-9]+)$")
 
-# The classes whose jobs build crates, and which key names the crate. A
-# class absent from here builds no crate of this workspace's (source
-# archives, images, Go binaries), so it constrains nothing.
+# The classes whose jobs build crates, the key that names the crate's
+# directory, and publish.yml's default for that key: `crate-dir` is the
+# workspace root, and an empty `extension-crate-dir` builds nothing (the
+# extension's build refuses to guess). A class absent from here builds
+# no crate of this workspace's (source archives, images, Go binaries),
+# so it constrains nothing.
 CRATE_CLASSES = {
-    "pgrx-extension": "extension-crate-dir",
-    "wasm-npm": "crate-dir",
+    "pgrx-extension": ("extension-crate-dir", ""),
+    "wasm-npm": ("crate-dir", "."),
 }
 # The classes that build the workspace itself, minus whatever the stub
 # excludes from them.
@@ -253,19 +257,24 @@ def stub_inputs(text: str) -> tuple[dict[str, str], list[str]]:
         about which crates are built.
 
     """
-    wanted = {"classes", "exclude", "pg-majors", *CRATE_CLASSES.values()}
+    wanted = {
+        "classes",
+        "exclude",
+        "pg-majors",
+        *(k for k, _ in CRATE_CLASSES.values()),
+    }
     found: dict[str, str] = {}
     unreadable: list[str] = []
-    inside = False
+    inside = False  # pragma: no mutate -- None is as false: only truth is read
     for raw in text.splitlines():
-        line = raw.split("#", 1)[0].rstrip()
+        line = raw.partition("#")[0].rstrip()
         if not line.strip():
             continue
         if re.match(r"^\s*with:\s*$", line):
             inside = True
             continue
         if inside and not line.startswith((" ", "\t")):
-            inside = False
+            inside = False  # pragma: no mutate -- None is as false: only truth is read
         if not inside:
             continue
         hit = re.match(r"^\s+([a-z0-9-]+):\s*(.*)$", line)
@@ -285,6 +294,18 @@ def stub_inputs(text: str) -> tuple[dict[str, str], list[str]]:
     return found, unreadable
 
 
+def items(inputs: dict[str, str], key: str) -> set[str]:
+    """Read a comma-separated input of the stub as its items.
+
+    Returns:
+        Each item, stripped; none when the stub does not state the key.
+
+    """
+    if key not in inputs:
+        return set()
+    return {item.strip() for item in inputs[key].split(",") if item.strip()}
+
+
 def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
     """Work out which crates of this workspace the publish path builds.
 
@@ -294,16 +315,14 @@ def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
         this workspace.
 
     """
-    classes = {c.strip() for c in inputs.get("classes", "").split(",") if c.strip()}
-    excluded = {c.strip() for c in inputs.get("exclude", "").split(",") if c.strip()}
+    classes = items(inputs, "classes")
     built: set[str] = set()
     if classes & WORKSPACE_CLASSES:
-        built |= {crate.name for crate in surface} - excluded
-    for klass, key in CRATE_CLASSES.items():
-        if klass not in classes:
-            continue
-        want = inputs.get(key, "").strip("/")
-        built |= {crate.name for crate in surface if crate.dir == want}
+        built = {crate.name for crate in surface} - items(inputs, "exclude")
+    for klass, (key, default) in CRATE_CLASSES.items():
+        want = inputs.get(key, default).strip("/")
+        if klass in classes and want:
+            built |= {crate.name for crate in surface if crate.dir == want}
     return built
 
 
@@ -367,10 +386,8 @@ def invariant(
         for crate in surface
         if crate.name in built and crate.name in held
     ]
-    stated = inputs.get("pg-majors", "")
-    extension = "pgrx-extension" in {
-        c.strip() for c in inputs.get("classes", "").split(",")
-    }
+    stated = inputs.get("pg-majors")
+    extension = "pgrx-extension" in items(inputs, "classes")
     if extension and not stated:
         findings.append(
             f"{stub} requests pgrx-extension and states no pg-majors — "

@@ -47,8 +47,10 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, gate_tools, python_runs, selections, typed_std
+from belt.release import caller_pins
 from belt.testing.typed_functools import cache
 from belt.testing.typed_pytest import fixture
+from belt.tracked import tracked as git_tracked
 from tests import support
 
 if TYPE_CHECKING:
@@ -62,7 +64,6 @@ CANON = support.CANON
 # the command's own name, which the launcher sets (findings.task_name,
 # #1934).
 STEP = "gate-tools"
-GIT = support.tool("git")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -121,7 +122,7 @@ def belt(tree: Tree) -> dict[str, object]:
         mise/config.toml, decoded.
 
     """
-    return decoded.load_toml((tree.belt / "config.toml").read_text("utf-8"))
+    return decoded.load_toml((tree.belt / "config.toml").read_bytes())
 
 
 def belt_tasks(tree: Tree) -> Tasks:
@@ -167,7 +168,7 @@ def body(tree: Tree, task: Task) -> str:
     file = task.get("file")
     if isinstance(file, str):
         path = file.replace("{{ env.ORG_BELT_DIR }}", str(tree.belt))
-        return Path(path).read_text("utf-8")
+        return Path(path).read_text()
     run = task.get("run", "")
     if isinstance(run, str):
         return run
@@ -357,7 +358,7 @@ def ran(tree: Tree, name: str, seen: set[str]) -> list[tuple[str, str]]:
 @cache
 def _source(tree: Tree, name: str) -> str:
     home = tree.package if name.endswith(".py") else tree.belt
-    return (home / name).read_text("utf-8")
+    return (home / name).read_text()
 
 
 @cache
@@ -975,7 +976,7 @@ def test_a_list_a_wrapper_runs_is_a_call(plant: support.Plant, tmp_path: Path) -
         {
             "belt/wraps.py": (
                 "import subprocess\n\n\n"
-                "def go(argv):\n    return subprocess.run(argv, check=False)\n\n\n"
+                "def go(argv):\n    return subprocess.run(argv)\n\n\n"
                 'go(["hadolint", "x"])\n'
             ),
         },
@@ -1062,16 +1063,6 @@ def test_jq_the_gate_calls_is_a_pinned_belt_tool() -> None:
     assert jq == providers, f"gate tasks call jq: {callers}"
 
 
-def clean_env(*, env: support.Env) -> dict[str, str]:
-    """Copy the environment without git's repository variables.
-
-    Returns:
-        os.environ minus every `GIT_*` name (#857).
-
-    """
-    return env()
-
-
 def git_tree(files: dict[str, str], *, env: support.Env) -> Path:
     """Plant a git tree with the files tracked.
 
@@ -1082,13 +1073,9 @@ def git_tree(files: dict[str, str], *, env: support.Env) -> Path:
     root = Path(tempfile.mkdtemp(prefix="gate-tools-"))
     for path, text in files.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
-        (root / path).write_text(text, "utf-8")
-    subprocess.run(
-        [GIT, "-C", str(root), "init", "-q"], check=True, env=clean_env(env=env)
-    )
-    subprocess.run(
-        [GIT, "-C", str(root), "add", "-A"], check=True, env=clean_env(env=env)
-    )
+        (root / path).write_text(text)
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True, env=env())
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, env=env())
     return root
 
 
@@ -1099,12 +1086,12 @@ def install(root: Path) -> set[str]:
         The belt keys it names.
 
     """
-    tracked = gate_tools.tracked_files(root)
+    tracked = git_tracked(root=root)
     reasons = gate_tools.needed(
         gate_tools.load_table(),
         tracked,
         gate_tools.caller_text(root, tracked),
-        gate_tools.pinned_names(root),
+        caller_pins.pinned_names(root),
     )
     return {k for k, why in reasons.items() if why.startswith("needed")}
 
@@ -1224,7 +1211,7 @@ def test_the_canon_pins_no_tool_of_its_own() -> None:
     gate would install it for this repository alone; the belt pins
     no language, and the canon pins none either.
     """
-    config = decoded.load_toml((CANON / "mise.toml").read_text("utf-8"))
+    config = decoded.load_toml((CANON / "mise.toml").read_bytes())
     none: dict[str, object] = {}
     assert none == config.get("tools", none), "the canon's mise.toml pins"
 
@@ -1255,7 +1242,7 @@ def test_the_disable_mode(
     )
     env_file = tmp_path / "env"
     env_file.write_text("")
-    for name, value in (clean_env(env=env) | {"GITHUB_ENV": str(env_file)}).items():
+    for name, value in (env() | {"GITHUB_ENV": str(env_file)}).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(sys, "argv", [STEP])
     status = gate_tools.main(["--root", str(root), "disable"])
@@ -1278,7 +1265,7 @@ def test_the_helper_refuses_a_table_out_of_step(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A belt key with no row is refused by name, not left out."""
-    text = (REAL.belt / "gate-tools.toml").read_text("utf-8")
+    text = (REAL.belt / "gate-tools.toml").read_text()
     stub = text.replace('[tools."aqua:hadolint/hadolint"]', "[x]")
     table = belt(tmp_path, stubs={"gate-tools.toml": stub}) / "gate-tools.toml"
     for name, value in (env()).items():
@@ -1288,7 +1275,10 @@ def test_the_helper_refuses_a_table_out_of_step(
     status = gate_tools.main(["--table", str(table), "list"])
     _out, err = capfd.readouterr()
     assert status == 1
-    assert f"::error::{STEP}: aqua:hadolint/hadolint is in one of" in err
+    assert err == (
+        f"::error::{STEP}: aqua:hadolint/hadolint is in one of mise/config.toml's"
+        " [tools] and mise/gate-tools.toml but not the other\n"
+    )
 
 
 class Refusals:
@@ -1309,8 +1299,8 @@ class Refusals:
         """
         tmp = tempfile.mkdtemp(dir=self.tmp)
         table = Path(tmp) / "gate-tools.toml"
-        table.write_text(table_text, encoding="utf-8")
-        (Path(tmp) / "config.toml").write_text(config_text, encoding="utf-8")
+        table.write_text(table_text)
+        (Path(tmp) / "config.toml").write_text(config_text)
         monkeypatch.setenv("MISE_TASK_NAME", "")
         monkeypatch.setenv("ORG_FINDINGS", "")
         monkeypatch.setattr(sys, "argv", [STEP])
@@ -1391,7 +1381,6 @@ def test_a_well_formed_row_decodes() -> None:
         table.write_text(
             '[tools.a]\ntasks = ["lint:a"]\nwhen = []\nfor = ["b"]\n'
             '[tools.b]\nrun = ["b1"]\n',
-            encoding="utf-8",
         )
         got = gate_tools.load_table(table)
     rows: dict[str, gate_tools.Row] = {
@@ -1429,3 +1418,196 @@ def test_a_tool_started_by_its_path_on_path_is_a_call() -> None:
     runs = python_runs.python_code(text)
     want: set[str] = {"shellcheck"}
     assert runs.commands - runs.imports == want
+
+
+def test_quoted_literals_are_blanked_and_a_substitution_kept() -> None:
+    """Single quotes and a plain double quote empty; `"$(...)"` stays."""
+    text = 'a \'b c\' "d" "$(e f)" \\\ng'
+    assert gate_tools.strip_literals(text) == 'a \'\' "" "$(e f)"  \ng'
+
+
+def test_a_call_inside_a_quoted_substitution_is_a_call() -> None:
+    """`"$(jq ...)"` runs jq; a comment naming it after `then` does not."""
+    assert gate_tools.shell_calls('x="$(jq -r .a f)"\n', ["jq"]) == 0
+    assert gate_tools.shell_calls("# lint, then jq\n", ["jq"]) is None
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "hit"),
+    [
+        ("vendor/libX/", "vendor/libX/a.c", True),
+        ("vendor/libX", "vendor/libXY/a.c", False),
+        ("*.Dockerfile", "docker/x.Dockerfile", True),
+    ],
+)
+def test_a_pathspec_matches_as_git_reads_it(
+    pattern: str, path: str, *, hit: bool
+) -> None:
+    """A literal names itself and what is under it; a glob's `*` crosses `/`."""
+    assert gate_tools.matches(pattern, path) is hit
+
+
+def test_every_reason_a_tool_is_or_is_not_needed() -> None:
+    """Each branch of `needed`, word for word, on a planted table."""
+    row = gate_tools.Row
+    table: dict[str, gate_tools.Row] = {
+        "every": row(),
+        "lints": row(when=("*.x",)),
+        "untracked": row(when=("*.q",)),
+        "nothing": row(when=()),
+        "called": row(when=("*.y",), run=("called",)),
+        "pinned": row(when=("*.z",)),
+        "installer": row(when=(), needs=("lints",)),
+        "own": row(when=("*.x",), needs=("every",)),
+    }
+    reasons = gate_tools.needed(table, ["a.x"], "called --go\n", {"pinned"})
+    assert reasons == {
+        "every": "needed: every repository",
+        "lints": "needed: a.x is tracked",
+        "untracked": "not needed: nothing it lints is tracked",
+        "nothing": "not needed: no gate task calls it",
+        "called": "needed: this repository's own tasks call it",
+        "pinned": "needed: this repository pins pinned itself",
+        "installer": "needed: installs lints",
+        "own": "needed: a.x is tracked",
+    }
+
+
+def test_the_callers_own_task_code_is_read_once_each(tmp_path: Path) -> None:
+    """Task bodies, task files, and each file they name, once (#2189).
+
+    A tracked file no task names is not read, nor one that is gone.
+    """
+    files = {
+        "mise.toml": (
+            '[env]\nX = "hadolint"\n[tasks]\nd = "echo d"\n'
+            '[tasks.a]\nrun = "./scripts/a.sh"\n'
+            '[tasks.b]\nrun = ["scripts/b.sh", "echo b"]\n'
+            '[tasks.c]\nfile = "scripts/c.sh"\n'
+        ),
+        "mise-tasks/t": "t ./scripts/gone.sh\n",
+        "scripts/a.sh": "a\n",
+        "scripts/b.sh": "b\n",
+        "scripts/c.sh": "c scripts/b.sh\n",
+        "scripts/unnamed.sh": "never\n",
+    }
+    for path, text in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    tracked = [*files, "scripts/gone.sh"]
+    assert gate_tools.caller_text(tmp_path, tracked) == (
+        "t ./scripts/gone.sh\n"
+        "\necho d\n./scripts/a.sh\nscripts/b.sh\necho b\nscripts/c.sh"
+        "\nc scripts/b.sh\n"
+        "\nb\n"
+        "\na\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "data", "text"),
+    [
+        pytest.param("mise-tasks/x", b"\xff jq\n", "� jq\n", id="a script"),
+        pytest.param(
+            "mise.toml",
+            b'[tasks.a]\nrun = "\xff"\n',
+            '[tasks.a]\nrun = "�"\n',
+            id="a config that is not UTF-8",
+        ),
+        pytest.param("mise.toml", b"[tasks\n", "[tasks\n", id="not TOML"),
+        pytest.param("mise.toml", b"tasks = 1\n", "tasks = 1\n", id="no task table"),
+        pytest.param("mise.toml", b'[env]\nX = "jq"\n', "", id="no tasks"),
+    ],
+)
+def test_what_cannot_be_read_as_tasks_is_searched_as_text(
+    tmp_path: Path, path: str, data: bytes, text: str
+) -> None:
+    """Bytes that are not UTF-8 are replaced; only a task table is narrowed."""
+    (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / path).write_bytes(data)
+    assert gate_tools.caller_text(tmp_path, [path]) == text
+
+
+def test_list_names_the_needed_keys_and_says_why_on_stderr(
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """From the tree it stands in: a pin and the caller's own task count."""
+    root = git_tree(
+        {
+            **WORKFLOW,
+            "go.mod": "module x\n",
+            "mise.toml": (
+                '[tools]\n"github:hadolint/hadolint" = "1"\n'
+                '[tasks.machete]\nrun = "cargo machete"\n'
+            ),
+        },
+        env=env,
+    )
+    for name, value in env().items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "argv", [STEP])
+    status = gate_tools.main(["list"])
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    reasons = err.splitlines()
+    assert (
+        "gate-tools: aqua:hadolint/hadolint: needed: this repository pins"
+        " hadolint itself"
+    ) in reasons
+    assert (
+        "gate-tools: github:bnjbvr/cargo-machete: needed: this repository's own"
+        " tasks call it"
+    ) in reasons
+    needed = [
+        line.removeprefix("gate-tools: ").split(": needed")[0]
+        for line in reasons
+        if ": needed: " in line
+    ]
+    assert out == "\n".join(needed) + "\n"
+    table = gate_tools.load_table()
+    assert reasons == [
+        *reasons[: len(table)],
+        f"gate-tools: {len(needed)} of {len(table)} belt tools needed",
+    ]
+
+
+def test_help_names_the_command_and_its_modes(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command, its options and its two modes."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        gate_tools.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt gate-tools [-h] [--root ROOT] [--table TABLE]"
+            " {list,disable}\n\n"
+            "positional arguments:\n"
+            "  {list,disable}\n\n"
+            "options:\n"
+            "  -h, --help      show this help message and exit\n"
+            "  --root ROOT\n"
+            "  --table TABLE\n"
+        ),
+        "",
+    )
+
+
+def test_a_mode_it_does_not_have_is_a_usage_error(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Argparse's own refusal, its status and its words."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        gate_tools.main(["x"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err == (
+        "usage: belt gate-tools [-h] [--root ROOT] [--table TABLE] {list,disable}\n"
+        "belt gate-tools: error: argument mode: invalid choice: 'x'"
+        " (choose from 'list', 'disable')\n"
+    )

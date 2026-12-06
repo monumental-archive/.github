@@ -12,7 +12,7 @@ skip. Each workflow's first job, `applies`, runs this helper over the
 tracked files (belt/tracked.py) with no toolchain installed, and each
 conditional job carries `if: needs.applies.outputs.<job> == 'true'`, so GitHub skips it
 without starting a runner. The pathspec meaning and the tracked-file
-listing are #1410's (`gate_tools.matches`, `gate_tools.tracked_files`):
+listing are #1410's (`gate_tools.matches`, belt/tracked.py's `tracked`):
 one matcher, not two.
 
 A job applies when:
@@ -58,6 +58,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import coverage_floor, decoded, findings, gate_tools, rust_properties
+from belt.tracked import tracked as git_tracked
 from belt.tree import MISE
 
 TABLE = MISE / "audit-legs.toml"
@@ -402,7 +403,7 @@ def main(argv: list[str]) -> int:
             "", f"{args.table} has no table for {args.workflow}", annotate=True
         )
         return 1
-    tracked = gate_tools.tracked_files(args.root)
+    tracked = git_tracked(root=args.root)
     try:
         reasons, lists = matrices(
             args.workflow, applies(rows, args.root, tracked), args.root, tracked

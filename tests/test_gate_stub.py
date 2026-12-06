@@ -55,8 +55,8 @@ pytestmark = pytest.mark.usefixtures("_task")
 CANON = support.CANON
 BELT = CANON / "mise"
 
-STUB = (CANON / "workflow-templates" / "ci.yml").read_text(encoding="utf-8")
-GATE = (CANON / ".github" / "workflows" / "gate.yml").read_text(encoding="utf-8")
+STUB = (CANON / "workflow-templates" / "ci.yml").read_text()
+GATE = (CANON / ".github" / "workflows" / "gate.yml").read_text()
 
 WANT = (
     "${{ github.event.pull_request.number"
@@ -80,6 +80,20 @@ MESSAGE = (
     "    cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
     "  in: .github/workflows/gate.yml\n"
 )
+
+
+def refused(files: str) -> str:
+    """Build fix:gate-stub's word on callers with no block.
+
+    Returns:
+        It, line for line, naming the files.
+
+    """
+    return (
+        "fix:gate-stub: no top-level concurrency block to rewrite, so none was"
+        " written; add one by hand under the triggers:\n"
+        f"  concurrency:\n  {GROUP}  {CANCEL}  in: {files}\n"
+    )
 
 
 def run(
@@ -111,7 +125,6 @@ def run(
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
@@ -131,7 +144,7 @@ def lint(
     with tempfile.TemporaryDirectory() as tmp:
         flows = Path(tmp) / ".github" / "workflows"
         flows.mkdir(parents=True)
-        (flows / "gate.yml").write_text(workflow, encoding="utf-8")
+        (flows / "gate.yml").write_text(workflow)
         return run(Path(tmp), env=env, track=track, task_run=task_run)
 
 
@@ -164,7 +177,7 @@ def caller(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[str], P
         flows = tmp_path / ".github" / "workflows"
         flows.mkdir(parents=True, exist_ok=True)
         planted = flows / "gate.yml"
-        planted.write_text(workflow, encoding="utf-8")
+        planted.write_text(workflow)
         monkeypatch.chdir(tmp_path)
         return planted
 
@@ -368,7 +381,7 @@ def assert_rewritten(
     gate = caller(workflow)
     status = gate_stub_fix.main([CANON_NAME, ".github/workflows/gate.yml"])
     out, err = capfd.readouterr()
-    after = gate.read_text(encoding="utf-8")
+    after = gate.read_text()
     assert status == 0, err
     assert out == (
         "fix:gate-stub: rewrote the concurrency lines in"
@@ -387,7 +400,7 @@ def test_the_task_body_hands_the_helper_the_canon(
         flows = Path(tmp) / ".github" / "workflows"
         flows.mkdir(parents=True)
         gate = flows / "gate.yml"
-        gate.write_text(planted(GROUP, PRE_1617_GROUP), encoding="utf-8")
+        gate.write_text(planted(GROUP, PRE_1617_GROUP))
         done = run(
             Path(tmp),
             "fix:gate-stub",
@@ -395,7 +408,7 @@ def test_the_task_body_hands_the_helper_the_canon(
             track=track,
             task_run=task_run,
         )
-        after = gate.read_text(encoding="utf-8")
+        after = gate.read_text()
     assert done.returncode == 0, done.stderr
     assert after == STUB
 
@@ -447,7 +460,7 @@ def test_a_trailing_comment_is_kept(
     gate = caller(planted(GROUP, PRE_1617_GROUP.rstrip("\n") + " # x\n"))
     status = gate_stub_fix.main([CANON_NAME, ".github/workflows/gate.yml"])
     _out, err = capfd.readouterr()
-    after = gate.read_text(encoding="utf-8")
+    after = gate.read_text()
     assert status == 0, err
     assert after == STUB.replace(GROUP, GROUP.rstrip("\n") + " # x\n")
 
@@ -460,7 +473,7 @@ def test_a_conforming_stub_is_left_byte_for_byte(
         gate = caller(workflow)
         status = gate_stub_fix.main([CANON_NAME, ".github/workflows/gate.yml"])
         out, err = capfd.readouterr()
-        after = gate.read_text(encoding="utf-8")
+        after = gate.read_text()
         assert status == 0, err
         assert out == "fix:gate-stub: ok\n"
         assert after == workflow
@@ -478,15 +491,52 @@ def test_a_stub_with_no_concurrency_block_is_named_and_left(
     gate = caller(workflow)
     status = gate_stub_fix.main([CANON_NAME, ".github/workflows/gate.yml"])
     out, err = capfd.readouterr()
-    after = gate.read_text(encoding="utf-8")
+    after = gate.read_text()
     assert status == 0, err
     assert after == workflow
     assert not err
-    assert out.startswith(
-        "fix:gate-stub: no top-level concurrency block to rewrite",
-    ), out
-    assert out.endswith("  in: .github/workflows/gate.yml\n"), out
+    assert out == refused(".github/workflows/gate.yml")
     assert lint(after, env=env, track=track, task_run=task_run).returncode == 1
+
+
+def test_every_stub_with_no_block_is_named_once(
+    capfd: pytest.CaptureFixture[str], caller: Callable[[str], Path]
+) -> None:
+    """Two callers with no block: one message naming both, in order."""
+    workflow = planted("concurrency:\n" + GROUP + CANCEL, "")
+    gate = caller(workflow)
+    other = gate.with_name("other.yml")
+    other.write_text(workflow)
+    status = gate_stub_fix.main([
+        CANON_NAME,
+        ".github/workflows/gate.yml",
+        ".github/workflows/other.yml",
+    ])
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out == refused(".github/workflows/gate.yml .github/workflows/other.yml")
+
+
+def test_a_caller_after_one_that_is_not_is_fixed(
+    capfd: pytest.CaptureFixture[str], caller: Callable[[str], Path]
+) -> None:
+    """A workflow that is no gate caller does not end the walk."""
+    gate = caller(planted(GROUP, PRE_1617_GROUP))
+    other = gate.with_name("other.yml")
+    other.write_text("on: push\n")
+    status = gate_stub_fix.main([
+        CANON_NAME,
+        ".github/workflows/other.yml",
+        ".github/workflows/gate.yml",
+    ])
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out == (
+        "fix:gate-stub: rewrote the concurrency lines in"
+        " .github/workflows/gate.yml\nfix:gate-stub: ok\n"
+    )
+    assert gate.read_text() == STUB
+    assert other.read_text() == "on: push\n"
 
 
 def test_a_workflow_that_is_not_a_gate_caller_is_not_touched(
@@ -500,6 +550,149 @@ def test_a_workflow_that_is_not_a_gate_caller_is_not_touched(
     gate = caller(other)
     status = gate_stub_fix.main([CANON_NAME, ".github/workflows/gate.yml"])
     _out, err = capfd.readouterr()
-    after = gate.read_text(encoding="utf-8")
+    after = gate.read_text()
     assert status == 0, err
     assert after == other
+
+
+# A block whose lines the lint takes, in forms other than the wanted ones:
+# the key inside another group, and a cancel line with trailing blanks.
+OTHER_FORMS = (
+    "concurrency:\n"
+    "  group: ci-${{ " + gate_stub_fix.KEY + " }}\n"
+    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }} \t\n"
+)
+# The fixer reads a line as its lint does (#2496): a group whose key is
+# only in its comment passes, and a cancel spaced apart does not.
+KEY_IN_COMMENT = "concurrency:\n  group: x # " + gate_stub_fix.KEY + "\n" + CANCEL
+TAB_GROUP = GROUP.replace("  ", "\t", 1)
+TAB_CANCEL = CANCEL.replace("  ", "\t", 1)
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        pytest.param(
+            "on: push\nconcurrency:\njobs: {}\n",
+            "on: push\nconcurrency:\n" + GROUP + CANCEL + "jobs: {}\n",
+            id="an empty block gets both lines",
+        ),
+        pytest.param(
+            "concurrency:\n\njobs: {}\n",
+            "concurrency:\n" + GROUP + CANCEL + "\njobs: {}\n",
+            id="before the blank lines that end it",
+        ),
+        pytest.param(
+            "concurrency:\n" + GROUP.rstrip("\n"),
+            "concurrency:\n" + GROUP + CANCEL,
+            id="at the end of a file with no last newline",
+        ),
+        pytest.param(
+            "concurrency:\n" + GROUP + "  cancel-in-progress: true",
+            "concurrency:\n" + GROUP + CANCEL,
+            id="a rewritten last line gets its newline",
+        ),
+        pytest.param(
+            "concurrency:\n" + CANCEL + "jobs: {}\n",
+            "concurrency:\n" + CANCEL + GROUP + "jobs: {}\n",
+            id="a missing group alone",
+        ),
+        pytest.param(
+            "concurrency:\n\t# why\n\tgroup: x\n\n\tcancel-in-progress: true # c\n"
+            "jobs: {}\n",
+            "concurrency:\n\t# why\n"
+            + TAB_GROUP
+            + "\n"
+            + TAB_CANCEL.replace("\n", " # c\n")
+            + "jobs: {}\n",
+            id="a tab indent, a comment and a blank line inside",
+        ),
+        pytest.param(OTHER_FORMS, OTHER_FORMS, id="right lines in another form"),
+        pytest.param(KEY_IN_COMMENT, KEY_IN_COMMENT, id="the key in a comment"),
+        pytest.param(
+            "concurrency:\n" + GROUP + CANCEL.replace(": ", ":   "),
+            "concurrency:\n" + GROUP + CANCEL,
+            id="a cancel spaced apart",
+        ),
+        pytest.param(
+            "env:\n  group: x\nconcurrency:\n" + GROUP + CANCEL,
+            "env:\n  group: x\nconcurrency:\n" + GROUP + CANCEL,
+            id="a group line above the block is not the block's",
+        ),
+    ],
+)
+def test_the_block_is_rewritten_and_nothing_else(text: str, want: str) -> None:
+    """Each row's block, to the byte (#1617)."""
+    assert gate_stub_fix.fix(text) == want
+
+
+def test_the_fixer_help_names_it_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command, what it does and its arguments."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        gate_stub_fix.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt gate-stub-fix [-h] OWNER/REPO [WORKFLOW ...]\n\n"
+            "Fix every gate caller named on the command line\n\n"
+            "positional arguments:\n"
+            "  OWNER/REPO\n"
+            "  WORKFLOW\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        pytest.param(
+            [],
+            "the following arguments are required: OWNER/REPO",
+            id="nothing",
+        ),
+        pytest.param(
+            ["owner/", "x"],
+            "argument OWNER/REPO: 'owner/' is not OWNER/REPO",
+            id="half a canon",
+        ),
+    ],
+)
+def test_the_fixer_refuses_a_bad_call(
+    argv: list[str],
+    error: str,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No canon, or half a canon: argparse's exit 2, its usage and error."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        gate_stub_fix.main(argv)
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err == (
+        "usage: belt gate-stub-fix [-h] OWNER/REPO [WORKFLOW ...]\n"
+        f"belt gate-stub-fix: error: {error}\n"
+    )
+
+
+def test_a_caller_is_read_as_the_lint_reads_it(
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    track: support.Track,
+    caller: Callable[[str], Path],
+    task_run: support.TaskRunner,
+) -> None:
+    """A form feed after `uses:` is a blank to the lint, so to the fixer (#2496)."""
+    workflow = planted(GROUP, PRE_1617_GROUP).replace("uses: ", "uses:\f")
+    assert lint(workflow, env=env, track=track, task_run=task_run).returncode == 1
+    gate = caller(workflow)
+    status = gate_stub_fix.main([CANON_NAME, ".github/workflows/gate.yml"])
+    _out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert gate.read_text() == STUB.replace("uses: ", "uses:\f")

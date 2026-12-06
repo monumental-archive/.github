@@ -23,7 +23,6 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-GIT = support.tool("git")
 SH = support.tool("sh")
 CAT = support.tool("cat")
 TASK = "lint:gate-surface"
@@ -96,20 +95,21 @@ class Tree:
         """Write a file and stage it."""
         path = self.dir / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-        subprocess.run([GIT, "add", "--", name], cwd=self.dir, env=self.env, check=True)
+        path.write_text(text)
+        subprocess.run(
+            ["git", "add", "--", name], cwd=self.dir, env=self.env, check=True
+        )
 
     def cargo(self, document: str, status: int = 0) -> None:
         """Plant a `cargo` that prints this document and exits this status.
 
         It records its arguments beside itself, for the row to read.
         """
-        (self.bin / "metadata.json").write_text(document, encoding="utf-8")
+        (self.bin / "metadata.json").write_text(document)
         script = self.bin / "cargo"
         script.write_text(
             f'#!{SH}\nprintf "%s\\n" "$*" > "{self.bin}/argv"\n'
             f'{CAT} "{self.bin}/metadata.json"\nexit {status}\n',
-            encoding="utf-8",
         )
         script.chmod(0o755)
 
@@ -120,7 +120,7 @@ class Tree:
             Its arguments, space-joined.
 
         """
-        return (self.bin / "argv").read_text(encoding="utf-8").strip()
+        return (self.bin / "argv").read_text().strip()
 
 
 @fixture
@@ -148,7 +148,7 @@ def tree(
     monkeypatch.delenv("CLIPPY_EXCLUDE", raising=False)
     monkeypatch.chdir(root)
     as_task(TASK)
-    subprocess.run([GIT, "init", "-q"], cwd=root, env=planted.env, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
     planted.track(".github/workflows/publish.yml", STUB)
     planted.track("Cargo.toml")
     return planted
@@ -220,3 +220,23 @@ def test_no_cargo_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """A tracked manifest and no cargo is a broken toolchain, never a skip."""
     assert not (tree.bin / "cargo").exists()
     assert judged(capfd) == (1, "", NO_CARGO)
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and the first line of its docstring."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        gate_surface_lint.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt gate-surface-lint [-h]\n\n"
+            "lint:gate-surface: every crate the publish path builds is compiled"
+            " by the gate.\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )
