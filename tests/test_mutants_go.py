@@ -1300,7 +1300,7 @@ def test_the_listing_is_split_on_tabs_and_sorted(planted: Planted) -> None:
     planted.listing.write_text(
         f"{MODULE}/b\t/r/b c\tb.go\tc.go\n{MODULE}/a\t/r/a\ta.go\n"
     )
-    env = os.environ | planted.env
+    env = planted.make_env(**planted.env)
     tools = go_toolchain.Toolchain(f"{planted.goroot}/bin/go", "", env)
     assert mutants_go.listing(planted.root, tools) == [
         mutants_go.Package(f"{MODULE}/a", "/r/a", ("a.go",)),
