@@ -7,9 +7,9 @@ skips, a clean tree, an unmarked declaration (excused by a file-level
 default, or by nothing calling its workflow), an unforwarded universal
 input and secret, `secrets: inherit`, a discretionary marker, a marker
 on a later line of its declaration, the end of a declaration at a
-sibling key, a job named `workflow_call`, and an unreadable file. Two
-rows run the task's own file in a tracked tree: the skip, and a red
-end to end.
+sibling key, a job named `workflow_call`, and an unreadable file,
+alone and before readable ones it does not hide. Two rows run the
+task's own file in a tracked tree: the skip, and a red end to end.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -299,6 +299,21 @@ def test_an_unreadable_file_is_red_by_name(tree: Tree) -> None:
     _out, err = tree.capfd.readouterr()
     assert status == input_forwarding.EXIT_RED
     assert err == f"{TASK}: {WF}/gone.yml: cannot be read: No such file or directory\n"
+
+
+def test_an_unreadable_file_does_not_hide_the_rest(tree: Tree) -> None:
+    """A missing workflow is named, and the readable ones are judged."""
+    names = tree.plant({
+        "callee.yml": callee(UNIVERSAL_A),
+        "caller.yml": caller(),
+    })
+    status = input_forwarding.main([f"{WF}/gone.yml", *names])
+    out, err = tree.capfd.readouterr()
+    want = [
+        f"{TASK}: {WF}/gone.yml: cannot be read: No such file or directory",
+        unforwarded("caller.yml", "call", "input", "a", "callee.yml"),
+    ]
+    assert (status, out, err.splitlines()) == (input_forwarding.EXIT_RED, "", want)
 
 
 def run_task(
