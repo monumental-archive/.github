@@ -497,15 +497,18 @@ def test_the_secret_scan_is_gitleaks_alone() -> None:
         "useValidTestTitle",
         "noExcessiveStatementsPerFunction",
         "noMapSpread",
+        "useEarlyContinue",
     ],
 )
 def test_a_nursery_rule_whose_only_fix_is_worse_code_is_off(rule: str) -> None:
-    """Four nursery rules the org's one JS/TS tree cannot meet well (#2562).
+    """Five nursery rules the org's one JS/TS tree cannot meet well.
 
     `noNull` denies the `null` that SQL and JSON carry;
     `useValidTestTitle` refuses the title `useDescribeFunctionTitle`
     demands; `noExcessiveStatementsPerFunction` counts highest a flat
-    list of named steps; `noMapSpread`'s remedy mutates the input.
+    list of named steps; `noMapSpread`'s remedy mutates the input
+    (#2562). `useEarlyContinue`'s remedy is the `continue` that the
+    preset's `style/noContinue` reports (#2564).
     """
     assert rule_setting("nursery", rule) == "off"
 
