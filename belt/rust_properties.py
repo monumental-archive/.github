@@ -102,24 +102,24 @@ def versions(path: Path) -> list[str]:
     return found
 
 
-def locked(root: Path, files: list[str]) -> list[tuple[str, str]]:
+def locked(root: Path, files: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
     """Read every proptest the lock files hold.
 
     Returns:
-        (file, version) for each, in the order given.
-
-    Raises:
-        UndecodableError: a file will not decode; the text names it.
+        (file, version) for each, in the order given, and a line naming
+        each file that would not read or decode.
 
     """
-    out: list[tuple[str, str]] = []
+    pins: list[tuple[str, str]] = []
+    unreadable: list[str] = []
     for name in files:
         try:
-            out += [(name, v) for v in versions(root / name)]
+            pins += [(name, v) for v in versions(root / name)]
         except decoded.UndecodableError as err:
-            msg = f"{name}: {err}"
-            raise decoded.UndecodableError(msg) from None
-    return out
+            unreadable.append(f"{name}: {err}")
+        except OSError as err:
+            unreadable.append(str(err))
+    return pins, unreadable
 
 
 def locks_proptest(root: Path, tracked: list[str]) -> bool:
@@ -133,10 +133,8 @@ def locks_proptest(root: Path, tracked: list[str]) -> bool:
         True when one does, or one cannot be read.
 
     """
-    try:
-        return bool(locked(root, lockfiles(tracked)))
-    except decoded.UndecodableError, OSError:
-        return True
+    pins, unreadable = locked(root, lockfiles(tracked))
+    return bool(pins or unreadable)
 
 
 def below_minimum(version: str) -> bool:
@@ -200,9 +198,11 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
 
     Returns:
         The `test` task's status; 1 with no `test` task or a mise that
-        cannot list the tasks, 2 on a seed proptest would not read.
+        cannot list the tasks, 2 on a seed proptest would not read,
+        either of those or both said before anything runs.
 
     """
+    red = 0
     # The properties run inside the repository's own `test` task: with
     # none, nothing runs them, and a green audit would say nothing.
     mise = shutil.which("mise")
@@ -210,27 +210,30 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
         defined = mise is not None and "test" in mise_tasks.tasks(mise)
     except mise_tasks.MiseUnanswerableError as err:
         findings.finding("", str(err))
-        return 1
-    if mise is None or not defined:
-        files = " ".join(sorted({name for name, _ in pins}))
-        findings.finding(
-            "",
-            f"{files} locks proptest, but the repository defines no test task —",
-            [
-                (
-                    "nothing runs its properties; the gate's and this run's seed"
-                    " reach proptest through mise run test"
-                )
-            ],
-        )
-        return 1
+        red = 1
+    else:
+        if not defined:
+            files = " ".join(sorted({name for name, _ in pins}))
+            findings.finding(
+                "",
+                f"{files} locks proptest, but the repository defines no test task —",
+                [
+                    (
+                        "nothing runs its properties; the gate's and this run's"
+                        " seed reach proptest through mise run test"
+                    )
+                ],
+            )
+            red = 1
     given = os.environ.get("ORG_PROPERTY_SEED", "")
     chosen = seed(given)
     if chosen is None:
         findings.finding(
             "", f"ORG_PROPERTY_SEED must be an integer from 0 to 2^64-1, got '{given}'"
         )
-        return EXIT_USAGE
+        red = EXIT_USAGE
+    if red or mise is None or chosen is None:
+        return red
     print(f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})", flush=True)
     status = subprocess.run(
         [mise, "run", "test"],
@@ -277,14 +280,14 @@ def main(argv: list[str]) -> int:
     label = LABELS[args.profile]
     # The task this reports for, where mise named none (#1934).
     os.environ.setdefault("MISE_TASK_NAME", label)
-    try:
-        pins = locked(Path.cwd(), lockfiles(selections.selected("cargo-locks")))
-    except (decoded.UndecodableError, OSError) as err:
-        findings.finding("", "a tracked Cargo.lock could not be read:", [str(err)])
-        return 1
+    pins, unreadable = locked(Path.cwd(), lockfiles(selections.selected("cargo-locks")))
+    red = 0
+    if unreadable:
+        findings.finding("", "a tracked Cargo.lock could not be read:", unreadable)
+        red = 1
     if not pins:
-        print(f"{label}: no tracked Cargo.lock locks proptest, skipped")
-        return 0
-    if args.profile == "lint":
-        return lint(label, pins)
-    return audit(label, pins)
+        if not red:
+            print(f"{label}: no tracked Cargo.lock locks proptest, skipped")
+        return red
+    status = lint(label, pins) if args.profile == "lint" else audit(label, pins)
+    return status or red
