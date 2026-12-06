@@ -19,6 +19,11 @@ what biome ships, so this reads it: network, an audit, never the gate.
   with a table at TABLE, a domain it does not name: red, each listed;
   otherwise the count of nursery rules, all named.
 
+Past the version and the schema's definitions, nothing stops at a
+finding: the config's half and the table's half each run, and every
+finding is said before the one red (#2500). A table row of the wrong
+shape stops only the check of domains against the table.
+
 Usage:
   belt biome-rules CONFIG TABLE
 
@@ -181,25 +186,24 @@ class Args(argparse.Namespace):
     table: Path
 
 
-def judge(version: str, schema: bytes, args: Args) -> int:
-    """Hold the schema against the config and the table.
-
-    A schema or config this does not read raises decoded's
-    UndecodableError, and a malformed table row biome_domains'
-    TableError, for the caller to record.
+def nursery_named(version: str, defs: dict[str, object], config: Path) -> bool:
+    """Hold the schema's nursery rules against the org config.
 
     Returns:
-        0 when every rule and domain is named, EXIT_RED otherwise.
+        True when a nursery rule is unnamed, or the schema's nursery or
+        the config is not one this reads, its finding written.
 
     """
-    task = findings.task_name()
-    defs = definitions(schema)
-    upstream = shipped_rules(defs)
-    named = named_rules(
-        args.config.read_text(
-            encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+    try:
+        upstream = shipped_rules(defs)
+        named = named_rules(
+            config.read_text(
+                encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
+            )
         )
-    )
+    except decoded.UndecodableError as err:
+        findings.finding("", f"biome {version}: {err}")
+        return True
     missing = [rule for rule in upstream if rule not in named]
     if missing:
         findings.finding(
@@ -207,27 +211,71 @@ def judge(version: str, schema: bytes, args: Args) -> int:
             f"biome {version} has nursery rules the org config does not name:",
             [*missing, *RULES_ADVICE],
         )
-        return EXIT_RED
-    if args.table.is_file():
-        recorded = {row.name for row in biome_domains.domains(args.table)}
+    return bool(missing)
+
+
+def domains_named(version: str, defs: dict[str, object], table: Path) -> bool:
+    """Hold the domains the schema's rules carry against the table.
+
+    A rule biome cannot explain carries no domain, so it is said before
+    the table is read, and the table is still held against the rest.
+
+    Returns:
+        True when the schema's groups are not ones this reads, a rule
+        is unexplained, a table row is malformed or a domain unnamed,
+        each finding written.
+
+    """
+    try:
         carried, unknown = carried_domains(shipped_rules_everywhere(defs))
-        if unknown:
-            findings.finding(
-                "",
-                f"biome {version} cannot explain rules its own schema names:",
-                unknown,
-            )
-            return EXIT_RED
-        unnamed = [d for d in carried if d not in recorded]
-        if unnamed:
-            findings.finding(
-                "",
-                f"biome {version} has rule domains the org table does not name:",
-                [*unnamed, *DOMAINS_ADVICE],
-            )
-            return EXIT_RED
+    except decoded.UndecodableError as err:
+        findings.finding("", f"biome {version}: {err}")
+        return True
+    if unknown:
+        findings.finding(
+            "",
+            f"biome {version} cannot explain rules its own schema names:",
+            unknown,
+        )
+    try:
+        recorded = {row.name for row in biome_domains.domains(table)}
+    except biome_domains.TableError as err:
+        findings.finding("", str(err))
+        return True
+    unnamed = [d for d in carried if d not in recorded]
+    if unnamed:
+        findings.finding(
+            "",
+            f"biome {version} has rule domains the org table does not name:",
+            [*unnamed, *DOMAINS_ADVICE],
+        )
+    return bool(unknown or unnamed)
+
+
+def judge(version: str, schema: bytes, args: Args) -> int:
+    """Hold the schema against the config and, when there is one, the table.
+
+    The two halves need only the schema's definitions, so both run and
+    every finding is said before the one red (#2500).
+
+    Returns:
+        0 when every rule and domain is named, EXIT_RED otherwise.
+
+    """
+    task = findings.task_name()
+    try:
+        defs = definitions(schema)
+    except decoded.UndecodableError as err:
+        findings.finding("", f"biome {version}: {err}")
+        return EXIT_RED
+    red = nursery_named(version, defs, args.config)
+    if args.table.is_file():
+        red = domains_named(version, defs, args.table) or red
+    if red:
+        return EXIT_RED
     print(
-        f"{task}: all {len(upstream)} nursery rules of {version} are named", flush=True
+        f"{task}: all {len(shipped_rules(defs))} nursery rules of {version} are named",
+        flush=True,
     )
     return 0
 
@@ -263,11 +311,4 @@ def main(argv: list[str]) -> int:
     if schema is None:
         print(f"{task}: schema for {version} unreachable, skipped", flush=True)
         return 0
-    try:
-        return judge(version, schema, args)
-    except decoded.UndecodableError as err:
-        findings.finding("", f"biome {version}: {err}")
-        return EXIT_RED
-    except biome_domains.TableError as err:
-        findings.finding("", str(err))
-        return EXIT_RED
+    return judge(version, schema, args)
