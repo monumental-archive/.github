@@ -125,6 +125,12 @@ it and never will; see the entry below.
   `ORG_SQL_KEYWORD_COLUMNS` in `mise.toml` `[env]`, and the belt
   composes them onto the delivered config as RF04's `ignore_words`
 
+- `CLAUDE.md` — points a repository's sessions at the org's code
+  standard, `CONTRIBUTING.md`'s "Code standard" and "Testing standard"
+  in this repository, and never copies it (#2486). A session reads its
+  own repository's `CLAUDE.md`, not the canon's, so the pointer is how
+  it learns the standard; the repository's own guidance goes below it
+
 - `mise.toml` — repo-specific tools/tasks; the belt arrives through the
   `.config/mise/` link, so a repository tracks nothing there
 
