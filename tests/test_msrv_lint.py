@@ -52,6 +52,8 @@ UNREGISTERED_CALLS = 6
 REMEDY_CALLS = 7
 SAID_FOR_A_RED_ROOT = 2
 SAID_FOR_TWO_ROOTS = 3
+# What the mise stub exits with for a planted failure.
+MISE_FAILED = 3
 
 BELT = support.MISE
 TASK = "lint:msrv"
@@ -440,20 +442,32 @@ def test_an_extension_the_plan_never_compiles_registers_nothing(
 def test_a_red_compile_says_the_rule_and_keeps_cargos_status(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """msrv_plan.py's finding for the group, cargo's 101, and nothing after."""
-    planted.plant(PLAIN, planned_as(CHECK, CHECK))
+    """msrv_plan.py's finding for each red group, every group compiled.
+
+    No group reads another's result, so a red one stops none after it:
+    two red groups say two remedies, and the status is cargo's 101.
+    """
+    later = msrv_plan.Check("1.90.0", ("other@0.1.0",), None)
+    planted.plant(PLAIN, planned_as(CHECK, later))
     planted.env["PLANT_FAIL"] = "cargo-check"
     planted.enter(monkeypatch)
     status = msrv_lint.main([])
     captured = capfd.readouterr()
     said, err = captured.out.splitlines(), captured.err.splitlines()
     assert status == support.CARGO_FAILED
-    failed = "failed 1.85.0 plain@0.1.0 other@0.1.0 --root Cargo.toml"
-    assert failed == planted.logged()[-1]
-    assert len(planted.logged()) == REMEDY_CALLS
-    compiling = lines("lint:msrv: compiling at 1.85.0: plain@0.1.0 other@0.1.0")
+    failed = [line for line in planted.logged() if line.startswith("failed")]
+    assert failed == [
+        "failed 1.85.0 plain@0.1.0 other@0.1.0 --root Cargo.toml",
+        "failed 1.90.0 other@0.1.0 --root Cargo.toml",
+    ]
+    assert len(planted.logged()) == REMEDY_CALLS + 2
+    compiling = lines(
+        "lint:msrv: compiling at 1.85.0: plain@0.1.0 other@0.1.0",
+        "lint:msrv: compiling at 1.90.0: other@0.1.0",
+    )
     assert compiling == said
-    assert lines("lint:msrv: remedy for 1.85.0") == err
+    remedies = lines("lint:msrv: remedy for 1.85.0", "lint:msrv: remedy for 1.90.0")
+    assert remedies == err
 
 
 def test_no_cargo_is_red(
@@ -485,6 +499,24 @@ def test_no_mise_is_red(
     assert (status, said) == (1, NONE)
     missing = "lint:msrv: mise missing — the toolchain pins this reads are mise's"
     assert lines(missing) == err
+    assert planted.logged() == NONE
+
+
+def test_no_cargo_and_no_mise_are_both_said(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Neither tool needs the other: both findings, then red once."""
+    (planted.bins / "cargo").unlink()
+    (planted.bins / "mise").unlink()
+    planted.env["PATH"] = str(planted.bins)
+    planted.enter(monkeypatch)
+    status = msrv_lint.main([])
+    captured = capfd.readouterr()
+    said, err = captured.out.splitlines(), captured.err.splitlines()
+    assert (status, said) == (1, NONE)
+    no_cargo = "lint:msrv: Cargo.toml present but cargo missing — pin rust in mise.toml"
+    no_mise = "lint:msrv: mise missing — the toolchain pins this reads are mise's"
+    assert lines(no_cargo, no_mise) == err
     assert planted.logged() == NONE
 
 
@@ -608,12 +640,21 @@ def test_the_count_covers_every_root(
 def test_a_tree_whose_roots_cannot_be_named_is_red(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """rust_workspaces.resolved said why: status 1, and nothing run."""
+    """rust_workspaces.resolved said why: status 1, no workspace run.
+
+    The pins are still read, since they do not need the roots; a run
+    whose pins also fail ends with mise's status.
+    """
     planted.enter(monkeypatch, roots=None)
     status = msrv_lint.main([])
     said = capfd.readouterr().out.splitlines()
     assert (status, said) == (1, NONE)
-    assert planted.logged() == NONE
+    assert planted.logged() == [PINS]
+    planted.log.write_text("", encoding="utf-8")
+    planted.env["PLANT_FAIL"] = "mise-rust"
+    planted.enter(monkeypatch, roots=None)
+    assert msrv_lint.main([]) == MISE_FAILED
+    assert planted.logged() == [PINS]
 
 
 class Fuzzing(Planted):
@@ -776,7 +817,7 @@ def test_the_body_starts_the_helper_which_exits_with_its_status(
     env: support.Env,
     task_run: support.TaskRunner,
 ) -> None:
-    """A tracked Cargo.toml and no cargo: the helper's finding and its 1."""
+    """A tracked Cargo.toml, no cargo and no mise: both findings and 1."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         subprocess.run([GIT, "init", "-q", tmp], check=True, env=env())
@@ -793,5 +834,5 @@ def test_the_body_starts_the_helper_which_exits_with_its_status(
             "ORG_FINDINGS": "",
         }
         done = run_body(tree, overrides, env=env, task_run=task_run)
-    want = f"lint:msrv: {rust_task.NO_CARGO}\n"
+    want = f"lint:msrv: {rust_task.NO_CARGO}\nlint:msrv: {msrv_lint.NO_MISE}\n"
     assert (1, "", want) == (done.returncode, done.stdout, done.stderr)
