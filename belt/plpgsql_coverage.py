@@ -433,11 +433,23 @@ def suppressions_in(source: str) -> tuple[Suppression, ...]:
         options = required(found_options, "options") if found_options else None
         if options is None or not suppresses(options):
             continue
-        above = lines[index - 1].strip() if index else ""
-        said = above.removeprefix("--").strip() if above.startswith("--") else ""
-        reason = said if said and OPTIONS.search(above) is None else None
+        reason = comment(lines[index - 1]) if index else None
         found.append(Suppression(index + 1, options.strip(), reason))
     return tuple(found)
+
+
+def comment(line: str) -> str | None:
+    """Read the reason a comment line gives for the suppression below it.
+
+    Returns:
+        The comment's text, or None when the line is no comment, says
+        nothing, or is an options line itself.
+
+    """
+    said = line.strip()
+    if not said.startswith("--") or OPTIONS.search(said):
+        return None
+    return said.removeprefix("--").strip() or None
 
 
 def read_source(client: tuple[str, ...], conninfo: str, oid: str) -> str:
@@ -581,7 +593,7 @@ def encode(report: Report | Failed) -> str:
     return json.dumps(document, indent=2) + "\n"
 
 
-def collect(conninfo: str, client: tuple[str, ...] = PSQL) -> int:
+def collect(conninfo: str, client: tuple[str, ...]) -> int:
     """Write the report the teardown owes, beside every other database's.
 
     The file is created exclusively under a fresh name in the directory
@@ -592,7 +604,7 @@ def collect(conninfo: str, client: tuple[str, ...] = PSQL) -> int:
         0 once the report is written; 1 when there is nowhere to write it.
 
     """
-    target = os.environ.get(ENV, "")
+    target = os.environ.get(ENV)
     if not target:
         findings.finding(
             "", f"{ENV} is not set — the leg sets it; call collect only then"
@@ -659,13 +671,12 @@ def fraction_field(document: dict[str, object], key: str, where: str) -> Decimal
         NotAReportError: the field is not decimal text from 0 to 1.
 
     """
-    text = text_field(document, key, where)
+    msg = f"{where}: '{key}' is not a fraction from 0 to 1"
     try:
-        value = Decimal(text)
-    except InvalidOperation:
-        value = Decimal(-1)
+        value = Decimal(text_field(document, key, where))
+    except InvalidOperation as exc:
+        raise NotAReportError(msg) from exc
     if not value.is_finite() or not 0 <= value <= 1:
-        msg = f"{where}: '{key}' is not a fraction from 0 to 1"
         raise NotAReportError(msg)
     return value
 
@@ -846,11 +857,26 @@ def branch_total(readings: list[Reading]) -> Decimal | None:
         The weighted fraction, or None when no function has a branch.
 
     """
-    branching = [f for f in readings if not f.branch_free]
-    weight = sum(f.statement_count for f in branching)
+    return weighted([
+        (f.branches, f.statement_count) for f in readings if not f.branch_free
+    ])
+
+
+def weighted(fractions: list[tuple[Decimal, int]]) -> Decimal | None:
+    """Weight each fraction by its function's statement count.
+
+    Returns:
+        The weighted fraction, or None when there is no statement to
+        weight by.
+
+    """
+    weight = sum(count for _, count in fractions)
     if weight == 0:
         return None
-    covered = sum((f.branches * f.statement_count for f in branching), Decimal(0))
+    covered = sum(
+        (fraction * count for fraction, count in fractions),
+        Decimal(0),  # pragma: no mutate -- mypy's Decimal type; the sum is never empty
+    )
     return covered / weight
 
 
@@ -922,20 +948,6 @@ def unclean(report: Report) -> list[str]:
         for u in f.suppressions
         if u.reason is None
     )
-    return lines
-
-
-def refusals(report: Report | Failed) -> list[str]:
-    """Name every reason the report cannot become a measurement.
-
-    Returns:
-        The refusal lines, empty when the report is a measurement: each a
-        finding about the plpgsql leg.
-
-    """
-    lines = unmeasured(report)
-    if isinstance(report, Report):
-        lines.extend(unclean(report))
     return lines
 
 
@@ -1055,15 +1067,13 @@ def read_reports(paths: list[Path]) -> list[Report | Failed] | None:
 
     """
     decoded: list[Report | Failed] = []
-    bad = False
     for path in paths:
         which = "the report" if len(paths) == 1 else f"the report {path.name}"
         try:
             decoded.append(decode(path.read_bytes()))
         except NotAReportError as exc:
             findings.finding(LEG, f"{which} is not a coverage report: {exc}")
-            bad = True
-    return None if bad else decoded
+    return decoded if len(decoded) == len(paths) else None
 
 
 def one_database(label: str, readings: list[Reading]) -> Decimal | None:
@@ -1111,14 +1121,9 @@ def many_databases(label: str, merged: list[Merged]) -> Decimal | None:
             f" branches {branches}",
             file=sys.stderr,
         )
-    branching = [m for m in merged if not m.branch_free]
-    weight = sum(m.statement_count for m in branching)
-    if weight == 0:
-        return None
-    covered = sum(
-        (m.highest_branches * m.statement_count for m in branching), Decimal(0)
-    )
-    return covered / weight
+    return weighted([
+        (m.highest_branches, m.statement_count) for m in merged if not m.branch_free
+    ])
 
 
 def once(lines: Iterable[str]) -> list[str]:
@@ -1141,21 +1146,20 @@ def judged(decoded: list[Report | Failed]) -> tuple[list[Merged], list[str]]:
     """Merge the reports, after every reason they cannot be merged.
 
     Returns:
-        The merged functions (none once there is a refusal), and every
-        refusal, each named once however many databases repeat it.
+        The merged functions, and every refusal, each named once however
+        many databases repeat it. The functions are a measurement only
+        when there is no refusal.
 
     """
     reports = [r for r in decoded if isinstance(r, Report)]
-    lines = [x for r in decoded for x in unmeasured(r)]
-    lines.extend(x for r in reports for x in unclean(r))
-    merged: list[Merged] = []
-    if not lines:
-        merged, differ = merge(reports)
-        lines.extend(differ)
-        if not differ:
-            lines.extend(unrun(merged, len(reports)))
-    lines = once(lines)
-    return ([] if lines else merged), lines
+    unread = [x for r in decoded for x in unmeasured(r)]
+    unread.extend(x for r in reports for x in unclean(r))
+    if unread:
+        return [], once(unread)
+    merged, differ = merge(reports)
+    if differ:
+        return merged, differ
+    return merged, unrun(merged, len(reports))
 
 
 def branch_words(branched: Decimal | None, databases: int) -> str:
@@ -1192,9 +1196,10 @@ def totalled(label: str, reports: list[Report], merged: list[Merged]) -> list[st
         branched = many_databases(label, merged)
     executed = sum(m.executed for m in merged)
     statements = sum(m.statement_count for m in merged)
-    stmt_pct = (
-        percent(Decimal(executed) / Decimal(statements)) if statements else "0.00"
-    )
+    # Never 0: leg_lines returns before this when no function was
+    # merged, and every merged function ran a statement, or unrun
+    # refused it.
+    stmt_pct = percent(Decimal(executed) / Decimal(statements))
     across = "" if databases == 1 else f" across {databases} databases"
     print(
         f"{label}: plpgsql: total statements {executed} of {statements}"
@@ -1279,10 +1284,10 @@ class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
     mode: str
-    conninfo: str = ""
+    conninfo: str
     client: list[str]
-    label: str = ""
-    report: str = ""
+    label: str
+    report: str
 
 
 def main(argv: list[str]) -> int:
@@ -1304,10 +1309,10 @@ def main(argv: list[str]) -> int:
     totalling = modes.add_parser("totals", help="total the reports")
     totalling.add_argument("label", metavar="LABEL")
     totalling.add_argument("report", metavar="REPORT")
-    totalling.set_defaults(client=list[str]())
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     if args.mode == "totals":
         return totals(args.label, args.report)
-    if args.client:
-        return collect(args.conninfo, tuple(args.client))
-    return collect(args.conninfo)
+    return collect(args.conninfo, tuple(args.client) or PSQL)

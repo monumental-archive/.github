@@ -35,6 +35,7 @@ Exits 1 with a refusal, else the runner's status.
 import argparse
 import os
 import subprocess
+from pathlib import PurePosixPath
 
 from belt import findings, hypothesis_imports, selections, tool_python, tracked
 from belt.tree import PACKAGE
@@ -67,8 +68,7 @@ def is_property(path: str) -> bool:
         True when its name is `prop_*.py`.
 
     """
-    name = path.rsplit("/", 1)[-1]
-    return name.startswith("prop_") and name.endswith(".py")
+    return PurePosixPath(path).match("prop_*.py")
 
 
 def leaks() -> list[str]:
@@ -105,7 +105,10 @@ def main(argv: list[str]) -> int:
         prog="belt python-properties", description="Run the property files"
     )
     parser.add_argument("profile", choices=("gate", "audit"))
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     label = LABELS[args.profile]
     # The task this reports for, where mise named none (#1934); the
     # runner inherits it.
@@ -127,6 +130,5 @@ def main(argv: list[str]) -> int:
     venv = tool_python.check(label, "pytest")
     if venv is None or tool_python.check(label, "pytest", "hypothesis") is None:
         return 1
-    return subprocess.run(
-        [venv, "-I", str(BELT), RUNNER, args.profile, *files], check=False
-    ).returncode
+    runner = [venv, "-I", str(BELT), RUNNER, args.profile, *files]
+    return subprocess.run(runner).returncode

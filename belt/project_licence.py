@@ -1,8 +1,8 @@
-"""Print the project's licence expression, the one both derivations state.
+"""Read the project's licence expression, the one both derivations state.
 
 `fix:badges` renders it on the licence shield and `fix:citation` writes
-it into CITATION.cff. Both read it here, so the two cannot disagree
-(#1589).
+it into CITATION.cff. Both call `reuse` and `licence` here, in process,
+so the two cannot disagree (#1589).
 
 `REUSE.toml`'s annotations name every expression the tree's files are
 under. Where they all name one, that is the project's licence. Where
@@ -11,29 +11,24 @@ on the fixtures copied from it), nothing here can know which is the
 project's, so the repository says so once in `.badge-states` as
 `licence <SPDX expression>`, and that line must name an expression
 `REUSE.toml` declares: a licence no file is under is not the project's.
-
-Usage: `belt project-licence <caller>`, run in the repository root
-(`fix:badges`; `belt citation` calls `licence` in process). The caller
-prefixes each message. Prints the expression and exits 0; prints
-nothing and exits 0 when `REUSE.toml` names none, which each caller
-reports in its own words; exits 1 with the reason on stderr otherwise.
+`licence` returns "" when `REUSE.toml` names none, which each caller
+reports in its own words.
 
 A refusal the derivation makes is a `RefusedError`, raised and never
-written here: each caller says it its own way (#2496). A lint, and
-this command, write it as a finding and are red; a fixer prints it
-under its task's name, writes nothing and exits 0, because what the
-fixer cannot write is its lint's to report. A `REUSE.toml` that does
-not parse, or an annotation that does not decode, is a file the
-caller cannot read, so it stays a finding here.
+written here: each caller says it its own way (#2496). A lint writes
+it as a finding and is red; a fixer prints it under its task's name,
+writes nothing and exits 0, because what the fixer cannot write is its
+lint's to report. A `REUSE.toml` that does not parse, or an annotation
+that does not decode, is a file the caller cannot read, so it stays a
+finding here.
 """
 
-import argparse
 import pathlib
 
 from belt import findings, tracked
 from belt.decoded import UndecodableError, as_array, as_object, is_strings, load_toml
 
-DECLARE = "  say which is the project's in .badge-states: 'licence <SPDX expression>'"
+DECLARE = "say which is the project's in .badge-states: 'licence <SPDX expression>'"
 
 
 class RefusedError(Exception):
@@ -101,30 +96,29 @@ def declared(states: str) -> str:
     return ""
 
 
-def decide(caller: str, names: list[str], declaration: str) -> tuple[str, list[str]]:
+def decide(names: list[str], declaration: str) -> str:
     """Choose the project's expression.
 
     Returns:
-        The expression ("" for none), and the error lines (empty when
-        the choice stands).
+        The expression, "" for none.
+
+    Raises:
+        RefusedError: the declaration names an expression REUSE.toml
+            does not, or REUSE.toml names several and none is declared.
 
     """
-    listed = [f"  {name}" for name in names]
     if declaration:
         if declaration in names:
-            return declaration, []
-        head = (
-            f"{caller}: .badge-states declares licence {declaration},"
+            return declaration
+        msg = (
+            f".badge-states declares licence {declaration},"
             " and REUSE.toml names no such expression:"
         )
-        return "", [head, *listed]
+        raise RefusedError(msg, *names)
     if len(names) > 1:
-        return "", [
-            f"{caller}: REUSE.toml names several licence expressions:",
-            *listed,
-            DECLARE,
-        ]
-    return (names[0] if names else ""), []
+        msg = "REUSE.toml names several licence expressions:"
+        raise RefusedError(msg, *names, DECLARE)
+    return names[0] if names else ""
 
 
 def reuse() -> dict[str, object] | None:
@@ -136,21 +130,20 @@ def reuse() -> dict[str, object] | None:
 
     """
     try:
-        return load_toml(pathlib.Path("REUSE.toml").read_text(encoding="utf-8"))
+        return load_toml(pathlib.Path("REUSE.toml").read_bytes())
     except UndecodableError as error:
         findings.finding("", f"REUSE.toml does not parse: {error}")
         return None
 
 
-def licence(caller: str, config: dict[str, object]) -> str | None:
+def licence(config: dict[str, object]) -> str | None:
     """Decide the project's licence expression from REUSE.toml's table.
+
+    A refusal is `decide`'s RefusedError, passed to the caller to say.
 
     Returns:
         The expression ("" when REUSE.toml names none), or None when an
         annotation does not decode, written as a finding.
-
-    Raises:
-        RefusedError: the expressions leave the choice undecided.
 
     """
     try:
@@ -162,44 +155,4 @@ def licence(caller: str, config: dict[str, object]) -> str | None:
     # tree is the working directory's, whatever GIT_DIR a hook carries.
     states = pathlib.Path(".badge-states")
     tracked_states = tracked.has(str(states), root=pathlib.Path.cwd())
-    text = states.read_text(encoding="utf-8") if tracked_states else ""
-    choice, errors = decide(caller, names, declared(text))
-    if errors:
-        head, *rest = errors
-        raise RefusedError(
-            head.removeprefix(f"{caller}: "),
-            *(line.removeprefix("  ") for line in rest),
-        )
-    return choice
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    caller: str
-
-
-def main(argv: list[str]) -> int:
-    """Print the project's licence expression for the caller.
-
-    Returns:
-        A process exit status.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt project-licence",
-        description="Print the project's licence expression for the caller",
-    )
-    parser.add_argument("caller")
-    args = parser.parse_args(argv, namespace=Args())
-    config = reuse()
-    try:
-        choice = None if config is None else licence(args.caller, config)
-    except RefusedError as refusal:
-        findings.finding("", refusal.message, refusal.detail)
-        return 1
-    if choice is None:
-        return 1
-    if choice:
-        print(choice)
-    return 0
+    return decide(names, declared(states.read_text()) if tracked_states else "")

@@ -84,7 +84,7 @@ class Runs(NamedTuple):
     tasks: list[str]
 
 
-def parsed(text: str, name: str = "a helper") -> ast.Module:
+def parsed(text: str, name: str) -> ast.Module:
     """Parse a helper, or refuse it by name.
 
     Returns:
@@ -191,7 +191,7 @@ def calls(tree: ast.Module) -> set[str]:
                 words = (literal(node.args[0], {}) or "").split()
                 head = words[0] if words else None
         else:
-            head = None
+            continue
         # A command is one word; a list headed by a sentence is prose.
         if head and len(head.split()) == 1 and head == head.strip():
             out.add(head)
