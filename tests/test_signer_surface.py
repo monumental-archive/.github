@@ -4,9 +4,10 @@ A row per branch, each asserting its message: the declaration missing,
 gh missing, the signer unreadable, no signer in the identity, a
 declaration that is not well formed, every input that cannot be read
 said in one run, an allowlist arm with no row, a row not on the
-allowlist, a caller gone, a caller that no longer requests its type, an empty declaration, every disagreement reported
-together, and agreement. Two rows run the task's file: its guard skips
-a tree with no identity, and on a canon tree it starts the command.
+allowlist, a caller gone, a caller that no longer requests its type,
+an empty declaration, every disagreement reported together, and
+agreement. Two rows run the task's file: its guard skips a tree with
+no identity, and on a canon tree it starts the command.
 
 The planted tree is a git repository (the `track` fixture), because the
 command asks git whether a caller is tracked. `gh` is a stand-in that
