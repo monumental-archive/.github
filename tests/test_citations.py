@@ -128,9 +128,12 @@ DOC = {"docs/a.md": "# A\n\nNothing cited.\n"}
 
 # docs/ is read from git, and a missing one is red by name.
 def test_an_untracked_docs_is_missing(
-    env: support.Env, capfd: pytest.CaptureFixture[str]
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """docs/ on disk, nothing tracked under it: the missing-input red."""
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "repo"
         tree.mkdir()
@@ -180,6 +183,21 @@ def test_no_owner_is_red(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     status = citations.main([], net=Org(), top=tree)
     err = capfd.readouterr().err
     assert (1, f"{TASK}: {citations.OWNER_UNSET}\n") == (status, err)
+
+
+def test_a_missing_docs_and_no_owner_are_both_named(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """The org is reached whether or not docs/ is there: both reds."""
+    tree = repo({"README.md": "x\n"}, owner="")
+    status = citations.main([], net=Org(), top=tree)
+    err = capfd.readouterr().err
+    assert status == 1
+    assert (
+        f"{TASK}: on the canon, and the input this leg walks is missing: docs/\n"
+        "  a canon-only audit reds on a missing input, never skips (#738).\n"
+        f"{TASK}: {citations.OWNER_UNSET}\n"
+    ) == err
 
 
 # The org listing is the population; a broken one resolves nothing.

@@ -255,7 +255,7 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
     ).parse_args(argv)
     top = top or Path.cwd()
     docs = documents(top)
-    reached = connect(net) if docs is not None else None
+    reached = connect(net)
     if docs is None or reached is None:
         return EXIT_RED
     net, owner = reached
