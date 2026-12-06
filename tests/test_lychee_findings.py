@@ -143,7 +143,6 @@ class Adapter:
             STUB_LOG=str(self.log),
             STUB_DOC=str(self.doc),
             STUB_RC=str(status),
-            PYTHONUTF8="1",
         )
         self.enter(monkeypatch, env)
 
@@ -431,7 +430,6 @@ class Task:
                 ORG_BELT_DIR=str(HERE),
                 ORG_PYTHON=sys.executable,
                 ORG_FINDINGS=str(self.file),
-                PYTHONUTF8="1",
             ),
             cwd=self.root,
         )

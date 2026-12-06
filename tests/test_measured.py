@@ -1,12 +1,11 @@
 """Rows for `measured`, the belt command a test task runs through (#1667).
 
 Each row calls `measured.main` in this process, in a planted tree, with
-`os.execve` replaced by a recorder and every name found as itself: the
-row reads the command and the environment the command would have been
-run with. What exec itself guarantees (the launched process is the
-command, its status and its signal, and a call beside another in one
-run) is read from the launcher run in a child, the one way a task
-starts it.
+`os.execvpe` replaced by a recorder: the row reads the command and the
+environment the command would have been run with. What exec itself
+guarantees (the launched process is the command, its status and its
+signal, and a call beside another in one run) is read from the
+launcher run in a child, the one way a task starts it.
 """
 
 from __future__ import annotations
@@ -44,6 +43,8 @@ CHILD_STATUS = 7
 CALLS = 2
 # A shell's status for a command it cannot find.
 NOT_FOUND = 127
+# A shell's status for a command it finds and cannot run.
+NOT_EXECUTABLE = 126
 
 TASK = "test"
 # The belt's Python running the belt: the one way a task starts it.
@@ -103,24 +104,13 @@ class ExecdError(Exception):
 
 
 def recorded(path: str, args: list[str], env: Mapping[str, str]) -> NoReturn:
-    """Stand in for `os.execve`: raise what it was handed.
+    """Stand in for `os.execvpe`: raise what it was handed.
 
     Raises:
         ExecdError: always.
 
     """
     raise ExecdError(path, args, env)
-
-
-def found(name: str, path: str | None = None) -> str:
-    """Stand in for `shutil.which`: every name is found as itself.
-
-    Returns:
-        The name.
-
-    """
-    assert path is None or path == os.environ.get("PATH")
-    return name
 
 
 class Measured:
@@ -133,8 +123,7 @@ class Measured:
         self.tree = tmp_path / "tree"
         self.run_dir = tmp_path / "run"
         self.checked: list[tuple[str, str]] = []
-        monkeypatch.setattr(os, "execve", recorded)
-        monkeypatch.setattr(shutil, "which", found)
+        monkeypatch.setattr(os, "execvpe", recorded)
 
     def plant(
         self, tracked: Mapping[str, str] | None = None, *, floor: bool = True
@@ -270,6 +259,29 @@ def test_a_command_not_found_is_a_shells_127(
     )
 
 
+def test_a_command_on_path_that_cannot_run_is_a_shells_126(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Found on PATH without its exec bit: 126, as a shell's `exec`."""
+    (tmp_path / "suite").write_text("#!/bin/sh\n")
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    assert measured.main(["suite"]) == NOT_EXECUTABLE
+    assert capsys.readouterr().err == "measured: suite: Permission denied\n"
+
+
+def test_a_command_is_found_on_its_environments_path(row: Measured) -> None:
+    """Run as its own: the program is the one the command's PATH names."""
+    tree = row.plant(floor=False)
+    bins = row.tmp / "bin"
+    bins.mkdir()
+    (bins / "suite").write_text("#!/bin/sh\necho the suite\n")
+    (bins / "suite").chmod(0o755)
+    done = launched(tree, ["suite"], PATH=f"{bins}{os.pathsep}{os.environ['PATH']}")
+    assert (done.returncode, done.stdout) == (0, "the suite\n"), done.stderr
+
+
 @pytest.mark.parametrize(
     ("error", "status"),
     [
@@ -289,8 +301,7 @@ def test_a_command_exec_refuses_is_a_shells_status(
     def refused(*_args: object) -> NoReturn:
         raise error
 
-    monkeypatch.setattr(shutil, "which", found)
-    monkeypatch.setattr(os, "execve", refused)
+    monkeypatch.setattr(os, "execvpe", refused)
     assert measured.main(["/gone/command"]) == status
     assert capsys.readouterr().err == f"measured: /gone/command: {error.strerror}\n"
 

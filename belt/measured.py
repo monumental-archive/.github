@@ -8,7 +8,7 @@
 The repository's `test` task names its command through this command,
 and nothing else interposes: the measurement is applied by the command
 line that runs the suite, in whatever task, shell, file task or script
-that line sits in. It ends in `os.execve`, as the shell it replaced
+that line sits in. It ends in `os.execvpe`, as the shell it replaced
 ended in `exec` (#2313): this process becomes the command, so the exit
 status and the signals are the command's.
 
@@ -92,9 +92,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import errno
 import os
-import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -593,14 +591,10 @@ def main(argv: list[str]) -> int:
         except RefusedError as err:
             sys.stderr.write(str(err))
             return 1
-    path = shutil.which(command[0], path=env.get("PATH"))
-    if path is None:
-        sys.stderr.write(f"measured: {command[0]}: {os.strerror(errno.ENOENT)}\n")
-        return 127
     sys.stdout.flush()
     sys.stderr.flush()
     try:
-        os.execve(path, command, env)
+        os.execvpe(command[0], command, env)
     except OSError as err:
         sys.stderr.write(f"measured: {command[0]}: {err.strerror}\n")
         return 127 if isinstance(err, FileNotFoundError) else 126
