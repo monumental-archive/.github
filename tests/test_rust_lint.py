@@ -264,15 +264,15 @@ GROUP = "lint:rust: crate-level suppression of a whole clippy group: src/lib.rs\
 #
 # clippy's allow_attributes refuses an outer `#[allow]` and nothing
 # else. Each red row plants one form it cannot see and asserts the
-# task names the file and the form, before clippy is asked anything;
-# on main the task let each of them through to clippy. Each green row
-# plants a form that stays legal and asserts clippy reached every
-# member, the unchanged verdict of `EveryMemberIsLinted`.
+# task names the file and the form, and that clippy still reached
+# every member (#2500); on main the task let each of them through to
+# clippy. Each green row plants a form that stays legal and asserts
+# clippy reached every member, the unchanged verdict of
+# `EveryMemberIsLinted`.
 def assert_refused(lint: Lint, planted: dict[str, str], finding: str) -> None:
-    """Assert the task exits 1 naming `finding`, and clippy is never asked."""
+    """Assert the task names `finding`, and clippy still lints every member."""
     done, asked = lint(planted=planted)
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert asked == NOT_ASKED
+    assert_every_member_linted(done, asked)
     assert UNSEEN in done.stderr
     assert f"  {finding}\n" in done.stderr
     assert REMEDY in done.stderr
@@ -356,8 +356,7 @@ def test_a_manifest_warn_or_deny_passes(lint: Lint) -> None:
 def test_a_group_allow_is_refused_by_the_group_grep(lint: Lint) -> None:
     """`#![allow(clippy::pedantic)]`: red with the group message."""
     done, asked = lint(planted={LIB: "#![allow(clippy::pedantic)]\n"})
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert asked == NOT_ASKED
+    assert_every_member_linted(done, asked)
     assert GROUP in done.stderr
 
 
@@ -365,8 +364,7 @@ def test_a_group_expect_is_refused_by_the_group_grep(lint: Lint) -> None:
     """`#![expect(clippy::pedantic, reason = "x")]`: red, the same."""
     planted = {LIB: '#![expect(clippy::pedantic, reason = "x")]\n'}
     done, asked = lint(planted=planted)
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert asked == NOT_ASKED
+    assert_every_member_linted(done, asked)
     assert GROUP in done.stderr
 
 
@@ -879,7 +877,6 @@ def test_a_whole_file_skip_is_red(
         )
         in err
     )
-    assert planted_state.logged() == NOT_ASKED
 
 
 def test_a_narrow_skip_without_a_marker_is_red(
@@ -984,7 +981,6 @@ def test_a_suppression_clippy_cannot_see_is_red(
     err = capfd.readouterr().err
     assert status == 1
     assert UNSEEN in err
-    assert "cargo fetch" not in "\n".join(planted_state.logged())
 
 
 def test_a_failing_fetch_keeps_its_status(
@@ -994,9 +990,168 @@ def test_a_failing_fetch_keeps_its_status(
     planted_state.enter(monkeypatch, STUB_FETCH_STATUS=str(FETCH_FAILED))
     status = rust_lint.main(["lint"])
     assert status == FETCH_FAILED
+    assert "cargo metadata" not in "\n".join(planted_state.logged())
+
+
+# A finding does not hide the next one the run can make (#2500). Each
+# row plants two (or more) findings that the task once split across
+# runs, the first ending it, and asserts every message.
+NO_CLIPPY = (
+    "clippy component missing — declare it with the rust pin in mise.toml:",
+    'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }',
+    "(installed with the toolchain, before tasks run — never mid-run)",
+)
+NO_RUSTFMT = (
+    "rustfmt component missing — declare it with the rust pin in mise.toml:",
+    'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }',
+)
+UNFORMATTED = "Cargo.toml: formatting differs from the org's — run 'mise run fix:rust'"
+
+
+def test_no_cargo_and_no_clippy_are_both_said(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No cargo, no component and a whole-file skip: each is said."""
+    (planted_state.bins / "cargo").unlink()
+    planted_state.plant({"src/lib.rs": "#![rustfmt::skip]\n"})
+    planted_state.enter(monkeypatch, STUB_COMPONENTS="")
+    status = rust_lint.main(["lint"])
+    out, err = capfd.readouterr()
+    assert status == 1, out + err
+    for finding in (
+        planted_state.finding(
+            "Cargo.toml present but cargo missing — pin rust in mise.toml"
+        ),
+        planted_state.finding(*NO_CLIPPY),
+        planted_state.finding(*NO_RUSTFMT),
+        planted_state.finding(
+            "formatting suppressed without a written decision: src/lib.rs(whole-file)",
+            *SKIP_MESSAGE,
+        ),
+    ):
+        assert finding in err
+
+
+def test_every_check_before_clippy_is_said_and_clippy_runs(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A local config, no rustfmt, a skip and a suppression; then clippy's red."""
+    planted_state.plant({
+        "clippy.toml": "\n",
+        "src/lib.rs": "#![rustfmt::skip]\n",
+        "src/a.rs": "#![allow(dead_code)]\n",
+    })
+    planted_state.enter(monkeypatch, STUB_COMPONENTS="clippy-host\\n", STUB_RED="a")
+    status = rust_lint.main(["lint"])
+    out, err = capfd.readouterr()
+    assert status == support.CARGO_FAILED, out + err
+    assert "lint:rust: repo-local Rust tool configuration is not the org's:" in err
+    assert planted_state.finding(*NO_RUSTFMT) in err
     assert (
-        planted_state.logged()[-1] == "cargo fetch --locked --manifest-path Cargo.toml"
+        "lint:rust: formatting suppressed without a written decision:"
+        " src/lib.rs(whole-file)\n"
+    ) in err
+    assert UNSEEN in err
+    assert planted_state.finding("red: a (Cargo.toml)") in err
+    assert "cargo fmt" not in "\n".join(planted_state.logged())
+
+
+def test_a_rustfmt_warning_does_not_hide_its_diff(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A warning and a diff from one format check: both are said."""
+    warning = "Warning: Unknown configuration option `x`\n"
+    planted_state.enter(monkeypatch, STUB_FMT_OUT=warning, STUB_FMT_STATUS="1")
+    status = rust_lint.main(["lint"])
+    out, err = capfd.readouterr()
+    assert status == 1, out + err
+    assert (
+        planted_state.finding(
+            "Cargo.toml: rustfmt warned — an ignored option means a weaker format,"
+            " silently"
+        )
+        + planted_state.finding(UNFORMATTED)
+    ) in err
+    assert err.count(warning) == 1
+
+
+def test_a_red_format_leaves_the_members_linted(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unformatted code and a red member: both are said, clippy's status kept."""
+    planted_state.enter(monkeypatch, STUB_FMT_STATUS="1", STUB_RED="a")
+    status = rust_lint.main(["lint"])
+    out, err = capfd.readouterr()
+    assert status == support.CARGO_FAILED, out + err
+    assert planted_state.finding(UNFORMATTED) in err
+    assert planted_state.finding("red: a (Cargo.toml)") in err
+    assert "lint:rust: Cargo.toml: 2 crate(s) linted: a b\n" in out
+
+
+def test_a_failing_fetch_leaves_the_format_checked(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed fetch: the format check, which reads no graph, still runs."""
+    planted_state.enter(
+        monkeypatch, STUB_FETCH_STATUS=str(FETCH_FAILED), STUB_FMT_STATUS="1"
     )
+    status = rust_lint.main(["lint"])
+    out, err = capfd.readouterr()
+    assert status == FETCH_FAILED, out + err
+    assert planted_state.finding(UNFORMATTED) in err
+
+
+def test_no_clippy_leaves_the_format_checked(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No clippy and unformatted code: both are said, and clippy is not run."""
+    planted_state.enter(
+        monkeypatch, STUB_COMPONENTS="rustfmt-host\\n", STUB_FMT_STATUS="1"
+    )
+    status = rust_lint.main(["lint"])
+    out, err = capfd.readouterr()
+    assert status == 1, out + err
+    assert planted_state.finding(*NO_CLIPPY) in err
+    assert planted_state.finding(UNFORMATTED) in err
+    assert "cargo clippy" not in "\n".join(planted_state.logged())
+    assert "clean at every group" not in out
+
+
+def test_a_feature_finding_does_not_hide_an_unknown_lint(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both of verdict's findings from one clippy output, and the population."""
+    said = (
+        "error: package `a` does not contain this feature: x\n"
+        "warning[E0602]: unknown lint\n"
+    )
+    planted_state.enter(monkeypatch, STUB_CLIPPY_OUT=said)
+    status = rust_lint.main(["lint"])
+    out, err = capfd.readouterr()
+    assert status == 1, out + err
+    assert (
+        "lint:rust: Cargo.toml: CLIPPY_FEATURES names a feature some crate in this"
+        " workspace lacks\n"
+    ) in err
+    assert (
+        "lint:rust: Cargo.toml: a lint name above is unknown to this toolchain"
+        " (see E0602/renamed above)\n"
+    ) in err
+    assert "lint:rust: Cargo.toml: 2 crate(s) linted: a b\n" in out
 
 
 def test_unreadable_metadata_is_red(
