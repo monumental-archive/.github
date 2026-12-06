@@ -481,3 +481,18 @@ def test_main_refuses_a_duplicate_key_as_json(
         assert pp.main(["--policy", str(bad)]) == 1
         err = capfd.readouterr().err
     assert err == f'{TASK}: {bad} does not read as JSON\n  duplicate key "evidence"\n'
+
+
+def test_every_unreadable_input_is_said(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A bad policy does not hide the workflows that do not read either."""
+    policy = tmp_path / "policy.json"
+    policy.write_text('{"evidence": {"classes": []}}', encoding="utf-8")
+    first = tmp_path / "first.yml"
+    second = tmp_path / "second.yml"
+    assert pp.main(["--policy", str(policy), str(first), str(second)]) == 1
+    err = capfd.readouterr().err
+    assert f"{policy}: evidence.classes is not an object" in err
+    assert f"{first} does not read" in err
+    assert f"{second} does not read" in err
