@@ -6,8 +6,10 @@ served from 127.0.0.1 standing in for biomejs.dev, then asserts the
 exit status and every line printed: the skip with no config, no biome,
 a failing or unreadable `--version` (red, #2448), an unreachable
 schema, a schema this does not read, a malformed table row, an unnamed
-nursery rule, an unnamed domain, and everything named, under `$defs`
-and the older `definitions`. One row
+nursery rule, a rule biome cannot explain, an unnamed domain a rule
+carries, everything named, and pairs of findings one run says
+before its one red (#2500). The stub answers `biome explain` with
+each rule's domains, as the row plants them. One row
 runs the task's own file; the rest call the command's `main` in this
 process.
 """
@@ -32,7 +34,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASK = "audit:biome-rules"
-VERSION = "2.5.7"
+VERSION = "2.6.9"
 
 
 @fixture
@@ -59,20 +61,46 @@ def same[T](got: T, want: T, msg: str = "") -> None:
     assert got == want, msg or None
 
 
-def schema(rules: list[str], domains: list[str], key: str = "$defs") -> object:
+def group(name: str, rules: list[str]) -> dict[str, object]:
+    """Write one rule group as biome's schema does: a wrapper, then the group.
+
+    Returns:
+        The group's definitions, keyed by name.
+
+    """
+    switches = ["recommended", "preset", "all"]
+    return {
+        f"SeverityOr{name}": {
+            "anyOf": [
+                {"$ref": "#/$defs/GroupPlainConfiguration"},
+                {"$ref": f"#/$defs/{name}"},
+            ]
+        },
+        name: {"properties": {rule: {} for rule in [*switches, *rules]}},
+    }
+
+
+def schema(rules: list[str], stable: list[str] | None = None) -> object:
     """Build a schema as biome publishes it, as far as this reads it.
+
+    `rules` are nursery's; `stable`, when given, are one stable group's.
 
     Returns:
         The document.
 
     """
-    properties: dict[str, object] = {
-        name: {} for name in ["recommended", "preset", *rules]
-    }
+    groups = {"nursery": "Nursery", "style": "Style"}
+    named: dict[str, object] = {"preset": {"type": "string"}}
+    for key, name in groups.items():
+        named[key] = {
+            "anyOf": [{"$ref": f"#/$defs/SeverityOr{name}"}, {"type": "null"}]
+        }
     return {
-        key: {
-            "Nursery": {"properties": properties},
-            "RuleDomain": {"oneOf": [{"const": d} for d in domains]},
+        "$defs": {
+            "GroupPlainConfiguration": {"type": "string"},
+            "Rules": {"properties": named},
+            **group("Nursery", rules),
+            **group("Style", stable or []),
         }
     }
 
@@ -100,8 +128,10 @@ class Planted:
         self.table = tmp_path / "biome-domains.tsv"
         self.schemas = tmp_path / "schemas"
         self.biome = tmp_path / "biome"
+        self.carries: dict[str, list[str]] = {}
+        self.version = (f"Version: {VERSION}\n", 0)
         self.name(["useA"])
-        self.says(f"Version: {VERSION}\n", 0)
+        self.write()
         monkeypatch.setattr(biome_rules, "BIOME", str(self.biome))
         self.schemas.mkdir()
         handler = functools.partial(Quiet, directory=str(self.schemas))
@@ -121,12 +151,37 @@ class Planted:
         self.config.write_text(json.dumps(doc), encoding="utf-8")
 
     def says(self, output: str, status: int) -> None:
-        """Make the stub biome print this and exit with this."""
+        """Make the stub's `--version` print this and exit with this."""
+        self.version = (output, status)
+        self.write()
+
+    def carry(self, rule: str, domains: list[str]) -> None:
+        """Make the stub's `explain <rule>` name these domains."""
+        self.carries[rule] = domains
+        self.write()
+
+    def write(self) -> None:
+        """Write the stub: `--version`, and `explain` of a planted rule.
+
+        A rule nothing planted is one biome does not know: exit 1.
+        """
+        output, status = self.version
+        explained = {
+            rule: "".join(f"- Name: {domain}\n" for domain in domains)
+            for rule, domains in self.carries.items()
+        }
         body = (
             "import sys\n"
-            'if sys.argv[1:] != ["--version"]:\n'
-            "    sys.exit(9)\n"
-            f"sys.stdout.write({output!r})\nsys.exit({status})\n"
+            f"explained = {explained!r}\n"
+            'if sys.argv[1:] == ["--version"]:\n'
+            f"    sys.stdout.write({output!r})\n"
+            f"    sys.exit({status})\n"
+            'if sys.argv[1:2] == ["explain"] and sys.argv[2] in explained:\n'
+            '    sys.stdout.write("Summary\\n\\n- Name: " + sys.argv[2] + "\\n\\n")\n'
+            '    sys.stdout.write("Domains\\n\\n" + explained[sys.argv[2]])\n'
+            '    sys.stdout.write("\\nDescription\\n\\n- Name: prose\\n")\n'
+            "    sys.exit(0)\n"
+            "sys.exit(1)\n"
         )
         self.biome.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
         self.biome.chmod(0o755)
@@ -253,7 +308,12 @@ def test_an_unreachable_schema_skips(
         pytest.param(
             "not json", "Expecting value: line 1 column 1 (char 0)", id="text"
         ),
-        pytest.param({}, "the schema's definitions is not an object", id="no defs"),
+        pytest.param({}, "$defs is not an object", id="no defs"),
+        pytest.param(
+            {"definitions": {"Nursery": {"properties": {}}}},
+            "$defs is not an object",
+            id="definitions",
+        ),
         pytest.param({"$defs": {}}, "Nursery is not an object", id="no Nursery"),
         pytest.param(
             {"$defs": {"Nursery": {}}},
@@ -273,10 +333,10 @@ def test_a_schema_this_does_not_read_is_red(
 def test_an_unnamed_domain_table_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A table whose domain list is not biome's shape: red, why named."""
+    """A schema with no rule groups to read domains from: red, why named."""
     planted.publish({"$defs": {"Nursery": {"properties": {"useA": {}}}}})
     planted.table.write_text(TABLE, encoding="utf-8")
-    said = f"{TASK}: biome {VERSION}: RuleDomain is not an object\n"
+    said = f"{TASK}: biome {VERSION}: Rules is not an object\n"
     same(run(planted, capfd), (1, "", said))
 
 
@@ -284,7 +344,9 @@ def test_an_unnamed_rule_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Nursery rules the config does not name: red, each listed, sorted."""
-    planted.publish(schema(["useC", "useA", "useB"], []))
+    planted.publish(schema(["useC", "useA", "useB"]))
+    for rule in ("useA", "useB", "useC"):
+        planted.carry(rule, [])
     planted.table.write_text(TABLE, encoding="utf-8")
     expected = [
         f"{TASK}: biome {VERSION} has nursery rules the org config does not name:",
@@ -300,8 +362,13 @@ def test_an_unnamed_rule_is_red(
 def test_an_unnamed_domain_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Domains the table does not name: red, each listed, sorted."""
-    planted.publish(schema(["useA"], ["vue", "react", "project", "next"]))
+    """Domains a rule carries and the table does not name: red, sorted.
+
+    A rule may carry two, and a stable rule's count as nursery's do.
+    """
+    planted.publish(schema(["useA"], ["useS"]))
+    planted.carry("useA", ["vue", "react"])
+    planted.carry("useS", ["project", "next"])
     planted.table.write_text(TABLE, encoding="utf-8")
     expected = [
         f"{TASK}: biome {VERSION} has rule domains the org table does not name:",
@@ -318,14 +385,94 @@ def test_an_unnamed_domain_is_red(
     same(err.splitlines(), expected)
 
 
-@pytest.mark.parametrize("key", ["$defs", "definitions"])
+def test_a_rule_biome_cannot_explain_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The schema and the binary disagree on a rule: red, each listed, sorted."""
+    planted.publish(schema(["useA"], ["useT", "useS"]))
+    planted.carry("useA", ["react"])
+    planted.table.write_text(TABLE, encoding="utf-8")
+    expected = [
+        f"{TASK}: biome {VERSION} cannot explain rules its own schema names:",
+        "  useS",
+        "  useT",
+    ]
+    status, out, err = run(planted, capfd)
+    same((status, out), (1, ""))
+    same(err.splitlines(), expected)
+
+
+UNNAMED_VUE = [
+    f"{TASK}: biome {VERSION} has rule domains the org table does not name:",
+    "  vue",
+    "  add each to mise/biome-domains.tsv as identity or org — an unnamed domain runs",
+    "  its rules in every repo regardless of what the repo is",
+]
+
+
+def test_an_unnamed_rule_does_not_hide_an_unnamed_domain(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An unnamed nursery rule and an unnamed domain: both said (#2500)."""
+    planted.publish(schema(["useA", "useB"]))
+    planted.carry("useA", ["vue"])
+    planted.carry("useB", [])
+    planted.table.write_text(TABLE, encoding="utf-8")
+    expected = [
+        f"{TASK}: biome {VERSION} has nursery rules the org config does not name:",
+        "  useB",
+        ADVICE,
+        *UNNAMED_VUE,
+    ]
+    status, out, err = run(planted, capfd)
+    same((status, out), (1, ""))
+    same(err.splitlines(), expected)
+
+
+def test_an_unexplained_rule_does_not_hide_an_unnamed_domain(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A rule biome cannot explain and an unnamed domain: both said (#2500)."""
+    planted.publish(schema(["useA"], ["useS"]))
+    planted.carry("useA", ["vue"])
+    planted.table.write_text(TABLE, encoding="utf-8")
+    expected = [
+        f"{TASK}: biome {VERSION} cannot explain rules its own schema names:",
+        "  useS",
+        *UNNAMED_VUE,
+    ]
+    status, out, err = run(planted, capfd)
+    same((status, out), (1, ""))
+    same(err.splitlines(), expected)
+
+
+def test_an_unread_config_does_not_hide_an_unnamed_domain(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A config this does not read and an unnamed domain: both said (#2500)."""
+    planted.config.write_text("[]", encoding="utf-8")
+    planted.publish(schema(["useA"]))
+    planted.carry("useA", ["vue"])
+    planted.table.write_text(TABLE, encoding="utf-8")
+    expected = [f"{TASK}: biome {VERSION}: the config is not an object", *UNNAMED_VUE]
+    status, out, err = run(planted, capfd)
+    same((status, out), (1, ""))
+    same(err.splitlines(), expected)
+
+
 @pytest.mark.parametrize("table", [True, False], ids=["table", "no table"])
 def test_everything_named_passes(
-    key: str, *, table: bool, planted: Planted, capfd: pytest.CaptureFixture[str]
+    *, table: bool, planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Every rule named, and every domain where there is a table: the count."""
+    """Every rule named, and every domain a rule carries: the count.
+
+    A rule with no domain carries none, so it asks nothing of the table.
+    """
     planted.name(["useA", "useB", "useExtra"])
-    planted.publish(schema(["useB", "useA"], ["react", "project", "vue"], key))
+    planted.publish(schema(["useB", "useA"], ["useS"]))
+    planted.carry("useA", ["react", "vue"])
+    planted.carry("useB", [])
+    planted.carry("useS", ["project"])
     if table:
         planted.table.write_text(f"{TABLE}vue\tidentity\tx\tvue\n", encoding="utf-8")
     said = f"{TASK}: all 2 nursery rules of {VERSION} are named\n"
@@ -346,7 +493,7 @@ def test_a_config_with_no_nursery_names_nothing(
 ) -> None:
     """A config with no nursery block: every shipped rule is unnamed."""
     planted.config.write_text("{}", encoding="utf-8")
-    planted.publish(schema(["useA"], []))
+    planted.publish(schema(["useA"]))
     status, out, err = run(planted, capfd)
     same((status, out), (1, ""))
     same(err.splitlines()[1:], ["  useA", ADVICE])
@@ -370,29 +517,44 @@ def test_no_table_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -
     [
         pytest.param([], "the schema is not an object", id="schema"),
         pytest.param(
-            {"$defs": {"Nursery": {"properties": {}}, "RuleDomain": {"oneOf": {}}}},
-            "RuleDomain.oneOf is not a list",
-            id="oneOf",
+            {"$defs": {"Nursery": {"properties": {}}, "Rules": {}}},
+            "Rules.properties is not an object",
+            id="Rules.properties",
         ),
         pytest.param(
             {
                 "$defs": {
                     "Nursery": {"properties": {}},
-                    "RuleDomain": {"oneOf": [{"const": "react"}, []]},
+                    "Rules": {"properties": {"nursery": {"anyOf": {}}}},
                 }
             },
-            "RuleDomain.oneOf[1] is not an object",
-            id="entry",
+            "Rules.nursery.anyOf is not a list",
+            id="anyOf",
         ),
         pytest.param(
             {
                 "$defs": {
                     "Nursery": {"properties": {}},
-                    "RuleDomain": {"oneOf": [{"const": "react"}, {"const": 1}]},
+                    "Rules": {"properties": {"nursery": {"anyOf": [{"$ref": 1}]}}},
                 }
             },
-            "RuleDomain.oneOf[1].const is not a string",
-            id="const",
+            "Rules.nursery.anyOf.$ref is not a string",
+            id="$ref",
+        ),
+        pytest.param(
+            {
+                "$defs": {
+                    "Nursery": {"properties": {}},
+                    "Rules": {
+                        "properties": {
+                            "nursery": {"anyOf": [{"$ref": "#/$defs/Wrapper"}]}
+                        }
+                    },
+                    "Wrapper": {"anyOf": [{"$ref": "#/$defs/Missing"}]},
+                }
+            },
+            "Missing is not an object",
+            id="group",
         ),
     ],
 )
@@ -434,6 +596,8 @@ def test_a_malformed_table_row_is_red_by_name(
 ) -> None:
     """A row the domain reader refuses: red, its file, line and text (#2448)."""
     planted.publish(schema(["useA"], ["react"]))
+    planted.carry("useA", [])
+    planted.carry("react", [])
     planted.table.write_text("# a note\n\nreact\tidentity\n", encoding="utf-8")
     said = (
         f"{TASK}: {planted.table}:3: an identity row has four columns:"

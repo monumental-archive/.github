@@ -22,6 +22,10 @@ claimable.
   differently: red, each row named;
   otherwise both counts.
 
+Every check that can run does, and the run is red once after the last
+(#2500): only no biome, or no version from it, stops the run, and a
+table that does not read stops only its own table's checks.
+
 The trigger names are compared without their versions: a dependency
 spec bumping its floor is biome tightening a rule, not the table going
 wrong.
@@ -80,6 +84,8 @@ DRIFT_ADVICE = (
 NURSERY_ADVICE = (
     "re-derive it from `biome explain` — a wrong row is a rule in the wrong repo"
 )
+# The heading that follows an explanation's `Domains` section.
+DESCRIPTION = "Description"
 # `Name:` is the second word of a domain's `- Name: <domain>` line.
 NAME_AT = 2
 
@@ -250,6 +256,31 @@ def explain(biome: str, rule: str) -> str | None:
     return None if ran.returncode else ran.stdout
 
 
+def domains_of(explained: str) -> list[str]:
+    """Read every domain under an explanation's `Domains` heading.
+
+    A rule may carry more than one: `useTailwindSortedClasses` is in
+    `tailwind` and `project`.
+
+    Returns:
+        The domains in biome's order, an unnamed one as "", empty when
+        the explanation names none.
+
+    """
+    lines = iter(explained.splitlines())
+    for line in lines:
+        if line.startswith("Domains"):
+            break
+    found: list[str] = []
+    for line in lines:
+        if line.startswith(DESCRIPTION):
+            break
+        if line.startswith("- Name:"):
+            words = line.split()
+            found.append(words[NAME_AT] if len(words) > NAME_AT else "")
+    return found
+
+
 def domain_of(explained: str) -> str:
     """Read the first domain under an explanation's `Domains` heading.
 
@@ -257,15 +288,7 @@ def domain_of(explained: str) -> str:
         The domain, or "" when it names none.
 
     """
-    lines = iter(explained.splitlines())
-    for line in lines:
-        if line.startswith("Domains"):
-            break
-    for line in lines:
-        if line.startswith("- Name:"):
-            words = line.split()
-            return words[NAME_AT] if len(words) > NAME_AT else ""
-    return ""
+    return next(iter(domains_of(explained)), "")
 
 
 def triggers_of(explained: str) -> str:
@@ -373,37 +396,71 @@ def nursery_problems(biome: str, table: list[Nursery]) -> list[str]:
     return problems
 
 
-def judge_nursery(biome: str, said: str, args: Args, counted: int) -> int:
-    """Hold the nursery table against the org config and biome.
-
-    The domain table has agreed with biome `said`, with `counted` rows.
+def judge_domains(biome: str, path: Path) -> int | None:
+    """Hold the domain table against biome.
 
     Returns:
-        0 when it agrees or is not tracked, EXIT_RED on a finding. A
-        nursery row of the wrong shape raises TableError, for the caller
-        to record.
+        How many rows it has when it agrees, None when a finding was
+        recorded: a row of the wrong shape, or rows biome disagrees with.
 
     """
-    task = findings.task_name()
-    if not tracked.has(str(args.nursery_table)):
-        print(
-            f"{task}: {counted} domains agree with biome {said}; no nursery table",
-            flush=True,
-        )
-        return 0
-    table = nursery(args.nursery_table)
     try:
-        differ = drift(args.config, table)
+        table = domains(path)
+    except TableError as err:
+        findings.finding("", str(err))
+        return None
+    problems = domain_problems(biome, table)
+    if problems:
+        findings.finding(
+            "",
+            "the table no longer matches the pinned biome",
+            [*problems, DOMAINS_ADVICE],
+        )
+        return None
+    return len(table)
+
+
+def judge_drift(config: Path, table: list[Nursery]) -> bool:
+    """Hold the nursery table's rules against the org config's.
+
+    Returns:
+        True when both name the same rules, False when a finding was
+        recorded: a config that does not decode, or rules only one names.
+
+    """
+    try:
+        differ = drift(config, table)
     except decoded.UndecodableError as err:
-        findings.finding(str(args.config), str(err))
-        return EXIT_RED
+        findings.finding(str(config), str(err))
+        return False
     if differ:
         findings.finding(
             "",
             "the nursery table and the org config name different rules",
             [*differ, DRIFT_ADVICE],
         )
-        return EXIT_RED
+        return False
+    return True
+
+
+def judge_nursery(biome: str, path: Path, config: Path) -> int | None:
+    """Hold the nursery table against the org config and against biome.
+
+    Each is judged whatever the other finds: neither reads the other's
+    result.
+
+    Returns:
+        How many rows it has when it agrees, None when a finding was
+        recorded: a row of the wrong shape, drift from the config, or
+        rows biome disagrees with.
+
+    """
+    try:
+        table = nursery(path)
+    except TableError as err:
+        findings.finding("", str(err))
+        return None
+    agrees = judge_drift(config, table)
     problems = nursery_problems(biome, table)
     if problems:
         findings.finding(
@@ -411,17 +468,15 @@ def judge_nursery(biome: str, said: str, args: Args, counted: int) -> int:
             "the nursery table no longer matches the pinned biome",
             [*problems, NURSERY_ADVICE],
         )
-        return EXIT_RED
-    print(
-        f"{task}: {counted} domains and {len(table)} nursery rules"
-        f" agree with biome {said}",
-        flush=True,
-    )
-    return 0
+        return None
+    return len(table) if agrees else None
 
 
 def main(argv: list[str]) -> int:
     """Hold the org's biome domain tables against the pinned biome.
+
+    Both tables are judged whatever the other finds; only a biome that
+    is missing or will not say its version stops the run.
 
     Returns:
         0 when they agree, EXIT_RED on a finding; argparse's 2 on a
@@ -445,16 +500,24 @@ def main(argv: list[str]) -> int:
         return EXIT_RED
     try:
         said = version(biome)
-        table = domains(args.domains)
-        problems = domain_problems(biome, table)
-        if problems:
-            findings.finding(
-                "",
-                "the table no longer matches the pinned biome",
-                [*problems, DOMAINS_ADVICE],
-            )
-            return EXIT_RED
-        return judge_nursery(biome, said, args, len(table))
-    except (TableError, VersionError) as err:
+    except VersionError as err:
         findings.finding("", str(err))
         return EXIT_RED
+    task = findings.task_name()
+    counted = judge_domains(biome, args.domains)
+    if not tracked.has(str(args.nursery_table)):
+        if counted is None:
+            return EXIT_RED
+        print(
+            f"{task}: {counted} domains agree with biome {said}; no nursery table",
+            flush=True,
+        )
+        return 0
+    rules = judge_nursery(biome, args.nursery_table, args.config)
+    if counted is None or rules is None:
+        return EXIT_RED
+    print(
+        f"{task}: {counted} domains and {rules} nursery rules agree with biome {said}",
+        flush=True,
+    )
+    return 0

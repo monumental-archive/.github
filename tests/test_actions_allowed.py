@@ -7,7 +7,8 @@ it prints. The lint: every pattern shape permits what it names and
 nothing more, the first `@` ends the repository, local references are
 not judged and do not end their file, a `uses:` behind a `#` is not
 one, a byte that is not UTF-8 is read past, a forbidden reference is
-named with the allowed list, and an unreadable file is a finding. The
+named with the allowed list, and an unreadable file is a finding that
+does not stop the files after it being judged. The
 audit, against a stub `gh`: gh absent, the read failing, an answer
 with no patterns, the setting matching in any order, and each drift
 and their sum; drift itself reads patterns that are no list as none.
@@ -221,6 +222,21 @@ def test_an_unreadable_file_is_red_by_name(
         actions_allowed.EXIT_RED,
         f"{LINT}: gone.yml: cannot be read: No such file or directory\n",
     )
+
+
+def test_an_unreadable_file_does_not_hide_the_next(
+    lint_dir: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The file after an unreadable one is judged, and both are named."""
+    (lint_dir / "a.yml").write_text(workflow(f"uses: evil/thing@{SHA}"))
+    status = actions_allowed.main(["lint", "--owner", OWNER, "gone.yml", "a.yml"])
+    out, err = capfd.readouterr()
+    want = [
+        f"{LINT}: gone.yml: cannot be read: No such file or directory",
+        f"{LINT}: uses: an action the org allowlist forbids: a.yml(evil/thing@{SHA})",
+        ALLOWED,
+    ]
+    assert (status, out, err.splitlines()[:3]) == (actions_allowed.EXIT_RED, "", want)
 
 
 class Org:

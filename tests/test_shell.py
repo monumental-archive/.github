@@ -5,8 +5,9 @@ process with the belt's own shfmt and shellcheck, asserting the status
 and every line said: the skip with no shell tracked, the list
 `shfmt --find` keeps, a format finding, a shellcheck finding at the
 delivered config, a tracked `.shellcheckrc` refused, a clean run
-counted, the fixer's rewrite, and each shellcheck `disable=` directive
-refused by file and line (#2365).
+counted, the fixer's rewrite, each shellcheck `disable=` directive
+refused by file and line (#2365), and every check's finding said in
+one run (#2500).
 """
 
 from __future__ import annotations
@@ -127,7 +128,7 @@ def test_unformatted_shell_is_a_finding(
     as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The shfmt diff, then the finding naming the fixer; no shellcheck."""
+    """The shfmt diff, then the finding naming the fixer."""
     as_task(LINT)
     planted({"bad.sh": UNFORMATTED})
     status = shell.main(["lint"])
@@ -173,10 +174,10 @@ def test_a_tracked_shellcheckrc_is_refused(
     as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """At the root and below it, each named; shfmt never runs."""
+    """At the root and below it, each named."""
     as_task(LINT)
     planted({
-        "bad.sh": UNFORMATTED,
+        "ok.sh": CLEAN,
         ".shellcheckrc": "disable=SC2250\n",
         "sub/.shellcheckrc": "disable=SC2250\n",
     })
@@ -300,3 +301,37 @@ def test_not_a_disable_directive_is_clean(
 def test_a_script_shfmt_cannot_parse_names_no_directive() -> None:
     """The parse error is the format diff's and shellcheck's to report."""
     assert shell.disables("# shellcheck disable=SC2086\nif then\n", "x.sh") == []
+
+
+def test_every_check_reports_in_one_run(
+    planted: Callable[[dict[str, str]], Path],
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Planted: one finding per check, all four said, red once (#2500)."""
+    as_task(LINT)
+    planted({
+        ".shellcheckrc": "disable=SC2250\n",
+        "bad.sh": UNFORMATTED,
+        "brace.sh": UNBRACED,
+        "d.sh": "#!/usr/bin/env bash\n# shellcheck disable=SC2086\necho ${1:-}\n",
+    })
+    status = shell.main(["lint"])
+    out, err = capfd.readouterr()
+    assert (status, err) == (
+        1,
+        (
+            f"{LINT}: the belt delivers the org's shellcheck settings; a repo"
+            " must not track its own\n"
+            "  tracked: .shellcheckrc\n"
+            "  git rm --cached it: --rcfile beats discovery, so it changes nothing"
+            " and reads as if it did\n"
+            f"{LINT}: formatting differs from the org's — run fix:shell\n"
+            f"{LINT}: d.sh:2: a disable= directive to shellcheck cannot go stale"
+            " loudly: rewrite the site so the check passes (#2365)\n"
+        ),
+    )
+    assert "+  echo" in out, out
+    assert "In brace.sh line 3:" in out, out
+    assert "SC2250" in out, out
+    assert "formatted and linted" not in out, out

@@ -251,10 +251,10 @@ def test_a_bumped_floor_is_not_a_change(
 def test_every_disagreeing_row_is_named(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Two rows wrong: both named in table order, the nursery never read."""
-    planted.answers = {}
+    """Two rows wrong: both named in table order."""
+    del planted.answers["useHook"]
+    del planted.answers["noCycles"]
     planted.answer()
-    planted.write(NURSERY, "not\ta\ttable\n")
     want = domain_red(
         "react: biome does not know the rule useHook",
         "project: biome does not know the rule noCycles",
@@ -342,6 +342,54 @@ def test_a_moved_nursery_rule_is_red(
     assert run(capfd) == nursery_red(
         'noA: biome says domain "-", the table says "react"',
         'noB: biome says domain "vue", the table says "-"',
+    )
+
+
+# A finding hides no other check that can run without it (#2500).
+def test_a_domain_finding_does_not_hide_the_nursery(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A moved domain and an unknown nursery rule: both findings, red once."""
+    planted.answers["noCycles"] = explanation("next")
+    del planted.answers["noB"]
+    planted.answer()
+    status, out, err = domain_red('project: noCycles now reports domain "next"')
+    nursery = nursery_red("noB: biome does not know it")[2]
+    assert run(capfd) == (status, out, [*err, *nursery])
+
+
+def test_a_malformed_domain_table_does_not_hide_the_nursery(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A domain row of the wrong shape and an unknown nursery rule: both."""
+    planted.write(DOMAINS, "react\n")
+    del planted.answers["noB"]
+    planted.answer()
+    refused = f"{TASK}: {DOMAINS}:1: the second column is identity or org: react"
+    nursery = nursery_red("noB: biome does not know it")[2]
+    assert run(capfd) == (1, [], [refused, *nursery])
+
+
+def test_drift_does_not_hide_the_nursery_rows(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A rule the config does not enforce and a moved nursery rule: both."""
+    planted.name(["noA"])
+    planted.answers["noA"] = explanation("vue")
+    planted.answer()
+    nursery = nursery_red('noA: biome says domain "vue", the table says "react"')[2]
+    assert run(capfd) == (
+        1,
+        [],
+        [
+            f"{TASK}: the nursery table and the org config name different rules",
+            "  mapped but not enforced: noB",
+            (
+                "  an unmapped rule escapes its domain and runs in every repo"
+                " whatever the repo is"
+            ),
+            *nursery,
+        ],
     )
 
 
@@ -690,3 +738,13 @@ def test_the_nursery_block_is_the_config_s_own() -> None:
     block: dict[str, object] = {"aRule": "on"}
     config: dict[str, object] = {"linter": {"rules": {"nursery": block}}}
     assert biome_domains.nursery_block(config) is block
+
+
+def test_every_domain_of_a_rule_is_read() -> None:
+    """Both domains under the heading, neither Summary's nor Description's."""
+    assert biome_domains.domains_of(explanation("tailwind")) == ["tailwind", "second"]
+
+
+def test_a_rule_with_no_domains_heading_carries_none() -> None:
+    """No `Domains` heading: no domain, whatever `- Name:` lines follow."""
+    assert biome_domains.domains_of(explanation()) == []

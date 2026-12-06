@@ -5,11 +5,15 @@ files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CA
   echo "lint:python: no Python tracked, skipped"
   exit 0
 }
+# Neither check needs the other's result: both run, and the task is
+# red once (#2500).
+red=0
 printf '%s\0' "${files[@]}" | xargs -0 ruff check --config "${ORG_BELT_DIR:?}/ruff.toml" || {
   org_finding "" "findings above — run fix:python for ruff's safe fixes; the rest by hand"
-  exit 1
+  red=1
 }
 printf '%s\0' "${files[@]}" | xargs -0 ruff format --config "${ORG_BELT_DIR}/ruff.toml" --check || {
   org_finding "" "formatting differs from the org's — run fix:python"
-  exit 1
+  red=1
 }
+exit "${red}"

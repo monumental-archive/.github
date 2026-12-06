@@ -43,7 +43,7 @@ honestly blocked on.
 | yq (`aqua:mikefarah/yq`) | The one YAML parser the canon's laws read a workflow or an action through, by `belt/workflow_yaml.py` (#1840) |
 | pinact (`aqua:suzuki-shunsuke/pinact`) | The version-comment half of the pinning convention: `lint:action-pins` offline, `audit:action-pins` online, `fix:actions` |
 | lychee (`aqua:lycheeverse/lychee`) | Link liveness over tracked markdown (`audit:links` — network, Monday cron, per repo since #681), org policy in the canon's `mise/lychee.toml` |
-| biome (`github:biomejs/biome`, `version_prefix = "@biomejs/biome@"`: the tag prefix is written where Renovate reads it, which an `aqua:` pin's registry is not, so the `aqua:` pin froze at 2.5.7 for four months with no update shown, #2491) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"`, nursery included, domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the 2.5.7 schema and both of which the org's config uses. Measure, then cite. Three stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, `style/noTernary`, whose remedy does not exist in expression position (#767), and `security/noSecrets`, because `lint:gitleaks` is the org's one secret scanner and the rule reports prose at its default threshold (#2456). Four more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), and `performance/noAwaitInLoops` — 2026-11-26 (#2117): the override holds the rules that judge production cost or shape, and a test's steps are ordered on purpose; outside tests the rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. One nursery rule is off beside them — `nursery/noConditionalExpect`, 8 findings and 8 false positives on its first real tree, one of them in production code, with an expiry at [biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455) (#788). |
+| biome (`github:biomejs/biome`, `version_prefix = "@biomejs/biome@"`: the tag prefix is written where Renovate reads it, which an `aqua:` pin's registry is not, so the `aqua:` pin froze at 2.5.7 for four months with no update shown, #2491) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"`, nursery included, domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the schema and both of which the org's config uses. Measure, then cite. Four stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, `style/noTernary`, whose remedy does not exist in expression position (#767), `security/noSecrets`, because `lint:gitleaks` is the org's one secret scanner and the rule reports prose at its default threshold (#2456), and `suspicious/noConditionalExpect` (nursery until 2.6), whose first real tree gave only false positives, one in production code; half its expiry is met upstream ([biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455)) and the other half, a branch whose every path asserts, is still reported on 2.6.9 (#788). One nursery rule is off: `usePackageJsonCpu`, which demands a `cpu` list in every package.json and cannot say "any". Five more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), `performance/noAwaitInLoops` — 2026-11-26 (#2117): the override holds the rules that judge production cost or shape, and a test's steps are ordered on purpose — and, for the same reason, `nursery/noExcessiveStatementsPerFunction` (2026-12-06, biome 2.6.9); outside tests each rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. A repository's `biome.json` carries `linter.domains` and nothing else, not even `$schema`, whose version would go stale on every bump. |
 | ruff (`aqua:astral-sh/ruff`) | Python lint + format in the gate (`lint:python`) at `select = ["ALL"]` + preview |
 | mypy (`pipx:` backend via aqua-backed uv) | Python type checking at its strictest (#1604), config delivered as `mise/mypy.ini`: `lint:python-types` in the gate |
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
@@ -1546,6 +1546,12 @@ stops firing on an imported binding, the `fix` key comes out.
 `tsc`, then `biome`, across three project shapes and four source
 extensions. That measurement never ran the code.
 
+**Expired 2026-12-06 (biome 2.6.9).** The `useConsistentTestIt`
+expiry above came due: probed with the same `@fast-check/vitest` file,
+the fix now renames the binding with the call (`import { test as it }`).
+The `fix: "none"` key is gone, and the rule, stable in `style` since
+2.6, runs through `preset: "all"` unnamed.
+
 **Withdrawn 2026-11-26 (#2107): one import form, the file on disk.**
 A repository whose server runs as `node src/index.ts` had 433
 specifiers in 105 files rewritten from `./app.ts` to `./app.js`, and
@@ -1798,6 +1804,14 @@ nobody has ruled on. `lint:biome-domains` holds the block against
 `biome-nursery-domains.tsv` in both directions, and `audit:biome-rules`
 keeps the watch.
 
+**Amended 2026-12-06 (biome 2.6.9).** The rule is stable in
+`suspicious` since 2.6, so the named "off" there is the ruling: delete
+it and `preset: "all"` turns the rule on. Half of the expiry is met —
+biomejs/biome#11455 closed 2026-08-26, and the production finding is
+gone on 2.6.9. The other half is not: every finding on the same tree
+is now a try/catch or if/else whose every branch asserts, or a
+type-narrowing guard before an assertion. The rule stays off.
+
 **Two org controls demanded the opposite edit on the same line**
 (#759). `complexity/useLiteralKeys` wants `row["id"]` written `row.id`.
 `noPropertyAccessFromIndexSignature` — an org tsc dial, named in
@@ -1952,6 +1966,25 @@ gate that goes red on a version bump is the gate working. Nothing in the
 (`useExplicitType` 33, `useUnicodeRegex` 30, `useExplicitReturnType` 26)
 is style the repo has never answered to, which is work, not a defect.
 
+**Amended 2026-12-06: biome 2.6.9, and what a bump moves.** 2.6
+promoted 59 of the named nursery rules into the stable groups, renamed
+`useSortedClasses` to `useTailwindSortedClasses`, and added 330 more,
+so the config names 358. A promoted rule leaves the nursery block
+rather than following `biome migrate`, which keeps each one named "on"
+in its new group: a named rule beats its own domain being "none", so
+the migrated config would have run React Native, Vue and Playwright
+rules in every repository. Unnamed, it is reached by `preset: "all"`
+and governed by its domain. 2.6 also added four domains: `astro` and
+`tanstackQuery` (identity), `biomePlugin` (org: no trigger, and its
+rules judge only code importing biome's plugin runtime), and `convex`,
+which no rule carries yet. `audit:biome-rules` now explains every rule
+the schema names and requires the domains they carry, because a
+declared domain with no rule switches nothing and could never be given
+a row. The bump went red in the first place on `$schema`: the scaffold
+stub pinned 2.5.7 in every repository's `biome.json`, and 2.6.9
+reports the mismatch. A repository's `biome.json` now carries
+`linter.domains` and nothing else.
+
 **The sorting family is ruled one action at a time**, because the issue
 that reported it named the wrong rule and that is the lesson.
 `fix:biome` did rewrite `package.json`, but `useSortedKeys` was already
@@ -1979,6 +2012,12 @@ attributes to `sort-package-json`. Imposing a semantic grouping is what
 the anti-alphabetisation ruling is FOR. `organizeImports` and
 `noDuplicateClasses` stay on for plainer reasons: import statements carry
 no author-chosen order, and removing a duplicate class is not sorting.
+
+2.6 added three GraphQL actions to the family —
+`useGraphqlSortedArguments`, `useGraphqlSortedDefinitions` and
+`useGraphqlSortedVariables` — and each alphabetises an order its author
+chose, like `useSortedSelectionSet` beside them. All three are off,
+and named, so the preset never turns one on unruled.
 
 **This was ruled twice in one day, and the record of the reversal is the
 point.** The first ruling read the standing rule as "everything complies
@@ -2753,10 +2792,12 @@ a placement. A flat eslint config is a JS module that imports its plugins
 from the repo's own `node_modules`, and typescript-eslint's type-aware
 rules need the repo's TypeScript program; no central pin can supply
 either, and eslint's peerDependency contract would make a canon bump a
-simultaneous breaking change to every JS repo. `lint:eslint` and
-`lint:knip` belong in the belt as *tasks* on the `lint:fuzz-build`
-pattern — canon-written, skip-clean, assert-with-remedy — while the
-binaries stay build inputs. Biome and eslint are complements, not rivals:
+simultaneous breaking change to every JS repo. So the binaries, the
+config and the plugins are the repo's. The eslint *task* is the repo's
+too: a `lint:eslint` and `fix:eslint` it writes, which the gate and
+`fix` collect by name like any `lint:*` and `fix:*`, and which follow
+the belt's task rules (#2496 for a fixer). The knip task is the belt's
+(#466). Biome and eslint are complements, not rivals:
 biome does have type-aware rules since v2 (the `types` and `project`
 domains, behind its Scanner), but far fewer than typescript-eslint, and
 none of eslint's plugin ecosystem. Configure both, switch the overlaps

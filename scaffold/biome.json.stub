@@ -1,5 +1,4 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.7/schema.json",
   "linter": {
     "domains": {}
   }

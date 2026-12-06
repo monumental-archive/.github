@@ -10,7 +10,8 @@ stele's own arguments; this decides the rest:
   is an input when git tracks it, a directory when git tracks a file
   under it;
   GITHUB_REPOSITORY_OWNER unset or empty: red, the org being the
-  environment's to name (#579);
+  environment's to name (#579); when both hold, both are said and
+  stele, which needs them, does not run;
   otherwise `belt stele-findings assert TARGET -- --org OWNER
   ARGUMENT...` (belt/stele_findings.py), whose status is this one's,
   stele missing from PATH included; on a red, the task's `--advice`
@@ -106,7 +107,6 @@ def main(argv: list[str]) -> int:
             missing_message(args.needs, missing),
             ["a canon-only audit reds on a missing input, never skips (#738)."],
         )
-        return EXIT_RED
     owner = os.environ.get(OWNER)
     if not owner:
         findings.finding(
@@ -114,6 +114,7 @@ def main(argv: list[str]) -> int:
             "this audit walks an org the environment names (#579) —"
             " Actions sets it; a local run exports it",
         )
+    if missing or not owner:
         return EXIT_RED
     status = stele_findings.main([
         "assert",

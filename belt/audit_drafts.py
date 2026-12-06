@@ -308,6 +308,9 @@ def population(owner: str) -> list[str]:
 def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
     """Prove visibility, then judge every draft in the org.
 
+    Every repository is judged, so one unreadable listing names
+    itself and the drafts of the others are still reported.
+
     Returns:
         The exit status: 1 on any draft past the grace with no record,
         or on anything the walk could not read.
@@ -319,6 +322,7 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
     except BlindError:
         return 1
     epoch = int(now.timestamp())
+    unread: list[str] = []
     unexplained: list[str] = []
     drafts = recorded = young = 0
     for name in names:
@@ -328,7 +332,8 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
             findings.finding(
                 "", f"could not list {name}'s releases — unreadable is never clean"
             )
-            return 1
+            unread.append(name)
+            continue
         for release in found:
             if not release.draft:
                 continue
@@ -362,6 +367,7 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
                 '    "${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" record-draft',
             ],
         )
+    if unread or unexplained:
         return 1
     print(
         f"{TASK}: visibility proven in {probe_repo}, {walked} repo(s) walked,"
@@ -374,6 +380,8 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
 def main(argv: list[str]) -> int:
     """Run the walk for the org and repository the environment names.
 
+    Each missing input is named, all of them in one run.
+
     Returns:
         The exit status.
 
@@ -381,9 +389,9 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt audit-drafts", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    if shutil.which("gh") is None:
+    gh = shutil.which("gh")
+    if gh is None:
         findings.finding("", "gh missing")
-        return 1
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
     if not owner:
         findings.finding(
@@ -391,7 +399,6 @@ def main(argv: list[str]) -> int:
             "GITHUB_REPOSITORY_OWNER: audit:drafts walks an org the environment"
             " names (#579) — Actions sets it; a local run exports it",
         )
-        return 1
     probe_repo = os.environ.get("GITHUB_REPOSITORY")
     if not probe_repo:
         findings.finding(
@@ -400,5 +407,6 @@ def main(argv: list[str]) -> int:
             " nowhere to prove draft visibility. Refusing to judge unproven.",
             ["GITHUB_REPOSITORY: Actions sets it; a local run exports it"],
         )
+    if gh is None or not owner or not probe_repo:
         return 1
     return walk(owner, probe_repo, dt.datetime.now(dt.UTC))

@@ -324,6 +324,32 @@ def test_the_old_shape_is_refused_by_name(
         assert (status, *capfd.readouterr()) == (1, "", refused)
 
 
+def test_a_refused_floor_and_a_bad_input_are_both_said(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The floor file and the run's input are read apart, so one run says both.
+
+    `hold` says a refused floor and a measurement line that does not
+    read; `planned`, a refused floor and majors that do not decode.
+    """
+    with Tree("83.4\n") as tree:
+        refused = f"{TASK}: {tree.path} states a bare floor line '83.4': {SHARED}\n"
+        status = cf.hold(tree.path, TASK, "go high\n", GATE)
+        assert (status, *capfd.readouterr()) == (
+            1,
+            "",
+            refused
+            + f"{TASK}: {tree.path} measurement 'go high' is not `<leg> <percent>`\n",
+        )
+        status = cf.planned(tree.path, '"15"')
+        assert (status, *capfd.readouterr()) == (
+            1,
+            "",
+            PLANNED_REFUSAL.format(value='"15"', why="the value is not a list")
+            + refused,
+        )
+
+
 def test_no_floor_file_exits_0(capfd: pytest.CaptureFixture[str]) -> None:
     """No `.coverage-floor`: every entry point owes nothing."""
     with Tree(None) as tree:
@@ -1780,8 +1806,8 @@ def test_the_plan_decodes_its_majors_as_json(
 ) -> None:
     """`--majors-json` is the plan's array of major strings, or red (#1880).
 
-    Every refusal names the value as given, and none reaches the
-    floor: a value the helper cannot read plans nothing.
+    Every refusal names the value as given: a value the helper
+    cannot read plans nothing.
     """
     (
         TASK + ": the planned majors '{value}' are not a JSON array of"

@@ -609,6 +609,23 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     assert_lines(log, [])
 
 
+def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
+    """A non-merge HEAD does not hide a missing cargo: both, one red."""
+    planted.commit({"Cargo.toml": "[workspace]\n", "metadata.json": metadata()}, "x")
+    planted.commit({"README.md": "y\n"}, "y")
+    (planted.tmp / "bin" / "cargo").unlink()
+    planted.env["PATH"] = f"{planted.tmp / 'bin'}{os.pathsep}{Path(GIT).parent}"
+    done, log = planted.run_check()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert done.stderr == (
+        f"{LABEL}: HEAD has 1 parent(s), not 2 — the gate checks out the pull"
+        " request's merge commit, whose first parent is the base it is"
+        " measured against\n"
+        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
+    )
+    assert_lines(log, [])
+
+
 def test_a_head_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
     """Cargo's own refusal is the status, and nothing is measured."""
     planted.crates([package("core")], [package("core")])
