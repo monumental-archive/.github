@@ -81,8 +81,8 @@ class MovedError(RuntimeError):
 
 
 def gh(
-    *args: str, capture: bool = True, stdin: str | None = None
-) -> subprocess.CompletedProcess[str]:
+    *args: str, capture: bool = True, stdin: bytes | None = None
+) -> subprocess.CompletedProcess[bytes]:
     """Run the `gh` CLI, its standard error the run's own.
 
     Returns:
@@ -94,7 +94,6 @@ def gh(
         ["gh", *args],
         input=stdin,
         stdout=subprocess.PIPE if capture else None,
-        text=True,
     )
 
 
@@ -108,7 +107,7 @@ def output(text: str) -> str:
     return text.rstrip("\n")
 
 
-def api(what: str, *args: str, stdin: str | None = None) -> str:
+def api(what: str, *args: str, stdin: bytes | None = None) -> str:
     """Make one `gh api` call a run cannot survive.
 
     `--include` goes last so the call still reads as the call; gh
@@ -124,11 +123,12 @@ def api(what: str, *args: str, stdin: str | None = None) -> str:
 
     """
     done = gh("api", *args, "--include", stdin=stdin)
-    lines = done.stdout.splitlines()
+    answer = done.stdout.decode()
+    lines = answer.splitlines()
     if done.returncode != 0:
         message = f"could not {what}"
         findings.finding("", message, [line for line in lines if _SAID.match(line)])
-        raise RefusedError(message, done.stdout)
+        raise RefusedError(message, answer)
     body = lines[lines.index("") + 1 :] if "" in lines else []
     return output("\n".join(body))
 
@@ -203,7 +203,7 @@ def planned_head() -> str:
         "--jq",
         ".data.repository.defaultBranchRef.target.oid",
     )
-    head = output(done.stdout)
+    head = output(done.stdout.decode())
     if done.returncode != 0 or not _OID.fullmatch(head):
         message = f"could not read the default branch head of {repo}"
         findings.finding("", message)
@@ -271,7 +271,7 @@ def signed_commit(commit: Commit) -> str:
         "-",
         "--jq",
         ".data.createCommitOnBranch.commit.oid",
-        stdin=json.dumps(request),
+        stdin=json.dumps(request).encode(),
     )
     if not oid:
         message = "the API returned no commit"
