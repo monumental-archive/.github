@@ -578,6 +578,26 @@ def test_a_token_that_is_not_a_word_is_refused(
     same(planted.handed(), [])
 
 
+def test_no_cargo_and_a_bad_input_are_both_said(planted: Planted, run: Run) -> None:
+    """A red derivation does not hide a value that is not words (#2500)."""
+    planted.member("crates/ext", pgrx=True)
+    planted.sql("db/up.sql", CLEAN_SQL)
+    (planted.shims / "cargo").unlink()
+    planted.env["PATH"] = str(planted.shims)
+    planted.env[sql_lint.INPUT] = 'zone,year"'
+    status, out, err = run("lint")
+    same((status, out), (pg_snapshots.EXIT_RED, ""))
+    same(
+        err.splitlines(),
+        [
+            f"lint:sql: {NO_CARGO}",
+            'lint:sql: ORG_SQL_KEYWORD_COLUMNS holds "year"", which is not a word',
+            '  expected a comma-separated list of column names, e.g. "year,zone"',
+        ],
+    )
+    same(planted.handed(), [])
+
+
 def test_postgres_icu_locale_is_no_finding(planted: Planted, run: Run) -> None:
     """`und-x-icu` is PostgreSQL's own locale name, not RF05's (#2415)."""
     planted.sql(
