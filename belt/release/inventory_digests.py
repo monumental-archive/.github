@@ -24,34 +24,13 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 ARCHES = ("amd64", "arm64")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-
-
-class ToolFailedError(Exception):
-    """A tool failed; its own output already said why."""
-
-    def __init__(self, status: int) -> None:
-        """Keep the tool's exit status, which the step exits with."""
-        super().__init__(status)
-        self.status = status
-
-
-def run(argv: list[str], *, stdin: str | None = None) -> None:
-    """Run a tool, its output the step's own.
-
-    Raises:
-        ToolFailedError: it exited non-zero.
-
-    """
-    done = subprocess.run(argv, input=stdin, text=True, check=False)
-    if done.returncode != 0:
-        raise ToolFailedError(done.returncode)
 
 
 def digest(arch: str) -> str | None:
@@ -62,7 +41,7 @@ def digest(arch: str) -> str | None:
 
     """
     try:
-        text = (Path("digests") / arch).read_text("utf-8")
+        text = (Path("digests") / arch).read_text()
     except OSError:
         return None
     # `$(cat …)` dropped the trailing newlines; the match is whole.
@@ -82,18 +61,13 @@ def inventory(env: Mapping[str, str]) -> str | None:
 
     """
     image = f"ghcr.io/{env['GITHUB_REPOSITORY'].lower()}"
-    run(
-        [
-            typed_std.on_path("docker"),
-            "login",
-            "ghcr.io",
-            "-u",
-            env["GITHUB_ACTOR"],
-            "--password-stdin",
-        ],
-        stdin=env["GH_TOKEN"],
+    subprocess.run(
+        ["docker", "login", "ghcr.io", "-u", env["GITHUB_ACTOR"], "--password-stdin"],
+        input=env["GH_TOKEN"],
+        text=True,
+        check=True,
     )
-    Path("dist").mkdir(parents=True, exist_ok=True)
+    Path("dist").mkdir(exist_ok=True)
     subjects = []
     for arch in ARCHES:
         pushed = digest(arch)
@@ -106,18 +80,20 @@ def inventory(env: Mapping[str, str]) -> str | None:
             )
             return None
         document = f"dist/{arch}.spdx.json"
-        trivy = typed_std.on_path("trivy")
-        run([
-            trivy,
-            "image",
-            "--config",
-            os.devnull,
-            "--format",
-            "spdx-json",
-            "--output",
-            document,
-            f"{image}@{pushed}",
-        ])
+        subprocess.run(
+            [
+                "trivy",
+                "image",
+                "--config",
+                os.devnull,
+                "--format",
+                "spdx-json",
+                "--output",
+                document,
+                f"{image}@{pushed}",
+            ],
+            check=True,
+        )
         try:
             loaded = decoded.load_json(Path(document).read_bytes())
         except decoded.UndecodableError as e:
@@ -126,16 +102,19 @@ def inventory(env: Mapping[str, str]) -> str | None:
         spdx = decoded.as_object(loaded, document)
         name = decoded.as_str(spdx.get("name"), f"{document} .name")
         subjects.append(f"{name}={document}")
-    run([
-        typed_std.on_path("stele"),
-        "assert",
-        "inventory",
-        *(f"dist/{arch}.spdx.json" for arch in ARCHES),
-    ])
+    subprocess.run(
+        [
+            "stele",
+            "assert",
+            "inventory",
+            *(f"dist/{arch}.spdx.json" for arch in ARCHES),
+        ],
+        check=True,
+    )
     return ",".join(subjects)
 
 
-def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
+def main(argv: list[str]) -> int:
     """Run the inventory step.
 
     Returns:
@@ -146,16 +125,15 @@ def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
         prog="belt inventory-digests",
         description="Inventory each pushed digest from the registry",
     ).parse_args(argv)
-    env = os.environ if env is None else env
     try:
-        subjects = inventory(env)
-    except ToolFailedError as e:
-        return e.status
+        subjects = inventory(os.environ)
+    except subprocess.CalledProcessError as e:
+        return e.returncode
     except decoded.UndecodableError as e:
         findings.finding("", str(e), annotate=True)
         return 1
     if subjects is None:
         return 1
-    with Path(env["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
         out.write(f"subjects={subjects}\n")
     return 0

@@ -49,7 +49,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-from belt import findings, typed_std
+from belt import findings
 
 # What `gh api --include` prints of a refusal that names it (#633).
 _SAID = re.compile(
@@ -61,9 +61,9 @@ _OID = re.compile(r"[0-9a-f]{40}")
 class RefusedError(RuntimeError):
     """A forge call failed; its finding has been written."""
 
-    def __init__(self, what: str, answer: str) -> None:
-        """Keep the call's name and the forge's whole answer."""
-        super().__init__(f"could not {what}")
+    def __init__(self, message: str, answer: str) -> None:
+        """Keep the finding's message and the forge's whole answer."""
+        super().__init__(message)
         self.answer = answer
 
     def said(self, pattern: str) -> bool:
@@ -91,11 +91,10 @@ def gh(
     """
     sys.stdout.flush()
     return subprocess.run(
-        [typed_std.on_path("gh"), *args],
+        ["gh", *args],
         input=stdin,
         stdout=subprocess.PIPE if capture else None,
         text=True,
-        check=False,
     )
 
 
@@ -125,18 +124,12 @@ def api(what: str, *args: str, stdin: str | None = None) -> str:
 
     """
     done = gh("api", *args, "--include", stdin=stdin)
-    out = done.stdout or ""
+    lines = done.stdout.splitlines()
     if done.returncode != 0:
-        said = [
-            line
-            for line in (raw.replace("\r", "") for raw in out.splitlines())
-            if _SAID.match(line)
-        ]
-        findings.finding("", f"could not {what}", said)
-        raise RefusedError(what, out)
-    lines = out.splitlines()
-    blank = next((i for i, line in enumerate(lines) if not line.rstrip("\r")), None)
-    body = [] if blank is None else lines[blank + 1 :]
+        message = f"could not {what}"
+        findings.finding("", message, [line for line in lines if _SAID.match(line)])
+        raise RefusedError(message, done.stdout)
+    body = lines[lines.index("") + 1 :] if "" in lines else []
     return output("\n".join(body))
 
 
@@ -150,10 +143,9 @@ def quietly(*args: str) -> bool:
     sys.stdout.flush()
     return (
         subprocess.run(
-            [typed_std.on_path("gh"), "api", *args],
+            ["gh", "api", *args],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            check=False,
         ).returncode
         == 0
     )
@@ -193,12 +185,12 @@ def planned_head() -> str:
     planned = os.environ["GITHUB_SHA"]
     if os.environ.get("GITHUB_EVENT_NAME") == "release":
         planned = subprocess.run(
-            [typed_std.on_path("git"), "rev-parse", "HEAD"],
+            ["git", "rev-parse", "HEAD"],
             capture_output=True,
             text=True,
             check=True,
         ).stdout.strip()
-    owner, _, name = repo.partition("/")
+    owner, name = repo.split("/")
     query = (
         f'{{ repository(owner: "{owner}", name: "{name}")'
         " { defaultBranchRef { target { oid } } } }"
@@ -211,16 +203,15 @@ def planned_head() -> str:
         "--jq",
         ".data.repository.defaultBranchRef.target.oid",
     )
-    head = output(done.stdout or "") if done.returncode == 0 else ""
-    if not _OID.fullmatch(head):
-        what = f"read the default branch head of {repo}"
-        findings.finding("", f"could not {what}")
-        raise RefusedError(what, "")
+    head = output(done.stdout)
+    if done.returncode != 0 or not _OID.fullmatch(head):
+        message = f"could not read the default branch head of {repo}"
+        findings.finding("", message)
+        raise RefusedError(message, "")
     if head != planned:
         print(
             f"main moved to {head} while this run was planning;"
-            " the run for that commit maintains the Release PR",
-            flush=True,
+            " the run for that commit maintains the Release PR"
         )
         raise MovedError(head)
     return head

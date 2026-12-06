@@ -2,7 +2,8 @@
 
 WHAT RUNS. The command's `main`, called in this process, from a scratch
 workspace holding digests/<arch>, with stub `docker`, `trivy` and
-`stele` first on PATH, each appending its argv to $STUB_LOG.
+`stele` first on PATH, each appending its argv to $STUB_LOG; `docker`
+and `stele` keep their stdin beside it, as <name>.stdin.
 GITHUB_OUTPUT is a real file the command writes and the row reads back.
 
 THE TRIVY STUB IS TRIVY'S SHAPE: it writes `{"name": <reference>}` to
@@ -12,7 +13,8 @@ A row can make it fail, or write a document with no name.
 
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from pathlib import Path
+from typing import Protocol
 
 import pytest
 
@@ -20,9 +22,6 @@ from belt import workflow_yaml
 from belt.release import inventory_digests
 from belt.testing.typed_pytest import fixture
 from tests import support
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 WORKFLOW = support.CANON / ".github" / "workflows" / "continuous.yml"
 COMMAND = "inventory-digests"
@@ -32,7 +31,7 @@ TRIVY_FAILED = 3
 
 RECORDER = """#!/usr/bin/env bash
 { printf '%s\\n' "$(basename "$0")" "$@"; echo; } >> "${STUB_LOG}"
-cat > /dev/null || true
+cat > "${STUB_LOG%/*}/$(basename "$0").stdin"
 """
 
 TRIVY = """#!/usr/bin/env bash
@@ -46,6 +45,7 @@ case ${STUB_MODE} in
   fail) exit 3 ;;
   nameless) printf '{}' > "${out}" ;;
   garbled) printf 'not json' > "${out}" ;;
+  listed) printf '[]' > "${out}" ;;
   *) printf '{"name": "%s"}' "${ref}" > "${out}" ;;
 esac
 """
@@ -76,7 +76,7 @@ class Workspace:
             One argv per call, the tool's name first.
 
         """
-        text = self.log.read_text("utf-8")
+        text = self.log.read_text()
         return [block.split("\n") for block in text.split("\n\n") if block.strip()]
 
 
@@ -102,13 +102,13 @@ def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
         (work / "digests").mkdir(parents=True)
         stubs.mkdir()
         for name, body in (("docker", RECORDER), ("stele", RECORDER), ("trivy", TRIVY)):
-            (stubs / name).write_text(body, "utf-8")
+            (stubs / name).write_text(body)
             (stubs / name).chmod(0o755)
         for arch, digest in digests.items():
-            (work / "digests" / arch).write_text(digest, "utf-8")
+            (work / "digests" / arch).write_text(digest)
         log, output = tmp_path / "stub.log", tmp_path / "output"
-        log.write_text("", "utf-8")
-        output.write_text("", "utf-8")
+        log.write_text("")
+        output.write_text("")
         monkeypatch.setenv("PATH", f"{stubs}:/usr/bin:/bin")
         monkeypatch.setenv("STUB_LOG", str(log))
         monkeypatch.setenv("STUB_MODE", mode)
@@ -165,10 +165,21 @@ def test_both_arches_are_inventoried_and_judged(
         ],
     ]
     assert space.calls() == expected
+    assert (space.log.parent / "docker.stdin").read_text() == support.FAKE_CREDENTIAL
     assert (
-        space.output.read_text("utf-8")
+        space.output.read_text()
         == f"subjects={REF}=dist/amd64.spdx.json,{REF}=dist/arm64.spdx.json\n"
     )
+
+
+def test_a_dist_an_earlier_step_left_is_written_into(
+    capfd: pytest.CaptureFixture[str], lay: Lay
+) -> None:
+    """dist/ is made when absent and used as it is when present."""
+    space = lay({"amd64": SHA, "arm64": SHA})
+    Path("dist").mkdir()
+    assert inventory_digests.main([]) == 0, capfd.readouterr()
+    assert space.output.read_text().startswith(f"subjects={REF}=dist/amd64")
 
 
 @pytest.mark.parametrize(
@@ -176,10 +187,11 @@ def test_both_arches_are_inventoried_and_judged(
     [
         {"amd64": SHA},
         {"amd64": SHA, "arm64": "sha256:" + "A" * 64},
-        {"amd64": SHA, "arm64": f"{SHA}x"},
+        {"amd64": SHA, "arm64": f"{SHA}X"},
+        {"amd64": SHA, "arm64": f"{SHA} \n"},
         {"amd64": SHA, "arm64": ""},
     ],
-    ids=["missing", "uppercase", "trailing", "empty"],
+    ids=["missing", "uppercase", "trailing", "spaced", "empty"],
 )
 def test_a_partial_image_is_refused_by_name(
     digests: dict[str, str], capfd: pytest.CaptureFixture[str], lay: Lay
@@ -196,7 +208,7 @@ def test_a_partial_image_is_refused_by_name(
         ),
     )
     assert [argv[0] for argv in space.calls()] == ["docker", "trivy"]
-    assert not space.output.read_text("utf-8")
+    assert not space.output.read_text()
 
 
 def test_a_failing_tool_is_the_steps_status(
@@ -207,7 +219,7 @@ def test_a_failing_tool_is_the_steps_status(
     assert inventory_digests.main([]) == TRIVY_FAILED
     assert capfd.readouterr() == ("", "")
     assert [argv[0] for argv in space.calls()] == ["docker", "trivy"]
-    assert not space.output.read_text("utf-8")
+    assert not space.output.read_text()
 
 
 @pytest.mark.parametrize(
@@ -215,6 +227,7 @@ def test_a_failing_tool_is_the_steps_status(
     [
         ("nameless", "dist/amd64.spdx.json .name is not a string"),
         ("garbled", "dist/amd64.spdx.json is not JSON: "),
+        ("listed", "dist/amd64.spdx.json is not an object"),
     ],
 )
 def test_an_export_with_no_name_is_refused(
@@ -227,4 +240,21 @@ def test_an_export_with_no_name_is_refused(
     assert not out
     assert err.startswith(f"::error::inventory-digests: {message}")
     assert [argv[0] for argv in space.calls()] == ["docker", "trivy"]
-    assert not space.output.read_text("utf-8")
+    assert not space.output.read_text()
+
+
+def test_the_help_says_what_the_command_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage under the command's name, then the description."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        inventory_digests.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt inventory-digests [-h]",
+        "",
+        "Inventory each pushed digest from the registry",
+    ]
