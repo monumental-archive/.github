@@ -34,8 +34,6 @@ from pathlib import Path
 from belt import audit_legs, findings, fuzz_corpus, fuzz_measure, fuzz_search, tracked
 
 TASK = "audit:fuzz"
-CARGO = "cargo"
-RUSTUP = "rustup"
 CRASH = re.compile(r"(crash|timeout|oom)-")
 LACKING = "no 'panicked at' or 'ERROR: ' line"
 
@@ -60,7 +58,7 @@ def _listed(argv: list[str], prefix: str) -> bool:
         Whether it succeeded and printed a line starting `prefix`.
 
     """
-    done = subprocess.run(argv, capture_output=True, text=True, check=False)
+    done = subprocess.run(argv, capture_output=True, text=True)
     lines = done.stdout.splitlines()
     return done.returncode == 0 and any(line.startswith(prefix) for line in lines)
 
@@ -74,7 +72,7 @@ def toolchain() -> str | None:
         installed, or lacks rust-src.
 
     """
-    nightly = os.environ.get("FUZZ_TOOLCHAIN", "")
+    nightly = os.environ.get("FUZZ_TOOLCHAIN")
     if shutil.which("cargo-fuzz") is None:
         findings.finding("", "cargo-fuzz missing (pin cargo:cargo-fuzz in mise.toml)")
     elif not nightly:
@@ -84,7 +82,7 @@ def toolchain() -> str | None:
             " toolchain",
             UNDECLARED,
         )
-    elif not _listed([RUSTUP, "toolchain", "list"], nightly):
+    elif not _listed(["rustup", "toolchain", "list"], nightly):
         findings.finding(
             "",
             f"FUZZ_TOOLCHAIN='{nightly}' is declared but not installed",
@@ -99,7 +97,7 @@ def toolchain() -> str | None:
     # from source and fails without rust-src. Asserted with a remedy
     # rather than discovered halfway through a build.
     elif not _listed(
-        [RUSTUP, "component", "list", "--installed", "--toolchain", nightly],
+        ["rustup", "component", "list", "--installed", "--toolchain", nightly],
         "rust-src",
     ):
         findings.finding(
@@ -131,13 +129,13 @@ def targets() -> list[str] | None:
 
     """
     listed = subprocess.run(
-        [CARGO, "fuzz", "list"], stdout=subprocess.PIPE, text=True, check=False
+        ["cargo", "fuzz", "list"], stdout=subprocess.PIPE, text=True
     )
     if listed.returncode != 0:
         findings.finding("", "cargo fuzz list failed (above)")
         return None
     names = [name for name in listed.stdout.splitlines() if name]
-    one = os.environ.get("FUZZ_TARGET", "")
+    one = os.environ.get("FUZZ_TARGET")
     if one and one not in names:
         fuzz_search.unknown(
             one, f"of fuzz/Cargo.toml (cargo fuzz list: {' '.join(names)})"
@@ -153,7 +151,7 @@ def cargo_fuzz(target: str, first: Path, second: Path, flag: str) -> list[str]:
         The command.
 
     """
-    run = [CARGO, "fuzz", "run", "-s", "address", "--careful", target]
+    run = ["cargo", "fuzz", "run", "-s", "address", "--careful", target]
     return [*run, str(first), str(second), "--", flag]
 
 
@@ -179,7 +177,7 @@ class Search:
         self.work = work
         self.secs = fuzz_search.budget()
         self.failed: list[str] = []
-        self.crashed = 0
+        self.crashed: list[str] = []
         self.env = os.environ | {"RUSTUP_TOOLCHAIN": nightly}
 
     def scratch(self, target: str, name: str) -> Path:
@@ -223,21 +221,21 @@ class Search:
         )
         crashes = self.crashes(target, artifacts, before)
         # A failed search that staged no crash is named by the closing finding.
-        if status != 0 and crashes == 0:
+        if status != 0 and not crashes:
             self.failed.append(target)
-        self.keep(target, crashes)
+        self.keep(target, len(crashes))
 
-    def crashes(self, target: str, artifacts: Path, before: list[str]) -> int:
+    def crashes(self, target: str, artifacts: Path, before: list[str]) -> list[str]:
         """Stage every crash libFuzzer wrote this run, each a finding (#2120).
 
         So the gate's replay is red on the pull request until it is fixed.
 
         Returns:
-            How many were staged.
+            Each staged path.
 
         """
-        staged = 0
-        log = self.scratch(target, "log").read_text(encoding="utf-8")
+        staged: list[str] = []
+        log = self.scratch(target, "log").read_text()
         for name in listed(artifacts):
             if not CRASH.match(name) or name in before:
                 continue
@@ -245,7 +243,7 @@ class Search:
             if not fuzz_search.stage(artifacts / name, self.stage, path):
                 self.failed.append(f"{target}(stage)")
                 continue
-            staged += 1
+            staged.append(path)
             fuzz_search.crash(
                 fuzz_search.failure_lines_rust(log),
                 LACKING,
@@ -264,7 +262,11 @@ class Search:
         from the finds, with the search's flags. `cargo fuzz cmin` is
         never used: it deletes and renames tracked seeds.
         """
-        base, measured = self.scratch(target, "base"), self.scratch(target, "measured")
+        base = self.scratch(target, "base")
+        measured = self.scratch(
+            target,
+            "measured",  # pragma: no mutate -- a scratch directory's name, which only this run reads: any name the target's others do not take holds the same
+        )
         log = self.scratch(target, "log")
         try:
             shutil.copytree(base, measured)
@@ -272,7 +274,13 @@ class Search:
             self.failed.append(f"{target}(merge)")
             return
         merge = cargo_fuzz(target, base, self.scratch(target, "finds"), "-merge=1")
-        if not fuzz_measure.logged(Path(f"{log}.merge"), ".", merge, env=self.env):
+        merged = fuzz_measure.logged(
+            Path(f"{log}.merge"),
+            ".",  # pragma: no mutate -- the search runs from the repository root, so "." and None start cargo in the one directory
+            merge,
+            env=self.env,
+        )
+        if not merged:
             findings.finding(
                 "", f"{target}: libFuzzer's merge of the finds failed (above)"
             )
@@ -294,7 +302,7 @@ class Search:
             self.failed.append(f"{target}(measure)")
             return
         start, end, n = kept
-        last = fuzz_search.last_new_rust(log.read_text(encoding="utf-8"))
+        last = fuzz_search.last_new_rust(log.read_text())
         fuzz_search.summary(
             f"- `{target}` ({leg}): corpus {start}% to {end}%, {n} input(s) kept,"
             f" {crashes} crash(es); {fuzz_search.timing(last, self.secs)}"
