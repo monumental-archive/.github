@@ -207,6 +207,7 @@ def report(pop: adoption_population.Population, walk: Walk) -> int:
         0 when nothing is red, else 1.
 
     """
+    red = 0
     if walk.blind:
         findings.finding(
             "",
@@ -219,8 +220,7 @@ def report(pop: adoption_population.Population, walk: Walk) -> int:
                 "Contents: read on every member of the population (#692).",
             ],
         )
-        return 1
-    red = 0
+        red = 1
     if pop.undeclared:
         findings.finding(
             "",

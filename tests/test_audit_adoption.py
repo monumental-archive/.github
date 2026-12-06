@@ -401,7 +401,7 @@ def test_an_unreadable_identity_is_red(org: Planted) -> None:
 
 
 def test_a_member_the_walk_cannot_read_cannot_judge(org: Planted) -> None:
-    """Unreadable is never a gap: the credential's failure, not theirs (#692)."""
+    """Unreadable is never a gap (#692), and hides no read member's gaps."""
     (org.stubs / "app.workflows").unlink()
     org.workflows("canon")
     done = org.red(
@@ -411,8 +411,14 @@ def test_a_member_the_walk_cannot_read_cannot_judge(org: Planted) -> None:
         "  but this is the credential's failure, not theirs: grant the token",
         "  Contents: read on every member of the population (#692).",
     )
-    # canon, read and bare, is a gap list nobody prints: blind reds first.
-    assert "population gaps" not in done.stderr
+    # canon, read and bare, still owes its stubs: an unread member hides
+    # no other member's gaps.
+    said = done.stderr.splitlines()
+    assert f"{TASK}: population gaps:" in said
+    assert (
+        "  canon: missing ci (no workflow named ci.yml|gate.yml) and no opt-out row"
+        in said
+    )
 
 
 def test_every_unread_member_is_named(org: Planted) -> None:
