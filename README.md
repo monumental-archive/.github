@@ -33,7 +33,7 @@ SLSA v1.2 targets — is stated in [docs/direction.md](docs/direction.md).
 | **Settings as code** | `security/`, `settings/` — the enforced security configuration and the repo-settings baseline with drift check; the org-level branch/tag rules are UI-applied and recorded in `docs/rulesets.md` |
 | **Renovate preset** | `default.json` — every repo `extends` it |
 | **Git hooks** | `lefthook/org-hooks.yml`, consumed live over git by every repo's stub |
-| **Scaffold** | `scaffold/` — the four files a new repo copies to be fully governed |
+| **Scaffold** | `scaffold/` — the stubs a new repo copies to be fully governed, listed in `scaffold/README.md` |
 | **Community health files** | SECURITY, CONTRIBUTING, CODE_OF_CONDUCT, SUPPORT, issue forms, PR template — inherited by every repo without its own |
 | **Org profile & templates** | `profile/README.md`, `workflow-templates/` |
 
@@ -52,8 +52,9 @@ own.
 
 ## Notes for consumers
 
-A repo joins the org's governance by copying `scaffold/` (four files) and
-adopting the CI workflow template — about six lines:
+A repo joins the org's governance by copying the stubs in `scaffold/`
+(`scaffold/README.md` lists them) and adopting the CI workflow template
+— about six lines:
 
 ```yaml
 jobs:
