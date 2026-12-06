@@ -482,8 +482,8 @@ RED = [
         id="a marker below the last job",
     ),
     pytest.param(
-        planted("  # phase: admit\n", "  # phase: admit now\n"),
-        ['guard: unknown phase "admit now"'],
+        planted("  # phase: admit\n", "  # phase: sideways admit\n"),
+        ['guard: unknown phase "sideways admit"'],
         id="a marker that says more than its phase",
     ),
     pytest.param(
