@@ -44,7 +44,6 @@ WORKERS = 4
 
 CANON = support.CANON
 BELT = CANON / "mise"
-BASH = support.tool("bash")
 GIT = support.tool("git")
 PYTHON = support.tool("python3")
 
@@ -107,14 +106,16 @@ GIT_ISOLATED = {
 
 def plant(root: Path, files: dict[str, str], *, env: support.Env) -> None:
     """Make `root` a git tree tracking `files`."""
-    subprocess.run([GIT, "init", "-q", str(root)], check=True, env=env(**GIT_ISOLATED))
+    subprocess.run(
+        ["git", "init", "-q", str(root)], check=True, env=env(**GIT_ISOLATED)
+    )
     for name, text in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
     if files:
         subprocess.run(
-            [GIT, "-C", str(root), "add", "-A"], check=True, env=env(**GIT_ISOLATED)
+            ["git", "-C", str(root), "add", "-A"], check=True, env=env(**GIT_ISOLATED)
         )
 
 
@@ -126,7 +127,7 @@ def porcelain(root: Path, *, env: support.Env) -> str:
 
     """
     return subprocess.run(
-        [GIT, "-C", str(root), "status", "--porcelain", "--ignored"],
+        ["git", "-C", str(root), "status", "--porcelain", "--ignored"],
         env=env(**GIT_ISOLATED),
         capture_output=True,
         text=True,
@@ -168,7 +169,6 @@ def run(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
         # The tree as planted, whatever the run decided: nothing written
         # into it, ignored or not (Hypothesis's `.hypothesis`, pytest's
@@ -186,6 +186,38 @@ def real_tool_dir() -> str:
 
     """
     return str(Path(support.tool("pytest")).parent)
+
+
+@pytest.mark.parametrize(
+    ("path", "held"),
+    [
+        ("prop_x.py", True),
+        ("tests/deep/prop_x.py", True),
+        ("tests/prop_x/test_y.py", False),
+        ("tests/prop_x.pyi", False),
+        ("tests/x_prop_y.py", False),
+    ],
+)
+def test_a_property_file_is_named_prop_py(path: str, *, held: bool) -> None:
+    """The file's own name, wherever it sits, is `prop_*.py`."""
+    assert python_properties.is_property(path) is held
+
+
+def test_the_help_says_what_the_command_runs(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then what the command runs."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        python_properties.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt python-properties [-h] {gate,audit}",
+        "",
+        "Run the property files",
+    ]
 
 
 # What the shell decides before any property runs.
@@ -266,7 +298,7 @@ def test_a_venv_on_another_interpreter_is_red(
         bin_dir = Path(venv) / "bin"
         bin_dir.mkdir()
         for name in ("pytest", "python"):
-            (bin_dir / name).write_text(STUB_PYTHON, encoding="utf-8")
+            (bin_dir / name).write_text(STUB_PYTHON)
             (bin_dir / name).chmod(0o755)
         done = run(
             task_run(GATE),
@@ -1129,11 +1161,11 @@ def front(
         tree = tmp_path / "repo"
         for name, text in files.items():
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
-            (tree / name).write_text(text, encoding="utf-8")
+            (tree / name).write_text(text)
         tree.mkdir(exist_ok=True)
         track(tree)
         venv = tmp_path / "python"
-        venv.write_text(VENV_STUB, encoding="utf-8")
+        venv.write_text(VENV_STUB)
         venv.chmod(0o755)
         log = tmp_path / "started.log"
         checks: list[tuple[str, str, str | None]] = []
@@ -1151,7 +1183,7 @@ def front(
         monkeypatch.chdir(tree)
         got = python_properties.main([profile])
         out, err = capfd.readouterr()
-        started = log.read_text("utf-8").splitlines() if log.exists() else []
+        started = log.read_text().splitlines() if log.exists() else []
         return Front(status=got, out=out, err=err, checks=checks, started=started)
 
     return call

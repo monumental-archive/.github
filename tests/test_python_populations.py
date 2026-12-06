@@ -16,11 +16,8 @@ def split(files: list[str]) -> tuple[list[str], list[str]]:
         The venv's files, then `python3`'s, each in the order given.
 
     """
-    venv, python3 = (
-        python_populations.population(files, name)
-        for name in python_populations.POPULATIONS
-    )
-    return venv, python3
+    split = python_populations.populations(files)
+    return split.venv, split.python3
 
 
 @pytest.mark.parametrize(

@@ -370,7 +370,7 @@ def licence(config: dict[str, object], refused: list[RefusedError]) -> list[str]
 
     """
     try:
-        chosen = project_licence.licence(findings.task_name(), config)
+        chosen = project_licence.licence(config)
     except RefusedError as refusal:
         refused.append(refusal)
         return []

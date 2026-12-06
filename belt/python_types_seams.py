@@ -87,7 +87,7 @@ def findings(path: Path) -> list[tuple[int, str]]:
 
     """
     try:
-        text = path.read_bytes().decode("utf-8")
+        text = path.read_bytes().decode()
         return sorted(comment_findings(text) + name_findings(text))
     except (OSError, UnicodeDecodeError, SyntaxError, tokenize.TokenError) as e:
         return [(0, f"cannot be read: {type(e).__name__}")]

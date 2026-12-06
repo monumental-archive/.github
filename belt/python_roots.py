@@ -31,13 +31,14 @@ def root_of(path: PurePosixPath, tracked: frozenset[str]) -> PurePosixPath:
     """Find the root a file is imported from.
 
     Returns:
-        Its own directory, or above its topmost package directory.
+        The nearest directory above it that is no package: its own
+        directory, or above its topmost package directory.
 
     """
-    root = path.parent
-    while str(root) != "." and str(root / "__init__.py") in tracked:
-        root = root.parent
-    return root
+    return next(
+        (d for d in path.parents if str(d / "__init__.py") not in tracked),
+        PurePosixPath(),
+    )
 
 
 def module_of(path: PurePosixPath, root: PurePosixPath) -> str:
@@ -70,7 +71,9 @@ def roots(files: list[str], belt: str) -> tuple[list[str], list[str]]:
         if str(root) != "." and str(root) not in found:
             found.append(str(root))
         stem = str(path.with_suffix(""))
-        owners.setdefault(module_of(path, root), {})[stem] = None
+        owners.setdefault(module_of(path, root), {})[stem] = (
+            None  # pragma: no mutate -- an ordered set: no value is read
+        )
     clashes = [
         f"{module}: {', '.join(stems)}"
         for module, stems in sorted(owners.items())

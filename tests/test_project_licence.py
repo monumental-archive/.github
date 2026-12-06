@@ -12,11 +12,12 @@ import pytest
 
 from belt import project_licence as pl
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from tests import support
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "fix:test"
@@ -29,10 +30,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 
 pytestmark = pytest.mark.usefixtures("_task")
-
-
-HERE = support.MISE
-GIT = support.tool("git")
 
 
 @fixture
@@ -50,50 +47,124 @@ def repo(
 
     def tree(files: dict[str, str]) -> None:
         for name, text in files.items():
-            (tmp_path / name).write_text(text, encoding="utf-8")
+            (tmp_path / name).write_text(text)
         environ = env(tmp_path / ".home")
         for step in (["init", "-q"], ["add", "-A"]):
-            subprocess.run([GIT, *step], cwd=tmp_path, env=environ, check=True)
+            subprocess.run(["git", *step], cwd=tmp_path, env=environ, check=True)
         monkeypatch.chdir(tmp_path)
 
     return tree
 
 
+def read() -> str | None:
+    """Read the working directory's licence as both derivations do.
+
+    Returns:
+        `licence`'s answer, or None when REUSE.toml does not parse.
+
+    """
+    config = pl.reuse()
+    return None if config is None else pl.licence(config)
+
+
 # The reader's own branches.
-def test_one_expression_is_printed(
+def test_one_expression_is_the_licence(
     capfd: pytest.CaptureFixture[str], repo: Callable[[dict[str, str]], None]
 ) -> None:
     """No declaration needed where the tree says one thing."""
-    reuse = '[[annotations]]\nSPDX-License-Identifier = "0BSD"\n'
-    repo({"REUSE.toml": reuse})
-    status = pl.main(["fix:test"])
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (0, "0BSD\n", "")
+    repo({"REUSE.toml": '[[annotations]]\nSPDX-License-Identifier = "0BSD"\n'})
+    assert (read(), capfd.readouterr()) == ("0BSD", ("", ""))
 
 
-def test_a_list_value_is_read_whole(
-    capfd: pytest.CaptureFixture[str], repo: Callable[[dict[str, str]], None]
-) -> None:
+def test_a_list_value_is_read_whole(repo: Callable[[dict[str, str]], None]) -> None:
     """SPDX-License-Identifier may be a list; each entry counts."""
     reuse = '[[annotations]]\nSPDX-License-Identifier = ["0BSD", "MIT"]\n'
     repo({"REUSE.toml": reuse})
-    status = pl.main(["fix:test"])
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert err == (
-        "fix:test: REUSE.toml names several licence expressions:\n"
-        "  0BSD\n  MIT\n" + pl.DECLARE + "\n"
-    )
+    with pytest.raises(pl.RefusedError) as refused:
+        read()
+    assert refused.value.detail == ("0BSD", "MIT", pl.DECLARE)
 
 
-def test_no_expression_prints_nothing(
+def test_no_expression_is_said_by_nothing(
     capfd: pytest.CaptureFixture[str], repo: Callable[[dict[str, str]], None]
 ) -> None:
     """The caller words its own refusal; the reader stays silent."""
     repo({"REUSE.toml": "version = 1\n"})
-    status = pl.main(["fix:test"])
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (0, "", "")
+    assert (read(), capfd.readouterr()) == ("", ("", ""))
+
+
+def test_an_annotation_with_no_licence_names_none() -> None:
+    """An annotation that only names copyright adds no expression."""
+    config: dict[str, object] = {
+        "annotations": [
+            {"path": "a", "SPDX-FileCopyrightText": "someone"},
+            {"path": "b", "SPDX-License-Identifier": "0BSD"},
+        ]
+    }
+    assert pl.expressions(config) == ["0BSD"]
+
+
+@pytest.mark.parametrize(
+    ("names", "declaration", "message", "detail"),
+    [
+        pytest.param(
+            ["0BSD", "MIT"],
+            "",
+            "REUSE.toml names several licence expressions:",
+            ("0BSD", "MIT", pl.DECLARE),
+            id="several, none declared",
+        ),
+        pytest.param(
+            ["0BSD"],
+            "MIT",
+            ".badge-states declares licence MIT, and REUSE.toml names no such"
+            " expression:",
+            ("0BSD",),
+            id="declared, not named",
+        ),
+    ],
+)
+def test_a_choice_left_open_is_refused(
+    names: list[str], declaration: str, message: str, detail: tuple[str, ...]
+) -> None:
+    """The refusal's message and each line its caller indents."""
+    with pytest.raises(pl.RefusedError) as refused:
+        pl.decide(names, declaration)
+    assert (refused.value.message, refused.value.detail) == (message, detail)
+
+
+@pytest.mark.parametrize(
+    ("names", "declaration", "chosen"),
+    [
+        (["0BSD", "MIT"], "MIT", "MIT"),
+        (["0BSD"], "", "0BSD"),
+        ([], "", ""),
+    ],
+)
+def test_a_choice_the_tree_makes_stands(
+    names: list[str], declaration: str, chosen: str
+) -> None:
+    """A declared expression REUSE.toml names, or its only one, or none."""
+    assert pl.decide(names, declaration) == chosen
+
+
+def test_the_declaration_is_the_working_tree_s_whatever_git_dir_says(
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    repo: Callable[[dict[str, str]], None],
+) -> None:
+    """A hook's GIT_DIR names another repository; the tree's own is read."""
+    other = tmp_path_factory.mktemp("other")
+    subprocess.run(
+        ["git", "init", "-q"], cwd=other, env=env(other / ".home"), check=True
+    )
+    repo({".badge-states": "licence MIT\n"})
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    config: dict[str, object] = {
+        "annotations": [{"SPDX-License-Identifier": ["0BSD", "MIT"]}]
+    }
+    assert pl.licence(config) == "MIT"
 
 
 def test_comments_and_other_keys_are_not_the_licence_line() -> None:
@@ -108,9 +179,9 @@ def test_an_unparsable_file_is_red_by_name(
 ) -> None:
     """A REUSE.toml that is not TOML is named, never read as empty."""
     repo({"REUSE.toml": "[[annotations]\n"})
-    status = pl.main(["fix:test"])
+    assert read() is None
     out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
+    assert not out
     assert err.startswith("fix:test: REUSE.toml does not parse: "), err
 
 
@@ -136,29 +207,8 @@ def test_a_wrong_shape_is_red_by_where(
 ) -> None:
     """An annotation of the wrong shape is refused, naming where."""
     repo({"REUSE.toml": reuse})
-    status = pl.main(["fix:test"])
-    out, err = capfd.readouterr()
-    assert (1, "", f"fix:test: REUSE.toml: {where}\n") == (status, out, err)
-
-
-@pytest.mark.parametrize(
-    ("argv", "error"),
-    [
-        pytest.param(
-            [],
-            "belt project-licence: error: the following arguments are required: caller",
-            id="nothing",
-        ),
-    ],
-)
-def test_usage(argv: list[str], error: str, capfd: pytest.CaptureFixture[str]) -> None:
-    """No caller is a usage error, not a pass: argparse's exit 2 and its error."""
-    with pytest.raises(SystemExit) as ended:
-        pl.main(argv)
-    out, err = capfd.readouterr()
-    assert (ended.value.code, out) == (2, "")
-    assert err.startswith("usage: belt project-licence "), err
-    assert err.splitlines()[-1] == error
+    assert read() is None
+    assert capfd.readouterr() == ("", f"fix:test: REUSE.toml: {where}\n")
 
 
 # The refusal its callers say (#2496).

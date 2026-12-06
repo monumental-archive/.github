@@ -212,7 +212,7 @@ def derive() -> Render | None:
 
     """
     config = project_licence.reuse()
-    licence = None if config is None else project_licence.licence(CALLER, config)
+    licence = None if config is None else project_licence.licence(config)
     if config is None or licence is None:
         return None
     if licence in {"", PLACEHOLDER}:
