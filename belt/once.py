@@ -38,7 +38,7 @@ def once(marker: Path, action: Callable[[], int]) -> int:
         action's result.
 
     """
-    with Path(f"{marker}.lock").open("a", encoding="utf-8") as lock:
+    with Path(f"{marker}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if marker.exists():
             return 0

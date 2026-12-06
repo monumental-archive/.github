@@ -249,16 +249,6 @@ def findings(config: StrykerConfig | None) -> list[str]:
     return found
 
 
-def refusals(config: object) -> list[str]:
-    """Name every setting of a decoded config the leg refuses.
-
-    Returns:
-        One message per refused or missing setting; empty when sound.
-
-    """
-    return findings(read_config(config))
-
-
 def check_config(path: str) -> int:
     """Refuse a config that excludes without a reason at the site.
 
@@ -295,6 +285,10 @@ RANGE = re.compile(r"(.*?):((\d+)(?::(\d+))?-(\d+)(?::(\d+))?)$")
 EXTGLOB = re.compile(r"[?*+@!]\(")
 # What minimatch reads as syntax; each is escaped to name a file literally.
 SYNTAX = re.compile(r"[\\*?\[\]{}()!]")
+# One character of a pattern, or a backslash and the character it escapes.
+TOKEN = re.compile(r"\\.|.", re.DOTALL)
+# What `full_match` spells another way: an escape, and a class's `[^`.
+RESPELLED = re.compile(r"\\(.)|\[\^", re.DOTALL)
 
 
 class ShareError(ValueError):
@@ -310,17 +304,11 @@ def groups(pattern: str) -> list[tuple[int, int]]:
     """
     opened: list[int] = []
     pairs: list[tuple[int, int]] = []
-    i = 0
-    while i < len(pattern):
-        char = pattern[i]
-        if char == "\\":
-            i += 2
-            continue
-        if char == "{":
-            opened.append(i)
-        elif char == "}" and opened:
-            pairs.append((opened.pop(), i))
-        i += 1
+    for token in TOKEN.finditer(pattern):
+        if token[0] == "{":
+            opened.append(token.start())
+        elif token[0] == "}" and opened:
+            pairs.append((opened.pop(), token.start()))
     return sorted(pairs)
 
 
@@ -367,17 +355,15 @@ def alternatives(body: str) -> list[str] | None:
     if letters:
         return [chr(x) for x in span(ord(letters[1]), ord(letters[2]))]
     items: list[str] = []
-    depth, start, i = 0, 0, 0
-    while i < len(body):
-        char = body[i]
-        if char == "\\":
-            i += 2
-            continue
-        depth += {"{": 1, "}": -1}.get(char, 0)
-        if char == "," and depth == 0:
-            items.append(body[start:i])
-            start = i + 1
-        i += 1
+    depth, start = 0, 0
+    for token in TOKEN.finditer(body):
+        if token[0] == "{":
+            depth += 1
+        elif token[0] == "}":
+            depth -= 1
+        elif token[0] == "," and depth == 0:
+            items.append(body[start : token.start()])
+            start = token.end()
     return [*items, body[start:]] if items else None
 
 
@@ -391,21 +377,14 @@ def full_match_spelling(pattern: str) -> str:
         The pattern `full_match` reads the same way.
 
     """
-    out, i = [], 0
-    while i < len(pattern):
-        char = pattern[i]
-        if char == "\\" and i + 1 < len(pattern):
-            literal = pattern[i + 1]
-            out.append(f"[{literal}]" if literal in "*?[" else literal)
-            i += 2
-            continue
-        if char == "[" and pattern[i + 1 : i + 2] == "^":
-            out.append("[!")
-            i += 2
-            continue
-        out.append(char)
-        i += 1
-    return "".join(out)
+
+    def spelled(found: re.Match[str]) -> str:
+        literal = found[1]
+        if literal is None:
+            return "[!"
+        return f"[{literal}]" if literal in "*?[" else literal
+
+    return RESPELLED.sub(spelled, pattern)
 
 
 def matches(path: str, pattern: str) -> bool:
@@ -429,15 +408,15 @@ def matches(path: str, pattern: str) -> bool:
     )
 
 
-def relative(pattern: str, root: str) -> str | None:
+def relative(pattern: str, root: str) -> str:
     """Resolve a pattern against the tree, as StrykerJS does.
 
     Returns:
-        The pattern relative to the tree's top, or None outside it.
+        The pattern relative to the tree's top; one outside it stays
+        absolute, so it matches no tracked file, each relative.
 
     """
-    whole = posixpath.normpath(posixpath.join(root, pattern))
-    return whole.removeprefix(root + "/") if whole.startswith(root + "/") else None
+    return posixpath.normpath(posixpath.join(root, pattern)).removeprefix(root + "/")
 
 
 def expand(mutate: list[str], files: list[str], root: str) -> list[str]:
@@ -464,7 +443,7 @@ def expand(mutate: list[str], files: list[str], root: str) -> list[str]:
         if EXTGLOB.search(glob):
             msg = f"`mutate` entry '{entry}' is an extglob, which the leg cannot expand"
             raise ShareError(msg)
-        globs = [g for g in (relative(x, root) for x in braces(glob)) if g]
+        globs = [relative(x, root) for x in braces(glob)]
         hit = {f for f in files if any(matches(f, g) for g in globs)}
         chosen = chosen - hit if negate else chosen | hit
     if not chosen:
@@ -510,20 +489,19 @@ def shares(path: str, shard: str) -> tuple[list[str], int]:
     if not decoded.is_strings(mutate):
         msg = f"{path} names no `mutate` list"
         raise ShareError(msg)
-    root = Path.cwd()
-    every = expand(mutate, tracked.tracked(root=root), root.as_posix())
+    every = expand(mutate, tracked.tracked(), Path.cwd().as_posix())
     return every[k - 1 :: n], len(every)
 
 
-def summary(summary_dir: str, row: str) -> None:
+def summary(summary_dir: str | None, row: str) -> None:
     """Write the shard's counts for the totals job, where it reads them."""
     if not summary_dir:
         return
     Path(summary_dir).mkdir(parents=True, exist_ok=True)
-    Path(summary_dir, "typescript.tsv").write_text(f"{row}\n", encoding="utf-8")
+    Path(summary_dir, "typescript.tsv").write_text(f"{row}\n")
 
 
-def share(path: str, shard: str, summary_dir: str) -> str | None:
+def share(path: str, shard: str, summary_dir: str | None) -> str | None:
     """Cut this shard's share of the files to mutate.
 
     Returns:
@@ -594,7 +572,9 @@ def read_mutant(value: object, where: str) -> Mutant:
         if replacement is None
         else decoded.as_str(replacement, f"{where}.replacement"),
         status=decoded.as_str(mutant.get("status"), f"{where}.status"),
-        reason=decoded.as_str(reason, f"{where}.statusReason") if reason else "",
+        reason=""
+        if reason is None
+        else decoded.as_str(reason, f"{where}.statusReason"),
     )
 
 
@@ -661,9 +641,7 @@ def class_mutant(verdict: Verdict, mutant: Mutant, where: str) -> None:
         verdict.unjudged.append(f"{status}: {where}")
 
 
-def classify(
-    files: dict[str, tuple[Mutant, ...]] | None, *, whole: bool = True
-) -> Verdict:
+def classify(files: dict[str, tuple[Mutant, ...]] | None, *, whole: bool) -> Verdict:
     """Class every mutant of every file in the report.
 
     A whole run that holds no mutant mutated nothing, and is not
@@ -687,7 +665,7 @@ def classify(
     return verdict
 
 
-def judge(path: str, summary_dir: str, shard: str = "1/1") -> int:
+def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> int:
     """Read the report, print the verdict, write the counts.
 
     Returns:
@@ -731,7 +709,7 @@ def judge(path: str, summary_dir: str, shard: str = "1/1") -> int:
     return 0 if verdict.green else 1
 
 
-def changed(root: Path) -> list[str]:
+def changed() -> list[str]:
     """List the tracked files the tree holds changed, as git shows them.
 
     Returns:
@@ -739,15 +717,14 @@ def changed(root: Path) -> list[str]:
 
     """
     return subprocess.run(
-        [tracked.GIT, "status", "--porcelain", "--untracked-files=no"],
-        cwd=root,
+        ["git", "status", "--porcelain", "--untracked-files=no"],
         capture_output=True,
         text=True,
         check=True,
     ).stdout.splitlines()
 
 
-def stryker(root: Path, mutate: str) -> tuple[int, list[str]]:
+def stryker(mutate: str) -> tuple[int, list[str]]:
     """Run StrykerJS in place on the share, its output copied as it runs.
 
     Returns:
@@ -756,25 +733,23 @@ def stryker(root: Path, mutate: str) -> tuple[int, list[str]]:
     """
     tail: deque[str] = deque(maxlen=TAIL)
     command = [
-        str(root / STRYKER),
+        STRYKER,
         *("run", ADOPTION, "--inPlace", "--mutate", mutate),
         *("--reporters", "json,progress-append-only"),
     ]
     with subprocess.Popen(
         command,
-        cwd=root,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
         errors="replace",
     ) as running:
         for line in running.stdout or ():
             print(line, end="", flush=True)
-            tail.append(line.rstrip("\n"))
+            tail.append(line.removesuffix("\n"))
     return running.returncode, list(tail)
 
 
-def refused(root: Path) -> bool:
+def refused() -> bool:
     """Hold the tree to what the leg needs before StrykerJS runs.
 
     Returns:
@@ -796,7 +771,7 @@ def refused(root: Path) -> bool:
         red = True
     if check_config(ADOPTION) != 0:
         red = True
-    if not os.access(root / STRYKER, os.X_OK):
+    if not os.access(STRYKER, os.X_OK):
         writer.finding(
             LANGUAGE,
             f"{ADOPTION} is tracked but {STRYKER} is missing — add",
@@ -808,13 +783,13 @@ def refused(root: Path) -> bool:
             ],
         )
         red = True
-    if tracked.has(REPORT, root=root):
+    if tracked.has(REPORT):
         writer.finding(
             LANGUAGE,
             f"{REPORT} is tracked; it is StrykerJS's output, and the leg replaces it",
         )
         red = True
-    dirty = changed(root)
+    dirty = changed()
     for item in dirty:
         writer.finding(
             LANGUAGE,
@@ -824,17 +799,17 @@ def refused(root: Path) -> bool:
     return red or bool(dirty)
 
 
-def mutated(root: Path, mutate: str, shard: str, summary_dir: str) -> int:
+def mutated(mutate: str, shard: str, summary_dir: str | None) -> int:
     """Run StrykerJS on the share and judge its report.
 
     Returns:
         0 when nothing is unexplained, 1 otherwise.
 
     """
-    report = root / REPORT
+    report = Path(REPORT)
     report.unlink(missing_ok=True)
-    status, tail = stryker(root, mutate)
-    left = changed(root)
+    status, tail = stryker(mutate)
+    left = changed()
     for item in left:
         writer.finding(
             LANGUAGE,
@@ -863,7 +838,7 @@ def mutated(root: Path, mutate: str, shard: str, summary_dir: str) -> int:
     return 1 if left else judged
 
 
-def run(root: Path) -> int:
+def run() -> int:
     """Run the leg on this shard.
 
     Returns:
@@ -872,21 +847,21 @@ def run(root: Path) -> int:
 
     """
     shard = os.environ.get(SHARD) or "1/1"
-    summary_dir = os.environ.get(SUMMARY, "")
-    others = [f for f in tracked.tracked(*OTHER_CONFIGS, root=root) if f != ADOPTION]
+    summary_dir = os.environ.get(SUMMARY)
+    others = [f for f in tracked.tracked(*OTHER_CONFIGS) if f != ADOPTION]
     for item in others:
         writer.finding(
             LANGUAGE,
             f"a StrykerJS config the leg cannot read: {item}",
             [f"the leg reads {ADOPTION} only; move the config there"],
         )
-    if not tracked.has(ADOPTION, root=root):
+    if not tracked.has(ADOPTION):
         if others:
             return 1
         print(f"{LABEL}: no {ADOPTION} tracked, skipped")
         summary(summary_dir, f"{shard}\tskipped")
         return 0
-    if refused(root) or others:
+    if refused() or others:
         return 1
     mutate = share(ADOPTION, shard, summary_dir)
     if mutate is None:
@@ -894,7 +869,7 @@ def run(root: Path) -> int:
     if not mutate:
         print(f"{LABEL}: shard {shard}: no file to mutate, nothing run")
         return 0
-    return mutated(root, mutate, shard, summary_dir)
+    return mutated(mutate, shard, summary_dir)
 
 
 def main(argv: list[str]) -> int:
@@ -908,4 +883,4 @@ def main(argv: list[str]) -> int:
         prog="belt mutants-typescript", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
-    return run(Path.cwd())
+    return run()

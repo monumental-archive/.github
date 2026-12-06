@@ -73,10 +73,10 @@ def derive(
 
 
 class Linted(NamedTuple):
-    """What one workspace's pass did."""
+    """What one workspace's pass did: a red one linted nothing."""
 
     status: int
-    extensions: int
+    extensions: int = 0
 
 
 def workspace(cargo: str, root: str) -> Linted:
@@ -91,10 +91,8 @@ def workspace(cargo: str, root: str) -> Linted:
     """
     where = ("--manifest-path", root)
     status, pairs, majors = derive(cargo, where)
-    if status != 0:
-        return Linted(status, 0)
-    if not pairs:
-        return Linted(0, 0)
+    if status != 0 or not pairs:
+        return Linted(status)
     # clippy is a rustup COMPONENT of the repo's own pin, asserted with a
     # remedy and never installed mid-run — the lint:rust reasoning
     # verbatim.
@@ -104,13 +102,13 @@ def workspace(cargo: str, root: str) -> Linted:
             "clippy component missing — declare it with the rust pin in mise.toml:",
             [rust_task.PIN],
         )
-        return Linted(1, 0)
+        return Linted(1)
     os.environ["CLIPPY_CONF_DIR"] = str(rust_task.belt())
     # The SDK, and every major's ICU headers and Postgres pin checked
     # (#1774, #1940).
     status, prepared = rust_task.register(majors)
     if status != 0:
-        return Linted(status, 0)
+        return Linted(status)
     return lint_each(cargo, root, pairs, prepared)
 
 
@@ -158,7 +156,7 @@ def lint_each(
             prepared,
         )
         if status != 0:
-            return Linted(status, 0)
+            return Linted(status)
     print(f"lint:pg-clippy: {root}: {len(pairs)} extension(s) linted:{linted}")
     return Linted(0, len(pairs))
 
@@ -182,15 +180,13 @@ def main(argv: list[str]) -> int:
         return 1
     # EVERY WORKSPACE IN THE TREE (#2004), each run even when an earlier
     # one is red; the task exits with the last red status.
+    passes = [workspace(cargo, root) for root in trees]
     status = 0
-    linted = 0
-    for root in trees:
-        done = workspace(cargo, root)
+    for done in passes:
         status = done.status or status
-        linted += done.extensions
     if status != 0:
         return status
-    if not linted:
+    if not any(done.extensions for done in passes):
         print("lint:pg-clippy: no pgrx extension tracked, skipped")
         return 0
     print(

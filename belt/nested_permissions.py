@@ -24,6 +24,7 @@ Each workflow is read as UTF-8, strictly. Exit 0 with one summary line,
 from __future__ import annotations
 
 import argparse
+import itertools
 import re
 from pathlib import Path
 
@@ -34,9 +35,9 @@ EXIT_ERROR = 2
 # awk's [[:space:]] within one line: lines split on "\n" alone, as awk's.
 SPACE = r"[ \t\r\f\v]"
 JOBS = re.compile(rf"jobs:{SPACE}*")
-JOB = re.compile(rf"  [A-Za-z0-9_-]+:{SPACE}*")
-# awk's first field: the run of characters up to a blank.
-FIELD = re.compile(r"[^ \t]*")
+# A job's line; its name is awk's first field, the run up to a blank, so
+# a carriage return stays in it, and its trailing `:` is dropped.
+JOB = re.compile(rf"  ([A-Za-z0-9_-]+:[\r\f\v]*){SPACE}*")
 USES = "    uses:"
 PERMISSIONS = "    permissions:"
 TAIL = [
@@ -57,22 +58,10 @@ def read(path: Path) -> str:
 
     """
     try:
-        return path.read_bytes().decode("utf-8")
+        return path.read_bytes().decode()
     except (OSError, UnicodeDecodeError) as err:
         msg = f"{path}: cannot be read as UTF-8: {err}"
         raise ValueError(msg) from err
-
-
-def job_name(line: str) -> str:
-    """Name the job a `  <name>:` line opens.
-
-    Returns:
-        The line's first blank-separated field, its trailing `:` dropped.
-
-    """
-    field = FIELD.match(line.lstrip(" \t"))
-    word = field.group() if field else ""
-    return word.removesuffix(":")
 
 
 def offenders(lines: list[str]) -> list[str]:
@@ -82,29 +71,20 @@ def offenders(lines: list[str]) -> list[str]:
         Each offending job's name, in file order.
 
     """
-    found: list[str] = []
-    injobs = False
-    job = ""
-    uses = perms = False
-
-    def close() -> None:
-        if job and uses and not perms:
-            found.append(job)
-
-    for line in lines:
-        if JOBS.fullmatch(line):
-            injobs = True
-            continue
-        if not injobs:
-            continue
-        if JOB.fullmatch(line):
-            close()
-            job, uses, perms = job_name(line), False, False
-            continue
-        uses = uses or line.startswith(USES)
-        perms = perms or line.startswith(PERMISSIONS)
-    close()
-    return found
+    jobs: list[tuple[str, list[str]]] = []
+    for line in itertools.dropwhile(lambda text: not JOBS.fullmatch(text), lines):
+        opened = JOB.fullmatch(line)
+        if opened:
+            name: str = opened.group(1)
+            jobs.append((name.removesuffix(":"), []))
+        elif jobs:
+            jobs[-1][1].append(line)
+    return [
+        name
+        for name, body in jobs
+        if any(line.startswith(USES) for line in body)
+        and not any(line.startswith(PERMISSIONS) for line in body)
+    ]
 
 
 class Args(argparse.Namespace):
@@ -125,7 +105,10 @@ def main(argv: list[str]) -> int:
         prog="belt nested-permissions", description="Check every workflow named"
     )
     parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     bad: list[str] = []
     checked = 0
     for name in args.workflows:

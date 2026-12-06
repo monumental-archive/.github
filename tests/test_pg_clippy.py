@@ -28,7 +28,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 BELT = support.MISE
-GIT = support.tool("git")
 TASK = "lint:pg-clippy"
 # The stub cargo answers the workspace derivation as test_rust_lint.py's
 # stubs do (#2004), then logs each call with the marks the prepare and
@@ -114,15 +113,15 @@ class Planted:
             ("rustup", planted.STUB_RUSTUP),
             ("mise", planted.STUB_MISE),
         ):
-            (self.bins / name).write_text(text, encoding="utf-8")
+            (self.bins / name).write_text(text)
             (self.bins / name).chmod(0o755)
         (self.bins / "bash").symlink_to(planted.BASH)
         self.belt = self.plant_belt(tmp / "belt")
         self.log = tmp / "log"
         self.metadata = tmp / "metadata.json"
-        self.metadata.write_text(TWO, encoding="utf-8")
+        self.metadata.write_text(TWO)
         self.fuzz_metadata = tmp / "fuzz-metadata.json"
-        self.fuzz_metadata.write_text(planted.FUZZ, encoding="utf-8")
+        self.fuzz_metadata.write_text(planted.FUZZ)
         self.env = self.make_env(
             tmp / "home",
             PATH=os.pathsep.join((str(self.bins), "/usr/bin", "/bin")),
@@ -136,13 +135,13 @@ class Planted:
             STUB_REAL_BELT=str(BELT),
         )
         (self.tree / "src").mkdir(parents=True)
-        (self.tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
-        subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=self.env, check=True)
+        (self.tree / "Cargo.toml").write_text("[workspace]\n")
+        subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)
         self.track()
 
     def track(self) -> None:
         """Track every file the tree holds, as the derivation reads them."""
-        subprocess.run([GIT, "add", "."], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.tree, env=self.env, check=True)
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, **stub: str) -> None:
         """Stand in the tree from the planted belt, the row's stubs set.
@@ -164,7 +163,7 @@ class Planted:
         """
         if not self.log.exists():
             return []
-        return self.log.read_text(encoding="utf-8").splitlines()
+        return self.log.read_text().splitlines()
 
     def assert_logged(self, *lines: str) -> None:
         """Assert the stubs were asked exactly these, in order."""
@@ -241,6 +240,20 @@ def test_cargo_missing_is_red(
     planted_state.assert_logged()
 
 
+def test_a_workspace_outside_the_tree_is_red(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The roots cannot be named: red, in cargo's words, nothing fetched."""
+    planted_state.enter(monkeypatch, STUB_LOCATE_FAILS="1")
+    status = pg_clippy.main([])
+    out, err = capfd.readouterr()
+    assert status == 1, out + err
+    assert "error: planted: Cargo.toml could not be read" in err
+    planted_state.assert_logged()
+
+
 def test_a_red_fetch_keeps_its_status(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
@@ -275,7 +288,7 @@ def test_a_red_surface_is_never_a_workspace_with_no_extension(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The read refuses the metadata: its status, not the skip."""
-    planted_state.metadata.write_text("not json", encoding="utf-8")
+    planted_state.metadata.write_text("not json")
     planted_state.enter(monkeypatch)
     status = pg_clippy.main([])
     out, err = capfd.readouterr()
@@ -291,9 +304,7 @@ def test_no_extension_skips_clean(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A workspace of plain crates has nothing for this task."""
-    planted_state.metadata.write_text(
-        planted.workspace(planted.member("a")), encoding="utf-8"
-    )
+    planted_state.metadata.write_text(planted.workspace(planted.member("a")))
     planted_state.enter(monkeypatch)
     status = pg_clippy.main([])
     out, err = capfd.readouterr()
@@ -423,16 +434,12 @@ def test_an_extension_in_a_second_root_is_linted_there(
     The root workspace holds a plain crate only; before #2004 the
     task read the root workspace alone and skipped clean.
     """
-    planted_state.metadata.write_text(
-        planted.workspace(planted.member("a")), encoding="utf-8"
-    )
+    planted_state.metadata.write_text(planted.workspace(planted.member("a")))
     planted_state.fuzz_metadata.write_text(
-        planted.workspace(planted.member("ext", pgrx=True)), encoding="utf-8"
+        planted.workspace(planted.member("ext", pgrx=True))
     )
     (planted_state.tree / "fuzz").mkdir()
-    (planted_state.tree / "fuzz" / "Cargo.toml").write_text(
-        "[workspace]\n", encoding="utf-8"
-    )
+    (planted_state.tree / "fuzz" / "Cargo.toml").write_text("[workspace]\n")
     planted_state.track()
     planted_state.enter(monkeypatch)
     status = pg_clippy.main([])
@@ -455,3 +462,19 @@ def test_an_extension_in_a_second_root_is_linted_there(
         ),
     ]
     assert said == out.splitlines()
+
+
+def test_the_help_names_the_command_and_its_purpose(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, for `belt pg-clippy`."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        pg_clippy.main(["--help"])
+    out, _err = capfd.readouterr()
+    assert ended.value.code == 0
+    assert out == (
+        "usage: belt pg-clippy [-h]\n\n"
+        "Run the task's body\n\n"
+        "options:\n  -h, --help  show this help message and exit\n"
+    )

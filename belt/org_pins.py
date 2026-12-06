@@ -47,10 +47,6 @@ if TYPE_CHECKING:
 TASK = "audit:org-pins"
 
 
-class Args(argparse.Namespace):
-    """The command takes no argument."""
-
-
 def authenticated(token: str) -> dict[str, str]:
     """Give git the token as a github.com extraheader, in the environment only.
 
@@ -75,7 +71,8 @@ class Walk:
     tags: list[str]
     env: dict[str, str]
     total: int = 0
-    stale: list[str] = field(default_factory=list)
+    # Each reference behind the latest tag: `<repo>/<file>` and its version.
+    stale: list[tuple[str, str]] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
 
@@ -84,15 +81,16 @@ class Walk:
         """The canon's newest tag."""
         return self.tags[-1]
 
-    def claims(self, repo: str, tree: Path) -> list[str]:
-        """Extract a clone's canon references, `<repo>/<file>:<version>` each.
+    def claims(self, repo: str, tree: Path) -> list[tuple[str, str]]:
+        """Extract a clone's canon references.
 
         Returns:
-            Every reference, file by file in git's order.
+            `<repo>/<file>` and the version of every reference, file by
+            file in git's order.
 
         """
         return [
-            f"{repo}/{name}:{v}" for name, v in canon_lag.references(self.canon, tree)
+            (f"{repo}/{name}", v) for name, v in canon_lag.references(self.canon, tree)
         ]
 
     def visit(self, owner: str, repo: str) -> None:
@@ -108,7 +106,7 @@ class Walk:
             self.failed.append(f"{repo}(no canon references)")
             return
         self.total += len(claims)
-        self.stale += [c for c in claims if c.rsplit(":", 1)[1] != self.latest]
+        self.stale += [(where, v) for where, v in claims if v != self.latest]
 
     def graced(self, repos: int) -> int:
         """Judge the stale references by the age of the tag that left them behind.
@@ -122,18 +120,15 @@ class Walk:
             0 inside the post-release window, 1 past it or unmeasured.
 
         """
-        oldest = 0
-        past: set[str] = set()
-        unmeasured: list[str] = []
-        versions = {c.rsplit(":", 1)[1] for c in self.stale}
-        for v in sorted(versions, key=canon_lag.key):
-            measured = canon_lag.measure(self.canon, self.tags, {v}, self.env)
-            oldest = max(oldest, measured.oldest)
-            if measured.past:
-                past.add(v)
-            unmeasured += measured.unmeasured
+        versions = sorted({v for _, v in self.stale}, key=canon_lag.key)
+        each = {
+            v: canon_lag.measure(self.canon, self.tags, {v}, self.env) for v in versions
+        }
+        past = {v for v, measured in each.items() if measured.past}
+        unmeasured = [u for measured in each.values() for u in measured.unmeasured]
         if not past and not unmeasured:
-            stale = "".join(f" {c}" for c in self.stale)
+            oldest = max(measured.oldest for measured in each.values())
+            stale = "".join(f" {where}:{v}" for where, v in self.stale)
             print(
                 f"{TASK}: post-release window — canon at {self.latest}, {self.total}"
                 f" references across {repos} repos, stale for"
@@ -143,7 +138,7 @@ class Walk:
             print("  cycle (#227, #310). Red only past the 24h grace.")
             return 0
         if past:
-            behind = "".join(f" {c}" for c in self.stale if c.rsplit(":", 1)[1] in past)
+            behind = "".join(f" {where}:{v}" for where, v in self.stale if v in past)
             findings.finding(
                 "",
                 f"references behind canon {self.latest} for over 24h:{behind}",
@@ -247,11 +242,10 @@ def setting() -> Setting | None:
         The setting, or None when a part is missing (said).
 
     """
-    red = False
-    if shutil.which("gh") is None:
+    gh = shutil.which("gh")
+    if gh is None:
         findings.finding("", "gh missing")
-        red = True
-    token = os.environ.get("GH_TOKEN", "")
+    token = os.environ.get("GH_TOKEN")
     if not token:
         findings.finding(
             "",
@@ -263,22 +257,19 @@ def setting() -> Setting | None:
                 "repositories it never saw (#692).",
             ],
         )
-        red = True
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
     if not owner:
         findings.finding(
             "",
             "GITHUB_REPOSITORY_OWNER unset — audit:org-pins walks an org the"
             " environment names (#579) — Actions sets it; a local run exports it",
         )
-        red = True
-    canon = ""
+    canon = None
     try:
         canon = f"{identity.field('owner')}/{identity.field('repo')}"
     except identity.IdentityError as err:
         findings.finding("", str(err))
-        red = True
-    if red:
+    if gh is None or not token or not owner or canon is None:
         return None
     return Setting(token, owner, canon)
 
@@ -294,7 +285,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt org-pins",
         description="Check every org repository's canon references from the canon",
-    ).parse_args(argv, namespace=Args())
+    ).parse_args(argv)
     given = setting()
     if given is None:
         return 1

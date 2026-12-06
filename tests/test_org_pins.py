@@ -135,11 +135,10 @@ class Forge:
             return canon_lag.Done(128, "")
         for rel, text in files.items():
             (dest / rel).parent.mkdir(parents=True, exist_ok=True)
-            (dest / rel).write_text(text, encoding="utf-8")
-        git = support.tool("git")
+            (dest / rel).write_text(text)
         for args in (("init", "-q"), ("add", "-A")):
             subprocess.run(
-                [git, "-C", str(dest), *args],
+                ["git", "-C", str(dest), *args],
                 env=support.environment(),
                 capture_output=True,
                 check=True,
@@ -184,7 +183,7 @@ class Org:
         body: dict[str, object] = {"population": population}
         policy = self.tree / "slsa" / "assert-policy.json"
         policy.parent.mkdir(exist_ok=True)
-        policy.write_text(json.dumps(body), encoding="utf-8")
+        policy.write_text(json.dumps(body))
         self.track(self.tree)
         status = org_pins.main([])
         out, err = self.capfd.readouterr()
@@ -209,11 +208,11 @@ def org(
     canon = tmp_path / "canon"
     (canon / "security").mkdir(parents=True)
     (canon / "security" / "identity.toml").write_text(
-        'owner = "acme"\nrepo = ".github"\n', encoding="utf-8"
+        'owner = "acme"\nrepo = ".github"\n'
     )
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "gh").write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+    (bin_dir / "gh").write_text("#!/bin/sh\nexit 99\n")
     (bin_dir / "gh").chmod(0o755)
     tree = tmp_path / "tree"
     tree.mkdir()
@@ -320,12 +319,23 @@ def test_unlistable_tags_and_org_are_both_said(org: Org) -> None:
     )
 
 
-def test_an_undecodable_listing_is_red(org: Org) -> None:
-    """A listing that is not pages of repositories is unreadable."""
-    org.forge.listing = '[{"name": "alpha"}]'
-    status, _, err = org.run(roster=["alpha"])
-    assert status == 1
-    assert err.startswith(f"{TASK}: orgs/{OWNER}/repos is unreadable: "), err
+@pytest.mark.parametrize(
+    ("listing", "why"),
+    [
+        pytest.param('{"name": "alpha"}', "the pages is not a list", id="not-pages"),
+        pytest.param('[{"name": "alpha"}]', "a page is not a list", id="not-a-page"),
+        pytest.param('[["alpha"]]', "a repository is not an object", id="not-a-repo"),
+        pytest.param('[[{"name": 1}]]', "name is not a string", id="not-a-name"),
+    ],
+)
+def test_an_undecodable_listing_is_red(listing: str, why: str, org: Org) -> None:
+    """A listing that is not pages of repositories is unreadable, by name."""
+    org.forge.listing = listing
+    assert org.run(roster=["alpha"]) == (
+        1,
+        "",
+        red(f"orgs/{OWNER}/repos is unreadable: {why}"),
+    )
 
 
 def test_an_unseen_repository_is_red_before_any_clone(org: Org) -> None:
@@ -621,6 +631,21 @@ def test_a_version_the_canon_never_tagged_fails_closed(org: Org) -> None:
     assert not [argv for argv, _ in org.forge.calls if argv[1] == "api"][1:]
 
 
+def test_every_unmeasured_version_is_said_in_version_order(org: Org) -> None:
+    """v0.9.0 before v0.10.0, as `sort -V` orders them, each its own word."""
+    org.repo("alpha", references("v0.10.0"))
+    org.repo("beta", references("v0.9.0"))
+    assert org.run() == (
+        1,
+        "",
+        red(
+            "staleness not measured for: v0.9.0(no successor tag resolved)"
+            " v0.10.0(no successor tag resolved)",
+            *UNMEASURED,
+        ),
+    )
+
+
 def test_past_and_unmeasured_are_both_said(org: Org) -> None:
     """A version past the grace and one not measured: each its own finding."""
     org.repo("alpha", references("v1.1.0"))
@@ -747,4 +772,19 @@ def test_authenticated_keeps_the_environment(monkeypatch: pytest.MonkeyPatch) ->
     assert (
         env["GIT_CONFIG_VALUE_0"]
         == "AUTHORIZATION: basic " + base64.b64encode(b"x-access-token:t").decode()
+    )
+
+
+def test_the_help_names_the_command_and_its_purpose(
+    org: Org, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, for `belt org-pins`."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as raised:
+        org_pins.main(["--help"])
+    assert raised.value.code == 0
+    assert org.capfd.readouterr().out == (
+        "usage: belt org-pins [-h]\n\n"
+        "Check every org repository's canon references from the canon\n\n"
+        "options:\n  -h, --help  show this help message and exit\n"
     )

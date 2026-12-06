@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests import support
+
 LABEL = "audit:mutants: rust"
 RED = 1
 USAGE = 2
@@ -40,7 +42,7 @@ class Totals:
         """Plant one shard's artifact the way download-artifact lays it out."""
         sub = self.dir / f"mutants-summary-{k}"
         sub.mkdir(exist_ok=True)
-        (sub / f"{lang}.tsv").write_text(row + "\n", encoding="utf-8")
+        (sub / f"{lang}.tsv").write_text(row + "\n")
 
     def run_totals(self, lang: str = "rust") -> int:
         """Run the command over the planted directory, keeping what it printed.
@@ -105,6 +107,17 @@ def test_missing_shard_is_red_by_name(totals: Totals, missing: int) -> None:
     want = [f"{LABEL}: shard {missing}/4 reported nothing — it died or judged nothing"]
     assert totals.err == want
     assert not totals.out
+
+
+def test_the_totals_reach_the_log_before_the_survivor_finding(
+    totals: Totals, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The totals line is flushed, so the red after it never comes first."""
+    totals.shard(1, "1/1\t3\t2\t1\t0\twhole")
+    out = flushed()
+    assert mutation_totals.main([str(totals.dir), "rust"]) == RED
+    want = f"{LABEL}: across 1 shards: 3 mutants, 2 killed, 1 survived, 0 excluded\n"
+    assert out.at == [want]
 
 
 def test_a_survivor_beside_a_missing_shard_is_said_too(totals: Totals) -> None:
@@ -195,6 +208,34 @@ def test_whole_and_shard_rows_mixed_is_red(totals: Totals) -> None:
     totals.shard(2, "2/2\t3\t3\t0\t1\tshard")
     assert totals.run_totals() == RED
     want = [f"{LABEL}: shards disagree about what excluded covers (whole, shard)"]
+    assert totals.err == want
+
+
+@pytest.mark.parametrize(
+    "covers",
+    [
+        pytest.param("whole ", id="a trailing blank"),
+        pytest.param("wholeX", id="a trailing letter"),
+    ],
+)
+def test_the_last_field_is_read_as_written(totals: Totals, covers: str) -> None:
+    """Only the file's closing newlines go; the coverage column is exact."""
+    totals.shard(1, f"1/1\t3\t3\t0\t1\t{covers}")
+    assert totals.run_totals() == RED
+    want = [
+        (
+            f'{LABEL}: shard 1/1 says its excluded count covers "{covers}",'
+            " not whole or shard"
+        )
+    ]
+    assert totals.err == want
+
+
+def test_a_shard_is_split_at_its_first_slash(totals: Totals) -> None:
+    """`1/2/2` is shard 1 of `2/2`: the shard it names after it is missing."""
+    totals.shard(1, "1/2/2\t3\t3\t0\t0\twhole")
+    assert totals.run_totals() == RED
+    want = [f"{LABEL}: shard 2/2/2 reported nothing — it died or judged nothing"]
     assert totals.err == want
 
 
@@ -313,3 +354,25 @@ def test_language_is_required(totals: Totals) -> None:
         mutation_totals.main([str(totals.dir)])
     assert refused.value.code == USAGE
     assert "<language>" in totals.capsys.readouterr().err
+
+
+def test_the_help_names_the_command_and_its_arguments(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, for `belt mutation-totals`."""
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit) as ended:
+        mutation_totals.main(["--help"])
+    assert ended.value.code == 0
+    assert capsys.readouterr().out == (
+        "usage: belt mutation-totals [-h] <directory of per-shard summaries>"
+        " <language>\n\n"
+        "State the one answer across a language's mutation shards\n\n"
+        "positional arguments:\n"
+        "  <directory of per-shard summaries>\n"
+        "                        the downloaded artifacts, one subdirectory per"
+        " shard\n"
+        "  <language>            the leg whose rows are read\n\n"
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+    )

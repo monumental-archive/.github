@@ -39,6 +39,7 @@ leading integer of a field, or 0 where it has none.
 from __future__ import annotations
 
 import argparse
+import itertools
 import os
 import re
 from pathlib import Path
@@ -95,7 +96,7 @@ def rows(directory: Path, language: str) -> list[str]:
     if not directory.is_dir():
         return []
     files = sorted(p for p in directory.rglob(f"{language}.tsv") if p.is_file())
-    text = "".join(p.read_text(encoding="utf-8") for p in files).rstrip("\n")
+    text = "".join(p.read_text() for p in files).rstrip("\n")
     if not text:
         return []
     return sorted(text.split("\n"), key=shard_order)
@@ -108,20 +109,23 @@ class Tally:
         """Start an empty tally for one language."""
         self.language = language
         self.refusals: list[str] = []
-        self.n = ""
+        self.n = ""  # pragma: no mutate -- unset until the first row; None reads alike at its one `not`
         self.seen: set[str] = set()
-        self.skipped = 0
-        self.judged = 0
+        # Whether each shard that reported judged its mutants: one answer
+        # across the population, or a refusal.
+        self.adopted: set[bool] = set()
         self.mutants = 0
         self.killed = 0
         self.survived = 0
-        self.covers = ""
+        self.covers = ""  # pragma: no mutate -- unset until the first judged row; None reads alike at its one `not`
         self.excluded = ""
 
     def add(self, row: str) -> None:
         """Take one shard's row, or refuse it by name."""
-        fields = [*row.split("\t"), "", "", "", "", "", ""]
-        shard_of = fields[0]
+        # The six columns, each "" where the row stops short.
+        shard_of, mutants, killed, survived, excluded, covers = itertools.islice(
+            itertools.chain(row.split("\t"), itertools.repeat("")), 6
+        )
         k, _, n = shard_of.partition("/")
         if not self.n:
             self.n = n
@@ -132,14 +136,14 @@ class Tally:
             self.refusals.append(f"shard {shard_of} reported twice")
             return
         self.seen.add(k)
-        if fields[1] == "skipped":
-            self.skipped += 1
+        skipped = mutants == "skipped"
+        self.adopted.add(not skipped)
+        if skipped:
             return
-        self.judged += 1
-        self.mutants += number(fields[1])
-        self.killed += number(fields[2])
-        self.survived += number(fields[3])
-        self.exclusions(shard_of, fields[4], fields[5])
+        self.mutants += number(mutants)
+        self.killed += number(killed)
+        self.survived += number(survived)
+        self.exclusions(shard_of, excluded, covers)
 
     def exclusions(self, shard_of: str, excluded: str, covers: str) -> None:
         """Take one judged row's excluded count, by what it covers (#2153)."""
@@ -167,7 +171,7 @@ class Tally:
 
     def close(self) -> None:
         """Refuse what only the whole set of rows can show."""
-        if self.skipped and self.judged:
+        if len(self.adopted) > 1:
             self.refusals.append("some shards skipped and some judged")
         self.refusals.extend(
             f"shard {k}/{self.n} reported nothing — it died or judged nothing"
@@ -193,8 +197,8 @@ def verdict(tally: Tally, label: str) -> int:
     for refusal in tally.refusals:
         findings.finding(lang, refusal)
     if not red:
-        if not tally.judged:
-            print(f"{label}: not adopted, skipped in all {n} shards", flush=True)
+        if not any(tally.adopted):
+            print(f"{label}: not adopted, skipped in all {n} shards")
         elif not tally.mutants:
             findings.finding(
                 lang, f"no shard mutated anything — across {n} shards, 0 mutants"
@@ -222,7 +226,7 @@ def main(argv: list[str]) -> int:
 
     """
     parser = argparse.ArgumentParser(
-        prog="mutation-totals",
+        prog="belt mutation-totals",
         description="State the one answer across a language's mutation shards",
     )
     parser.add_argument(
@@ -233,7 +237,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "language", metavar="<language>", help="the leg whose rows are read"
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     os.environ.setdefault("MISE_TASK_NAME", TASK)
     lang = args.language
     found = rows(Path(args.directory), lang)
