@@ -344,6 +344,27 @@ def test_an_unread_listing_is_not_judged(
     assert tree.run(capfd) == (1, "", want)
 
 
+def test_an_unread_listing_leaves_the_rest_judged(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """One release unread, the next still asked: both said, red once."""
+    tree = Planted(tmp_path, monkeypatch, f"{NATIVE}\n")
+    older = tmp_path / "older" / "mise.lock"
+    older.parent.mkdir()
+    older.write_text(DEFECT.replace("v0.15.0", "v0.14.0"), encoding="utf-8")
+    want = (
+        f"{TASK}: CANNOT_JUDGE wasm-bindgen/wasm-pack@v0.14.0 — the release"
+        " listing did not read\n"
+        "  (rate limit, or a tag that no longer exists). Not judged, not passed.\n"
+        + red_entry(tree.lock, NATIVE)
+        + f"{SUMMED} {TOOL}[macos-arm64]\n"
+        + REMEDY
+    )
+    assert tree.run(capfd, str(older), str(tree.lock)) == (1, "", want)
+
+
 def test_gh_missing_cannot_judge(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
