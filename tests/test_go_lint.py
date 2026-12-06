@@ -202,13 +202,13 @@ def test_no_go_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
 def test_fix_fixes_then_formats_each_module(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`run --fix`, then `fmt`, in each module; silent on success."""
+    """`run --fix` with findings at 0, then `fmt`, in each module; silent."""
     tree.track("a/go.mod", "b/go.mod")
     assert judged(capfd, "--fix") == (0, "", "")
     assert tree.runs() == [
-        f"./a|{cache(tree)}|run --fix",
+        f"./a|{cache(tree)}|run --fix --issues-exit-code 0",
         f"./a|{cache(tree)}|fmt",
-        f"./b|{cache(tree)}|run --fix",
+        f"./b|{cache(tree)}|run --fix --issues-exit-code 0",
         f"./b|{cache(tree)}|fmt",
     ]
 
@@ -216,8 +216,8 @@ def test_fix_fixes_then_formats_each_module(
 def test_fix_stops_at_the_first_failure_with_its_status(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failing fix ends the run with the linter's own status, as `set -e` did."""
+    """A failing fix ends the run with the linter's own status (#2496)."""
     tree.track("a/go.mod", "b/go.mod")
     monkeypatch.setenv("RED_IN", "a")
     assert judged(capfd, "--fix") == (3, "", "")
-    assert tree.runs() == [f"./a|{cache(tree)}|run --fix"]
+    assert tree.runs() == [f"./a|{cache(tree)}|run --fix --issues-exit-code 0"]

@@ -96,6 +96,7 @@ LINT_SKIPPED = [f"{LINT}: no tracked security/identity.toml, not the canon, skip
 FIX_SKIPPED = [f"{FIX}: no track data, skipped"]
 MISSING = f"{LINT}: on the canon, and input(s) this render reads are missing:"
 NEVER_SKIPS = "  a canon-only check reds on a missing input, never skips (#738)."
+FAILED = "the render failed, nothing written"
 RENDER_FAILED = [f"{LINT}: the render itself failed — run fix:tracks for the error"]
 DRIFTED = [
     f"{LINT}: a rendered table drifted from slsa/*.toml — edit the",
@@ -362,22 +363,27 @@ def test_fix_renders_every_table(
         ),
     ],
 )
-def test_a_failed_render_is_red_in_fix(
+def test_a_failed_render_is_said_in_fix_and_red_in_lint(
     row: tuple[str, str, str],
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
     as_task: Callable[[str], None],
 ) -> None:
-    """The fixer names why the render failed, and writes nothing."""
+    """The fixer says why the render failed, writes nothing, and is 0 (#2496).
+
+    The lint on the same tree is the red.
+    """
     rel, text, why = row
     as_task(FIX)
-    planted.canon(identity=False)
+    planted.canon()
     planted.write(rel, text)
     status = tracks.main(["fix"])
     out, err = capfd.readouterr()
-    same(status, tracks.EXIT_RED)
-    same((out, err.splitlines()), ("", [f"{FIX}: the render failed: {why}"]))
+    same(status, 0)
+    same((out, err), (f"{FIX}: {FAILED}: {why}\n", ""))
     same(planted.read("docs/direction.md"), doc("direction"))
+    as_task(LINT)
+    same(tracks.main(["lint"]), tracks.EXIT_RED)
 
 
 def test_a_document_gone_from_disk_is_a_failed_render(
@@ -385,16 +391,16 @@ def test_a_document_gone_from_disk_is_a_failed_render(
     capfd: pytest.CaptureFixture[str],
     as_task: Callable[[str], None],
 ) -> None:
-    """Tracked but deleted from the tree: fix names the file."""
+    """Tracked but deleted from the tree: fix names the file, at 0."""
     as_task(FIX)
     planted.canon(identity=False)
     (planted.tree / "docs/build-track.md").unlink()
     status = tracks.main(["fix"])
     out, err = capfd.readouterr()
-    same(status, tracks.EXIT_RED)
-    same(out, "")
-    want = f"{FIX}: the render failed: docs/build-track.md: [Errno 2] "
-    assert err.startswith(want), err
+    same(status, 0)
+    same(err, "")
+    want = f"{FIX}: {FAILED}: docs/build-track.md: [Errno 2] "
+    assert out.startswith(want), out
 
 
 @pytest.mark.parametrize(

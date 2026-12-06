@@ -243,7 +243,13 @@ def clean(done: Rendered) -> list[str]:
 
 
 def refused(done: Rendered, *lines: str) -> None:
-    """Assert a refusal said in these stderr lines, with nothing written."""
+    """Assert a refusal said in these stdout lines at 0, nothing written (#2496)."""
+    same((done.status, done.out.splitlines()), (0, list(lines)))
+    same((done.err, done.block), ("", list[str]()))
+
+
+def licence_refused(done: Rendered, *lines: str) -> None:
+    """Assert the licence reader's finding in these stderr lines, nothing written."""
     same((done.status, done.err.splitlines()), (badges.EXIT_RED, list(lines)))
     same((done.out, done.block), ("", list[str]()))
 
@@ -262,7 +268,7 @@ def ghcr_lines(block: list[str]) -> list[str]:
 @pytest.mark.parametrize(
     ("task", "want"),
     [
-        pytest.param(FIX, f"{FIX}: no REUSE.toml, no badge surface, skipped", id="fix"),
+        pytest.param(FIX, f"{FIX}: no README or REUSE.toml, skipped", id="fix"),
         pytest.param(LINT, f"{LINT}: no README or REUSE.toml, skipped", id="lint"),
     ],
 )
@@ -285,13 +291,14 @@ def test_the_task_files_start_the_belt(
 
 
 # fix:badges' guards and the splice.
-def test_an_untracked_reuse_is_no_badge_surface(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("untrack", ["README.md", "REUSE.toml"])
+def test_either_source_untracked_is_lint_s_skip(
+    untrack: str, planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """REUSE.toml on disk and untracked: the skip, README untouched."""
-    planted.git("rm", "-q", "--cached", "REUSE.toml")
+    """On disk and untracked: the skip lint says, README untouched (#2496)."""
+    planted.git("rm", "-q", "--cached", untrack)
     same(badges.main(["fix"]), 0)
-    same(capfd.readouterr(), (f"{FIX}: no REUSE.toml, no badge surface, skipped\n", ""))
+    same(capfd.readouterr(), (f"{FIX}: no README or REUSE.toml, skipped\n", ""))
     same(planted.read("README.md"), README)
 
 
@@ -308,39 +315,43 @@ def test_the_block_is_spliced_between_the_markers(
     )
 
 
-def test_no_readme_is_refused(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A REUSE.toml and no tracked README: red by name."""
-    planted.git("rm", "-q", "--cached", "README.md")
-    same(badges.main(["fix"]), badges.EXIT_RED)
-    same(capfd.readouterr(), ("", f"{FIX}: no README.md\n"))
-
-
 @pytest.mark.parametrize(
     "text",
     [
         pytest.param("# x\n", id="neither"),
-        pytest.param(f"# x\n{badges.BEGIN}\n", id="begin only"),
         pytest.param(f"# x\n{badges.END}\n", id="end only"),
     ],
 )
-def test_a_readme_without_the_pair_is_refused(
-    text: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("half", ["fix", "lint"])
+def test_a_readme_with_no_begin_marker_is_a_skip(
+    half: str,
+    text: str,
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
 ) -> None:
-    """Both markers or nothing written."""
+    """Not adopted here yet: both halves skip with the one line, 0 (#2496)."""
+    task = f"{half}:badges"
+    as_task(task)
     planted.write("README.md", text)
-    same(badges.main(["fix"]), badges.EXIT_RED)
-    same(
-        capfd.readouterr(),
-        (
-            "",
-            (
-                f"{FIX}: README.md carries no badges:begin/badges:end markers — add"
-                " the pair where the block belongs\n"
-            ),
-        ),
+    same(badges.main([half]), 0)
+    want = f"{task}: no badges:begin marker, machinery not adopted here yet, skipped\n"
+    same(capfd.readouterr(), (want, ""))
+    same(planted.read("README.md"), text)
+
+
+def test_a_begin_marker_with_no_end_is_said_and_left(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No end to splice to: said, nothing written, 0 (#2496)."""
+    text = f"# x\n{badges.BEGIN}\n"
+    planted.write("README.md", text)
+    same(badges.main(["fix"]), 0)
+    want = (
+        f"{FIX}: README.md carries badges:begin and no badges:end — add it where"
+        " the block ends; nothing written\n"
     )
+    same(capfd.readouterr(), (want, ""))
     same(planted.read("README.md"), text)
 
 
@@ -383,7 +394,7 @@ def test_the_shield_states_the_expression_reuse_declares(
 def test_two_expressions_are_refused_by_name(render: Render) -> None:
     """Annotations that disagree leave the shield nothing true to say."""
     done = render({"REUSE.toml": reuse_with("0BSD", "MIT")})
-    refused(
+    licence_refused(
         done,
         f"{FIX}: REUSE.toml names several licence expressions:",
         "  0BSD",
@@ -413,7 +424,7 @@ def test_a_declaration_reuse_does_not_name_is_red(
         "REUSE.toml": reuse_with("0BSD", "MIT OR Apache-2.0"),
         ".badge-states": "licence MIT\n",
     })
-    refused(
+    licence_refused(
         done,
         f"{FIX}: .badge-states declares licence MIT, and REUSE.toml names no"
         " such expression:",
@@ -998,10 +1009,10 @@ def test_a_policy_that_does_not_parse_refuses(
     canon = fake_canon(tmp_path, "{", identity_toml=True)
     monkeypatch.setenv("ORG_CANON_DIR", str(canon))
     done = render({})
-    same(done.status, badges.EXIT_RED)
-    assert done.err.startswith(
+    same((done.status, done.err), (0, ""))
+    assert done.out.startswith(
         f"{FIX}: {canon}/slsa/assert-policy.json does not parse: "
-    ), done.err
+    ), done.out
 
 
 def test_no_canon_dir_refuses(render: Render, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1137,10 +1148,14 @@ def test_lint_skips_where_the_machinery_is_not_adopted(
 
 
 def test_a_refused_derivation_is_red(
-    linted: Planted, capfd: pytest.CaptureFixture[str]
+    linted: Planted, capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
 ) -> None:
-    """The derivation's refusal is lint's, under lint's name."""
+    """The derivation's refusal: said by fix at 0, red in lint (#2496)."""
     linted.write(".coverage-floor", "80\n")
+    as_task(FIX)
+    same(badges.main(["fix"]), 0)
+    same(capfd.readouterr().out.splitlines()[0], COVERAGE_REFUSAL[0])
+    as_task(LINT)
     same(badges.main(["lint"]), badges.EXIT_RED)
     out, err = capfd.readouterr()
     same(out, "")
@@ -1375,7 +1390,7 @@ def test_fix_flushes_each_line_as_it_is_printed(
     planted.git("rm", "-q", "--cached", "REUSE.toml")
     out = flushed()
     same(badges.main(["fix"]), 0)
-    skipped = f"{FIX}: no REUSE.toml, no badge surface, skipped\n"
+    skipped = f"{FIX}: no README or REUSE.toml, skipped\n"
     same(out.at[-1:], [skipped])
     planted.git("add", "--", "REUSE.toml")
     same(badges.main(["fix"]), 0)

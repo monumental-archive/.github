@@ -520,7 +520,9 @@ if [[ $1 == metadata ]]; then
     cat "${STUB_METADATA}"
   fi
 fi
+[[ $1 != clippy || $4 != --workspace ]] || exit "${STUB_FIX_STATUS:-0}"
 [[ $1 != clippy || $5 != ext ]] || exit "${STUB_EXT_STATUS:-0}"
+[[ $1 != fmt ]] || exit "${STUB_FMT_STATUS:-0}"
 exit 0
 """
 )
@@ -1296,15 +1298,13 @@ def test_a_failing_format_keeps_its_status(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failing `cargo fmt`: its status, and nothing fixed."""
-    (fix_branches.bins / "cargo").write_text(
-        LOCATE + f"exit {FORMAT_FAILED}\n", encoding="utf-8"
-    )
-    fix_branches.enter(monkeypatch)
+    """A failing `cargo fmt`, the last pass: its status, the fixes made."""
+    fix_branches.enter(monkeypatch, STUB_FMT_STATUS=str(FORMAT_FAILED))
     status = rust_lint.main(["fix"])
     out = capfd.readouterr().out
     assert status == FORMAT_FAILED
     assert "formatted" not in out
+    assert "fix:rust: Cargo.toml: a b rewritten where clippy could\n" in out
 
 
 def test_a_workspace_without_extensions(
@@ -1320,19 +1320,19 @@ def test_a_workspace_without_extensions(
     assert status == 0, err
     at = "--manifest-path Cargo.toml"
     want = [
-        f"cargo fmt --all {at} -- --config-path {fix_branches.belt}/rustfmt.toml [ ]",
         f"cargo fetch --locked {at} [ ]",
         f"cargo metadata --no-deps --format-version 1 --locked {at} [ ]",
         (
             "cargo clippy --fix --allow-dirty --workspace --exclude held"
             f" --all-features --locked {at} -- -D warnings [ ]"
         ),
+        f"cargo fmt --all {at} -- --config-path {fix_branches.belt}/rustfmt.toml [ ]",
     ]
     assert want == fix_branches.logged()
     said = [
-        "fix:rust: Cargo.toml: formatted",
         "fix:rust: Cargo.toml: a b rewritten where clippy could",
         "fix:rust: Cargo.toml: excluded by CLIPPY_EXCLUDE: held",
+        "fix:rust: Cargo.toml: formatted",
         "fix:rust: applied what is machine-applicable — the rest is judgement",
     ]
     assert said == out.splitlines()
@@ -1355,17 +1355,13 @@ def test_nothing_left_to_fix_says_none(
 def test_a_failing_fix_pass_keeps_its_status(
     fix_branches: FixBranches, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The workspace pass fails: its status, no extension pass."""
-    fix_branches.plant({})
-    (fix_branches.bins / "cargo").write_text(
-        LOCATE + f"[[ $1 != clippy ]] || exit {FIX_PASS_FAILED}\n"
-        '[[ $1 != metadata ]] || cat "${STUB_METADATA}"\n',
-        encoding="utf-8",
-    )
-    fix_branches.enter(monkeypatch)
+    """The workspace pass fails: its status, no extension pass, still formatted."""
+    fix_branches.enter(monkeypatch, STUB_FIX_STATUS=str(FIX_PASS_FAILED))
     status = rust_lint.main(["fix"])
     assert status == FIX_PASS_FAILED
-    assert "prepare 16,17" not in fix_branches.logged()
+    logged = fix_branches.logged()
+    assert "prepare 17" not in logged
+    assert logged[-1].startswith("cargo fmt --all --manifest-path Cargo.toml ")
 
 
 def test_the_extension_is_fixed_at_its_highest_major(
@@ -1397,12 +1393,12 @@ def test_the_extension_is_fixed_at_its_highest_major(
             " -- -D warnings [yes pg17]"
         ),
     ]
-    assert want == fix_branches.logged()[3:]
+    assert want == fix_branches.logged()[2:-1]
     said = [
-        "fix:rust: Cargo.toml: formatted",
         "fix:rust: Cargo.toml: a b rewritten where clippy could",
         "fix:rust: Cargo.toml: pgrx extension(s) fixed: ext(pg17)",
         "fix:rust: Cargo.toml: excluded by CLIPPY_EXCLUDE: held",
+        "fix:rust: Cargo.toml: formatted",
         "fix:rust: applied what is machine-applicable — the rest is judgement",
     ]
     assert said == out.splitlines()
@@ -1415,7 +1411,7 @@ def test_a_failing_prepare_keeps_its_status(
     fix_branches.enter(monkeypatch, STUB_PREPARE_FAILS="1")
     status = rust_lint.main(["fix"])
     assert status == REFUSED
-    assert fix_branches.logged()[-1] == "prepare 17"
+    assert fix_branches.logged()[-2] == "prepare 17"
 
 
 def test_a_failing_pin_check_keeps_its_status(
@@ -1679,7 +1675,7 @@ def test_fix_rust_formats_and_fixes_each_root(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """fix:rust: cargo fmt and clippy --fix for both roots."""
+    """fix:rust: clippy --fix, then cargo fmt, for both roots."""
     (every_workspace.bins / "cargo").write_text(FIX_CARGO, encoding="utf-8")
     every_workspace.enter(monkeypatch)
     status = rust_lint.main(["fix"])
@@ -1696,4 +1692,16 @@ def test_fix_rust_formats_and_fixes_each_root(
     assert len(fixed) == len(ROOTS)
     assert "--manifest-path Cargo.toml --" in fixed[0]
     assert "--manifest-path fuzz/Cargo.toml --" in fixed[1]
+    order = [
+        f"{line.split()[1]} {line.split('--manifest-path ')[1].split()[0]}"
+        for line in every_workspace.logged()
+        if "--workspace" in line.split() or line.startswith("cargo fmt ")
+    ]
+    want = [
+        "clippy Cargo.toml",
+        "fmt Cargo.toml",
+        "clippy fuzz/Cargo.toml",
+        "fmt fuzz/Cargo.toml",
+    ]
+    assert want == order
     assert "fix:rust: fuzz/Cargo.toml: parse rewritten where clippy could\n" in out

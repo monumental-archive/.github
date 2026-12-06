@@ -21,8 +21,12 @@ In order, for both:
 - The config is generated; a finding there ends the run.
 
 Then `fix` runs `biome check --write` (safe fixes only, never
-`--unsafe`: mise/config.toml's `fix:biome` comment), and its status is
-the command's. `lint` runs `biome ci` with the JSON reporter, and reads
+`--unsafe`: mise/config.toml's `fix:biome` comment) with the JSON
+reporter, on the fixer contract (#2496): biome exits 1 for a finding
+left, a file it cannot parse and a config it refuses alike, and writes
+its summary in the first two only, so a summary read is 0 (what remains
+is lint:biome's to report) and no summary is biome's status. `lint`
+runs `biome ci` with the JSON reporter, and reads
 the summary's counts: every severity fails, info included. The
 reporter is experimental and may move in a PATCH release, so a summary
 not of the shape read here is a finding rather than a zero. On a red
@@ -178,21 +182,33 @@ def fix(paths: list[str]) -> int:
     """Apply biome's safe fixes against the generated config.
 
     Returns:
-        biome's status.
+        0 when biome wrote its summary, whatever it found; else biome's
+        status.
 
     """
-    command = ["biome", "check", "--config-path", GENERATED, "--write", *paths]
-    return subprocess.run(
-        command,
-    ).returncode
+    with tempfile.TemporaryDirectory() as work:
+        report = Path(work) / "report.json"  # pragma: no mutate -- only biome reads it
+        command = [
+            "biome",
+            "check",
+            "--config-path",
+            GENERATED,
+            "--write",
+            "--reporter=json",
+            f"--reporter-file={report}",
+            *paths,
+        ]
+        status = subprocess.run(command).returncode
+        summarised = counts(report) is not None
+    return 0 if summarised else status
 
 
 def main(argv: list[str]) -> int:
     """Run `lint:biome` or `fix:biome`.
 
     Returns:
-        0 clean, fixed or skipped; 1 on a finding; biome's status when
-        a fix fails.
+        0 clean, fixed or skipped, or fixed with findings left; 1 on a
+        finding or a refusal; biome's status when a fix cannot run.
 
     """
     parser = argparse.ArgumentParser(

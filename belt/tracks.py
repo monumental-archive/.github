@@ -10,8 +10,9 @@ halves, run in this process, so neither half runs the other (#82,
 
   belt tracks fix: no tracked slsa/levels.toml or
   slsa/requirements.toml, a skip; otherwise every table rendered in
-  place, relative to the working directory. A render that fails is a
-  finding naming why.
+  place, relative to the working directory. A render that fails is
+  said with why, at status 0: lint:tracks reds it, and a fixer leaves
+  what it cannot write to its lint (#2496).
 
   belt tracks lint: canon-only, on the identity guard (#738, #858): no
   tracked security/identity.toml, a skip; an input the render reads
@@ -221,7 +222,7 @@ def fix() -> int:
     """Render every table in place.
 
     Returns:
-        0 on a skip or a render, EXIT_RED when the render fails.
+        0 on a skip, a render or a render that failed, said.
 
     """
     if not (tracked.has(LEVELS) and tracked.has(REQUIREMENTS)):
@@ -230,8 +231,8 @@ def fix() -> int:
     try:
         rendered = render()
     except RenderError as error:
-        findings.finding("", f"the render failed: {error}")
-        return EXIT_RED
+        print(f"fix:tracks: the render failed, nothing written: {error}", flush=True)
+        return 0
     for doc, text in rendered.items():
         Path(doc).write_text(text, encoding="utf-8")
     print("fix:tracks: four tables rendered", flush=True)

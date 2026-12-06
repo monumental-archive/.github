@@ -8,9 +8,10 @@ own directory, which prints the diff tidy would apply and exits
 non-zero when there is one, writing nothing; the first untidy module
 is red, and green counts the modules.
 
-`--fix` runs `go mod tidy` in each module instead, stopping at the
-first failure with go's status, as the fix body did under `set -e`;
-it says nothing on success.
+`--fix` runs `go mod tidy` in each module instead. tidy has no
+finding to leave, so any non-zero is a failure, and a failure ends the
+run with go's status: the fixer contract (#2496). It says nothing on
+success.
 
 Usage:
   belt go-tidy [--fix]                (in the repository, from its root)

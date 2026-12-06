@@ -18,15 +18,18 @@ In order, for the lint:
   each module's `golangci-lint run`, the first red module named;
   green counts the modules.
 
-`--fix` runs `golangci-lint run --fix` then `golangci-lint fmt` in each
-module instead, stopping at the first failure with its status, as the
-fix body did under `set -e`; it says nothing on success.
+`--fix` runs `golangci-lint run --fix --issues-exit-code 0` then
+`golangci-lint fmt` in each module instead, on the fixer contract
+(#2496): a finding left is lint:go's to report and is status 0, so
+`fmt` still formats after it, code that does not compile included; a
+failure (a missing config, a broken toolchain) ends the run with its
+status. It says nothing on success.
 
 Usage:
   belt go-lint [--fix]                (in the repository, from its root)
 
-Exit 0 green or skipped, 1 with a finding, else golangci-lint's status
-under `--fix`.
+Exit 0 green or skipped, 1 with a finding; under `--fix`, 0 whatever
+findings remain, else the failing run's status.
 """
 
 import argparse
@@ -87,7 +90,9 @@ def fix(directories: list[str]) -> int:
 
     """
     for directory in directories:
-        status = golangci(directory, "run", "--fix") or golangci(directory, "fmt")
+        status = golangci(
+            directory, "run", "--fix", "--issues-exit-code", "0"
+        ) or golangci(directory, "fmt")
         if status:
             return status
     return 0
