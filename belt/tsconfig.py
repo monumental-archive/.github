@@ -13,7 +13,7 @@ default meaning, where `*` crosses `/`: `tsconfig.json` is the root's
 and `*/tsconfig.json` every other, at any depth, which no
 `xtsconfig.json` matches.
 
-`resolve(tsc, cfg)` is the one place a belt task asks tsc what a
+`resolve(cfg)` is the one place a belt task asks tsc what a
 tsconfig says. `--showConfig`'s exit status says nothing. Measured on
 tsc 7.0.2: `tsc -p <config> --showConfig` exits 0 on a tsconfig it
 cannot parse (`{`, an unknown option, a bad enum value, a value of the
@@ -88,17 +88,17 @@ def projects() -> list[str]:
     return tracked.tracked(*PATHSPECS)
 
 
-def compiler() -> str | None:
-    """Find the belt's tsc, or say it is missing.
+def installed() -> bool:
+    """Say whether the belt's tsc is on PATH, with a finding when it is not.
 
     Returns:
-        tsc's path; None after the finding.
+        True when it is; False after the finding.
 
     """
-    found = shutil.which("tsc")
-    if found is None:
+    if shutil.which("tsc") is None:
         findings.finding("", "tsc missing from the belt")
-    return found
+        return False
+    return True
 
 
 def said(text: str) -> list[str]:
@@ -114,44 +114,60 @@ def said(text: str) -> list[str]:
     return [line for line in errors or lines if line]
 
 
-def refuse(cfg: str, text: str) -> None:
-    """Report a tsconfig tsc refuses, with the compiler's own message."""
-    findings.finding("", f"{cfg} does not resolve", said(text))
+def refuse(cfg: str, output: bytes) -> None:
+    """Report a tsconfig tsc refuses, with the compiler's own message.
+
+    The output is shown, never parsed, so a byte that is not UTF-8 is
+    shown replaced.
+    """
+    findings.finding(
+        "", f"{cfg} does not resolve", said(output.decode(errors="replace"))
+    )
 
 
-def resolve(tsc: str, cfg: str) -> str | None:
+def resolve(cfg: str) -> bytes | None:
     """Resolve one tsconfig with tsc, or refuse it.
 
     Returns:
-        `--showConfig`'s document, as tsc printed it; None after the
-        finding, when tsc cannot read the config or cannot parse it.
+        `--showConfig`'s document, the bytes tsc printed, for the
+        caller's loader; None after the finding, when tsc cannot read
+        the config or cannot parse it.
 
     """
     shown = subprocess.run(
-        [tsc, "-p", cfg, "--showConfig"],
+        [
+            "tsc",
+            "-p",  # pragma: no mutate -- tsc reads its options in any case
+            cfg,
+            "--showConfig",  # pragma: no mutate -- tsc reads its options in any case
+        ],
         capture_output=True,
-        text=True,
-        check=False,
     )
     if shown.returncode != 0:
         refuse(cfg, shown.stdout + shown.stderr)
         return None
     with tempfile.TemporaryDirectory() as work:
         scratch = Path(work)
-        (scratch / "stub.d.ts").write_text("", encoding="utf-8")
+        (scratch / "stub.d.ts").touch()
         stub = {
             "extends": str(Path.cwd() / cfg),
             "files": ["./stub.d.ts"],
             "include": [],
         }
-        config = scratch / "tsconfig.json"
-        config.write_text(json.dumps(stub), encoding="utf-8")
+        config = scratch / "tsconfig.json"  # pragma: no mutate -- tsc -p reads any name
+        config.write_text(json.dumps(stub))
         parsed = subprocess.run(
-            [tsc, "-p", str(config), "--listFilesOnly", "--noResolve", "--types", ""],
+            [
+                "tsc",
+                "-p",  # pragma: no mutate -- tsc reads its options in any case
+                str(config),
+                "--listFilesOnly",  # pragma: no mutate -- tsc reads its options in any case
+                "--noResolve",  # pragma: no mutate -- tsc reads its options in any case
+                "--types",  # pragma: no mutate -- tsc reads its options in any case
+                "",
+            ],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            check=False,
         )
     if parsed.returncode != 0:
         refuse(cfg, parsed.stdout)

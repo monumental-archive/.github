@@ -63,7 +63,7 @@ def test_flags_read_back(data: st.DataObject, level: dict[str, bool]) -> None:
     """Every dial, with its value, and nothing unreadable."""
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "tsc-flags.txt"
-        path.write_text(data.draw(flags_file(level)), encoding="utf-8")
+        path.write_text(data.draw(flags_file(level)))
         required, unreadable = td.dials(path)
     assert required == level
     assert unreadable == list[str]()
@@ -132,7 +132,7 @@ def test_check_answers_any_config(resolved: object) -> None:
     """0, or 1 with the reason on stderr."""
     with tempfile.TemporaryDirectory() as scratch:
         flags = Path(scratch) / "tsc-flags.txt"
-        flags.write_text("--strict\n--exactOptionalPropertyTypes false\n", "utf-8")
+        flags.write_text("--strict\n--exactOptionalPropertyTypes false\n")
         out, err = io.StringIO(), io.StringIO()
         with (
             pytest.MonkeyPatch.context() as patched,
@@ -141,7 +141,7 @@ def test_check_answers_any_config(resolved: object) -> None:
         ):
             patched.setenv("MISE_TASK_NAME", "lint:tsconfig-dials")
             patched.setenv("ORG_FINDINGS", "")
-            status = td.check(flags, "t", json.dumps(resolved))
+            status = td.check(flags, "t", json.dumps(resolved).encode())
     assert status in {0, 1}
     if status:
         assert "lint:tsconfig-dials: " in err.getvalue()

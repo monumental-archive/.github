@@ -32,13 +32,15 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 BELT = support.MISE
-BASH = support.tool("bash")
 # The machine's own bash as well (#1986): on a Mac it is 3.2, which has
 # no `declare -n` and no `printf -v` into an array element, and the
 # helper fills its array by name.
 SYSTEM_BASH = support.optional_tool("bash", path="/bin")
-SHELLS = (BASH,) if SYSTEM_BASH in {None, BASH} else (BASH, str(SYSTEM_BASH))
-GIT = support.tool("git")
+SHELLS = (
+    ("bash",)
+    if SYSTEM_BASH in {None, support.optional_tool("bash")}
+    else ("bash", str(SYSTEM_BASH))
+)
 
 # The three tracked names, and the untracked tool output beside them.
 SPACED = "a b.md"
@@ -85,7 +87,6 @@ def read_into(
         env=env(cwd.parent / "home", TMPDIR=str(tmpdir))
         | {"BASH_ENV": str(BELT / "findings.sh")},
         capture_output=True,
-        check=False,
     )
 
 
@@ -97,9 +98,9 @@ def plant(
     for name, text in {**files, **untracked}.items():
         path = tree / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-    subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
-    subprocess.run([GIT, "add", "--", *files], cwd=tree, env=environ, check=True)
+        path.write_text(text)
+    subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
+    subprocess.run(["git", "add", "--", *files], cwd=tree, env=environ, check=True)
 
 
 class Tasking(TypedDict, total=False):
@@ -130,7 +131,7 @@ def run_task(
 
     """
     untracked = options.get("untracked")
-    shell = options.get("shell", BASH)
+    shell = options.get("shell", "bash")
     stubs = options.get("stubs")
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "repo"
@@ -142,7 +143,7 @@ def run_task(
             where = Path(tmp) / "stubs"
             where.mkdir()
             for name, text in commands.items():
-                (where / name).write_text(text, encoding="utf-8")
+                (where / name).write_text(text)
                 (where / name).chmod(0o755)
             environ["PATH"] = f"{where}:{environ.get('PATH', '')}"
         as_mise = task_run(task)
@@ -152,7 +153,6 @@ def run_task(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -195,11 +195,10 @@ def test_org_tracked_prints_the_three_names_unquoted(
     """NUL-separated, a space and a non-ASCII letter kept as on disk."""
     tree = producers.planted()
     done = subprocess.run(
-        [BASH, "--norc", "-euo", "pipefail", "-c", "org_tracked"],
+        ["bash", "--norc", "-euo", "pipefail", "-c", "org_tracked"],
         cwd=tree,
         env=env(tree.parent / "home") | {"BASH_ENV": str(BELT / "findings.sh")},
         capture_output=True,
-        check=False,
     )
     assert (done.returncode, done.stderr) == (0, b"")
     listed = [n.decode() for n in done.stdout.split(b"\0") if n]
@@ -275,7 +274,6 @@ def nul_read(
         env=env(tmpdir.parent / "home", TMPDIR=str(tmpdir))
         | {"BASH_ENV": str(BELT / "findings.sh")},
         capture_output=True,
-        check=False,
     )
 
 
@@ -354,15 +352,42 @@ def test_tracked_lists_the_working_directory_by_pathspec(
     assert every == WANT
 
 
-@pytest.mark.usefixtures("producers")
 def test_stdin_paths_reads_a_nul_separated_list(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A name with a space or a newline is one path; empties dropped."""
     monkeypatch.setattr(sys, "stdin", io.StringIO(f"{SPACED}\0\0a\nb.md\0{ACCENTED}\0"))
-    status = len(tracked.stdin_paths()) - 3
-    _out, _err = capfd.readouterr()
-    assert status == 0
+    want: list[str] = [SPACED, "a\nb.md", ACCENTED]
+    assert want == tracked.stdin_paths()
+
+
+def test_stdin_paths_decodes_the_descriptor_s_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A piped name that is not UTF-8 is the name os.fsdecode makes."""
+    given = tmp_path / "stdin"
+    given.write_bytes(ACCENTED.encode() + b"\0\xff.md\0")
+    with given.open("rb") as raw, io.TextIOWrapper(raw) as stream:
+        monkeypatch.setattr(sys, "stdin", stream)
+        got = tracked.stdin_paths()
+    want: list[str] = [ACCENTED, "\udcff.md"]
+    assert want == got
+
+
+def test_a_root_outranks_the_git_variables_inherited(
+    producers: Producers, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GIT_DIR and GIT_INDEX_FILE at another repository: the root's answer.
+
+    git exports both to a hook in a linked worktree (#857), and `-C`
+    does not outrank them, so a root's call drops every `GIT_*`.
+    """
+    tree = producers.planted()
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere.git"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "elsewhere.index"))
+    listed: list[str] = sorted(tracked.tracked(root=tree))
+    answered = (tracked.has(SPACED, root=tree), tracked.has(UNTRACKED, root=tree))
+    assert (listed, answered) == (WANT, (True, False))
 
 
 @pytest.mark.usefixtures("producers")
@@ -468,7 +493,7 @@ def test_a_failed_listing_carries_gits_words_stripped(
 ) -> None:
     """A git that fails: the message ends at its words, the newline gone."""
     stub = tmp_path / "git"
-    stub.write_text(FAILING_GIT, encoding="utf-8")
+    stub.write_text(FAILING_GIT)
     stub.chmod(0o755)
     monkeypatch.setattr(tracked, "GIT", str(stub))
     with pytest.raises(
@@ -592,17 +617,16 @@ def has_status(
     if failing_git:
         stubs = tree.parent / "stubs"
         stubs.mkdir(exist_ok=True)
-        (stubs / "git").write_text(FAILING_GIT, encoding="utf-8")
+        (stubs / "git").write_text(FAILING_GIT)
         (stubs / "git").chmod(0o755)
         environ["PATH"] = f"{stubs}:{environ.get('PATH', '')}"
     script = f'org_tracked_has {path} && s=0 || s=$?\necho "status ${{s}}"\n'
     return subprocess.run(
-        [BASH, "--norc", "-euo", "pipefail", "-c", script],
+        ["bash", "--norc", "-euo", "pipefail", "-c", script],
         cwd=tree,
         env=environ,
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
@@ -678,7 +702,7 @@ def test_python_raises_on_a_git_that_cannot_answer(
     """Exit 128 is never False."""
     tree = has_state.planted()
     stub = tree.parent / "git"
-    stub.write_text(FAILING_GIT, encoding="utf-8")
+    stub.write_text(FAILING_GIT)
     stub.chmod(0o755)
     monkeypatch.setattr(tracked, "GIT", str(stub))
     with pytest.raises(

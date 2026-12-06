@@ -10,14 +10,14 @@ pinned here once.
 import os
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import tool_python
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 LABEL = "probe"
 
@@ -87,7 +87,7 @@ def tool_python_state(tmp_path: Path, env: support.Env) -> ToolPython:
 
 def write(path: Path, text: str) -> None:
     """Write an executable file."""
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text)
     path.chmod(0o755)
 
 
@@ -222,8 +222,58 @@ def test_matching_versions_with_site_print_the_package_directory(
     (tool_python_state.venv / "python").symlink_to(PYTHON3)
     site = tool_python_state.tmp / "site"
     (site / "probe_pkg").mkdir(parents=True)
-    (site / "probe_pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (site / "probe_pkg" / "__init__.py").write_text("")
     tool_python_state.enter(monkeypatch, PYTHONPATH=str(site))
     status = tool_python.main([LABEL, "coverage", "--site", "probe_pkg"])
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"{site}\n", "")
+
+
+def test_a_version_over_lines_is_read_whole(
+    tool_python_state: ToolPython,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`--site`: the first line is the site, every line after it the version."""
+    write(tool_python_state.venv / "python", "#!/bin/sh\nprintf 'site\\nA\\nB\\n'\n")
+    (tool_python_state.bins / "python3").unlink()
+    write(tool_python_state.bins / "python3", "#!/bin/sh\nprintf 'A\\nB\\n'\n")
+    tool_python_state.enter(monkeypatch)
+    status = tool_python.main([LABEL, "coverage", "--site", "probe_pkg"])
+    assert (status, capfd.readouterr()) == (0, ("site\n", ""))
+
+
+def test_a_program_that_fails_answers_nothing(tmp_path: Path) -> None:
+    """Exit 1 after printing: "", never what it printed."""
+    failing = tmp_path / "failing"
+    write(failing, "#!/bin/sh\necho printed\nexit 1\n")
+    assert not tool_python.ask(str(failing), tool_python.VERSION)
+
+
+@pytest.mark.parametrize(
+    ("label", "subject"),
+    [
+        ("audit:mutants: python: leg", "python: leg"),
+        ("other: python", ""),
+        ("audit:mutants", ""),
+    ],
+)
+def test_the_label_adds_what_follows_the_task_s_name(
+    label: str, subject: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rest after the task's own name and ": ", else nothing (#1934)."""
+    monkeypatch.setenv("MISE_TASK_NAME", "audit:mutants")
+    assert tool_python.leg(label) == subject
+
+
+def test_the_help_names_the_command_and_its_arguments(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """`--help`: the usage line, by the belt's name for the command."""
+    with pytest.raises(SystemExit) as ended:
+        tool_python.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[0] == (
+        "usage: belt tool-python [-h] [--site MODULE] label command"
+    )

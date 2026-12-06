@@ -66,7 +66,7 @@ def run(
     """
     for rel, text in files.items():
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tree / rel).write_text(text, encoding="utf-8")
+        (tree / rel).write_text(text)
     track(tree)
     monkeypatch.chdir(tree)
     listing = "".join(f"{rel}\0" for rel in files if rel.endswith(".toml"))
@@ -155,6 +155,54 @@ def test_every_check_is_said_before_one_red(
     )
     assert "duplicate key" in out + err
     assert "file(s) checked" not in out
+
+
+def test_the_delivered_config_is_the_format(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    track: support.Track,
+) -> None:
+    """Two blank lines, taplo's own default, are one too many at the org's."""
+    status = run(tmp_path, {"a.toml": "a = 1\n\n\nb = 2\n"}, monkeypatch, track)
+    _out, err = capfd.readouterr()
+    assert status == toml_lint.EXIT_RED
+    assert "lint:toml: formatting differs from the org's — run fix:toml" in (
+        err.splitlines()
+    )
+
+
+def test_a_local_config_steers_neither_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    track: support.Track,
+) -> None:
+    """A tracked `.taplo.toml` excluding a file: refused, the file still judged."""
+    files = {
+        ".taplo.toml": 'exclude = ["b.toml"]\n',
+        "a.toml": CLEAN,
+        "b.toml": "a = 1\na = 2\n",
+    }
+    status = run(tmp_path, files, monkeypatch, track)
+    out, err = capfd.readouterr()
+    assert status == toml_lint.EXIT_RED
+    assert "duplicate key" in out + err
+
+
+def test_the_help_names_the_config(capfd: pytest.CaptureFixture[str]) -> None:
+    """`--help`: the usage line, what the command does, and its one option."""
+    with pytest.raises(SystemExit) as ended:
+        toml_lint.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[:3] == [
+        "usage: belt toml-lint [-h] --config CONFIG",
+        "",
+        "lint:toml: taplo's format check and lint, at the org's format (#691).",
+    ]
+    assert said[-1] == "--config CONFIG the delivered taplo config"
 
 
 def test_no_config_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
