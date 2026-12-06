@@ -319,6 +319,17 @@ def test_a_flags_file_the_check_cannot_read_fails(
     assert "cannot read" in err
 
 
+def test_a_broken_level_and_a_broken_config_are_both_said(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Two inputs, each wrong on its own, both named in one run (#2500)."""
+    status = judged(None, flags("# nothing but prose"))
+    err = capfd.readouterr().err
+    assert status == 1
+    assert "names no dial at all" in err
+    assert "tsc did not resolve to JSON" in err
+
+
 # The command: every tracked project, resolved and judged (#2191).
 TASK = "lint:tsconfig-dials"
 SCAFFOLD = (support.CANON / "scaffold" / "tsconfig.json").read_text(encoding="utf-8")
