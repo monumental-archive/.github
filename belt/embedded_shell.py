@@ -407,8 +407,9 @@ def findings(gcc: str, path: Path, run: Run) -> list[str]:
 def unformatted(path: Path, run: Run) -> str | None:
     """Say how a value shfmt would change is wrong, and where.
 
-    A literal block is rewritten by fix:workflow-shell; a single-line
-    value cannot be, so its finding carries shfmt's text to copy by hand.
+    A literal block is rewritten by fix:shell-embedded, which its
+    finding names; a single-line value cannot be, so its finding
+    carries shfmt's text to copy by hand.
     A folded block is not format-checked.
 
     Returns:
@@ -421,7 +422,10 @@ def unformatted(path: Path, run: Run) -> str | None:
     if formatted is None or formatted == run.source:
         return None
     if run.style == LITERAL:
-        return f"{path}:{run.line + 1}: run: block is not shfmt-formatted"
+        return (
+            f"{path}:{run.line + 1}: run: block is not shfmt-formatted"
+            " — run fix:shell-embedded"
+        )
     return (
         f"{path}:{run.line}: run: value is not shfmt-formatted, and only a "
         f"literal block is rewritten — shfmt writes it as: {formatted.rstrip()}"
