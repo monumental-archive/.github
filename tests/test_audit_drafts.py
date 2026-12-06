@@ -346,7 +346,7 @@ def test_an_org_of_nothing_walkable_is_a_broken_walk(walk: Walk) -> None:
 
 
 def test_an_unreadable_repository_is_never_clean(walk: Walk) -> None:
-    """One listing that errors stops the walk by name."""
+    """One listing that errors is named; the walk is red."""
     walk.org([{"name": "canon"}, {"name": "edtf"}])
     status, out, err = walk.run()
     assert status == 1
@@ -354,6 +354,26 @@ def test_an_unreadable_repository_is_never_clean(walk: Walk) -> None:
     assert err.endswith(
         f"{TASK}: could not list edtf's releases — unreadable is never clean\n"
     )
+
+
+def test_an_unreadable_repository_does_not_hide_the_others(walk: Walk) -> None:
+    """Every repository is judged: two unreadable and an old draft, all named.
+
+    gh's own complaint about each failed listing reaches stderr too.
+    """
+    walk.org([{"name": "canon"}, {"name": "edtf"}, {"name": "stele"}, {"name": "x"}])
+    walk.releases("canon", [draft("v1.24.0", dt.timedelta(days=3, hours=1))])
+    walk.releases("x", [])
+    status, out, err = walk.run()
+    assert status == 1
+    assert not out
+    lines = [line for line in err.splitlines() if line != "HTTP 502"]
+    assert lines[:3] == [
+        f"{TASK}: could not list edtf's releases — unreadable is never clean",
+        f"{TASK}: could not list stele's releases — unreadable is never clean",
+        f"{TASK}: 4 repo(s) walked, 1 draft(s) that explain nothing:",
+    ], err
+    assert lines[3] == "  canon@v1.24.0 — draft for 3d, no draft-record", err
 
 
 def test_a_release_the_walk_cannot_read_is_never_clean(walk: Walk) -> None:
@@ -398,6 +418,26 @@ def test_the_walk_needs_its_org_and_its_probe_repository(
     assert not out
     assert err == f"{TASK}: {message}"
     assert not walk.probe_left()
+
+
+def test_every_missing_input_is_named_in_one_run(
+    walk: Walk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No gh, no org and no probe repository: three refusals, one red."""
+    monkeypatch.setenv("PATH", str(walk.state))
+    monkeypatch.delenv("GITHUB_REPOSITORY_OWNER")
+    monkeypatch.delenv("GITHUB_REPOSITORY")
+    status, out, err = walk.run()
+    assert status == 1
+    assert not out
+    assert err == (
+        f"{TASK}: gh missing\n"
+        f"{TASK}: GITHUB_REPOSITORY_OWNER: audit:drafts walks an org the"
+        " environment names (#579) — Actions sets it; a local run exports it\n"
+        f"{TASK}: cannot name the repository this audit runs from, so there is"
+        " nowhere to prove draft visibility. Refusing to judge unproven.\n"
+        "  GITHUB_REPOSITORY: Actions sets it; a local run exports it\n"
+    )
 
 
 def test_no_gh_is_a_refusal(walk: Walk, monkeypatch: pytest.MonkeyPatch) -> None:
