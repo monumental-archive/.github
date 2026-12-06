@@ -231,19 +231,34 @@ def test_the_scan_is_gone_after_the_run(tree: Tree) -> None:
     assert not Path(scan_of(tree.calls()[-1])).exists()
 
 
-def test_the_first_red_ends_the_run(
+def test_every_red_module_is_said_with_the_first_status(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A FAIL from stele on the first module: its finding and status, no more scans."""
+    """An incomplete scan, a clean module, a FAIL: all three judged, both reds said.
+
+    The run is red once, with the first red module's status.
+    """
     tree.module(".", "example.com/one")
-    tree.module("a/b", "example.com/two")
-    monkeypatch.setenv("RED_SUBJECT", "example.com/two")
+    tree.module("a/b", "example.com/two", status=3)
+    tree.module("c", "example.com/three")
+    monkeypatch.setenv("RED_SUBJECT", "example.com/one")
     status, out, err = judged(capfd)
-    assert (status, out) == (1, f"{TASK}: stele: FAIL\n")
+    assert (status, out) == (3, f"{TASK}: stele: PASS\n{TASK}: stele: FAIL\n")
     assert err == (
-        f'scan {{"scanned": "a/b"}}\n{TASK}: example.com/two: undecided: GO-1\n'
+        f"{TASK}: a/b: govulncheck exited 3 — the scan did not complete\n"
+        'scan {"scanned": "c"}\n'
+        'scan {"scanned": "."}\n'
+        f"{TASK}: example.com/one: undecided: GO-1\n"
     )
-    assert [call[0] for call in tree.calls()] == ["govulncheck", "go", "stele"]
+    assert [call[:2] for call in tree.calls()] == [
+        ["govulncheck", "a/b"],
+        ["govulncheck", "c"],
+        ["go", "c"],
+        ["stele", "."],
+        ["govulncheck", "."],
+        ["go", "."],
+        ["stele", "."],
+    ]
 
 
 def test_an_incomplete_scan_is_red_with_its_status(
@@ -251,7 +266,6 @@ def test_an_incomplete_scan_is_red_with_its_status(
 ) -> None:
     """The scan exits 3: red on its directory, its status, never judged."""
     tree.module("cmd/tool", "example.com/tool", status=3)
-    tree.module(".", "example.com/one")
     status, out, err = judged(capfd)
     assert (status, out) == (3, "")
     assert err == (

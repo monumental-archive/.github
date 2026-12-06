@@ -21,10 +21,10 @@ In order:
   that did not complete, and its partial stream never reaches the
   judge;
   otherwise stele's verdict on the scan, the subject the module's path
-  as `go mod edit -json` reads it from the go.mod. The first red
-  module ends the run with its status.
+  as `go mod edit -json` reads it from the go.mod. Every module is
+  judged and every red one said, then the run is red once.
 
-Exit 0 every module judged clean, else the first red's status.
+Exit 0 every module judged clean, else the first red module's status.
 """
 
 import argparse
@@ -108,10 +108,10 @@ def main(argv: list[str]) -> int:
         findings.finding("", NO_SCANNER, [PIN])
         return 1
     vex = deny_audit.vex_dir()
+    red = 0
     with tempfile.TemporaryDirectory() as scratch:
         scan = Path(scratch) / "scan.json"
         for directory in directories:
             status = judged(scanner, directory, scan, vex)
-            if status:
-                return status
-    return 0
+            red = red or status
+    return red
