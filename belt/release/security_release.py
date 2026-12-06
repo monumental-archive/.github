@@ -65,7 +65,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
 from belt import decoded, findings, tracked, typed_std
 from belt.release import forge
@@ -73,10 +73,6 @@ from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-
-# What a tree resolves: (ecosystem, `<package>@<version>`), the ecosystem
-# in the words a finding's detail closes with.
-type Resolved = set[tuple[str, str]]
 
 ISSUE_TITLE = "the supported release carries an advisory and main does not remedy it"
 # stele's exit statuses: PASS and FAIL are verdicts; CANNOT_JUDGE is a no.
@@ -91,8 +87,6 @@ GO_MODULE = (
 TAIL = 20
 # "... (<ecosystem>)" closes a finding's detail.
 ECOSYSTEM = re.compile(r"\(([^()]*)\)$")
-# The publish path's own advisory checks, in the order it runs them.
-PUBLISH_CHECKS = ("audit:deny", "audit:go-vulns")
 
 ISSUE_BODY = """\
 ## Defect
@@ -119,6 +113,18 @@ the publish path's own advisory checks.
 The canon's `slsa` leg `no published SBOM carries an undecided
 advisory` no longer names
 `{supported}`."""
+
+
+class Package(NamedTuple):
+    """A package the tree being released resolves."""
+
+    # In the words a finding's detail closes with: `Go`, `crates.io`, `npm`.
+    ecosystem: str
+    # `<name>@<version>`, as a finding's assertion names it.
+    package: str
+
+
+type Resolved = set[Package]
 
 
 class DeclinedError(Exception):
@@ -372,7 +378,8 @@ def resolved_go() -> Resolved:
         raise FailedError(msg)
     modules = go("list", "-m", "-f", GO_MODULE, "all").splitlines()
     toolchain = go("env", "GOVERSION").strip().removeprefix("go")
-    return {("Go", m.lower()) for m in modules} | {("Go", f"stdlib@v{toolchain}")}
+    stdlib = Package("Go", f"stdlib@v{toolchain}")
+    return {Package("Go", m.lower()) for m in modules} | {stdlib}
 
 
 def resolved_crates() -> Resolved:
@@ -395,7 +402,7 @@ def resolved_crates() -> Resolved:
         package = decoded.as_object(listed, "a Cargo.lock package")
         name = decoded.as_str(package.get("name"), "a package's name")
         version = decoded.as_str(package.get("version"), f"{name}'s version")
-        out.add(("crates.io", f"{name}@{version}"))
+        out.add(Package("crates.io", f"{name}@{version}"))
     return out
 
 
@@ -416,7 +423,7 @@ def resolved_npm() -> Resolved:
         version = decoded.as_object(value, key).get("version")
         if key and version is not None:
             name = key.rpartition("node_modules/")[2]
-            out.add(("npm", f"{name}@{decoded.as_str(version, key)}"))
+            out.add(Package("npm", f"{name}@{decoded.as_str(version, key)}"))
     return out
 
 
@@ -468,7 +475,7 @@ def compare(
         The findings the tree remedies, and those it still resolves.
 
     """
-    ecosystems = {ecosystem for ecosystem, _ in resolves}
+    ecosystems = {each.ecosystem for each in resolves}
     remedied: list[str] = []
     standing: list[str] = []
     for assertion, detail in found:
@@ -479,7 +486,7 @@ def compare(
         if ecosystem not in ecosystems:
             continue
         _, package = assertion.split(":")
-        if (ecosystem, package) in resolves:
+        if Package(ecosystem, package) in resolves:
             standing.append(assertion)
         else:
             remedied.append(assertion)
@@ -539,20 +546,31 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
 def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
     """Run the publish path's own advisory checks, in order, on this tree.
 
+    Each task is named in its own call: the install laws read the tasks a
+    helper runs from its subprocess calls' arguments (belt/python_runs.py).
+
     Yields:
         Each task and how it finished; the caller stops at the first red.
 
     """
-    for task in PUBLISH_CHECKS:
-        yield (
-            task,
-            subprocess.run(
-                ["mise", "run", task],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-            ),
-        )
+    yield (
+        "audit:deny",
+        subprocess.run(
+            ["mise", "run", "audit:deny"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        ),
+    )
+    yield (
+        "audit:go-vulns",
+        subprocess.run(
+            ["mise", "run", "audit:go-vulns"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        ),
+    )
 
 
 def decide(plan_path: Path, repo: str, canon: Path) -> tuple[int, str]:
