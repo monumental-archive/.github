@@ -462,7 +462,7 @@ def toolchain(env: dict[str, str]) -> str:
     return "".join(f"{name}\0{identity}\n" for name, identity in entries)
 
 
-def cargo_inputs(root: Path, env: dict[str, str], canon_ref: str) -> str:
+def cargo_inputs(root: Path, env: dict[str, str], canon_ref: str | None) -> str:
     r"""Digest what decides a cargo cache's contents, besides the compiler.
 
     Returns:
@@ -493,7 +493,7 @@ class Args(argparse.Namespace):
     name: str
     canon: Path
     install: str
-    canon_ref: str
+    canon_ref: str | None
 
 
 def parse(argv: list[str] | None) -> Args:
@@ -522,7 +522,6 @@ def parse(argv: list[str] | None) -> Args:
     )
     cargo_cmd.add_argument(
         "--canon-ref",
-        default="",  # pragma: no mutate -- None is as false: cargo_inputs only tests the ref for truth
         help="the canon ref the run resolved, the canon action's `ref` (#2045)",
     )
     caches.add_parser(
@@ -541,7 +540,7 @@ def write_outputs(env: dict[str, str], out: dict[str, str]) -> None:
         fh.write(lines)
 
 
-def cargo(env: dict[str, str], canon_ref: str) -> int:
+def cargo(env: dict[str, str], canon_ref: str | None) -> int:
     """Write the cargo caches' compiler digest and inputs (#1864, #2045).
 
     Returns:

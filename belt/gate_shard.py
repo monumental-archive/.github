@@ -936,7 +936,7 @@ def matrix_lines() -> list[str]:
     ]
 
 
-def print_plan(leg: str) -> int:
+def print_plan(leg: str | None) -> int:
     """Print a plan for GITHUB_OUTPUT: a per-language leg's, else the matrix.
 
     Returns:
@@ -979,6 +979,7 @@ class Args(argparse.Namespace):
     """The command's arguments, typed as parsed; each mode sets its own."""
 
     mode: str
+    language: str | None
     leg: str
     task: str
     reports: str
@@ -997,12 +998,11 @@ def main(argv: list[str]) -> int:
         prog="belt gate-shard", description="Plan the gate's runners, and run one"
     )
     modes = parser.add_subparsers(dest="mode", required=True)
-    planned: list[str] = ["", *LANGUAGES]
+    languages: list[str] = [*LANGUAGES]
     modes.add_parser("plan", help="print the plan for GITHUB_OUTPUT").add_argument(
-        "leg",
+        "language",
         nargs="?",
-        default="",  # pragma: no mutate -- None is as false: print_plan only tests the leg for truth
-        choices=planned,
+        choices=languages,
         metavar="LEG",
     )
     modes.add_parser("union", help="hold every shard's share").add_argument(
@@ -1021,7 +1021,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     if args.mode == "plan":
-        return print_plan(args.leg)
+        return print_plan(args.language)
     if args.mode == "union":
         return union(args.reports)
     if args.mode == "run" and not args.task:

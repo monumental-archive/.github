@@ -734,7 +734,7 @@ def test_each_runner(line: str, want: str | None) -> None:
             ["plan", "gate"],
             (
                 "belt gate-shard plan: error: argument LEG: invalid choice: 'gate'"
-                " (choose from '', 'mutants', 'deep-tests')"
+                " (choose from 'mutants', 'deep-tests')"
             ),
         ),
         (
