@@ -5,10 +5,9 @@ helper. These rows call its `main` in this process (#1698), from a
 working directory holding `dist/`, with a stub `gh` first on PATH that
 records every call and answers from the row's fixtures: the release's
 draft state, the published `checksums.txt` and, when the release has
-one, its evidence manifest. Every refusal row asserts the step's
-message. One row starts the helper as the step does instead: the
-script contract, and the one row whose assertions read `diff`'s own
-output, which only a child's stdout carries.
+one, its evidence manifest; the subcommand a row names fails. Every
+refusal row asserts the step's message, and `diff`'s own output is
+read from the file descriptors the rows capture.
 
 The rehearsal row runs the real recorder, `belt record-draft`'s, in
 process, so the record it writes is the one a kept draft carries.
@@ -38,14 +37,19 @@ COMMAND = "attach-publish"
 TAG = "v1.2.3"
 REPO = "example/project"
 # Answers by subcommand; every call is logged one per line, its
-# arguments NUL-separated.
+# arguments NUL-separated. The subcommand STUB_FAIL names fails, as a
+# refused call does, with GH_FAILED.
 STUB_GH = """#!/usr/bin/env bash
 printf '%s\\0' "$@" >> "${GH_LOG}"
 echo >> "${GH_LOG}"
+[[ "$1 $2" != "${STUB_FAIL-}" ]] || exit 4
 case "$1 $2" in
   "release view")
     case " $* " in
-      *" isDraft,body "*) echo "{\\"isDraft\\":${STUB_DRAFT},\\"body\\":\\"\\"}" ;;
+      *" isDraft,body "*)
+        [[ -z ${STUB_UNREADABLE-} ]] || exit 1
+        echo "{\\"isDraft\\":${STUB_DRAFT},\\"body\\":\\"\\"}"
+        ;;
       *" isDraft "*) echo "${STUB_DRAFT}" ;;
       *" body "*) echo "" ;;
     esac
@@ -77,6 +81,8 @@ REBUILT = (
     "bbbb  sbom.spdx.json\n"
     "cccc  attestations.intoto.jsonl\n"
 )
+# The step's one read of the release's state.
+VIEW = ["release", "view", TAG, "--repo", REPO, "--json", "isDraft", "--jq", ".isDraft"]
 TYPED = {
     "schema": 5,
     "entries": [
@@ -107,16 +113,16 @@ class AttachAndPublish:
         self.bindir = self.tmp / "bin"
         self.bindir.mkdir()
         gh = self.bindir / "gh"
-        gh.write_text(STUB_GH, encoding="utf-8")
+        gh.write_text(STUB_GH)
         gh.chmod(0o755)
         self.fixtures = self.tmp / "published"
         self.fixtures.mkdir()
         self.work = self.tmp / "work"
         dist = self.work / "dist"
         dist.mkdir(parents=True)
-        (dist / "checksums.txt").write_text(REBUILT, encoding="utf-8")
+        (dist / "checksums.txt").write_text(REBUILT)
         for line in REBUILT.splitlines():
-            (dist / line.split()[1]).write_text(line, encoding="utf-8")
+            (dist / line.split()[1]).write_text(line)
 
     def enter(
         self,
@@ -124,15 +130,13 @@ class AttachAndPublish:
         draft: str,
         *,
         published: str = REBUILT,
-        manifest: dict[str, object] | None = None,
+        manifest: dict[str, object] | list[object] | None = None,
         dry_run: str = "false",
     ) -> None:
         """Set the step's world for a release in the given state."""
-        (self.fixtures / "checksums.txt").write_text(published, encoding="utf-8")
+        (self.fixtures / "checksums.txt").write_text(published)
         if manifest is not None:
-            (self.fixtures / "evidence-manifest.json").write_text(
-                json.dumps(manifest), encoding="utf-8"
-            )
+            (self.fixtures / "evidence-manifest.json").write_text(json.dumps(manifest))
         log = self.tmp / "gh-log"
         env = self.make_env(
             PATH=f"{self.bindir}{os.pathsep}{os.environ['PATH']}",
@@ -161,7 +165,7 @@ class AttachAndPublish:
 
         """
         log = self.tmp / "gh-log"
-        lines = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+        lines = log.read_text().splitlines() if log.is_file() else []
         return [line.split("\0")[:-1] for line in lines]
 
 
@@ -192,8 +196,13 @@ def test_identical_published_release_converges(
         f"::notice::{TAG} already published; build subjects verified"
         " identical, converging\n"
     )
-    assert "release upload" not in subcommands(calls)
-    assert "release edit" not in subcommands(calls)
+    assert not err
+    download = ["release", "download", TAG, "--repo", REPO, "--pattern"]
+    assert calls == [
+        VIEW,
+        [*download, "checksums.txt", "--output", "published-checksums.txt"],
+        [*download, "evidence-manifest.json", "--output", "published-manifest.json"],
+    ]
 
 
 def test_untyped_release_with_identical_checksums_converges(
@@ -225,11 +234,12 @@ def test_checksums_differ_without_typing(
     assert status == 1, out + err
     assert "-dddd  attestations.intoto.jsonl" in out
     assert "+cccc  attestations.intoto.jsonl" in out
-    assert err.endswith(
+    # The absent manifest's download says nothing: its stderr is dropped.
+    assert err == (
         f"::error::attach-publish: {TAG} is published and immutable but"
         f" the rebuilt assets"
         " differ from the published set — this is not a resume\n"
-    ), err
+    )
     assert "release upload" not in subcommands(calls)
 
 
@@ -274,9 +284,7 @@ def test_manifest_that_is_not_json(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A manifest that cannot be read refuses rather than guessing."""
-    (attach_and_publish.fixtures / "evidence-manifest.json").write_text(
-        "{", encoding="utf-8"
-    )
+    (attach_and_publish.fixtures / "evidence-manifest.json").write_text("{")
     attach_and_publish.enter(monkeypatch, "false")
     status = attach_publish.main([])
     out, err = capfd.readouterr()
@@ -297,7 +305,7 @@ def test_manifest_whose_entries_are_not_a_list(
     whatever they were.
     """
     (attach_and_publish.fixtures / "evidence-manifest.json").write_text(
-        '{"entries": true}', encoding="utf-8"
+        '{"entries": true}'
     )
     attach_and_publish.enter(monkeypatch, "false")
     status = attach_publish.main([])
@@ -315,7 +323,8 @@ def test_draft_uploads_and_publishes(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A draft takes every asset, then is published."""
+    """A draft takes every asset but a dotfile, then is published."""
+    (attach_and_publish.work / "dist" / ".DS_Store").write_text("")
     attach_and_publish.enter(monkeypatch, "true")
     status = attach_publish.main([])
     out, err = capfd.readouterr()
@@ -324,6 +333,7 @@ def test_draft_uploads_and_publishes(
     assert out == f"::notice::published {TAG}\n"
     want: list[str] = ["release view", "release upload", "release edit"]
     assert subcommands(calls) == want
+    assert calls[0] == VIEW
     upload: list[str] = [
         "release",
         "upload",
@@ -359,22 +369,133 @@ def test_rehearsal_stays_a_draft_and_records_it(
     assert len(edits) == 1, calls
     assert "--draft=false" not in edits[0]
     assert "--notes-file" in edits[0]
-    notes = (attach_and_publish.tmp / "gh-log.notes").read_text(encoding="utf-8")
+    notes = (attach_and_publish.tmp / "gh-log.notes").read_text()
     assert "rehearsal" in notes
     assert "https://github.com/example/project/actions/runs/42" in notes
 
 
+@pytest.mark.parametrize(
+    ("draft", "failing", "calls"),
+    [
+        pytest.param("true", "release view", 1, id="view"),
+        pytest.param("false", "release download", 2, id="download"),
+        pytest.param("true", "release upload", 2, id="upload"),
+        pytest.param("true", "release edit", 3, id="edit"),
+    ],
+)
 def test_a_failing_gh_fails_the_step(
     attach_and_publish: AttachAndPublish,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    draft: str,
+    failing: str,
+    calls: int,
 ) -> None:
-    """A release that cannot be read stops the step with gh's status."""
-    (attach_and_publish.bindir / "gh").write_text(
-        f"#!/usr/bin/env bash\nexit {GH_FAILED}\n", "utf-8"
+    """A call gh refuses stops the step there, with gh's status."""
+    attach_and_publish.enter(monkeypatch, draft)
+    monkeypatch.setenv("STUB_FAIL", failing)
+    assert attach_publish.main([]) == GH_FAILED
+    assert capfd.readouterr() == ("", "")
+    made = subcommands(attach_and_publish.calls())
+    assert (len(made), made[-1]) == (calls, failing)
+
+
+def test_a_rehearsal_whose_record_fails_fails_the_step(
+    attach_and_publish: AttachAndPublish,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The recorder's status is the step's, and no warning claims the draft."""
+    attach_and_publish.enter(monkeypatch, "true", dry_run="true")
+    monkeypatch.setenv("STUB_UNREADABLE", "1")
+    status = attach_publish.main([])
+    out, err = capfd.readouterr()
+    assert status == 1, out + err
+    assert not out
+    assert (
+        err == f"attach-publish: no release at {REPO}@{TAG}, or it could not be read\n"
     )
-    attach_and_publish.enter(monkeypatch, "true")
-    with pytest.raises(SystemExit) as stopped:
-        attach_publish.main([])
-    assert stopped.value.code == GH_FAILED
-    assert not capfd.readouterr().out
+
+
+def test_a_manifest_that_is_not_an_object(
+    attach_and_publish: AttachAndPublish,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A JSON array types nothing: refused by name."""
+    attach_and_publish.enter(monkeypatch, "false", manifest=[])
+    status = attach_publish.main([])
+    out, err = capfd.readouterr()
+    assert status == 1, out + err
+    assert err == (
+        "::error::attach-publish: published-manifest.json is not a JSON object\n"
+    )
+
+
+def test_every_differing_build_subject_is_named(
+    attach_and_publish: AttachAndPublish,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two subjects differ: both are named, in the manifest's order."""
+    both: dict[str, object] = {
+        "entries": [
+            {"name": "tool-1.2.3-linux.tar.gz", "type": "build-subject"},
+            {"name": "sbom.spdx.json", "type": "build-subject"},
+        ]
+    }
+    published = REBUILT.replace("aaaa", "ffff").replace("bbbb", "eeee")
+    attach_and_publish.enter(monkeypatch, "false", published=published, manifest=both)
+    status = attach_publish.main([])
+    out, err = capfd.readouterr()
+    assert status == 1, out + err
+    assert err == (
+        f"::error::attach-publish: {TAG} is published and immutable but these"
+        " build subjects differ from the published bytes:"
+        " tool-1.2.3-linux.tar.gz sbom.spdx.json — this is not a resume\n"
+    )
+
+
+def test_a_name_that_is_not_a_string_is_read_as_jq_prints_it(
+    attach_and_publish: AttachAndPublish,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`jq -r` prints the number 7 as `7`, the asset the list names."""
+    numbered: dict[str, object] = {"entries": [{"name": 7, "type": "build-subject"}]}
+    listed = REBUILT + "dddd  7\n"
+    (attach_and_publish.work / "dist" / "checksums.txt").write_text(listed)
+    attach_and_publish.enter(monkeypatch, "false", published=listed, manifest=numbered)
+    status = attach_publish.main([])
+    out, err = capfd.readouterr()
+    assert status == 0, out + err
+    assert "converging" in out
+
+
+def test_an_asset_is_its_lines_second_field(tmp_path: Path) -> None:
+    """As the step's `awk` read it: `$2`, and every line naming it."""
+    listed = tmp_path / "checksums.txt"
+    listed.write_text("aaaa  tool extra\nbbbb  other\n\ncccc  tool\n")
+    assert attach_publish.digests(listed, "tool") == ["aaaa", "cccc"]
+
+
+def test_the_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and what it does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        attach_publish.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt attach-publish [-h]\n\n"
+            "Attach and publish, or converge on a published release\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )

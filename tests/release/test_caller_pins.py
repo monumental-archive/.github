@@ -8,7 +8,6 @@ words sends a repository to the wrong remedy.
 
 import itertools
 import sys
-import tempfile
 from pathlib import Path
 from typing import Protocol
 
@@ -40,30 +39,30 @@ pytestmark = pytest.mark.usefixtures("_outside_mise")
 class Repo(Protocol):
     """What the `repo` fixture hands a row."""
 
-    def __call__(self, config: str | None, name: str = ...) -> Path:
+    def __call__(self, config: str | None, name: str = ...) -> None:
         """Run repo."""
         ...
 
 
 @fixture
-def repo(tmp_path: Path) -> Repo:
-    """Lay out a repository holding a row's mise config.
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Repo:
+    """Lay out a repository holding a row's mise config, and work in it.
 
     Returns:
-        A function that writes `config` (None writes nothing) and
-        returns the repository's root.
+        A function that writes `config` (None writes nothing) and makes
+        the repository the working directory.
 
     """
     made = itertools.count()
 
-    def lay_out(config: str | None, name: str = "mise.toml") -> Path:
+    def lay_out(config: str | None, name: str = "mise.toml") -> None:
         root = tmp_path / f"repo{next(made)}"
         root.mkdir()
         if config is not None:
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(config, "utf-8")
-        return root
+            path.write_text(config)
+        monkeypatch.chdir(root)
 
     return lay_out
 
@@ -81,9 +80,8 @@ def installing(*tools: str) -> list[str]:
 # Each form a `[tools]` value takes yields the version on PATH.
 def test_a_single_version(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """A plain string is the version."""
-    status = caller_pins.main(
-        installing("rust"), root=repo('[tools]\nrust = "1.97.1"\n')
-    )
+    repo('[tools]\nrust = "1.97.1"\n')
+    status = caller_pins.main(installing("rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -102,7 +100,8 @@ def test_a_list_yields_its_first_entry(
         '  { version = "nightly-2026-07-20", components = "rust-src" },\n'
         '  "1.82.0",\n]\n'
     )
-    status = caller_pins.main(installing("rust"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(installing("rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, "install=rust@1.97.1\n", "")
 
@@ -112,7 +111,8 @@ def test_a_list_of_strings_yields_its_first_entry(
 ) -> None:
     """The same rule for the plain-string list form."""
     config = '[tools]\nrust = ["1.96.0", "1.82.0"]\n'
-    status = caller_pins.main(installing("rust"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(installing("rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, "install=rust@1.96.0\n", "")
 
@@ -120,7 +120,8 @@ def test_a_list_of_strings_yields_its_first_entry(
 def test_an_inline_table(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """An inline table yields its `version`."""
     config = '[tools]\nrust = { version = "1.97.1", components = "llvm-tools" }\n'
-    status = caller_pins.main(installing("rust"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(installing("rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, "install=rust@1.97.1\n", "")
 
@@ -133,7 +134,8 @@ def test_the_tools_come_out_in_the_order_named(
         '[tools]\n"github:rust-secure-code/cargo-auditable" = "0.7.7"\n'
         'node = "26.13.0"\nrust = "1.97.1"\n'
     )
-    status = caller_pins.main(installing("rust", "cargo-auditable"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(installing("rust", "cargo-auditable"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -148,7 +150,8 @@ def test_a_tool_under_the_cargo_key(
 ) -> None:
     """The compile-from-source form, emitted under its own key."""
     config = '[tools]\nrust = "1.97.1"\n"cargo:cargo-pgrx" = "0.19.3"\n'
-    status = caller_pins.main(installing("cargo-pgrx"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(installing("cargo-pgrx"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -162,7 +165,8 @@ def test_the_same_tool_under_a_github_key(
 ) -> None:
     """The prebuilt form (#1334), read without being told the key."""
     config = '[tools]\n"github:rust-secure-code/cargo-auditable" = "0.7.7"\n'
-    status = caller_pins.main(installing("cargo-auditable"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(installing("cargo-auditable"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -176,7 +180,8 @@ def test_a_key_with_options_keeps_them(
 ) -> None:
     """The key is the caller's, brackets and all."""
     config = '[tools]\n"ubi:owner/tool[exe=tool]" = "1.0.0"\n'
-    status = caller_pins.main(installing("tool"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(installing("tool"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -193,7 +198,8 @@ def test_the_same_tool_under_two_keys_is_refused(
         '[tools]\n"cargo:cargo-pgrx" = "0.19.3"\n'
         '"github:pgcentralfoundation/cargo-pgrx" = "0.19.3"\n'
     )
-    status = caller_pins.main(installing("cargo-pgrx"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(installing("cargo-pgrx"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -211,9 +217,8 @@ def test_the_same_tool_under_two_keys_is_refused(
 # A needed input the config does not pin is refused by name.
 def test_a_missing_pin(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """The assertion wording the builds already used, no fallback."""
-    status = caller_pins.main(
-        installing("rust", "cargo-auditable"), root=repo('[tools]\nrust = "1.97.1"\n')
-    )
+    repo('[tools]\nrust = "1.97.1"\n')
+    status = caller_pins.main(installing("rust", "cargo-auditable"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -231,9 +236,8 @@ def test_every_missing_pin_is_named(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """Two missing inputs, two lines: one run names both remedies."""
-    code = caller_pins.main(
-        installing("rust", "cargo-auditable"), root=repo('[tools]\njq = "1.8.2"\n')
-    )
+    repo('[tools]\njq = "1.8.2"\n')
+    code = caller_pins.main(installing("rust", "cargo-auditable"))
     out, err = capfd.readouterr()
     assert (code, out) == (1, "")
     want: list[str] = [
@@ -257,7 +261,8 @@ def test_an_empty_version_is_missing(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """An empty list or table pins nothing."""
-    code = caller_pins.main(installing("rust"), root=repo("[tools]\nrust = []\n"))
+    repo("[tools]\nrust = []\n")
+    code = caller_pins.main(installing("rust"))
     err = capfd.readouterr().err
     assert code == 1
     assert "::error::caller-pins: rust missing — pin rust" in err
@@ -265,7 +270,8 @@ def test_an_empty_version_is_missing(
 
 def test_no_config(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """No config at all: refused, naming what it could not read."""
-    status = caller_pins.main(installing("rust", "cargo-auditable"), root=repo(None))
+    repo(None)
+    status = caller_pins.main(installing("rust", "cargo-auditable"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -292,7 +298,8 @@ def test_tools_that_is_not_a_table(
     as if it were a table. The gate's `pinned_names` reads them as
     pinning nothing.
     """
-    status = caller_pins.main(installing("rust"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(installing("rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -304,10 +311,8 @@ def test_tools_that_is_not_a_table(
             " that ships a Rust binary under [tools]\n"
         ),
     )
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "mise.toml").write_text(config, "utf-8")
-        none: set[str] = set()
-        assert none == caller_pins.pinned_names(Path(tmp))
+    none: set[str] = set()
+    assert none == caller_pins.pinned_names(Path.cwd())
 
 
 @pytest.mark.parametrize("name", [".mise.toml", "mise/config.toml"])
@@ -315,9 +320,8 @@ def test_the_other_config_names_are_read(
     name: str, capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """`.mise.toml` and `mise/config.toml` are configs too."""
-    status = caller_pins.main(
-        installing("rust"), root=repo('[tools]\nrust = "1.97.1"\n', name=name)
-    )
+    repo('[tools]\nrust = "1.97.1"\n', name=name)
+    status = caller_pins.main(installing("rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -332,9 +336,8 @@ CONFIG = '[tools]\nrust = "1.97.1"\n"go:golang.org/x/vuln/cmd/govulncheck" = "v1
 
 def test_pinned_is_installed(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """Pinned: emitted under its own key, after the needed tools."""
-    status = caller_pins.main(
-        installing("--if-pinned", "govulncheck", "rust"), root=repo(CONFIG)
-    )
+    repo(CONFIG)
+    status = caller_pins.main(installing("--if-pinned", "govulncheck", "rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -345,9 +348,8 @@ def test_pinned_is_installed(capfd: pytest.CaptureFixture[str], repo: Repo) -> N
 
 def test_unpinned_is_skipped(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """Not pinned: nothing emitted and nothing refused."""
-    status = caller_pins.main(
-        installing("--if-pinned", "go", "rust"), root=repo(CONFIG)
-    )
+    repo(CONFIG)
+    status = caller_pins.main(installing("--if-pinned", "go", "rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -360,7 +362,8 @@ def test_the_same_input_unmarked_is_refused(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """Without --if-pinned, the same absent pin is refused by name."""
-    status = caller_pins.main(installing("go", "rust"), root=repo(CONFIG))
+    repo(CONFIG)
+    status = caller_pins.main(installing("go", "rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -378,8 +381,9 @@ def test_nothing_pinned_emits_an_empty_list(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """The job's own belt keys still stand beside an empty list."""
+    repo(CONFIG)
     status = caller_pins.main(
-        installing("--if-pinned", "go", "--if-pinned", "cargo-pgrx"), root=repo(CONFIG)
+        installing("--if-pinned", "go", "--if-pinned", "cargo-pgrx")
     )
     out, err = capfd.readouterr()
     assert (status, out, err) == (
@@ -397,9 +401,8 @@ def test_two_keys_are_refused_even_when_optional(
         '[tools]\n"cargo:cargo-pgrx" = "0.19.3"\n'
         '"github:pgcentralfoundation/cargo-pgrx" = "0.19.3"\n'
     )
-    status = caller_pins.main(
-        installing("--if-pinned", "cargo-pgrx"), root=repo(config)
-    )
+    repo(config)
+    status = caller_pins.main(installing("--if-pinned", "cargo-pgrx"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -428,17 +431,15 @@ def test_each_variable_gets_its_tool_version(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """The pgrx build's three inputs, from either backend key."""
-    status = caller_pins.main(
-        [
-            "env",
-            "--input-of",
-            "the pgrx-extension class",
-            "RUST_VERSION=rust",
-            "PGRX_VERSION=cargo-pgrx",
-            "AUDITABLE_VERSION=cargo-auditable",
-        ],
-        root=repo(ENV_CONFIG),
-    )
+    repo(ENV_CONFIG)
+    status = caller_pins.main([
+        "env",
+        "--input-of",
+        "the pgrx-extension class",
+        "RUST_VERSION=rust",
+        "PGRX_VERSION=cargo-pgrx",
+        "AUDITABLE_VERSION=cargo-auditable",
+    ])
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -451,16 +452,14 @@ def test_a_missing_pin_is_refused_with_the_class(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """The same refusal, naming the class the input belongs to."""
-    status = caller_pins.main(
-        [
-            "env",
-            "--input-of",
-            "the pgrx-extension class",
-            "RUST_VERSION=rust",
-            "PGRX_VERSION=cargo-pgrx",
-        ],
-        root=repo('[tools]\nrust = "1.99.1"\n'),
-    )
+    repo('[tools]\nrust = "1.99.1"\n')
+    status = caller_pins.main([
+        "env",
+        "--input-of",
+        "the pgrx-extension class",
+        "RUST_VERSION=rust",
+        "PGRX_VERSION=cargo-pgrx",
+    ])
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -474,19 +473,152 @@ def test_a_missing_pin_is_refused_with_the_class(
     )
 
 
-# A call that names nothing would install everything: refused.
-def test_install_with_no_tools_is_a_usage_error() -> None:
-    """An empty install_args is `mise install`, the whole config."""
+# A call that names nothing would install everything: refused, as is
+# every argv the reader cannot read a pin from.
+@pytest.mark.parametrize(
+    ("argv", "said"),
+    [
+        pytest.param(
+            [],
+            "belt caller-pins: error: the following arguments are required: mode",
+            id="no mode",
+        ),
+        pytest.param(
+            ["install", "rust"],
+            "belt caller-pins install: error: the following arguments are"
+            " required: --input-of",
+            id="install, no class",
+        ),
+        pytest.param(
+            ["env", "RUST_VERSION=rust"],
+            "belt caller-pins env: error: the following arguments are"
+            " required: --input-of",
+            id="env, no class",
+        ),
+        pytest.param(
+            ["install", "--input-of", INPUT_OF],
+            "belt caller-pins: error: install names at least one tool",
+            id="install, no tool",
+        ),
+        *(
+            pytest.param(
+                ["env", "--input-of", INPUT_OF, pair],
+                "belt caller-pins: error: env takes VAR=TOOL pairs",
+                id=f"env {pair}",
+            )
+            for pair in ("rust", "=rust", "RUST_VERSION=")
+        ),
+        *(
+            pytest.param(
+                ["install", "--input-of", INPUT_OF, "--major", pair],
+                "belt caller-pins: error: --major takes TOOL=SPEC, one major or"
+                f" a list: {pair}",
+                id=f"--major {pair}",
+            )
+            for pair in ("=18", "postgres=pg=18")
+        ),
+    ],
+)
+def test_a_usage_error_says_what_is_wrong(
+    argv: list[str], said: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The usage error's status and line, naming what is missing."""
     with pytest.raises(SystemExit) as raised:
-        caller_pins.main(["install", "--input-of", INPUT_OF], root=Path())
+        caller_pins.main(argv)
     assert raised.value.code == support.USAGE
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.splitlines()[-1] == said
 
 
-def test_env_with_a_malformed_pair_is_a_usage_error() -> None:
-    """A pair without `=` names no variable."""
-    with pytest.raises(SystemExit) as raised:
-        caller_pins.main(["env", "--input-of", INPUT_OF, "rust"], root=Path())
-    assert raised.value.code == support.USAGE
+def test_a_variable_is_named_up_to_the_first_equals_sign(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A variable name holds no `=`, so the rest names the tool."""
+    repo('[tools]\nrust = "1.99.1"\n')
+    status = caller_pins.main(["env", "--input-of", INPUT_OF, "A=B=rust"])
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.startswith("::error::caller-pins: B=rust missing — pin B=rust in")
+
+
+def test_the_help_names_both_modes(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and its two modes."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        caller_pins.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt caller-pins [-h] {install,env} ...\n\n"
+            "positional arguments:\n"
+            "  {install,env}\n\n"
+            "options:\n"
+            "  -h, --help     show this help message and exit\n"
+        ),
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "tool"),
+    [
+        ("rust", "rust"),
+        ("cargo:cargo-pgrx", "cargo-pgrx"),
+        ("github:pgcentralfoundation/cargo-pgrx", "cargo-pgrx"),
+        ("ubi:org/tool[exe=tool,matching=[x]]", "tool"),
+    ],
+)
+def test_a_key_names_its_tool(key: str, tool: str) -> None:
+    """The last segment, before the first `[` of any options."""
+    assert caller_pins.tool_name(key) == tool
+
+
+@pytest.mark.parametrize("value", ["1", "{ version = 1 }", "[1]"])
+def test_a_version_that_is_not_a_string_is_missing(
+    value: str, capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A number pins no version mise could install."""
+    repo(f"[tools]\nrust = {value}\n")
+    status = caller_pins.main(installing("rust"))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.startswith("::error::caller-pins: rust missing — pin rust in")
+
+
+def test_a_config_with_no_tools_table_pins_nothing(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """No `[tools]` at all: every needed tool is missing, by name."""
+    repo('[env]\nRUST_LOG = "info"\n')
+    status = caller_pins.main(installing("rust"))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        "::error::caller-pins: rust missing — pin rust in this repository's"
+        f" mise config; it is a build input of {INPUT_OF}\n"
+    )
+
+
+def test_every_refusal_is_named_after_a_tool_under_two_keys(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A tool refused for its two keys stops nothing after it."""
+    repo('[tools]\n"cargo:cargo-pgrx" = "0.19.3"\n"ubi:x/cargo-pgrx" = "0.19.3"\n')
+    status = caller_pins.main(installing("cargo-pgrx", "rust"))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        "::error::caller-pins: cargo-pgrx is pinned under 2 keys in mise.toml"
+        " (cargo:cargo-pgrx, ubi:x/cargo-pgrx); mise would install each and"
+        " put one on PATH, so pin it under one key\n"
+        "::error::caller-pins: rust missing — pin rust in this repository's"
+        f" mise config; it is a build input of {INPUT_OF}\n"
+    )
 
 
 PG = '"aqua:theseus-rs/postgresql-binaries"'
@@ -520,7 +652,8 @@ def test_the_legs_major_among_a_list(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """One leg, one Postgres: the entry that begins with its major."""
-    status = caller_pins.main(by_major("16", "rust"), root=repo(PG_LIST))
+    repo(PG_LIST)
+    status = caller_pins.main(by_major("16", "rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -533,7 +666,8 @@ def test_a_list_of_majors_yields_each_in_the_order_named(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """The plan's whole list, as the coverage upload asks for it."""
-    status = caller_pins.main(by_major("[14,18]"), root=repo(PG_LIST))
+    repo(PG_LIST)
+    status = caller_pins.main(by_major("[14,18]"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -554,7 +688,8 @@ def test_the_plans_own_list_is_strings(
     44207730352, which refused `["14","15","16","17","18"]` as a
     usage error.
     """
-    status = caller_pins.main(by_major('["14","18"]'), root=repo(PG_LIST))
+    repo(PG_LIST)
+    status = caller_pins.main(by_major('["14","18"]'))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -570,7 +705,8 @@ def test_the_legs_major_absent_is_refused_by_name(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """A planned major the pin has no entry for: refused, never newest."""
-    status = caller_pins.main(by_major("13", "rust"), root=repo(PG_LIST))
+    repo(PG_LIST)
+    status = caller_pins.main(by_major("13", "rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -590,7 +726,8 @@ def test_a_single_valued_pin_at_the_major(
 ) -> None:
     """One Postgres pinned as a plain string serves its own major."""
     config = f'[tools]\n{PG} = "17.11.1"\n'
-    status = caller_pins.main(by_major("17"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(by_major("17"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -604,7 +741,8 @@ def test_a_single_valued_pin_at_another_major_is_refused(
 ) -> None:
     """...and only its own: the first-entry rule must not stand in."""
     config = f'[tools]\n{PG} = {{ version = "17.11.1" }}\n'
-    status = caller_pins.main(by_major("18"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(by_major("18"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -623,7 +761,8 @@ def test_a_major_pinned_twice_is_refused(
 ) -> None:
     """Two entries at one major: mise installs both, the job takes either."""
     config = f'[tools]\n{PG} = ["18.6.1", "18.5.0", "17.11.1"]\n'
-    status = caller_pins.main(by_major("18"), root=repo(config))
+    repo(config)
+    status = caller_pins.main(by_major("18"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -641,9 +780,8 @@ def test_a_major_of_an_unpinned_tool_is_missing(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """A major asked of a tool the config does not pin at all."""
-    status = caller_pins.main(
-        by_major("18", "rust"), root=repo('[tools]\nrust = "1.97.1"\n')
-    )
+    repo('[tools]\nrust = "1.97.1"\n')
+    status = caller_pins.main(by_major("18", "rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -661,9 +799,8 @@ def test_no_major_planned_asks_for_nothing(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
     """The plan's `[]`: no extension, so no Postgres pin is needed."""
-    status = caller_pins.main(
-        by_major("[]", "rust"), root=repo('[tools]\nrust = "1.97.1"\n')
-    )
+    repo('[tools]\nrust = "1.97.1"\n')
+    status = caller_pins.main(by_major("[]", "rust"))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
@@ -677,7 +814,55 @@ def test_no_major_planned_asks_for_nothing(
 )
 def test_a_malformed_major_is_a_usage_error(spec: str, repo: Repo) -> None:
     """Not a whole number or a list of them: refused before reading."""
-    root = repo(PG_LIST)
+    repo(PG_LIST)
     with pytest.raises(SystemExit) as exit_:
-        caller_pins.main(by_major(spec), root=root)
+        caller_pins.main(by_major(spec))
     assert exit_.value.code == support.USAGE
+
+
+def test_a_missing_pin_and_a_missing_major_are_both_named(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """The major's refusal joins the one before it."""
+    repo(PG_LIST)
+    status = caller_pins.main(by_major("13", "cargo-pgrx"))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert [line.split(" ", 2)[1] for line in err.splitlines()] == [
+        "cargo-pgrx",
+        "postgresql-binaries",
+    ]
+
+
+def test_every_tool_named_by_major_is_read(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A second tool named by major is read after the first is refused."""
+    repo(PG_LIST)
+    status = caller_pins.main([
+        *by_major("13"),
+        "--major",
+        "rust=[2]",
+    ])
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        "::error::caller-pins: postgresql-binaries pins no 13.x in mise.toml"
+        " (pinned: 18.6.1, 17.11.1, 16.15.1, 15.19.1, 14.24.1); this job runs"
+        " major 13 — pin it beside the others; it is a build input of"
+        f" {PG_INPUT_OF}\n"
+        "::error::caller-pins: rust pins no 2.x in mise.toml (pinned: 1.97.1);"
+        " this job runs major 2 — pin it beside the others; it is a build"
+        f" input of {PG_INPUT_OF}\n"
+    )
+
+
+def test_a_tool_pinned_at_no_version_names_none(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """An empty list pins no major: the refusal says so."""
+    repo(f"[tools]\n{PG} = []\n")
+    status = caller_pins.main(by_major("18"))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert "(pinned: none)" in err

@@ -21,7 +21,7 @@ import io
 import json
 import math
 import tempfile
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from hypothesis import example
@@ -237,13 +237,12 @@ def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
     stdout, stderr = io.StringIO(), io.StringIO()
     with (
         tempfile.TemporaryDirectory() as tmp,
+        chdir(tmp),
         redirect_stdout(stdout),
         redirect_stderr(stderr),
     ):
-        (Path(tmp) / "mise.toml").write_text(config, "utf-8")
-        code = caller_pins.main(
-            ["install", "--input-of", INPUT_OF, *names], root=Path(tmp)
-        )
+        Path("mise.toml").write_text(config)
+        code = caller_pins.main(["install", "--input-of", INPUT_OF, *names])
     out, err = stdout.getvalue(), stderr.getvalue()
     assert (code, err) == (0, ""), config
     want = " ".join(f"{key}@{version}" for _, key, version, _ in pins)
@@ -252,11 +251,12 @@ def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
     stdout, stderr = io.StringIO(), io.StringIO()
     with (
         tempfile.TemporaryDirectory() as tmp,
+        chdir(tmp),
         redirect_stdout(stdout),
         redirect_stderr(stderr),
     ):
-        (Path(tmp) / "mise.toml").write_text(config, "utf-8")
-        code = caller_pins.main(["env", "--input-of", INPUT_OF, *pairs], root=Path(tmp))
+        Path("mise.toml").write_text(config)
+        code = caller_pins.main(["env", "--input-of", INPUT_OF, *pairs])
     out, err = stdout.getvalue(), stderr.getvalue()
     assert (code, err) == (0, ""), config
     want = "".join(f"V{i}={version}\n" for i, (_, _, version, _) in enumerate(pins))
@@ -281,11 +281,12 @@ def test_answers_or_refuses(
     stdout, stderr = io.StringIO(), io.StringIO()
     with (
         tempfile.TemporaryDirectory() as tmp,
+        chdir(tmp),
         redirect_stdout(stdout),
         redirect_stderr(stderr),
     ):
-        (Path(tmp) / "mise.toml").write_text(config, "utf-8")
-        code = caller_pins.main(argv, root=Path(tmp))
+        Path("mise.toml").write_text(config)
+        code = caller_pins.main(argv)
     out, err = stdout.getvalue(), stderr.getvalue()
     if code == 0:
         assert out.startswith("install="), out
@@ -305,6 +306,6 @@ def test_pinned_names_never_raises(doc: dict[str, object]) -> None:
     """The gate's question, which tools are pinned, has an answer."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / "mise.toml").write_text(toml_document(doc), "utf-8")
+        (root / "mise.toml").write_text(toml_document(doc))
         names = caller_pins.pinned_names(root)
     assert isinstance(names, set)
