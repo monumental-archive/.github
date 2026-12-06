@@ -14,8 +14,11 @@ In order, for the lint:
   no go;
   golangci-lint missing is red: the belt pins it;
   no tracked .golangci.yml is red: without it golangci-lint runs its
-  five default linters, not the org's `default: all`;
-  each module's `golangci-lint run`, the first red module named;
+  five default linters, not the org's `default: all`; both are said
+  before red, and either keeps every module from running, since a run
+  needs the linter and the org's config to judge by;
+  each module's `golangci-lint run`, every red module named, then red
+  once;
   green counts the modules.
 
 `--fix` runs `golangci-lint run --fix --issues-exit-code 0` then
@@ -105,15 +108,18 @@ def lint(directories: list[str]) -> int:
         0 all clean, 1 with a finding.
 
     """
+    red = False
     if shutil.which("golangci-lint") is None:
         findings.finding("", "golangci-lint missing from the belt")
-        return 1
+        red = True
     if not tracked.has(CONFIG):
         findings.finding(
             "",
             f"Go is tracked but no {CONFIG} is — copy scaffold/{CONFIG} (#392)",
             [DEFAULTS],
         )
+        red = True
+    if red:
         return 1
     for directory in directories:
         if golangci(directory, "run"):
@@ -122,7 +128,9 @@ def lint(directories: list[str]) -> int:
                 "findings above — run fix:go for the fixable ones and the format;"
                 " the rest by hand",
             )
-            return 1
+            red = True
+    if red:
+        return 1
     print(f"lint:go: {len(directories)} module(s) linted and format-checked")
     return 0
 
