@@ -107,6 +107,17 @@ def test_missing_shard_is_red_by_name(totals: Totals, missing: int) -> None:
     assert not totals.out
 
 
+def test_a_survivor_beside_a_missing_shard_is_said_too(totals: Totals) -> None:
+    """A missing shard does not hide a survivor in a shard that reported."""
+    totals.shard(1, "1/2\t3\t2\t1\t0\twhole")
+    assert totals.run_totals() == RED
+    assert totals.err == [
+        f"{LABEL}: shard 2/2 reported nothing — it died or judged nothing",
+        f"{LABEL}: red — the survivors are named in their shards' logs",
+    ]
+    assert not totals.out
+
+
 def test_unadopted_everywhere_is_skipped(totals: Totals) -> None:
     """Every shard skipped: one skip line, green."""
     for k in range(1, 5):
