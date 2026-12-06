@@ -24,9 +24,10 @@ Usage:
   belt template-drift OWNER/REPO TEMPLATE...
 
 OWNER/REPO is the canon (security/identity.toml, read by the task).
-Each template is read as UTF-8, strictly. Exit 0 with its report, 1 on
-a finding, 2 on a usage or read error or a failed git call. Stdlib
-only, and git on PATH, run in the canon's clone.
+Each template is read as UTF-8, strictly, every one judged before the
+exit. Exit 0 with its report, 1 on a finding, 2 on a usage or read
+error or a failed git call. Stdlib only, and git on PATH, run in the
+canon's clone.
 """
 
 from __future__ import annotations
@@ -234,12 +235,15 @@ def main(argv: list[str], now: int | None = None) -> int:
     parser.add_argument("templates", nargs="+", metavar="TEMPLATE")
     args = parser.parse_args(argv, namespace=Args())
     texts: list[str] = []
+    unread = False
     for name in args.templates:
         try:
             texts.append(read(Path(name)))
         except ValueError as err:
             findings.finding("", str(err))
-            return EXIT_ERROR
+            unread = True
+    if unread:
+        return EXIT_ERROR
     shas = pinned(texts, args.canon)
     if not shas:
         print("audit:template-pins: no org pins in templates, skipped")

@@ -6,9 +6,9 @@ pin, two pins, a pin the clone lacks, a pin with no drift since it,
 drift with the pin untagged, drift inside and past the post-release
 window (from the next tag in version order, or from the pin's own when
 it is the newest), a negative age, a failed git call, a template that is
-not UTF-8, and a call with no canon or no template. Two rows run the
-task's own file: the skip when there are no
-templates, and a clean pin end to end; the rest call the helper's
+not UTF-8, two that are not (each named, one exit), and a call with no
+canon or no template. Two rows run the task's own file: the skip when
+there are no templates, and a clean pin end to end; the rest call the helper's
 `main` in this process, in the planted tree, at a `now` of the row's.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
@@ -398,6 +398,21 @@ def test_not_utf8_is_an_error(
     _out, err = capfd.readouterr()
     same(status, template_drift.EXIT_ERROR)
     assert err.startswith(f"audit:template-pins: {rel}: cannot be read as UTF-8:"), err
+
+
+def test_every_unreadable_template_is_named(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two templates that are not UTF-8 are both refused, exit 2 once."""
+    first = planted.plant(b"jobs: \xff\n")
+    second = "workflow-templates/release.yml"
+    (planted.tree / second).write_bytes(b"jobs: \xfe\n")
+    planted.enter(monkeypatch)
+    status = template_drift.main([CANON, first, second], T0)
+    _out, err = capfd.readouterr()
+    same(status, template_drift.EXIT_ERROR)
+    assert f"audit:template-pins: {first}: cannot be read as UTF-8:" in err, err
+    assert f"audit:template-pins: {second}: cannot be read as UTF-8:" in err, err
 
 
 @pytest.mark.parametrize(
