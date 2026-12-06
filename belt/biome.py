@@ -18,6 +18,7 @@ In order, for both:
   refused for the plainer reason: one shape, one name.
 - The generated config is tracked: refused, the belt writes it.
 - `lint` only: a file-wide suppression (belt/biome_suppressions.py).
+- Every refusal above is said, then the run ends red once (#2500).
 - The config is generated; a finding there ends the run.
 
 Then `fix` runs `biome check --write` (safe fixes only, never
@@ -68,9 +69,10 @@ def refused(task: str, paths: list[str]) -> bool:
     """Refuse a tree whose biome configs are not the belt's to read.
 
     Returns:
-        True after a finding.
+        True after any finding; every check runs.
 
     """
+    red = False
     nested = tracked.tracked(*NESTED)
     if nested:
         findings.finding(
@@ -92,13 +94,15 @@ def refused(task: str, paths: list[str]) -> bool:
                 ),
             ],
         )
-        return True
+        red = True
     if tracked.has(GENERATED):
         findings.finding(
             "", f"{GENERATED} is tracked; the belt writes it for the length of one run"
         )
-        return True
-    return task == "lint:biome" and biome_suppressions.check(paths) != 0
+        red = True
+    if task == "lint:biome" and biome_suppressions.check(paths) != 0:
+        red = True
+    return red
 
 
 def counts(report: Path) -> list[int] | None:

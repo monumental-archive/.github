@@ -4,11 +4,11 @@ Each row plants a tracked tree, steps into it and calls `belt biome`'s
 `main` in this process, with the belt's own biome and tsc or a stand-in
 biome first on PATH, then asserts the status, every line said, and that
 the generated config is gone after the run: the skip, the nested config
-and the tracked generated config refused, a file-wide suppression, a
-tsconfig tsc refuses and tsc missing (both ending the generator), a
-generator finding, the clean and red lint, the summary shape refused,
-the fix written, a finding the fix leaves at 0, and the fix's status
-when biome writes no summary (#2496).
+and the tracked generated config refused, a file-wide suppression,
+every refusal said in one run, a tsconfig tsc refuses and tsc missing
+(both ending the generator), a generator finding, the clean and red
+lint, the summary shape refused, the fix written, a finding the fix
+leaves at 0, and the fix's status when biome writes no summary (#2496).
 
 The generator's own rows are tests/test_biome_config.py's; the task end
 to end, through mise, is tests/test_biome_suppressions.py's and
@@ -206,6 +206,38 @@ def test_lint_refuses_a_file_wide_suppression_before_generating(
     assert err.splitlines()[:2] == [
         f"lint:biome: {biome_suppressions.HEAD}",
         "  a.ts:1: biome-ignore-all",
+    ]
+
+
+def test_every_refusal_is_said_in_one_run(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A nested config does not hide the generated one or a suppression."""
+    tree.plant({
+        "a.ts": f"// biome-ignore-all lint/x/y: z\n{SOURCE}",
+        "apps/x/biome.json": "{}\n",
+        GENERATED: "{}\n",
+    })
+    tree.as_task("lint:biome")
+    status = biome.main([
+        "lint",
+        *("--org", str(BELT / "biome-org.json")),
+        *("--domains", str(BELT / "biome-domains.tsv")),
+        *("--nursery", str(BELT / "biome-nursery-domains.tsv")),
+    ])
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    heads = [line for line in err.splitlines() if line.startswith("lint:biome: ")]
+    assert heads[:3] == [
+        (
+            "lint:biome: a repo declares its biome domains in a root biome.json"
+            " and nowhere else"
+        ),
+        (
+            f"lint:biome: {GENERATED} is tracked; the belt writes it for the length"
+            " of one run"
+        ),
+        f"lint:biome: {biome_suppressions.HEAD}",
     ]
 
 
