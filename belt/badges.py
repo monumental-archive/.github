@@ -871,6 +871,10 @@ def regions(text: str) -> tuple[list[str], list[tuple[int, str]]]:
 def lint() -> int:
     """Compare README.md's block with the derivation, and find stray shields.
 
+    The stray shields are read from README.md alone, so they are found
+    whatever the derivation says; only the drift compare needs the
+    derived block.
+
     Returns:
         0 on a skip or agreement, EXIT_RED on a refusal or a finding.
 
@@ -882,11 +886,10 @@ def lint() -> int:
         lines = derive()
     except RefusedError as refusal:
         findings.finding("", refusal.message, refusal.detail)
-        return EXIT_RED
-    if lines is None:
-        return EXIT_RED
+        lines = None
+    red = lines is None
     current, outside = regions(text)
-    if current != lines:
+    if lines is not None and current != lines:
         sys.stdout.writelines(
             difflib.unified_diff(
                 [f"{line}\n" for line in current],
@@ -901,7 +904,7 @@ def lint() -> int:
             "the badge block drifted from the tree's facts — run fix:badges and"
             " commit the render",
         )
-        return EXIT_RED
+        red = True
     # The block is the whole badge surface (#1161): a shield written by
     # hand outside it is one the derivation never saw.
     stray = [
@@ -923,6 +926,8 @@ def lint() -> int:
                 ),
             ],
         )
+        red = True
+    if red:
         return EXIT_RED
     print(f"{LINT}: badge block agrees with the derivation", flush=True)
     return 0

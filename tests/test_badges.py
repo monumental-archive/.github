@@ -1251,6 +1251,54 @@ def test_a_shield_outside_the_block_is_red(
     )
 
 
+STRAY_FINDING = (
+    f"{LINT}: shield(s) outside the rendered block:\n"
+    "  README.md:11: ![x](https://img.shields.io/badge/x-y-blue)\n"
+    "  every badge is rendered by fix:badges — declare a claim of the"
+    " repository's own in .badge-states\n"
+    "  as 'static <path> <label>=<message>', where <path> is the tracked"
+    " file that enforces it\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("plant", "first"),
+    [
+        pytest.param(
+            (".badge-states", "reuse registered\n"),
+            (
+                f"{LINT}: the badge block drifted from the tree's facts — run"
+                " fix:badges and commit the render"
+            ),
+            id="drift",
+        ),
+        pytest.param(
+            (".coverage-floor", "80\n"),
+            COVERAGE_REFUSAL[0].replace(FIX, LINT),
+            id="refusal",
+        ),
+    ],
+)
+def test_a_stray_shield_is_said_beside_the_block_s_finding(
+    plant: tuple[str, str],
+    first: str,
+    linted: Planted,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The stray scan reads README.md alone: one run says both, red once."""
+    linted.write(
+        "README.md",
+        linted.read("README.md").replace(
+            "Prose.\n", "Prose.\n![x](https://img.shields.io/badge/x-y-blue)\n"
+        ),
+    )
+    linted.write(*plant)
+    same(badges.main(["lint"]), badges.EXIT_RED)
+    err = capfd.readouterr().err
+    same(err.splitlines()[0], first)
+    assert err.endswith(STRAY_FINDING), err
+
+
 # The helpers one by one, and each printed line flushed (#1872).
 def test_tracked_is_asked_of_the_working_tree(
     planted: Planted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
