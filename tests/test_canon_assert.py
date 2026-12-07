@@ -170,8 +170,6 @@ class Planted:
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)
-        # stele as stele_findings resolved it at import, before PATH had the stub.
-        monkeypatch.setattr(stele_findings, "STELE", str(self.bin / "stele"))
 
     def task(self, name: str = TASK) -> subprocess.CompletedProcess[str]:
         """Run a task's file in the planted tree, audit:attestations' by default.
@@ -513,7 +511,7 @@ def test_no_stele_is_red(
     """No stele to run: stele-findings' refusal is the finding."""
     planted.plant(canon_assert.IDENTITY)
     planted.enter(monkeypatch)
-    monkeypatch.setattr(stele_findings, "STELE", str(planted.tree / "stele"))
+    monkeypatch.setenv("PATH", str(planted.tree))
     status = canon_assert.main(["evidence"])
     out, err = capfd.readouterr()
     same(status, stele_findings.EXIT_REFUSED)

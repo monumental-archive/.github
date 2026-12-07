@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, go_vulns, stele_findings
+from belt import decoded, go_vulns
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -133,8 +133,6 @@ def tree(
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
     for name, body in (("go", GO), ("govulncheck", GOVULNCHECK), ("stele", STELE)):
         planted.tool(name, body)
-    # stele as stele_findings resolved it at import, before PATH had the stub.
-    monkeypatch.setattr(stele_findings, "STELE", str(bin_dir / "stele"))
     return planted
 
 
