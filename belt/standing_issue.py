@@ -104,6 +104,7 @@ the logs.
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import html
 import json
@@ -111,7 +112,9 @@ import os
 import re
 import subprocess
 import urllib.error
+from collections import Counter
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -142,7 +145,7 @@ LATEST = re.compile(r"^- Latest red run: (.+)$", re.MULTILINE)
 RED_RUNS = re.compile(r"^- Red runs: (\d+)$", re.MULTILINE)
 TIMESTAMP = re.compile(r"^﻿?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?")
 COLOUR = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-EXITED = re.compile(r"^Process completed with exit code \d+\.$")
+EXITED = re.compile(rf"^{re.escape(ERROR_MARK)}Process completed with exit code \d+\.$")
 BACKTICKS = re.compile(r"`+")
 # The tasks a failing step ran: `mise run <task>` in its name, and the
 # `[<task>] ` prefix mise writes before a task's own lines.
@@ -186,7 +189,7 @@ class Job:
     id: int
     name: str
     status: str
-    conclusion: str
+    conclusion: str | None
     url: str
 
 
@@ -253,29 +256,24 @@ class Args(argparse.Namespace):
     workflow: str
     run_id: str
     ref: str
-    default_branch: str
+    default_branch: str | None
     findings: str | None
 
 
-def gh(*args: str) -> str:
+def gh(*args: str) -> bytes:
     """Run gh and return its output.
 
     Returns:
-        gh's standard output.
+        gh's standard output, as it came.
 
     Raises:
         StandingIssueError: gh exited non-zero.
 
     """
-    proc = subprocess.run(
-        [typed_std.on_path("gh"), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc = subprocess.run(["gh", *args], capture_output=True)
     if proc.returncode != 0:
         verb = " ".join(args[:2])
-        detail = proc.stderr.strip() or "no output"
+        detail = proc.stderr.decode().strip() or "no output"
         msg = f"gh {verb} failed (exit {proc.returncode}): {detail}"
         raise StandingIssueError(msg)
     return proc.stdout
@@ -402,7 +400,7 @@ def jobs(repo: str, run_id: str) -> list[Job]:
                     id=decoded.as_int(item.get("id"), f"job {at}: id"),
                     name=decoded.as_str(item.get("name"), f"job {at}: name"),
                     status=decoded.as_str(item.get("status"), f"job {at}: status"),
-                    conclusion=""
+                    conclusion=None
                     if conclusion is None
                     else decoded.as_str(conclusion, f"job {at}: conclusion"),
                     url=decoded.as_str(item.get("html_url"), f"job {at}: html_url"),
@@ -435,8 +433,8 @@ def last_lines(lines: list[str]) -> Excerpt:
     text = "\n".join(lines[-TAIL_LINES:])
     if len(text) > TAIL_CHARS:
         text = text[-TAIL_CHARS:]
-        cut = text.find("\n")
-        text = text[cut + 1 :] if cut >= 0 else text
+        # find answers -1 with no line break: the whole text is kept.
+        text = text[text.find("\n") + 1 :]
     return Excerpt(text)
 
 
@@ -448,16 +446,7 @@ def step_output(lines: list[str]) -> list[str]:
         exit line dropped.
 
     """
-    shown: list[str] = []
-    for line in lines:
-        if line.startswith(ERROR_MARK):
-            said = line.removeprefix(ERROR_MARK)
-            if EXITED.match(said):
-                continue
-            shown.append(said)
-        else:
-            shown.append(line)
-    return shown
+    return [line.removeprefix(ERROR_MARK) for line in lines if not EXITED.match(line)]
 
 
 def ending(lines: list[str]) -> str:
@@ -499,7 +488,7 @@ def tail(log: str) -> Excerpt:
     if first is None:
         return last_lines(lines)
     start = next(
-        (at for at in range(first - 1, -1, -1) if lines[at].startswith(STEP_MARK)),
+        (at for at in reversed(range(first)) if lines[at].startswith(STEP_MARK)),
         None,
     )
     if start is None:
@@ -514,7 +503,7 @@ def tail(log: str) -> Excerpt:
             for at in range(first, len(lines))
             if lines[at].startswith(STEP_MARK) or lines[at] == CLEANUP
         ),
-        len(lines),
+        None,
     )
     output = step_output(lines[header_end + 1 : stop])
     step = lines[start].removeprefix(STEP_MARK).strip()
@@ -547,8 +536,8 @@ def fenced(text: str) -> str:
         The text in a backtick fence longer than any run inside it.
 
     """
-    longest = max((m.end() - m.start() for m in BACKTICKS.finditer(text)), default=0)
-    fence = "`" * max(3, longest + 1)
+    runs = (len(typed_std.required(run)) for run in BACKTICKS.finditer(text))
+    fence = "`" * max([3, *(length + 1 for length in runs)])
     return f"{fence}text\n{text}\n{fence}"
 
 
@@ -562,7 +551,7 @@ def job_log(repo: str, job_id: int) -> str:
         StandingIssueError: no token, or the read failed.
 
     """
-    token = os.environ.get("GH_TOKEN", "")
+    token = os.environ.get("GH_TOKEN")
     api = (os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
     path = f"repos/{repo}/actions/jobs/{job_id}/logs"
     if not token:
@@ -577,9 +566,12 @@ def job_log(repo: str, job_id: int) -> str:
             },
         )
         # Unredirected: the token goes to the API, never to the blob host.
-        request.add_unredirected_header("Authorization", f"Bearer {token}")
+        request.add_unredirected_header(
+            "Authorization",  # pragma: no mutate -- urllib sends a header's name in title case, whatever case it is given
+            f"Bearer {token}",
+        )
         with typed_std.urlopen(request, timeout=LOG_TIMEOUT) as answer:
-            return answer.read().decode("utf-8", errors="replace")
+            return answer.read().decode(errors="replace")
     except urllib.error.HTTPError as err:
         err.close()
         msg = f"GET {path} answered HTTP {err.code}"
@@ -656,21 +648,18 @@ def read_findings(directory: Path) -> Findings:
     return Findings(tuple(records), unreadable)
 
 
-def seen_hashes(previous: Issue | None) -> frozenset[str] | None:
+def seen_hashes(previous: Issue | None) -> frozenset[str]:
     """Read the hashes the previous body ended with.
 
     Returns:
-        Each hash, or None when the previous body has no findings line.
+        Each hash of its last findings line; none without a previous
+        body or a findings line in it.
 
     """
     if previous is None:
-        return None
-    last: str | None = None
-    for match in HASHES.finditer(previous.body):
-        last = typed_std.required(match, 1)
-    if last is None:
-        return None
-    return frozenset(last.split())
+        return frozenset()
+    lines = [typed_std.required(line, 1) for line in HASHES.finditer(previous.body)]
+    return frozenset(lines[-1].split() if lines else ())
 
 
 @dataclass(frozen=True)
@@ -699,7 +688,7 @@ class Listing:
 
 def listing(
     findings: Findings | None,
-    seen: frozenset[str] | None,
+    seen: frozenset[str],
     mine: frozenset[str],
     ran: frozenset[str],
 ) -> Listing | None:
@@ -720,10 +709,9 @@ def listing(
     unique: dict[str, Finding] = {}
     for found in findings.records:
         unique.setdefault(found.digest, found)
-    known = seen or frozenset()
     items: list[Listed] = []
     for found in unique.values():
-        new = found.digest not in known
+        new = found.digest not in seen
         if found.task in mine:
             items.append(Listed(found, new))
         elif found.task not in ran:
@@ -755,12 +743,42 @@ def listed_finding(item: Finding, *, detail: bool) -> str:
     line = f"- {one_line(item.subject)}: {said}" if item.subject else f"- {said}"
     if not (detail and item.detail):
         return f"{line}\n"
-    block = f"<details><summary>detail</summary>\n\n{fenced(chr(10).join(item.detail))}"
+    block = f"<details><summary>detail</summary>\n\n{fenced('\n'.join(item.detail))}"
     indented = "\n".join(f"  {x}" if x else "" for x in block.splitlines())
     return f"{line}\n\n{indented}\n\n  </details>\n"
 
 
 OUTSIDE = "## Recorded outside this job's failing step"
+
+
+def is_outside(numbered: tuple[int, Listed]) -> bool:
+    """Key a numbered finding by its section.
+
+    Returns:
+        True when no red job's failing step ran its task.
+
+    """
+    return numbered[1].outside
+
+
+def task_of(numbered: tuple[int, Listed]) -> str:
+    """Key a numbered finding by its task.
+
+    Returns:
+        The task that recorded it.
+
+    """
+    return numbered[1].finding.task
+
+
+def is_new(numbered: tuple[int, Listed]) -> bool:
+    """Key a numbered finding by whether this run first showed it.
+
+    Returns:
+        True when the previous body did not list it.
+
+    """
+    return numbered[1].new
 
 
 def findings_section(found: Listing, shown: int, details: int) -> str:
@@ -774,10 +792,7 @@ def findings_section(found: Listing, shown: int, details: int) -> str:
         `details` of them with their detail.
 
     """
-    counts: dict[tuple[bool, str], int] = {}
-    for item in found.items:
-        key = (item.outside, item.finding.task)
-        counts[key] = counts.get(key, 0) + 1
+    counts = Counter((item.outside, item.finding.task) for item in found.items)
     parts = ["## Findings", ""]
     if found.unreadable:
         parts += [
@@ -789,21 +804,18 @@ def findings_section(found: Listing, shown: int, details: int) -> str:
         ]
     if all(item.outside for item in found.items):
         parts += ["_This job's failing steps recorded no finding._", ""]
-    task: str | None = None
-    group: bool | None = None
-    outside = False
-    for at, item in enumerate(found.items[:shown]):
-        if item.outside and not outside:
-            outside, task = True, None
+    numbered = list(enumerate(found.items[:shown]))
+    for outside, section in groupby(numbered, key=is_outside):
+        if outside:
             parts += [OUTSIDE, ""]
-        if item.finding.task != task:
-            task, group = item.finding.task, None
-            count = counts[item.outside, task]
-            parts += [f"### {one_line(task)} ({count})", ""]
-        if item.new != group:
-            group = item.new
-            parts += ["#### New in this run" if item.new else "#### Still red", ""]
-        parts.append(listed_finding(item.finding, detail=at < details))
+        for task, of_task in groupby(section, key=task_of):
+            parts += [f"### {one_line(task)} ({counts[outside, task]})", ""]
+            for new, group in groupby(of_task, key=is_new):
+                parts += ["#### New in this run" if new else "#### Still red", ""]
+                parts += [
+                    listed_finding(item.finding, detail=at < details)
+                    for at, item in group
+                ]
     return "\n".join(parts)
 
 
@@ -945,30 +957,23 @@ def compose(red: Red, entries: list[Entry], found: Listing | None, cut: Cut) -> 
     ])
 
 
-def least(fits: Callable[[int], bool], top: int) -> int | None:
+def least(fits: Callable[[int], bool], top: int) -> int:
     """Find the fewest left out, from 0 to `top`, that fits.
 
+    `fits` holds from some count on: each one left out shortens the body.
+
     Returns:
-        The least count that fits, or None when even `top` does not.
+        The least count below `top` that fits, else `top`.
 
     """
-    if not fits(top):
-        return None
-    low, high = 0, top
-    while low < high:
-        mid = (low + high) // 2
-        if fits(mid):
-            high = mid
-        else:
-            low = mid + 1
-    return low
+    return bisect.bisect_left(range(top), x=True, key=fits)
 
 
 def body(
     red: Red,
     entries: list[Entry],
     findings: Findings | None = None,
-    seen: frozenset[str] | None = None,
+    seen: frozenset[str] = frozenset(),
     ran: frozenset[str] | None = None,
 ) -> str:
     """Write a red job's issue body, under BODY_LIMIT characters.
@@ -983,7 +988,7 @@ def body(
     """
     mine = frozenset(t for e in entries if e.tail for t in e.tail.tasks)
     found = listing(findings, seen, mine, mine if ran is None else ran)
-    tails_cut = len(grouped(entries))
+    groups = len(grouped(entries))
     count = len(found.items) if found else 0
 
     def text(cut: Cut) -> str:
@@ -992,14 +997,12 @@ def body(
     def fits(cut: Cut) -> bool:
         return len(text(cut)) < BODY_LIMIT
 
-    for tails in range(tails_cut + 1):
-        if fits(Cut(tails)):
-            return text(Cut(tails))
-    details = least(lambda n: fits(Cut(tails_cut, n)), count)
-    if details is not None:
-        return text(Cut(tails_cut, details))
-    dropped = least(lambda n: fits(Cut(tails_cut, count, n)), count)
-    return text(Cut(tails_cut, count, count if dropped is None else dropped))
+    # A dropped tail's line can be longer than a short tail, so the tails
+    # are tried in order, never by halves.
+    tails = next((n for n in range(groups) if fits(Cut(n))), groups)
+    details = least(lambda n: fits(Cut(tails, n)), count)
+    dropped = least(lambda n: fits(Cut(tails, details, n)), count)
+    return text(Cut(tails, details, dropped))
 
 
 def field(line: re.Pattern[str], body: str) -> str | None:
@@ -1038,7 +1041,7 @@ def job_name(listed: str, workflow: str) -> str:
         one final ` (…)`.
 
     """
-    return LEG.sub("", listed.removeprefix(f"{workflow} / "), count=1)
+    return LEG.sub("", listed.removeprefix(f"{workflow} / "))
 
 
 def by_name(every: list[Job], workflow: str) -> dict[str, list[Job]]:
@@ -1210,10 +1213,8 @@ def report(repo: str, args: Args, run_url: str) -> str:
         return f"neither red nor green yet, nothing changed: {names}"
     listed = every_open(repo)
     run = Run(repo, args.workflow, args.ref.removeprefix("refs/heads/"), run_url)
-    done: list[str] = []
-    if red:
-        findings = read_findings(Path(args.findings)) if args.findings else None
-        done += keep_red(run, named, listed, findings)
+    findings = read_findings(Path(args.findings)) if args.findings else None
+    done = keep_red(run, named, listed, findings)
     if settled:
         done += keep_green(run, named, listed)
     neither = [
@@ -1228,7 +1229,7 @@ def report(repo: str, args: Args, run_url: str) -> str:
     return "; ".join(done) or "nothing to change"
 
 
-def default_branch(repo: str, given: str) -> str:
+def default_branch(repo: str, given: str | None) -> str:
     """Name the repository's default branch.
 
     Returns:
@@ -1237,7 +1238,7 @@ def default_branch(repo: str, given: str) -> str:
     """
     if given:
         return given
-    return gh("api", f"repos/{repo}", "--jq", ".default_branch").strip()
+    return gh("api", f"repos/{repo}", "--jq", ".default_branch").decode().strip()
 
 
 def main(argv: list[str]) -> int:
@@ -1254,10 +1255,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--workflow", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--ref", required=True)
-    parser.add_argument("--default-branch", default="")
-    parser.add_argument("--findings", default=None)
-    args = parser.parse_args(argv, namespace=Args())
-    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    parser.add_argument("--default-branch")
+    parser.add_argument("--findings")
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- the namespace types the answer for mypy; argparse fills any namespace the same
+    )
+    repo = os.environ.get("GITHUB_REPOSITORY")
     if not repo:
         writer.finding("", "GITHUB_REPOSITORY is not set")
         return EXIT_ERROR
