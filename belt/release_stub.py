@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import re
+from pathlib import PurePath
 
 from belt import findings, identity, tracked, workflow_yaml
 from belt.release_phases import calls_workflow
@@ -54,7 +55,7 @@ def called(document: dict[str, object], canon: str, stub: str) -> bool:
         True when a job's `uses` is that workflow at a full commit SHA.
 
     """
-    name = stub.rsplit("/", 1)[-1]
+    name = PurePath(stub).name
     pinned = re.compile(
         rf"{re.escape(canon)}/\.github/workflows/{re.escape(name)}@[0-9a-f]{{40}}"
     )

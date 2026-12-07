@@ -19,12 +19,10 @@ Exit 0 with one line, 1 with the finding. Stdlib plus git.
 
 import argparse
 import re
-import shutil
 import subprocess
 
 from belt import findings
 
-GIT = shutil.which("git") or "git"
 NAME = "lint:release-planned"
 TRAILER = "Planned-At:"
 PLANNED = re.compile(r"Planned-At: (?P<sha>[0-9a-f]{40})")
@@ -37,7 +35,7 @@ def git(*args: str) -> subprocess.CompletedProcess[str]:
         The run, unchecked: a refusal is an answer here.
 
     """
-    return subprocess.run([GIT, *args], capture_output=True, text=True, check=False)
+    return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
 def between(planned: str, parent: str) -> str:
@@ -65,14 +63,14 @@ def main(argv: list[str]) -> int:
         prog="belt release-planned",
         description="A release commit lands on the commit it was planned at",
     ).parse_args(argv)
-    message = git("log", "-1", "--format=%B", "HEAD").stdout
+    message = git("log", "-1", "--format=%B").stdout
     trailers = [line for line in message.split("\n") if line.startswith(TRAILER)]
     matched = PLANNED.fullmatch(trailers[0]) if len(trailers) == 1 else None
     if matched is None:
         findings.finding(
             "", "HEAD's Planned-At trailer is not one full commit sha:", trailers
         )
-    parent = git("rev-parse", "--verify", "-q", "HEAD^").stdout.strip()
+    parent = git("rev-parse", "--verify", "HEAD^").stdout.strip()
     if not parent:
         plan = f"; it was planned at {matched['sha']}" if matched else ""
         findings.finding("", f"HEAD has no parent in this checkout{plan}")
