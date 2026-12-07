@@ -88,16 +88,6 @@ SHELLCHECK_EXCLUDE = "SC1091,SC2194,SC2050,SC2153,SC2154,SC2157,SC2043"
 CANON_SOURCE_RE = re.compile(r"""^\s*(?:\.|source)\s+["']?\.org-canon/([^"'\s;]+)""")
 
 
-def canon_dir() -> Path:
-    """Name the canon tree: ORG_CANON_DIR, or the tree this belt is in.
-
-    Returns:
-        The directory `.org-canon` stands for.
-
-    """
-    return Path(os.environ.get("ORG_CANON_DIR") or ROOT)
-
-
 @contextlib.contextmanager
 def canon_source_path() -> Generator[Path]:
     """Make a directory of this run's own holding `.org-canon`.
@@ -112,7 +102,7 @@ def canon_source_path() -> Generator[Path]:
 
     """
     with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / ".org-canon").symlink_to(canon_dir())
+        (Path(tmp) / ".org-canon").symlink_to(ROOT)
         yield Path(tmp)
 
 
@@ -123,15 +113,14 @@ def unfollowed(path: Path, run: Run, script: str) -> list[str]:
         One line per such source: the file, its line and the path.
 
     """
-    canon = canon_dir()
     out: list[str] = []
     for offset, line in enumerate(script.splitlines()):
         found = CANON_SOURCE_RE.match(line)
         sourced = required(found, 1) if found else None
-        if sourced and not (canon / sourced).is_file():
+        if sourced and not (ROOT / sourced).is_file():
             out.append(
                 f"{path}:{place(run, offset)}: sources .org-canon/{sourced}, which"
-                f" the canon tree ({canon}) does not hold: shellcheck cannot"
+                f" the canon tree ({ROOT}) does not hold: shellcheck cannot"
                 " follow it, and SC1091 is not shown (#1715)"
             )
     return out
@@ -180,7 +169,8 @@ def folded_lines(lines: list[str], header: int, text: str) -> list[str]:
     count of them, and a ceiling that counted it would be an opt-out by
     punctuation (#1352). The lines are found from the parser's text, not
     from indentation: from the line after the header, each line's content
-    is the next piece of that text, until the text is spent.
+    is the next piece of that text, until the text is spent or a line is
+    not the next piece.
 
     Returns:
         The block's lines, stripped, blank lines as ''.
@@ -218,7 +208,7 @@ def runs(path: Path) -> Iterator[Run]:
         ValueError: yq cannot read the file; the text names it.
 
     """
-    lines = path.read_text().split("\n")
+    lines = decoded.load_text(path.read_bytes()).split("\n")
     try:
         values = workflow_yaml.runs(path)
     except ValueError as err:
@@ -337,7 +327,7 @@ def rewrite(path: Path) -> int:
         The number of blocks rewritten.
 
     """
-    lines = path.read_text().split("\n")
+    lines = decoded.load_text(path.read_bytes()).split("\n")
     changed, lines = rewritten(lines, list(linted(path)), shfmt)
     if changed:
         path.write_text("\n".join(lines))
@@ -568,7 +558,7 @@ def read_debt(path: Path, kind: Kind | None = None) -> tuple[list[Entry], list[s
     entries: list[Entry] = []
     errors: list[str] = []
     seen: set[tuple[str, str]] = set()
-    text = path.read_text()
+    text = decoded.load_text(path.read_bytes())
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip() or raw.startswith("#"):
             continue
@@ -726,7 +716,7 @@ def settled(text: str, verdict: Verdict) -> str:
 def settle(debt: Path, verdict: Verdict) -> None:
     """Write the debt file settled, when the verdict changes it."""
     if verdict.lowered or verdict.stale:
-        text = debt.read_text()
+        text = decoded.load_text(debt.read_bytes())
         debt.write_text(settled(text, verdict))
 
 
@@ -875,7 +865,7 @@ def task_body(config: str, name: str, file: Path) -> TaskBody:
         The body, keyed by its config and task name.
 
     """
-    source = file.read_text()
+    source = decoded.load_text(file.read_bytes())
     return TaskBody(config, name, file, source)
 
 
@@ -903,10 +893,7 @@ def config_root(path: Path) -> Path:
         `conf.d/` it sits in.
 
     """
-    root = path.parent
-    while root.name in CONFIG_DIRS:
-        root = root.parent
-    return root
+    return next(d for d in path.parents if d.name not in CONFIG_DIRS)
 
 
 def task_name(path: str) -> str | None:

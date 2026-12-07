@@ -42,7 +42,6 @@ stdlib only.
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
 import subprocess
 import tempfile
@@ -60,14 +59,13 @@ NO_MANIFEST = (
 
 
 def vex_dir() -> Path:
-    """Name the canon's decisions: security/vex/ in ORG_CANON_DIR.
+    """Name the canon's decisions: security/vex/ in the belt's own tree.
 
     Returns:
-        The directory; under the package's own tree where ORG_CANON_DIR
-        is unset or empty.
+        The directory.
 
     """
-    return Path(os.environ.get("ORG_CANON_DIR") or ROOT) / "security" / "vex"
+    return ROOT / "security" / "vex"
 
 
 def audit_root(manifest: str, vex: Path, scan: Path) -> bool:
@@ -123,16 +121,15 @@ def main(argv: list[str]) -> int:
     # The scan needs cargo, stele and the canon's decisions, and none
     # needs another, so every one missing is said before the scan is
     # refused (#2500); only the roots need cargo.
-    red = False
     no_cargo = shutil.which("cargo") is None
     if no_cargo:
         findings.finding("", NO_CARGO)
-        red = True
-    if shutil.which("stele") is None:
+    no_stele = shutil.which("stele") is None
+    if no_stele:
         findings.finding("", "stele missing from the belt")
-        red = True
     vex = vex_dir()
-    if not vex.is_dir():
+    no_vex = not vex.is_dir()
+    if no_vex:
         findings.finding(
             "",
             f"{vex} is not a directory, so the org's triage decisions cannot be read",
@@ -143,13 +140,12 @@ def main(argv: list[str]) -> int:
                 )
             ],
         )
-        red = True
     if no_cargo:
         return 1
     roots = rust_workspaces.resolved()
     if roots == []:
         findings.finding("", NO_MANIFEST)
-    if red or not roots:
+    if no_stele or no_vex or not roots:
         return 1
     status = 0
     with tempfile.TemporaryDirectory() as scratch:
