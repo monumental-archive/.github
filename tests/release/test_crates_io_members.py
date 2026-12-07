@@ -10,7 +10,7 @@ module must not name, and each field that is not cargo metadata's
 shape, refused by name.
 
 WHAT RUNS. `members`, in process, over a document shaped like cargo
-metadata's. The callers' rows (test_build_rust_crate.py,
+metadata's. The callers' rows (test_package_crates.py,
 test_publish_crates.py) run it under a stub `cargo`.
 """
 

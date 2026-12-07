@@ -374,8 +374,8 @@ class Repo:
             (bindir / stub).write_text(body)
             (bindir / stub).chmod(0o755)
         mp = self.rig.monkeypatch
-        # previous_release resolves gh on PATH once, at import: it is
-        # given the stub it would have found first on its PATH.
+        # Both are resolved on PATH once, at import: the step is given
+        # the stubs it would have found first on its PATH.
         mp.setattr(previous_release, "GH", str(bindir / "gh"))
         gh_log = self.root.parent / "gh.log"
         environ = hermetic_env(
@@ -1321,8 +1321,9 @@ def test_an_extension_with_no_predecessor_leaves_the_next_to_derive(
 ) -> None:
     """The first extension's first publish does not end the walk.
 
-    The second, edtf_postgres, reaches its download, which the stub
-    forge refuses.
+    Each extension's passed-over NOTEs name its own graph's versions
+    alone. The second, edtf_postgres, reaches its download, which the
+    stub forge refuses.
     """
     with TemporaryDirectory() as d:
         repo = Repo(d, EDTF, "1.3.1", EDTF_EDGES, rig=rig)
@@ -1332,12 +1333,19 @@ def test_an_extension_with_no_predecessor_leaves_the_next_to_derive(
         (first / "sql" / "aaa_pg--1.0.0--1.1.0.sql").write_text("")
         git(["add", "-A"], repo.root, repo.home, env=rig.env)
         result = repo.derive("1.3.1", "1.3.0", "edtf-releases.json")
+        said = recorded(repo.root)
     assert result.returncode == 1
-    assert (
+    assert result.stdout == said + (
+        "NOTE: aaa_pg 1.1.0 is in the upgrade graph but no non-draft release\n"
+        "      carries its tarballs; not installable, trying the next older version\n"
         "no non-draft release carries any aaa_pg tarball; first publish of this"
         " extension, no upgrade path needed\n"
-    ) in result.stdout
-    assert result.stdout.endswith("deriving edtf_postgres: 1.2.3 -> 1.3.1 (pg18)\n")
+        "NOTE: edtf_postgres 1.3.0 is in the upgrade graph but no non-draft release\n"
+        "      carries its tarballs; not installable, trying the next older version\n"
+        "NOTE: deriving edtf_postgres from 1.2.3, the newest installable published\n"
+        "      version; graph head 1.3.0 is not installable\n"
+        "deriving edtf_postgres: 1.2.3 -> 1.3.1 (pg18)\n"
+    )
 
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")

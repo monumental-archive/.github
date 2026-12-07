@@ -1,6 +1,6 @@
 """inventory_plan.py, one pgrx cell's inventory plan, on any manifest.
 
-The properties of `test_pgrx_inventory_plan.py`'s fixed rows (#1556),
+The properties of `test_inventory_plan.py`'s fixed rows (#1556),
 over generated crate manifests, majors and document prefixes:
 
 - V: the plan keeps the crate's own package name — the identity the

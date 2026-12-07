@@ -547,19 +547,23 @@ def generate(args: Args) -> int:
         strict=True,  # pragma: no mutate -- write_record answers once per control, so the lengths are equal
     ):
         name = Path(control).name.removesuffix(".control")
-        passed_over(below, prev, name)
+        # Each extension's predecessor is searched in its own graph, so
+        # what the search passed over is read there too.
+        own = previous_release.graph_targets([control], below=args.version)
+        passed_over(own, prev, name)
         if prev is None:
             say(
                 f"no non-draft release carries any {name} tarball; first publish"
                 " of this extension, no upgrade path needed"
             )
             continue
-        if prev.version != below_head:
+        # The predecessor is a version of its own graph, so `own` holds it.
+        if prev.version != own[0]:
             say(
                 f"NOTE: deriving {name} from {prev.version}, the newest"
                 " installable published"
             )
-            say(f"      version; graph head {below_head} is not installable")
+            say(f"      version; graph head {own[0]} is not installable")
         cell = start(control, prev, args.version, rows)
         files += derive(cell, args.repo, env)
     emit(files)

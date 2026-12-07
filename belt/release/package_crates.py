@@ -2,8 +2,8 @@
 
 The rust-crate class's Package step (#1384 moved it here from the
 workflow's shell, refusals unchanged). Run from the caller's workspace
-root, with EXCLUDE_FLAGS as the resolve step wrote it (` --exclude a
---exclude b`, or empty).
+root, with EXCLUDE_FLAGS as the resolve step always writes it
+(` --exclude a --exclude b`, or empty).
 
 VERIFIED, THEN WITHOUT VERIFYING (#1273). `exclude` means only "this job
 cannot compile it", so an excluded member is still packaged: the
@@ -145,7 +145,7 @@ def main(argv: list[str]) -> int:
         prog="belt package-crates", description="Run the Package step"
     ).parse_args(argv)
     try:
-        refused = package(os.environ.get("EXCLUDE_FLAGS", ""))
+        refused = package(os.environ["EXCLUDE_FLAGS"])
     except subprocess.CalledProcessError as e:
         return e.returncode
     for line in refused:
