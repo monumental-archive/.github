@@ -1113,8 +1113,9 @@ def plpgsql_leg(label: str, reports: Path) -> list[str]:
     """
     try:
         return plpgsql_coverage.leg_lines(label, str(reports))
-    except plpgsql_coverage.RefusedError as refused:
-        raise RedError from refused
+    except findings.RefusedError as refused:
+        refused.write()
+        raise RedError(refused.status) from refused
 
 
 def measure(leg: Leg) -> list[str]:
