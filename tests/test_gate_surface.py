@@ -378,6 +378,19 @@ def test_a_directory_written_with_a_slash_names_its_crate() -> None:
     )
 
 
+def test_only_the_slashes_are_stripped_from_a_directory() -> None:
+    """`XML/` names the crate in `XML`: its letters stay as written."""
+    crates = [
+        *surface(),
+        gate_surface.Crate("xml", "xml@1.3.1", (), "XML", excluded=False),
+    ]
+    built: set[str] = {"xml"}
+    assert (
+        gate_surface.published({"classes": "wasm-npm", "crate-dir": "XML/"}, crates)
+        == built
+    )
+
+
 def test_an_absent_crate_dir_is_publish_ymls_default() -> None:
     """`crate-dir` defaults to `.`: the crate at the workspace root."""
     crates = [

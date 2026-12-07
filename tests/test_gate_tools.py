@@ -1419,6 +1419,9 @@ def test_the_callers_own_task_code_is_read_once_each(tmp_path: Path) -> None:
     [
         pytest.param("mise-tasks/x", b"\xff jq\n", "� jq\n", id="a script"),
         pytest.param(
+            "mise-tasks/x", b'x = "jq"\n', 'x = "jq"\n', id="a script that is TOML"
+        ),
+        pytest.param(
             "mise.toml",
             b'[tasks.a]\nrun = "\xff"\n',
             '[tasks.a]\nrun = "�"\n',

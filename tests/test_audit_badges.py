@@ -338,6 +338,21 @@ def test_404_is_a_shield_over_nothing_and_the_walk_goes_on(
     )
 
 
+def test_a_status_that_is_not_utf8_is_read_replaced(
+    scorecard_read: ScorecardRead,
+) -> None:
+    """The status curl writes out is read whatever its bytes: unanswered."""
+    scorecard_read.org((503, "down"), (200, '{"score": 5.1}'))
+    (scorecard_read.stubs / "alpha.code").write_bytes(b"\xff")
+    done = scorecard_read.run_audit()
+    assert done.returncode == 1, done.stderr
+    assert done.stderr.splitlines()[0] == (
+        "audit:badges: shield defects: alpha(scorecard: api.scorecard.dev,"
+        " about alpha, did not answer — HTTP \ufffd, a question unanswered,"
+        " not an absence)"
+    )
+
+
 def test_503_is_a_question_unanswered(scorecard_read: ScorecardRead) -> None:
     """An outage is never reported as a missing score."""
     scorecard_read.org((503, "down"), (200, '{"score": 5.1}'))
@@ -1680,38 +1695,47 @@ def test_the_task_skips_a_tree_that_is_not_the_canon(gh_read: GhRead) -> None:
 
 
 def test_untracked_floors_are_red_on_the_canon(gh_read: GhRead) -> None:
-    """A canon-only audit reds on a missing input, never skips (#738)."""
+    """A canon-only audit reds on a missing input, never skips (#738).
+
+    The walk is not started: the refusal is all it says.
+    """
     subprocess.run(
         ["git", "rm", "-q", "--cached", "security/scorecard-floors.txt"],
         cwd=gh_read.tree,
         env=gh_read.env,
         check=True,
     )
-    done = gh_read.judged(
-        1,
-        [],
-        "audit:badges: on the canon, and the input this leg reads is missing:"
-        " security/scorecard-floors.txt",
-    )
-    assert done.stderr.splitlines()[1] == (
-        "  a canon-only audit reds on a missing input, never skips (#738)."
+    done = gh_read.judged(1, [])
+    assert (done.stdout, done.stderr.splitlines()) == (
+        "",
+        [
+            (
+                "audit:badges: on the canon, and the input this leg reads is"
+                " missing: security/scorecard-floors.txt"
+            ),
+            "  a canon-only audit reds on a missing input, never skips (#738).",
+        ],
     )
 
 
 def test_no_gh_is_red(gh_read: GhRead, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The walk asks GitHub; without gh it cannot."""
+    """The walk asks GitHub; without gh it cannot, and is not started."""
     monkeypatch.setattr(shutil, "which", support.answers_none)
-    gh_read.judged(1, [], "audit:badges: gh missing")
+    done = gh_read.judged(1, [])
+    assert (done.stdout, done.stderr) == ("", "audit:badges: gh missing\n")
 
 
 def test_no_owner_is_red(gh_read: GhRead) -> None:
-    """The org walked is the environment's to name (#579)."""
+    """The org walked is the environment's to name (#579); none, no walk."""
     gh_read.env["GITHUB_REPOSITORY_OWNER"] = ""
-    gh_read.judged(
-        1,
-        [],
-        "audit:badges: GITHUB_REPOSITORY_OWNER: audit:badges walks an org the"
-        " environment names (#579) — Actions sets it; a local run exports it",
+    done = gh_read.judged(1, [])
+    assert (done.stdout, done.stderr) == (
+        "",
+        (
+            "audit:badges: GITHUB_REPOSITORY_OWNER: audit:badges walks an org"
+            " the environment names (#579) — Actions sets it; a local run"
+            " exports it\n"
+        ),
     )
 
 

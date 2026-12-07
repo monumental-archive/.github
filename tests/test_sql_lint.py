@@ -453,12 +453,14 @@ def test_a_violation_left_by_fix_is_status_0(planted: Planted, run: Run) -> None
     assert "findings above" not in err, err
 
 
-def test_a_config_sqlfluff_refuses_is_its_status(planted: Planted, run: Run) -> None:
+def test_a_config_sqlfluff_refuses_is_its_status(
+    planted: Planted, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A config naming no dialect is sqlfluff's 2, never read as a finding (#2496)."""
     belt = planted.shims / "belt"
     belt.mkdir()
     (belt / "sqlfluff.cfg").write_text("[sqlfluff]\ntemplater = raw\n")
-    planted.env["ORG_BELT_DIR"] = str(belt)
+    monkeypatch.setattr(sql_lint, "MISE", belt)
     planted.sql("db/up.sql", "SELECT 1 FROM a;\n")
     status, _, _ = run("fix")
     assert status == CONFIG_REFUSED
@@ -483,6 +485,27 @@ def test_sqlfluff_is_handed_the_mode_the_config_and_the_files(
         "--ignore-local-config",
         "db/up.sql",
     ]
+
+
+def test_the_variable_is_not_read(
+    planted: Planted, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both belt variables name an empty directory: the planted belt answers.
+
+    The delivered config is the package's own tree's, never a tree the
+    environment names (#2638, section F).
+    """
+    belt, empty = planted.shims / "belt", planted.shims / "empty"
+    belt.mkdir()
+    empty.mkdir()
+    (belt / "sqlfluff.cfg").write_text("[sqlfluff]\ntemplater = raw\n")
+    monkeypatch.setattr(sql_lint, "MISE", belt)
+    planted.env["ORG_BELT_DIR"] = str(empty)
+    planted.env["ORG_CANON_DIR"] = str(empty)
+    planted.sql("db/up.sql", CLEAN_SQL)
+    status, _, _ = run("fix")
+    assert status == CONFIG_REFUSED
+    assert planted.argv.read_text().splitlines()[2] == str(belt / "sqlfluff.cfg")
 
 
 # A column named for a keyword: RF04's finding and no other (measured
@@ -546,6 +569,17 @@ def test_the_input_names_the_keyword_columns(
     config = planted.argv.read_text().splitlines()[2]
     assert (config == str(BELT / "sqlfluff.cfg")) == reads_year, config
     assert not config.startswith(str(planted.root)), config
+
+
+def test_every_column_the_input_names_is_ignored(planted: Planted, run: Run) -> None:
+    """Two names, comma-joined into RF04's ignore_words: neither is read."""
+    planted.env[sql_lint.INPUT] = "year,zone"
+    planted.sql("db/up.sql", TWO_KEYWORD_COLUMNS)
+    status, out, err = run("lint")
+    assert (status, err) == (0, "")
+    assert out.splitlines()[-1] == (
+        "lint:sql: 1 file(s) linted, 0 pg-schema snapshot(s) left to lint:pg-schema"
+    )
 
 
 @pytest.mark.parametrize("token", ['year"', "year zone", "year]", "1year", "a;b"])

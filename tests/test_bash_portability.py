@@ -394,7 +394,7 @@ def test_a_script_exit_trap_cannot_read_is_an_error(
     rel = planted.plant("a.sh", b"#!/bin/bash\n\xff\n")
     (planted.tree / "d.sh").mkdir()
     for name, said in (
-        (rel, f"{TASK}: {rel}: cannot be read as UTF-8:"),
+        (rel, f"{TASK}: {rel}: not UTF-8: byte 12 cannot be decoded\n"),
         ("d.sh", f"{TASK}: belt/exit_trap.py cannot read a file:"),
     ):
         planted.enter(monkeypatch)
@@ -452,26 +452,27 @@ def test_the_expansion_of_each_form(text: str, want: str) -> None:
     assert bash_portability.expand(text) == want
 
 
-def test_digits_are_read_from_where_they_start() -> None:
-    """The run begins at the offset, not at the text's start."""
-    assert bash_portability.digits("xx1019", 2, bash_portability.OCTAL, 3) == "101"
-
-
 @pytest.mark.parametrize(
     ("text", "want"),
     [
-        pytest.param("\\t", ("\t", 2, False), id="a simple escape"),
-        pytest.param("\\q", ("\\q", 2, False), id="an unknown escape"),
-        pytest.param("\\0101", ("A", 5, False), id="a zero-led octal"),
-        pytest.param("\\101", ("A", 4, False), id="an octal"),
-        pytest.param("\\u00e9", ("é", 6, False), id="a code point"),
+        pytest.param("x\\ty", "x\ty", id="a simple escape"),
+        pytest.param("x\\qy", "x\\qy", id="an unknown escape"),
+        pytest.param("x\\01011", "xA1", id="a zero-led octal"),
+        pytest.param("x\\1011", "xA1", id="an octal"),
+        pytest.param("x\\0y", "x\0y", id="a bare zero"),
+        pytest.param("x\\x41y", "xAy", id="two hex digits"),
+        pytest.param("x\\x4y", "x\x04y", id="one hex digit"),
+        pytest.param("x\\xy", "x\\xy", id="no hex digit"),
+        pytest.param("x\\u00e9y", "xéy", id="a code point"),
+        pytest.param("x\\U00110000y", "x\\U00110000y", id="past Unicode"),
+        pytest.param("x\\\\cy", "x\\cy", id="an escaped backslash, then c"),
+        pytest.param("x\\cy\\cz", "x", id="the first c stops the text"),
+        pytest.param("x\\", "x\\", id="a backslash at the end"),
     ],
 )
-def test_an_escape_ends_after_what_it_read(
-    text: str, want: tuple[str, int, bool]
-) -> None:
-    """The expansion and the offset just past the escape."""
-    assert bash_portability.escape(text, 1) == want
+def test_an_escape_ends_after_what_it_read(text: str, want: str) -> None:
+    """Each escape among other text, the text after it read as text."""
+    assert bash_portability.expand(text) == want
 
 
 @pytest.mark.parametrize(
@@ -491,15 +492,16 @@ def test_the_last_line_counts_without_a_newline(text: str, want: str) -> None:
 
 
 def test_a_path_that_is_no_file_does_not_end_the_decoding(
-    planted: Planted, monkeypatch: pytest.MonkeyPatch
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A directory first, then a file not UTF-8: the file is still named."""
     (planted.tree / "d.sh").mkdir()
     rel = planted.plant("a.sh", b"#!/bin/bash\n\xff\n")
     planted.enter(monkeypatch)
-    with pytest.raises(ValueError, match="cannot be read as UTF-8") as refused:
-        bash_portability.traps(["d.sh", rel])
-    assert str(refused.value).startswith(f"{rel}: cannot be read as UTF-8:"), refused
+    status = bash_portability.traps(["d.sh", rel])
+    _out, err = capfd.readouterr()
+    assert status == bash_portability.EXIT_ERROR
+    assert err == f"{TASK}: {rel}: not UTF-8: byte 12 cannot be decoded\n"
 
 
 def test_no_scripts_named_is_none(

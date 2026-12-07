@@ -42,7 +42,8 @@ from belt import (
     rust_task,
     rust_workspaces,
 )
-from belt.rust_task import NO_CARGO, belt, features, output, run
+from belt.rust_task import NO_CARGO, features, output, run
+from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -101,7 +102,6 @@ class RedError(Exception):
 
     def __init__(self, status: int) -> None:
         """Hold the status the task ends with."""
-        super().__init__(status)
         self.status = status
 
 
@@ -145,7 +145,7 @@ def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
     # --all-features, so its own major rides the plan rather than this
     # task guessing.
     pairs, majors = rust_task.pgrx_pairs(gate_surface.surface(document, held))
-    inputs = msrv_plan.Inputs(document, listing, belt() / "rust-floor.toml", root)
+    inputs = msrv_plan.Inputs(document, listing, MISE / "rust-floor.toml", root)
     try:
         return msrv_plan.checks(inputs, held, pairs), majors
     except msrv_plan.RefusedError as refused:

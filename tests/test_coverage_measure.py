@@ -102,7 +102,7 @@ class Row:
     ) -> None:
         """Answer the tree's facts: no suite, no runner, no record, unless given."""
         facts = coverage_measure.Tree(
-            python_test, ts_runner, ts_test, list(recorded), test_task
+            python_test, ts_runner, ts_test, recorded, test_task
         )
         self.monkeypatch.setattr(coverage_measure, "tree_facts", Answer(facts))
 
@@ -569,19 +569,22 @@ def test_a_git_that_cannot_answer_is_red_by_name(row: Row) -> None:
 
 
 def test_the_tree_facts_read_the_tree(row: Row, track: support.Track) -> None:
-    """Tracked *.py and a test task: python; no package.json: no runner."""
+    """Tracked *.py and a test task: python; a package.json naming none: no runner."""
     (row.tree / "a.py").touch()
+    (row.tree / "package.json").write_text("{}")
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
     (row.tree / ".coverage-floor").write_text(
         "# band: 2\n# derived: v1\n# legs: python\n# python measured: 82.0\n"
         "python 80.0\n"
     )
-    facts = coverage_measure.tree_facts()
-    assert facts.python_test
-    assert facts.test_task
-    assert not facts.ts_runner
-    assert facts.recorded == ["python"]
+    assert coverage_measure.tree_facts() == coverage_measure.Tree(
+        python_test=True,
+        ts_runner="",
+        ts_test=False,
+        recorded=("python",),
+        test_task=True,
+    )
 
 
 # TypeScript: the provider, the summary, the report.
@@ -858,10 +861,12 @@ def test_a_floor_that_records_a_lost_leg_names_it(row: Row) -> None:
         "# band: 2\n# derived: v1\n# legs: go\n# go measured: 82.0\ngo 80.0\n"
     )
     status, out, err = row.main("reports")
-    assert status == 1
-    assert not out
-    assert "go" in err
-    assert "no leg was measured" not in err
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{LABEL}: the floor was derived with go and this run measured none\n"
+        "  the go leg needs go.mod; or record the leg's removal on purpose:"
+        " `# dropped: go <reason>` in .coverage-floor\n"
+    )
 
 
 def test_the_task_name_is_put_back(row: Row) -> None:
@@ -1139,6 +1144,22 @@ def test_the_environment_names_the_label(row: Row) -> None:
     )
     row.stub("cargo", """echo '{"target_directory": ""}'\n""")
     status, out, err = row.main()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{LABEL}: cargo metadata named no target_directory — nowhere to measure"
+        " Rust into\n"
+    )
+
+
+def test_an_exports_environment_names_the_label(row: Row) -> None:
+    """The export reads the environment as the task, its refusal labelled."""
+    row.tracks("Cargo.toml")
+    row.facts()
+    row.monkeypatch.setattr(
+        coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
+    )
+    row.stub("cargo", """echo '{"target_directory": ""}'\n""")
+    status, out, err = row.main("rust-export")
     assert (status, out) == (1, "")
     assert err == (
         f"{LABEL}: cargo metadata named no target_directory — nowhere to measure"
@@ -1496,6 +1517,21 @@ def test_every_leg_measured_is_printed_in_order(row: Row) -> None:
     assert out == "go 1\nrust 2\npython 3\ntypescript 4\n"
 
 
+def test_a_plpgsql_run_with_no_function_says_so_labelled(row: Row) -> None:
+    """The run's plpgsql reports, read as the task: no function, no line."""
+    row.tracks()
+    row.facts()
+    reports = row.run / "plpgsql-coverage"
+    reports.mkdir(parents=True)
+    (reports / "db.json").write_text(
+        '{"profiler": "on", "preload": "pg_stat_statements,plpgsql,plpgsql_check",'
+        ' "functions": []}'
+    )
+    status, out, err = row.main()
+    assert (status, out) == (0, "")
+    assert err == f"{LABEL}: plpgsql: the database holds no PL/pgSQL function\n"
+
+
 class Writes:
     """Stand in for `measure`: write the reports named, answer the lines."""
 
@@ -1567,7 +1603,7 @@ def test_outside_a_work_tree_there_are_no_suites(row: Row) -> None:
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
     facts = coverage_measure.tree_facts()
     assert facts == coverage_measure.Tree(
-        python_test=False, ts_runner="", ts_test=False, recorded=[], test_task=False
+        python_test=False, ts_runner="", ts_test=False, recorded=(), test_task=False
     )
 
 
@@ -1586,7 +1622,7 @@ VITEST_LOCK = (
                 python_test=False,
                 ts_runner="vitest v8",
                 ts_test=True,
-                recorded=[],
+                recorded=(),
                 test_task=False,
             ),
         ),
@@ -1596,7 +1632,7 @@ VITEST_LOCK = (
                 python_test=False,
                 ts_runner="vitest v8",
                 ts_test=True,
-                recorded=[],
+                recorded=(),
                 test_task=True,
             ),
         ),
@@ -1622,7 +1658,7 @@ def test_a_floor_that_cannot_be_read_records_no_legs(
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
     row.capfd.readouterr()
-    assert not coverage_measure.tree_facts().recorded
+    assert coverage_measure.tree_facts().recorded == ()
     assert row.capfd.readouterr() == ("", "")
 
 
@@ -1656,17 +1692,30 @@ def test_no_arguments_measures_all_under_the_default_label(row: Row) -> None:
 
 
 def test_the_help_names_the_command_and_its_label(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`--help`: the command, the module's first line, the label's meaning."""
-    with pytest.raises(SystemExit):
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    selectors = "{all,reports,probe,pgrx,pgrx-majors,rust-branches,rust-export}"
+    with pytest.raises(SystemExit) as ended:
         coverage_measure.main(["--help"])
-    out = capsys.readouterr().out
-    assert out.startswith("usage: belt coverage-measure [-h]")
-    assert "Measure statement coverage, one line per language leg (#652, #2191).\n" in (
-        out
+    assert ended.value.code == 0
+    assert capsys.readouterr() == (
+        (
+            f"usage: belt coverage-measure [-h] [label] [{selectors}]\n"
+            "\n"
+            "Measure statement coverage, one line per language leg (#652, #2191).\n"
+            "\n"
+            "positional arguments:\n"
+            "  label                 the caller's name\n"
+            f"  {selectors}\n"
+            "\n"
+            "options:\n"
+            "  -h, --help            show this help message and exit\n"
+        ),
+        "",
     )
-    assert "the caller's name" in out
 
 
 # No run named: a directory of the run's name in the tree is not read.

@@ -33,7 +33,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings, gate_stub_fix
+from belt import decoded, findings, gate_stub_fix
 from belt.arguments import repository
 
 EXIT_RED = 1
@@ -41,43 +41,22 @@ EXIT_ERROR = 2
 SPACE = gate_stub_fix.SPACE
 EDITED = re.compile(rf"^{SPACE}*-{SPACE}*edited|types:[^#]*\bedited\b")
 MERGE_GROUP = re.compile(rf"^{SPACE}+merge_group:")
-GROUP = re.compile(rf"^{SPACE}*group:")
-CANCEL = re.compile(rf"^{SPACE}*cancel-in-progress:")
-
-
-def read(path: Path) -> list[str]:
-    """Read a workflow as UTF-8, strictly.
-
-    Returns:
-        Its lines, split on newline alone.
-
-    Raises:
-        ValueError: the file cannot be read or is not UTF-8.
-
-    """
-    try:
-        return path.read_bytes().decode().split("\n")
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"{path}: cannot be read as UTF-8: {err}"
-        raise ValueError(msg) from err
 
 
 def grouped(lines: list[str]) -> bool:
     """Judge the concurrency lines of one caller.
 
     Returns:
-        True when there is at least one of each line, every group line
-        carries the key and every cancel line is the wanted one.
+        True when each concurrency key has at least one line, and every
+        line of it is a wanted one: every group line carries the key and
+        every cancel line is the wanted one.
 
     """
-    groups = [line for line in lines if GROUP.search(line)]
-    cancels = [line for line in lines if CANCEL.search(line)]
-    return (
-        bool(groups)
-        and bool(cancels)
-        and all(gate_stub_fix.right("group", line) for line in groups)
-        and all(gate_stub_fix.right("cancel-in-progress", line) for line in cancels)
-    )
+    for key in gate_stub_fix.KEYS:
+        keyed = [line for line in lines if re.match(rf"{SPACE}*{key}:", line)]
+        if not keyed or not all(gate_stub_fix.right(key, line) for line in keyed):
+            return False
+    return True
 
 
 def report(bad: str, unqueued: str, ungrouped: str) -> int:
@@ -160,9 +139,9 @@ def main(argv: list[str]) -> int:
     bad = unqueued = ungrouped = ""
     for name in args.workflows:
         try:
-            lines = read(Path(name))
-        except ValueError as err:
-            findings.finding("", str(err))
+            lines = decoded.load_text(Path(name).read_bytes()).split("\n")
+        except (OSError, decoded.UndecodableError) as err:
+            findings.finding("", f"{name}: {err}")
             return EXIT_ERROR
         if not gate_stub_fix.caller(lines, args.canon):
             continue

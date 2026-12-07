@@ -34,7 +34,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import audit_legs, findings, fuzz_measure, fuzz_search, selections, tracked
+from belt import (
+    audit_legs,
+    decoded,
+    findings,
+    fuzz_measure,
+    fuzz_search,
+    selections,
+    tracked,
+)
 
 TASK = "audit:go-fuzz"
 LACKING = "no '--- FAIL: ' line"
@@ -118,13 +126,13 @@ class Target:
 class Search:
     """One run over a tree's Go targets, and what it found."""
 
-    def __init__(self, stage: Path, work: Path) -> None:
-        """Start a run with nothing failed or crashed."""
+    def __init__(self, stage: Path, work: Path, unplaced: list[str]) -> None:
+        """Start a run with nothing crashed, failed by the targets unplaced."""
         self.stage = stage
         self.work = work
         self.half = fuzz_search.budget() // 2
-        self.failed: list[str] = []
-        self.crashed: list[str] = []
+        self.failed = unplaced
+        self.crashed = 0
         self.ran = 0
 
     def prepared(self, target: Target) -> tuple[list[str], list[str]] | None:
@@ -186,14 +194,15 @@ class Search:
             cache; else True.
 
         """
-        plain, race = self.work / "plain", self.work / "race"
+        # Each pass, and the measurement, writes to a log named after it.
+        logs = {step: self.work / step for step in ("plain", "race", "measure")}
         where = f"{target.package}.{target.name}"
         passes = [
             f"{where}({mode})"
-            for mode, out, on in (("plain", plain, False), ("race", race, True))
-            if not target.fuzz(self.half, out, race=on)
+            for mode in ("plain", "race")
+            if not target.fuzz(self.half, logs[mode], race=mode == "race")
         ]
-        crashes = self.crashes(target, known, plain, race)
+        crashes = self.crashes(target, known, logs["plain"], logs["race"])
         if crashes is None:
             return False
         # A failed pass that staged no input is named by the closing finding.
@@ -204,12 +213,11 @@ class Search:
             return False
         # Every module's targets are measured (#1899), each in the module
         # it was listed under (#2462).
-        replay = self.work / "measure"
         kept = fuzz_search.select(
             target.leg,
             Path(target.seeds),
             lambda: fuzz_measure.go(
-                target.leg, target.module, target.rel, target.name, replay
+                target.leg, target.module, target.rel, target.name, logs["measure"]
             ),
             lambda f: fuzz_search.stage(f, self.stage, f"{target.seeds}/{f.name}"),
             candidates,
@@ -219,19 +227,22 @@ class Search:
             return True
         start, end, n = kept
         plain_says, race_says = (
-            fuzz_search.timing(fuzz_search.last_new_go(f.read_text()), self.half)
-            for f in (plain, race)
+            fuzz_search.timing(
+                fuzz_search.last_new_go(decoded.load_text(log.read_bytes())),
+                self.half,
+            )
+            for log in (logs["plain"], logs["race"])
         )
         fuzz_search.summary(
             f"- `{target.name}` in {target.package} ({target.leg}): corpus {start}%"
-            f" to {end}%, {n} input(s) kept, {len(crashes)} crash(es);"
+            f" to {end}%, {n} input(s) kept, {crashes} crash(es);"
             f" plain: {plain_says}; race: {race_says}"
         )
         return True
 
     def crashes(
         self, target: Target, known: list[str], plain: Path, race: Path
-    ) -> list[str] | None:
+    ) -> int | None:
         """Stage each failing input Go wrote among the seeds, each a finding.
 
         Staged as crash-<name> and moved out of the tree, where it would
@@ -239,13 +250,13 @@ class Search:
         (#2120). A file in `known` was there before the passes.
 
         Returns:
-            Each staged path; None when git cannot list the seeds.
+            How many were staged; None when git cannot list the seeds.
 
         """
         others = untracked(target.seeds)
         if others is None:
             return None
-        staged: list[str] = []
+        staged = 0
         where = f" (from {target.module})" if target.module != "." else ""
         for file in others:
             if file in known:
@@ -256,10 +267,10 @@ class Search:
                 self.failed.append(f"{target.package}.{target.name}(stage)")
                 continue
             Path(file).unlink()
-            staged.append(path)
-            wrote = plain if name in plain.read_text() else race
+            staged += 1
+            wrote = plain if name in decoded.load_text(plain.read_bytes()) else race
             fuzz_search.crash(
-                fuzz_search.failure_lines_go(wrote.read_text()),
+                fuzz_search.failure_lines_go(decoded.load_text(wrote.read_bytes())),
                 LACKING,
                 path,
                 f"{target.name} in {target.package} failed; its input is staged at"
@@ -356,7 +367,7 @@ def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:
     return found, failed
 
 
-def run(search: Search, modules: list[str]) -> int:
+def run(stage: Path, work: Path, modules: list[str]) -> int:
     """Search each target in turn, and close the run.
 
     Returns:
@@ -369,7 +380,7 @@ def run(search: Search, modules: list[str]) -> int:
     """
     one = os.environ.get("FUZZ_TARGET")
     found, unplaced = targets(modules, Path.cwd().resolve())
-    search.failed += unplaced
+    search = Search(stage, work, unplaced)
     if not all(search.target(target) for target in found):
         return 1
     if not search.ran and one:
@@ -406,4 +417,4 @@ def main(argv: list[str]) -> int:
         return 1
     stage = fuzz_search.stage_dir()
     with tempfile.TemporaryDirectory() as work:
-        return run(Search(stage, Path(work)), modules)
+        return run(stage, Path(work), modules)

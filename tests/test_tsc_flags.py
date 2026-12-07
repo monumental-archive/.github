@@ -157,6 +157,15 @@ def test_every_option_ruled_passes(
     )
 
 
+def test_the_section_is_the_first_type_checking_heading_s() -> None:
+    """From the first `### Type Checking` to the next heading, no further."""
+    help_text = (
+        "\n### Type Checking\n\n--first\ntype: boolean\n\n"
+        "### Type Checking\n\n--second\ntype: boolean\n"
+    )
+    assert tsc_flags.booleans(help_text) == {"--first"}
+
+
 def test_the_belt_tsc_is_ruled_by_the_delivered_file(
     as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
 ) -> None:
