@@ -28,6 +28,7 @@ caller's index when this suite runs from the pre-push hook.
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -38,7 +39,7 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 BELT = support.MISE
 GIT = support.tool("git")
@@ -54,7 +55,7 @@ esac
 """
 CURL_STUB = """#!/usr/bin/env bash
 url="${*: -1}"
-printf 'curl %s\\n' "${url}" >> "${PLANT_LOG}"
+printf 'curl %s\\n' "$*" >> "${PLANT_LOG}"
 code=200
 name="${url##*/}"
 [[ ! -f ${PLANT_INDEX}/${name} ]] || code=$(cat "${PLANT_INDEX}/${name}")
@@ -71,12 +72,15 @@ printf '%s|%s|%s\\n' "${6:-}" "${BINDGEN_EXTRA_CLANG_ARGS:-}" "${CFLAGS:-}" \\
 
 def log(path: str, line: str) -> None:
     """Append one line to a stub's log."""
-    with Path(path).open("a", encoding="utf-8") as out:
+    with Path(path).open("a") as out:
         out.write(f"{line}\n")
 
 
-def provisioned(_env: object) -> str:
+def provisioned(env: Mapping[str, str]) -> str:
     """Stand in for pgrx_env.provision: log, name PLANT_DEFAULT.
+
+    Each stand-in reads the environment it is handed, as the real one
+    does.
 
     Returns:
         The planted default major.
@@ -85,31 +89,31 @@ def provisioned(_env: object) -> str:
         pgrx_env.RefusedError: PLANT_PROVISION is set.
 
     """
-    log(os.environ["PLANT_LOG"], "provision")
-    if os.environ.get("PLANT_PROVISION", "0") != "0":
+    log(env["PLANT_LOG"], "provision")
+    if env.get("PLANT_PROVISION", "0") != "0":
         raise pgrx_env.RefusedError
-    return os.environ.get("PLANT_DEFAULT", "")
+    return env.get("PLANT_DEFAULT", "")
 
 
-def corrected(_env: object) -> dict[str, str]:
-    """Stand in for pgrx_env.sdk: nothing to correct off a Mac.
+def corrected(env: Mapping[str, str]) -> dict[str, str]:
+    """Stand in for pgrx_env.sdk: a correction every compile carries.
 
     Returns:
-        No correction.
+        CFLAGS as handed in, with the SDK's marker.
 
     """
-    return {}
+    return {"CFLAGS": f"{env.get('CFLAGS', '')} -sdk"}
 
 
-def checked(majors: str, _env: object) -> None:
+def checked(majors: str, env: Mapping[str, str]) -> None:
     """Stand in for pgrx_env.icu_check (#1774): log, answer PLANT_ICU_CHECK.
 
     Raises:
         pgrx_env.RefusedError: PLANT_ICU_CHECK is set.
 
     """
-    log(os.environ["PLANT_LOG"] + ".icu", f"icu-check [{majors}]")
-    if os.environ.get("PLANT_ICU_CHECK", "0") != "0":
+    log(env["PLANT_LOG"] + ".icu", f"icu-check [{majors}]")
+    if env.get("PLANT_ICU_CHECK", "0") != "0":
         raise pgrx_env.RefusedError
 
 
@@ -182,6 +186,19 @@ def package(
     }
 
 
+def curled(path: str) -> str:
+    """Spell one sparse-index lookup the way the curl stub logs it.
+
+    Returns:
+        The log line.
+
+    """
+    return (
+        "curl --silent --output /dev/null --write-out %{http_code} --retry 3"
+        f" --max-time 30 {INDEX}/{path}"
+    )
+
+
 def judged(crate: str, *extra: str) -> str:
     """Spell one cargo-semver-checks call the way the stub logs it.
 
@@ -230,7 +247,7 @@ class Planted:
             "cargo-semver-checks": SEMVER_STUB,
         }.items():
             stub = bins / name
-            stub.write_text(body, encoding="utf-8")
+            stub.write_text(body)
             stub.chmod(0o755)
         belt_dir = self.plant_belt(self.tmp / "belt")
         self.index = self.tmp / "index"
@@ -252,14 +269,14 @@ class Planted:
     def git(self, *args: str) -> None:
         """Run git in the planted tree, scrubbed of the caller's git state."""
         subprocess.run(
-            [GIT, *args], cwd=self.tree, env=clean_env(env=self.make_env), check=True
+            ["git", *args], cwd=self.tree, env=clean_env(env=self.make_env), check=True
         )
 
     def plant(
         self, *packages: dict[str, object], index: dict[str, str] | None = None
     ) -> None:
         """Track a Cargo.toml, plant the metadata and the index answers."""
-        (self.tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        (self.tree / "Cargo.toml").write_text("[workspace]\n")
         self.git("add", "Cargo.toml")
         root = str(self.tree)
         metadata: dict[str, object] = {
@@ -267,10 +284,10 @@ class Planted:
             "workspace_members": [p["id"] for p in packages],
             "workspace_root": root,
         }
-        self.metadata.write_text(json.dumps(metadata), encoding="utf-8")
+        self.metadata.write_text(json.dumps(metadata))
         answers: dict[str, str] = index or {}
         for name, code in answers.items():
-            (self.index / name).write_text(code, encoding="utf-8")
+            (self.index / name).write_text(code)
 
     def run_helper(
         self, **env: str
@@ -294,7 +311,7 @@ class Planted:
         status = semver_audit.main([])
         out, err = self.capfd.readouterr()
         done = subprocess.CompletedProcess([], status, out, err)
-        return done, self.log.read_text(encoding="utf-8").splitlines()
+        return done, self.log.read_text().splitlines()
 
 
 @fixture
@@ -345,12 +362,14 @@ def test_ordinary_published_crate(planted: Planted) -> None:
     assert done.returncode == 0, done.stderr
     want = [
         "cargo metadata --no-deps --format-version 1 --locked",
-        f"curl {INDEX}/al/ph/alpha",
+        curled("al/ph/alpha"),
         judged("alpha"),
     ]
     assert log == want
     want = [f"{LABEL}: alpha: judged clean"]
     assert verdicts(done) == want
+    icu = Path(f"{planted.log}.icu").read_text().splitlines()
+    assert icu == ["||"], "no extension: no ICU check, no major's headers"
 
 
 def test_no_baseline_is_named_not_judged(planted: Planted) -> None:
@@ -359,7 +378,7 @@ def test_no_baseline_is_named_not_judged(planted: Planted) -> None:
     done, log = planted.run_helper()
     assert done.returncode == 0, done.stderr
     assert semver_calls(log) == list[str]()
-    assert f"curl {INDEX}/la/b-/lab-core" in log
+    assert curled("la/b-/lab-core") in log
     want = [f"{LABEL}: lab-core: no published baseline on crates.io, not judged"]
     assert verdicts(done) == want
 
@@ -372,7 +391,18 @@ def test_index_error_is_red_by_name(planted: Planted) -> None:
     assert semver_calls(log) == list[str]()
     want = [f"{LABEL}: alpha: could not read the crates.io index (HTTP 500)"]
     assert verdicts(done) == want
-    assert f"{LABEL}: red" in done.stderr
+    assert done.stderr == (
+        f"{LABEL}: red — every crate above was judged; fix the API or bump the major\n"
+    )
+
+
+def test_a_curl_that_writes_no_status_is_red(planted: Planted) -> None:
+    """Nothing written at all reads as curl's own no-answer, 000."""
+    planted.plant(package("alpha", str(planted.tree)), index={"alpha": ""})
+    done, _ = planted.run_helper()
+    assert done.returncode == 1
+    want = [f"{LABEL}: alpha: could not read the crates.io index (HTTP 000)"]
+    assert verdicts(done) == want
 
 
 def test_no_answer_is_red(planted: Planted) -> None:
@@ -408,7 +438,7 @@ def test_pgrx_crate_judged_per_major(planted: Planted) -> None:
     want = [
         "cargo metadata --no-deps --format-version 1 --locked",
         "provision",
-        f"curl {INDEX}/ed/tf/edtf-postgres",
+        curled("ed/tf/edtf-postgres"),
         *[at("edtf-postgres", m) for m in MAJORS],
     ]
     assert log == want
@@ -425,10 +455,10 @@ def test_each_major_compiles_with_its_own_icu_only(planted: Planted) -> None:
     planted.plant(package("ext", str(planted.tree), pgrx=True))
     done, _ = planted.run_helper(BINDGEN_EXTRA_CLANG_ARGS="parent-b", CFLAGS="parent-c")
     assert done.returncode == 0, done.stderr
-    icu = Path(f"{planted.log}.icu").read_text(encoding="utf-8").splitlines()
+    icu = Path(f"{planted.log}.icu").read_text().splitlines()
     want = [
         f"icu-check [{','.join(map(str, MAJORS))}]",
-        *[f"pg{m}|-Iicu-pg{m} parent-b|-Iicu-pg{m} parent-c" for m in MAJORS],
+        *[f"pg{m}|-Iicu-pg{m} parent-b|-Iicu-pg{m} parent-c -sdk" for m in MAJORS],
     ]
     assert icu == want
 
@@ -455,7 +485,6 @@ def test_pgrx_major_red_is_its_own_verdict(planted: Planted) -> None:
             '[[ " ${PLANT_RED:-} " != *" $3 "* ]] || exit 1',
             f'[[ "$*" != *"--features pg{RED_MAJOR}" ]] || exit 1',
         ),
-        encoding="utf-8",
     )
     done, log = planted.run_helper()
     assert done.returncode == 1
@@ -530,11 +559,11 @@ def test_one_red_among_three(planted: Planted) -> None:
     assert done.returncode == 1
     want = [
         "cargo metadata --no-deps --format-version 1 --locked",
-        f"curl {INDEX}/3/a/aaa",
+        curled("3/a/aaa"),
         judged("aaa"),
-        f"curl {INDEX}/2/bb",
+        curled("2/bb"),
         judged("bb"),
-        f"curl {INDEX}/1/c",
+        curled("1/c"),
         judged("c"),
     ]
     assert log == want
@@ -544,7 +573,9 @@ def test_one_red_among_three(planted: Planted) -> None:
         f"{LABEL}: c: judged clean",
     ]
     assert verdicts(done) == want
-    assert f"{LABEL}: red" in done.stderr
+    assert done.stderr == (
+        f"{LABEL}: red — every crate above was judged; fix the API or bump the major\n"
+    )
 
 
 def test_bin_only_crate_is_named_not_judged(planted: Planted) -> None:
@@ -606,7 +637,7 @@ def test_bin_only_among_judged_crates(planted: Planted) -> None:
     assert done.returncode == 0, done.stderr
     want = [judged("core"), judged("wasm")]
     assert semver_calls(log) == want
-    assert f"curl {INDEX}/3/c/cli" not in log
+    assert curled("3/c/cli") not in log
     want = [
         f"{LABEL}: core: judged clean",
         f"{LABEL}: cli: no library target, no API to judge, not judged",
@@ -619,7 +650,7 @@ def test_index_path_lowercases(planted: Planted) -> None:
     """The sparse index is keyed on the lowercased name."""
     planted.plant(package("Mixed_Case", str(planted.tree)))
     _, log = planted.run_helper()
-    assert f"curl {INDEX}/mi/xe/mixed_case" in log
+    assert curled("mi/xe/mixed_case") in log
 
 
 def test_no_cargo_toml_is_skipped_by_the_task(
@@ -630,7 +661,7 @@ def test_no_cargo_toml_is_skipped_by_the_task(
     The selection is the belt's (`belt selections`, #2295), so the belt
     starts; the command it guards never does.
     """
-    subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env())
     as_mise = task_run(LABEL)
     overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": str(support.tool("python3"))}
     done = subprocess.run(
@@ -639,7 +670,6 @@ def test_no_cargo_toml_is_skipped_by_the_task(
         env=env() | overrides | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert (done.returncode, done.stdout) == (
         0,
@@ -668,7 +698,7 @@ def test_unread_metadata_ends_with_cargos_status(planted: Planted) -> None:
     with pytest.raises(cargo_workspace.WorkspaceError) as failed:
         planted.run_helper()
     assert failed.value.status == 1
-    log = planted.log.read_text(encoding="utf-8").splitlines()
+    log = planted.log.read_text().splitlines()
     assert log == ["cargo metadata --no-deps --format-version 1 --locked"]
     assert not planted.capfd.readouterr().out
 
@@ -699,7 +729,7 @@ def test_default_major_without_icu_reds_ordinary_crates(planted: Planted) -> Non
         ),
     ]
     assert verdicts(done) == want
-    icu = Path(f"{planted.log}.icu").read_text(encoding="utf-8").splitlines()
+    icu = Path(f"{planted.log}.icu").read_text().splitlines()
     assert icu == ["icu-check [18]", f"icu-check [{','.join(map(str, MAJORS))}]"]
 
 
@@ -710,5 +740,49 @@ def test_an_ordinary_crate_is_judged_at_the_default_major(planted: Planted) -> N
     done, log = planted.run_helper(PLANT_DEFAULT="18")
     assert done.returncode == 0, done.stderr
     assert semver_calls(log)[0] == judged("zeta")
-    icu = Path(f"{planted.log}.icu").read_text(encoding="utf-8").splitlines()
-    assert icu[1] == "|-Iicu-pg18 |-Iicu-pg18 "
+    icu = Path(f"{planted.log}.icu").read_text().splitlines()
+    assert icu[1] == "|-Iicu-pg18 |-Iicu-pg18  -sdk"
+
+
+def test_an_ordinary_crate_alone_red_for_icu_reds_the_run(planted: Planted) -> None:
+    """No ICU headers at the default major: that crate's red is the exit's."""
+    root = str(planted.tree)
+    planted.plant(package("ext", root, publish=[], pgrx=True), package("zeta", root))
+    done, log = planted.run_helper(PLANT_DEFAULT="18", PLANT_ICU_CHECK="1")
+    assert done.returncode == 1
+    assert semver_calls(log) == list[str]()
+    want = [
+        f"{LABEL}: ext: publish = false, skipped",
+        (
+            f"{LABEL}: zeta: no ICU headers pinned for pg18, the workspace's"
+            " default major (above), red"
+        ),
+    ]
+    assert verdicts(done) == want
+
+
+def test_each_line_is_out_before_a_command_speaks(
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """A verdict line is flushed as it is said, so a tool's output follows it."""
+    out = flushed()
+    semver_audit.say("judging alpha")
+    assert out.at == [f"{LABEL}: judging alpha\n"]
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        semver_audit.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt semver-audit [-h]",
+        "",
+        "Judge each published crate's API against crates.io",
+    ]

@@ -122,7 +122,7 @@ class Postgres:
                 self.default = pgrx_env.provision(os.environ)
                 self.prepared = pgrx_env.sdk(os.environ)
             except pgrx_env.RefusedError:
-                self.provisioned = False
+                self.provisioned = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
         # A missing pin reds the ordinary crates and the extensions are
         # still judged.
         self.default_icu = not self.default or self.icu(self.default)
