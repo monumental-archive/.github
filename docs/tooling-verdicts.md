@@ -264,13 +264,15 @@ with `cargo metadata`'s `workspace_members` naming the population and
 the clippy book's `--no-deps` keeping a red dependency from failing the
 pass before its dependent is ever reached. The task prints the crates it
 linted and the crates that went red, in both directions, so a truncated
-run can never read as a whole one. On the iiif-server import branch that is 194 finding sites in one
-crate before and 470 across three after, with `iiif-server` and
+run can never read as a whole one. On the iiif-server import branch
+that is 194 finding sites in one crate before and 470 across three
+after, with `iiif-server` and
 `iiif-sources` linted for the first time; on the edtf branch the verdict
 is unchanged and the green line now names all five crates it covers.
 `fix:rust` mirrors the population — `--workspace` rather than the
-workspace's default members — but not the mechanism: `cargo fix` caps lint denials to warnings and says so in its
-own note, so one pass already reaches every crate (measured, both).
+workspace's default members — but not the mechanism: `cargo fix` caps
+lint denials to warnings and says so in its own note, so one pass
+already reaches every crate (measured, both).
 
 *Every workspace the tree tracks, not the root's alone* (#2004). The
 task decided a repository had Rust from its tracked `Cargo.toml` files
