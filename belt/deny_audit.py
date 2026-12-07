@@ -118,35 +118,23 @@ def main(argv: list[str]) -> int:
         prog="belt deny-audit",
         description="Judge each Rust workspace's advisories against the canon's VEX",
     ).parse_args(argv)
-    # The scan needs cargo, stele and the canon's decisions, and none
-    # needs another, so every one missing is said before the scan is
-    # refused (#2500); only the roots need cargo.
+    # The scan needs cargo and stele, and neither needs the other, so
+    # each one missing is said before the scan is refused (#2500); only
+    # the roots need cargo.
     no_cargo = shutil.which("cargo") is None
     if no_cargo:
         findings.finding("", NO_CARGO)
     no_stele = shutil.which("stele") is None
     if no_stele:
         findings.finding("", "stele missing from the belt")
-    vex = vex_dir()
-    no_vex = not vex.is_dir()
-    if no_vex:
-        findings.finding(
-            "",
-            f"{vex} is not a directory, so the org's triage decisions cannot be read",
-            [
-                (
-                    "the org belt did not arrive: CI sets MISE_GLOBAL_CONFIG_FILE,"
-                    " locally run: lefthook run post-checkout"
-                )
-            ],
-        )
     if no_cargo:
         return 1
     roots = rust_workspaces.resolved()
     if roots == []:
         findings.finding("", NO_MANIFEST)
-    if no_stele or no_vex or not roots:
+    if no_stele or not roots:
         return 1
+    vex = vex_dir()
     status = 0
     with tempfile.TemporaryDirectory() as scratch:
         scan = Path(scratch) / "scan.json"  # pragma: no mutate -- only stele reads it

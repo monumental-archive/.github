@@ -5,10 +5,11 @@ with nothing written in the tree, a finding is actionlint's report and
 then the one finding naming the fix, both `-ignore` patterns reach
 actionlint (the `$/` self-reference and the ubuntu-26.04 label pass), no
 workflow named, a runner label near the ignored one still red (the
-ignore is anchored), ORG_CANON_DIR empty or unset, no actionlint on PATH,
-and the help. A stand-in actionlint holds what the helper hands it:
-SHELLCHECK_OPTS, its own flags kept, naming a directory whose one
-entry is the `.org-canon` link to the canon tree. The shellcheck that
+ignore is anchored), no actionlint on PATH, and the help. A stand-in
+actionlint holds what the helper hands it: SHELLCHECK_OPTS, its own
+flags kept, naming a directory whose one entry is the `.org-canon` link
+to the canon tree, belt/tree.py's `ROOT`, which one row plants on the
+module to show ORG_CANON_DIR is not read (#2638). The shellcheck that
 link serves is held end to end by tests/test_action_lints.py; the
 untracked-file rows by tests/test_workflow_files.py.
 
@@ -21,13 +22,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import actions_lint
+from belt import actions_lint, tree
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from tests import support
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:actions"
@@ -42,8 +44,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-BELT = support.MISE
-CANON_DIR = BELT.parent
 CLEAN = (
     "name: clean\non: push\npermissions: {}\njobs:\n  a:\n"
     "    runs-on: ubuntu-26.04\n    steps:\n"
@@ -96,9 +96,24 @@ class ActionsLint:
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
         """Set the task's world in the planted tree."""
-        for name, value in ({"ORG_CANON_DIR": str(CANON_DIR)} | env).items():
+        for name, value in env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)
+
+    def recorder(self, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """Put the stand-in actionlint first on PATH.
+
+        Returns:
+            The directory it records in.
+
+        """
+        recorded = self.tree / "recorded"
+        recorded.mkdir()
+        stub = recorded / "actionlint"
+        stub.write_text(RECORDER)
+        stub.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{recorded}{os.pathsep}{os.environ['PATH']}")
+        return recorded
 
 
 @fixture
@@ -186,46 +201,6 @@ def test_no_workflow_is_a_usage_error(
     assert err.splitlines()[-1] == error
 
 
-def test_no_canon_tree_is_refused(
-    actions_lint_state: ActionsLint,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """No ORG_CANON_DIR: exit 2, named."""
-    rel = actions_lint_state.plant(CLEAN)
-    actions_lint_state.enter(monkeypatch, ORG_CANON_DIR="")
-    status = actions_lint.main([rel])
-    _out, err = capfd.readouterr()
-    assert status == actions_lint.EXIT_ERROR
-    refused: list[str] = [
-        (
-            "lint:actions: ORG_CANON_DIR is unset — no canon tree for"
-            " shellcheck to follow"
-        )
-    ]
-    assert err.splitlines() == refused
-
-
-def test_an_unset_canon_tree_is_refused(
-    actions_lint_state: ActionsLint,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """ORG_CANON_DIR absent, not only empty: exit 2, named."""
-    rel = actions_lint_state.plant(CLEAN)
-    actions_lint_state.enter(monkeypatch)
-    monkeypatch.delenv("ORG_CANON_DIR")
-    status = actions_lint.main([rel])
-    _out, err = capfd.readouterr()
-    assert (status, err) == (
-        actions_lint.EXIT_ERROR,
-        (
-            "lint:actions: ORG_CANON_DIR is unset — no canon tree for shellcheck"
-            " to follow\n"
-        ),
-    )
-
-
 @pytest.mark.parametrize(
     ("given", "prefix"),
     [
@@ -242,17 +217,12 @@ def test_shellcheck_is_pointed_at_the_canon_link(
 ) -> None:
     """SHELLCHECK_OPTS keeps its own flags, then names the link's directory."""
     rel = actions_lint_state.plant(CLEAN)
-    recorded = actions_lint_state.tree / "recorded"
-    recorded.mkdir()
-    stub = recorded / "actionlint"
-    stub.write_text(RECORDER)
-    stub.chmod(0o755)
+    recorded = actions_lint_state.recorder(monkeypatch)
     actions_lint_state.enter(monkeypatch, RECORDED=str(recorded))
     if given is None:
         monkeypatch.delenv("SHELLCHECK_OPTS", raising=False)
     else:
         monkeypatch.setenv("SHELLCHECK_OPTS", given)
-    monkeypatch.setenv("PATH", f"{recorded}{os.pathsep}{os.environ['PATH']}")
     status = actions_lint.main([rel])
     assert (status, capfd.readouterr()) == (0, ("", ""))
     opts = (recorded / "opts").read_text()
@@ -260,7 +230,31 @@ def test_shellcheck_is_pointed_at_the_canon_link(
     assert (head, src.startswith("/"), src.endswith("\n")) == (prefix, True, True)
     names = (recorded / "names").read_text()
     link = (recorded / "link").read_text()
-    assert (names, link) == (".org-canon\n", f"{CANON_DIR}\n")
+    assert (names, link) == (".org-canon\n", f"{tree.ROOT}\n")
+
+
+def test_the_variable_is_not_read(
+    actions_lint_state: ActionsLint,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """ORG_BELT_DIR and ORG_CANON_DIR naming an empty tree: the planted one."""
+    rel = actions_lint_state.plant(CLEAN)
+    recorded = actions_lint_state.recorder(monkeypatch)
+    canon = actions_lint_state.tree / "canon"
+    empty = actions_lint_state.tree / "empty"
+    canon.mkdir()
+    empty.mkdir()
+    monkeypatch.setattr(actions_lint, "ROOT", canon)
+    actions_lint_state.enter(
+        monkeypatch,
+        RECORDED=str(recorded),
+        ORG_BELT_DIR=str(empty),
+        ORG_CANON_DIR=str(empty),
+    )
+    status = actions_lint.main([rel])
+    assert (status, capfd.readouterr()) == (0, ("", ""))
+    assert (recorded / "link").read_text() == f"{canon}\n"
 
 
 def test_no_actionlint_is_refused(
@@ -271,7 +265,7 @@ def test_no_actionlint_is_refused(
 ) -> None:
     """Actionlint not found: exit 2, named, never a pass."""
     rel = actions_lint_state.plant(CLEAN)
-    environ = env(MISE_TASK_NAME=TASK, ORG_FINDINGS="", ORG_CANON_DIR=str(CANON_DIR))
+    environ = env(MISE_TASK_NAME=TASK, ORG_FINDINGS="")
     for name, value in environ.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", str(actions_lint_state.tree / "nothing"))

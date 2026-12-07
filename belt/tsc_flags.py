@@ -11,7 +11,7 @@ a strictness option a toolchain bump adds cannot go unenforced unseen.
 tsc missing from the belt is a red (belt/tsconfig.py's). Unconditional:
 it checks the org's config, not a repository's code.
 
-Usage: belt tsc-flags --flags <tsc-flags.txt>
+Usage: belt tsc-flags
 """
 
 from __future__ import annotations
@@ -19,19 +19,17 @@ from __future__ import annotations
 import argparse
 import re
 import subprocess
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import decoded, findings, tsconfig, typed_std, types_lint
+from belt.tree import MISE
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 TASK = "lint:tsc-flags"
 SECTION = "### Type Checking"
 ADJUDICATED = re.compile(r"# adjudicated: ([a-zA-Z]*) ")
-
-
-class Args(argparse.Namespace):
-    """The parsed command line, typed."""
-
-    flags: Path
 
 
 def ruled(path: Path) -> set[str]:
@@ -76,11 +74,7 @@ def main(argv: list[str]) -> int:
         prog="belt tsc-flags",
         description="every type-checking option of the pinned tsc is ruled",
     )
-    parser.add_argument("--flags", type=Path, required=True)
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
+    parser.parse_args(argv)
 
     if not tsconfig.installed():
         return 1
@@ -96,7 +90,7 @@ def main(argv: list[str]) -> int:
         text=True,
         check=True,
     ).stdout
-    unruled = sorted(booleans(have) - ruled(args.flags))
+    unruled = sorted(booleans(have) - ruled(MISE / "tsc-flags.txt"))
     if unruled:
         findings.finding(
             "",

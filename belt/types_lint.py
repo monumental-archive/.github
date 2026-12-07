@@ -38,7 +38,7 @@ them beside a program of its own is tsc's red under the org's
 `--noEmit` (TS6306, TS6310), and a solution config (`files: []`)
 checks nothing while each project it names is checked on its own.
 
-Usage: belt types-lint --flags <tsc-flags.txt>
+Usage: belt types-lint
 """
 
 from __future__ import annotations
@@ -51,6 +51,7 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, findings, tracked, tsconfig
+from belt.tree import MISE
 
 TASK = "lint:types"
 SOURCES = (":!vendor/**", "*.ts", "*.tsx", "*.mts", "*.cts")
@@ -58,12 +59,6 @@ MANIFESTS = ("package.json", "*/package.json")
 NOCHECK = re.compile(rb"@ts-nocheck")
 # A directive with nothing after it but whitespace: no reason written.
 BARE = re.compile(rb"@ts-expect-error\s*$")
-
-
-class Args(argparse.Namespace):
-    """The parsed command line, typed."""
-
-    flags: Path
 
 
 def flag_words(text: str) -> list[str]:
@@ -211,11 +206,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt types-lint", description="the org's TypeScript type check"
     )
-    parser.add_argument("--flags", type=Path, required=True)
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
+    parser.parse_args(argv)
 
     sources = tracked.tracked(*SOURCES)
     if not sources:
@@ -242,7 +233,7 @@ def main(argv: list[str]) -> int:
     # tsc reads a project, and resolves each dependency's types.
     if not configs or not compiler or missing:
         return 1
-    flags = flag_words(decoded.load_text(args.flags.read_bytes()))
+    flags = flag_words(decoded.load_text((MISE / "tsc-flags.txt").read_bytes()))
     status, seen = check(configs, flags)
     if status:
         return status

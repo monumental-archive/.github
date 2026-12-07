@@ -22,7 +22,8 @@ Imported, never run; stdlib only.
 import shutil
 import subprocess
 
-from belt import findings, rust_task
+from belt import findings
+from belt.tree import MISE
 
 # The project's directory in the belt, and its venv's interpreter.
 PROJECT = "pytest"
@@ -67,7 +68,7 @@ def python(label: str) -> str:
     if shutil.which("uv") is None:
         msg = "uv missing — the belt pins aqua:astral-sh/uv; run: mise install"
         raise findings.RefusedError(msg, subject=leg(label))
-    project = rust_task.belt() / PROJECT
+    project = MISE / PROJECT
     done = subprocess.run(
         [
             "uv",

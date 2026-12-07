@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from belt import deny_audit
+from belt.deny_lint import NO_CARGO
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -293,32 +294,40 @@ def test_no_lock_prints_the_skip_line(
     )
 
 
-def test_no_vex_directory_is_red_by_name(audit_deny: AuditDeny) -> None:
-    """The canon's decisions did not arrive: red before any scan."""
+def test_no_vex_directory_is_stele_s_refusal(audit_deny: AuditDeny) -> None:
+    """The belt's tree without security/vex: stele is handed it and refuses.
+
+    The directory is the canon's own, so the command does not look for
+    it; a tree without one is stele's to refuse, in stele's words.
+    """
     audit_deny.plant()
-    (audit_deny.canon / "security" / "vex").rmdir()
-    done, calls = audit_deny.audit()
-    assert done.returncode == 1
     vex = audit_deny.canon / "security" / "vex"
+    vex.rmdir()
+    refusal = {
+        "subject": "Cargo.lock",
+        "assertion": "advisories",
+        "detail": f"cannot read decisions: {vex}",
+    }
+    done, calls = audit_deny.audit(rc=4, verdict="CANNOT_JUDGE", found=[refusal])
+    assert done.returncode == 1
+    args = stele_call(calls).split(" ")
+    assert args[args.index("--vex") + 1] == str(vex)
+    assert done.stdout == f"{TASK}: stele: CANNOT_JUDGE\n"
     assert done.stderr == (
-        f"{TASK}: {vex} is not a directory,"
-        " so the org's triage decisions cannot be read\n"
-        "  the org belt did not arrive: CI sets MISE_GLOBAL_CONFIG_FILE,"
-        " locally run: lefthook run post-checkout\n"
+        f"{TASK}: Cargo.lock: advisories: cannot read decisions: {vex}\n"
     )
-    assert len(calls) == 0, calls
 
 
 def test_every_missing_input_is_said(audit_deny: AuditDeny) -> None:
-    """No stele and no security/vex/: both are said, then red once."""
+    """No cargo and no stele: both are said, then red once."""
     audit_deny.plant()
+    (audit_deny.bin / "cargo").unlink()
     (audit_deny.bin / "stele").unlink()
-    vex = audit_deny.canon / "security" / "vex"
-    vex.rmdir()
     done, calls = audit_deny.audit()
-    assert done.returncode == 1
-    assert f"{TASK}: stele missing from the belt\n" in done.stderr
-    assert f"{TASK}: {vex} is not a directory," in done.stderr
+    assert (done.returncode, done.stderr) == (
+        1,
+        f"{TASK}: {NO_CARGO}\n{TASK}: stele missing from the belt\n",
+    )
     assert len(calls) == 0, calls
 
 

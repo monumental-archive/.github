@@ -76,6 +76,7 @@ from belt.decoded import (
     load_json,
 )
 from belt.tracked import tracked
+from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -122,9 +123,6 @@ LITERAL = str.maketrans({c: f"\\{c}" for c in "\\*?[]{}!"})
 class Args(argparse.Namespace):
     """The parsed command line, typed."""
 
-    org: Path
-    domains: Path
-    nursery: Path
     out: Path
     declaration: Path = Path("biome.json")
 
@@ -487,8 +485,8 @@ def run(
 
     """
     try:
-        domains = read_domains(args.domains)
-        nursery = read_nursery(args.nursery)
+        domains = read_domains(MISE / "biome-domains.tsv")
+        nursery = read_nursery(MISE / "biome-nursery-domains.tsv")
     except biome_domains.TableError as bad:
         findings.finding("", str(bad))
         return 1
@@ -515,15 +513,16 @@ def run(
             [str(bad)],
             "it is tsc --showConfig's own output; re-run the task",
         )
+    delivered = MISE / "biome-org.json"
     try:
         org = as_object(
-            load_json(args.org.read_bytes()),
+            load_json(delivered.read_bytes()),
             "the document",
         )
         config, silenced = generate(org, claimed, domains, nursery, resolved)
     except UndecodableError as bad:
         return complain(
-            f"{args.org} cannot be read",
+            f"{delivered} cannot be read",
             [str(bad)],
             "it is the belt's delivered config; restore it from the canon",
         )

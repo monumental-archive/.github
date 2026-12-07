@@ -34,7 +34,7 @@ not of the shape read here is a finding rather than a zero, and a
 report that is no JSON document is a finding naming why. On a red
 the human report is printed by a second `biome ci`.
 
-Usage: belt biome {lint,fix} --org F --domains F --nursery F
+Usage: belt biome {lint,fix}
 """
 
 from __future__ import annotations
@@ -61,9 +61,6 @@ class Args(argparse.Namespace):
     """The parsed command line, typed."""
 
     mode: str
-    org: Path
-    domains: Path
-    nursery: Path
 
 
 def refused(task: str, paths: list[str]) -> bool:
@@ -227,9 +224,6 @@ def main(argv: list[str]) -> int:
         prog="belt biome", description="biome against the org's generated config"
     )
     parser.add_argument("mode", choices=("lint", "fix"))
-    parser.add_argument("--org", type=Path, required=True)
-    parser.add_argument("--domains", type=Path, required=True)
-    parser.add_argument("--nursery", type=Path, required=True)
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
@@ -243,9 +237,6 @@ def main(argv: list[str]) -> int:
     if refused(task, paths):
         return 1
     generator = biome_config.Args()
-    generator.org = args.org
-    generator.domains = args.domains
-    generator.nursery = args.nursery
     generator.out = Path(GENERATED)
     try:
         status = biome_config.write_config(generator)

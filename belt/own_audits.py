@@ -50,18 +50,17 @@ green or there is none, 1 on a red task or a refusal.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import decoded, findings, mise_tasks
+from belt.tree import MISE
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 NAME = "audit"
 PREFIX = "audit:"
-NO_BELT = (
-    "ORG_BELT_DIR unset — no belt"
-    " (CI: MISE_GLOBAL_CONFIG_FILE; local: lefthook run post-checkout)"
-)
 
 
 def belt_audits(config: Path) -> set[str] | None:
@@ -140,11 +139,7 @@ def tasks() -> list[str] | None:
         finding when they cannot be enumerated.
 
     """
-    belt_dir = os.environ.get("ORG_BELT_DIR")
-    if not belt_dir:
-        findings.finding("", NO_BELT)
-        return None
-    belt = belt_audits(Path(belt_dir) / "config.toml")
+    belt = belt_audits(MISE / "config.toml")
     if belt is None:
         return None
     every = listed()

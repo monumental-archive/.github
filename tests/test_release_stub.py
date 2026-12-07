@@ -55,10 +55,6 @@ UNANSWERED = (
     rf"^git could not say whether {re.escape(RELEASE)} is tracked \(exit 128\):"
     " fatal: not a git repository"
 )
-NO_BELT = (
-    "lint:release-stub: ORG_CANON_DIR unset — no belt"
-    " (CI: MISE_GLOBAL_CONFIG_FILE; local: lefthook run post-checkout)"
-)
 
 
 def broken(*faults: str) -> list[str]:
@@ -395,18 +391,6 @@ def test_git_that_cannot_answer_is_an_error(tree: Tree) -> None:
     with pytest.raises(tracked.GitUnanswerableError, match=UNANSWERED):
         tree.judged(tracked=False)
     assert tree.capfd.readouterr() == ("", "")
-
-
-def test_an_unreadable_identity_is_refused(
-    tree: Tree, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No canon tree to read the identity from: identity's refusal, exit 1."""
-    tree.versioned()
-    monkeypatch.delenv("ORG_CANON_DIR")
-    status, out, err = tree.judged()
-    assert status == release_stub.EXIT_RED
-    assert out == []
-    assert err == [NO_BELT]
 
 
 def test_an_argument_is_a_usage_error(tree: Tree) -> None:

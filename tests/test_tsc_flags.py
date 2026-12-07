@@ -15,14 +15,12 @@ import pytest
 
 from belt import tsc_flags
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
 TASK = "lint:tsc-flags"
-FLAGS = support.MISE / "tsc-flags.txt"
 # A `tsc --all` with a boolean to rule in each place the reader must
 # look, and every kind of line it must pass over.
 HELP = """\
@@ -74,11 +72,11 @@ REMEDY = (
 @fixture
 def stand_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]
-) -> Callable[[str], Path]:
+) -> Callable[[str], None]:
     """Put a stand-in tsc on PATH that prints `HELP` for `--all`.
 
     Returns:
-        A function that writes the rulings file and returns its path.
+        A function that writes the rulings file as the module's MISE's.
 
     """
     as_task(TASK)
@@ -92,10 +90,9 @@ def stand_in(
     (stubs / "tsc").chmod(0o755)
     monkeypatch.setenv("PATH", str(stubs))
 
-    def written(text: str) -> Path:
-        path = tmp_path / "tsc-flags.txt"
-        path.write_text(text)
-        return path
+    def written(text: str) -> None:
+        (tmp_path / "tsc-flags.txt").write_text(text)
+        monkeypatch.setattr(tsc_flags, "MISE", tmp_path)
 
     return written
 
@@ -109,7 +106,7 @@ def test_tsc_missing_is_a_finding(
     """Named before the rulings are read."""
     as_task(TASK)
     monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
-    status = tsc_flags.main(["--flags", str(tmp_path / "absent.txt")])
+    status = tsc_flags.main([])
     assert (status, *capfd.readouterr()) == (
         1,
         "",
@@ -118,10 +115,11 @@ def test_tsc_missing_is_a_finding(
 
 
 def test_an_unruled_option_is_named(
-    stand_in: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
+    stand_in: Callable[[str], None], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Only a type-checking boolean neither passed nor adjudicated."""
-    status = tsc_flags.main(["--flags", str(stand_in(RULINGS))])
+    stand_in(RULINGS)
+    status = tsc_flags.main([])
     assert (status, *capfd.readouterr()) == (
         1,
         "",
@@ -131,10 +129,11 @@ def test_an_unruled_option_is_named(
 
 
 def test_unruled_options_are_named_in_order(
-    stand_in: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
+    stand_in: Callable[[str], None], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An empty rulings file leaves every type-checking boolean, sorted."""
-    status = tsc_flags.main(["--flags", str(stand_in(""))])
+    stand_in("")
+    status = tsc_flags.main([])
     assert (status, *capfd.readouterr()) == (
         1,
         "",
@@ -145,11 +144,11 @@ def test_unruled_options_are_named_in_order(
 
 
 def test_every_option_ruled_passes(
-    stand_in: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
+    stand_in: Callable[[str], None], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A flag with an argument is passed; an adjudicated line is ruled."""
-    path = stand_in(RULINGS + "--unruledDial\n")
-    status = tsc_flags.main(["--flags", str(path)])
+    stand_in(RULINGS + "--unruledDial\n")
+    status = tsc_flags.main([])
     assert (status, *capfd.readouterr()) == (
         0,
         f"{TASK}: every type-checking option of Version 9.9.9 is passed or ruled\n",
@@ -171,7 +170,7 @@ def test_the_belt_tsc_is_ruled_by_the_delivered_file(
 ) -> None:
     """The gate's own check: the pinned compiler against the org's file."""
     as_task(TASK)
-    status = tsc_flags.main(["--flags", str(FLAGS)])
+    status = tsc_flags.main([])
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert re.fullmatch(
@@ -183,12 +182,12 @@ def test_the_belt_tsc_is_ruled_by_the_delivered_file(
 @pytest.mark.parametrize("failing", ["--version", "--all"])
 def test_a_tsc_that_fails_ends_the_run(
     failing: str,
-    stand_in: Callable[[str], Path],
+    stand_in: Callable[[str], None],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A tsc exiting 1 on either question: its error, never a verdict on nothing."""
-    flags = stand_in(RULINGS)
+    stand_in(RULINGS)
     stubs = tmp_path / "failing"
     stubs.mkdir()
     (stubs / "tsc").write_text(
@@ -199,20 +198,21 @@ def test_a_tsc_that_fails_ends_the_run(
     (stubs / "tsc").chmod(0o755)
     monkeypatch.setenv("PATH", str(stubs))
     with pytest.raises(subprocess.CalledProcessError) as ended:
-        tsc_flags.main(["--flags", str(flags)])
+        tsc_flags.main([])
     argv = ["tsc", failing]
     assert str(ended.value) == f"Command {argv!r} returned non-zero exit status 1."
 
 
-def test_no_flags_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
-    """No --flags: argparse's exit 2 and its error."""
+def test_a_flags_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """--flags: argparse's exit 2, usage and error; the file is the belt's (#2681)."""
     with pytest.raises(SystemExit) as ended:
-        tsc_flags.main([])
+        tsc_flags.main(["--flags", "x"])
     out, err = capfd.readouterr()
     assert (ended.value.code, out) == (2, "")
-    assert err.splitlines()[-1] == (
-        "belt tsc-flags: error: the following arguments are required: --flags"
-    )
+    assert err.splitlines() == [
+        "usage: belt tsc-flags [-h]",
+        "belt tsc-flags: error: unrecognized arguments: --flags x",
+    ]
 
 
 def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
@@ -223,7 +223,7 @@ def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     assert (ended.value.code, err) == (0, "")
     said = [" ".join(line.split()) for line in out.splitlines()]
     assert said[:3] == [
-        "usage: belt tsc-flags [-h] --flags FLAGS",
+        "usage: belt tsc-flags [-h]",
         "",
         "every type-checking option of the pinned tsc is ruled",
     ]

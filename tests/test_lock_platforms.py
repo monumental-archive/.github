@@ -37,7 +37,6 @@ REFUSED = 2
 
 CANON = support.CANON
 BELT = CANON / "mise"
-DEFAULTS = CANON / ".github" / "workflows" / "publish.yml"
 
 NAME = "lint:lock-platforms"
 STUB_PATH = ".github/workflows/publish.yml"
@@ -162,10 +161,6 @@ def plant(
         subprocess.run(["git", "add", "--", *files], cwd=root, env=environ, check=True)
 
 
-# What the task body hands the helper when the tree holds both files.
-CHECK = ["--defaults", str(DEFAULTS), "--config", "mise.toml", "--lock", "mise.lock"]
-
-
 class Checked(Protocol):
     """What the `checked` fixture hands a row."""
 
@@ -182,10 +177,8 @@ def checked(
 ) -> Checked:
     """Plant a tree and pipe its listing, as the task body does (#1697).
 
-    The body finds the tree's config and lock and pipes its tracked
-    workflows to the helper; the rows' trees always hold `mise.toml` and
-    `mise.lock`, so the call names them (`CHECK`) and reads the same
-    listing.
+    The body pipes the tree's tracked workflows to the helper, which
+    finds the tree's config and lock itself.
 
     Returns:
         A function that plants `files` (and `untracked`) and steps in.
@@ -240,7 +233,7 @@ def assert_red(
 ) -> None:
     """Assert exit 1 with exactly `message` on stderr."""
     checked(files)
-    status = lock_platforms.main(CHECK)
+    status = lock_platforms.main([])
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err == message
@@ -257,7 +250,7 @@ def assert_out(
 ) -> None:
     """Assert exit 0 with exactly one stdout line and no stderr."""
     checked(files, **kw)
-    status = lock_platforms.main(CHECK)
+    status = lock_platforms.main([])
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out == f"{NAME}: {line}\n"
@@ -507,7 +500,7 @@ def assert_refused(
 ) -> None:
     """Assert exit 2 and the refusal naming `detail`, with its remedy."""
     checked(files)
-    status = lock_platforms.main(CHECK)
+    status = lock_platforms.main([])
     out, err = capfd.readouterr()
     assert (status, out) == (REFUSED, "")
     assert err == (
@@ -614,7 +607,7 @@ def test_every_default_target_maps(
     lock = entry("node", "26.5.1", ("windows-x64",))
     both = stub("      classes: rust-binary,go-binary\n")
     checked(tree(lock=lock, stub=both))
-    status = lock_platforms.main(CHECK)
+    status = lock_platforms.main([])
     err = capfd.readouterr().err
     assert status == 1, err
     for key in ALL.split(","):
@@ -683,7 +676,7 @@ def located(
     """Plant a tree for the helper to find its files in, as the body does.
 
     Returns:
-        A function that plants `files` and steps in, no --config given.
+        A function that plants `files` and steps in.
 
     """
     made = itertools.count()
@@ -711,7 +704,7 @@ def assert_skip(
 ) -> None:
     """Assert a skip, said on stdout, with nothing on stderr."""
     located(files)
-    status = lock_platforms.main(["--defaults", str(DEFAULTS)])
+    status = lock_platforms.main([])
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out == f"{NAME}: {line}\n"
@@ -782,7 +775,7 @@ def test_a_found_lock_is_named_in_the_red(
         "mise/mise.lock": LOCK,
     }
     located(files)
-    status = lock_platforms.main(["--defaults", str(DEFAULTS)])
+    status = lock_platforms.main([])
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err == RED.replace("mise.lock", "mise/mise.lock", 1)
@@ -1140,7 +1133,7 @@ def test_a_config_it_cannot_read_ends_2_in_process(
 ) -> None:
     """The refusal's status is the helper's own."""
     checked(tree(config="tools = 1\n"))
-    assert lock_platforms.main(CHECK) == REFUSED
+    assert lock_platforms.main([]) == REFUSED
     assert capfd.readouterr().err == (
         f"{NAME}: cannot read mise.toml — tools is not an object\n"
         "  a file this cannot read is not one it may pass\n"
@@ -1173,40 +1166,19 @@ def test_a_publish_call_with_no_classes_skips(
     )
 
 
-def test_the_given_files_are_read_wherever_they_are(
-    capfd: pytest.CaptureFixture[str], checked: Checked
-) -> None:
-    """--config and --lock name files no lookup would find."""
-    checked({"tools.toml": CONFIG, "tools.lock": LOCK, STUB_PATH: RUST_BINARY})
-    argv = ["--defaults", str(DEFAULTS), "--config", "tools.toml"]
-    status = lock_platforms.main([*argv, "--lock", "tools.lock"])
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert err == RED.replace("mise.lock", "tools.lock", 1)
-
-
-def test_a_config_alone_is_not_enough_to_skip_the_lookup(
-    capfd: pytest.CaptureFixture[str], checked: Checked
-) -> None:
-    """--config without --lock: the tree's pair is found and read."""
-    checked(tree())
-    status = lock_platforms.main(["--defaults", str(DEFAULTS), "--config", "x.toml"])
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (1, "", RED)
-
-
-def test_the_defaults_are_required(
+def test_an_argument_is_a_usage_error(
     capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No --defaults: argparse's usage error, never a guess."""
+    """--defaults: argparse's usage error; the package reads its own (#2681)."""
     monkeypatch.setenv("PYTHON_COLORS", "0")
     with pytest.raises(SystemExit) as ended:
-        lock_platforms.main([])
+        lock_platforms.main(["--defaults", "x"])
     out, err = capfd.readouterr()
     assert (ended.value.code, out) == (2, "")
-    assert err.splitlines()[-1] == (
-        "belt lock-platforms: error: the following arguments are required: --defaults"
-    )
+    assert err.splitlines() == [
+        "usage: belt lock-platforms [-h]",
+        "belt lock-platforms: error: unrecognized arguments: --defaults x",
+    ]
 
 
 def test_help_names_the_command(
@@ -1220,10 +1192,7 @@ def test_help_names_the_command(
         lock_platforms.main(["--help"])
     out, err = capfd.readouterr()
     assert (ended.value.code, err) == (0, "")
-    assert out.splitlines()[0] == (
-        "usage: belt lock-platforms [-h] --defaults DEFAULTS [--config CONFIG]"
-        " [--lock LOCK]"
-    )
+    assert out.splitlines()[0] == "usage: belt lock-platforms [-h]"
 
 
 def test_the_lookup_asks_the_tree_not_the_environments_git(
@@ -1239,6 +1208,6 @@ def test_the_lookup_asks_the_tree_not_the_environments_git(
     plant(other, {}, {}, env=env)
     located({STUB_PATH: RUST_BINARY, "mise.toml": CONFIG, "mise.lock": LOCK})
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    status = lock_platforms.main(["--defaults", str(DEFAULTS)])
+    status = lock_platforms.main([])
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", RED)

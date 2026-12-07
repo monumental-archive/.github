@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_scheduled
+from belt import audit_scheduled, identity
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -128,7 +128,6 @@ class Helper:
         )
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
-        monkeypatch.setenv("ORG_BELT_DIR", str(BELT))
         monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
         monkeypatch.chdir(self.tree)
 
@@ -320,7 +319,7 @@ def test_own_tasks_need_the_identity(
     """Own tasks and workflows, no identity to name the canon by: red."""
     rel = helper_state.plant("a.yml", "run: mise run audit:custom\n")
     helper_state.enter(monkeypatch, "audit:custom")
-    monkeypatch.setenv("ORG_CANON_DIR", str(helper_state.tmp))
+    monkeypatch.setattr(identity, "ROOT", helper_state.tmp)
     status = audit_scheduled.main([rel])
     out, err = capfd.readouterr()
     assert (status, out) == (audit_scheduled.EXIT_RED, "")
@@ -415,7 +414,7 @@ def test_no_own_task_never_asks_for_the_canon(
     """Workflows and no own task: the identity is never read, so none is owed."""
     rel = helper_state.plant("a.yml", "run: true\n")
     helper_state.enter(monkeypatch)
-    monkeypatch.setenv("ORG_CANON_DIR", str(helper_state.tmp))
+    monkeypatch.setattr(identity, "ROOT", helper_state.tmp)
     status = audit_scheduled.main([rel])
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")

@@ -2,7 +2,7 @@
 
     belt identity FIELD
 
-prints one field of `${ORG_CANON_DIR}/security/identity.toml`. A task
+prints one field of the canon tree's `security/identity.toml`. A task
 whose correctness depends on a canon fact (the canon's own
 coordinates, the trusted signer ref, the shield endpoints) reads it
 here, from a body as `"$(… belt identity owner)"` and from the package
@@ -16,15 +16,13 @@ refusal is a finding, and the status is 1.
 """
 
 import argparse
-import os
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import decoded, findings
+from belt.tree import ROOT
 
-NO_BELT = (
-    "ORG_CANON_DIR unset — no belt"
-    " (CI: MISE_GLOBAL_CONFIG_FILE; local: lefthook run post-checkout)"
-)
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class IdentityError(Exception):
@@ -35,31 +33,22 @@ def declaration(canon: Path | None = None) -> Path:
     """Name the declaration in a canon tree.
 
     Returns:
-        `<canon>/security/identity.toml`, the tree ORG_CANON_DIR states
-        unless one is handed in.
-
-    Raises:
-        IdentityError: no tree handed in, and ORG_CANON_DIR is unset or
-            empty.
+        `<canon>/security/identity.toml`, belt/tree.py's `ROOT` unless a
+        tree is handed in.
 
     """
-    if canon is None:
-        stated = os.environ.get("ORG_CANON_DIR")
-        if not stated:
-            raise IdentityError(NO_BELT)
-        canon = Path(stated)
-    return canon / "security" / "identity.toml"
+    return (ROOT if canon is None else canon) / "security" / "identity.toml"
 
 
 def field(name: str, canon: Path | None = None) -> str:
-    """Read one field of the declaration, in `canon` or ORG_CANON_DIR's tree.
+    """Read one field of the declaration, in `canon` or the package's tree.
 
     Returns:
         The field's value.
 
     Raises:
-        IdentityError: no belt, no declaration, a declaration that is
-            not TOML, or no string under the name.
+        IdentityError: no declaration, a declaration that is not TOML,
+            or no string under the name.
 
     """
     path = declaration(canon)

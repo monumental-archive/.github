@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import bestpractices_lint, decoded, identity
+from belt import bestpractices_lint, decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -122,10 +122,9 @@ def kept(criterion: str) -> str:
 
 
 @fixture
-def _task(as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run every row as the task does, recording no finding, in the canon."""
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding."""
     as_task(TASK)
-    monkeypatch.setenv("ORG_CANON_DIR", str(support.CANON))
 
 
 pytestmark = pytest.mark.usefixtures("_task")
@@ -437,13 +436,6 @@ def test_one_red_file_reds_the_run(tree: Tree) -> None:
     status, out, err = tree.judged(good, bad)
     assert (status, out) == (1, [])
     assert err == ["lint:bestpractices: .bestpractices.json is not a JSON object"]
-
-
-def test_no_identity_is_refused(tree: Tree) -> None:
-    """With no canon to read the identity from, nothing is judged."""
-    path = tree.plant(STUB)
-    tree.monkeypatch.delenv("ORG_CANON_DIR")
-    assert tree.judged(path) == (1, [], [f"lint:bestpractices: {identity.NO_BELT}"])
 
 
 def test_no_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:

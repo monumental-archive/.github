@@ -774,7 +774,6 @@ def canon(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_bytes((TREE / name).read_bytes())
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("ORG_CANON_DIR", str(TREE))
     return tmp_path
 
 
@@ -842,16 +841,6 @@ def test_main_reads_live_through_gh(
     )
 
 
-@pytest.mark.usefixtures("canon")
-def test_main_without_an_owner_is_red(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The owner is the canon's declaration, refused by name if unread."""
-    monkeypatch.delenv("ORG_CANON_DIR")
-    assert sc.main([], Live()) == 1
-    assert capfd.readouterr().err == f"{TASK}: {identity.NO_BELT}\n"
-
-
 def test_main_names_every_missing_input(
     canon: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -860,13 +849,15 @@ def test_main_names_every_missing_input(
     """No gh, no owner and two unread records are all named (#2500)."""
     (canon / "bin").mkdir()
     monkeypatch.setenv("PATH", str(canon / "bin"))
-    monkeypatch.delenv("ORG_CANON_DIR")
+    monkeypatch.setattr(identity, "ROOT", canon)
     (canon / sc.RECORD).unlink()
     (canon / sc.PRIVATE_RECORD).unlink()
+    declaration = canon / "security" / "identity.toml"
     assert sc.main([]) == 1
     assert capfd.readouterr().err == (
         f"{TASK}: gh missing\n"
-        f"{TASK}: {identity.NO_BELT}\n"
+        f"{TASK}: {declaration} missing — a tree carrying the belt owes the"
+        " identity declaration (#579)\n"
         f"{TASK}: cannot read an input: [Errno 2] No such file or directory: "
         "'security/org-default.json'\n"
         f"{TASK}: cannot read an input: [Errno 2] No such file or directory: "

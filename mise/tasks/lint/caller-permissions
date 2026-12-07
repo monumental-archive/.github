@@ -6,5 +6,4 @@ files=() && org_nul_read files "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CA
   exit 0
 }
 # stele's join and its messages: belt/caller_permissions.py (#1911).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" caller-permissions \
-  "${ORG_CANON_DIR}" "${files[@]}"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" caller-permissions

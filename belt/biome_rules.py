@@ -9,14 +9,13 @@ written into a generated config, so its rules stay on for every repo
 whatever the repo is. Only the pinned version's published schema knows
 what biome ships, so this reads it: network, an audit, never the gate.
 
-  no config at CONFIG: not a tree the belt's biome serves, a skip;
   no biome, or `biome --version` fails or gives no `Version: X.Y.Z`:
   red, by name;
   the version's schema cannot be fetched: a skip, by name;
   the schema is not one this reads: red, by name;
   a nursery rule the config does not name: red, each one listed;
-  with a table at TABLE, a row of the wrong shape: red, by name;
-  with a table at TABLE, a domain it does not name: red, each listed;
+  a table row of the wrong shape: red, by name;
+  a domain the table does not name: red, each listed;
   otherwise the count of nursery rules, all named.
 
 Past the version and the schema's definitions, nothing stops at a
@@ -24,8 +23,10 @@ finding: the config's half and the table's half each run, and every
 finding is said before the one red (#2500). A table row of the wrong
 shape stops only the check of domains against the table.
 
+Both files are the belt's own, read from belt/tree.py's MISE.
+
 Usage:
-  belt biome-rules CONFIG TABLE
+  belt biome-rules
 
 Exit 0 on a skip or all named, 1 on a finding, 2 on a usage error.
 Stdlib only, and biome on PATH.
@@ -39,9 +40,13 @@ from __future__ import annotations
 
 import argparse
 import urllib.error
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import biome_domains, decoded, findings, typed_std
+from belt.tree import MISE
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 EXIT_RED = 1
 # Where biome publishes each version's configuration schema.
@@ -176,13 +181,6 @@ def named_rules(config: bytes) -> set[str]:
     return set(biome_domains.nursery_block(doc))
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    config: Path
-    table: Path
-
-
 def nursery_named(version: str, defs: dict[str, object], config: Path) -> bool:
     """Hold the schema's nursery rules against the org config.
 
@@ -245,8 +243,8 @@ def domains_named(version: str, defs: dict[str, object], table: Path) -> bool:
     return bool(unknown or unnamed)
 
 
-def judge(version: str, schema: bytes, args: Args) -> int:
-    """Hold the schema against the config and, when there is one, the table.
+def judge(version: str, schema: bytes) -> int:
+    """Hold the schema against the config and the table.
 
     The two halves need only the schema's definitions, so both run and
     every finding is said before the one red (#2500).
@@ -261,9 +259,8 @@ def judge(version: str, schema: bytes, args: Args) -> int:
     except decoded.UndecodableError as err:
         findings.finding("", f"biome {version}: {err}")
         return EXIT_RED
-    red = nursery_named(version, defs, args.config)
-    if args.table.is_file():
-        red = domains_named(version, defs, args.table) or red
+    red = nursery_named(version, defs, MISE / "biome-org.json")
+    red = domains_named(version, defs, MISE / "biome-domains.tsv") or red
     if red:
         return EXIT_RED
     print(
@@ -286,15 +283,7 @@ def main(argv: list[str]) -> int:
         prog="belt biome-rules",
         description="Hold the org's biome config against biome's published schema",
     )
-    parser.add_argument("config", type=Path, metavar="CONFIG")
-    parser.add_argument("table", type=Path, metavar="TABLE")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- Args() only types the namespace
-    )
-    if not args.config.is_file():
-        print(f"{task}: no belt biome config, skipped", flush=True)
-        return 0
+    parser.parse_args(argv)
     try:
         version = biome_domains.version()
     except biome_domains.VersionError as err:
@@ -304,4 +293,4 @@ def main(argv: list[str]) -> int:
     if schema is None:
         print(f"{task}: schema for {version} unreachable, skipped", flush=True)
         return 0
-    return judge(version, schema, args)
+    return judge(version, schema)

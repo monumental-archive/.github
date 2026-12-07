@@ -13,15 +13,16 @@ anchored so any other malformed `uses:` or unknown label stays red.
 
 shellcheck, which actionlint runs on every `run:` block, is told where
 `.org-canon` is (#1715): a directory of this run's own holds
-`.org-canon` as a link to the canon tree (ORG_CANON_DIR) and goes when
-the run ends, so nothing is written in the working tree.
+`.org-canon` as a link to the canon tree the package sits in
+(belt/tree.py's `ROOT`) and goes when the run ends, so nothing is
+written in the working tree.
 
 Usage:
   belt actions-lint WORKFLOW...
 
 Exit 0 when actionlint passes; 1 with one finding naming the fix when it
-does not (its own report is above it); 2 on a usage error, no
-ORG_CANON_DIR, or no actionlint on PATH. Stdlib only.
+does not (its own report is above it); 2 on a usage error or no
+actionlint on PATH. Stdlib only.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ import tempfile
 from pathlib import Path
 
 from belt import findings
+from belt.tree import ROOT
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -53,7 +55,7 @@ def main(argv: list[str]) -> int:
 
     Returns:
         0 when it passes, EXIT_RED when it reports, EXIT_ERROR on a
-        usage error, no canon tree, or no actionlint.
+        usage error or no actionlint.
 
     """
     parser = argparse.ArgumentParser(
@@ -64,14 +66,8 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
     )
-    canon = os.environ.get("ORG_CANON_DIR")
-    if not canon:
-        findings.finding(
-            "", "ORG_CANON_DIR is unset — no canon tree for shellcheck to follow"
-        )
-        return EXIT_ERROR
     with tempfile.TemporaryDirectory() as src:
-        (Path(src) / ".org-canon").symlink_to(canon)
+        (Path(src) / ".org-canon").symlink_to(ROOT)
         opts = f"{os.environ.get('SHELLCHECK_OPTS', '')} --source-path={src}"
         try:
             done = subprocess.run(

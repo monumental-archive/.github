@@ -143,7 +143,8 @@ class Planted:
 
         The stub on the row's PATH is the cargo the derivation starts.
         """
-        for name, value in (self.env | {"ORG_BELT_DIR": str(self.belt)} | stub).items():
+        monkeypatch.setattr(pg_clippy, "MISE", self.belt)
+        for name, value in (self.env | stub).items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)
 
@@ -388,17 +389,33 @@ def test_a_clean_extension_says_what_was_linted(
     assert said == out.splitlines()
 
 
+def test_the_variable_is_not_read(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """ORG_BELT_DIR and ORG_CANON_DIR naming an empty tree: the planted belt.
+
+    clippy is handed the belt the row planted as CLIPPY_CONF_DIR.
+    """
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    planted_state.enter(monkeypatch, ORG_BELT_DIR=str(empty), ORG_CANON_DIR=str(empty))
+    status = pg_clippy.main([])
+    assert status == 0, capfd.readouterr().err
+    planted_state.assert_logged(
+        FETCH, METADATA, *REGISTER, clippy("ext@0.1.0", planted_state.belt)
+    )
+
+
 def test_the_manifest_path_reaches_every_cargo_command(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fetch, metadata and clippy each name the workspace they read."""
-    for name, value in (
-        planted_state.env | {"ORG_BELT_DIR": str(planted_state.belt)}
-    ).items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.chdir(planted_state.tree)
+    planted_state.enter(monkeypatch)
     status = pg_clippy.workspace("crates/Cargo.toml").status
     _out, err = capfd.readouterr()
     assert status == 0, err
