@@ -77,10 +77,10 @@ echo '[]'
 # The belt code lint:msrv calls in process stands in: each logs what it
 # was handed and refuses when PLANT_FAIL names it; the compile failure's
 # finding says the remedy.
-PG_CONFIG = ["pg\t17\t/pg17/pg_config"]
+PG_CONFIG = [Path("/pg17/pg_config")]
 
 
-def pinned(majors: str, text: bytes) -> list[str] | None:
+def pinned(majors: str, listing: bytes) -> list[Path] | None:
     """Stand in for pgrx_postgres.resolved: log, refuse, or a plan.
 
     Returns:
@@ -89,7 +89,7 @@ def pinned(majors: str, text: bytes) -> list[str] | None:
 
     """
     with Path(os.environ["PLANT_LOG"]).open("a") as log:
-        log.write(f"belt pgrx-postgres --majors {majors} <{text.decode().rstrip()}>\n")
+        log.write(f"resolved {majors} <{listing.decode().rstrip()}>\n")
     if os.environ.get("PLANT_FAIL") == "pgrx-postgres":
         return None
     return PG_CONFIG
@@ -253,7 +253,7 @@ class Planted:
             The planted crates.
 
         """
-        line = f"belt gate-surface --exclude {' '.join(sorted(held))}"
+        line = f"surface --exclude {' '.join(sorted(held))}"
         self.log_line(f"{line} <{json.dumps(document)}>")
         return self.crates
 
@@ -325,7 +325,7 @@ def planned(pgrx: str = "") -> list[str]:
         f"plan --root Cargo.toml --exclude  --pgrx {pgrx}"
         f" --floor <belt>/rust-floor.toml --listing [] {META}"
     )
-    return [PINS, FETCH, METADATA, f"belt gate-surface --exclude  {META}", plan]
+    return [PINS, FETCH, METADATA, f"surface --exclude  {META}", plan]
 
 
 def planned_as(*checks: msrv_plan.Check, notes: tuple[str, ...] = ()) -> msrv_plan.Plan:
@@ -368,7 +368,7 @@ def test_the_gates_features_are_clippy_features(
     assert (
         f"cargo metadata --format-version 1 --locked {ROOT} --features a" == logged[2]
     )
-    assert f"belt gate-surface --exclude gone {META}" == logged[3]
+    assert f"surface --exclude gone {META}" == logged[3]
     assert "--exclude gone --pgrx " in logged[4]
     check = f"cargo check --locked {ROOT} --features a -p plain@0.1.0 -p other@0.1.0"
     assert f"{check} {{1.85.0}}" == logged[5]
@@ -411,7 +411,7 @@ def test_an_extension_is_registered_and_compiled_at_its_major(
         *planned("ext:17"),
         "prepare 17",
         "mise ls aqua:theseus-rs/postgresql-binaries --json",
-        "belt pgrx-postgres --majors 17 <[]>",
+        "resolved 17 <[]>",
         (
             f"cargo check --locked {ROOT} --all-features"
             " -p plain@0.1.0 -p other@0.1.0 {1.85.0}"
@@ -560,14 +560,14 @@ def test_each_step_that_fails_stops_the_run_with_its_status(
     [
         pytest.param(("prepare", 1, "prepare 17"), id="prepare"),
         pytest.param(
-            ("pgrx-postgres", 1, "belt pgrx-postgres --majors 17 <[]>"),
+            ("pgrx-postgres", 1, "resolved 17 <[]>"),
             id="pgrx-postgres",
         ),
         pytest.param(
             (
                 "mise-aqua:theseus-rs/postgresql-binaries",
                 3,
-                "belt pgrx-postgres --majors 17 <>",
+                "resolved 17 <>",
             ),
             id="mise-aqua:theseus-rs/postgresql-binaries",
         ),

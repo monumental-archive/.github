@@ -166,6 +166,6 @@ def given(*strategies: SearchStrategy[object]) -> object:
     # implementation promises (every overload's return is one); the
     # overloads, checked against each call, are the type callers get.
     return cast(
-        "object",  # pragma: no mutate -- a cast's type is read by the type checker alone
+        "object",  # pragma: no mutate -- a cast's type is read by mypy alone
         hypothesis.given(*strategies),
     )

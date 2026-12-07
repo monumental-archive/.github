@@ -28,16 +28,12 @@ with no cast, so no helper writes its own reader.
   as `Any`; this is the one place the canon calls it, through urllib's
   default opener or the one a caller hands in (one that never
   redirects). Redirects, proxies and `HTTPError` stay urllib's.
-- `on_path(name, env)`: a tool's absolute path on the PATH the process
-  is given, asked as it starts, so no process starts a bare name.
 
 Stdlib only; a module of the belt package, imported as `from belt
 import typed_std` (#2177).
 """
 
 import io
-import os
-import shutil
 import sys
 import urllib.request
 from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
@@ -117,21 +113,6 @@ def request(
         )
     msg = f"{url} is not an http or https URL"
     raise NotHttpError(msg)
-
-
-def on_path(name: str, env: Mapping[str, str] | None = None) -> str:
-    """Find a tool on PATH as the process starts, never at import.
-
-    The PATH is the one the process will be given, `env`'s when the
-    caller hands one in, as `subprocess` itself resolves a bare name.
-
-    Returns:
-        Its absolute path, or `name` itself when that PATH holds none, so
-        the start fails by the tool's own name.
-
-    """
-    path = (os.environ if env is None else env).get("PATH")
-    return shutil.which(name, path=path) or name
 
 
 def urlopen(

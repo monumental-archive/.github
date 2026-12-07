@@ -580,7 +580,7 @@ def test_a_failed_listing_is_not_read_as_not_applicable(rig: Rig) -> None:
         stub = Path(d) / "git"
         stub.write_text(GIT_LS_FILES_FAILS)
         stub.chmod(0o755)
-        rig.monkeypatch.setattr(tracked, "GIT", str(stub))
+        rig.monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
         with pytest.raises(
             tracked.GitUnanswerableError,
             match=(
@@ -1457,7 +1457,6 @@ def run_header_install(
             env=environ,
             capture_output=True,
             text=True,
-            check=False,
         )
         return result, (tmp / "args").read_text().splitlines()
 
@@ -1651,7 +1650,6 @@ def psql(bindir: Path, sock: Path, *args: str) -> subprocess.CompletedProcess[st
         ],
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
@@ -1695,7 +1693,6 @@ def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PgServer]:
     finally:
         subprocess.run(
             [str(PG_BIN / "pg_ctl"), "-D", str(data), "-m", "immediate", "stop"],
-            check=False,
             capture_output=True,
         )
 
@@ -1848,12 +1845,12 @@ def run_proof(
             (server / "initdb", TRUE_STUB),
             (server / "pg_ctl", TRUE_STUB),
         ):
-            path.write_text(body, encoding="utf-8")
+            path.write_text(body)
             path.chmod(0o755)
-        (rows / "upgraded").write_text(upgraded, encoding="utf-8")
-        (rows / "fresh").write_text(fresh, encoding="utf-8")
+        (rows / "upgraded").write_text(upgraded)
+        (rows / "fresh").write_text(fresh)
         (root / "pgrx" / SNAPSHOT.name).write_bytes(SNAPSHOT.read_bytes())
-        script = PROOF.read_text(encoding="utf-8")
+        script = PROOF.read_text()
         # One pass, never a replace() per prefix: on Linux the scratch
         # root is itself under /tmp/, so a later replace() rewrote the
         # paths an earlier one produced (/tmp/x/tmp/x/usr/...) and no
@@ -1869,7 +1866,7 @@ def run_proof(
             return f"{root}{m.group(0)}"
 
         proof = root / "upgrade-proof.sh"
-        proof.write_text(container.sub(rooted, script), encoding="utf-8")
+        proof.write_text(container.sub(rooted, script))
         log = root / "psql.log"
         environ = hermetic_env(
             root,
@@ -1893,9 +1890,8 @@ def run_proof(
             env=environ,
             capture_output=True,
             text=True,
-            check=False,
         )
-        calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        calls = log.read_text().splitlines() if log.exists() else []
     return result, calls
 
 

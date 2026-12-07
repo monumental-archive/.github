@@ -85,7 +85,6 @@ def run(
         cwd=cwd,
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
@@ -780,7 +779,7 @@ def test_the_record_names_what_the_forge_carries(
     assert status == 0, capfd.readouterr().err
     answers = previous_release.write_record(rows, [control], "1.3.1", str(record))
     assert answers == [previous_release.Predecessor("1.3.0", "v1.3.0")]
-    written = record.read_text(encoding="utf-8")
+    written = record.read_text()
     assert written.startswith("# pgrx installable versions"), written
     assert written.endswith("# derived: v1.3.1\ndemo_ext 1.3.0 1.2.4\n"), written
 
@@ -819,7 +818,7 @@ def test_no_untagged_release_view() -> None:
             continue
         if path in NOT_A_PREDECESSOR:
             continue
-        text = (root / path).read_text(encoding="utf-8", errors="replace")
+        text = (root / path).read_text(errors="replace")
         found += [
             f"{path}:{text.count(chr(10), 0, hit.start()) + 1}"
             for hit in UNTAGGED.finditer(text)
@@ -1027,9 +1026,7 @@ def elf_tools_present() -> bool:
         raise AssertionError(msg)
     if MISSING:
         return False
-    probe = subprocess.run(
-        [support.tool("readelf"), "--version"], capture_output=True, check=False
-    )
+    probe = subprocess.run(["readelf", "--version"], capture_output=True)
     return probe.returncode == 0
 
 

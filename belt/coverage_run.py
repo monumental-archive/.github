@@ -16,6 +16,11 @@ that shape too, so a directory named some other way is never swept.
 In CI the directory is under the runner's temp, which the runner
 discards. Liveness is coverage_owner.py's rule, in one place.
 
+`overriding(values)`: variables set in this process's environment for
+a block, and put back after, the one way a coverage command runs under
+another task's name or a leg's setting (`refused`, and
+coverage_measure.py's, coverage_adopt.py's and gate_shard.py's calls).
+
 `rust-env <label>` (#1653): the Rust measurement's environment, which
 `measured` and coverage_measure.py's rust leg share, so the directory
 the suite is instrumented into and the one the leg reports from are
@@ -52,6 +57,7 @@ this.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import shlex
@@ -59,8 +65,12 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import cargo_workspace, coverage_owner, decoded, findings, gate_cache_key
+
+if TYPE_CHECKING:
+    from collections.abc import Generator, Mapping
 
 # What the Rust environment asks cargo, after its workspace.
 SHOW_ENV = ("cargo", "llvm-cov", "show-env", "--sh")
@@ -102,17 +112,32 @@ def exports(text: str) -> dict[str, str]:
     return found
 
 
+@contextlib.contextmanager
+def overriding(values: Mapping[str, str]) -> Generator[None]:
+    """Set variables in this process's environment, and put them back after.
+
+    The children it starts meanwhile see them too.
+
+    Yields:
+        Nothing.
+
+    """
+    saved = {name: os.environ.get(name) for name in values}
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 def refused(label: str, message: str) -> None:
     """Say a finding as the task named `label`, whatever task is running."""
-    named = os.environ.get("MISE_TASK_NAME")
-    os.environ["MISE_TASK_NAME"] = label
-    try:
+    with overriding({"MISE_TASK_NAME": label}):
         findings.finding("", message)
-    finally:
-        if named is None:
-            del os.environ["MISE_TASK_NAME"]
-        else:
-            os.environ["MISE_TASK_NAME"] = named
 
 
 def rust_env(label: str) -> dict[str, str]:

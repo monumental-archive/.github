@@ -43,7 +43,7 @@ seen = {
     "trusted": os.environ["MISE_TRUSTED_CONFIG_PATHS"],
     "files": sorted(os.listdir(here)),
 }
-with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+with open(os.environ["STUB_LOG"], "a") as log:
     log.write(json.dumps(seen) + "\\n")
 mode = os.environ["STUB_MODE"]
 if mode == "fresh":

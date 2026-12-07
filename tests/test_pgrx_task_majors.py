@@ -35,7 +35,6 @@ from belt import (
     pgrx_env,
     pgrx_postgres,
     rust_lint,
-    tracked,
 )
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -62,10 +61,10 @@ exit 0
 """
 # Answers the belt's one producer of the tracked list (#1986), and the
 # workspace derivation's `rev-parse --show-toplevel` (#2004), and
-# nothing else: `git -c core.quotePath=false ls-files -z -- …`.
+# nothing else: `git ls-files -z -- …`.
 GIT_STUB = """#!/usr/bin/env bash
 [[ " $* " != *" rev-parse --show-toplevel "* ]] || { pwd; exit 0; }
-[[ "$1 $2 $3 $4" == "-c core.quotePath=false ls-files -z" ]] || exit 99
+[[ "$1 $2" == "ls-files -z" ]] || exit 99
 printf 'Cargo.toml\\0'
 """
 RUSTUP_STUB = """#!/usr/bin/env bash
@@ -76,12 +75,12 @@ MISE_STUB = """#!/usr/bin/env bash
 printf 'mise %s\\n' "$*" >> "${PLANT_LOG}"
 echo '[]'
 """
-PG_CONFIG = ["pg\t16\t/pg16/pg_config", "pg\t17\t/pg17/pg_config"]
+PG_CONFIG = [Path("/pg16/pg_config"), Path("/pg17/pg_config")]
 
 
 def log(line: str) -> None:
     """Append one line to the stubs' log."""
-    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as out:
+    with Path(os.environ["PLANT_LOG"]).open("a") as out:
         out.write(f"{line}\n")
 
 
@@ -109,14 +108,14 @@ def checks(
     return PLAN
 
 
-def resolved(majors: str, _text: str) -> list[str]:
+def resolved(majors: str, _listing: bytes) -> list[Path]:
     """Stand in for pgrx_postgres.resolved: log, then a plan.
 
     Returns:
         The plan.
 
     """
-    log(f"belt pgrx-postgres --majors {majors}")
+    log(f"resolved {majors}")
     return PG_CONFIG
 
 
@@ -127,8 +126,7 @@ def checked(majors: str, _env: object) -> dict[str, str]:
         No correction.
 
     """
-    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
-        log.write(f"prepare {majors}\n")
+    log(f"prepare {majors}")
     return {}
 
 
@@ -159,8 +157,7 @@ def surfaced(_document: object, held: set[str]) -> list[gate_surface.Crate]:
         The planted surface.
 
     """
-    with Path(os.environ["PLANT_LOG"]).open("a", encoding="utf-8") as log:
-        log.write(f"belt gate-surface --exclude {' '.join(sorted(held))}\n")
+    log(f"surface --exclude {' '.join(sorted(held))}")
     return SURFACE
 
 
@@ -175,7 +172,7 @@ METADATA = "cargo metadata --no-deps --format-version 1 --locked"
 REGISTER = [
     "prepare 16,17",
     "mise ls aqua:theseus-rs/postgresql-binaries --json",
-    "belt pgrx-postgres --majors 16,17",
+    "resolved 16,17",
 ]
 
 
@@ -191,8 +188,8 @@ class TwoExtensions:
         self.tree.mkdir()
         # The manifest the stub git tracks, read for the cargo-fuzz
         # marker (#2093): a plain workspace, so no root gets the cfg.
-        (self.tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
-        bins = self.bins = self.tmp / "bin"
+        (self.tree / "Cargo.toml").write_text("[workspace]\n")
+        bins = self.tmp / "bin"
         bins.mkdir()
         for name, text in {
             "cargo": CARGO_STUB,
@@ -201,7 +198,7 @@ class TwoExtensions:
             "rustup": RUSTUP_STUB,
         }.items():
             stub = bins / name
-            stub.write_text(text, encoding="utf-8")
+            stub.write_text(text)
             stub.chmod(0o755)
         self.belt = self.plant_belt(self.tmp / "belt")
         self.log = self.tmp / "log"
@@ -241,8 +238,6 @@ class TwoExtensions:
         monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
         monkeypatch.setattr(pgrx_env, "check", checked)
         monkeypatch.setattr(pgrx_env, "major_env", at)
-        # The git tracked.py resolved at import, before PATH had the stubs.
-        monkeypatch.setattr(tracked, "GIT", str(self.bins / "git"))
         capfd.readouterr()
         status = HELPERS[task]()
         out, err = capfd.readouterr()
@@ -255,7 +250,7 @@ class TwoExtensions:
             One line per call, in order.
 
         """
-        return self.log.read_text(encoding="utf-8").splitlines()
+        return self.log.read_text().splitlines()
 
 
 HELPERS: dict[str, Callable[[], int]] = {
@@ -296,7 +291,7 @@ def test_fix_rust_fixes_each_extension_at_its_own_major(
     want = [
         f"cargo fetch --locked {at}",
         f"{METADATA} {at}",
-        "belt gate-surface --exclude ",
+        "surface --exclude ",
         (
             f"{fix} --workspace --exclude first --exclude second"
             f" --all-features --locked {at} -- -D warnings"
@@ -329,7 +324,7 @@ def test_lint_pg_clippy_lints_each_extension_at_its_own_major(
     want = [
         f"cargo fetch --locked {at}",
         f"{METADATA} {at}",
-        "belt gate-surface --exclude ",
+        "surface --exclude ",
         *REGISTER,
         (
             f"cargo clippy -p first@0.1.0 {at} {own} --features pg17"
@@ -372,7 +367,7 @@ def test_lint_msrv_registers_every_extensions_major(
         f"cargo fetch --locked {at}",
         # The whole graph, resolved with the gate's features (#1850).
         f"cargo metadata --format-version 1 --locked {at} --all-features",
-        "belt gate-surface --exclude ",
+        "surface --exclude ",
         (
             "plan --root Cargo.toml --exclude  --pgrx first:17,second:16"
             f" --floor {two_extensions.belt}/rust-floor.toml"

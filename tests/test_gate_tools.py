@@ -1407,19 +1407,6 @@ def test_the_venv_checks_command_is_a_call() -> None:
     assert runs.commands - runs.imports == want
 
 
-def test_a_tool_started_by_its_path_on_path_is_a_call() -> None:
-    """`typed_std.on_path("x")`, the one way a helper starts a tool, reads as x."""
-    text = (
-        "import subprocess\n"
-        "from belt import typed_std\n"
-        'subprocess.run([typed_std.on_path("shellcheck"), "-"], check=True)\n'
-        "print(typed_std.on_path)\n"
-    )
-    runs = python_runs.python_code(text)
-    want: set[str] = {"shellcheck"}
-    assert runs.commands - runs.imports == want
-
-
 def test_quoted_literals_are_blanked_and_a_substitution_kept() -> None:
     """Single quotes and a plain double quote empty; `"$(...)"` stays."""
     text = 'a \'b c\' "d" "$(e f)" \\\ng'

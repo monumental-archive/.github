@@ -444,33 +444,3 @@ def test_any_other_url_is_refused_by_name(url: str) -> None:
     with pytest.raises(typed_std.NotHttpError) as refused:
         typed_std.request(url)
     assert str(refused.value) == f"{url} is not an http or https URL"
-
-
-def test_a_tool_on_path_is_its_absolute_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Asked as the process starts: the PATH of the moment, absolute."""
-    tool = tmp_path / "planted-tool"
-    tool.write_text("#!/bin/sh\n", encoding="utf-8")
-    tool.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    assert typed_std.on_path("planted-tool") == str(tool)
-
-
-def test_a_tool_off_path_is_its_bare_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Not found: the bare name, so the start fails by the tool's own name."""
-    monkeypatch.setenv("PATH", str(tmp_path))
-    assert typed_std.on_path("no-such-tool") == "no-such-tool"
-
-
-def test_a_handed_environment_s_path_is_the_one_searched(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The PATH the process is given, not this process's, as subprocess reads it."""
-    tool = tmp_path / "planted-tool"
-    tool.write_text("#!/bin/sh\n", encoding="utf-8")
-    tool.chmod(0o755)
-    monkeypatch.setenv("PATH", "/nonexistent")
-    assert typed_std.on_path("planted-tool", {"PATH": str(tmp_path)}) == str(tool)

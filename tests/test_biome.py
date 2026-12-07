@@ -33,6 +33,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 BELT = support.MISE
+# The real git, linked into a row's narrowed PATH: the tracked list asks it.
+GIT = support.tool("git")
 SOURCE = "export const a: number = 1;\n"
 NOT_FORMATTED = "export const a: number   =   1\n"
 # A lint finding biome cannot fix: a `debugger` statement.
@@ -85,13 +87,24 @@ class Tree:
         self.track(self.root)
         self.monkeypatch.chdir(self.root)
 
+    def narrow(self) -> Path:
+        """Make PATH one directory that holds git alone.
+
+        Returns:
+            The directory, for a row to plant its stubs in.
+
+        """
+        bins = self.root.parent / f"{self.root.name}-bin"
+        bins.mkdir()
+        (bins / "git").symlink_to(GIT)
+        self.monkeypatch.setenv("PATH", str(bins))
+        return bins
+
     def stub(self, report: str, status: int) -> None:
-        """Put the stand-in biome first on PATH."""
-        stubs = self.root.parent / f"{self.root.name}-stubs"
-        stubs.mkdir()
+        """Put the stand-in biome on the narrowed PATH."""
+        stubs = self.narrow()
         (stubs / "biome").write_text(f"#!{sys.executable}\n{STUB}")
         (stubs / "biome").chmod(0o755)
-        self.monkeypatch.setenv("PATH", str(stubs))
         self.monkeypatch.setenv("STUB_REPORT", report)
         self.monkeypatch.setenv("STUB_RC", str(status))
 
@@ -268,11 +281,11 @@ def test_a_tsconfig_tsc_refuses_ends_the_run_by_name(
 
 
 def test_tsc_missing_ends_the_run_where_a_project_is_tracked(
-    tree: Tree, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Named; with no project, tsc is never asked for."""
     tree.plant({"a.ts": SOURCE, "tsconfig.json": "{}\n"})
-    monkeypatch.setenv("PATH", str(tree.root / "nothing"))
+    tree.narrow()
     status = tree.run("lint")
     assert (status, *capfd.readouterr()) == (
         1,
@@ -528,12 +541,10 @@ def test_the_run_starts_the_biome_path_holds(
     assert "stub biome:" in out, out
 
 
-def test_with_no_biome_on_the_path_the_start_fails(
-    tree: Tree, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_with_no_biome_on_the_path_the_start_fails(tree: Tree) -> None:
     """The start fails by biome's own name."""
     tree.plant({"a.ts": SOURCE})
-    monkeypatch.setenv("PATH", str(tree.root / "nothing"))
+    tree.narrow()
     with pytest.raises(FileNotFoundError, match="'biome'"):
         tree.run("lint")
 
