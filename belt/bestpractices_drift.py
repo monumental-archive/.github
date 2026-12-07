@@ -14,10 +14,10 @@ match the site, so every finding names that step.
 
 reads the project id from the README's live bestpractices.dev shield
 (skipped by name when it carries none), fetches the entry with `curl`
-(identified, retried, the status kept, as audit:badges asks an issuer,
+through audit:badges' own `ask` (identified, retried, the status kept,
 #1161: a refusal or an outage is a question unanswered, red, and never
 reported as drift), and exits 1 naming each criterion whose status or
-justification differs from FILE. stdlib and curl only.
+justification differs from FILE.
 
 The site renders Baseline criteria under their display names
 (`OSPS-AC-01.01_status`) while the file carries the input names the
@@ -32,10 +32,9 @@ import argparse
 import json
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import audit_badges, decoded, findings
 from belt.typed_std import required
 
 # A live shield on the entry: the metal badge or the Baseline one.
@@ -209,7 +208,7 @@ def compare(path: str, repo: str, ident: str, answer: bytes) -> int:
 
 
 def fetch(url: str, repo: str) -> tuple[str, bytes]:
-    """Ask bestpractices.dev for the entry, through curl.
+    """Ask bestpractices.dev for the entry, as audit:badges asks an issuer.
 
     Returns:
         (HTTP status, body); the status is empty when curl answered
@@ -222,27 +221,8 @@ def fetch(url: str, repo: str) -> tuple[str, bytes]:
     if shutil.which("curl") is None:
         message = "curl missing"
         raise FileNotFoundError(message)
-    done = subprocess.run(
-        [
-            "curl",
-            "-s",
-            "--retry",
-            "3",
-            "--retry-all-errors",
-            "--retry-delay",
-            "2",
-            "--max-time",
-            "30",
-            "-H",
-            f"User-Agent: audit:bestpractices ({repo})",
-            "-w",
-            "\n%{http_code}",
-            url,
-        ],
-        capture_output=True,
-    )
-    body, _, code = done.stdout.rpartition(b"\n")
-    return code.decode(errors="replace"), body
+    answer = audit_badges.ask(f"audit:bestpractices ({repo})", url)
+    return answer.code, answer.body
 
 
 def audit(path: str, repo: str, readme: str) -> int:
