@@ -22,13 +22,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import actions_lint
+from belt import actions_lint, tree
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from tests import support
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:actions"
@@ -43,8 +44,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-BELT = support.MISE
-CANON_DIR = BELT.parent
 CLEAN = (
     "name: clean\non: push\npermissions: {}\njobs:\n  a:\n"
     "    runs-on: ubuntu-26.04\n    steps:\n"
@@ -231,7 +230,7 @@ def test_shellcheck_is_pointed_at_the_canon_link(
     assert (head, src.startswith("/"), src.endswith("\n")) == (prefix, True, True)
     names = (recorded / "names").read_text()
     link = (recorded / "link").read_text()
-    assert (names, link) == (".org-canon\n", f"{CANON_DIR}\n")
+    assert (names, link) == (".org-canon\n", f"{tree.ROOT}\n")
 
 
 def test_the_variable_is_not_read(
