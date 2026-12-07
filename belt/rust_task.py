@@ -1,13 +1,13 @@
 """What the helpers of the belt's Rust tasks share (#1911).
 
 lint:msrv's body (belt/msrv_lint.py) and lint:rust's and fix:rust's
-(belt/rust_lint.py) run the same steps around their own: the belt and
-its Python for its other helpers, a command with this process's
-streams or read, the gate's features and compile surface, the installed
-components, and the pgrx derivation and provisioning. Written once
-here, so the helpers cannot drift apart on any of them. The tree's workspaces are
-belt/rust_workspaces.py's `resolved()` (#2004, #2011), and the clippy
-ladder is belt/clippy_ladder.py's.
+(belt/rust_lint.py) run the same steps around their own: a command
+with this process's streams or read, the gate's features and compile
+surface, the installed components, and the pgrx derivation and
+provisioning. Written once here, so the helpers cannot drift apart on
+any of them. The tree's workspaces are belt/rust_workspaces.py's
+`resolved()` (#2004, #2011), and the clippy ladder is
+belt/clippy_ladder.py's.
 
 The pgrx steps are belt/pgrx_env.py's, called in process (#2191).
 
@@ -18,11 +18,9 @@ from __future__ import annotations
 
 import os
 import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import cargo_workspace, gate_surface, pgrx_env, pgrx_postgres
-from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -32,21 +30,6 @@ if TYPE_CHECKING:
 POSTGRES = "aqua:theseus-rs/postgresql-binaries"
 PIN = 'rust = { version = "1.xx.x", components = "clippy,rustfmt,llvm-tools" }'
 NO_CARGO = "Cargo.toml present but cargo missing — pin rust in mise.toml"
-
-
-def belt() -> Path:
-    """Name the belt the task runs from.
-
-    ORG_BELT_DIR, which the belt's [env] sets for every task and the
-    bodies read; the package's own tree is the belt's real directory,
-    never a planted one.
-
-    Returns:
-        The belt directory; the package's tree's `mise/` where
-        ORG_BELT_DIR is unset or empty.
-
-    """
-    return Path(os.environ.get("ORG_BELT_DIR") or MISE)
 
 
 def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:

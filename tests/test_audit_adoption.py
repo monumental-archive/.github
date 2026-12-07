@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import adoption_population, audit_adoption, tracked
+from belt import adoption_population, audit_adoption, identity, tracked
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -153,7 +153,6 @@ class Planted:
         self.make_env = tools.env
         self.env = self.make_env(
             tmp_path,
-            ORG_CANON_DIR=str(self.tree),
             GITHUB_REPOSITORY_OWNER=OWNER,
             GH_TOKEN=support.FAKE_CREDENTIAL,
             STUBS=str(tmp_path / "stubs"),
@@ -195,6 +194,7 @@ class Planted:
     def enter(self) -> None:
         """Stand in the planted tree, with its environment, as the task."""
         patch = self.tools.monkeypatch
+        patch.setattr(identity, "ROOT", self.tree)
         for name, value in self.env.items():
             patch.setenv(name, value)
         patch.setenv("MISE_TASK_NAME", TASK)
@@ -236,6 +236,7 @@ class Planted:
         as_mise = self.tools.task_run(TASK)
         environ = self.env | {
             "ORG_BELT_DIR": str(self.tree / "mise"),
+            "ORG_CANON_DIR": str(self.tree),
             "ORG_PYTHON": os.environ.get("ORG_PYTHON") or sys.executable,
         }
         return subprocess.run(
@@ -554,7 +555,14 @@ def test_an_argument_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
 
 
 def test_the_task_runs_the_command_in_the_canon(org: Planted) -> None:
-    """The task's file: guard passed, the command's own verdict."""
+    """The task's file: guard passed, the command's own verdict.
+
+    The command reads the tracked canon's identity, its package's own
+    tree (#2638), so the canon member is named as that declares.
+    """
+    canon = identity.field("repo")
+    org.population(document(member("app"), member(canon)))
+    org.workflows(canon, *CANON_STUBS)
     done = org.run_task()
     assert (done.returncode, done.stdout) == (0, CLEAN), done.stderr
 

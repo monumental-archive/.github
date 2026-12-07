@@ -35,7 +35,6 @@ from tests import support
 if TYPE_CHECKING:
     from pathlib import Path
 
-BELT = support.MISE
 BASH = support.tool("bash")
 ADVISORY = "RUSTSEC-2021-0127"
 
@@ -167,7 +166,6 @@ class Planted:
         self,
         tmp_path: Path,
         *,
-        canon: support.Canon,
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
@@ -175,15 +173,10 @@ class Planted:
         """Plant the stubs and the tools; the tree is planted per row."""
         self.monkeypatch = monkeypatch
         self.capfd = capfd
-        self.plant_canon = canon
         self.make_env = env
         self.tmp = tmp_path
         self.root = self.tmp / "tree"
         self.root.mkdir()
-        # The canon the tasks read: the belt package the launcher runs,
-        # and an empty security/vex/ of the row's own.
-        self.canon = self.plant_canon(self.tmp / "canon")
-        (self.canon / "security" / "vex").mkdir(parents=True)
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         stubs = {"cargo": CARGO_STUB, "cargo-deny": DENY_STUB, "stele": STELE_STUB}
@@ -244,8 +237,6 @@ class Planted:
             PLANT_REPORT=REPORT,
             PLANT_DENY_FAILS=deny_fails,
             PLANT_LOCATE_FAILS=locate_fails,
-            ORG_BELT_DIR=str(BELT),
-            ORG_CANON_DIR=str(self.canon),
             ORG_PYTHON=sys.executable,
             ORG_PYTHON_UNSET="unset",
             ORG_FINDINGS="",
@@ -259,7 +250,6 @@ class Planted:
 @fixture
 def planted(
     tmp_path: Path,
-    canon: support.Canon,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -272,7 +262,6 @@ def planted(
     """
     return Planted(
         tmp_path,
-        canon=canon,
         env=env,
         monkeypatch=monkeypatch,
         capfd=capfd,

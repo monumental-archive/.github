@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import signer_surface
+from belt import identity, signer_surface
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -95,7 +95,7 @@ class Planted:
         self.serve(ENDPOINT)
         self.gh_missing = False
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
-        monkeypatch.setenv("ORG_CANON_DIR", str(self.canon))
+        monkeypatch.setattr(identity, "ROOT", self.canon)
         monkeypatch.chdir(self.tree)
 
     def serve(self, endpoint: str) -> None:

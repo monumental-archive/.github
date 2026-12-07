@@ -1,10 +1,12 @@
 """The canon identity's one reader (#579; in the package since #2191).
 
-`belt identity FIELD` prints one field of
-`${ORG_CANON_DIR}/security/identity.toml`, and refuses, by name, every
-identity it cannot produce: no belt, no declaration, a declaration that
-is not TOML, a field that is absent, empty or not a string. Each row
-calls the command in process and asserts its message.
+`belt identity FIELD` prints one field of the canon tree's
+`security/identity.toml`, and refuses, by name, every identity it
+cannot produce: no declaration, a declaration that is not TOML, a
+field that is absent, empty or not a string. Each row calls the
+command in process and asserts its message. The canon tree is
+belt/tree.py's `ROOT`, planted on the module; one row shows
+ORG_CANON_DIR is not read (#2638).
 """
 
 from typing import TYPE_CHECKING
@@ -31,7 +33,7 @@ def _named(as_task: Callable[[str], None]) -> None:
 
 @fixture
 def declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Plant a canon tree with a declaration, named by ORG_CANON_DIR.
+    """Plant a canon tree with a declaration, as the package's tree.
 
     Returns:
         The declaration's path.
@@ -40,7 +42,7 @@ def declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "security" / "identity.toml"
     path.parent.mkdir()
     path.write_text(DECLARED)
-    monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path))
+    monkeypatch.setattr(identity, "ROOT", tmp_path)
     return path
 
 
@@ -80,7 +82,7 @@ def test_a_missing_declaration_is_refused(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A tree carrying the belt owes the declaration."""
-    monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path))
+    monkeypatch.setattr(identity, "ROOT", tmp_path)
     assert identity.main(["owner"]) == 1
     path = tmp_path / "security" / "identity.toml"
     assert capfd.readouterr().err == (
@@ -101,22 +103,18 @@ def test_a_declaration_that_is_not_toml_is_refused(
 
 
 @pytest.mark.usefixtures("_named")
-@pytest.mark.parametrize("value", [None, ""])
-def test_no_belt_is_refused(
-    value: str | None,
+def test_the_variable_is_not_read(
+    declared: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """ORG_CANON_DIR unset or empty names the belt's two set-ups."""
-    if value is None:
-        monkeypatch.delenv("ORG_CANON_DIR", raising=False)
-    else:
-        monkeypatch.setenv("ORG_CANON_DIR", value)
-    assert identity.main(["owner"]) == 1
-    assert capfd.readouterr().err == (
-        f"{TASK}: ORG_CANON_DIR unset — no belt (CI: MISE_GLOBAL_CONFIG_FILE;"
-        " local: lefthook run post-checkout)\n"
-    )
+    """ORG_BELT_DIR and ORG_CANON_DIR naming an empty tree: the planted one."""
+    empty = declared.parent.parent / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
+    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
+    assert identity.main(["repo"]) == 0
+    assert capfd.readouterr() == (".github\n", "")
 
 
 def test_the_help_is_argparses(
@@ -147,9 +145,12 @@ def test_no_field_is_a_usage_error() -> None:
     assert stopped.value.code == support.USAGE
 
 
-def test_a_tree_handed_in_is_read_without_the_environment(
-    declared: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.usefixtures("declared")
+def test_a_tree_handed_in_is_read_in_place_of_the_packages(
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
-    """`field(name, canon)` reads that tree's declaration, whatever is stated."""
-    monkeypatch.delenv("ORG_CANON_DIR")
-    assert identity.field("repo", declared.parent.parent) == ".github"
+    """`field(name, canon)` reads that tree's declaration, not the package's."""
+    other = tmp_path_factory.mktemp("other")
+    (other / "security").mkdir()
+    (other / "security" / "identity.toml").write_text('repo = "other"\n')
+    assert identity.field("repo", other) == "other"

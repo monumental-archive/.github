@@ -126,7 +126,6 @@ def tree(
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("TOP", str(root))
     monkeypatch.setenv("STUB_LOG", str(planted.log))
-    monkeypatch.setenv("ORG_CANON_DIR", str(support.CANON))
     monkeypatch.delenv("RED_SUBJECT", raising=False)
     monkeypatch.chdir(root)
     as_task(TASK)

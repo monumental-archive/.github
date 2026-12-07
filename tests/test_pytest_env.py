@@ -1,8 +1,9 @@
 """Rows for pytest_env.py: the belt's pytest environment, built from its lock (#2498).
 
-Each row calls `pytest_env.python` in this process with ORG_BELT_DIR
-naming a belt: the canon's own, whose tracked project the suite runs
-in, or a planted one. A refusal row asserts the whole finding.
+Each row calls `pytest_env.python` in this process with the module's
+`MISE` naming a belt: the canon's own, whose tracked project the suite
+runs in, or a planted one. A refusal row asserts the whole finding.
+One row shows ORG_BELT_DIR is not read (#2638).
 """
 
 import shutil
@@ -50,10 +51,9 @@ def path_of(tmp_path: Path, *tools: str) -> str:
 
 
 def test_the_tracked_project_builds_every_package(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The canon's project: its interpreter, which imports all five packages."""
-    monkeypatch.setenv("ORG_BELT_DIR", str(MISE))
     python = pytest_env.python(LABEL)
     assert capfd.readouterr() == ("", "")
     assert python == str(MISE / "pytest" / ".venv" / "bin" / "python")
@@ -65,27 +65,53 @@ def test_the_tracked_project_builds_every_package(
     assert (done.returncode, done.stderr) == (0, "")
 
 
-def test_a_project_with_no_lock_is_refused_in_uvs_words(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A pyproject.toml and no uv.lock: None, and uv's refusal carried whole."""
+@fixture
+def unlocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Plant a belt whose project has a pyproject.toml and no uv.lock.
+
+    Returns:
+        The project's directory.
+
+    """
     project = tmp_path / "belt" / "pytest"
     project.mkdir(parents=True)
     shutil.copy(MISE / "pytest" / "pyproject.toml", project)
-    monkeypatch.setenv("ORG_BELT_DIR", str(project.parent))
+    monkeypatch.setattr(pytest_env, "MISE", project.parent)
     monkeypatch.setenv("PATH", path_of(tmp_path, PYTHON3, UV))
+    return project
+
+
+def test_a_project_with_no_lock_is_refused_in_uvs_words(
+    unlocked: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A pyproject.toml and no uv.lock: None, and uv's refusal carried whole."""
     assert pytest_env.python(LABEL) is None
     assert capfd.readouterr() == (
         "",
         (
-            f"{TASK}: the pytest environment ({project}) cannot be built from"
+            f"{TASK}: the pytest environment ({unlocked}) cannot be built from"
             " its lock:\n"
             "  error: Unable to find lockfile at `uv.lock`, but `--locked` was"
             " provided. To create a lockfile, run `uv lock` or `uv sync`"
             " without the flag.\n"
         ),
+    )
+
+
+def test_the_variable_is_not_read(
+    unlocked: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """ORG_BELT_DIR and ORG_CANON_DIR naming an empty tree: the planted belt."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
+    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
+    assert pytest_env.python(LABEL) is None
+    assert capfd.readouterr().err.startswith(
+        f"{TASK}: the pytest environment ({unlocked}) cannot be built from"
     )
 
 
