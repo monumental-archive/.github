@@ -109,7 +109,7 @@ class PrePushGate:
             str(Path(support.tool("git")).parent),
         ]
         environ |= {
-            "PATH": os.pathsep.join([*tools, environ.get("PATH", "")]),
+            "PATH": os.pathsep.join([*tools, environ["PATH"]]),
             "HOME": str(self.root),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -152,7 +152,7 @@ class PrePushGate:
 
         """
         return subprocess.run(
-            [support.tool("git"), *args],
+            ["git", *args],
             cwd=cwd,
             env=self.env,
             capture_output=True,
@@ -191,7 +191,7 @@ class PrePushGate:
     def install(self, clone: Path) -> None:
         """Install the hooks; lefthook fetches the canon remote here."""
         done = subprocess.run(
-            [support.tool("lefthook"), "install"],
+            ["lefthook", "install"],
             cwd=clone,
             env=self.env,
             capture_output=True,

@@ -35,8 +35,6 @@ if TYPE_CHECKING:
 
 BELT = support.MISE
 CANON_DIR = BELT.parent
-BASH = support.tool("bash")
-GIT = support.tool("git")
 STRAY = ".github/workflows/stray.yml"
 CLEAN = (
     "name: clean\non: push\npermissions: {}\njobs:\n  a:\n"
@@ -134,7 +132,7 @@ class Planted:
 
         """
         return subprocess.run(
-            [GIT, *args],
+            ["git", *args],
             cwd=self.tree,
             env=self.env,
             capture_output=True,

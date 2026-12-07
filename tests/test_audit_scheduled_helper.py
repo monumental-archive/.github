@@ -98,8 +98,7 @@ class Helper:
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
-        git = support.tool("git")
-        subprocess.run([git, *args], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", *args], cwd=self.tree, env=self.env, check=True)
 
     def config(self, text: str) -> None:
         """Plant a belt config in the tree, as the canon carries one."""
@@ -430,8 +429,7 @@ def test_the_config_is_asked_of_the_working_tree(
     helper_state.config('[tasks."lint:x"]\nrun = "x"\n')
     other = helper_state.tmp / "other"
     other.mkdir()
-    git = support.tool("git")
-    subprocess.run([git, "init", "-q"], cwd=other, env=helper_state.env, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=other, env=helper_state.env, check=True)
     helper_state.enter(monkeypatch)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     status = audit_scheduled.main([])

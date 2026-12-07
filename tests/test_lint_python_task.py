@@ -19,7 +19,6 @@ from tests import support
 if TYPE_CHECKING:
     from pathlib import Path
 
-GIT = support.tool("git")
 
 # An unused import for `ruff check`, and `x=1` for the formatter.
 PLANTED = '"""A planted module."""\n\nimport os\n\nx=1\n'
@@ -37,9 +36,9 @@ def test_a_check_finding_does_not_hide_a_format_finding(
 ) -> None:
     """A file red under both checks gets both messages and exit 1."""
     environ = env(ORG_BELT_DIR=str(support.MISE))
-    subprocess.run([GIT, "init", "-q"], cwd=tmp_path, env=environ, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, env=environ, check=True)
     (tmp_path / "planted.py").write_text(PLANTED)
-    subprocess.run([GIT, "add", "planted.py"], cwd=tmp_path, env=environ, check=True)
+    subprocess.run(["git", "add", "planted.py"], cwd=tmp_path, env=environ, check=True)
     as_mise = task_run("lint:python")
     done = subprocess.run(
         as_mise.argv,
@@ -47,7 +46,6 @@ def test_a_check_finding_does_not_hide_a_format_finding(
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert done.returncode == 1
     assert "unused-import" in done.stdout

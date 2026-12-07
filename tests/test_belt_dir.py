@@ -80,8 +80,8 @@ def derived_config() -> str:
 
 def run(
     argv: list[str], cwd: Path, env: dict[str, str], *, check: bool = False
-) -> subprocess.CompletedProcess[str]:
-    """Run one command, its output captured as text, within two minutes.
+) -> subprocess.CompletedProcess[bytes]:
+    """Run one command, its output captured, within two minutes.
 
     Returns:
         The run.
@@ -93,7 +93,6 @@ def run(
         env=env,
         stdin=subprocess.DEVNULL,
         capture_output=True,
-        text=True,
         check=check,
         timeout=120,
     )
@@ -132,7 +131,7 @@ class Planted:
         self.path: str | None = None
         self.unset_python = False
         run(
-            [support.tool("git"), "init", "-q", "."],
+            ["git", "init", "-q", "."],
             self.repo,
             self.env(),
             check=True,
@@ -223,7 +222,7 @@ class Planted:
 
         """
         done = run([support.tool("mise"), "env", "--json"], where, self.env())
-        assert done.returncode == 0, done.stderr
+        assert done.returncode == 0, done.stderr.decode()
         loaded = decoded.as_object(decoded.load_json(done.stdout), "mise env")
         return {k: decoded.as_str(v, k) for k, v in loaded.items()}
 
@@ -431,15 +430,14 @@ class UnderAHook(Planted):
             The worktree.
 
         """
-        git = support.tool("git")
         run(
-            [git, "commit", "-q", "--allow-empty", "-m", "c"],
+            ["git", "commit", "-q", "--allow-empty", "-m", "c"],
             self.repo,
             self.env(),
             check=True,
         )
         tree = self.tmp / "lane"
-        argv = [git, "worktree", "add", "-q", str(tree)]
+        argv = ["git", "worktree", "add", "-q", str(tree)]
         run(argv, self.repo, self.env(), check=True)
         self.link(str(self.cache / "config.toml"), tree)
         return tree
@@ -452,12 +450,12 @@ class UnderAHook(Planted):
 
         """
         done = run(
-            [support.tool("git"), "rev-parse", "--absolute-git-dir"],
+            ["git", "rev-parse", "--absolute-git-dir"],
             tree,
             self.env(),
             check=True,
         )
-        return done.stdout.strip()
+        return done.stdout.decode().strip()
 
 
 @fixture

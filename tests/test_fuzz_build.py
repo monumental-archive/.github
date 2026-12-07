@@ -34,19 +34,21 @@ after it runs.
 import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import fuzz_corpus
 from belt.testing.typed_pytest import fixture
-from tests import support
+
+if TYPE_CHECKING:
+    from tests import support
 
 # The words of one replay line, RUN_HEAD's, two of its own and
 # RUN_TAIL's, then the seed; and the seeds a row plants, each replayed.
 RUN_WORDS = 9
 SEEDS = 2
 
-GIT = support.tool("git")
 
 # Stands in for cargo. `metadata` succeeds when no refusal is planted and
 # otherwise prints the planted text on stderr and exits 101, as cargo
@@ -225,7 +227,7 @@ class FuzzBuild:
         self.capfd = capfd
         self.root = root / "repo"
         (self.root / "fuzz").mkdir(parents=True)
-        (self.root / "fuzz" / "Cargo.lock").write_text("", encoding="utf-8")
+        (self.root / "fuzz" / "Cargo.lock").write_text("")
         self.stubs = root / "bin"
         self.stubs.mkdir()
         for name, text in (("cargo", CARGO_STUB), ("cargo-fuzz", CARGO_FUZZ_STUB)):
@@ -247,13 +249,13 @@ class FuzzBuild:
     def stub(self, name: str, text: str) -> None:
         """Plant an executable in the row's tool directory."""
         path = self.stubs / name
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         path.chmod(0o755)
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree, under the fixture environment."""
         subprocess.run(
-            [GIT, *args],
+            ["git", *args],
             cwd=self.root,
             env=self.make_env(),
             capture_output=True,
@@ -264,18 +266,18 @@ class FuzzBuild:
         """Write fuzz/corpus/<target>/<name>, and track it unless told not to."""
         path = self.root / "fuzz" / "corpus" / target / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         if track:
             self.git("add", "--", str(path.relative_to(self.root)))
 
     def manifest(self, text: str) -> None:
         """Write fuzz/Cargo.toml and track it: the lint asks git (#2013)."""
-        (self.root / "fuzz" / "Cargo.toml").write_text(text, encoding="utf-8")
+        (self.root / "fuzz" / "Cargo.toml").write_text(text)
         self.git("add", "--", "fuzz/Cargo.toml")
 
     def refuse(self, text: str) -> None:
         """Make the probe fail with cargo's `text` on stderr."""
-        self.refusal.write_text(text, encoding="utf-8")
+        self.refusal.write_text(text)
 
     def run_lint(self) -> tuple[int, str, str, list[str]]:
         """Run the command in the planted crate.
@@ -289,11 +291,7 @@ class FuzzBuild:
         self.capfd.readouterr()
         status = fuzz_corpus.main([])
         out, err = self.capfd.readouterr()
-        calls = (
-            self.log.read_text(encoding="utf-8").splitlines()
-            if self.log.exists()
-            else []
-        )
+        calls = self.log.read_text().splitlines() if self.log.exists() else []
         return status, out, err, calls
 
 

@@ -52,16 +52,6 @@ ASSIGNMENT = re.compile(r"^\s*(?:local\s+)?(\w+)=(\S+)")
 VARIABLE = re.compile(r"\$\{?(\w+)\}?")
 
 
-def git() -> str:
-    """Find git.
-
-    Returns:
-        Its path; a missing git is red by name (support.tool).
-
-    """
-    return support.tool("git")
-
-
 def tracked_helpers() -> set[str]:
     """Name every tracked Python file by its file name.
 
@@ -72,7 +62,7 @@ def tracked_helpers() -> set[str]:
     return {pathlib.Path(p).name for p in support.tracked(CANON, "*.py")}
 
 
-def bodies(text: str) -> dict[str, str]:
+def bodies(source: bytes) -> dict[str, str]:
     """Read every task's shell from a mise config: its file (#2189).
 
     A `{{ env.ORG_BELT_DIR }}` file is the belt's own, under mise/; a
@@ -83,7 +73,7 @@ def bodies(text: str) -> dict[str, str]:
 
     """
     out: dict[str, str] = {}
-    tasks = decoded.as_object(decoded.load_toml(text).get("tasks", {}), "tasks")
+    tasks = decoded.as_object(decoded.load_toml(source).get("tasks", {}), "tasks")
     for name, task in tasks.items():
         if not decoded.is_object(task):
             continue
@@ -169,7 +159,7 @@ def helper_starts(rel: str, task: str, body: str, tracked: set[str]) -> list[str
     return out
 
 
-def findings(texts: dict[str, str], tracked: set[str]) -> list[str]:
+def findings(configs: dict[str, bytes], tracked: set[str]) -> list[str]:
     """Hold every task body of each config to the one way to start a helper.
 
     Returns:
@@ -177,8 +167,8 @@ def findings(texts: dict[str, str], tracked: set[str]) -> list[str]:
 
     """
     out: list[str] = []
-    for rel, text in texts.items():
-        for task, body in bodies(text).items():
+    for rel, source in configs.items():
+        for task, body in bodies(source).items():
             out += helper_starts(rel, task, body, tracked)
     return out
 
@@ -187,18 +177,17 @@ def findings(texts: dict[str, str], tracked: set[str]) -> list[str]:
 def test_every_belt_task_starts_its_helpers_under_org_python() -> None:
     """The tree: no belt task starts a tracked helper any other way."""
     none: list[str] = []
-    assert none == findings({"mise/config.toml": BELT.read_text()}, tracked_helpers())
+    assert none == findings({"mise/config.toml": BELT.read_bytes()}, tracked_helpers())
 
 
 def test_the_scan_reaches_the_helper_starts() -> None:
     """Not vacuous: the belt starts the launcher its way, many times."""
-    text = BELT.read_text()
     assert {
         "gate_surface.py",
         "embedded_shell.py",
         "coverage_floor.py",
     } <= tracked_helpers()
-    guarded = [b for b in bodies(text).values() if LAUNCHER in b]
+    guarded = [b for b in bodies(BELT.read_bytes()).values() if LAUNCHER in b]
     assert len(guarded) >= MANY_BODIES
 
 
@@ -221,7 +210,7 @@ def test_a_python3_start_is_named() -> None:
         ),
     ]
     assert want == findings(
-        {"mise/config.toml": text}, {"gate_surface.py", "msrv_plan.py"}
+        {"mise/config.toml": text.encode()}, {"gate_surface.py", "msrv_plan.py"}
     )
 
 
@@ -239,7 +228,7 @@ def test_a_start_through_a_variable_is_named() -> None:
             f" repository's python3; run it as {LAUNCHER} deny-skips (#1582)"
         )
     ]
-    assert want == findings({"mise/config.toml": text}, {"deny_skips.py"})
+    assert want == findings({"mise/config.toml": text.encode()}, {"deny_skips.py"})
 
 
 def test_a_start_by_first_line_is_named() -> None:
@@ -254,7 +243,9 @@ def test_a_start_by_first_line_is_named() -> None:
             f" first line; run it as {LAUNCHER} testing-adoption (#1582)"
         )
     ]
-    assert want == findings({"mise/config.toml": text}, {"testing_adoption.py"})
+    assert want == findings(
+        {"mise/config.toml": text.encode()}, {"testing_adoption.py"}
+    )
 
 
 def test_a_file_or_a_launcher_without_isolation_is_named() -> None:
@@ -275,7 +266,7 @@ def test_a_file_or_a_launcher_without_isolation_is_named() -> None:
             f" run it as {LAUNCHER} msrv-plan (#1582)"
         ),
     ]
-    assert want == findings({"mise/config.toml": text}, {"gate_surface.py"})
+    assert want == findings({"mise/config.toml": text.encode()}, {"gate_surface.py"})
 
 
 def test_the_launcher_inline_code_and_arguments_pass() -> None:
@@ -290,18 +281,8 @@ def test_the_launcher_inline_code_and_arguments_pass() -> None:
     )
     none: list[str] = []
     assert none == findings(
-        {"mise/config.toml": text}, {"gate_surface.py", "registry.py"}
+        {"mise/config.toml": text.encode()}, {"gate_surface.py", "registry.py"}
     )
-
-
-def mise() -> str:
-    """Find mise.
-
-    Returns:
-        Its path; a missing mise is red by name (support.tool).
-
-    """
-    return support.tool("mise")
 
 
 def belt_version() -> str:
@@ -311,7 +292,7 @@ def belt_version() -> str:
         The version `[tools]` pins.
 
     """
-    config = decoded.load_toml(BELT.read_text())
+    config = decoded.load_toml(BELT.read_bytes())
     tools = decoded.as_object(config["tools"], "tools")
     return decoded.as_str(tools["python"], "tools.python")
 
@@ -344,7 +325,7 @@ class AScratchRepositoryPinningItsOwnPython:
             (bindir / "python3").chmod(0o755)
         environ = self.make_env(self.tmp)
         subprocess.run(
-            [git(), "init", "-q", "."], cwd=self.repo, env=environ, check=True
+            ["git", "init", "-q", "."], cwd=self.repo, env=environ, check=True
         )
 
     def run_task(self, task: str) -> subprocess.CompletedProcess[str]:
@@ -369,7 +350,7 @@ class AScratchRepositoryPinningItsOwnPython:
             MISE_YES="1",
         )
         return subprocess.run(
-            [mise(), "run", "--output", "interleave", task],
+            ["mise", "run", "--output", "interleave", task],
             cwd=self.repo,
             env=env,
             stdin=subprocess.DEVNULL,

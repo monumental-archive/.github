@@ -75,7 +75,7 @@ def pin(key: str) -> str:
         The version.
 
     """
-    belt = decoded.load_toml((BELT / "config.toml").read_text())
+    belt = decoded.load_toml((BELT / "config.toml").read_bytes())
     tools = decoded.as_object(belt["tools"], "the belt's [tools]")
     return decoded.as_str(tools[key.strip('"')], f"the belt's {key} pin")
 
@@ -114,7 +114,7 @@ class LockedFromTheLinkedLock:
         self.repo = self.tmp / "repo"
         conf = self.repo / ".config" / "mise" / "conf.d"
         conf.mkdir(parents=True)
-        run([support.tool("git"), "init", "-q", "."], self.repo, self.env(), check=True)
+        run(["git", "init", "-q", "."], self.repo, self.env(), check=True)
         (self.repo / "mise.toml").write_text(f"[tools]\n{line}")
         (conf / "belt.toml").symlink_to(tree / "config.toml")
         (conf.parent / "mise.lock").symlink_to(tree / "mise.lock")
@@ -153,7 +153,7 @@ class LockedFromTheLinkedLock:
             The run.
 
         """
-        argv = [support.tool("mise"), "install", "--dry-run", key.strip('"')]
+        argv = ["mise", "install", "--dry-run", key.strip('"')]
         return run(argv, self.repo, self.env())
 
     def assert_resolves(self, key: str, name: str) -> None:

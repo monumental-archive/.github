@@ -64,16 +64,14 @@ def listed(where: Path, tmp_path: Path, env: support.Env) -> set[str]:
     )
     assert "MISE_CEILING_PATHS" not in environ
     done = subprocess.run(
-        [support.tool("mise"), "tasks", "ls", "--json"],
+        ["mise", "tasks", "ls", "--json"],
         cwd=where,
         env=environ,
         stdin=subprocess.DEVNULL,
         capture_output=True,
-        text=True,
-        check=False,
         timeout=120,
     )
-    assert done.returncode == 0, done.stderr
+    assert done.returncode == 0, done.stderr.decode()
     tasks = decoded.as_array(decoded.load_json(done.stdout), "mise tasks ls")
     return {decoded.as_str(decoded.as_object(t, "task")["name"], "name") for t in tasks}
 
@@ -92,8 +90,8 @@ def nested(tmp_path: Path, miserc: Path | None) -> Path:
     tree = scratch / "parent" / "tree"
     tree.mkdir(parents=True)
     (tmp_path / "home").mkdir()
-    (scratch / "mise.toml").write_text(config("stale"), encoding="utf-8")
-    (tree / "mise.toml").write_text(config("own"), encoding="utf-8")
+    (scratch / "mise.toml").write_text(config("stale"))
+    (tree / "mise.toml").write_text(config("own"))
     if miserc is not None:
         shutil.copyfile(miserc, tree / MISERC)
     return tree

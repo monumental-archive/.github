@@ -94,7 +94,7 @@ def bashes() -> list[tuple[str, str]]:
         Each bash's label and path.
 
     """
-    out = [("belt bash", str(support.tool("bash")))]
+    out = [("belt bash", "bash")]
     if SYSTEM_BASH.exists():
         out.append(("/bin/bash", str(SYSTEM_BASH)))
     return out
@@ -142,7 +142,7 @@ class BashEnvRows:
             [bash, *as_mise.argv[1:]],
             capture_output=True,
             text=True,
-            env=self.make_env(PYTHONUTF8="1", **env) | given,
+            env=self.make_env(**env) | given,
             cwd=self.root,
         )
 
@@ -215,7 +215,7 @@ def test_a_body_and_its_child_bash_have_the_writer(
     assert done.stderr == PRINTED
     records = [
         decoded.as_object(decoded.load_json(line), "a record")
-        for line in bash_env_rows.file.read_text().splitlines()
+        for line in bash_env_rows.file.read_bytes().splitlines()
     ]
     assert records == EXPECTED
 
@@ -257,15 +257,15 @@ def run_planted(
         root = Path(tmp)
         (root / "planted.sh").write_text(PLANTED)
         (root / "child.sh").write_text(CHILD)
-        given = make_env(PYTHONUTF8="1", ORG_FINDINGS="", **env)
+        given = make_env(ORG_FINDINGS="", **env)
         if "MISE_TASK_NAME" not in env:
             assert "MISE_TASK_NAME" not in given
         return subprocess.run(
             [
-                str(support.tool("bash")),
+                "bash",
                 str(root / "planted.sh"),
                 str(WRITER),
-                str(support.tool("bash")),
+                support.tool("bash"),
                 str(root / "child.sh"),
             ],
             capture_output=True,

@@ -21,7 +21,6 @@ from tests import support
 if TYPE_CHECKING:
     from pathlib import Path
 
-GIT = support.tool("git")
 BELT = support.MISE
 # S307, which ruff reports and never rewrites, beside a line past the
 # length that ruff format rewraps.
@@ -49,12 +48,12 @@ class Planted:
         self.tree = tmp_path / "tree"
         self.tree.mkdir()
         self.env = env(ORG_BELT_DIR=str(BELT), ORG_PYTHON=sys.executable)
-        subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)
 
     def plant(self, name: str, text: str) -> None:
         """Write and track one file."""
-        (self.tree / name).write_text(text, encoding="utf-8")
-        subprocess.run([GIT, "add", name], cwd=self.tree, env=self.env, check=True)
+        (self.tree / name).write_text(text)
+        subprocess.run(["git", "add", name], cwd=self.tree, env=self.env, check=True)
 
     def read(self, name: str) -> str:
         """Read one planted file.
@@ -63,7 +62,7 @@ class Planted:
             Its text.
 
         """
-        return (self.tree / name).read_text(encoding="utf-8")
+        return (self.tree / name).read_text()
 
     def run(self, task: str) -> subprocess.CompletedProcess[str]:
         """Run a task's file in the planted repository.
@@ -79,7 +78,6 @@ class Planted:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 

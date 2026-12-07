@@ -32,7 +32,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 BELT = support.MISE
-GIT = support.tool("git")
 
 # The host the stand-in rustc reports (support.rustc_verbose).
 HOST = "x86_64-unknown-linux-gnu"
@@ -210,7 +209,7 @@ class FuzzCase:
             (tools, "llvm-cov", LLVM_COV),
         ):
             where.mkdir(parents=True, exist_ok=True)
-            (where / name).write_text(text, encoding="utf-8")
+            (where / name).write_text(text)
             (where / name).chmod(0o755)
         environ = self.make_env()
         self.env = environ | {
@@ -218,7 +217,7 @@ class FuzzCase:
             "ORG_PYTHON": sys.executable,
             "ORG_COVERAGE_REPORTS": str(self.tmp / "reports"),
             "RUSTUP_TOOLCHAIN": "stable",
-            "PATH": f"{stubs}{os.pathsep}{environ.get('PATH', '')}",
+            "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
             "STUB_DIR": str(self.tmp),
             "STUB_SYSROOT": str(sysroot),
             "STUB_LINES": "parse_marker:11:11 round_trip:20:15",
@@ -230,7 +229,7 @@ class FuzzCase:
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
         subprocess.run(
-            [GIT, *args], cwd=self.tree, env=self.env, capture_output=True, check=True
+            ["git", *args], cwd=self.tree, env=self.env, capture_output=True, check=True
         )
 
     def write(self, name: str, text: str, *, track: bool = True) -> Path:
@@ -242,7 +241,7 @@ class FuzzCase:
         """
         path = self.tree / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         if track:
             self.git("add", "--", name)
         return path
@@ -290,7 +289,6 @@ class FuzzCase:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     def log(self, tool: str) -> list[str]:
@@ -301,7 +299,7 @@ class FuzzCase:
 
         """
         path = self.tmp / f"{tool}.log"
-        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        return path.read_text().splitlines() if path.exists() else []
 
     def fuzz_calls(self) -> list[str]:
         """Collect every stand-in call that built, replayed or measured a target.
@@ -392,7 +390,7 @@ def test_adopt_writes_no_fuzz_line(
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out == "coverage-floor: adopted .coverage-floor: go 90 (measured 93.0)\n"
-    text = (fuzz_case.tree / ".coverage-floor").read_text(encoding="utf-8")
+    text = (fuzz_case.tree / ".coverage-floor").read_text()
     assert "fuzz-" not in text
     parsed, problems = cf.parse(text)
     assert problems == NO_LINES
