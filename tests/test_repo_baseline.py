@@ -298,13 +298,13 @@ class Org:
         self.capfd = capfd
 
     def run(self, *argv: str) -> Run:
-        """Run `belt repo-baseline <argv>` through the launcher, against the forge.
+        """Run `belt repo-baseline <argv>` in process, against the forge.
 
         Returns:
             Its status and what it printed.
 
         """
-        status = launcher.launch(["repo-baseline", *argv])
+        status = support.ended(lambda: rb.main(list(argv)))
         out, err = self.capfd.readouterr()
         return Run(status, out, err)
 

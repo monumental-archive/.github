@@ -459,7 +459,8 @@ def test_no_target_directory_is_red(
             refused(lambda: built(PLANT_METADATA=str(metadata)))
         assert want == capsys.readouterr().err.splitlines()[:1]
     stubs(postgres_case.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
-    refused(built)
+    with pytest.raises(cargo_workspace.WorkspaceError):
+        built()
     assert not capsys.readouterr().err
 
 

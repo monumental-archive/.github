@@ -22,6 +22,7 @@ from belt import (
     cargo_workspace,
     coverage_branches,
     coverage_floor,
+    coverage_js_runner,
     coverage_measure,
     coverage_run,
     decoded,
@@ -315,9 +316,9 @@ def test_a_failed_rust_environment_is_red(row: Row) -> None:
         raise findings.RefusedError(PLANTED)
 
     row.monkeypatch.setattr(coverage_run, "rust_env", refused)
-    with pytest.raises(findings.RefusedError):
-        row.main()
-    assert not row.capfd.readouterr().out
+    status, out, err = row.main()
+    assert (status, out) == (1, "")
+    assert err.endswith(f"{PLANTED}\n")
 
 
 def test_llvm_tools_missing_on_the_stable_pin_names_the_pin(row: Row) -> None:
@@ -784,7 +785,11 @@ def test_a_refused_pytest_environment_is_red(row: Row) -> None:
     """pytest_env's refusal ends the leg."""
     row.tracks()
     row.facts(python_test=True)
-    row.monkeypatch.setattr(pytest_env, "python", Answer(None))
+
+    def refused(_label: str) -> str:
+        raise findings.RefusedError(PLANTED)
+
+    row.monkeypatch.setattr(pytest_env, "python", refused)
     assert row.main()[0] == 1
 
 
@@ -1682,7 +1687,7 @@ def test_a_package_json_that_is_not_json_is_red(row: Row, track: support.Track) 
     (row.tree / "package.json").write_text("{")
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
-    with pytest.raises(coverage_measure.RedError):
+    with pytest.raises(coverage_js_runner.UnreadError):
         coverage_measure.tree_facts()
 
 

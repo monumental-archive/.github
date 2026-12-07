@@ -1286,7 +1286,6 @@ def test_the_rule_names_what_it_could_not_read(
     with pytest.raises(findings.RefusedError) as refused:
         msrv_plan.rule(doc, msrv_plan.members(doc), floor, "w")
     refused.value.write()
-    refused.value.write()
     said = (
         f'{TASK}: the floor file {floor}: debian_stable_rustc = "1.85" is not'
         " a Debian rustc package version\n"
@@ -1295,7 +1294,6 @@ def test_the_rule_names_what_it_could_not_read(
     doc.pop("resolve")
     with pytest.raises(findings.RefusedError) as refused:
         msrv_plan.rule(doc, msrv_plan.members(doc), floor_file(TRIXIE), "w")
-    refused.value.write()
     refused.value.write()
     said = (
         f"{TASK}: cargo metadata: no resolve graph: the dependencies were not"

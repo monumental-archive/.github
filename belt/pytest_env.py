@@ -30,22 +30,6 @@ PROJECT = "pytest"
 INTERPRETER = (".venv", "bin", "python")
 
 
-def leg(label: str) -> str:
-    """Name what a caller's label adds to its task's name, as a subject.
-
-    `audit:mutants: python` under `audit:mutants` is the python leg. A
-    label that is the task's own name, or a helper's own name (`measured`),
-    adds nothing: the finding begins with the task's name (#1934).
-
-    Returns:
-        The rest of the label after the task's name, or "".
-
-    """
-    task = findings.task_name()
-    head, colon, rest = label.partition(": ")
-    return rest if colon and head == task else ""
-
-
 def python(label: str) -> str:
     """Build the pytest environment from its lock and name its interpreter.
 
@@ -64,10 +48,10 @@ def python(label: str) -> str:
             "python3 missing — the pytest environment is built on the belt's"
             " python pin; run: mise install"
         )
-        raise findings.RefusedError(msg, subject=leg(label))
+        raise findings.RefusedError(msg, subject=findings.leg(label))
     if shutil.which("uv") is None:
         msg = "uv missing — the belt pins aqua:astral-sh/uv; run: mise install"
-        raise findings.RefusedError(msg, subject=leg(label))
+        raise findings.RefusedError(msg, subject=findings.leg(label))
     project = MISE / PROJECT
     done = subprocess.run(
         [
@@ -85,5 +69,7 @@ def python(label: str) -> str:
     )
     if done.returncode:
         msg = f"the pytest environment ({project}) cannot be built from its lock:"
-        raise findings.RefusedError(msg, done.stderr.splitlines(), subject=leg(label))
+        raise findings.RefusedError(
+            msg, done.stderr.splitlines(), subject=findings.leg(label)
+        )
     return str(project.joinpath(*INTERPRETER))

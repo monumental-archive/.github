@@ -231,7 +231,6 @@ def test_no_task_name_stays_unset(
     monkeypatch.delenv("MISE_TASK_NAME")
     with pytest.raises(findings.RefusedError) as refused:
         coverage_run.main(["rust-env", "measured"])
-    refused.value.write()
     assert str(refused.value).startswith("cargo metadata named no target_directory")
     assert not capsys.readouterr().err
     assert "MISE_TASK_NAME" not in os.environ
@@ -309,7 +308,7 @@ def test_no_cargo_is_named(
     """No cargo on PATH: red, naming it."""
     monkeypatch.setenv("PATH", str(tmp_path))
     assert support.ended(lambda: coverage_run.main(["rust-env", TASK])) == 1
-    assert capsys.readouterr().err.startswith("cargo: ")
+    assert capsys.readouterr().err.startswith(f"{TASK}: cargo: ")
 
 
 def test_no_rustc_is_named(

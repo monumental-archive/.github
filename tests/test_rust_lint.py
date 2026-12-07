@@ -502,14 +502,19 @@ def plant_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
 
 
-def stub_pin(_majors: str, _listing: bytes) -> list[Path] | None:
+def stub_pin(_majors: str, _listing: bytes) -> list[Path]:
     """Stand in for pgrx_postgres.resolved: refuse where STUB_PIN_MISSING is set.
 
     Returns:
-        A plan; None, as after its finding, where the row names one.
+        A plan.
+
+    Raises:
+        findings.RefusedError: the row names a missing pin.
 
     """
-    return None if os.environ.get("STUB_PIN_MISSING") else [Path("planned")]
+    if os.environ.get("STUB_PIN_MISSING"):
+        raise findings.RefusedError(PLANTED)
+    return [Path("planned")]
 
 
 FIX_CARGO = (

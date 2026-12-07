@@ -1137,13 +1137,21 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
             leg did not hold, each named.
 
     """
-    record = load(path)
+    # The floor and the measurement are read apart, so one refusal says
+    # both: the floor's reasons first.
+    unread: findings.RefusedError | None = None
+    try:
+        record = load(path)
+    except findings.RefusedError as refused:
+        unread, record = refused, None
+    measured, problems = legs(source)
+    lines = [f"{path} {problem}" for problem in problems]
+    if unread is not None:
+        raise findings.RefusedError(str(unread), [*unread.detail, *lines])
     if record is None:
         return
-    measured, problems = legs(source)
-    if problems:
-        first, *rest = (f"{path} {problem}" for problem in problems)
-        raise findings.RefusedError(first, rest)
+    if lines:
+        raise findings.RefusedError(lines[0], lines[1:])
     names = [leg for leg, _ in measured]
     red: list[str] = []
     for leg, pct in measured:

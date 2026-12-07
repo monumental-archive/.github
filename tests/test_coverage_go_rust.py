@@ -609,7 +609,7 @@ def test_the_tasks_own_coverprofile_is_refused_by_name(go_one_run: GoOneRun) -> 
         out = done.stdout + done.stderr
         assert done.returncode != 0, out
         assert (
-            "measured: -coverprofile=own.out on its go test, which would"
+            "test: -coverprofile=own.out on its go test, which would"
             " measure Go a second way"
         ) in out
         assert not (Path(tmp) / "goflags.log").exists()

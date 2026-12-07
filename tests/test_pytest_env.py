@@ -190,7 +190,7 @@ def test_the_label_adds_what_follows_the_task_s_name(
 ) -> None:
     """The rest after the task's own name and ": ", else nothing (#1934)."""
     monkeypatch.setenv("MISE_TASK_NAME", "audit:mutants")
-    assert pytest_env.leg(label) == subject
+    assert findings.leg(label) == subject
 
 
 def test_the_leg_heads_the_finding(

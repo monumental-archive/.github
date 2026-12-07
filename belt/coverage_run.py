@@ -72,7 +72,6 @@ from belt import (
     decoded,
     findings,
     gate_cache_key,
-    pytest_env,
 )
 
 if TYPE_CHECKING:
@@ -139,7 +138,7 @@ def overriding(values: Mapping[str, str]) -> Generator[None]:
 def rust_env(label: str) -> dict[str, str]:
     """Derive the Rust measurement's environment, in the order it needs.
 
-    `label` is the caller's, a refusal's subject as pytest_env.leg
+    `label` is the caller's, a refusal's subject as findings.leg
     reads it.
 
     Returns:
@@ -150,7 +149,7 @@ def rust_env(label: str) -> dict[str, str]:
             status when it was the step (#2675).
 
     """
-    subject = pytest_env.leg(label)
+    subject = findings.leg(label)
     try:
         document = cargo_workspace.workspace()
     except OSError as err:

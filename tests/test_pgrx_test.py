@@ -702,12 +702,11 @@ def test_a_failed_major_side_by_side_prints_its_output(
     )
     assert f"{banner}{log}" in done.stderr
     assert "pg18 failed" not in done.stderr
-    assert done.stderr.endswith(f"{LABEL}: failed at: pg17\n")
     measures = (
-        f"{LABEL}: crates/lab-pg at pg17 failed — a suite that does not pass"
-        " measures nothing\n"
+        "  crates/lab-pg at pg17 failed — a suite that does not pass measures nothing\n"
     )
-    assert (measures in done.stderr) is floor
+    tail = f"{LABEL}: failed at: pg17\n" + (measures if floor else "")
+    assert done.stderr.endswith(tail)
     assert "suite run(s)" not in done.stdout
 
 

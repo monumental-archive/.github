@@ -344,8 +344,7 @@ def test_a_refused_floor_and_a_bad_input_are_both_said(
         assert (status, *capfd.readouterr()) == (
             1,
             "",
-            refused
-            + f"{TASK}: {tree.path} measurement 'go high' is not `<leg> <percent>`\n",
+            refused + f"  {tree.path} measurement 'go high' is not `<leg> <percent>`\n",
         )
         status = support.ended(lambda: cf.planned(tree.path, '"15"'))
         assert (status, *capfd.readouterr()) == (

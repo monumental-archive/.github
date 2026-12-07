@@ -1265,15 +1265,24 @@ def lines(label: str, selector: str) -> list[str]:
     """Measure the selected legs, as the task named `label` (#2444).
 
     What `main` prints, for a belt module that needs the measurement in
-    this process; a measurement that stops raises RedError, its reason
-    printed.
+    this process.
 
     Returns:
         The selector's lines.
 
+    Raises:
+        RedError: the measurement stopped, its reason printed: a
+            refusal is written here, under the label.
+
     """
     with task_named(label):
-        return selected(label, selector)
+        try:
+            return selected(label, selector)
+        except findings.RefusedError as refused:
+            # Written under the label, which names the task only inside
+            # this naming (#1934, #2675).
+            refused.write()
+            raise RedError(refused.status) from refused
 
 
 class Args(argparse.Namespace):

@@ -184,6 +184,22 @@ def _append(task: str, line: str) -> None:
         _say(f"{task}: the finding was not recorded in {path}: {err}")
 
 
+def leg(label: str) -> str:
+    """Name what a caller's label adds to its task's name, as a subject.
+
+    `audit:mutants: python` under `audit:mutants` is the python leg. A
+    label that is the task's own name, or a helper's own name (`measured`),
+    adds nothing: the finding begins with the task's name (#1934).
+
+    Returns:
+        The rest of the label after the task's name, or "".
+
+    """
+    task = task_name()
+    head, colon, rest = label.partition(": ")
+    return rest if colon and head == task else ""
+
+
 class RefusedError(Exception):
     """A refusal carrying its finding, written by the launcher (#2675).
 
