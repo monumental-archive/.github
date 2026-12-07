@@ -42,7 +42,6 @@ class WorkspaceError(Exception):
 
     def __init__(self, status: int) -> None:
         """Carry the status the caller exits with."""
-        super().__init__(status)
         self.status = status
 
 

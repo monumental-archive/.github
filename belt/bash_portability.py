@@ -34,11 +34,10 @@ from __future__ import annotations
 
 import argparse
 import re
-import string
 import sys
 from pathlib import Path
 
-from belt import exit_trap, findings
+from belt import decoded, exit_trap, findings
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -68,13 +67,20 @@ SIMPLE = {
     "v": "\v",
     "\\": "\\",
 }
-OCTAL = string.octdigits
-HEX = string.hexdigits
+# One escape bash 5's `printf %b` knows, past its backslash: `\c` ends
+# the text; an octal escape is \0 and up to three digits, or \1 to \7
+# and up to two more; \x takes up to two hex digits, \u four, \U
+# eight. Any other backslash is written as it stands.
+ESCAPE = re.compile(
+    r"\\(?:(?P<stop>c)"
+    rf"|(?P<simple>[{re.escape(''.join(SIMPLE))}])"
+    r"|(?P<octal>0[0-7]{0,3}|[1-7][0-7]{0,2})"
+    r"|x(?P<byte>[0-9A-Fa-f]{1,2})"
+    r"|u(?P<short>[0-9A-Fa-f]{1,4})"
+    r"|U(?P<long>[0-9A-Fa-f]{1,8}))"
+)
 BYTE = 0xFF
 ASCII = 0x80
-# \x takes two hex digits, \u four, \U eight; an octal escape three.
-WIDTH = {"x": 2, "u": 4, "U": 8}
-OCTAL_WIDTH = 3
 
 
 def read(path: Path) -> str:
@@ -105,46 +111,23 @@ def byte(value: int) -> str:
     return chr(value) if value < ASCII else chr(0xDC00 + value)
 
 
-def digits(text: str, at: int, allowed: str, most: int) -> str:
-    """Read up to `most` characters from `allowed` at an offset.
+def spell(escape: re.Match[str]) -> str:
+    """Spell one escape as `printf %b` does.
 
     Returns:
-        The run read.
+        Its expansion; a code point past Unicode's last as written.
 
     """
-    end = at
-    while end < len(text) and end - at < most and text[end] in allowed:
-        end += 1
-    return text[at:end]
-
-
-def escape(text: str, at: int) -> tuple[str, int, bool]:
-    r"""Expand the escape whose letter is at `at`, just past a backslash.
-
-    Returns:
-        The expansion, the offset after it, and whether `\c` ended the
-        text there. An escape bash does not know stays as written.
-
-    """
-    letter = text[at]
-    if letter == "c":
-        return "", at, True
-    spelled, end = "\\" + letter, at + 1
-    if letter in SIMPLE:
-        spelled = SIMPLE[letter]
-    elif letter in OCTAL:
-        # \0 takes up to three digits after it; \1 to \7 begin their own.
-        start = at + 1 if letter == "0" else at
-        run = digits(text, start, OCTAL, OCTAL_WIDTH)
-        spelled, end = byte(int(run or "0", 8)), start + len(run)
-    elif letter in WIDTH:
-        run = digits(text, at + 1, HEX, WIDTH[letter])
-        value = int(run or "0", 16)
-        if run and letter == "x":
-            spelled, end = byte(value), at + 1 + len(run)
-        elif run and value <= sys.maxunicode:
-            spelled, end = chr(value), at + 1 + len(run)
-    return spelled, end, False
+    match escape.lastgroup:
+        case "simple":
+            return SIMPLE[escape["simple"]]
+        case "octal":
+            return byte(int(escape["octal"], 8))
+        case "byte":
+            return byte(int(escape["byte"], 16))
+        case _:
+            value = int(escape["short"] or escape["long"], 16)
+            return chr(value) if value <= sys.maxunicode else escape[0]
 
 
 def expand(text: str) -> str:
@@ -154,19 +137,10 @@ def expand(text: str) -> str:
         The text expanded, ending where a `\c` stops the output.
 
     """
-    out: list[str] = []
-    at = 0
-    while at < len(text):
-        char = text[at]
-        if char != "\\" or at + 1 == len(text):
-            out.append(char)
-            at += 1  # pragma: no mutate -- `at = 1` re-reads one character for ever: it only loops
-            continue
-        spelled, at, stop = escape(text, at + 1)
-        out.append(spelled)
-        if stop:
-            break
-    return "".join(out)
+    stop = next(
+        (escape.start() for escape in ESCAPE.finditer(text) if escape["stop"]), None
+    )
+    return ESCAPE.sub(spell, text[:stop])
 
 
 def detail(found: str) -> list[str]:
@@ -207,10 +181,8 @@ def traps(names: list[str]) -> int:
     here first.
 
     Returns:
-        exit_trap.py's status, after its report.
-
-    Raises:
-        ValueError: a file cannot be read or decoded.
+        exit_trap.py's status, after its report; EXIT_ERROR after the
+        finding that names a file it cannot read.
 
     """
     for name in names:
@@ -218,15 +190,15 @@ def traps(names: list[str]) -> int:
         if not path.is_file():
             continue
         try:
-            path.read_bytes().decode()
-        except (OSError, UnicodeDecodeError) as err:
-            msg = f"{name}: cannot be read as UTF-8: {err}"
-            raise ValueError(msg) from err
+            decoded.load_text(path.read_bytes())
+        except (OSError, decoded.UndecodableError) as err:
+            findings.finding("", f"{name}: {err}")
+            return EXIT_ERROR
     try:
         return exit_trap.main(names)
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"belt/exit_trap.py cannot read a file: {err}"
-        raise ValueError(msg) from err
+    except (OSError, decoded.UndecodableError) as err:
+        findings.finding("", f"belt/exit_trap.py cannot read a file: {err}")
+        return EXIT_ERROR
 
 
 class Args(argparse.Namespace):
@@ -260,9 +232,11 @@ def main(argv: list[str]) -> int:
     files = flows + scripts
     try:
         found = "".join(hits(n, read(Path(n))) for n in files if Path(n).is_file())
-        trapped = traps(scripts)
     except ValueError as err:
         findings.finding("", str(err))
+        return EXIT_ERROR
+    trapped = traps(scripts)
+    if trapped == EXIT_ERROR:
         return EXIT_ERROR
     if found:
         findings.finding(

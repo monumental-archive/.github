@@ -70,6 +70,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -174,14 +175,16 @@ def judged(members: Sequence[rust_api.Member]) -> set[str]:
     return {m.name for m in members if m.where != "none" and m.library}
 
 
+@dataclass
 class Verdict:
-    """What the measurements found, said once every one is made."""
+    """What the measurements found, said once every one is made.
 
-    def __init__(self) -> None:
-        """Start with nothing found."""
-        self.breaks: list[tuple[str, str]] = []
-        self.unmeasured: list[tuple[str, str]] = []
-        self.said: list[str] = []
+    It opens on the crates the head no longer judges, the first breaks.
+    """
+
+    breaks: list[tuple[str, str]]
+    unmeasured: list[tuple[str, str]] = field(default_factory=list)
+    said: list[str] = field(default_factory=list)
 
 
 def measure(
@@ -323,13 +326,12 @@ def judge(scratch: Path) -> int:
     base_members = [] if base_document is None else rust_api.population(base_document)
     head_members = rust_api.population(head)
     judged_base, judged_head = judged(base_members), judged(head_members)
-    verdict = Verdict()
     # In the base's own order, so the verdict reads the same every run.
-    verdict.breaks = [
+    verdict = Verdict([
         (m.name, "judged in the base and not in the head — crate removed or renamed")
         for m in base_members
         if m.name in judged_base and m.name not in judged_head
-    ]
+    ])
     for member in head_members:
         measure(
             member,

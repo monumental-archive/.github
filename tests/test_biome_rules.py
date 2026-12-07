@@ -551,6 +551,37 @@ def test_no_table_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -
             "Missing is not an object",
             id="group",
         ),
+        pytest.param(
+            {
+                "$defs": {
+                    "Nursery": {"properties": {}},
+                    "Rules": {
+                        "properties": {
+                            "nursery": {"anyOf": [{"$ref": "#/$defs/Wrapper"}]}
+                        }
+                    },
+                    "Wrapper": {"anyOf": {}},
+                }
+            },
+            "Wrapper.anyOf is not a list",
+            id="wrapper",
+        ),
+        pytest.param(
+            {
+                "$defs": {
+                    "Nursery": {"properties": {}},
+                    "Rules": {
+                        "properties": {
+                            "nursery": {"anyOf": [{"$ref": "#/$defs/Wrapper"}]}
+                        }
+                    },
+                    "Wrapper": {"anyOf": [{"$ref": "#/$defs/Group"}]},
+                    "Group": {"properties": []},
+                }
+            },
+            "Group.properties is not an object",
+            id="properties",
+        ),
     ],
 )
 def test_each_part_of_the_schema_is_named(

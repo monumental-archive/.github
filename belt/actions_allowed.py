@@ -112,7 +112,7 @@ def lint(owner: str, files: list[str]) -> int:
 
     """
     allowed = patterns(owner)
-    unreadable = False
+    unreadable = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
     bad = ""
     checked = 0
     for name in files:
