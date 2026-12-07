@@ -10,11 +10,12 @@ exactly as a laptop's `mise run ci` does.
     k, n = shard.read() or (1, 1)
 
 ONE NAME, ONE READER (#2199). Every variable that names a shard names it
-so, and this module is the only code that reads one: `parse` and `read`
-take the variable's name (ORG_SHARD by default), so a refusal names the
-variable that was read. A bash caller asks `belt shard name <VARIABLE>`,
-which prints `k n` (`1 1` when the variable is unset or empty), or the
-finding and exit 2 when it is malformed. A tool that counts shards some
+so, and this module is the only code that reads one: `parse` takes the
+variable's name (ORG_SHARD by default), so a refusal names the variable
+that was read, and `read` reads ORG_SHARD. A bash caller asks
+`belt shard name <VARIABLE>`, which prints `k n` (`1 1` when the
+variable is unset or empty), or the finding and exit 2 when it is
+malformed. A tool that counts shards some
 other way (cargo-mutants from 0) is handed its own terms at the one
 place the caller gives it the shard.
 
@@ -81,8 +82,8 @@ def parse(raw: str, variable: str = VARIABLE) -> tuple[int, int] | None:
     return int(found[1]), int(found[2])
 
 
-def read(variable: str = VARIABLE) -> tuple[int, int] | None:
-    """Read this process's shard from the variable `variable`.
+def read() -> tuple[int, int] | None:
+    """Read this process's shard from ORG_SHARD.
 
     Returns:
         (k, n), or None when the run is not sharded (unset, empty or 1/1).
@@ -92,7 +93,7 @@ def read(variable: str = VARIABLE) -> tuple[int, int] | None:
 
     """
     try:
-        named = parse(os.environ.get(variable, ""), variable)
+        named = parse(os.environ.get(VARIABLE, ""))
     except ShardError as err:
         findings.finding("", str(err))
         raise SystemExit(1) from err
@@ -111,7 +112,7 @@ def slug(text: str) -> str:
 
 def report(runner: str, scope: str, population: list[str], ran: list[str]) -> None:
     """Write what this shard ran, where ORG_SHARD_REPORTS names a directory."""
-    where = os.environ.get(REPORTS, "")
+    where = os.environ.get(REPORTS)
     named = read()
     if not where or named is None:
         return
@@ -129,7 +130,7 @@ def report(runner: str, scope: str, population: list[str], ran: list[str]) -> No
     out = Path(where)
     out.mkdir(parents=True, exist_ok=True)
     name = f"{slug(task)}.{k}-of-{n}.{slug(runner)}.{os.getpid()}.json"
-    (out / name).write_text(json.dumps(body, sort_keys=True), encoding="utf-8")
+    (out / name).write_text(json.dumps(body))
 
 
 type Key = tuple[str, str, str]
@@ -199,8 +200,8 @@ def whole(name: str, n: int, shards: dict[int, list[dict[str, object]]]) -> list
         for doc in docs:
             if decoded.as_int(doc.get("of"), "of") != n:
                 red.append(f"{name}: a shard named itself of {doc.get('of')}, not {n}")
-            chosen = decoded.as_array(doc.get("population"), "population")
-            populations.add(tuple(decoded.as_str(p, "population") for p in chosen))
+            listed = decoded.as_array(doc.get("population"), "population")
+            populations.add(tuple(decoded.as_str(p, "population") for p in listed))
             ran.update(
                 decoded.as_str(r, "ran")
                 for r in decoded.as_array(doc.get("ran"), "ran")
@@ -210,7 +211,8 @@ def whole(name: str, n: int, shards: dict[int, list[dict[str, object]]]) -> list
             f"{name}: the shards chose from {len(populations)} different populations"
         )
         return red
-    population = set(next(iter(populations), ()))
+    (chosen,) = populations
+    population = set(chosen)
     dropped = sorted(population - set(ran))
     repeated = sorted(item for item, count in ran.items() if count > 1)
     foreign = sorted(set(ran) - population)
@@ -234,8 +236,8 @@ def planned(text: str) -> tuple[str, int]:
             positive whole number.
 
     """
-    task, sep, shards = text.rpartition("=")
-    if not sep or not task or not shards.isdecimal() or int(shards) < 1:
+    task, _, shards = text.rpartition("=")
+    if not task or not shards.isdecimal() or int(shards) < 1:
         msg = f"{text!r} is not <task>=<shards>"
         raise argparse.ArgumentTypeError(msg)
     return task, int(shards)
@@ -287,7 +289,10 @@ def main(argv: list[str]) -> int:
     union_.add_argument("counts", nargs="*", type=planned, metavar="TASK=SHARDS")
     name_ = modes.add_parser("name", help="print the shard a variable names, `k n`")
     name_.add_argument("variable", metavar="VARIABLE")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     if args.mode == "name":
         return name(args.variable)
     directory, counts = args.directory, dict(args.counts)

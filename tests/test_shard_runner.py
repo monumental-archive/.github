@@ -20,16 +20,18 @@ there):
 
 Each stand-in's `run` runs its own share by that contract and records
 it, so a row holds the adapter's report to what the runner ran, and the
-shards' union to the whole suite with nothing twice. The real runners
+shards' union to the whole suite with nothing twice; each records the
+listings it was asked for, so a row holds the adapter's argv too. The real runners
 are proven in the first consumer's own gate (monumental-archive#523).
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
@@ -38,6 +40,7 @@ from belt.testing.typed_pytest import fixture
 from belt.tree import MISE, ROOT
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from tests import support
@@ -45,10 +48,19 @@ if TYPE_CHECKING:
 
 # The stand-ins, one Python script per runner. Each reads its fixture
 # from the environment and writes what its `run` ran to STUB_RAN.
+# Every stand-in but pytest's appends each listing's argv to STUB_LISTED,
+# one listing a line, its words NUL-separated.
 VITEST = r"""
 import hashlib, os, sys
 files = os.environ["STUB_FILES"].split()
 args = sys.argv[1:]
+if os.environ.get("STUB_FAIL"):
+    sys.stdout.buffer.write(b"\xff listed\n")
+    sys.exit("vitest broke")
+def listed():
+    if "STUB_LISTED" in os.environ:
+        with open(os.environ["STUB_LISTED"], "a") as out:
+            out.write("\0".join(args) + "\n")
 spec = next((a.split("=", 1)[1] for a in args if a.startswith("--shard=")), None)
 def share():
     if spec is None:
@@ -67,6 +79,7 @@ def share():
         end = start + base
     return order[start:end]
 if args[0] == "list":
+    listed()
     print("\n".join(sorted(share())))
 elif args[0] == "run":
     with open(os.environ["STUB_RAN"], "a") as out:
@@ -79,7 +92,12 @@ tests = [line.split(" ", 1) for line in os.environ["STUB_TESTS"].split("\n") if 
 args = sys.argv[1:]
 assert args[0] == "nextest", args
 order = sorted((b, t) for b, t in tests)
+def listed():
+    if "STUB_LISTED" in os.environ:
+        with open(os.environ["STUB_LISTED"], "a") as out:
+            out.write("\0".join(args) + "\n")
 if args[1] == "list":
+    listed()
     suites = {}
     for b, t in tests:
         cases = suites.setdefault(b, {"testcases": {}})["testcases"]
@@ -103,7 +121,11 @@ if "--collect-only" in args:
     if "STUB_LISTED" in os.environ:
         with open(os.environ["STUB_LISTED"], "w") as listed:
             listed.write("\0".join(args))
-    chosen = [f for f in files if any(f == g or f.startswith(g + "/") for g in given)]
+    chosen = [
+        f
+        for f in files
+        if not given or any(f == g or f.startswith(g + "/") for g in given)
+    ]
     print("".join(f"{f}::test_one\n{f}::test_two\n" for f in chosen), end="")
     print(f"\n{2 * len(chosen)} tests collected in 0.01s")
 else:
@@ -124,7 +146,12 @@ GO = r"""
 import os, sys
 packages = os.environ["STUB_PACKAGES"].split()
 args = sys.argv[1:]
+def listed():
+    if "STUB_LISTED" in os.environ:
+        with open(os.environ["STUB_LISTED"], "a") as out:
+            out.write("\0".join(args) + "\n")
 if args[0] == "list":
+    listed()
     print("\n".join(sorted(packages)))
 elif args[0] == "test":
     ran = [a for a in args[1:] if a in packages]
@@ -188,7 +215,7 @@ class Runner:
         )
         for name, body in stubs:
             stub = self.bin / name
-            stub.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+            stub.write_text(f"#!{sys.executable}\n{body}")
             stub.chmod(0o755)
 
     def enter(
@@ -214,7 +241,7 @@ class Runner:
             What the runner ran on that shard.
 
         """
-        self.ran.write_text("", encoding="utf-8")
+        self.ran.write_text("")
         if argv != ["true"]:
             ran = subprocess.run(
                 argv,
@@ -226,10 +253,9 @@ class Runner:
                 ),
                 capture_output=True,
                 text=True,
-                check=False,
             )
             assert ran.returncode == 0, ran.stderr
-        lines = self.ran.read_text("utf-8").splitlines()
+        lines = self.ran.read_text().splitlines()
         return [line for line in lines if not line.startswith("argv ")]
 
     def whole(self, n: int, shares: list[list[str]], population: list[str]) -> None:
@@ -468,7 +494,7 @@ def test_the_pytest_listing_carries_every_belt_runs_arguments(
     runner.enter(monkeypatch, "1/2", fixture)
     status = shard_runner.main(["--", "pytest", "-q", "tests"])
     assert status == 0, capfd.readouterr().err
-    assert listed.read_text(encoding="utf-8").split("\0") == [
+    assert listed.read_text().split("\0") == [
         "-q",
         "tests",
         "--collect-only",
@@ -610,3 +636,232 @@ def test_usage(argv: list[str], error: str, capfd: pytest.CaptureFixture[str]) -
 def test_each_listing_line_names_its_file(line: str, file: str) -> None:
     """Pytest's listing names a file per test, or per file under `-qq`."""
     assert shard_runner.listed(line) == file
+
+
+@pytest.mark.parametrize(
+    ("line", "file"),
+    [
+        pytest.param("suite/test_a.py::Cls::test_it", "suite/test_a.py", id="class"),
+        pytest.param("  warned at a.py::b", "", id="indented-with-colons"),
+    ],
+)
+def test_a_listing_line_names_the_file_before_its_first_test(
+    line: str, file: str
+) -> None:
+    """A class's test names its file, and an indented line none."""
+    assert shard_runner.listed(line) == file
+
+
+class Handed(NamedTuple):
+    """What an adapter makes of one command, for one shard."""
+
+    # The command it prints.
+    share: list[str]
+    # Its report's runner and scope.
+    report: tuple[str, str]
+    # Each listing's argv as the stand-in was handed it.
+    lists: list[list[str]]
+
+
+# What each adapter lists, hands on and reports, for shard 1/2.
+REPORTED_ROWS = [
+    pytest.param(
+        ["vitest", "run", "--project", "unit"],
+        Handed(
+            ["vitest", "run", "--project", "unit", "--shard=1/2"],
+            ("vitest", "--project unit"),
+            [
+                ["list", "--filesOnly", "--project", "unit"],
+                ["list", "--filesOnly", "--project", "unit", "--shard=1/2"],
+            ],
+        ),
+        id="vitest",
+    ),
+    pytest.param(
+        ["cargo", "nextest", "run", "-p", "x"],
+        Handed(
+            ["cargo", "nextest", "run", "-p", "x", "--partition", "slice:1/2"],
+            ("nextest", "-p x"),
+            [["nextest", "list", "-p", "x", "--message-format", "json"]],
+        ),
+        id="nextest",
+    ),
+    pytest.param(
+        ["go", "test", "-tags", "pg", "--tags=x", "-v", "./a", "./b"],
+        Handed(
+            ["go", "test", "-tags", "pg", "--tags=x", "-v", "example.com/m/a"],
+            ("go test", "./a ./b"),
+            [["list", "-tags", "pg", "--tags=x", "./a", "./b"]],
+        ),
+        id="go-tags",
+    ),
+    pytest.param(
+        ["go", "test"],
+        Handed(["go", "test", "example.com/m/a"], ("go test", "."), [["list", "."]]),
+        id="go-bare",
+    ),
+    pytest.param(
+        ["python3", "-m", "pytest"],
+        Handed(
+            ["python3", "-m", "pytest", "tests/sub/test_c.py", "tests/test_b.py"],
+            ("pytest", ""),
+            [],
+        ),
+        id="python-m-pytest-bare",
+    ),
+    pytest.param(
+        ["pytest", "-k", "x", "tests/test_a.py", "tests/test_b.py"],
+        Handed(
+            ["pytest", "-k", "x", "tests/test_a.py"],
+            ("pytest", "tests/test_a.py tests/test_b.py"),
+            [],
+        ),
+        id="pytest-paths",
+    ),
+]
+
+
+@pytest.mark.parametrize(("command", "handed"), REPORTED_ROWS)
+def test_each_adapter_reports_its_runner_and_scope(
+    command: list[str],
+    handed: Handed,
+    runner: Runner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Shard 1/2: the command handed on, the report, and every listing."""
+    listing = runner.base / "listing"
+    runner.enter(
+        monkeypatch,
+        "1/2",
+        {
+            "STUB_FILES": " ".join(FILES if command[0] == "vitest" else TEST_FILES),
+            "STUB_TESTS": "\n".join(TESTS),
+            "STUB_PACKAGES": "example.com/m/a example.com/m/b",
+            "STUB_LISTED": str(listing),
+        },
+    )
+    status = shard_runner.main(["--", *command])
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert handed.share == words(out)
+    (got,) = shard.load(runner.reports)
+    assert (got["runner"], got["scope"]) == handed.report
+    if handed.lists:
+        said = listing.read_text().splitlines()
+        assert handed.lists == [line.split("\0") for line in said]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(["make", "test"], id="test-not-after-go"),
+        pytest.param(["echo", "vitest"], id="vitest-not-launched"),
+        pytest.param(["cargo", "test", "--workspace"], id="cargo-not-nextest"),
+        pytest.param(["cargo", "nextest", "archive"], id="nextest-not-run"),
+        pytest.param(["pypy3", "-m", "pytest", "tests"], id="not-a-python"),
+    ],
+)
+def test_a_command_no_adapter_names_passes_through(
+    command: list[str],
+    runner: Runner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Under a shard: unchanged, nothing started and no report."""
+    runner.enter(monkeypatch, "1/2", {})
+    status = shard_runner.main(["--", *command])
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert command == words(out)
+    assert not runner.reports.exists()
+
+
+def test_a_listing_that_fails_is_said_whole(
+    runner: Runner,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Its output, then its error, then the finding: exit 1, nothing printed."""
+    runner.enter(monkeypatch, "1/2", {"STUB_FILES": " ".join(FILES), "STUB_FAIL": "1"})
+    as_task("test:suite")
+    status = shard_runner.main(["--", "vitest"])
+    assert status == 1
+    said = (
+        "� listed\nvitest broke\n"
+        "test:suite: `vitest list --filesOnly` failed (exit 1),"
+        " so the share cannot be listed\n"
+    )
+    assert capfd.readouterr() == ("", said)
+
+
+@pytest.mark.parametrize(
+    ("listing", "message"),
+    [
+        pytest.param(b"[]", "nextest list is not an object", id="listing"),
+        pytest.param(b"{}", "rust-suites is not an object", id="suites"),
+        pytest.param(b'{"rust-suites": {"b": 1}}', "b is not an object", id="suite"),
+        pytest.param(
+            b'{"rust-suites": {"b": {}}}', "testcases is not an object", id="cases"
+        ),
+        pytest.param(
+            b'{"rust-suites": {"b": {"testcases": {"t": 1}}}}',
+            "t is not an object",
+            id="case",
+        ),
+        pytest.param(
+            b'{"rust-suites": {"b": {"testcases": {"t": {}}}}}',
+            "filter-match is not an object",
+            id="match",
+        ),
+    ],
+)
+def test_a_nextest_listing_out_of_shape_is_refused_by_name(
+    listing: bytes, message: str
+) -> None:
+    """Each level of `cargo nextest list`'s document, read by name."""
+    with pytest.raises(decoded.UndecodableError) as caught:
+        shard_runner.matching(listing)
+    assert str(caught.value) == message
+
+
+def test_a_test_nextest_filters_out_is_no_item() -> None:
+    """Only the tests whose filter matches are the population."""
+    listing = {
+        "rust-suites": {
+            "b": {
+                "testcases": {
+                    "kept": {"filter-match": {"status": "matches"}},
+                    "skipped": {"filter-match": {"status": "mismatch"}},
+                }
+            }
+        }
+    }
+    assert shard_runner.matching(json.dumps(listing).encode()) == ["b kept"]
+
+
+def test_usage_names_the_command(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        shard_runner.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (HELP, "")
+
+
+HELP = (
+    "usage: belt shard-runner [-h] COMMAND [COMMAND ...]\n"
+    "\n"
+    "Print the command with this shard's share, NUL-separated\n"
+    "\n"
+    "positional arguments:\n"
+    "  COMMAND     after --: the command and its arguments\n"
+    "\n"
+    "options:\n"
+    "  -h, --help  show this help message and exit\n"
+)

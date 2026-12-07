@@ -448,7 +448,7 @@ def check(path: Path, *, fmt: bool, lint: bool, source_path: Path) -> list[str]:
             out += unfollowed(path, run, src)
             out += [
                 f"{path}:{place(run, line - 1)}: {DISABLE}"
-                for line in disables(src, "run.bash")
+                for line in disables(src.encode(), "run.bash")
             ]
         if fmt:
             finding = unformatted(path, run)

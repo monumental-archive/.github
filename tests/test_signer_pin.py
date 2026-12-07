@@ -32,8 +32,6 @@ if TYPE_CHECKING:
 
 BELT = support.MISE
 CANON = BELT.parent
-BASH = support.tool("bash")
-GIT = support.tool("git")
 SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER = "fedcba9876543210fedcba9876543210fedcba98"
 TASK = "lint:signer-pin"
@@ -92,9 +90,9 @@ def lint(
         for name, text in files.items():
             path = tree / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
-        subprocess.run([GIT, "add", "--", *files], cwd=tree, env=environ, check=True)
+            path.write_text(text)
+        subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
+        subprocess.run(["git", "add", "--", *files], cwd=tree, env=environ, check=True)
         as_mise = task_run("lint:signer-pin")
         return subprocess.run(
             as_mise.argv,
@@ -102,7 +100,6 @@ def lint(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -189,7 +186,7 @@ class Branches:
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
-        subprocess.run([GIT, *args], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", *args], cwd=self.tree, env=self.env, check=True)
 
     def plant(self, name: str, text: str | bytes, *, track: bool = True) -> str:
         """Write one file into the tree, and track it unless told not to.
@@ -203,7 +200,7 @@ class Branches:
         if isinstance(text, bytes):
             path.write_bytes(text)
         else:
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         if track:
             self.git("add", "--", name)
         return name
@@ -369,6 +366,22 @@ def test_the_pin_file_is_red(
     assert pin_file_message() == err.splitlines()
 
 
+def test_the_pin_file_is_asked_of_the_tree_not_the_environment(
+    branches: Branches,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A GIT_DIR set elsewhere, as a hook sets one, does not hide the pin."""
+    rel = branches.plant("a.yml", workflow())
+    branches.plant(signer_pin.PIN_FILE, f"{SHA}\n")
+    branches.enter(monkeypatch)
+    monkeypatch.setenv("GIT_DIR", str(branches.tree / "nowhere"))
+    status = signer_pin.main(branches.signed(rel))
+    _out, err = capfd.readouterr()
+    assert status == signer_pin.EXIT_RED
+    assert pin_file_message() == err.splitlines()
+
+
 def test_an_untracked_pin_file_is_no_second_copy(
     branches: Branches,
     capfd: pytest.CaptureFixture[str],
@@ -518,3 +531,46 @@ def test_usage_errors(
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt signer-pin "), err
     assert err.splitlines()[-1] == error
+
+
+@pytest.mark.parametrize(
+    ("text", "lines"),
+    [
+        pytest.param("a\nb\n", ["a", "b"], id="ended"),
+        pytest.param("a\nb", ["a", "b"], id="unended"),
+        pytest.param("a\n\n", ["a", ""], id="blank-last"),
+        pytest.param("", [], id="empty"),
+        pytest.param("a\rb\n", ["a\rb"], id="carriage-return"),
+    ],
+)
+def test_a_file_is_split_into_greps_lines(text: str, lines: list[str]) -> None:
+    """On newline alone, with no empty line after the last."""
+    assert signer_pin.lines_of(text) == lines
+
+
+def test_usage_names_every_argument(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        signer_pin.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (HELP, "")
+
+
+HELP = (
+    "usage: belt signer-pin [-h] OWNER/REPO SIGNER-WORKFLOW WORKFLOW [WORKFLOW ...]\n"
+    "\n"
+    "Check the signer references in every workflow named\n"
+    "\n"
+    "positional arguments:\n"
+    "  OWNER/REPO\n"
+    "  SIGNER-WORKFLOW\n"
+    "  WORKFLOW\n"
+    "\n"
+    "options:\n"
+    "  -h, --help       show this help message and exit\n"
+)

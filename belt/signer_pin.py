@@ -55,7 +55,7 @@ def read(path: Path) -> str:
 
     """
     try:
-        return path.read_bytes().decode("utf-8")
+        return path.read_bytes().decode()
     except (OSError, UnicodeDecodeError) as err:
         msg = f"{path}: cannot be read as UTF-8: {err}"
         raise ValueError(msg) from err
@@ -69,7 +69,7 @@ def lines_of(text: str) -> list[str]:
 
     """
     lines = text.split("\n")
-    if lines and not lines[-1]:
+    if not lines[-1]:
         lines.pop()
     return lines
 
@@ -196,7 +196,8 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
     if not pinned:
         print("lint:signer-pin: no signer references, skipped")
         return 0
-    print(f"lint:signer-pin: all signer references agree on {pinned[0].split('@')[-1]}")
+    _, digest = pinned[0].split("@")
+    print(f"lint:signer-pin: all signer references agree on {digest}")
     return 0
 
 
@@ -225,7 +226,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("canon", type=repository, metavar="OWNER/REPO")
     parser.add_argument("signer", metavar="SIGNER-WORKFLOW")
     parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     if not args.signer:
         parser.error("the signer workflow is empty")
     texts: dict[str, list[str]] = {}

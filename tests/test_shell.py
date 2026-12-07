@@ -6,17 +6,21 @@ and every line said: the skip with no shell tracked, the list
 `shfmt --find` keeps, a format finding, a shellcheck finding at the
 delivered config, a tracked `.shellcheckrc` refused, a clean run
 counted, the fixer's rewrite, each shellcheck `disable=` directive
-refused by file and line (#2365), and every check's finding said in
-one run (#2500).
+refused by file and line (#2365), a script read in its own dialect,
+every check's finding said in one run (#2500), and a comment in
+shfmt's tree that is out of shape refused by name.
 """
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import shell
+from belt import decoded, shell
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
@@ -54,7 +58,7 @@ def planted(
         for name, text in files.items():
             path = tmp_path / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         track(tmp_path)
         monkeypatch.chdir(tmp_path)
         return tmp_path
@@ -100,7 +104,7 @@ def test_untracked_shell_is_not_read(
     """A script git does not track is never linted."""
     as_task(LINT)
     tree = planted({"ok.sh": CLEAN})
-    (tree / "scratch.sh").write_text(UNFORMATTED, encoding="utf-8")
+    (tree / "scratch.sh").write_text(UNFORMATTED)
     assert (shell.main(["lint"]), *capfd.readouterr()) == (
         0,
         f"{LINT}: 1 script(s) formatted and linted\n",
@@ -165,8 +169,8 @@ def test_fix_rewrites_in_place(
     as_task(FIX)
     tree = planted({"bad.sh": UNFORMATTED, "vendor/lib.sh": UNFORMATTED})
     assert (shell.main(["fix"]), *capfd.readouterr()) == (0, "", "")
-    assert (tree / "bad.sh").read_text(encoding="utf-8") == FORMATTED
-    assert (tree / "vendor/lib.sh").read_text(encoding="utf-8") == UNFORMATTED
+    assert (tree / "bad.sh").read_text() == FORMATTED
+    assert (tree / "vendor/lib.sh").read_text() == UNFORMATTED
 
 
 def test_a_tracked_shellcheckrc_is_refused(
@@ -203,7 +207,7 @@ def test_an_untracked_shellcheckrc_is_not_refused(
     """A file git does not track is no repo config."""
     as_task(LINT)
     tree = planted({"ok.sh": CLEAN})
-    (tree / ".shellcheckrc").write_text("disable=SC2250\n", encoding="utf-8")
+    (tree / ".shellcheckrc").write_text("disable=SC2250\n")
     assert (shell.main(["lint"]), *capfd.readouterr()) == (
         0,
         f"{LINT}: 1 script(s) formatted and linted\n",
@@ -220,7 +224,7 @@ def test_fix_does_not_refuse_a_shellcheckrc(
     as_task(FIX)
     tree = planted({"bad.sh": UNFORMATTED, ".shellcheckrc": "disable=SC2250\n"})
     assert (shell.main(["fix"]), *capfd.readouterr()) == (0, "", "")
-    assert (tree / "bad.sh").read_text(encoding="utf-8") == FORMATTED
+    assert (tree / "bad.sh").read_text() == FORMATTED
 
 
 # Each place shellcheck honours a `disable=` directive (#2365): its own
@@ -278,6 +282,8 @@ NOT_A_DISABLE_DIRECTIVE_ROWS = [
     '#!/usr/bin/env bash\n# shellcheck shell=bash\necho "${1:-}"\n',
     '#!/usr/bin/env bash\necho "# shellcheck disable=SC2086"\n',
     "#!/usr/bin/env bash\ncat << 'EOF'\n# shellcheck disable=SC2086\nEOF\n",
+    # An empty comment: shfmt's tree gives it no text.
+    '#!/usr/bin/env bash\n#\necho "${1:-}"\n',
 ]
 
 
@@ -300,7 +306,116 @@ def test_not_a_disable_directive_is_clean(
 
 def test_a_script_shfmt_cannot_parse_names_no_directive() -> None:
     """The parse error is the format diff's and shellcheck's to report."""
-    assert shell.disables("# shellcheck disable=SC2086\nif then\n", "x.sh") == []
+    assert shell.disables(b"# shellcheck disable=SC2086\nif then\n", "x.sh") == []
+
+
+# A bats test, with no shebang: bats syntax that bash cannot parse.
+BATS = '@test "x" {\n  # shellcheck disable=SC2034\n  true\n}\n'
+
+
+def test_a_file_is_parsed_in_its_own_dialect(
+    planted: Callable[[dict[str, str]], Path],
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A `.bats` file is read as bats, so its directive is found."""
+    as_task(LINT)
+    planted({"t.bats": BATS})
+    status = shell.main(["lint"])
+    assert (status, capfd.readouterr().err) == (
+        1,
+        (
+            f"{LINT}: t.bats:2: a disable= directive to shellcheck cannot"
+            " go stale loudly: rewrite the site so the check passes (#2365)\n"
+        ),
+    )
+
+
+# shfmt's tree with one node out of a comment's shape, and the refusal.
+NOT_A_COMMENT_ROWS = [
+    pytest.param(
+        {"Hash": None, "Text": "x"}, "a comment's Hash is not an object", id="hash"
+    ),
+    pytest.param(
+        {"Hash": {"Line": "1"}, "Text": "x"},
+        "a comment's Line is not an integer",
+        id="line",
+    ),
+    pytest.param(
+        {"Hash": {"Line": 1}, "Text": 1}, "a comment's Text is not a string", id="text"
+    ),
+]
+
+
+@pytest.mark.parametrize(("node", "message"), NOT_A_COMMENT_ROWS)
+def test_a_comment_out_of_shape_is_refused_by_name(
+    node: dict[str, object],
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tree shfmt printed with a comment out of shape is never skipped."""
+    stub = tmp_path / "shfmt"
+    shown: dict[str, object] = {"Type": "File", "Last": [node]}
+    tree = json.dumps(shown)
+    stub.write_text(f"#!/bin/sh\ncat > /dev/null\nprintf '%s' '{tree}'\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(decoded.UndecodableError) as caught:
+        shell.disables(b"# x\n", "x.sh")
+    assert str(caught.value) == message
+
+
+def test_a_tracked_file_shfmt_cannot_read_ends_the_task(
+    planted: Callable[[dict[str, str]], Path], as_task: Callable[[str], None]
+) -> None:
+    """A tracked script gone from the tree is never read as no shell."""
+    as_task(LINT)
+    tree = planted({"gone.sh": CLEAN})
+    (tree / "gone.sh").unlink()
+    with pytest.raises(subprocess.CalledProcessError):
+        shell.main(["lint"])
+
+
+def test_a_mode_that_is_not_lint_or_fix_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Argparse's exit 2 and its error; nothing listed or formatted."""
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        shell.main(["check"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
+        "belt shell: error: argument mode: invalid choice: 'check'"
+        " (choose from 'lint', 'fix')"
+    )
+
+
+def test_usage_names_the_command(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        shell.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (HELP, "")
+
+
+HELP = (
+    "usage: belt shell [-h] {lint,fix}\n"
+    "\n"
+    "the tracked shell is formatted and linted at the org's config\n"
+    "\n"
+    "positional arguments:\n"
+    "  {lint,fix}\n"
+    "\n"
+    "options:\n"
+    "  -h, --help  show this help message and exit\n"
+)
 
 
 def test_every_check_reports_in_one_run(

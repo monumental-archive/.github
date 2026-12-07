@@ -27,7 +27,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from belt import decoded, findings, tracked, typed_std
+from belt import decoded, findings, tracked
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -74,7 +74,7 @@ def shell_files() -> list[str]:
     if not files:
         return []
     found = subprocess.run(
-        [typed_std.on_path("shfmt"), "--find", *files],
+        ["shfmt", "--find", *files],
         capture_output=True,
         text=True,
         check=True,
@@ -83,27 +83,31 @@ def shell_files() -> list[str]:
 
 
 def _comments(node: object) -> Iterator[tuple[int, str]]:
-    """Walk shfmt's syntax tree for its comments.
+    """Walk shfmt's syntax tree for its comments: the nodes with a `Text`.
+
+    shfmt leaves out an empty comment's `Text`, and a bare `#` holds no
+    directive. A comment out of shape is decoded's refusal, naming what
+    is not.
 
     Yields:
         Each comment's 1-based line and its text after the `#`.
 
     """
-    if isinstance(node, dict):
-        at = node.get("Hash")
-        text = node.get("Text")
-        if isinstance(at, dict) and isinstance(text, str):
-            line = at.get("Line")
-            if isinstance(line, int):
-                yield line, text
+    if decoded.is_object(node):
+        if "Text" in node:
+            at = decoded.as_object(node["Hash"], "a comment's Hash")
+            yield (
+                decoded.as_int(at.get("Line"), "a comment's Line"),
+                decoded.as_str(node.get("Text"), "a comment's Text"),
+            )
         for value in node.values():
             yield from _comments(value)
-    elif isinstance(node, list):
+    elif decoded.is_array(node):
         for value in node:
             yield from _comments(value)
 
 
-def disables(text: str, name: str) -> list[int]:
+def disables(text: bytes, name: str) -> list[int]:
     """Find the shellcheck `disable=` directives in one script (#2365).
 
     The comments are shfmt's, from its own parse, so a directive quoted
@@ -117,11 +121,9 @@ def disables(text: str, name: str) -> list[int]:
 
     """
     parsed = subprocess.run(
-        [typed_std.on_path("shfmt"), "--to-json", f"--filename={name}"],
+        ["shfmt", "--to-json", f"--filename={name}"],
         input=text,
         capture_output=True,
-        text=True,
-        check=False,
     )
     if parsed.returncode != 0:
         return []
@@ -157,18 +159,15 @@ def lint(task: str, files: list[str]) -> int:
             ],
         )
         red = True
-    if subprocess.run([*SHFMT, "-d", *files], check=False).returncode != 0:
+    if subprocess.run([*SHFMT, "-d", *files]).returncode != 0:
         findings.finding("", "formatting differs from the org's — run fix:shell")
         red = True
     for path in files:
-        for line in disables(Path(path).read_text(encoding="utf-8"), path):
+        for line in disables(Path(path).read_bytes(), path):
             findings.finding(f"{path}:{line}", DISABLE)
             red = True
-    shellcheck = [
-        typed_std.on_path("shellcheck"),
-        f"--rcfile={ORG_RCFILE}",
-    ]
-    if subprocess.run([*shellcheck, *files], check=False).returncode != 0:
+    shellcheck = ["shellcheck", f"--rcfile={ORG_RCFILE}", *files]
+    if subprocess.run(shellcheck).returncode != 0:
         red = True
     if red:
         return 1
@@ -188,7 +187,10 @@ def main(argv: list[str]) -> int:
         description="the tracked shell is formatted and linted at the org's config",
     )
     parser.add_argument("mode", choices=("lint", "fix"))
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
 
     task = findings.task_name()
     files = shell_files()
@@ -197,4 +199,4 @@ def main(argv: list[str]) -> int:
         return 0
     if args.mode == "lint":
         return lint(task, files)
-    return subprocess.run([*SHFMT, "-w", *files], check=False).returncode
+    return subprocess.run([*SHFMT, "-w", *files]).returncode
