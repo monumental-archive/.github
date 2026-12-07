@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, launcher
+from belt import decoded, findings, launcher
 from belt.release import forge as release_forge
 from belt.release import propose_fuzz_corpus
 from belt.testing.typed_pytest import fixture
@@ -230,6 +230,7 @@ class Forge:
         self.inputs(*unset)
         self.capfd.readouterr()
         self.monkeypatch.setattr(sys, "argv", sys.argv)
+        self.monkeypatch.setattr(findings, "_count", [0])
         status = launcher.launch([COMMAND, mode])
         out, err = self.capfd.readouterr()
         return status, out, err

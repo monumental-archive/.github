@@ -458,12 +458,7 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
     env.update(coverage_run.rust_env("measured"))
     target = env["CARGO_TARGET_DIR"]
     coverage_owner.main(["claim", target, str(run)])
-
-    def cleaned() -> int:
-        coverage_owner.clean(Path(target), env)
-        return 0
-
-    once.once(run / "rust", cleaned)
+    once.once(run / "rust", lambda: coverage_owner.clean(Path(target), env))
 
 
 def task_directory(task: str) -> str:

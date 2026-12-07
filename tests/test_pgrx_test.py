@@ -370,7 +370,7 @@ class Planted:
         self.log.write_text("")
         environ(self.monkeypatch, self.env | {"ORG_PGRX_MAJOR": "18"} | env)
         self.capfd.readouterr()
-        status = pgrx_test.main([])
+        status = support.ended(lambda: pgrx_test.main([]))
         out, err = self.capfd.readouterr()
         return Result(status, out, err, self.log.read_text().splitlines())
 
@@ -924,7 +924,7 @@ def test_no_major_named_runs_every_major(planted: Planted) -> None:
     planted.log.write_text("")
     environ(planted.monkeypatch, planted.env)
     planted.capfd.readouterr()
-    assert pgrx_test.main([]) == 0
+    assert support.ended(lambda: pgrx_test.main([])) == 0
     out = planted.capfd.readouterr().out
     assert out.endswith(
         f"{LABEL}: 2 suite run(s): crates/lab-pg(pg17) crates/lab-pg(pg18)\n"

@@ -118,7 +118,7 @@ class Row:
 
         """
         self.capfd.readouterr()
-        status = coverage_measure.main([LABEL, *argv])
+        status = support.ended(lambda: coverage_measure.main([LABEL, *argv]))
         out, err = self.capfd.readouterr()
         return status, out, err
 
@@ -904,7 +904,7 @@ def test_a_measurement_with_no_figure_is_refused(
     monkeypatch.setattr(coverage_measure, "lines", Answer([]))
     monkeypatch.setenv("MISE_TASK_NAME", "audit:coverage-branches")
     row.capfd.readouterr()
-    assert coverage_branches.main([]) == 1
+    assert support.ended(lambda: coverage_branches.main([])) == 1
     assert row.capfd.readouterr().err == (
         "audit:coverage-branches: the measurement printed no rust-branches"
         " figure — a check that reads nothing must not pass\n"
@@ -921,7 +921,7 @@ def test_a_failed_measurement_is_its_status(
         coverage_measure, "lines", Refusing(coverage_measure.RedError(failed))
     )
     row.capfd.readouterr()
-    assert coverage_branches.main([]) == failed
+    assert support.ended(lambda: coverage_branches.main([])) == failed
     assert row.capfd.readouterr() == ("", "")
 
 
@@ -1692,7 +1692,10 @@ def test_a_package_json_that_is_not_json_is_red(row: Row, track: support.Track) 
 def test_no_arguments_measures_all_under_the_default_label(row: Row) -> None:
     """No label, no selector: `all`, its lines said as coverage:measure's."""
     py_row(row)
-    status, out, err = coverage_measure.main([]), *row.capfd.readouterr()
+    status, out, err = (
+        support.ended(lambda: coverage_measure.main([])),
+        *row.capfd.readouterr(),
+    )
     assert (status, out) == (0, "")
     assert err.startswith("coverage:measure: python: the test run measured no Python")
 

@@ -762,15 +762,16 @@ def load(path: Path) -> Record | None:
 
     Raises:
         findings.RefusedError: the file does not hold to the
-            derived-state law, every reason in its detail (#2675).
+            derived-state law: its first reason, the rest as detail
+            (#2675).
 
     """
     if not path.exists():
         return None
     record, problems = parse(decoded.load_text(path.read_bytes()))
     if record is None:
-        msg = f"{path} does not hold to the derived-state law"
-        raise findings.RefusedError(msg, problems)
+        first, *rest = (f"{path} {problem}" for problem in problems)
+        raise findings.RefusedError(first, rest)
     return record
 
 
@@ -1127,8 +1128,9 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
     (#1666); a recorded leg another job owns is that job's to judge
     (#1875). A measured leg with no floor of its own is red by name: it
     has no line to be held to, and `coverage:adopt` writes one. Every
-    leg is judged before the one refusal names each that did not hold
-    (#2675). There is no floor: nothing is held.
+    leg is judged before the one refusal names each that did not hold,
+    the first as its message (#2675). There is no floor: nothing is
+    held.
 
     Raises:
         findings.RefusedError: a measurement line does not read, or a
@@ -1140,8 +1142,8 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
         return
     measured, problems = legs(source)
     if problems:
-        msg = f"the measurement cannot be held to {path}"
-        raise findings.RefusedError(msg, problems)
+        first, *rest = (f"{path} {problem}" for problem in problems)
+        raise findings.RefusedError(first, rest)
     names = [leg for leg, _ in measured]
     red: list[str] = []
     for leg, pct in measured:
@@ -1174,8 +1176,8 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
     owned = [leg for leg in recorded(record) if owner(leg) in jobs and leg not in names]
     red += unaccounted(record, owned)
     if red:
-        msg = f"this run's legs do not hold to {path}"
-        raise findings.RefusedError(msg, red)
+        first, *rest = red
+        raise findings.RefusedError(first, rest)
 
 
 def planned_majors(text: str) -> list[str]:

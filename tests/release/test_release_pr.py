@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, findings, launcher
 from belt.release import release_pr
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -454,7 +454,9 @@ class ReleaseForge:
                 self.monkeypatch.delenv(name, raising=False)
             else:
                 self.monkeypatch.setenv(name, value)
-        status = release_pr.main([leg])
+        self.monkeypatch.setattr(sys, "argv", sys.argv)
+        self.monkeypatch.setattr(findings, "_count", [0])
+        status = launcher.launch(["release-pr", leg])
         out, err = capfd.readouterr()
         return status, out, err
 

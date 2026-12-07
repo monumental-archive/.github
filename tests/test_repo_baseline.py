@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, launcher
+from belt import decoded, findings, launcher
 from belt import repo_baseline as rb
 from belt.testing.typed_pytest import fixture
 from belt.tree import ROOT
@@ -348,6 +348,7 @@ def org(
     monkeypatch.setenv("PACKAGES_TOKEN", "packages-token")
     # The launcher names the command in sys.argv; the row gets it back.
     monkeypatch.setattr(sys, "argv", sys.argv)
+    monkeypatch.setattr(findings, "_count", [0])
     made = Org(capfd)
     monkeypatch.setattr(rb, "gh", made.forge)
     return made
