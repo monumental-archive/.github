@@ -19,7 +19,7 @@ publishes. That is why this is an `audit:*` and not a `lint:*` — the
 answer lives in a release listing, not in the diff.
 
 Red on any entry whose release publishes a native asset, and on any
-listing that cannot be read: not judged is not passed.
+lock or listing that cannot be read: not judged is not passed.
 """
 
 import argparse
@@ -27,7 +27,6 @@ import pathlib
 import re
 import shutil
 import subprocess
-import sys
 from typing import NamedTuple
 
 from belt import findings
@@ -72,15 +71,15 @@ OS_SPELLINGS: dict[str, tuple[str, ...]] = {
     "windows": ("pc-windows", "windows", "win"),
 }
 
-# The architecture half of a mise platform key (`macos-arm64`,
-# `linux-x64-musl`). Only these name an architecture; `musl` and the
-# like are ABI suffixes and are ignored.
 # A GitHub release download: the owner/repo, then the tag, which runs
 # to the last `/` before the asset's name.
 RELEASE = re.compile(
     r"://github\.com/(?P<repo>[^/]*/[^/]*)/releases/download/(?P<tag>.*)/"
 )
 
+# The architecture half of a mise platform key (`macos-arm64`,
+# `linux-x64-musl`). Only these name an architecture; `musl` and the
+# like are ABI suffixes and are ignored.
 KEY_ARCH: dict[str, str] = {
     "x64": "x64",
     "arm64": "arm64",
@@ -111,13 +110,10 @@ def platform_families(platform_key: str) -> tuple[str, str] | None:
         an unknown key is not evidence of anything.
 
     """
-    parts = platform_key.split("-")
-    if not parts:
-        return None
-    os_family = parts[0]
+    os_family, *rest = platform_key.split("-")
     if os_family not in OS_SPELLINGS:
         return None
-    for part in parts[1:]:
+    for part in rest:
         if part in KEY_ARCH:
             return (os_family, KEY_ARCH[part])
     return None
@@ -211,19 +207,24 @@ def entry(
     )
 
 
-def candidates(lock_path: pathlib.Path) -> list[Candidate]:
+def candidates(lock_path: pathlib.Path) -> list[Candidate] | None:
     """Find every entry in one lock whose asset contradicts its key.
 
     Returns:
-        The candidates, tool by tool and key by key.
+        The candidates, tool by tool and key by key; None when the lock
+        did not read, having said so as a finding.
 
     """
     try:
         data = load_toml(lock_path.read_bytes())
         tools = as_object(data.get("tools", {}), "tools")
     except (OSError, UndecodableError) as exc:
-        print(f"lock-arch: cannot read {lock_path}: {exc}", file=sys.stderr)
-        return []
+        findings.finding(
+            "",
+            f"CANNOT_JUDGE {lock_path} — the lock did not read",
+            [str(exc), "Not judged, not passed."],
+        )
+        return None
     found: list[Candidate] = []
     for tool, entries in sorted(tools.items()):
         blocks: list[object] = entries if isinstance(entries, list) else [entries]
@@ -263,10 +264,9 @@ def judge(found: list[Candidate]) -> int:
         when one does or a listing did not read.
 
     """
-    failed = ""
-    unread: list[Candidate] = []
-    for c in found:
-        assets = release_assets(c.repo, c.tag)
+    listed = [(c, release_assets(c.repo, c.tag)) for c in found]
+    failed: list[str] = []
+    for c, assets in listed:
         if assets is None:
             findings.finding(
                 "",
@@ -278,7 +278,6 @@ def judge(found: list[Candidate]) -> int:
                     )
                 ],
             )
-            unread.append(c)
             continue
         native = next(
             (a for a in assets if re.search(c.native, a, re.IGNORECASE)), None
@@ -291,7 +290,7 @@ def judge(found: list[Candidate]) -> int:
             print(f"  publishes no {c.declared} asset at all, so emulation is the only")
             print("  thing upstream offers — not a defect.")
         else:
-            failed = f"{failed} {c.tool}[{c.platform}]"
+            failed.append(f"{c.tool}[{c.platform}]")
             findings.finding(
                 "",
                 f"{c.tool} [{c.platform}] in {c.lock} resolves {c.asset},",
@@ -301,26 +300,26 @@ def judge(found: list[Candidate]) -> int:
                 ],
             )
     if failed:
+        named = " ".join(failed)
         findings.finding(
             "",
-            f"lock entries naming an architecture they do not carry:{failed}",
+            f"lock entries naming an architecture they do not carry: {named}",
             [
                 "a native asset exists for each. Correct the resolution — the belt's",
                 "mise/aqua-registry.yaml is the delivered channel for an aqua package.",
             ],
         )
-    if failed or unread:
-        return 1
-    print("audit:lock-arch: ok")
-    return 0
+    return 1 if failed or any(assets is None for _, assets in listed) else 0
 
 
 def main(argv: list[str]) -> int:
     """Judge every lock on stdin against the releases its entries name.
 
+    Every lock that reads is judged, whichever others did not.
+
     Returns:
         0 when no lock names an architecture it does not carry, 1 when
-        one does, a release cannot be asked, or gh is missing.
+        one does, a lock or a release cannot be read, or gh is missing.
 
     """
     argparse.ArgumentParser(
@@ -334,9 +333,10 @@ def main(argv: list[str]) -> int:
             ["release which assets it published; without gh it cannot ask."],
         )
         return 1
-    found: list[Candidate] = []
-    for name in stdin_paths():
-        path = pathlib.Path(name)
-        if path.is_file():
-            found.extend(candidates(path))
-    return judge(found)
+    paths = (pathlib.Path(name) for name in stdin_paths())
+    locks = [candidates(path) for path in paths if path.is_file()]
+    status = judge([c for lock in locks if lock is not None for c in lock])
+    if status or None in locks:
+        return 1
+    print("audit:lock-arch: ok")
+    return 0
