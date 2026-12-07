@@ -27,7 +27,7 @@ def judged(tmp_path: Path, *extra: str, **modules: str) -> list[str]:
     paths = list(extra)
     for name, text in modules.items():
         path = tmp_path / f"{name}.py"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         paths.append(str(path))
     named = hypothesis_imports.importers(paths)
     return [line.removeprefix(f"{tmp_path}/") for line in named]
@@ -75,7 +75,9 @@ def test_an_unreadable_file_is_named_with_its_reason(tmp_path: Path) -> None:
     lines = judged(tmp_path, str(missing), broken="def (:\n")
     assert [line.partition(" ")[0] for line in lines] == ["gone.py", "broken.py"]
     assert lines[0].startswith("gone.py (could not be read: [Errno 2]")
-    assert lines[1].startswith("broken.py (could not be read: invalid syntax")
+    assert (
+        lines[1] == "broken.py (could not be read: invalid syntax (broken.py, line 1))"
+    )
 
 
 def test_no_file_names_nothing(tmp_path: Path) -> None:

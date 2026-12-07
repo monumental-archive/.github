@@ -11,6 +11,8 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import go_tidy
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -18,9 +20,6 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    import pytest
-
-GIT = support.tool("git")
 SH = support.tool("sh")
 TASK = "lint:go-tidy"
 DIFF = "--- go.mod\n+++ go.mod\n"
@@ -59,8 +58,8 @@ class Tree:
         for name in names:
             path = self.dir / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("", encoding="utf-8")
-        add = [GIT, "add", "--", *names]
+            path.write_text("")
+        add = ["git", "add", "--", *names]
         subprocess.run(add, cwd=self.dir, env=self.env, check=True)
 
     def runs(self) -> list[str]:
@@ -72,7 +71,7 @@ class Tree:
         """
         if not self.log.exists():
             return []
-        text = self.log.read_text(encoding="utf-8")
+        text = self.log.read_text()
         return text.replace(str(self.dir), ".").splitlines()
 
 
@@ -95,6 +94,7 @@ def tree(
     bin_dir = base / "bin"
     bin_dir.mkdir()
     planted = Tree(root, bin_dir, env=env)
+    (bin_dir / "git").symlink_to(support.tool("git"))
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", str(bin_dir))
@@ -102,9 +102,9 @@ def tree(
     monkeypatch.delenv("RED_IN", raising=False)
     monkeypatch.chdir(root)
     as_task(TASK)
-    subprocess.run([GIT, "init", "-q"], cwd=root, env=planted.env, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
     go = bin_dir / "go"
-    go.write_text(GO.format(sh=SH, log=planted.log, diff=DIFF), encoding="utf-8")
+    go.write_text(GO.format(sh=SH, log=planted.log, diff=DIFF))
     go.chmod(0o755)
     return planted
 
@@ -179,3 +179,21 @@ def test_fix_stops_at_the_first_failure_with_its_status(
     monkeypatch.setenv("RED_IN", "a")
     assert judged(capfd, "--fix") == (1, DIFF, "")
     assert tree.runs() == ["./a|mod tidy"]
+
+
+def test_help_says_what_it_checks(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the docstring's first line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        go_tidy.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0] == "usage: belt go-tidy [-h] [--fix]", said[0]
+    assert (
+        "lint:go-tidy and fix:go-tidy: every Go module's go.mod matches its source."
+        in said
+    )

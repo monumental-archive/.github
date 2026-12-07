@@ -45,9 +45,14 @@ def handed(binary: str, arguments: list[str], run: str) -> list[str]:
         directory, then the test's own arguments.
 
     """
-    lead = 0
-    while lead < len(arguments) and arguments[lead].startswith("-test."):
-        lead += 1
+    lead = next(
+        (
+            i
+            for i, argument in enumerate(arguments)
+            if not argument.startswith("-test.")
+        ),
+        len(arguments),
+    )
     inserted = f"-test.gocoverdir={run}/go"
     return [binary, *arguments[:lead], inserted, *arguments[lead:]]
 
@@ -73,7 +78,10 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("binary", nargs="?", help="the binary go built")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="its arguments")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     if args.binary is None:
         sys.stderr.write(
             "go-test-exec: no binary — go runs it as <binary> [<argument>…]\n"
@@ -81,7 +89,7 @@ def main(argv: list[str]) -> int:
         return 2
     command = [args.binary, *args.arguments]
     if args.binary.endswith(".test"):
-        run = os.environ.get("ORG_COVERAGE_RUN", "")
+        run = os.environ.get("ORG_COVERAGE_RUN")
         if not run:
             sys.stderr.write(
                 "go-test-exec: ORG_COVERAGE_RUN: unset — the belt names the run"
