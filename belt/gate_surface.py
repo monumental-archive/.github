@@ -375,7 +375,7 @@ def invariant(
             "surface cannot be checked against a stub that is not there"
         )
         return [missing]
-    inputs, unreadable = stub_inputs(stub.read_text())
+    inputs, unreadable = stub_inputs(decoded.load_text(stub.read_bytes()))
     if unreadable:
         return [f"{stub}: {line}" for line in unreadable]
     built = published(inputs, surface)

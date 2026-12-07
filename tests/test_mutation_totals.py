@@ -218,6 +218,21 @@ def test_shard_rows_sum_their_excluded_counts(totals: Totals) -> None:
     assert totals.out == want
 
 
+def test_a_lone_shard_rows_excluded_count_is_read_as_a_number(
+    totals: Totals,
+) -> None:
+    """The first `shard` row starts the sum, read as awk read it (#2153)."""
+    totals.shard(1, "1/1\t4\t4\t0\t03 files\tshard", lang="typescript")
+    assert totals.run_totals("typescript") == 0, totals.err
+    want = [
+        (
+            "audit:mutants: typescript: across 1 shards:"
+            " 4 mutants, 4 killed, 0 survived, 3 excluded"
+        )
+    ]
+    assert totals.out == want
+
+
 def test_whole_and_shard_rows_mixed_is_red(totals: Totals) -> None:
     """Rows that disagree about what excluded covers cannot be totalled."""
     totals.shard(1, "1/2\t3\t3\t0\t1\twhole")

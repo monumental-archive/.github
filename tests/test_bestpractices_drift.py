@@ -530,14 +530,38 @@ ASKED = [
     *("--retry", "3", "--retry-all-errors", "--retry-delay", "2"),
     *("--max-time", "30"),
     *("-H", f"User-Agent: audit:bestpractices ({REPO})"),
+    *("-D", "<headers>"),
     *("-w", "\n%{http_code}"),
     URL,
 ]
+
+
+def named_headers(logged: object) -> list[object]:
+    """Stand `<headers>` for the file curl writes the headers to.
+
+    The file is audit:badges' own temporary one, named at random, so
+    only its suffix can be held.
+
+    Returns:
+        The argument list, the name after `-D` swapped when it ends in
+        `.headers`; otherwise as it came.
+
+    """
+    argv = decoded.as_array(logged, "curl's arguments")
+    if "-D" not in argv:
+        return argv
+    at = argv.index("-D") + 1
+    named = argv[at]
+    if not (isinstance(named, str) and named.endswith(".headers")):
+        return argv
+    return [*argv[:at], "<headers>", *argv[at + 1 :]]
+
+
 FETCHER = """\
 import json, os, sys
 with open(os.environ["STUB_LOG"], "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
-sys.stdout.write(os.environ["STUB_OUT"])
+sys.stdout.buffer.write(os.fsencode(os.environ["STUB_OUT"]))
 sys.exit(int(os.environ["STUB_RC"]))
 """
 
@@ -612,7 +636,7 @@ def test_in_process_a_matching_entry_passes(
     status = audited(site)
     said = f"{LABEL}: the published entry matches .bestpractices.json\n"
     assert (status, *capfd.readouterr()) == (0, said, "")
-    assert site.asked() == [ASKED]
+    assert [named_headers(argv) for argv in site.asked()] == [ASKED]
 
 
 @pytest.mark.parametrize(
@@ -744,6 +768,7 @@ def test_help_names_the_command_and_its_arguments(
     [
         pytest.param('{"a":\n"b"}\n200', 0, ("200", b'{"a":\n"b"}'), id="a body"),
         pytest.param("\n000", 7, ("000", b""), id="curl failed"),
+        pytest.param("x\n\udcff", 0, ("\ufffd", b"x"), id="a status not UTF-8"),
     ],
 )
 def test_the_fetch_splits_the_status_from_the_last_line(
@@ -752,7 +777,7 @@ def test_the_fetch_splits_the_status_from_the_last_line(
     """The status is after the last newline; the body keeps its own."""
     site.serve(out, status)
     assert drift.fetch(URL, REPO) == read
-    assert site.asked() == [ASKED]
+    assert [named_headers(argv) for argv in site.asked()] == [ASKED]
 
 
 @pytest.mark.usefixtures("_set_up_test_helper")

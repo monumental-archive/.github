@@ -227,6 +227,7 @@ def test_unterminated_input_ends_the_scan(text: str, want: object) -> None:
         pytest.param("return /'/; // c", [(1, " c")], id="a keyword takes a regex"),
         pytest.param("X = 1; // c", [(1, " c")], id="a capital is a word"),
         pytest.param("}", [], id="a lone close brace"),
+        pytest.param("{/'/; // c", [(1, " c")], id="a brace takes a regex"),
         pytest.param("'\\", [], id="an escape ends the text in a string"),
         pytest.param("/\\", [], id="an escape ends the text in a regex"),
         pytest.param("*/x//", [], id="a regex after a stray close"),
@@ -405,7 +406,7 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
         status = bsup.main([])
         _out, err = capfd.readouterr()
     assert status == 1
-    assert err == "lint:biome: a.ts: not UTF-8\n"
+    assert err == "lint:biome: a.ts: not UTF-8: byte 0 cannot be decoded\n"
 
 
 def test_a_file_that_is_not_utf8_does_not_hide_the_next(
@@ -420,7 +421,7 @@ def test_a_file_that_is_not_utf8_does_not_hide_the_next(
         status = bsup.main([])
         err = capfd.readouterr().err
     assert status == 1
-    assert "lint:biome: a.ts: not UTF-8\n" in err
+    assert "lint:biome: a.ts: not UTF-8: byte 0 cannot be decoded\n" in err
     assert "  b.ts:1: biome-ignore-all\n" in err
 
 

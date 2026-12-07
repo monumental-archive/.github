@@ -14,7 +14,6 @@ Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
 """
 
-import io
 import os
 import subprocess
 import sys
@@ -384,9 +383,7 @@ def test_adopt_writes_no_fuzz_line(
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("MISE_TASK_NAME", raising=False)
     monkeypatch.chdir(fuzz_case.tree)
-    monkeypatch.setattr(sys, "stdin", io.StringIO(measured.stdout))
-    monkeypatch.setattr(sys, "argv", ["coverage-floor"])
-    status = cf.main(["write", "--provenance", "coverage:adopt", "--adopt"])
+    status = cf.derive(cf.DEFAULT_PATH, measured.stdout, "coverage:adopt", adopt=True)
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out == "coverage-floor: adopted .coverage-floor: go 90 (measured 93.0)\n"

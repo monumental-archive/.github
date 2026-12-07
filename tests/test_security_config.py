@@ -558,6 +558,11 @@ RECORDS_AND_ROSTER_ROWS: list[object] = [
         lambda: sc.read_records({}, 1, ROSTER),
         "org-private.json is not an object",
     ),
+    pytest.param(
+        lambda: sc.read_records({}, {}, {"population": {}}),
+        f"{REPOS} is absent or empty",
+        id="records whole, roster without names",
+    ),
     (lambda: NAMES([]), "the roster is not an object"),
     pytest.param(
         lambda: NAMES({}),

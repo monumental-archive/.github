@@ -2,8 +2,9 @@
 
 The rows: each refusal of `load_json` and `load_toml` by its message
 (a duplicate key, `NaN`, `Infinity`, overflow, depth, bytes that are
-not UTF-8, a syntax error), and each reader narrowing or refusing by
-`where`.
+not UTF-8, a syntax error), `load_text`'s universal newlines beside
+each parser judging its own line breaks, and each reader narrowing or
+refusing by `where`.
 
 The law: no tracked `.py` parses JSON or TOML outside `belt/decoded.py`.
 It is read from the syntax tree with import aliases resolved, so
@@ -277,8 +278,18 @@ def test_a_close_returns_exactly_one_level() -> None:
 
 
 def test_load_text_decodes_utf8() -> None:
-    """Text is the bytes read as UTF-8, every line break kept."""
-    assert decoded.load_text("é\r\nb\n".encode()) == "é\r\nb\n"
+    """Text is the bytes read as UTF-8."""
+    assert decoded.load_text("é\nb\n".encode()) == "é\nb\n"
+
+
+def test_load_text_reads_crlf_as_a_newline() -> None:
+    """A CRLF file reads as `Path.read_text()` read it (#2638)."""
+    assert decoded.load_text(b"a\r\nb\r\n") == "a\nb\n"
+
+
+def test_load_text_reads_a_lone_cr_as_a_newline() -> None:
+    """A lone CR is a line break too, the last character included."""
+    assert decoded.load_text(b"a\rb\r\r\nc\r") == "a\nb\n\nc\n"
 
 
 def test_load_text_bytes_that_are_not_utf8_are_refused() -> None:
@@ -291,6 +302,13 @@ def test_load_text_bytes_that_are_not_utf8_are_refused() -> None:
 def test_a_syntax_error_keeps_json_s_message() -> None:
     """The decoder's own text, which says where."""
     assert refused(b"[") == "Expecting value: line 1 column 2 (char 1)"
+
+
+def test_json_counts_a_crlf_document_s_own_characters() -> None:
+    """CRLF reads as JSON whitespace; a refusal counts each CR (#2638)."""
+    assert decoded.load_json(b'{"a":\r\n1}') == {"a": 1}
+    message = "Illegal trailing comma before end of array: line 2 column 2 (char 4)"
+    assert refused(b"[\r\n1,\r\n]") == message
 
 
 # TOML: a table or one named refusal; TOML's nan and inf stay.
@@ -316,6 +334,14 @@ def test_load_toml_a_document_decodes() -> None:
 def test_a_toml_error_keeps_tomllib_s_message() -> None:
     """The decoder's own text, which says where."""
     assert load_toml_refused(b"a =") == "Invalid value (at end of document)"
+
+
+def test_toml_judges_its_own_line_breaks() -> None:
+    """The TOML parser reads CRLF as LF and refuses a lone CR (#2638)."""
+    want: dict[str, object] = {"a": "x\ny", "b": 1}
+    assert want == decoded.load_toml(b'a = """x\r\ny"""\r\nb = 1\r\n')
+    message = "Expected newline or end of document after a statement"
+    assert load_toml_refused(b"a = 1\rb = 2\n") == f"{message} (at line 1, column 6)"
 
 
 def test_load_toml_bytes_that_are_not_utf8_are_refused() -> None:

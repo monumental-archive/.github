@@ -49,12 +49,17 @@ EVERY EXCLUSION CARRIES ITS REASON, the line form only
 (belt/mutation_pragmas.py): a pragma with no reason, or a region form
 (`block`, `start`, `end`), is red before anything runs.
 
-THE VERDICT. A survivor is red by its module and function; a mutant no
-test reaches in process (`no tests`) is red by name, since belt logic
-is tested in process and a child the suite starts runs the tracked
-belt, which mutmut never sees (#2177, #2199); a timeout is red; so is
-every other outcome that is not a kill (`suspicious`, `segfault`, `not
-checked`). The counts are written for the totals job.
+THE VERDICT. A timeout is killed, as in the Rust and Go legs (#2672):
+the suite noticed, by hanging. mutmut's limit is CPU time,
+`(estimated test time + 1) * 15 * 2`, so a loaded runner cannot trip
+it, and a mutant that only slows the code needs about thirty times the
+tests' own time. A survivor is red by its module and function; a
+mutant no test reaches in process (`no tests`) is red by name, since
+belt logic is tested in process and a child the suite starts runs the
+tracked belt, which mutmut never sees (#2177, #2199); so is every
+other outcome that is not a kill (`suspicious`, `segfault`, `not
+checked`). The counts are written for the totals job, a timeout among
+the killed.
 
 SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes every n-th of the population's modules, sorted, from the
@@ -105,7 +110,7 @@ LABEL = "audit:mutants: python"
 SHARD = "MUTANTS_SHARD"
 SETUP = "setup.cfg"
 COPY = "mutants"
-KILLED = "killed"
+KILLED = frozenset({"killed", "timeout"})
 EXIT_RED = 1
 EXIT_USAGE = 2
 # One result line of `mutmut results --all true`.
@@ -259,7 +264,7 @@ def verdict(judged: dict[str, str]) -> list[tuple[str, str, list[str]]]:
     survivors: dict[str, list[str]] = defaultdict(list)
     others: dict[str, list[str]] = defaultdict(list)
     for name, status in sorted(judged.items()):
-        if status == KILLED:
+        if status in KILLED:
             continue
         if status == "survived":
             module, function = function_of(name)
@@ -270,12 +275,12 @@ def verdict(judged: dict[str, str]) -> list[tuple[str, str, list[str]]]:
         (where, f"{len(names)} mutant(s) survived", names)
         for where, names in sorted(survivors.items())
     ]
-    why = {
-        "no tests": "no test reaches them in process",
-        "timeout": "their tests ran past the time limit",
-    }
     for status, names in sorted(others.items()):
-        reason = why.get(status, "an outcome that is not a kill")
+        reason = (
+            "no test reaches them in process"
+            if status == "no tests"
+            else "an outcome that is not a kill"
+        )
         out.append(("", f"{len(names)} mutant(s) {status}: {reason}", names))
     return out
 
@@ -404,7 +409,7 @@ def judge(venv: str, mine: list[str], where: str) -> int:
     if not every:
         findings.finding("python", "mutmut generated no mutant")
         return EXIT_RED
-    killed = sum(1 for s in judged.values() if s == KILLED)
+    killed = sum(1 for s in judged.values() if s in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
     red = verdict(judged)
     for subject, message, names in red:

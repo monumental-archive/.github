@@ -295,23 +295,22 @@ def silence_nursery(
     return silenced
 
 
-def is_node_project(resolved: object, name: str) -> bool:
+def is_node_project(document: Mapping[str, object], name: str) -> bool:
     """Say whether one resolved tsconfig declares Node's types.
 
-    `resolved` is `tsc -p <config> --showConfig`'s output, so `extends`
+    `document` is `tsc -p <config> --showConfig`'s output, so `extends`
     is already followed and the text already parsed by TypeScript.
 
     Returns:
         True when its `compilerOptions.types` holds "node".
 
     """
-    document = as_object(resolved, name)
     options = as_object(document.get("compilerOptions", {}), f"{name} compilerOptions")
     types = options.get("types")
     return is_strings(types) and NODE_TYPES in types
 
 
-def listed_files(resolved: object, name: str) -> set[str]:
+def listed_files(document: Mapping[str, object], name: str) -> set[str]:
     """Read the files one resolved tsconfig lists, as paths from the root.
 
     tsc prints each entry of `files` relative to the tsconfig's own
@@ -327,7 +326,7 @@ def listed_files(resolved: object, name: str) -> set[str]:
             tsconfig.
 
     """
-    files = as_object(resolved, name).get("files", [])
+    files = document.get("files", [])
     if not is_strings(files):
         msg = f"{name} files is not a list of strings"
         raise UndecodableError(msg)
@@ -349,7 +348,8 @@ def node_files(resolved: Mapping[str, object]) -> NodeFiles:
     node: set[str] = set()
     other: set[str] = set()
     projects = 0
-    for name, document in resolved.items():
+    for name, raw in resolved.items():
+        document = as_object(raw, name)
         if is_node_project(document, name):
             node |= listed_files(document, name)
             projects += 1

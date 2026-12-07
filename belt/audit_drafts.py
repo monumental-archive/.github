@@ -90,14 +90,14 @@ it went red saying so. Nothing was tagged and nothing was published.
 class BlindError(RuntimeError):
     """The walk cannot trust what it would read.
 
-    The message names what was read. `reason` is the reader's refusal,
-    which the caller's finding carries; None when the forge refused the
-    read, or the finding is already written.
+    `reason` is the reader's refusal, which the caller's finding
+    carries; None when the forge refused the read, or the finding is
+    already written.
     """
 
-    def __init__(self, subject: str, reason: str | None = None) -> None:
-        """Name what was read, and why a reader refused it."""
-        super().__init__(subject)
+    def __init__(self, reason: str | None = None) -> None:
+        """Hold why a reader refused what was read."""
+        super().__init__()
         self.reason = reason
 
     def said(self) -> list[str]:
@@ -136,7 +136,7 @@ def listed(endpoint: str) -> list[dict[str, object]]:
     """
     done = forge.gh("api", endpoint, "--paginate", "--slurp")
     if done.returncode != 0:
-        raise BlindError(endpoint)
+        raise BlindError
     try:
         pages = decoded.as_array(decoded.load_json(done.stdout), endpoint)
         return [
@@ -145,7 +145,7 @@ def listed(endpoint: str) -> list[dict[str, object]]:
             for item in decoded.as_array(page, endpoint)
         ]
     except decoded.UndecodableError as err:
-        raise BlindError(endpoint, str(err)) from None
+        raise BlindError(str(err)) from None
 
 
 def releases(repo: str) -> list[Release]:
@@ -178,7 +178,7 @@ def releases(repo: str) -> list[Release]:
                 )
             )
         except (decoded.UndecodableError, ValueError) as err:
-            raise BlindError(endpoint, str(err)) from None
+            raise BlindError(str(err)) from None
     return found
 
 
@@ -244,7 +244,7 @@ def probe(repo: str, stamp: str) -> None:
                 "slsa.yml carries the environment-scoped AUDIT_TOKEN for this.",
             ],
         )
-        raise BlindError(repo) from None
+        raise BlindError from None
     seen = sighted(repo, tag)
     delete = f"repos/{repo}/releases/{made}"
     deleted = forge.quietly("-X", "DELETE", delete)
@@ -278,7 +278,7 @@ def probe(repo: str, stamp: str) -> None:
                 *hand,
             ],
         )
-        raise BlindError(repo)
+        raise BlindError
     if not deleted:
         findings.finding(
             "",
@@ -290,7 +290,7 @@ def probe(repo: str, stamp: str) -> None:
                 by_hand,
             ],
         )
-        raise BlindError(repo)
+        raise BlindError
 
 
 def walked(repos: list[dict[str, object]], owner: str) -> list[str]:
@@ -311,7 +311,7 @@ def walked(repos: list[dict[str, object]], owner: str) -> list[str]:
             if r.get("archived") is not True and r.get("fork") is not True
         ]
     except decoded.UndecodableError as err:
-        raise BlindError(owner, str(err)) from None
+        raise BlindError(str(err)) from None
 
 
 def population(owner: str) -> list[str]:
@@ -332,14 +332,33 @@ def population(owner: str) -> list[str]:
             "could not enumerate the org's repositories — no population, no audit",
             err.said(),
         )
-        raise BlindError(owner) from None
+        raise BlindError from None
     if not names:
         findings.finding(
             "",
             "the org listing named zero repositories — the walk is broken, not the org",
         )
-        raise BlindError(owner)
+        raise BlindError
     return names
+
+
+def listing(owner: str, name: str) -> list[Release] | None:
+    """Read one repository's releases for the walk.
+
+    Returns:
+        Its releases, or None when the listing could not be read, after
+        the finding naming it.
+
+    """
+    try:
+        return releases(f"{owner}/{name}")
+    except BlindError as err:
+        findings.finding(
+            "",
+            f"could not list {name}'s releases — unreadable is never clean",
+            err.said(),
+        )
+        return None
 
 
 def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
@@ -359,19 +378,11 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
     except BlindError:
         return 1
     epoch = int(now.timestamp())
-    unread: list[str] = []
+    listings = {name: listing(owner, name) for name in names}
     unexplained: list[str] = []
     drafts = recorded = young = 0
-    for name in names:
-        try:
-            found = releases(f"{owner}/{name}")
-        except BlindError as err:
-            findings.finding(
-                "",
-                f"could not list {name}'s releases — unreadable is never clean",
-                err.said(),
-            )
-            unread.append(name)
+    for name, found in listings.items():
+        if found is None:
             continue
         for release in found:
             if not release.draft:
@@ -406,7 +417,7 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
                 '    "${ORG_PYTHON}" -I "${ORG_CANON_DIR}/belt" record-draft',
             ],
         )
-    if unread or unexplained:
+    if None in listings.values() or unexplained:
         return 1
     print(
         f"{TASK}: visibility proven in {probe_repo}, {walked} repo(s) walked,"

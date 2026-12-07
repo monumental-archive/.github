@@ -21,7 +21,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import findings, tsconfig, typed_std, types_lint
+from belt import decoded, findings, tsconfig, typed_std, types_lint
 
 TASK = "lint:tsc-flags"
 SECTION = "### Type Checking"
@@ -41,8 +41,8 @@ def ruled(path: Path) -> set[str]:
         Each flag the file passes, and each `--<name>` it adjudicates.
 
     """
-    passed = {word for word in types_lint.flag_words(path) if word.startswith("--")}
-    text = path.read_text()
+    text = decoded.load_text(path.read_bytes())
+    passed = {word for word in types_lint.flag_words(text) if word.startswith("--")}
     names = (typed_std.required(found, 1) for found in ADJUDICATED.finditer(text))
     return passed | {f"--{name}" for name in names}
 
@@ -59,7 +59,7 @@ def booleans(help_text: str) -> set[str]:
     section, _, _ = after.partition("\n### ")
     # Each option is a block from its `--<name>` line to the next one's.
     return {
-        f"--{block.split()[0].rstrip(',')}"
+        f"--{block.split()[0].removesuffix(',')}"
         for block in section.split("\n--")[1:]
         if "\ntype: boolean" in block
     }

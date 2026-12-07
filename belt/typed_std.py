@@ -189,7 +189,13 @@ def stdin_bytes() -> bytes:
     if isinstance(stream, io.TextIOWrapper):
         # From the stream's own descriptor: typeshed types the wrapper's
         # buffer as `Any`.
-        with open(stream.fileno(), "rb", closefd=False) as raw:
+        with (
+            open(
+                stream.fileno(),
+                "rb",
+                closefd=False,  # pragma: no mutate -- open reads closefd for its truth, and None is false: the descriptor stays open either way
+            ) as raw
+        ):
             return raw.read()
     if isinstance(stream, io.TextIOBase):
         return stream.read().encode()

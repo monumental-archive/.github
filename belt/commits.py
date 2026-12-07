@@ -48,7 +48,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, queue_head
+from belt import decoded, findings, queue_head
 from belt.tree import MISE
 
 RULES = MISE / "committed.toml"
@@ -133,15 +133,10 @@ def queued(config: Path) -> int:
     except queue_head.StepError as err:
         findings.finding("", str(err))
         return 1
-    shas = git("rev-list", f"{base}..HEAD").stdout.split()
-    bots = [
-        sha
-        for sha in shas
-        if git("log", "-1", "--format=%ae", sha).stdout.strip().endswith(BOT_EMAIL)
-    ]
-    subjects = [
-        git("log", "-1", "--format=%s", sha).stdout for sha in shas if sha not in bots
-    ]
+    log = git("log", "--format=%ae%x00%s", f"{base}..HEAD").stdout
+    # One line per commit; a subject holds no newline and no NUL.
+    authored = [line.split("\0") for line in log.split("\n") if line]
+    subjects = [subject for email, subject in authored if not email.endswith(BOT_EMAIL)]
     refused = [
         subject
         for subject in subjects
@@ -151,7 +146,7 @@ def queued(config: Path) -> int:
         return 1
     print(
         f"lint:commits: {len(subjects)} queued squash subject(s) hold the canon,"
-        f" {len(bots)} bot-authored not judged"
+        f" {len(authored) - len(subjects)} bot-authored not judged"
     )
     return 0
 
@@ -194,7 +189,9 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     try:
-        config = composed(RULES.read_text(), os.environ.get("ORG_COMMIT_SCOPES"))
+        config = composed(
+            decoded.load_text(RULES.read_bytes()), os.environ.get("ORG_COMMIT_SCOPES")
+        )
     except NotAScopeError as err:
         findings.finding(
             "",

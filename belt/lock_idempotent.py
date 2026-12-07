@@ -9,13 +9,12 @@ The task file keeps the skip, no mise.lock tracked. Each tracked lock
 tree with the tracked configs beside it (`mise.toml`, `.mise.toml`,
 `config.toml`), and `mise lock` runs THERE, never in the tree. The run
 sees an empty MISE_CONFIG_DIR, no MISE_LOCKED, and as its global config
-a copy of the delivered belt's `config.toml` (ORG_BELT_DIR), or an
-empty file where the lock's directory is the belt itself. The fresh
-lock is compared byte for byte with the committed one.
+a copy of the belt's `config.toml` (the package's own tree,
+belt/tree.py), or an empty file where the lock's directory is the belt
+itself. The fresh lock is compared byte for byte with the committed one.
 
 In order:
 
-  ORG_BELT_DIR empty, or naming no config.toml, is red: CANNOT_JUDGE;
   a lock with no tracked config beside it is a stray, counted drifted;
   `mise lock` failing is red: its output, then CANNOT_JUDGE on the lock,
   and the next lock is judged;
@@ -31,6 +30,7 @@ Exit 0 every lock is what `mise lock` writes today, else 1.
 
 import argparse
 import difflib
+import enum
 import os
 import shutil
 import subprocess
@@ -39,6 +39,7 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, findings, selections, tracked
+from belt.tree import MISE
 
 TASK = "audit:lock-idempotent"
 CONFIGS = ("mise.toml", ".mise.toml", "config.toml")
@@ -46,6 +47,14 @@ CONFIGS = ("mise.toml", ".mise.toml", "config.toml")
 
 class LockFailedError(Exception):
     """`mise lock` failed; the text is its output, stderr merged in order."""
+
+
+class Verdict(enum.Enum):
+    """What regenerating one lock showed."""
+
+    SAME = enum.auto()
+    DRIFTED = enum.auto()
+    UNJUDGED = enum.auto()
 
 
 def status() -> list[str]:
@@ -120,8 +129,8 @@ def drift(lock: str, fresh: Path) -> list[str]:
     else:
         detail = ["the difference is outside every [[tools.*]] entry:"]
     diff = difflib.unified_diff(
-        old.decode().splitlines(),
-        new.decode().splitlines(),
+        decoded.load_text(old).splitlines(),
+        decoded.load_text(new).splitlines(),
         lock,
         str(fresh),
         lineterm="",
@@ -167,6 +176,50 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
     return work / "mise.lock"
 
 
+def judged(lock: str, scratch: Path, n: int) -> Verdict:
+    """Regenerate one lock in scratch and say what that showed.
+
+    The global config is the belt's copy in scratch, or the empty file
+    where the lock's directory is the belt itself.
+
+    Returns:
+        Whether the lock is what `mise lock` writes today, drifted (a
+        stray among them), or not judged, each said as it is found.
+
+    """
+    here = Path(lock).parent.resolve()
+    chosen = "empty.toml" if here == MISE else "belt/config.toml"
+    try:
+        fresh = regenerated(lock, scratch, n, scratch / chosen)
+    except LockFailedError as failed:
+        print(failed, end="", file=sys.stderr)
+        findings.finding(
+            "",
+            f"CANNOT_JUDGE {lock} — `mise lock` failed in",
+            ["scratch (above). Not judged, not passed."],
+        )
+        return Verdict.UNJUDGED
+    if fresh is None:
+        findings.finding(
+            "",
+            f"{lock} has no tracked config beside it —",
+            [
+                "nothing to regenerate it from. A lock without its config is a",
+                "stray; delete it or commit the config that produced it.",
+            ],
+        )
+        return Verdict.DRIFTED
+    if Path(lock).read_bytes() == fresh.read_bytes():
+        print(f"{TASK}: {lock} is what `mise lock` writes today")
+        return Verdict.SAME
+    findings.finding(
+        "",
+        f"{lock} is NOT what `mise lock` writes today.",
+        drift(lock, fresh),
+    )
+    return Verdict.DRIFTED
+
+
 def main(argv: list[str]) -> int:
     """Regenerate each tracked lock in scratch and red on any difference.
 
@@ -176,60 +229,14 @@ def main(argv: list[str]) -> int:
     """
     argparse.ArgumentParser(prog=TASK, description=__doc__).parse_args(argv)
     locks = selections.selected("mise-locks")
-    belt_dir = os.environ.get("ORG_BELT_DIR")
-    if not belt_dir or not (Path(belt_dir) / "config.toml").is_file():
-        findings.finding(
-            "",
-            "CANNOT_JUDGE — the belt did not arrive",
-            [
-                "(ORG_BELT_DIR is empty). Every lock was resolved under the belt's",
-                "settings, so a run without it would judge a different resolver.",
-            ],
-        )
-        return 1
-    belt = Path(belt_dir).resolve()
     before = status()
-    drifted: list[str] = []
-    unjudged: list[str] = []
     with tempfile.TemporaryDirectory() as made:
         scratch = Path(made).resolve()
         (scratch / "conf").mkdir()
         (scratch / "belt").mkdir()
-        shutil.copyfile(belt / "config.toml", scratch / "belt" / "config.toml")
+        shutil.copyfile(MISE / "config.toml", scratch / "belt" / "config.toml")
         (scratch / "empty.toml").touch()
-        for n, lock in enumerate(locks, 1):
-            here = Path(lock).parent.resolve()
-            chosen = "empty.toml" if here == belt else "belt/config.toml"
-            try:
-                fresh = regenerated(lock, scratch, n, scratch / chosen)
-            except LockFailedError as failed:
-                print(failed, end="", file=sys.stderr)
-                findings.finding(
-                    "",
-                    f"CANNOT_JUDGE {lock} — `mise lock` failed in",
-                    ["scratch (above). Not judged, not passed."],
-                )
-                unjudged.append(lock)
-                continue
-            if fresh is None:
-                findings.finding(
-                    "",
-                    f"{lock} has no tracked config beside it —",
-                    [
-                        "nothing to regenerate it from. A lock without its config is a",
-                        "stray; delete it or commit the config that produced it.",
-                    ],
-                )
-                drifted.append(lock)
-            elif Path(lock).read_bytes() == fresh.read_bytes():
-                print(f"{TASK}: {lock} is what `mise lock` writes today")
-            else:
-                drifted.append(lock)
-                findings.finding(
-                    "",
-                    f"{lock} is NOT what `mise lock` writes today.",
-                    drift(lock, fresh),
-                )
+        verdicts = [(lock, judged(lock, scratch, n)) for n, lock in enumerate(locks, 1)]
     after = status()
     changed = before != after
     if changed:
@@ -243,6 +250,7 @@ def main(argv: list[str]) -> int:
                 *spelled(after),
             ],
         )
+    drifted = [lock for lock, verdict in verdicts if verdict is Verdict.DRIFTED]
     if drifted:
         findings.finding(
             "",
@@ -254,7 +262,7 @@ def main(argv: list[str]) -> int:
                 "in a change of its own.",
             ],
         )
-    if unjudged or changed or drifted:
+    if changed or any(verdict is not Verdict.SAME for _, verdict in verdicts):
         return 1
     print(f"{TASK}: ok — {len(locks)} lock(s), working tree unchanged")
     return 0

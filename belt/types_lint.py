@@ -50,7 +50,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, tracked, tsconfig
+from belt import decoded, findings, tracked, tsconfig
 
 TASK = "lint:types"
 SOURCES = (":!vendor/**", "*.ts", "*.tsx", "*.mts", "*.cts")
@@ -66,15 +66,15 @@ class Args(argparse.Namespace):
     flags: Path
 
 
-def flag_words(path: Path) -> list[str]:
+def flag_words(text: str) -> list[str]:
     """Read the org's tsc flags, as the command line takes them.
 
     Returns:
-        Every word of the file outside its comments, in order.
+        Every word of the flags file's text outside its comments, in order.
 
     """
     words: list[str] = []
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         words.extend(line.partition("#")[0].split())
     return words
 
@@ -159,7 +159,8 @@ def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
     seen: set[str] = set()
     here = str(Path.cwd())
     # tsc is Go, whose working directory is $PWD where that names this
-    # one: stated, its listing is prefixed by `here`, symlinks and all.
+    # one: stated, its listing is prefixed by `here`, symlinks and all. A
+    # check's status is the same from either name.
     env = os.environ | {"PWD": here}
     with tempfile.TemporaryDirectory() as work:
         for count, cfg in enumerate(configs):
@@ -173,7 +174,6 @@ def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
                     info,
                     *flags,
                 ],
-                env=env,
             )
             if done.returncode != 0:
                 status = status or done.returncode
@@ -242,7 +242,8 @@ def main(argv: list[str]) -> int:
     # tsc reads a project, and resolves each dependency's types.
     if not configs or not compiler or missing:
         return 1
-    status, seen = check(configs, flag_words(args.flags))
+    flags = flag_words(decoded.load_text(args.flags.read_bytes()))
+    status, seen = check(configs, flags)
     if status:
         return status
     escaped = sorted(set(sources) - seen)

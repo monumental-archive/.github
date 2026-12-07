@@ -70,11 +70,18 @@ class Planted:
         """Run git in the planted repository."""
         subprocess.run(["git", *args], cwd=self.root, capture_output=True, check=True)
 
-    def member(self, where: str, *, pgrx: bool, manifest: str | None = None) -> None:
+    def member(
+        self,
+        where: str,
+        *,
+        pgrx: bool,
+        manifest: str | None = None,
+        majors: tuple[int, ...] = (17, 18),
+    ) -> None:
         """Plant a tracked crate, an extension when `pgrx` is set.
 
         `manifest` is the path cargo reports for it; by default the
-        crate's own Cargo.toml.
+        crate's own Cargo.toml. An extension declares `majors`.
         """
         crate = self.root / where
         crate.mkdir(parents=True, exist_ok=True)
@@ -82,7 +89,7 @@ class Planted:
         self.git("add", str(Path(where) / "Cargo.toml"))
         name = Path(where).name if where != "." else "rootext"
         features: dict[str, list[str]] = (
-            {"pg17": [], "pg18": [], "pg_test": []} if pgrx else {}
+            {**{f"pg{major}": [] for major in majors}, "pg_test": []} if pgrx else {}
         )
         self.packages.append({
             "id": f"path+file://{crate}#0.1.0",
@@ -144,6 +151,20 @@ def test_one_snapshot_per_extension(planted: Planted, derived: Derived) -> None:
             Snapshot(path="schema.snapshot.sql", name="rootext", major=18, dir="."),
             Snapshot(path=SNAPSHOT, name="ext", major=18, dir="crates/ext"),
         ],
+        "",
+        "",
+    )
+
+
+def test_an_extension_after_a_plain_crate_at_its_highest_of_three(
+    planted: Planted, derived: Derived
+) -> None:
+    """A plain crate first is passed over; of 16, 17, 18 the snapshot is 18."""
+    planted.member("crates/plain", pgrx=False)
+    planted.member("crates/ext", pgrx=True, majors=(16, 17, 18))
+    assert derived() == (
+        0,
+        [Snapshot(path=SNAPSHOT, name="ext", major=18, dir="crates/ext")],
         "",
         "",
     )

@@ -37,11 +37,11 @@ import argparse
 import re
 from pathlib import Path
 
+from belt import decoded
 from belt import findings as writer
 from belt.tracked import stdin_paths
 
 FORM = re.compile(r"biome-ignore-(?:all|start|end)(?![\w-])")
-WORD = re.compile(r"[\w$]+")
 SCRIPT = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"})
 JSON = frozenset({".json", ".jsonc"})
 CSS = frozenset({".css"})
@@ -75,6 +75,36 @@ REMEDY = (
     "  or a config change where the rule is wrong for a whole class of file",
 )
 
+# The tokens that matter here. A comment's text is its named group. A
+# string, or a regex literal, ends at a newline when it is not closed,
+# and an escape takes the character after it, a newline included; in a
+# regex a `/` inside a `[…]` class does not close it.
+_LINE = r"//(?P<line>[^\n]*)"
+_BLOCK = r"/\*(?P<block>[\s\S]*?)(?:\*/|\Z)"
+_DOUBLE = r'"(?:\\[\s\S]?|[^"\\\n])*"?'
+_SINGLE = r"'(?:\\[\s\S]?|[^'\\\n])*'?"
+_REGEX = r"/(?:\\[\s\S]?|\[(?:\\[\s\S]?|[^\]\\\n])*\]?|[^/\\\[\n])*/?"
+# JavaScript is read one token at a time, by the scanner of the state
+# the lexer is in: a template literal's text, or code, where a `/`
+# opens a regex after an operator and divides after an operand (a
+# word that is not a keyword, a literal, `)`, `]` or `}`).
+_CODE_HEAD = (
+    rf"{_LINE}|{_BLOCK}|(?P<space>\s+)|(?P<string>{_SINGLE}|{_DOUBLE})|(?P<tick>`)"
+)
+_CODE_TAIL = r"(?P<word>[\w$]+)|(?P<brace>[{}])|(?P<closer>[)\]])|[\s\S]"
+AFTER_OPERATOR = re.compile(f"{_CODE_HEAD}|(?P<regex>{_REGEX})|{_CODE_TAIL}")
+AFTER_OPERAND = re.compile(f"{_CODE_HEAD}|{_CODE_TAIL}")
+TEMPLATE_TEXT = re.compile(
+    r"(?P<close>`)|(?P<open>\$\{)|(?P<text>(?:\\[\s\S]?|\$(?!\{)|[^`\\$])+)"
+)
+# JSON, CSS and GraphQL hold no state, so each is one scan, left to
+# right; a GraphQL block string is passed over whole.
+_HASH = r"#(?P<line>[^\n]*)"
+_TRIPLE = r'"""[\s\S]*?(?:"""|\Z)'
+JSON_TOKENS = re.compile(f"{_LINE}|{_BLOCK}|{_DOUBLE}")
+CSS_TOKENS = re.compile(f"{_BLOCK}|{_SINGLE}|{_DOUBLE}")
+GRAPHQL_TOKENS = re.compile(f"{_HASH}|{_TRIPLE}|{_DOUBLE}")
+
 Comment = tuple[int, str]
 
 
@@ -86,106 +116,6 @@ def _line_at(text: str, i: int) -> int:
 
     """
     return text.count("\n", 0, i) + 1  # pragma: no mutate -- None starts at 0 too
-
-
-def _to_newline(text: str, i: int) -> int:
-    """Find the end of the line `i` sits on.
-
-    Returns:
-        The index of its newline, or the end of the text.
-
-    """
-    close = text.find("\n", i)  # pragma: no mutate -- searching from 0 only loops
-    return len(text) if close < 0 else close  # pragma: no mutate -- close is never 0
-
-
-def _block(text: str, i: int, found: list[Comment]) -> int:
-    """Record the `/* */` comment opening at `i`.
-
-    Returns:
-        The index after its close, or the end of the text.
-
-    """
-    close = text.find("*/", i + 2)
-    end = len(text) if close < 0 else close  # pragma: no mutate -- close is never 0
-    found.append((_line_at(text, i), text[i + 2 : end]))
-    return min(end + 2, len(text))
-
-
-def _line_comment(text: str, i: int, width: int, found: list[Comment]) -> int:
-    """Record the line comment whose marker, `width` long, is at `i`.
-
-    Returns:
-        The index of the newline that ends it.
-
-    """
-    end = _to_newline(text, i)  # pragma: no mutate -- searching from 0 only loops
-    found.append((_line_at(text, i), text[i + width : end]))
-    return end
-
-
-def _quoted(text: str, i: int) -> int:
-    """Skip the quoted string opening at `i`, escapes honoured.
-
-    Returns:
-        The index after its closing quote, or of the newline that ends
-        an unterminated one: no language here lets a quote span lines.
-
-    """
-    quote = text[i]
-    i += 1
-    while i < len(text) and text[i] != "\n":
-        if text[i] == "\\":
-            i += 2
-        elif text[i] == quote:
-            return i + 1
-        else:
-            i += 1
-    return min(i, len(text))
-
-
-def _regex(text: str, i: int) -> int:
-    """Skip the regex literal opening at `i`, classes and escapes honoured.
-
-    Returns:
-        The index after its closing slash, or of the newline that ends
-        an unterminated one.
-
-    """
-    i += 1
-    in_class = False  # pragma: no mutate -- None is as false
-    while i < len(text) and text[i] != "\n":
-        char = text[i]
-        if char == "\\":
-            i += 2
-            continue
-        if char == "[":
-            in_class = True
-        elif char == "]":
-            in_class = False  # pragma: no mutate -- None is as false
-        elif char == "/" and not in_class:
-            return i + 1
-        i += 1
-    return min(i, len(text))
-
-
-def _template_text(text: str, i: int, stack: list[int]) -> int:
-    """Read one step of a template literal's text at `i`.
-
-    Returns:
-        The index after the step: an escape, the closing backtick
-        (popping the template), `${` (pushing its code), or one char.
-
-    """
-    if text[i] == "\\":
-        return i + 2  # pragma: no mutate -- going back only loops
-    if text[i] == "`":
-        stack.pop()
-        return i + 1
-    if text.startswith("${", i):
-        stack.append(0)
-        return i + 2
-    return i + 1
 
 
 def _brace(char: str, stack: list[int]) -> None:
@@ -200,30 +130,24 @@ def _brace(char: str, stack: list[int]) -> None:
         stack[-1] -= 1
 
 
-def _code(text: str, i: int, stack: list[int], *, regex_next: bool) -> tuple[int, bool]:
-    """Read the code token at `i`: a literal, a word or punctuation.
+def _scanner(stack: list[int], *, regex_next: bool) -> re.Pattern[str]:
+    """Choose the scanner of the state the lexer is in.
 
     Returns:
-        The index after it, and whether a `/` after it opens a regex.
+        TEMPLATE_TEXT inside a template literal's text, else the code
+        scanner for what a `/` does next.
 
     """
-    char = text[i]
-    if char in "'\"":
-        return _quoted(text, i), False
-    if char == "`":
-        stack.append(TEMPLATE)
-        return i + 1, False
-    if char == "/" and regex_next:
-        return _regex(text, i), False
-    if word := WORD.match(text, i):
-        return word.end(), word.group(0) in OPERAND_BEFORE
-    if char in "{}":  # pragma: no mutate -- X is a word, read above
-        _brace(char, stack)
-    return i + 1, char not in ")]}"  # pragma: no mutate -- X is a word, read above
+    if stack and stack[-1] == TEMPLATE:
+        return TEMPLATE_TEXT
+    return AFTER_OPERATOR if regex_next else AFTER_OPERAND
 
 
 def script_comments(text: str) -> list[Comment]:
     """Find every comment in JavaScript or TypeScript source.
+
+    Every scanner's tokens are at least one character long, so the
+    scan ends where the text does.
 
     Returns:
         (line, text) for each comment, markers removed, in order.
@@ -233,46 +157,47 @@ def script_comments(text: str) -> list[Comment]:
     stack: list[int] = []
     regex_next = True
     i = 0
-    while i < len(text):
-        if stack and stack[-1] == TEMPLATE:
-            i = _template_text(text, i, stack)
-        elif text.startswith("//", i):
-            i = _line_comment(text, i, 2, found)
-        elif text.startswith("/*", i):
-            i = _block(text, i, found)
-        elif text[i].isspace():
-            i += 1
-        else:
-            i, regex_next = _code(text, i, stack, regex_next=regex_next)
+    while token := _scanner(stack, regex_next=regex_next).match(text, i):
+        i = token.end()
+        match token.lastgroup:
+            case "line" | "block" as body:
+                found.append((_line_at(text, token.start()), token[body]))
+            case "close":
+                stack.pop()
+            case "open":
+                stack.append(0)
+            case "tick":
+                stack.append(TEMPLATE)
+                regex_next = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
+            case "string" | "regex" | "closer":
+                regex_next = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
+            case "word":
+                regex_next = token[0] in OPERAND_BEFORE
+            case "brace":
+                _brace(token[0], stack)
+                regex_next = token[0] == "{"
+            case "space" | "text":
+                pass
+            case _:
+                regex_next = True
     return found
 
 
-def plain_comments(text: str, *, line: str | None, quotes: str) -> list[Comment]:
+def plain_comments(text: str, tokens: re.Pattern[str]) -> list[Comment]:
     """Find every comment in JSON, CSS or GraphQL.
 
-    `line` is the line-comment marker, None where there is none;
-    `quotes` the characters that open a string. A GraphQL block string
-    (`\"\"\"`) is skipped whole.
+    `tokens` is the language's: a GraphQL block string (`\"\"\"`) is
+    one string, passed over whole.
 
     Returns:
         (line, text) for each comment, markers removed, in order.
 
     """
-    found: list[Comment] = []
-    i = 0
-    while i < len(text):
-        if line is not None and text.startswith(line, i):
-            i = _line_comment(text, i, len(line), found)
-        elif line != "#" and text.startswith("/*", i):
-            i = _block(text, i, found)
-        elif line == "#" and text.startswith('"""', i):
-            close = text.find('"""', i + 3)
-            i = len(text) if close < 0 else close + 3  # pragma: no mutate -- close >= 3
-        elif text[i] in quotes:
-            i = _quoted(text, i)
-        else:
-            i += 1
-    return found
+    return [
+        (_line_at(text, token.start()), token[token.lastgroup])
+        for token in tokens.finditer(text)
+        if token.lastgroup is not None
+    ]
 
 
 def comments(path: Path, text: str) -> list[Comment]:
@@ -287,11 +212,11 @@ def comments(path: Path, text: str) -> list[Comment]:
     if suffix in SCRIPT:
         return script_comments(text)
     if suffix in JSON:
-        return plain_comments(text, line="//", quotes='"')
+        return plain_comments(text, JSON_TOKENS)
     if suffix in CSS:
-        return plain_comments(text, line=None, quotes="'\"")
+        return plain_comments(text, CSS_TOKENS)
     if suffix in GRAPHQL:
-        return plain_comments(text, line="#", quotes='"')
+        return plain_comments(text, GRAPHQL_TOKENS)
     return []
 
 
@@ -324,16 +249,16 @@ def check(names: list[str]) -> int:
         A process exit status: 0 clean, 1 on any finding or refusal.
 
     """
-    refused = False
+    refused = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
     found: list[str] = []
     for name in names:
         path = Path(name)
         try:
-            text = path.read_bytes().decode()
+            text = decoded.load_text(path.read_bytes())
         except FileNotFoundError:
             continue
-        except UnicodeDecodeError:
-            writer.finding(name, "not UTF-8")
+        except decoded.UndecodableError as err:
+            writer.finding(name, str(err))
             refused = True
             continue
         ignores = wide_ignores(path, text)

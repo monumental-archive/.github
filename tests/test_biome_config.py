@@ -1218,6 +1218,16 @@ def test_the_projects_are_counted_beside_the_files() -> None:
     assert found == biome_config.NodeFiles(files=["a.ts"], projects=2)
 
 
+def test_every_browser_project_keeps_the_rule_on_its_files() -> None:
+    """A browser project's file keeps the rule, whichever comes after it."""
+    found = biome_config.node_files({
+        "a/tsconfig.json": resolved([], "./x.ts"),
+        "tsconfig.json": resolved(["node"], "./a/x.ts"),
+        "b/tsconfig.json": resolved([], "./y.ts"),
+    })
+    assert found == biome_config.NodeFiles(files=[], projects=1)
+
+
 def test_no_tsconfig_yields_no_override() -> None:
     """A repository with no TypeScript project keeps the rule everywhere."""
     assert biome_config.node_overrides({}) == NO_ENTRIES

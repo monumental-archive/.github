@@ -666,6 +666,30 @@ def test_mutants_skip_attribute_is_refused(planted: Planted) -> None:
     assert ran.log == list[str]()
 
 
+def test_a_skip_is_named_at_its_own_line(planted: Planted) -> None:
+    """The line is counted in the file's lines, never in its words."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    planted.track("alpha/src/lib.rs", "fn e() {}\n\n#[mutants::skip]\nfn f() {}\n")
+    ran = planted.run_leg()
+    assert ran.returncode == 1
+    want = [
+        f"{LABEL}: #[mutants::skip] in the tree:",
+        "  alpha/src/lib.rs:3:#[mutants::skip]",
+        (f"  record an equivalent mutant at its site instead: {SPELLING}"),
+    ]
+    assert ran.stderr.splitlines() == want
+
+
+def test_the_summary_directory_is_made_with_its_parents(planted: Planted) -> None:
+    """A summary directory whose parent is not there yet is made whole."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    planted.default = "18"
+    folder = planted.tmp / "summaries" / "shard-1"
+    ran = planted.run_leg(MUTANTS_SUMMARY_DIR=str(folder))
+    assert ran.returncode == 0, ran.stderr
+    assert (folder / "rust.tsv").read_text() == "1/1\t3\t3\t0\t0\twhole\n"
+
+
 def source(**lines: str) -> str:
     """Write a 24-line Rust file with the named lines planted (`l20=...`).
 

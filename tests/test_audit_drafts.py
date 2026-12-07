@@ -513,11 +513,11 @@ def test_a_listing_is_read_whole_every_page(monkeypatch: pytest.MonkeyPatch) -> 
 def test_an_unreadable_listing_is_blind_naming_it(
     monkeypatch: pytest.MonkeyPatch, status: int, stdout: bytes, cause: str | None
 ) -> None:
-    """Every refusal names the endpoint; a reader's carries its own words."""
+    """A reader's refusal names the endpoint in its own words."""
     answer(monkeypatch, status, stdout)
     with pytest.raises(audit_drafts.BlindError) as blind:
         audit_drafts.listed(ENDPOINT)
-    assert (str(blind.value), blind.value.reason) == (ENDPOINT, cause)
+    assert blind.value.reason == cause
 
 
 @pytest.mark.parametrize(
@@ -536,7 +536,7 @@ def test_an_unreadable_listing_is_blind_naming_it(
 def test_a_release_of_the_wrong_shape_is_blind_naming_the_endpoint(
     monkeypatch: pytest.MonkeyPatch, item: dict[str, object]
 ) -> None:
-    """The refusal and the reader's reason both name the listing."""
+    """The reader's reason names the listing."""
 
     def listed(_endpoint: str) -> list[dict[str, object]]:
         return [item]
@@ -544,10 +544,7 @@ def test_a_release_of_the_wrong_shape_is_blind_naming_the_endpoint(
     monkeypatch.setattr(audit_drafts, "listed", listed)
     with pytest.raises(audit_drafts.BlindError) as blind:
         audit_drafts.releases("example/canon")
-    assert (str(blind.value), blind.value.reason) == (
-        ENDPOINT,
-        f"{ENDPOINT} is not a string",
-    )
+    assert blind.value.reason == f"{ENDPOINT} is not a string"
 
 
 def test_the_probe_asks_for_a_marked_draft_by_name(
@@ -603,15 +600,15 @@ def test_the_probe_asks_for_a_marked_draft_by_name(
         pytest.param(("delete-refused",), id="not deleted"),
     ],
 )
-def test_a_failed_probe_names_its_repository(
+def test_a_failed_probe_is_blind_with_its_finding_written(
     walk: Walk, faults: tuple[str, ...]
 ) -> None:
-    """Each way the probe fails raises naming the repository it ran in."""
+    """Each way the probe fails raises with no reason left to say."""
     for fault in faults:
         walk.switch(fault)
     with pytest.raises(audit_drafts.BlindError) as blind:
         audit_drafts.probe(PROBE_REPO, "s")
-    assert str(blind.value) == PROBE_REPO
+    assert blind.value.said() == []
 
 
 def test_a_blind_token_says_all_of_it(walk: Walk) -> None:
@@ -700,11 +697,11 @@ ENUMERATE = (
 def test_a_population_it_cannot_take_names_the_org(
     walk: Walk, repos: list[dict[str, object]] | None, said: list[str]
 ) -> None:
-    """Each refusal of the org listing raises naming the org; its finding says why."""
+    """Each refusal of the org listing raises; its finding says why."""
     walk.org(repos)
     with pytest.raises(audit_drafts.BlindError) as blind:
         audit_drafts.population(OWNER)
-    assert (str(blind.value), blind.value.reason) == (OWNER, None)
+    assert blind.value.reason is None
     _out, err = walk.capfd.readouterr()
     assert err.splitlines()[-len(said) :] == said
 
