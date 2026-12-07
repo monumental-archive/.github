@@ -63,9 +63,6 @@ from belt.release import caller_pins
 from belt.release.pgrx import previous_release, upgrade_script
 from belt.tree import MISE, RELEASE, ROOT
 
-# The runner's own, resolved on PATH once.
-DOCKER = shutil.which("docker") or "docker"
-
 BASE_IMAGES = ROOT / "docker" / "pgrx-base-images.toml"
 # The container halves (#1380), mounted read-only at /pgrx: the build's
 # root half is the build leg's own release/pgrx/build-root.sh, handed
@@ -92,7 +89,7 @@ class Args(argparse.Namespace):
 
     repo: str
     version: str
-    prev_manifest: str
+    prev_manifest: str | None
 
 
 def say(line: str) -> None:
@@ -104,7 +101,7 @@ def emit(files: list[str]) -> None:
     """Write the `files` output, where the runner reads step outputs."""
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
-        with Path(output).open("a", encoding="utf-8") as out:
+        with Path(output).open("a") as out:
             out.write(f"files={' '.join(files)}\n")
 
 
@@ -281,14 +278,15 @@ class Cell:
 
 
 def work_dir() -> Path:
-    """Make the work directory: the download, its unpacking, the build's output.
+    """Make the work directory, holding the build's output directory.
+
+    The download unpacks into `prevroot/`, which the extraction makes.
 
     Returns:
         The directory.
 
     """
     work = Path(tempfile.mkdtemp())
-    (work / "prevroot").mkdir()
     (work / "out").mkdir()
     return work
 
@@ -320,7 +318,7 @@ def fetch(cell: Cell, repo: str) -> tuple[Path, Path]:
     """
     tarball = cell.work / "prev.tar.gz"
     asset = f"{cell.name}-{cell.prev.version}-pg{cell.pg}-linux-amd64.tar.gz"
-    download = [previous_release.GH, "release", "download", cell.prev.tag]
+    download = ["gh", "release", "download", cell.prev.tag]
     subprocess.run(
         [*download, "--repo", repo, "--pattern", asset, "--output", str(tarball)],
         check=True,
@@ -342,7 +340,7 @@ def build(cell: Cell, env: dict[str, str]) -> Path:
     crate_dir = str(Path(cell.control).parent)
     subprocess.run(
         [
-            *(DOCKER, "run", "--rm"),
+            *("docker", "run", "--rm"),
             *("--env", f"PG={cell.pg}", "--env", f"CRATE_DIR={crate_dir}"),
             *("--env", f"BUILD_IMAGE={cell.image}"),
             *("--env", "RUST_VERSION", "--env", "PGRX_VERSION"),
@@ -366,7 +364,7 @@ def prove(cell: Cell, prev_root: Path) -> None:
     """Run the consumer sequence and compare the catalogs, in the cell's image."""
     subprocess.run(
         [
-            *(DOCKER, "run", "--rm"),
+            *("docker", "run", "--rm"),
             *("--env", f"PG={cell.pg}", "--env", f"NAME={cell.name}"),
             *("--env", f"PREV={cell.prev.version}", "--env", f"NEW={cell.version}"),
             *("--volume", f"{prev_root}:/prev:ro"),
@@ -393,7 +391,7 @@ def hand_back(cell: Cell) -> None:
     owner = f"{os.getuid()}:{os.getgid()}"
     chown = [cell.image, "chown", "-R", owner, "/work"]
     subprocess.run(
-        [DOCKER, "run", "--rm", "--volume", f"{cell.work}:/work", *chown], check=True
+        ["docker", "run", "--rm", "--volume", f"{cell.work}:/work", *chown], check=True
     )
     shutil.rmtree(cell.work)
 
@@ -423,7 +421,7 @@ def derive(cell: Cell, repo: str, env: dict[str, str]) -> list[str]:
         raise RefusedError
     prove(cell, prev_root)
     placed = cell.sql / f"{cell.name}--{cell.prev.version}--{cell.version}.sql"
-    placed.parent.mkdir(parents=True, exist_ok=True)
+    placed.parent.mkdir(exist_ok=True)
     shutil.copy(upgrade, placed)
     files = [str(placed)]
     say(f"upgrade path derived and proven: {placed}")
@@ -525,7 +523,7 @@ def generate(args: Args) -> int:
         return status
     answers = previous_release.write_record(rows, controls, args.version, RECORD)
     say(f"installable set recorded in {RECORD}:")
-    for line in Path(RECORD).read_text(encoding="utf-8").splitlines():
+    for line in Path(RECORD).read_text().splitlines():
         say(f"  {line}")
     files = [RECORD]
     if args.version in previous_release.graph_targets(controls):
@@ -543,21 +541,29 @@ def generate(args: Args) -> int:
             f" reaches {below_head}"
         )
     env = os.environ | pins()
-    for control, prev in zip(controls, answers, strict=True):
+    for control, prev in zip(
+        controls,
+        answers,
+        strict=True,  # pragma: no mutate -- write_record answers once per control, so the lengths are equal
+    ):
         name = Path(control).name.removesuffix(".control")
-        passed_over(below, prev, name)
+        # Each extension's predecessor is searched in its own graph, so
+        # what the search passed over is read there too.
+        own = previous_release.graph_targets([control], below=args.version)
+        passed_over(own, prev, name)
         if prev is None:
             say(
                 f"no non-draft release carries any {name} tarball; first publish"
                 " of this extension, no upgrade path needed"
             )
             continue
-        if prev.version != below_head:
+        # The predecessor is a version of its own graph, so `own` holds it.
+        if prev.version != own[0]:
             say(
                 f"NOTE: deriving {name} from {prev.version}, the newest"
                 " installable published"
             )
-            say(f"      version; graph head {below_head} is not installable")
+            say(f"      version; graph head {own[0]} is not installable")
         cell = start(control, prev, args.version, rows)
         files += derive(cell, args.repo, env)
     emit(files)
@@ -577,10 +583,11 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--repo", required=True, help="the workflow's own repository")
     parser.add_argument("--version", required=True, help="the bumped version, no v")
-    parser.add_argument(
-        "--prev-manifest", default="", help="the pre-bump manifest version"
+    parser.add_argument("--prev-manifest", help="the pre-bump manifest version")
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
     )
-    args = parser.parse_args(argv, namespace=Args())
     try:
         return generate(args)
     except RefusedError:

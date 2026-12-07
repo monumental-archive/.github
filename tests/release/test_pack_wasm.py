@@ -8,7 +8,7 @@ real file the helper writes and the test reads back.
 THE STUB IS NPM PACK'S SHAPE: `npm pack <dir> --silent` writes
 <name>-<version>.tgz into its working directory and prints that name
 alone. A row can make it write an empty file, write nothing and print
-nothing, or fail.
+nothing, name a tarball it never wrote, or fail.
 """
 
 import hashlib
@@ -17,7 +17,8 @@ import json
 import os
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from pathlib import Path
+from typing import Protocol
 
 import pytest
 
@@ -25,9 +26,6 @@ from belt import workflow_yaml
 from belt.release import pack_wasm
 from belt.testing.typed_pytest import fixture
 from tests import support
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 # The status the stub npm's `fail` mode exits with.
 NPM_FAILED = 7
@@ -49,6 +47,7 @@ printf '%s\\n' "$*" >> "${STUB_LOG}"
 case ${STUB_MODE} in
   fail) echo "npm error code E404" >&2; exit 7 ;;
   silent) exit 0 ;;
+  named) ;;
   empty) : > "${STUB_TARBALL}" ;;
   *) printf 'the packed tarball\\n' > "${STUB_TARBALL}" ;;
 esac
@@ -233,11 +232,49 @@ def test_the_tarball_is_hashed_into_every_output(
     line = f"{SUM}  {TARBALL}"
     assert f"{line}\n" == run.stdout
     assert strings(f"pack {run.pkg} --silent") == run.npm
+    # Packed into dist/, where the publisher and the signer read it.
+    assert sorted(p.name for p in Path.cwd().iterdir()) == [
+        ".org-canon",
+        "crates",
+        "dist",
+    ]
+    assert (Path("dist") / TARBALL).read_bytes() == BYTES
     assert (
         f"subjects<<SUBJECTS_EOF\n{line}\nSUBJECTS_EOF\n"
         f"package=edtf-wasm@{VERSION}\n"
         f"registry-subjects=package {line}\n"
     ) == run.outputs
+
+
+def test_a_dist_already_there_is_packed_into(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """A workspace that already holds dist/ packs into it."""
+    packing = pack(package())
+    Path("dist").mkdir()
+    status = pack_wasm.main([])
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert (Path("dist") / TARBALL).read_bytes() == BYTES
+
+
+def test_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help prints the command's usage and what it runs.
+
+    sys.argv holds no --help, so only the argv given asks for it.
+    """
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as exited:
+        pack_wasm.main(["--help"])
+    assert exited.value.code == 0
+    out = capfd.readouterr().out
+    assert out.splitlines()[:3] == strings(
+        "usage: belt pack-wasm [-h]", "", "Run the pack step"
+    )
 
 
 @pytest.mark.parametrize("url", [f"git+{WANT}.git", f"git+{WANT}", f"{WANT}.git"])
@@ -295,6 +332,26 @@ def test_no_repository_is_refused_with_the_remedy(
         run,
         refusal(""),
     )
+
+
+def test_a_false_repository_is_none(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """`false` reads as absent, as jq's `//` reads it."""
+    packing = pack(package(repository=False))
+    status = pack_wasm.main([])
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(run, refusal(""))
+
+
+def test_a_false_url_falls_back_to_the_repository(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """A url of `false` reads as absent, so the object is the repository."""
+    packing = pack(package(repository={"type": "git", "url": False}))
+    status = pack_wasm.main([])
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(run, refusal('{"type": "git", "url": false}'))
 
 
 def test_a_repository_without_a_url_is_refused(
@@ -364,6 +421,22 @@ def test_a_package_json_that_is_not_an_object_is_refused(
         )
 
 
+def test_a_package_json_that_is_not_json_is_refused(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """Text that is not JSON refuses with the reader's reason."""
+    packing = pack(package())
+    (packing.pkg / "package.json").write_text("{")
+    status = pack_wasm.main([])
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(
+        run,
+        "::error::pack-wasm: crates/edtf-wasm/pkg/package.json is not JSON:"
+        " Expecting property name enclosed in double quotes: line 1 column 2"
+        " (char 1)\n",
+    )
+
+
 # npm pack must leave bytes behind.
 def test_an_empty_tarball_is_refused(
     capfd: pytest.CaptureFixture[str], pack: Pack
@@ -382,6 +455,18 @@ def test_no_tarball_named_is_refused(
 ) -> None:
     """A pack that names no tarball is nothing to publish."""
     packing = pack(package(), mode="silent")
+    status = pack_wasm.main([])
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert run.stderr == "::error::pack-wasm: npm pack produced nothing\n"
+    assert not run.outputs
+
+
+def test_a_tarball_named_but_not_written_is_refused(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """A name with no file behind it is nothing to publish."""
+    packing = pack(package(), mode="named")
     status = pack_wasm.main([])
     run = packing.ran(status, capfd.readouterr())
     assert run.returncode == 1

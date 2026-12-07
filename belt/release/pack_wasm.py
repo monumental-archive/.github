@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -40,35 +40,21 @@ class RefusedError(Exception):
     """The pack is refused; the message says why."""
 
 
-class NpmFailedError(Exception):
-    """npm failed; its own output already said why."""
-
-    def __init__(self, status: int) -> None:
-        """Keep npm's exit status, which the step exits with."""
-        super().__init__(status)
-        self.status = status
-
-
 def npm(cwd: Path, *args: str) -> str:
-    """Run npm in a directory.
+    """Run npm in a directory; npm exiting non-zero raises, having said why.
 
     Returns:
-        Its standard output, trailing newlines removed.
-
-    Raises:
-        NpmFailedError: npm exited non-zero.
+        Its standard output, its line's newline removed.
 
     """
     done = subprocess.run(
-        [typed_std.on_path("npm"), *args],
+        ["npm", *args],
         cwd=cwd,
         stdout=subprocess.PIPE,
         text=True,
-        check=False,
+        check=True,
     )
-    if done.returncode != 0:
-        raise NpmFailedError(done.returncode)
-    return done.stdout.rstrip("\n")
+    return done.stdout.removesuffix("\n")
 
 
 def raw(value: object) -> str:
@@ -173,18 +159,18 @@ def pack(env: Mapping[str, str]) -> list[str]:
 
     """
     dist = Path("dist")
-    dist.mkdir(parents=True, exist_ok=True)
+    dist.mkdir(exist_ok=True)
     pkg = Path(env["UNTRUSTED_CRATE_DIR"]) / "pkg"
     manifest = read_manifest(pkg / "package.json")
     version = env["UNTRUSTED_VERSION"]
     check(manifest, version, env["GITHUB_REPOSITORY"])
     tarball = npm(dist, "pack", str(pkg.resolve()), "--silent")
     packed = dist / tarball
-    if not tarball or not packed.is_file() or packed.stat().st_size == 0:
+    if not packed.is_file() or packed.stat().st_size == 0:
         msg = "npm pack produced nothing"
         raise RefusedError(msg)
     line = f"{hashlib.sha256(packed.read_bytes()).hexdigest()}  {tarball}"
-    print(line, flush=True)
+    print(line)
     # registry-subjects: one tarball, one leg, the same digest the signer
     # is handed, carrying the publisher's name for a class that varies
     # nothing.
@@ -197,7 +183,7 @@ def pack(env: Mapping[str, str]) -> list[str]:
     ]
 
 
-def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
+def main(argv: list[str]) -> int:
     """Run the pack step.
 
     Returns:
@@ -207,14 +193,13 @@ def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
     argparse.ArgumentParser(
         prog="belt pack-wasm", description="Run the pack step"
     ).parse_args(argv)
-    env = os.environ if env is None else env
     try:
-        outputs = pack(env)
+        outputs = pack(os.environ)
     except RefusedError as e:
         findings.finding("", str(e), annotate=True)
         return 1
-    except NpmFailedError as e:
-        return e.status
-    with Path(env["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+    except subprocess.CalledProcessError as e:
+        return e.returncode
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
         out.write("".join(f"{x}\n" for x in outputs))
     return 0
