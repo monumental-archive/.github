@@ -108,17 +108,18 @@ BROKEN = 100
 MERGE_PARENTS = 2
 
 
-def declared(title: str, body: str) -> bool:
+def declared(title: str, body: str | None) -> bool:
     """Read a title and body as the squash commit stele will read.
 
     Returns:
-        True when the header carries `!` or the body a breaking footer.
+        True when the header carries `!` or the body, when there is
+        one, a breaking footer.
 
     """
     prefix, colon, _ = title.partition(": ")
     if colon and prefix.endswith("!"):
         return True
-    return bool(squash_message.breaking(body))
+    return body is not None and bool(squash_message.breaking(body))
 
 
 def say(line: str) -> None:
@@ -361,11 +362,7 @@ def main(argv: list[str]) -> int:
     if title is None:
         findings.finding("", UNSET)
         return 1
-    body = os.environ.get(
-        "PR_BODY",
-        "",  # pragma: no mutate -- an unset body declares nothing; nor does XXXX
-    )
-    if declared(title, body):
+    if declared(title, os.environ.get("PR_BODY")):
         say("declared breaking, nothing to hold")
         return 0
     count = parents()

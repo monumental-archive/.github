@@ -143,8 +143,7 @@ def keep(text: str, kept: Kept) -> Kept:
     """
     lines = text.split("\n")
     released = next(
-        (m.group(1) for line in lines if (m := RELEASED.fullmatch(line))),
-        "",  # pragma: no mutate -- None and "" both fall to the default through `or`
+        (m.group(1) for line in lines if (m := RELEASED.fullmatch(line))), None
     )
     return Kept(
         title=first(lines, "title: ") or kept.title,

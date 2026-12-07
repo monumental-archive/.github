@@ -127,10 +127,7 @@ def _rows(path: Path) -> list[tuple[int, str]]:
     """
     return [
         (number, line)
-        for number, raw in enumerate(
-            path.read_text().splitlines(),
-            start=1,
-        )
+        for number, raw in enumerate(path.read_text().splitlines(), start=1)
         if (line := raw.partition("#")[0].strip())
     ]
 
@@ -199,7 +196,7 @@ def nursery(path: Path) -> list[Nursery]:
     return read
 
 
-def version(biome: str) -> str:
+def version() -> str:
     """Ask biome its version: `biome --version` prints `Version: X.Y.Z`.
 
     Returns:
@@ -211,11 +208,7 @@ def version(biome: str) -> str:
 
     """
     try:
-        ran = subprocess.run(
-            [biome, "--version"],
-            capture_output=True,
-            text=True,
-        )
+        ran = subprocess.run(["biome", "--version"], capture_output=True, text=True)
     except OSError as err:
         msg = f"biome --version cannot start: {err.strerror}"
         raise VersionError(msg) from err
@@ -240,19 +233,14 @@ class Args(argparse.Namespace):
     config: Path
 
 
-def explain(biome: str, rule: str) -> str | None:
+def explain(rule: str) -> str | None:
     """Ask biome to explain one rule.
 
     Returns:
         What it printed, or None when it does not know the rule.
 
     """
-    ran = subprocess.run(
-        [biome, "explain", rule],
-        capture_output=True,
-        text=True,
-        check=False,  # pragma: no mutate -- None and no check are False too
-    )
+    ran = subprocess.run(["biome", "explain", rule], capture_output=True, text=True)
     return None if ran.returncode else ran.stdout
 
 
@@ -310,7 +298,7 @@ def triggers_of(explained: str) -> str:
     return ",".join(found)
 
 
-def domain_problems(biome: str, table: list[Domain]) -> list[str]:
+def domain_problems(table: list[Domain]) -> list[str]:
     """Hold each domain row against biome.
 
     Returns:
@@ -319,7 +307,7 @@ def domain_problems(biome: str, table: list[Domain]) -> list[str]:
     """
     problems: list[str] = []
     for row in table:
-        explained = explain(biome, row.rule)
+        explained = explain(row.rule)
         if explained is None:
             problems.append(f"{row.name}: biome does not know the rule {row.rule}")
             continue
@@ -375,7 +363,7 @@ def drift(config: Path, table: list[Nursery]) -> list[str]:
     ]
 
 
-def nursery_problems(biome: str, table: list[Nursery]) -> list[str]:
+def nursery_problems(table: list[Nursery]) -> list[str]:
     """Hold each nursery row against biome.
 
     Returns:
@@ -384,7 +372,7 @@ def nursery_problems(biome: str, table: list[Nursery]) -> list[str]:
     """
     problems: list[str] = []
     for row in table:
-        explained = explain(biome, row.rule)
+        explained = explain(row.rule)
         if explained is None:
             problems.append(f"{row.rule}: biome does not know it")
             continue
@@ -396,7 +384,7 @@ def nursery_problems(biome: str, table: list[Nursery]) -> list[str]:
     return problems
 
 
-def judge_domains(biome: str, path: Path) -> int | None:
+def judge_domains(path: Path) -> int | None:
     """Hold the domain table against biome.
 
     Returns:
@@ -409,7 +397,7 @@ def judge_domains(biome: str, path: Path) -> int | None:
     except TableError as err:
         findings.finding("", str(err))
         return None
-    problems = domain_problems(biome, table)
+    problems = domain_problems(table)
     if problems:
         findings.finding(
             "",
@@ -443,7 +431,7 @@ def judge_drift(config: Path, table: list[Nursery]) -> bool:
     return True
 
 
-def judge_nursery(biome: str, path: Path, config: Path) -> int | None:
+def judge_nursery(path: Path, config: Path) -> int | None:
     """Hold the nursery table against the org config and against biome.
 
     Each is judged whatever the other finds: neither reads the other's
@@ -461,7 +449,7 @@ def judge_nursery(biome: str, path: Path, config: Path) -> int | None:
         findings.finding("", str(err))
         return None
     agrees = judge_drift(config, table)
-    problems = nursery_problems(biome, table)
+    problems = nursery_problems(table)
     if problems:
         findings.finding(
             "",
@@ -494,17 +482,16 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- Args() only types the namespace
     )
-    biome = shutil.which("biome")
-    if biome is None:
+    if shutil.which("biome") is None:
         findings.finding("", "biome missing from the belt")
         return EXIT_RED
     try:
-        said = version(biome)
+        said = version()
     except VersionError as err:
         findings.finding("", str(err))
         return EXIT_RED
     task = findings.task_name()
-    counted = judge_domains(biome, args.domains)
+    counted = judge_domains(args.domains)
     if not tracked.has(str(args.nursery_table)):
         if counted is None:
             return EXIT_RED
@@ -513,7 +500,7 @@ def main(argv: list[str]) -> int:
             flush=True,
         )
         return 0
-    rules = judge_nursery(biome, args.nursery_table, args.config)
+    rules = judge_nursery(args.nursery_table, args.config)
     if counted is None or rules is None:
         return EXIT_RED
     print(

@@ -38,15 +38,12 @@ their owners' one reader each (#2448): belt/biome_domains.py's
 from __future__ import annotations
 
 import argparse
-import shutil
 import urllib.error
 from pathlib import Path
 
 from belt import biome_domains, decoded, findings, typed_std
 
 EXIT_RED = 1
-# The belt's biome, as PATH answers it.
-BIOME = shutil.which("biome") or "biome"
 # Where biome publishes each version's configuration schema.
 SCHEMAS = "https://biomejs.dev/schemas/{version}/schema.json"
 FETCH_SECONDS = 60
@@ -160,7 +157,7 @@ def carried_domains(rules: list[str]) -> tuple[list[str], list[str]]:
     carried: set[str] = set()
     unknown: list[str] = []
     for rule in rules:
-        explained = biome_domains.explain(BIOME, rule)
+        explained = biome_domains.explain(rule)
         if explained is None:
             unknown.append(rule)
             continue
@@ -168,7 +165,7 @@ def carried_domains(rules: list[str]) -> tuple[list[str], list[str]]:
     return sorted(carried), unknown
 
 
-def named_rules(config: str) -> set[str]:
+def named_rules(config: bytes) -> set[str]:
     """List the nursery rules the org config names.
 
     Returns:
@@ -196,11 +193,7 @@ def nursery_named(version: str, defs: dict[str, object], config: Path) -> bool:
     """
     try:
         upstream = shipped_rules(defs)
-        named = named_rules(
-            config.read_text(
-                encoding="utf-8",  # pragma: no mutate -- UTF-8 is 3.15's default
-            )
-        )
+        named = named_rules(config.read_bytes())
     except decoded.UndecodableError as err:
         findings.finding("", f"biome {version}: {err}")
         return True
@@ -303,7 +296,7 @@ def main(argv: list[str]) -> int:
         print(f"{task}: no belt biome config, skipped", flush=True)
         return 0
     try:
-        version = biome_domains.version(BIOME)
+        version = biome_domains.version()
     except biome_domains.VersionError as err:
         findings.finding("", str(err))
         return EXIT_RED

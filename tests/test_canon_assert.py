@@ -43,7 +43,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 pytestmark = pytest.mark.usefixtures("_task")
 
-GIT = support.tool("git")
 CANON = str(support.CANON)
 STUB = """\
 import os, sys
@@ -142,7 +141,7 @@ class Planted:
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
         subprocess.run(
-            [GIT, *args], cwd=self.tree, env=self.env, capture_output=True, check=True
+            ["git", *args], cwd=self.tree, env=self.env, capture_output=True, check=True
         )
 
     def plant(self, *rels: str, track: bool = True) -> None:

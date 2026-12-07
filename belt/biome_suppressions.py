@@ -247,10 +247,10 @@ def script_comments(text: str) -> list[Comment]:
     return found
 
 
-def plain_comments(text: str, *, line: str, quotes: str) -> list[Comment]:
+def plain_comments(text: str, *, line: str | None, quotes: str) -> list[Comment]:
     """Find every comment in JSON, CSS or GraphQL.
 
-    `line` is the line-comment marker, empty where there is none;
+    `line` is the line-comment marker, None where there is none;
     `quotes` the characters that open a string. A GraphQL block string
     (`\"\"\"`) is skipped whole.
 
@@ -261,7 +261,7 @@ def plain_comments(text: str, *, line: str, quotes: str) -> list[Comment]:
     found: list[Comment] = []
     i = 0
     while i < len(text):
-        if line and text.startswith(line, i):
+        if line is not None and text.startswith(line, i):
             i = _line_comment(text, i, len(line), found)
         elif line != "#" and text.startswith("/*", i):
             i = _block(text, i, found)
@@ -289,11 +289,7 @@ def comments(path: Path, text: str) -> list[Comment]:
     if suffix in JSON:
         return plain_comments(text, line="//", quotes='"')
     if suffix in CSS:
-        return plain_comments(
-            text,
-            line="",  # pragma: no mutate -- None is as empty as ""
-            quotes="'\"",
-        )
+        return plain_comments(text, line=None, quotes="'\"")
     if suffix in GRAPHQL:
         return plain_comments(text, line="#", quotes='"')
     return []

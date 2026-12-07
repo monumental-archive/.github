@@ -44,7 +44,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 BELT = support.MISE
-GIT = support.tool("git")
 # The real canon: the task body starts the belt from it, and the stub
 # stele reads no policy, so the call names it and nothing reads it.
 CANON = str(support.CANON)
@@ -131,7 +130,7 @@ class Planted:
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
         subprocess.run(
-            [GIT, *args],
+            ["git", *args],
             cwd=self.tree,
             env=self.env,
             capture_output=True,

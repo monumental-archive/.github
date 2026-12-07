@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 TASK = "audit:citations"
 OWNER = "monumental-archive"
 BELT = support.MISE
-GIT = support.tool("git")
 TAIL = (
     "  a citation is a claim about the record — correct the document\n"
     "  or the record, never leave them disagreeing (#349 finding 2)\n"
@@ -90,9 +89,9 @@ def plant(tree: Path, files: dict[str, str], *, env: support.Env) -> None:
         path = tree / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
     if files:
-        subprocess.run([GIT, "add", "--", *files], cwd=tree, env=environ, check=True)
+        subprocess.run(["git", "add", "--", *files], cwd=tree, env=environ, check=True)
 
 
 class Repo(Protocol):
@@ -380,19 +379,21 @@ sys.exit(int(os.environ["STUB_RC"]))
 
 
 class Stub:
-    """A stand-in gh or git that logs its arguments and answers as told."""
+    """A stand-in gh and git that log their arguments and answer as told."""
 
     def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Write the stand-in as `root/bin/gh`."""
+        """Write the stand-in as `root/bin/gh` and `root/bin/git`, alone on PATH."""
         self.monkeypatch = monkeypatch
-        bin_dir = root / "bin"
-        bin_dir.mkdir()
-        self.path = bin_dir / "gh"
-        self.path.write_text(f"#!{sys.executable}\n{STUB}")
-        self.path.chmod(0o755)
+        self.bin = root / "bin"
+        self.bin.mkdir()
+        for name in ("gh", "git"):
+            path = self.bin / name
+            path.write_text(f"#!{sys.executable}\n{STUB}")
+            path.chmod(0o755)
+        monkeypatch.setenv("PATH", str(self.bin))
         self.log = root / "log"
         monkeypatch.setenv("STUB_LOG", str(self.log))
-        self.net = citations.Network(str(self.path), git=str(self.path))
+        self.net = citations.Network()
 
     def serve(self, out: str, status: int = 0) -> None:
         """Have the stand-in print `out` and exit `status`."""
@@ -406,8 +407,7 @@ class Stub:
             One list per call.
 
         """
-        lines = self.log.read_text().splitlines()
-        return [decoded.load_json(line) for line in lines]
+        return [decoded.load_json(line) for line in self.log.read_bytes().splitlines()]
 
 
 @fixture
@@ -470,9 +470,12 @@ def test_a_run_resolves_when_gh_answers(
 
 def test_gh_on_path_is_the_network(stub: Stub, monkeypatch: pytest.MonkeyPatch) -> None:
     """No stand-in given: the gh PATH finds, under the environment's owner."""
-    monkeypatch.setenv("PATH", str(stub.path.parent))
+    monkeypatch.setenv("PATH", str(stub.bin))
     monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
-    assert citations.connect(None) == (citations.Network(str(stub.path)), OWNER)
+    reached = citations.connect(None)
+    assert reached is not None
+    net, owner = reached
+    assert (type(net), owner) == (citations.Network, OWNER)
 
 
 def test_the_org_is_asked_under_its_owner(

@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "fix:citation"
-GIT = support.tool("git")
 DATE = "2026-01-02"
 
 
@@ -105,7 +104,7 @@ class Repo:
     def git(self, *args: str, **extra: str) -> None:
         """Run git in the repository."""
         environ = self.env | extra
-        subprocess.run([GIT, *args], cwd=self.root, env=environ, check=True)
+        subprocess.run(["git", *args], cwd=self.root, env=environ, check=True)
 
     def plant(self, files: dict[str, str], *, commit: bool = True) -> None:
         """Write and track the files; commit them on DATE unless told not."""
@@ -509,7 +508,7 @@ def test_a_git_dir_naming_another_repository_moves_nothing(
     """A hook's GIT_DIR naming another repository moves nothing (#2013)."""
     repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": "title: Kept\n"})
     other = tmp_path_factory.mktemp("other")
-    subprocess.run([GIT, "init", "-q"], cwd=other, env=repo.env, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=other, env=repo.env, check=True)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     today = dt.datetime.now(dt.UTC).date().isoformat()
     assert run(capfd) == (0, ok_line(), [])
