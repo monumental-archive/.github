@@ -340,7 +340,7 @@ def read_records(root: Path) -> list[Record]:
     return [
         record
         for path in tracked("*.go", ":!vendor/**", root=root)
-        for record in records_in(path, (root / path).read_text())
+        for record in records_in(path, decoded.load_text((root / path).read_bytes()))
     ]
 
 
@@ -380,7 +380,7 @@ def patterns(root: Path) -> list[str]:
     """
     found = []
     for path in tracked(ADOPTION, f"*/{ADOPTION}", root=root):
-        text = (root / path).read_text()
+        text = decoded.load_text((root / path).read_bytes())
         for number, line in enumerate(text.splitlines(), 1):
             bare = line.strip()
             if bare and not bare.startswith("#"):
@@ -427,7 +427,7 @@ def generated(path: Path) -> bool:
         True for a generated file.
 
     """
-    for line in path.read_text().splitlines():
+    for line in decoded.load_text(path.read_bytes()).splitlines():
         if line.startswith("package "):
             return False
         if GENERATED.match(line):
@@ -762,7 +762,11 @@ def mutated(root: Path, named: tuple[int, int], scratch: Path) -> int:
         root=top,
         population={relative(f, top) for _, f in files},
         mine={relative(f, top) for o, f in files if o in picked},
-        covered=read_coverage(cover.read_text() if cover.is_file() else "", packages),
+        covered=(
+            read_coverage(decoded.load_text(cover.read_bytes()), packages)
+            if cover.is_file()
+            else {}
+        ),
         records=read_records(root),
     )
     return judge(shard_, runs, named)

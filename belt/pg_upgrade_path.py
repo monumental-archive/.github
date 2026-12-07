@@ -56,7 +56,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import tracked, workflow_command
+from belt import decoded, tracked, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -157,7 +157,7 @@ def read_record(path: str) -> dict[str, Installable] | None:
 
     """
     try:
-        text = Path(path).read_text()
+        text = decoded.load_text(Path(path).read_bytes())
     except FileNotFoundError:
         return None
     # The `# key: value` comments; the derivation is two of them.

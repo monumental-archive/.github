@@ -1425,3 +1425,50 @@ def test_metadata_of_the_wrong_shape_is_refused_by_name() -> None:
         with pytest.raises(decoded.UndecodableError) as caught:
             pgrx_env.read_metadata(value)
         assert str(caught.value) == why
+
+
+def test_cargo_is_looked_for_on_the_given_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cargo only on this process's PATH is not the given environment's."""
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    ran = tmp_path / "ran"
+    cargo = shims / "cargo"
+    cargo.write_text(f"#!/usr/bin/env bash\ntouch {ran}\n")
+    cargo.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shims}{os.pathsep}{os.environ['PATH']}")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(pgrx_env.RefusedError):
+        pgrx_env.account({"PATH": str(empty)})
+    assert not ran.exists()
+
+
+def test_a_command_runs_under_the_given_environment(tmp_path: Path) -> None:
+    """The child sees the environment handed in, not this process's."""
+    script = tmp_path / "said"
+    script.write_text('#!/usr/bin/env bash\nprintf %s "${PLANT_SAID}"\n')
+    script.chmod(0o755)
+    env = {"PATH": os.environ["PATH"], "PLANT_SAID": "handed in"}
+    assert pgrx_env.captured([str(script)], env) == b"handed in"
+
+
+def test_the_home_is_made_beside_its_name_under_a_dotted_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Made as `<home>.<random>` in the home's own directory, then renamed."""
+    made: list[Path] = []
+    real = pgrx_env.publish
+
+    def recorded(source: Path, name: Path) -> bool:
+        made.append(source)
+        return real(source, name)
+
+    monkeypatch.setattr(pgrx_env, "publish", recorded)
+    home = tmp_path / "cache" / "pgrx-home"
+    pgrx_env.make_home(home)
+    (source,) = made
+    assert source.parent == home.parent
+    assert source.name.startswith("pgrx-home.")
+    assert home.is_dir()

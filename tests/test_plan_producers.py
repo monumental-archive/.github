@@ -350,6 +350,11 @@ def test_a_quoted_env_value_is_read() -> None:
     assert pp.emitted('  PLAN_DOC_PREFIX: "sbom-npm-"\n') == want
 
 
+def test_a_quoted_env_value_keeps_its_own_letters() -> None:
+    """Only the quotes are taken off the value, never a letter at its edge."""
+    assert pp.emitted("  PLAN_DOC_PREFIX: 'XML-'\n") == {"XML-"}
+
+
 def test_the_jq_idiom_is_read() -> None:
     """The inline emitters build the document name in jq."""
     want = {"sbom-npm-"}
@@ -570,6 +575,22 @@ def test_main_joins_the_planted_tree_clean(
     assert out == (
         "plan-producers: 2 planned obligation(s) joined to their producers"
         " across 2 workflow(s)\n"
+    )
+
+
+def test_main_with_a_readable_policy_is_red_on_an_unreadable_workflow(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The policy reads; a workflow that does not is red, and no join runs."""
+    policy = planted_policy(tmp_path, POLICY_DOC)
+    workflows = planted_workflows(tmp_path, WHOLE)
+    missing = tmp_path / "missing.yml"
+    assert pp.main(["--policy", str(policy), *workflows, str(missing)]) == 1
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert err == (
+        f"{TASK}: {missing} does not read\n"
+        f"  [Errno 2] No such file or directory: '{missing}'\n"
     )
 
 
