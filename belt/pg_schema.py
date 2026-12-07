@@ -92,7 +92,7 @@ def surface(raw: str) -> str | None:
 
     """
     try:
-        text = Path(raw).read_text(encoding="utf-8")
+        text = Path(raw).read_text()
     except (OSError, UnicodeDecodeError) as err:
         findings.finding("", f"cannot read the generated schema: {err}")
         return None
@@ -122,7 +122,7 @@ def check(raw: str, snapshot: str) -> int:
     recorded = None
     if tracked.has(snapshot):
         try:
-            recorded = Path(snapshot).read_text(encoding="utf-8")
+            recorded = Path(snapshot).read_text()
         except (OSError, UnicodeDecodeError) as err:
             findings.finding("", f"cannot read {snapshot}: {err}")
     else:
@@ -168,7 +168,7 @@ def write(raw: str, snapshot: str) -> int:
     if generated is None:
         return 1
     try:
-        Path(snapshot).write_text(generated, encoding="utf-8")
+        Path(snapshot).write_text(generated)
     except OSError as err:
         findings.finding("", f"cannot write {snapshot}: {err}")
         return 1
@@ -282,5 +282,8 @@ def main(argv: list[str]) -> int:
         prog="belt pg-schema", description="Check or write the schema snapshot"
     )
     parser.add_argument("mode", choices=("check", "write"))
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     return body(args.mode)

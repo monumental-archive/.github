@@ -6,12 +6,10 @@ matters most is the missing pin — a gate that tested four majors while
 the publish path shipped five would look exactly like a gate that tested
 five, which is the silence this issue exists to end.
 
-Mutation-checked: every guard below was broken in turn and the rows that
-cover it observed to fail — the counts are in the class docstrings, so a
-reader can repeat them rather than trust this line.
+`resolved` is called as its callers call it, with the bytes `mise ls
+--json` printed.
 """
 
-import io
 import json
 import tempfile
 from pathlib import Path
@@ -24,9 +22,6 @@ from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-# The majors the planted listing holds, 14 to 18.
-MAJORS = 5
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:pg-clippy"
@@ -55,7 +50,7 @@ def install(version: str, *, nested: bool = True, empty: bool = False) -> str:
     where = root / f"postgresql-{version}-aarch64-apple-darwin" if nested else root
     if not empty:
         (where / "bin").mkdir(parents=True)
-        (where / "bin" / "pg_config").write_text("#!/bin/sh\n", encoding="utf-8")
+        (where / "bin" / "pg_config").write_text("#!/bin/sh\n")
     else:
         root.mkdir(parents=True, exist_ok=True)
     return str(root)
@@ -93,6 +88,13 @@ def one(raw: dict[str, object]) -> pgrx_postgres.Entry:
     return decoded_entry
 
 
+def test_an_entry_missing_its_fields_reads_as_empty_and_false() -> None:
+    """No version or path is empty text, and no flag is false."""
+    assert pgrx_postgres.entries([{}]) == [
+        pgrx_postgres.Entry(version="", active=False, installed=False, install_path="")
+    ]
+
+
 # Reading the pins. Mutation: count inactive entries as pinned.
 def test_an_active_installed_pin_counts() -> None:
     """The ordinary state after `mise install`."""
@@ -104,11 +106,11 @@ def test_an_active_installed_pin_counts() -> None:
 
 
 def test_a_package_installed_by_hand_is_not_a_pin() -> None:
-    """It would pass on this laptop and be absent in CI."""
+    """It would pass on this laptop and be absent in CI; the pins after it count."""
     found, _absent = pgrx_postgres.pinned(
-        pgrx_postgres.entries([entry("18.6.0", active=False)])
+        pgrx_postgres.entries([entry("18.6.0", active=False), entry("17.11.0")])
     )
-    assert found == dict[int, pgrx_postgres.Entry]()
+    assert sorted(found) == [17]
 
 
 def test_a_declared_pin_not_installed_is_held_apart() -> None:
@@ -133,8 +135,10 @@ def test_the_major_is_the_leading_component() -> None:
 
 def test_a_version_with_no_numeric_major_is_not_a_postgres() -> None:
     """Refuse rather than guess at a shape the package does not use."""
-    found, _absent = pgrx_postgres.pinned(pgrx_postgres.entries([entry("latest")]))
-    assert found == dict[int, pgrx_postgres.Entry]()
+    found, _absent = pgrx_postgres.pinned(
+        pgrx_postgres.entries([entry("latest"), entry("18.6.0")])
+    )
+    assert sorted(found) == [18]
 
 
 def test_a_non_ascii_digit_is_not_a_major() -> None:
@@ -168,145 +172,139 @@ def test_an_install_path_that_does_not_exist_is_not_served() -> None:
     assert pgrx_postgres.pg_config(one({"install_path": "/nope/18.6.0"})) is None
 
 
-# The plan. Mutation: emit records alongside findings.
+# The plan. Mutation: give paths alongside findings.
 def test_every_declared_major_resolves() -> None:
-    """Edtf's own shape, five majors pinned."""
+    """Edtf's own shape, five majors pinned: each one's pg_config, in order."""
     versions = ("14.24.0", "15.19.0", "16.15.0", "17.11.0", "18.6.0")
     listing = [entry(v) for v in versions]
-    records, findings = pgrx_postgres.plan(
+    configs, findings = pgrx_postgres.plan(
         [14, 15, 16, 17, 18], pgrx_postgres.entries(listing)
     )
     assert findings == list[str]()
-    assert len(records) == MAJORS
-    assert records[0].startswith("pg\t14\t")
-
-
-def test_a_declared_major_with_no_pin_is_a_finding() -> None:
-    """The gate would otherwise test four and report five."""
-    records, findings = pgrx_postgres.plan(
-        [17, 18], pgrx_postgres.entries([entry("18.6.0")])
+    assert [config.parent.parent.name.split("-")[1] for config in configs] == list(
+        versions
     )
-    assert records == list[str]()
-    assert any("pg17" in line for line in findings)
-    assert any("mise.toml" in line for line in findings)
 
 
-def test_a_pinned_but_broken_install_is_a_finding() -> None:
-    """Worded as reinstall, because the pin itself is right."""
-    _records, findings = pgrx_postgres.plan(
-        [18], pgrx_postgres.entries([entry("18.6.0", empty=True)])
+def test_every_major_the_plan_cannot_serve_is_named_with_the_remedy() -> None:
+    """Each missing or broken major, in order, then the pin and what is absent.
+
+    No paths at all: a partial plan would test some majors and report
+    success.
+    """
+    listing = [
+        entry("15.19.0", empty=True),
+        entry("17.11.0"),
+        entry("13.22.0", installed=False),
+        entry("12.1.0", installed=False),
+    ]
+    configs, findings = pgrx_postgres.plan(
+        [14, 15, 16, 17], pgrx_postgres.entries(listing)
     )
-    assert any("no bin/pg_config" in line for line in findings)
-
-
-def test_one_missing_major_suppresses_the_whole_plan() -> None:
-    """A partial plan would test some majors and report success."""
-    records, findings = pgrx_postgres.plan(
-        [17, 18], pgrx_postgres.entries([entry("18.6.0")])
-    )
-    assert records == list[str]()
-    assert findings
+    assert configs == list[Path]()
+    assert findings == [
+        "pg14 is declared by the crate's features and no Postgres 14.x is pinned",
+        (
+            "pg15 is pinned at 15.19.0 and that install carries no"
+            " bin/pg_config — reinstall it"
+        ),
+        "pg16 is declared by the crate's features and no Postgres 16.x is pinned",
+        "pin them in this repository's mise.toml, beside cargo-pgrx:",
+        '  "aqua:theseus-rs/postgresql-binaries" = ["18.6.0", "17.11.0", ...]',
+        (
+            "  a major the crate declares and the gate cannot test is"
+            " a major the release is the first to try"
+        ),
+        "  (13.22.0, 12.1.0 is pinned but not installed)",
+    ]
 
 
 def test_a_pin_the_crate_does_not_declare_is_not_a_finding() -> None:
     """A spare pin is waste, never a wrong answer."""
     listing = [entry("18.6.0"), entry("14.24.0")]
-    _records, findings = pgrx_postgres.plan([18], pgrx_postgres.entries(listing))
+    _configs, findings = pgrx_postgres.plan([18], pgrx_postgres.entries(listing))
     assert findings == list[str]()
 
 
-def test_a_pin_that_is_not_installed_is_named_in_the_remedy() -> None:
-    """Otherwise the remedy reads as an edit that changes nothing."""
-    listing = [entry("18.6.0", installed=False)]
-    _records, findings = pgrx_postgres.plan([18], pgrx_postgres.entries(listing))
-    assert any("not installed" in line for line in findings)
+# The whole check, as its callers make it: the majors and the listing's
+# bytes. Mutation: treat an empty --majors as success.
+PIN = "`mise ls aqua:theseus-rs/postgresql-binaries`"
 
 
-# The whole check. Mutation: treat an empty --majors as success.
-@fixture
-def fed(monkeypatch: pytest.MonkeyPatch) -> Callable[[object], None]:
-    """Put one release listing, as JSON, on stdin, as the task pipes it.
+def listed(document: object) -> bytes:
+    """Spell a listing as `mise ls --json` prints it.
 
     Returns:
-        A function that feeds one document; None feeds a truncated one.
+        Its bytes.
 
     """
-
-    def feed(doc: object) -> None:
-        text = json.dumps(doc) if doc is not None else "{"
-        monkeypatch.setattr("sys.stdin", io.StringIO(text))
-
-    return feed
+    return json.dumps(document).encode()
 
 
-def test_a_served_major_prints_its_record(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
-) -> None:
+def test_a_served_major_gives_its_pg_config(capfd: pytest.CaptureFixture[str]) -> None:
     """What pgrx_env.postgres reads to find the pg_config it clones."""
-    fed([entry("18.6.0")])
-    status = pgrx_postgres.main(["--majors", "18"])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out.startswith("pg\t18\t")
+    pinned = entry("18.6.0")
+    configs = pgrx_postgres.resolved("18", listed([pinned]))
+    config = Path(str(pinned["install_path"])) / (
+        "postgresql-18.6.0-aarch64-apple-darwin/bin/pg_config"
+    )
+    assert (configs, *capfd.readouterr()) == ([config], "", "")
 
 
-def test_a_non_ascii_major_names_no_major(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+@pytest.mark.parametrize("majors", ["\u00b2", "", " , "])
+def test_majors_that_name_no_major_are_red(
+    majors: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`--majors ²` is refused by name, not a ValueError (#1555)."""
-    fed([entry("18.6.0")])
-    status = pgrx_postgres.main(["--majors", "\u00b2"])
-    out, err = capfd.readouterr()
-    assert status == 1
-    assert not out
-    assert "--majors named no Postgres major" in err
+    """`²`, nothing or only commas: refused by name, never a ValueError (#1555)."""
+    assert pgrx_postgres.resolved(majors, listed([entry("18.6.0")])) is None
+    assert capfd.readouterr() == ("", f"{TASK}: {majors!r} names no Postgres major\n")
 
 
-def test_a_missing_pin_is_red_with_no_records(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+def test_a_missing_pin_is_red_with_no_paths(
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Both halves: the exit status and the empty plan."""
-    fed([entry("18.6.0")])
-    status = pgrx_postgres.main(["--majors", "17,18"])
+    """The finding and the plan's reasons under it, and no paths."""
+    assert pgrx_postgres.resolved("17,18", listed([entry("18.6.0")])) is None
     out, err = capfd.readouterr()
-    assert status == 1
-    assert not out
-    assert "pg17" in err
-
-
-def test_no_majors_is_red(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
-) -> None:
-    """A caller with nothing to provision must not reach this."""
-    fed([entry("18.6.0")])
-    status = pgrx_postgres.main(["--majors", ""])
-    err = capfd.readouterr().err
-    assert status == 1
-    assert "no Postgres major" in err
+    assert (out, err.splitlines()[:2]) == (
+        "",
+        [
+            f"{TASK}: the crate declares a major this repository does not pin",
+            "  pg17 is declared by the crate's features and no Postgres 17.x is pinned",
+        ],
+    )
 
 
 def test_a_listing_of_the_wrong_shape_is_red_by_where(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Not a list, or an entry not an object: named, never a crash."""
-    cmd = f"{TASK}: `mise ls aqua:theseus-rs/postgresql-binaries`"
     cases: tuple[tuple[object, str], ...] = (
         ({"version": "18.6.0"}, "the listing is not a list"),
         (["18.6.0"], "listing[0] is not an object"),
     )
     for listing, where in cases:
-        fed(listing)
-        status = pgrx_postgres.main(["--majors", "18"])
-        out, err = capfd.readouterr()
-        assert (1, "", f"{cmd}: {where}\n") == (status, out, err)
+        assert pgrx_postgres.resolved("18", listed(listing)) is None
+        assert capfd.readouterr() == ("", f"{TASK}: {PIN}: {where}\n")
 
 
+@pytest.mark.parametrize(
+    ("listing", "reason"),
+    [
+        (
+            b"{",
+            (
+                "Expecting property name enclosed in double quotes:"
+                " line 1 column 2 (char 1)"
+            ),
+        ),
+        (b"\xff[]", "not UTF-8: byte 0 cannot be decoded"),
+    ],
+    ids=["truncated", "not utf-8"],
+)
 def test_a_listing_that_is_not_json_is_red(
-    capfd: pytest.CaptureFixture[str], fed: Callable[[object], None]
+    listing: bytes, reason: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No listing is not the same as no pins."""
-    fed(None)
-    status = pgrx_postgres.main(["--majors", "18"])
-    err = capfd.readouterr().err
-    assert status == 1
-    assert "did not give JSON" in err
+    """No listing is not the same as no pins: the reader's reason under it."""
+    assert pgrx_postgres.resolved("18", listing) is None
+    assert capfd.readouterr() == ("", f"{TASK}: {PIN} did not give JSON\n  {reason}\n")

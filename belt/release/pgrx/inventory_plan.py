@@ -52,7 +52,7 @@ def package_name(crate_dir: Path) -> str:
     except (OSError, decoded.UndecodableError) as e:
         msg = f"{manifest}: {e}"
         raise RefusedError(msg) from e
-    package = parsed.get("package", {})
+    package = parsed.get("package")
     # `package = false` died here as an AttributeError (#1556).
     name = package.get("name") if decoded.is_object(package) else None
     if not isinstance(name, str) or not name:
@@ -88,7 +88,7 @@ class Cell:
         }
 
 
-def cell(crate_dir: Path, major: str, prefix: str) -> Cell:
+def cell(crate_dir: Path, major: str, prefix: str | None) -> Cell:
     """Name the cell this step plans.
 
     Returns:
@@ -106,16 +106,6 @@ def cell(crate_dir: Path, major: str, prefix: str) -> Cell:
         raise RefusedError(msg)
     pkg = package_name(crate_dir)
     return Cell(package=pkg, major=major, doc=f"{prefix}{pkg}-pg{major}")
-
-
-def plan(crate_dir: Path, major: str, prefix: str) -> list[dict[str, object]]:
-    """Build the cell's one-entry plan; `cell` refuses what it cannot name.
-
-    Returns:
-        The plan document.
-
-    """
-    return [cell(crate_dir, major, prefix).entry()]
 
 
 class Args(argparse.Namespace):
@@ -137,11 +127,12 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("crate_dir", metavar="CRATE_DIR")
     parser.add_argument("major", metavar="MAJOR")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
     try:
-        one = cell(
-            Path(args.crate_dir), args.major, os.environ.get("PLAN_DOC_PREFIX", "")
-        )
+        one = cell(Path(args.crate_dir), args.major, os.environ.get("PLAN_DOC_PREFIX"))
     except RefusedError as e:
         findings.finding("", str(e), annotate=True)
         return 1
@@ -149,6 +140,6 @@ def main(argv: list[str]) -> int:
     out.mkdir(exist_ok=True)
     entries: list[dict[str, object]] = [one.entry()]
     rendered = json.dumps(entries, indent=2) + "\n"
-    (out / "plan.json").write_text(rendered, encoding="utf-8")
+    (out / "plan.json").write_text(rendered)
     workflow_command.notice(f"plans inventory {one.doc} for package {one.package}")
     return 0

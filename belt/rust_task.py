@@ -121,7 +121,7 @@ def register(majors: Sequence[int]) -> tuple[int, dict[str, str]]:
         POSTGRES,
         "--json",
     ])
-    if pgrx_postgres.resolved(spelled, installed) is None:
+    if pgrx_postgres.resolved(spelled, installed.encode()) is None:
         return 1, prepared
     return listed, prepared
 

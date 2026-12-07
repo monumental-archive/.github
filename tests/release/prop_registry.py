@@ -136,8 +136,8 @@ def test_index_bytes_takes_the_manifest_back(rest: dict[str, object]) -> None:
     """Body and digest follow the printed bytes, nothing else."""
     doc: dict[str, object] = {**rest, "mediaType": registry.OCI_INDEX}
     manifest = json.dumps(doc).encode()
-    body, ctype = registry.index_bytes(manifest + b"\n")
-    assert (body, ctype) == (manifest, registry.OCI_INDEX)
+    body = registry.index_bytes(manifest + b"\n")
+    assert body == manifest
     assert hashlib.sha256(body).hexdigest() == hashlib.sha256(manifest).hexdigest()
 
 
@@ -159,7 +159,7 @@ def test_asked_order(digests: dict[str, str], shuffle: random.Random) -> None:
     shuffle.shuffle(asked)
     with tempfile.TemporaryDirectory() as tmp:
         for arch in written:
-            (Path(tmp) / arch).write_text(digests[arch] + "\n", "utf-8")
+            (Path(tmp) / arch).write_text(digests[arch] + "\n")
         got = registry.read_arch_digests(Path(tmp), asked)
     want: list[str] = [digests[a] for a in asked]
     assert got == want
@@ -187,4 +187,4 @@ def test_facts_pairs(facts: str) -> None:
 def test_index_bytes(dry_run: bytes) -> None:
     """A manifest, or the step's own refusal."""
     got = refused_or(lambda: registry.index_bytes(dry_run))
-    assert got is None or isinstance(got, tuple)
+    assert got is None or isinstance(got, bytes)

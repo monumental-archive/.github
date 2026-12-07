@@ -51,8 +51,8 @@ usage.
 import argparse
 import collections
 import re
-import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -69,7 +69,6 @@ TASK = "lint:pg-upgrade-path"
 # tests/release/test_generate_pgrx_upgrade.py derives a tree and lints
 # it, so a rename on one side reds rather than silently reading nothing.
 RECORD = ".pgrx-installable"
-CARGO = shutil.which("cargo") or "cargo"
 
 
 class RefusedError(Exception):
@@ -77,8 +76,20 @@ class RefusedError(Exception):
 
     def __init__(self, *lines: str) -> None:
         """Hold the refusal's lines, said in order."""
-        super().__init__(lines[0] if lines else "")
+        super().__init__(*lines)
         self.lines = lines
+
+
+@dataclass(frozen=True)
+class Installable:
+    """What the record says of one extension: the versions a release carried.
+
+    `provenance` is the record's derivation and when it observed the
+    forge, said beside every judgement the versions decide.
+    """
+
+    versions: frozenset[str]
+    provenance: str
 
 
 class Graph:
@@ -117,17 +128,19 @@ class Graph:
         seen: set[str] = set()
         queue = collections.deque([start])
         while queue:
-            node = queue.popleft()
+            node = queue.popleft()  # pragma: no mutate -- with no pop the queue never empties: the mutant only loops
             if node == version:
                 return True
             if node in seen:
                 continue
-            seen.add(node)
+            seen.add(
+                node
+            )  # pragma: no mutate -- unmarked, a cycle only loops; a walk with no cycle ends the same
             queue.extend(self.edges.get(node, ()))
         return False
 
 
-def read_record(path: str) -> tuple[dict[str, set[str]] | None, str]:
+def read_record(path: str) -> dict[str, Installable] | None:
     """Read what the release path last observed at the forge.
 
     `None` is no record at all: a tree that has not been through a
@@ -135,7 +148,8 @@ def read_record(path: str) -> tuple[dict[str, set[str]] | None, str]:
     is unknown.
 
     Returns:
-        The installable versions by extension, and the record's provenance.
+        The installable versions by extension, each with the record's
+        provenance.
 
     Raises:
         RefusedError: the record does not carry its derivation, or names
@@ -143,20 +157,19 @@ def read_record(path: str) -> tuple[dict[str, set[str]] | None, str]:
 
     """
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = Path(path).read_text()
     except FileNotFoundError:
-        return None, ""
-    observed = derived = ""
+        return None
+    # The `# key: value` comments; the derivation is two of them.
+    keyed: dict[str, str] = {}
     by_extension: dict[str, set[str]] = {}
     problems: list[str] = []
     for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if stripped.startswith("#"):
-            key, sep, value = stripped.lstrip("#").strip().partition(":")
-            if sep and key.strip() == "observed":
-                observed = value.strip()
-            elif sep and key.strip() == "derived":
-                derived = value.strip()
+            key, sep, value = stripped.removeprefix("#").partition(":")
+            if sep:
+                keyed[key.strip()] = value.strip()
             continue
         if not stripped:
             continue
@@ -165,6 +178,7 @@ def read_record(path: str) -> tuple[dict[str, set[str]] | None, str]:
             problems.append(f"line {lineno}: {extension} is named twice")
             continue
         by_extension[extension] = set(carried)
+    observed, derived = keyed.get("observed"), keyed.get("derived")
     if not observed or not derived:
         problems.append("carries no `# observed:` and `# derived:` derivation")
     if problems:
@@ -174,51 +188,47 @@ def read_record(path: str) -> tuple[dict[str, set[str]] | None, str]:
             "regenerate it by re-running the Release PR, never by hand",
         )
         raise RefusedError(*said)
-    return by_extension, f"{derived}, observed {observed}"
+    provenance = f"{derived}, observed {observed}"
+    return {
+        extension: Installable(frozenset(versions), provenance)
+        for extension, versions in by_extension.items()
+    }
 
 
 def notes(
-    name: str,
-    version: str,
-    graph: Graph,
-    installable: set[str] | None,
-    where: tuple[str, str],
+    name: str, version: str, graph: Graph, installable: Installable | None
 ) -> list[str]:
     """Say what each `to`-only version is, from the record or as an open question.
 
     A `to`-only version is the open question this check used to close by
     guessing (#825): never call it burned on the strength of a filename.
 
-    `where` is the record's path and its provenance.
-
     Returns:
         The lines to print.
 
     """
-    record_path, provenance = where
     lines: list[str] = []
     for dead in sorted(v for v in graph.targets - graph.released if v != version):
         if installable is None:
             lines += [
                 f"NOTE: {name} {dead} is a target nothing was derived from; no",
-                f"      {record_path} in this tree says whether it published, and",
+                f"      {RECORD} in this tree says whether it published, and",
                 "      if it did, installations on it are stranded",
             ]
-        elif dead not in installable:
+        elif dead not in installable.versions:
             lines += [
                 f"NOTE: {name} {dead} is a target nothing was derived from, and no",
-                f"      non-draft release carried its tarballs ({provenance}) —",
+                (
+                    "      non-draft release carried its tarballs"
+                    f" ({installable.provenance}) —"
+                ),
                 f"      nothing can be installed on it; need not reach {version}",
             ]
     return lines
 
 
 def stranded(
-    name: str,
-    version: str,
-    graph: Graph,
-    installable: set[str] | None,
-    provenance: str,
+    name: str, version: str, graph: Graph, installable: Installable | None
 ) -> list[str]:
     """Name every version that owes a path and has none.
 
@@ -234,18 +244,17 @@ def stranded(
     """
     owes = set(graph.released)
     if installable is not None:
-        owes |= installable & graph.targets
+        owes |= installable.versions & graph.targets
     lost = sorted(v for v in owes if v != version and not graph.reaches(v, version))
     lines: list[str] = []
     for accused in lost:
-        if (
-            installable is not None
-            and accused in installable
-            and accused not in graph.released
-        ):
+        if installable is not None and accused not in graph.released:
             lines += [
                 f"{name} {accused} is a target nothing was derived from,",
-                f"but a non-draft release carries its tarballs ({provenance})",
+                (
+                    "but a non-draft release carries its tarballs"
+                    f" ({installable.provenance})"
+                ),
                 "— it published, so installations on it are stranded",
             ]
     if lost:
@@ -263,14 +272,14 @@ def judge(name: str, version: str, sql_dir: str, paths: list[str]) -> None:
 
     """
     graph = Graph(name, paths)
-    record, provenance = read_record(RECORD)
+    record = read_record(RECORD)
     # None when the record does not exist, and also when it does not
     # name THIS extension (a crate added since the last release): nobody
     # has asked the forge about these versions.
     installable = None if record is None else record.get(name)
-    for line in notes(name, version, graph, installable, (RECORD, provenance)):
+    for line in notes(name, version, graph, installable):
         print(line)
-    lost = stranded(name, version, graph, installable, provenance)
+    lost = stranded(name, version, graph, installable)
     if lost:
         said = (
             *lost,
@@ -288,7 +297,7 @@ def judge(name: str, version: str, sql_dir: str, paths: list[str]) -> None:
         workflow_command.notice("target-only version published was not checked")
     else:
         workflow_command.notice(f"every installable {name} version reaches {version}")
-        workflow_command.notice(f"installable set recorded {provenance}")
+        workflow_command.notice(f"installable set recorded {installable.provenance}")
     for path in sorted(paths):
         print(f"ok  {Path(path).name}")
 
@@ -302,10 +311,9 @@ def crate_version(crate_dir: str) -> str:
     """
     try:
         done = subprocess.run(
-            [CARGO, "pkgid", "--manifest-path", f"{crate_dir}/Cargo.toml"],
+            ["cargo", "pkgid", "--manifest-path", f"{crate_dir}/Cargo.toml"],
             stdout=subprocess.PIPE,
             text=True,
-            check=False,
         )
     except FileNotFoundError:
         return ""

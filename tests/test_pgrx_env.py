@@ -20,8 +20,7 @@ that name two ICU majors are a supported state. The kernel is the
 row's: `kernel` is replaced, so the Mac branch runs anywhere.
 
 The stand-ins are on PATH; the functions are called as the belt's
-callers call them, and the shell callers' command, `main`, as the
-launcher calls it.
+callers call them.
 """
 
 from __future__ import annotations
@@ -75,8 +74,13 @@ CLANG_XCRUN_STUB = r"""#!/usr/bin/env bash
 [[ $1 == --find && $2 == clang ]] || exec /usr/bin/xcrun "$@"
 echo "${PLANT_ROOT}/bin/clang"
 """
-# The xcrun of the ICU rows: every SDK is /sdk.
-XCRUN_STUB = "#!/usr/bin/env bash\necho /sdk\n"
+# A cp that says what it was asked and copies as `cp -Rp` does.
+CP_STUB = r"""#!/usr/bin/env bash
+printf '%s\n' "$@" -- >> "${PLANT_ROOT}/cp.log"
+/bin/cp -Rp "${@: -2:1}" "${@: -1}"
+"""
+# The xcrun of the ICU rows: the SDK is /sdk.
+XCRUN_STUB = "#!/usr/bin/env bash\n[[ $* == --show-sdk-path ]] || exit 1\necho /sdk\n"
 # The xcrun of a Mac with no clang and no SDK: every lookup fails.
 NO_XCRUN_STUB = "#!/usr/bin/env bash\nexit 1\n"
 INSTALL = "postgresql-16.16.0-x86_64-unknown-linux-gnu"
@@ -100,15 +104,13 @@ WRONG_MAJOR = (
 LINUX_FLAGS = "-D_GNU_SOURCE -I/usr/include/libxml2"
 PARENT = {"BINDGEN_EXTRA_CLANG_ARGS": "parent-b", "CFLAGS": "parent-c"}
 NOTHING: dict[str, str] = {}
-# argparse's status for a usage error.
-USAGE = 2
 
 
 def stubs(bindir: Path, **bodies: str) -> None:
     """Write each stand-in command into `bindir`, executable."""
     bindir.mkdir(exist_ok=True)
     for name, body in bodies.items():
-        (bindir / name).write_text(body, encoding="utf-8")
+        (bindir / name).write_text(body)
         (bindir / name).chmod(0o755)
 
 
@@ -187,7 +189,7 @@ class PostgresCase:
         (self.llvm / "bin").mkdir(parents=True)
         (self.llvm / "lib").mkdir()
         driver = self.llvm / "bin" / "clang-19"
-        driver.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+        driver.write_text("#!/usr/bin/env bash\n")
         driver.chmod(0o755)
         (self.llvm / "lib" / "libclang.so.19.1").touch()
         (bindir / "clang").symlink_to(driver)
@@ -213,16 +215,16 @@ class PostgresCase:
         bindir = where / name / "bin"
         bindir.mkdir(parents=True)
         config = bindir / "pg_config"
-        config.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+        config.write_text("#!/usr/bin/env bash\n")
         config.chmod(0o755)
         (where / name / "share").mkdir()
         marker = where / name / "share" / "marker"
-        marker.write_text("pinned\n", encoding="utf-8")
+        marker.write_text("pinned\n")
         # Dated in the past, as an extracted archive is, so a copy that
         # dropped the date would show it.
         os.utime(marker, (OLD - 86400, OLD - 86400))
         listing = [entry("16.16.0", where)]
-        (self.root / "pg.json").write_text(json.dumps(listing), encoding="utf-8")
+        (self.root / "pg.json").write_text(json.dumps(listing))
 
     def cargo(self) -> list[str]:
         """Read the stand-in cargo's log.
@@ -232,7 +234,7 @@ class PostgresCase:
 
         """
         log = self.root / "cargo.log"
-        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return log.read_text().splitlines() if log.exists() else []
 
 
 @fixture
@@ -404,7 +406,7 @@ def test_a_file_system_error_is_red_by_name(
     postgres_case: PostgresCase, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A cache that cannot be made: the error, named for the major."""
-    postgres_case.cache.write_text("", encoding="utf-8")
+    postgres_case.cache.write_text("")
     refused(built)
     err = capsys.readouterr().err.splitlines()
     assert len(err) == 1
@@ -446,7 +448,7 @@ def test_no_target_directory_is_red(
         "not json": [f"{TASK}: cargo metadata did not give JSON"],
     }
     for text, want in rows.items():
-        metadata.write_text(text, encoding="utf-8")
+        metadata.write_text(text)
         refused(lambda: built(PLANT_METADATA=str(metadata)))
         assert want == capsys.readouterr().err.splitlines()[:1]
     stubs(postgres_case.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
@@ -468,6 +470,82 @@ def test_a_failed_listing_is_red(postgres_case: PostgresCase) -> None:
     stubs(postgres_case.root / "bin", mise="#!/usr/bin/env bash\nexit 3\n")
     refused(built)
     assert not postgres_case.cache.exists()
+
+
+@pytest.mark.parametrize(
+    ("kernel", "flags"),
+    [("Darwin", ["-cRp"]), ("Linux", ["-Rp", "--reflink=auto"])],
+)
+def test_the_clone_is_copied_once_beside_its_name(
+    kernel: str,
+    flags: list[str],
+    postgres_case: PostgresCase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The kernel's own copy, into `<name>.<random>` beside the name, once."""
+    stubs(postgres_case.root / "bin", cp=CP_STUB)
+    monkeypatch.setattr(pgrx_env, "kernel", lambda: kernel)
+    config = built()["PGRX_PG_CONFIG_PATH"]
+    assert built()["PGRX_PG_CONFIG_PATH"] == config
+    *asked, made, end = (postgres_case.root / "cp.log").read_text().splitlines()
+    source = postgres_case.root / "pg" / "16.16.0" / INSTALL
+    assert (asked, end) == ([*flags, f"{source}/."], "--")
+    clone = Path(config).parent.parent
+    assert Path(made).parent == clone.parent
+    assert Path(made).name.startswith(f"{INSTALL}.")
+
+
+def test_the_cache_is_under_home_when_xdg_names_none(
+    postgres_case: PostgresCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No XDG_CACHE_HOME: `~/.cache`, as the XDG rule says."""
+    monkeypatch.delenv("XDG_CACHE_HOME")
+    monkeypatch.setenv("HOME", str(postgres_case.root / "home"))
+    got = built()
+    want = postgres_case.root / "home" / ".cache" / "org-belt" / "pgrx-home"
+    assert got["PGRX_HOME"] == str(want)
+
+
+@pytest.mark.usefixtures("postgres_case")
+def test_no_home_and_no_xdg_is_the_root_s_cache(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Neither set: `/.cache`, which no task may write, and red by name."""
+    monkeypatch.delenv("XDG_CACHE_HOME")
+    monkeypatch.delenv("HOME", raising=False)
+    refused(built)
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert err[0].startswith(f"{TASK}: pg16: [Errno ")
+    assert err[0].endswith(": '/.cache'")
+
+
+def test_a_home_whose_parent_is_made_is_made_in_it(
+    postgres_case: PostgresCase,
+) -> None:
+    """The cache directory already there: the home is made inside it."""
+    (postgres_case.cache / "org-belt").mkdir(parents=True)
+    home = built()["PGRX_HOME"]
+    assert home == str(postgres_case.cache / "org-belt" / "pgrx-home")
+    assert int(Path(home).stat().st_mtime) == OLD
+
+
+def test_remove_takes_what_is_there_and_nothing_else(tmp_path: Path) -> None:
+    """A file, a tree it cannot wholly empty, and nothing at all: no raise."""
+    tree = tmp_path / "tree"
+    (tree / "held").mkdir(parents=True)
+    (tree / "held" / "file").touch()
+    (tree / "held").chmod(0o500)
+    try:
+        pgrx_env.remove(tree)
+    finally:
+        (tree / "held").chmod(0o700)
+    assert (tree / "held" / "file").exists()
+    (tmp_path / "file").touch()
+    pgrx_env.remove(tmp_path / "file")
+    pgrx_env.remove(tmp_path / "absent")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["tree"]
 
 
 def test_the_build_sees_the_real_driver_and_its_libclang(
@@ -535,11 +613,16 @@ def test_no_clang_on_path_is_red_and_provisions_nothing(
     assert not postgres_case.cache.exists()
 
 
-def member(name: str, root: Path, default: list[str] | None) -> dict[str, object]:
+def member(
+    name: str,
+    root: Path,
+    default: list[str] | None,
+    majors: tuple[str, ...] = ("pg17", "pg18"),
+) -> dict[str, object]:
     """Spell one workspace member as `cargo metadata` reports it.
 
-    A `default` makes it a pgrx extension declaring pg17 and pg18, with
-    that list as its `default` feature.
+    A `default` makes it a pgrx extension declaring `majors`, with that
+    list as its `default` feature.
 
     Returns:
         The package record.
@@ -548,7 +631,7 @@ def member(name: str, root: Path, default: list[str] | None) -> dict[str, object
     features: dict[str, list[str]] = {"default": []}
     deps: list[dict[str, str]] = []
     if default is not None:
-        features = {"default": default, "pg17": [], "pg18": []}
+        features = {"default": default} | {major: [] for major in majors}
         deps = [{"name": "pgrx"}]
     return {
         "id": f"path+file://{root}/{name}#{name}@1.0.0",
@@ -585,12 +668,12 @@ class Provision(PostgresCase):
             (where / "bin" / "pg_config").write_text("#!/usr/bin/env bash\n")
             (where / "bin" / "pg_config").chmod(0o755)
             listing.append(entry(version, where))
-        (self.root / "pg.json").write_text(json.dumps(listing), encoding="utf-8")
+        (self.root / "pg.json").write_text(json.dumps(listing))
 
     def metadata(self, text: str) -> None:
         """Make `text` what the stand-in cargo answers `cargo metadata` with."""
         path = self.root / "metadata.json"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         os.environ["PLANT_METADATA"] = str(path)
 
 
@@ -607,13 +690,10 @@ def provision_state(
     return Provision(tmp_path, monkeypatch, env=env)
 
 
-def test_one_extension_names_its_default(
-    provision_state: Provision, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_one_extension_names_its_default(provision_state: Provision) -> None:
     """An extension defaulting to pg18 beside a plain crate: 18."""
     provision_state.plant(plain=None, ext=["pg18"])
-    assert pgrx_env.main(["provision"]) == 0
-    assert capsys.readouterr().out == "18\n"
+    assert pgrx_env.provision(os.environ) == "18"
     asked = ["metadata --no-deps --format-version 1 --locked"]
     assert asked == provision_state.cargo()
 
@@ -636,7 +716,7 @@ def test_two_defaults_are_red_by_name(
 ) -> None:
     """Two extensions at different defaults: one build cannot hold both."""
     provision_state.plant(first=["pg17"], second=["pg18"], third=["pg17"])
-    assert pgrx_env.main(["provision"]) == 1
+    refused(lambda: pgrx_env.provision(os.environ))
     want = [
         f"{TASK}: the workspace's extensions default to different majors: 17, 18",
         "  a workspace-wide build unifies their features, and pgrx compiles one major",
@@ -650,7 +730,7 @@ def test_an_unpinned_declared_major_is_red(
 ) -> None:
     """A declared major with no pin: pgrx_postgres.py's red, no major."""
     provision_state.plant(ext=["pg18"])
-    (provision_state.root / "pg.json").write_text("[]", encoding="utf-8")
+    (provision_state.root / "pg.json").write_text("[]")
     refused(lambda: pgrx_env.provision(os.environ))
     assert "no Postgres 17.x is pinned" in capsys.readouterr().err
 
@@ -670,6 +750,43 @@ def test_unreadable_metadata_is_red(
     stubs(provision_state.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
     refused(lambda: pgrx_env.provision(os.environ))
     assert not capsys.readouterr().err
+
+
+def test_every_extensions_majors_are_checked_for_pins(
+    provision_state: Provision, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An extension declaring an unpinned major reds, whichever comes first."""
+    work = provision_state.work
+    provision_state.plant()
+    packages = [member("old", work, [], ("pg16",)), member("ext", work, ["pg18"])]
+    metadata: dict[str, object] = {
+        "packages": packages,
+        "workspace_members": [p["id"] for p in packages],
+        "workspace_root": str(work),
+    }
+    provision_state.metadata(json.dumps(metadata))
+    refused(lambda: pgrx_env.provision(os.environ))
+    assert "no Postgres 16.x is pinned" in capsys.readouterr().err
+
+
+def test_a_mac_with_no_sdk_provisions_nothing(
+    provision_state: Provision,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """On a Mac the SDK is checked under the caller's environment first."""
+    provision_state.plant(ext=["pg18"])
+    monkeypatch.setattr(pgrx_env, "kernel", lambda: "Darwin")
+    stubs(provision_state.root / "bin", xcrun=NO_XCRUN_STUB)
+    refused(lambda: pgrx_env.provision(os.environ))
+    want = [f"{TASK}: xcrun could not name an SDK — install the Command Line Tools"]
+    assert want == capsys.readouterr().err.splitlines()
+    assert not (provision_state.root / "mise.log").exists()
+
+
+def test_metadata_with_no_packages_has_none() -> None:
+    """A document naming no `packages` reads as a workspace of none."""
+    assert pgrx_env.read_metadata({}) == ()
 
 
 def crate(
@@ -809,32 +926,46 @@ class IcuCase:
             bindir.mkdir(parents=True)
             config = bindir / "pg_config"
             config.write_text(
-                f'#!/usr/bin/env bash\n[[ $1 == --cppflags ]] && echo "{cppflags}"\n',
-                encoding="utf-8",
+                f'#!/usr/bin/env bash\n[[ $1 == --cppflags ]] && echo "{cppflags}"\n'
             )
             config.chmod(0o755)
             listing.append(entry(version, where))
         # A copy installed by hand is not a pin, so it must change nothing.
         stray = entry("17.0.0", Path("/nowhere")) | {"active": False}
         listing.append(stray)
-        (self.root / "pg.json").write_text(json.dumps(listing), encoding="utf-8")
+        (self.root / "pg.json").write_text(json.dumps(listing))
 
-    def icu(self, pins: dict[str, bool]) -> None:
+    def icu(self, pins: dict[str, bool], *, by_hand: str = "") -> None:
         """Pin one ICU release per version, with its headers or without.
 
         A row may plant twice; the second planting replaces the first.
+        `by_hand` is a release installed, headers and all, that no pin
+        names.
         """
         shutil.rmtree(self.root / "icu", ignore_errors=True)
-        listing = []
-        for version, headers in pins.items():
-            where = self.root / "icu" / version
-            where.mkdir(parents=True)
-            if headers:
-                for part, name in (("common", "utypes.h"), ("i18n", "ucol.h")):
-                    (where / "source" / part / "unicode").mkdir(parents=True)
-                    (where / "source" / part / "unicode" / name).touch()
-            listing.append(entry(version, where))
-        (self.root / "icu.json").write_text(json.dumps(listing), encoding="utf-8")
+        listing: list[dict[str, object]] = []
+        if by_hand:
+            listing.append(self.icu_release(by_hand, headers=True) | {"active": False})
+        listing += [
+            self.icu_release(version, headers=headers)
+            for version, headers in pins.items()
+        ]
+        (self.root / "icu.json").write_text(json.dumps(listing))
+
+    def icu_release(self, version: str, *, headers: bool) -> dict[str, object]:
+        """Lay out one ICU release, with its headers or without.
+
+        Returns:
+            Its entry, active and installed.
+
+        """
+        where = self.root / "icu" / version
+        where.mkdir(parents=True)
+        if headers:
+            for part, name in (("common", "utypes.h"), ("i18n", "ucol.h")):
+                (where / "source" / part / "unicode").mkdir(parents=True)
+                (where / "source" / part / "unicode" / name).touch()
+        return entry(version, where)
 
     def include(self, version: str) -> str:
         """Spell the include path one pinned ICU release adds.
@@ -1016,6 +1147,60 @@ def test_another_major_only_names_the_array(
     assert want == capsys.readouterr().err.splitlines()
 
 
+def test_an_icu_installed_by_hand_is_not_a_pin(
+    one_icu_major: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The right major installed, headers and all, but pinned by nothing."""
+    one_icu_major.icu({"79.1": True}, by_hand="78.3")
+    refused(lambda: icu_check("18"))
+    assert other_pinned(18, 78, "79.1") == capsys.readouterr().err.splitlines()[0]
+
+
+def test_every_pin_of_another_major_is_named(
+    one_icu_major: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two pins, neither the major: both named, a space apart."""
+    one_icu_major.icu({"79.1": True, "80.1": True})
+    refused(lambda: icu_check("18"))
+    assert other_pinned(18, 78, "79.1 80.1") == capsys.readouterr().err.splitlines()[0]
+
+
+def test_a_major_with_no_icu_does_not_end_the_check(
+    icu_case: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """pg17 names no ICU; pg18's missing headers are still found."""
+    icu_case.postgres({"17.6.0": LINUX_FLAGS, "18.1.0": homebrew(78)})
+    refused(lambda: icu_check("17,18"))
+    assert none_pinned(18, 78) == capsys.readouterr().err.splitlines()[0]
+
+
+def test_a_refused_major_does_not_end_the_check(
+    mixed_icu_set: IcuCase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """pg17's pin holds no headers; pg18's missing pin is named after it."""
+    mixed_icu_set.icu({"78.3": False})
+    refused(lambda: icu_check("17,18"))
+    err = capsys.readouterr().err.splitlines()
+    where = mixed_icu_set.root / "icu" / "78.3"
+    assert err[0] == (
+        f"{TASK}: ICU 78.3 at {where} carries no headers"
+        " under source/common and source/i18n"
+    )
+    assert other_pinned(18, 79, "78.3") in err
+
+
+def test_unset_parent_flags_are_read_as_empty(
+    one_icu_major: IcuCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No flags of the caller's: the include path and the SDK, and nothing more."""
+    one_icu_major.icu({"78.3": True})
+    for name in PARENT:
+        monkeypatch.delenv(name)
+    flags = one_icu_major.include("78.3")
+    assert per_major(18) == dict.fromkeys(PARENT, f"{flags} ")
+    assert pgrx_env.sdk(os.environ) == dict.fromkeys(PARENT, "-isysroot /sdk ")
+
+
 def test_not_the_source_archive(
     one_icu_major: IcuCase, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1088,15 +1273,17 @@ def test_a_broken_listing_or_pg_config_is_red(
 ) -> None:
     """Unreadable JSON from mise is named; a failing pg_config is its own."""
     listing = one_icu_major.root / "pg.json"
-    pinned = listing.read_text(encoding="utf-8")
-    listing.write_text("{", encoding="utf-8")
+    pinned = listing.read_text()
+    listing.write_text("{")
     refused(lambda: icu_check("18"))
-    err = capsys.readouterr().err.splitlines()
-    want = f"{TASK}: `mise ls aqua:theseus-rs/postgresql-binaries` did not give JSON"
-    assert want == err[0]
-    listing.write_text(pinned, encoding="utf-8")
+    want = [
+        f"{TASK}: `mise ls aqua:theseus-rs/postgresql-binaries` did not give JSON",
+        "  Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+    ]
+    assert want == capsys.readouterr().err.splitlines()
+    listing.write_text(pinned)
     config = one_icu_major.root / "pg" / "18.1.0" / "bin" / "pg_config"
-    config.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+    config.write_text("#!/usr/bin/env bash\nexit 1\n")
     refused(lambda: per_major(18))
     stubs(one_icu_major.root / "bin", mise="#!/usr/bin/env bash\nexit 1\n")
     refused(lambda: icu_check("18"))
@@ -1149,6 +1336,17 @@ def test_each_compile_sees_its_own_and_the_parent_keeps_its_flags(
     assert {name: os.environ[name] for name in PARENT} == PARENT
 
 
+def test_a_compile_with_no_icu_keeps_the_sdk(
+    with_icu: IcuCase,
+) -> None:
+    """A Postgres that names no ICU: the SDK correction is all it adds."""
+    with_icu.postgres({"18.1.0": LINUX_FLAGS})
+    assert pgrx_env.compile_env("18", os.environ) == {
+        "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot /sdk parent-b",
+        "CFLAGS": "-isysroot /sdk parent-c",
+    }
+
+
 def test_missing_headers_refuse_the_compile(
     with_icu: IcuCase, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1167,40 +1365,21 @@ def test_check_is_the_sdk_and_the_icu_check(
         "CFLAGS": "-isysroot /sdk parent-c",
     }
     assert want == pgrx_env.check("17,18", os.environ)
-    assert pgrx_env.main(["check", "17,18"]) == 0
     with_icu.icu({"79.1": True})
-    assert pgrx_env.main(["check", "17,18"]) == 1
+    refused(lambda: pgrx_env.check("17,18", os.environ))
     assert other_pinned(17, 78, "79.1") == capsys.readouterr().err.splitlines()[0]
 
 
-def test_env_prints_what_one_compile_runs_with(
-    with_icu: IcuCase, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The SDK, then the major's headers, as `export` lines a shell evaluates.
-
-    An empty major is a compile of no Postgres: nothing at all.
-    """
-    assert pgrx_env.main(["env", "17"]) == 0
+def test_one_compile_runs_with_the_sdk_then_its_headers(with_icu: IcuCase) -> None:
+    """The SDK, then the major's headers; nothing at all for no major."""
     include = with_icu.include("78.3")
-    want = [
-        f"export BINDGEN_EXTRA_CLANG_ARGS='{include} -isysroot /sdk parent-b'",
-        f"export CFLAGS='{include} -isysroot /sdk parent-c'",
-    ]
-    assert want == capsys.readouterr().out.splitlines()
-    assert pgrx_env.main(["env", ""]) == 0
-    assert not capsys.readouterr().out
+    assert pgrx_env.compile_env("17", os.environ) == {
+        "BINDGEN_EXTRA_CLANG_ARGS": f"{include} -isysroot /sdk parent-b",
+        "CFLAGS": f"{include} -isysroot /sdk parent-c",
+    }
+    assert pgrx_env.compile_env("", os.environ) == NOTHING
     with_icu.icu({})
-    assert pgrx_env.main(["env", "17"]) == 1
-    assert not capsys.readouterr().out
-
-
-def test_a_command_is_named(capsys: pytest.CaptureFixture[str]) -> None:
-    """No step named, or one that is not, is a usage error."""
-    for argv in ([], ["nothing"], ["env"]):
-        with pytest.raises(SystemExit) as stopped:
-            pgrx_env.main(argv)
-        assert stopped.value.code == USAGE
-    assert "usage: belt pgrx-env" in capsys.readouterr().err
+    refused(lambda: pgrx_env.compile_env("17", os.environ))
 
 
 # The default major a workspace-wide build compiles an extension at,

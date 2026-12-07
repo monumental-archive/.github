@@ -1,6 +1,6 @@
 """package_crates.py's verified-then-unverified packaging, on any bytes.
 
-The property of `test_build_rust_crate.py`'s fixed rows (#1556), over
+The property of `test_package_crates.py`'s fixed rows (#1556), over
 generated workspaces. `cargo` is replaced in-process: the verified run
 writes the verified members' crates, the `--no-verify` run writes every
 member's — the verified ones again, each maybe changed — and the

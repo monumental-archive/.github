@@ -29,16 +29,12 @@ verdict, so they are not recorded.
 """
 
 import argparse
-import shutil
 import subprocess
 from dataclasses import dataclass
 
 from belt import decoded, findings
 
 SCHEMA = 9
-# The belt's stele, as PATH answers it; read as the command by the job
-# install law (tests/release/test_job_installs.py).
-STELE = shutil.which("stele") or "stele"
 # The one verdict that is not a finding.
 SOUND = frozenset({"PASS"})
 EXIT_REFUSED = 1
@@ -165,14 +161,15 @@ def main(argv: list[str]) -> int:
     asserting.add_argument(
         "rest", nargs="*", metavar="ARGUMENT", help="after --: stele's own arguments"
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
     target, rest = args.target, args.rest
     named = f"stele assert {target}"
     try:
         ran = subprocess.run(
-            [STELE, "assert", target, "--json", *rest],
-            stdout=subprocess.PIPE,
-            check=False,
+            ["stele", "assert", target, "--json", *rest], stdout=subprocess.PIPE
         )
     except FileNotFoundError:
         findings.finding(named, "stele is not on PATH")

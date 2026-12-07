@@ -36,8 +36,6 @@ import os
 import subprocess
 from dataclasses import dataclass
 
-from belt import typed_std
-
 
 @dataclass(frozen=True)
 class Run:
@@ -115,23 +113,20 @@ def main(argv: list[str]) -> int:
         Run(
             tag=env["TAG"],
             cls=env["CLASS"],
-            manifest=env.get("MANIFEST", ""),
-            compare=env.get("COMPARE", ""),
+            manifest=env["MANIFEST"],
+            compare=env["COMPARE"],
             run_id=run_id,
             run_url=f"{env['GITHUB_SERVER_URL']}/{repo}/actions/runs/{run_id}",
         )
     )
-    return subprocess.run(
-        [
-            typed_std.on_path("gh"),
-            "issue",
-            "create",
-            "--repo",
-            repo,
-            "--title",
-            title,
-            "--body",
-            body,
-        ],
-        check=False,
-    ).returncode
+    return subprocess.run([
+        "gh",
+        "issue",
+        "create",
+        "--repo",
+        repo,
+        "--title",
+        title,
+        "--body",
+        body,
+    ]).returncode

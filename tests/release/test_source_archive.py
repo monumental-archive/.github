@@ -244,7 +244,23 @@ def test_two_equal_builds_ship_one_archive(
     assert (
         f"archive --format=tar.gz --prefix={base}/ -o dist/{base}.tar.gz v{VERSION}"
     ) == archives[0]
+    assert archives[1].startswith(f"archive --format=tar.gz --prefix={base}/ -o ")
     assert archives[1].endswith(f"/{base}.check.tar.gz v{VERSION}")
+
+
+def test_a_dist_the_tree_already_holds_is_shipped_into(
+    capfd: pytest.CaptureFixture[str], archive: Archive
+) -> None:
+    """A checkout that tracks dist/ gets the archive beside its files."""
+    data = tarball(3)
+    archiving = archive((data, data), tracked=3)
+    archiving.dist.mkdir()
+    (archiving.dist / "tracked.txt").write_text("x\n")
+    status = source_archive.main([])
+    run = archiving.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    shipped: list[str] = [f"edtf-{VERSION}.tar.gz", "tracked.txt"]
+    assert shipped == run.shipped
 
 
 def test_a_dot_repository_gets_a_visible_name(
@@ -288,18 +304,19 @@ def test_two_builds_that_differ_are_refused(
     assert "ls-files" not in run.git
 
 
+@pytest.mark.parametrize(("entries", "tracked"), [(3, 7), (2, 4)])
 def test_half_the_tracked_files_is_refused(
-    capfd: pytest.CaptureFixture[str], archive: Archive
+    capfd: pytest.CaptureFixture[str], archive: Archive, entries: int, tracked: int
 ) -> None:
-    """Three entries for seven tracked files: 3 <= 7 // 2."""
-    data = tarball(3)
-    archiving = archive((data, data), tracked=7)
+    """Three entries for seven tracked files, and exactly half, are too few."""
+    data = tarball(entries)
+    archiving = archive((data, data), tracked=tracked)
     status = source_archive.main([])
     run = archiving.ran(status, capfd.readouterr())
     assert run.returncode == 1
-    assert (
-        run.stderr
-        == "::error::source-archive: archive lists 3 entries for 7 tracked files\n"
+    assert run.stderr == (
+        f"::error::source-archive: archive lists {entries} entries"
+        f" for {tracked} tracked files\n"
     )
 
 
@@ -332,3 +349,24 @@ def test_a_failing_git_fails_the_step_with_its_status(
     assert run.returncode == support.GIT_FATAL
     assert run.stderr == "fatal: not a valid object\n"
     assert not run.stdout
+
+
+def test_the_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and what it does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        source_archive.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt source-archive [-h]\n\n"
+            "Run the step\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )

@@ -94,6 +94,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import copy
+import errno
 import functools
 import http.client
 import io
@@ -104,6 +105,7 @@ import sys
 import threading
 import urllib.request
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import (
@@ -115,6 +117,7 @@ from typing import (
     Unpack,
     override,
 )
+from unittest import mock
 
 import pytest
 
@@ -138,6 +141,8 @@ FIRST_MINT_POSTS = 2
 TITLE_PAGES = 2
 TITLE_PAGES_CAPPED = 3
 LICENCE_TRIES = 6
+# argparse's exit status for a command line it refuses.
+USAGE = 2
 
 CANON = support.CANON
 # A JSON object as the fake and the helper exchange it.
@@ -153,6 +158,12 @@ EDTF_LATEST = TESTDATA / "zenodo-edtf-latest.json"
 EDTF_RDM = TESTDATA / "zenodo-edtf-record-rdm.json"
 CAPTURE = TESTDATA / "zenodo-capture-{}.json"
 RDM = "application/vnd.inveniordm.v1+json"
+JSON_TYPE = "application/json"
+OCTET = "application/octet-stream"
+AGENT = "monumental-archive-publish (stub)"
+BEARER = f"Bearer {support.FAKE_CREDENTIAL}"
+# The curl-style backoff: a second, doubling, five times.
+BACKOFF: list[float] = [1, 2, 4, 8, 16]
 VOCAB = frozenset({"mit", "apache-2.0", "0bsd", "gpl-2.0-only"})
 ORIGIN = "https://zenodo.org"
 PIPELINE = (
@@ -165,11 +176,20 @@ GH_STUB = """#!/usr/bin/env bash
 # Stub `gh`: the tag's tarball, and CITATION.cff base64-encoded the way
 # the contents API's .content carries it; an empty one is a 404, which
 # gh reports by printing the error body to stdout and exiting 1.
-# STUB_CFF_STATUS makes gh fail AFTER printing a decodable body (#103).
+# STUB_CFF_STATUS makes gh fail AFTER printing a decodable body (#103);
+# STUB_TAR_FAIL makes the tarball fail with an error that is not UTF-8.
+# Any other command line is refused, so each word the helper sends is
+# the one gh reads.
 set -euo pipefail
-case "$2" in
-  */tarball/*) printf 'tarball' ;;
-  */contents/CITATION.cff*)
+case "$*" in
+  "api repos/${GITHUB_REPOSITORY}/tarball/${TAG}")
+    if [[ -n ${STUB_TAR_FAIL} ]]; then
+      printf 'gh: \\377 Not Found\\n' >&2
+      exit 1
+    fi
+    printf 'tarball'
+    ;;
+  "api repos/${GITHUB_REPOSITORY}/contents/CITATION.cff?ref=${TAG} --jq .content")
     if [[ ! -s ${STUB_CFF_B64} ]]; then
       echo '{"message":"Not Found","status":"404"}'
       exit 1
@@ -245,7 +265,7 @@ def recorded(path: Path) -> object:
         The parsed body.
 
     """
-    return decoded.load_json(path.read_text(encoding="utf-8"))
+    return decoded.load_json(path.read_bytes())
 
 
 def recorded_object(path: Path) -> Doc:
@@ -280,7 +300,7 @@ def at(doc: object, *keys: str) -> object:
     return doc
 
 
-def body_of(sent: str | bytes) -> Doc:
+def body_of(sent: bytes) -> Doc:
     """Read a request body the helper sent as one JSON object.
 
     Returns:
@@ -290,7 +310,8 @@ def body_of(sent: str | bytes) -> Doc:
     return decoded.as_object(decoded.load_json(sent), "the request body")
 
 
-# One answer of the fake: status, JSON body and headers; None drops it.
+# One answer of the fake: status, body and headers; None drops it. A
+# body of bytes is sent as it is, any other as JSON.
 Answer = tuple[int, object, dict[str, str]] | None
 
 
@@ -303,6 +324,19 @@ class Asked(NamedTuple):
     query: str
     accept: str
     body: bytes
+    agent: str
+    token: str
+    content_type: str
+
+
+def authenticated(base: str) -> bool:
+    """Say whether Zenodo asks a route for the token: the deposit API.
+
+    Returns:
+        True for depositions, their files and the InvenioRDM draft.
+
+    """
+    return base.startswith(("/api/deposit/", "/api/files/")) or base.endswith("/draft")
 
 
 class Route(NamedTuple):
@@ -324,7 +358,13 @@ class Zenodo:
     None answers 503. `publish` is "ok", "drop" (the connection closes
     with no answer, the record published - a lost response) or "fail"
     (500, nothing published). `appear_after` is how many oracle reads
-    after a dropped publish still answer the old version.
+    after a dropped publish still answer the old version. `planted`
+    answers a request, by its method and whole path, before any route.
+
+    Every request names the step's user agent (403 otherwise); the
+    deposit API's take the token (401 without it), and a public read
+    never carries it (418), so the token goes nowhere it is not asked
+    for (#316).
     """
 
     vocab: frozenset[str] = VOCAB
@@ -346,6 +386,7 @@ class Zenodo:
     draft_body: object = None
     publish_body: Doc | None = None
     stale: Doc = field(default_factory=dict)
+    planted: dict[str, Answer] = field(default_factory=dict)
     log: list[tuple[str, str, str]] = field(default_factory=list)
     bodies: list[bytes] = field(default_factory=list)
     base: str = ""
@@ -406,7 +447,7 @@ class Zenodo:
 
         """
         text = json.dumps(body).replace("@BASE@", self.base)
-        return decoded.load_json(text.replace(ORIGIN, self.base))
+        return decoded.load_json(text.replace(ORIGIN, self.base).encode())
 
     def routes(self) -> list[Route]:
         """Name each route the fake answers, in the order it is tried.
@@ -424,7 +465,15 @@ class Zenodo:
                 self.licence,
             ),
             Route("GET", lambda a: a.base == "/api/deposit/depositions", self.listing),
-            Route("POST", lambda a: a.path == "/api/deposit/depositions", self.created),
+            Route(
+                "POST",
+                lambda a: (
+                    a.path == "/api/deposit/depositions"
+                    and a.content_type == JSON_TYPE
+                    and a.body == b"{}"
+                ),
+                self.created,
+            ),
             Route(
                 "DELETE",
                 lambda a: a.base.startswith("/api/deposit/depositions/"),
@@ -434,11 +483,22 @@ class Zenodo:
             Route("GET", lambda a: a.path == dep, self.draft_read),
             Route(
                 "PUT",
-                lambda a: a.base.startswith("/api/files/") or a.path == dep,
+                lambda a: a.base.startswith("/api/files/") and a.content_type == OCTET,
+                lambda _a: (200, {}, {}),
+            ),
+            Route(
+                "PUT",
+                lambda a: a.path == dep and a.content_type == JSON_TYPE,
                 lambda _a: (200, {}, {}),
             ),
             Route("GET", lambda a: a.path == draft and a.accept == RDM, self.rdm_read),
-            Route("PUT", lambda a: a.path == draft and a.accept == RDM, self.rdm_put),
+            Route(
+                "PUT",
+                lambda a: (
+                    a.path == draft and a.accept == RDM and a.content_type == JSON_TYPE
+                ),
+                self.rdm_put,
+            ),
             Route(
                 "POST", lambda a: a.path == f"{dep}/actions/publish", self.publishing
             ),
@@ -450,15 +510,23 @@ class Zenodo:
             ),
         ]
 
-    def route(self, method: str, path: str, accept: str, body: bytes) -> Answer:
-        """Answer one request by the first route that matches it.
+    def route(self, asked: Asked) -> Answer:
+        """Answer one request: refused, planted, or by its first route.
 
         Returns:
-            (status, JSON body, headers), or None to drop the connection.
+            (status, body, headers), or None to drop the connection.
 
         """
-        base, _, query = path.partition("?")
-        asked = Asked(method, path, base, query, accept, body)
+        method, path = asked.method, asked.path
+        if asked.agent != AGENT:
+            return 403, {"refused": f"user agent {asked.agent!r}"}, {}
+        if authenticated(asked.base) and asked.token != BEARER:
+            return 401, {"refused": "no token"}, {}
+        if not authenticated(asked.base) and asked.token:
+            return 418, {"refused": "a token on a public read"}, {}
+        planted = f"{method} {path}"
+        if planted in self.planted:
+            return self.planted[planted]
         for route in self.routes():
             if route.method == method and route.matches(asked):
                 return route.answer(asked)
@@ -635,15 +703,30 @@ class Fake:
                 accept = self.headers.get("Accept", "")
                 if accept == "*/*":
                     accept = ""
+                base, _, query = self.path.partition("?")
+                asked = Asked(
+                    self.command,
+                    self.path,
+                    base,
+                    query,
+                    accept,
+                    body,
+                    self.headers.get("User-Agent", ""),
+                    self.headers.get("Authorization", ""),
+                    self.headers.get("Content-Type", ""),
+                )
                 with lock:
                     z.log.append((self.command, ORIGIN + self.path, accept))
                     z.bodies.append(body)
-                    out = z.route(self.command, self.path, accept, body)
+                    out = z.route(asked)
                 if out is None:
                     self.close_connection = True
                     return
                 status, payload, headers = out
-                data = b"" if payload is None else json.dumps(payload).encode()
+                if isinstance(payload, bytes):
+                    data = payload
+                else:
+                    data = b"" if payload is None else json.dumps(payload).encode()
                 self.send_response(status)
                 for k, v in headers.items():
                     self.send_header(k, v)
@@ -685,8 +768,9 @@ class Run:
 
     returncode: int
     stdout: str
+    stderr: str
     requests: list[tuple[str, str, str]]
-    bodies: list[str]
+    bodies: list[bytes]
     pauses: list[float]
     summary: str
 
@@ -771,7 +855,7 @@ class Minting:
     summary: Path
 
     def ran(self, status: int, said: tuple[str, str]) -> Run:
-        """Read what the helper's run did, both streams as one.
+        """Read what the helper's run did: both streams as one, and stderr.
 
         Returns:
             The run's status, output and the fake's request log.
@@ -781,8 +865,9 @@ class Minting:
         return Run(
             status,
             out + err,
+            err,
             list(self.zenodo.log),
-            [b.decode(errors="replace") for b in self.zenodo.bodies],
+            list(self.zenodo.bodies),
             self.pauses,
             self.summary.read_text() if self.summary.exists() else "",
         )
@@ -798,7 +883,9 @@ class Layout(TypedDict, total=False):
     version: str
     repo: str
     cff: str | None
+    cff_raw: bytes | None
     cff_status: int
+    tar_fail: bool
 
 
 # What a row that names none of them plants.
@@ -810,8 +897,50 @@ LAYOUT_DEFAULTS: Layout = {
     "version": "1.3.5",
     "repo": "monumental-archive/edtf",
     "cff": None,
+    "cff_raw": None,
     "cff_status": 0,
+    "tar_fail": False,
 }
+
+
+@dataclass
+class Clock:
+    """The helper's own `time`, apart from the fake's threads.
+
+    A sleep is recorded and moves the clock on by its length; `readings`,
+    when planted, are what the clock reads instead.
+    """
+
+    now: float = 0.0
+    pauses: list[float] = field(default_factory=list)
+    readings: Iterator[float] | None = None
+
+    def monotonic(self) -> float:
+        """Read the clock.
+
+        Returns:
+            The next planted reading, or the time slept so far.
+
+        """
+        return self.now if self.readings is None else next(self.readings)
+
+    def sleep(self, seconds: float) -> None:
+        """Sleep at once: record the pause, and move the clock on by it."""
+        self.pauses.append(seconds)
+        self.now += seconds
+
+
+@fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    """Hand the helper a clock of its own.
+
+    Returns:
+        The clock.
+
+    """
+    own = Clock()
+    monkeypatch.setattr(mint_doi, "time", own)
+    return own
 
 
 class Mint(Protocol):
@@ -824,7 +953,7 @@ class Mint(Protocol):
 
 @fixture
 def mint(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env, clock: Clock
 ) -> Iterator[Mint]:
     """Lay out the step's world: the fake Zenodo, a stub `gh`, its env.
 
@@ -852,7 +981,9 @@ def mint(
             version: the version being released.
             repo: the repository releasing.
             cff: the whole CITATION.cff, overriding `licence` and `concept`.
+            cff_raw: the file's bytes, overriding all three.
             cff_status: gh's exit status on the CITATION.cff read.
+            tar_fail: gh fails to fetch the tarball.
 
         Returns:
             The mint, its fake serving.
@@ -873,7 +1004,8 @@ def mint(
             if facts["cff"] is not None
             else citation(licence, facts["concept"])
         )
-        b64.write_text(base64.b64encode(text.encode()).decode())
+        raw = facts["cff_raw"] if facts["cff_raw"] is not None else text.encode()
+        b64.write_bytes(base64.b64encode(raw))
         summary = tmp / "summary"
         environ = env(
             PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
@@ -882,16 +1014,15 @@ def mint(
             UNTRUSTED_VERSION=facts["version"],
             GH_TOKEN=support.FAKE_CREDENTIAL,
             TAG=f"v{facts['version']}",
-            ORG_USER_AGENT="monumental-archive-publish (stub)",
+            ORG_USER_AGENT=AGENT,
             GITHUB_REPOSITORY=facts["repo"],
             GITHUB_STEP_SUMMARY=str(summary),
             STUB_CFF_B64=str(b64),
             STUB_CFF_STATUS=str(facts["cff_status"]),
+            STUB_TAR_FAIL="1" if facts["tar_fail"] else "",
         )
-        pauses: list[float] = []
         monkeypatch.setattr(sys, "argv", [COMMAND])
-        monkeypatch.setattr(mint_doi, "pause", pauses.append)
-        return Minting(z, environ, pauses, summary)
+        return Minting(z, environ, clock.pauses, summary)
 
     with served:
         yield lay_out
@@ -941,11 +1072,15 @@ def one_id(mint: Mint) -> OneId:
 
 
 def test_it_publishes(one_id: OneId, capfd: pytest.CaptureFixture[str]) -> None:
-    """The helper exits green with the stub's DOI."""
+    """The helper exits green with the stub's DOIs, and says so."""
     status = mint_doi.main(["--pipeline", PIPELINE], one_id.minting.environ)
     run = one_id.minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
-    assert "DOI 10.5281/zenodo.101" in run.stdout
+    assert "::notice::DOI 10.5281/zenodo.101 (concept 10.5281/zenodo.100)" in run.stdout
+    assert run.summary == (
+        "### DOI minted\n\n- version: `10.5281/zenodo.101`\n"
+        f"- concept: `10.5281/zenodo.100`\n\n{mint_doi.FIRST}\n"
+    )
 
 
 def test_the_vocabulary_is_asked_for_the_one_id(
@@ -1028,8 +1163,18 @@ def test_the_description_quotes_the_expression_exactly(
     """The description ends quoting the expression as written."""
     status = mint_doi.main(["--pipeline", PIPELINE], two_ids.minting.environ)
     run = two_ids.minting.ran(status, capfd.readouterr())
-    description = decoded.as_str(run.legacy_metadata()["description"], "description")
-    assert description.endswith(" " + SENTENCE)
+    want: Doc = {
+        "title": "monumental-archive/edtf",
+        "upload_type": "software",
+        "description": (
+            f"Release v1.3.5 of monumental-archive/edtf. {PIPELINE} {SENTENCE}"
+        ),
+        "version": "1.3.5",
+        "creators": [{"name": "Allen, Carl"}],
+        "access_right": "open",
+        "license": "mit",
+    }
+    assert run.legacy_metadata() == want
 
 
 def test_the_rights_are_both_ids_and_land_before_the_publish(
@@ -1239,7 +1384,10 @@ def test_a_read_back_missing_an_id_never_publishes(
     status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
-    assert 'the draft\'s licences read back as ["mit"]' in run.stdout
+    assert (
+        '::error::mint-doi: the draft\'s licences read back as ["mit"], not the'
+        ' [{"id":"mit"},{"id":"apache-2.0"}] CITATION.cff states — not publishing'
+    ) in run.stdout
     assert run.made("POST", "/api/deposit/depositions/101/actions/publish") == NOTHING
 
 
@@ -1404,11 +1552,14 @@ def test_an_authenticated_read_is_not_followed() -> None:
     """The 301 is the answer, though its target would answer 200."""
     z = edtf_zenodo()
     with Fake(z):
-        client = mint_doi.Zenodo(z.base, support.FAKE_CREDENTIAL, "stub-agent")
-        url = f"{z.base}/api/records/{EDTF_CONCEPT}/versions/latest"
+        draft = f"{z.base}{DEP}/101"
+        z.planted[f"GET {DEP}/7"] = (301, {}, {"Location": draft})
+        client = mint_doi.Zenodo(z.base, support.FAKE_CREDENTIAL, AGENT)
+        url = f"{z.base}{DEP}/7"
         with pytest.raises(mint_doi.HttpError) as caught:
-            client.idem("GET", url)
+            client.get(url)
     assert f"GET {url}: HTTP 301" == str(caught.value)
+    assert [r[1] for r in z.log] == strings(f"{ORIGIN}{DEP}/7")
 
 
 # The production captures carry what the later-mint rows lean on.
@@ -1504,7 +1655,10 @@ def test_the_canon_converges_on_its_recorded_record(
         f"::notice::DOI 10.5281/zenodo.{CANON_PREV} (concept"
         f" 10.5281/zenodo.{CANON_CONCEPT})"
     ) in run.stdout
-    assert "**Already published**" in run.summary
+    assert run.summary == (
+        f"### DOI minted\n\n- version: `10.5281/zenodo.{CANON_PREV}`\n"
+        f"- concept: `10.5281/zenodo.{CANON_CONCEPT}`\n\n{mint_doi.ALREADY}\n"
+    )
     assert run.writes() == NOTHING
     last: list[tuple[str, str, str]] = [run.requests[-1]]
     assert run.published_reads(CANON_PREV) == last
@@ -1558,8 +1712,14 @@ def test_it_publishes_the_new_version(
     status = mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
     run = a_later_mint.minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
-    assert f"::notice::DOI 10.5281/zenodo.{CANON_DRAFT}" in run.stdout
-    assert "First mint" not in run.summary
+    assert (
+        f"::notice::DOI 10.5281/zenodo.{CANON_DRAFT}"
+        f" (concept 10.5281/zenodo.{CANON_CONCEPT})"
+    ) in run.stdout
+    assert run.summary == (
+        f"### DOI minted\n\n- version: `10.5281/zenodo.{CANON_DRAFT}`\n"
+        f"- concept: `10.5281/zenodo.{CANON_CONCEPT}`\n"
+    )
 
 
 def test_the_concept_is_resolved_through_the_redirect_without_a_token(
@@ -1624,7 +1784,7 @@ def test_the_new_draft_carries_this_release(
     status = mint_doi.main(["--pipeline", PIPELINE], a_later_mint.minting.environ)
     run = a_later_mint.minting.ran(status, capfd.readouterr())
     (put,) = run.made("PUT", f"{BUCKET}/.github-1.68.5.tar.gz")
-    assert run.bodies[put] == "tarball"
+    assert run.bodies[put] == b"tarball"
     meta = run.legacy_metadata(CANON_DRAFT)
     assert meta["version"] == "1.68.5"
     assert meta["license"] == "0bsd"
@@ -1740,7 +1900,14 @@ def test_a_lost_response_over_a_landed_publish_is_recovered(
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
     assert f"::notice::DOI 10.5281/zenodo.{CANON_DRAFT}" in run.stdout
-    assert "**Published despite a lost response**" in run.summary
+    assert run.summary == (
+        f"### DOI minted\n\n- version: `10.5281/zenodo.{CANON_DRAFT}`\n"
+        f"- concept: `10.5281/zenodo.{CANON_CONCEPT}`\n\n{mint_doi.RECOVERED}\n"
+    )
+    publish_url = f"{minting.zenodo.base}{DEP}/{CANON_DRAFT}/actions/publish"
+    assert run.stderr.startswith(
+        f"POST {publish_url}: Remote end closed connection without response\n"
+    )
     one_pause: list[float] = [20]
     assert run.pauses == one_pause
     (publish,) = run.made("POST", f"{DEP}/{CANON_DRAFT}/actions/publish")
@@ -1762,6 +1929,8 @@ def test_a_failed_publish_that_never_lands_is_red(
         " is not 1.68.5"
     ) in run.stdout
     assert "::notice::DOI" not in run.stdout
+    publish_url = f"{minting.zenodo.base}{DEP}/{CANON_DRAFT}/actions/publish"
+    assert run.stderr.startswith(f"POST {publish_url}: HTTP 500\n")
     two_pauses: list[float] = [20, 20]
     assert run.pauses == two_pauses
     (publish,) = run.made("POST", f"{DEP}/{CANON_DRAFT}/actions/publish")
@@ -1877,7 +2046,10 @@ def test_the_old_query_answer_could_never_refuse(
     status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout
-    assert "**First mint**" in run.summary
+    assert run.summary == (
+        f"### DOI minted\n\n- version: `10.5281/zenodo.{CANON_DRAFT}`\n"
+        f"- concept: `{mint_doi.FIRST_CONCEPT}`\n\n{mint_doi.FIRST}\n"
+    )
     assert len(run.made("POST", DEP)) == FIRST_MINT_POSTS
 
 
@@ -1927,6 +2099,11 @@ def test_a_listing_page_that_cannot_be_read_refuses(
     status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
+    page = (
+        f"{minting.zenodo.base}{DEP}?q=title:%22monumental-archive%2F.github%22"
+        "&size=100&page=2"
+    )
+    assert f"\nGET {page}: HTTP 503\n" in run.stderr
     assert (
         "::error::mint-doi: the deposition listing"
         " (q=title:%2522monumental-archive%252F.github%2522) could not be"
@@ -1975,6 +2152,9 @@ def test_a_vocabulary_answering_500_refuses_as_unchecked(
     ) in run.stdout
     assert len(run.made("GET", "/api/vocabularies/licenses/0bsd")) == LICENCE_TRIES
     assert run.writes() == NOTHING
+    assert run.pauses == BACKOFF
+    url = f"{minting.zenodo.base}/api/vocabularies/licenses/0bsd"
+    assert run.stderr.startswith(f"retrying GET {url}: HTTP 500\n" * len(BACKOFF))
 
 
 def test_no_authors_refuses_before_any_request(
@@ -2064,6 +2244,8 @@ def test_an_unresolvable_concept_refuses(
         " published version"
     ) in run.stdout
     assert run.writes() == NOTHING
+    latest = f"{minting.zenodo.base}/api/records/555/versions/latest"
+    assert f"\nGET {latest}: HTTP 404\n" in run.stderr
 
 
 # ---------------------------------------------------------------------
@@ -2148,6 +2330,9 @@ def test_refused() -> None:
         ("", "is empty"),
         ("  ", "is empty"),
         ("(MIT)", "uses parentheses"),
+        ("(MIT", "uses parentheses"),
+        ("MIT)", "uses parentheses"),
+        ("AND MIT", "has 'AND' where an id belongs"),
         ("MIT XOR 0BSD", "joins ids with 'XOR'"),
         ("OR MIT", "has 'OR' where an id belongs"),
         ("MIT OR WITH", "has 'WITH' where an id belongs"),
@@ -2220,19 +2405,18 @@ def test_each_wrong_deposition_shape_is_refused() -> None:
         ({"id": 1, "links": links, "files": [{}]}, f"a file of {what} has no id"),
         ({"links": links}, f"{what} has no id"),
     ):
-        refused(functools.partial(mint_doi.deposition, value, what), message)
+        raw = json.dumps(value).encode()
+        refused(functools.partial(mint_doi.deposition, raw, what), message)
 
 
 def test_a_deposition_reads_its_id_links_and_files() -> None:
     """The shape the step reads, an id that is not a string compact."""
-    got = mint_doi.deposition(
-        {
-            "id": 7,
-            "links": {"self": "s", "bucket": "b", "publish": "p"},
-            "files": [{"id": "f1"}],
-        },
-        "it",
-    )
+    answer = {
+        "id": 7,
+        "links": {"self": "s", "bucket": "b", "publish": "p"},
+        "files": [{"id": "f1"}],
+    }
+    got = mint_doi.deposition(json.dumps(answer).encode(), "it")
     assert got == mint_doi.Deposition("7", "s", "b", "p", ["f1"])
 
 
@@ -2244,6 +2428,7 @@ def test_rights_that_are_not_a_list_of_ids_are_unreadable() -> None:
         ({"metadata": {"rights": [1]}}, f"a right of {where} is not an object"),
         ({"metadata": {"rights": [{}]}}, f"a right of {where} has no id"),
         ({"metadata": []}, f"{where} is not an object"),
+        ([], f"{where} is not an object"),
     ):
         with pytest.raises(decoded.UndecodableError) as caught:
             mint_doi.rights_ids(value, where)
@@ -2292,3 +2477,509 @@ def test_a_title_listing_entry_that_is_not_an_object_is_refused(
     )
     assert ") is not an object" in run.stdout
     assert run.writes() == NOTHING
+
+
+# Each answer that is not the shape the step reads is refused by name,
+# whichever request it answers; `planted` answers it by method and path.
+NOT_JSON = "is not JSON: Expecting value: line 1 column 1 (char 0)"
+LISTING = f"GET {DEP}?q=conceptrecid:{CANON_CONCEPT}&status=draft&size=50"
+STALE: Doc = {"submitted": False, "conceptrecid": CANON_CONCEPT}
+
+
+@pytest.mark.parametrize(
+    ("route", "body", "message"),
+    [
+        (LISTING, b"<html>", f"the draft listing {NOT_JSON}"),
+        (LISTING, {}, "the draft listing is not a list"),
+        (
+            LISTING,
+            [STALE],
+            "a stale draft's links in the draft listing is not an object",
+        ),
+        (
+            LISTING,
+            [{**STALE, "links": {}}],
+            "a stale draft's links.self in the draft listing is not a string",
+        ),
+        (
+            f"POST {DEP}/{CANON_PREV}/actions/newversion",
+            [],
+            "the newversion answer is not an object",
+        ),
+        (
+            f"POST {DEP}/{CANON_PREV}/actions/newversion",
+            {},
+            "the newversion answer's links is not an object",
+        ),
+        (f"GET {DEP}/{CANON_DRAFT}", [], "the new draft is not an object"),
+    ],
+)
+def test_a_later_mint_refuses_each_unreadable_answer(
+    capfd: pytest.CaptureFixture[str],
+    mint: Mint,
+    route: str,
+    body: object,
+    message: str,
+) -> None:
+    """The canon's v1.68.5 stops at the answer, naming it."""
+    z = canon_zenodo()
+    z.planted[route] = (200, body, {})
+    minting = canon_mint(mint, z)
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert f"::error::mint-doi: {message}\n" in run.stdout
+    assert run.made("POST", f"{DEP}/{CANON_DRAFT}/actions/publish") == NOTHING
+
+
+@pytest.mark.parametrize(
+    ("route", "body", "message"),
+    [
+        (f"POST {DEP}", [], "the new deposition is not an object"),
+        ("GET /api/records/101/draft", [], "the InvenioRDM draft 101 is not an object"),
+        (
+            "GET /api/records/101/draft",
+            {"files": []},
+            "the InvenioRDM draft 101's metadata is not an object",
+        ),
+        (
+            "GET /api/records/101/draft",
+            {"metadata": {}},
+            "the InvenioRDM draft 101 has no files",
+        ),
+        (
+            "PUT /api/records/101/draft",
+            b"<html>",
+            f"the InvenioRDM draft 101's read-back {NOT_JSON}",
+        ),
+        (
+            "PUT /api/records/101/draft",
+            {},
+            "the InvenioRDM draft 101's read-back is not an object",
+        ),
+    ],
+)
+def test_a_first_mint_refuses_each_unreadable_answer(
+    capfd: pytest.CaptureFixture[str],
+    mint: Mint,
+    route: str,
+    body: object,
+    message: str,
+) -> None:
+    """Two licences, first mint: the deposit stops at the answer, naming it."""
+    z = stub_zenodo("both", None)
+    z.planted[route] = (200, body, {})
+    minting = mint("MIT OR Apache-2.0", zenodo=z)
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert f"::error::mint-doi: {message}\n" in run.stdout
+    assert run.made("POST", f"{DEP}/101/actions/publish") == NOTHING
+
+
+@pytest.mark.parametrize(
+    ("answer", "cause", "reads"),
+    [
+        (
+            (200, {"metadata": {}}, {}),
+            "the published record 101's rights is not a list",
+            1,
+        ),
+        ((404, {}, {}), "GET @BASE@/api/records/101: HTTP 404", 6),
+    ],
+)
+def test_an_unreadable_published_record_says_why(
+    capfd: pytest.CaptureFixture[str],
+    mint: Mint,
+    answer: Answer,
+    cause: str,
+    reads: int,
+) -> None:
+    """The refusal's detail is what the read answered; a 404 was retried."""
+    z = stub_zenodo("both", None)
+    z.planted["GET /api/records/101"] = answer
+    minting = mint("MIT OR Apache-2.0", zenodo=z)
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr.endswith(
+        "::error::mint-doi: the published record 101 could not be read back —"
+        " the licences of DOI 10.5281/zenodo.101 are unverified\n"
+        f"  {cause.replace('@BASE@', minting.zenodo.base)}\n"
+    )
+    assert len(run.published_reads()) == reads
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (b"<html>", f"the publish answer {NOT_JSON}\n"),
+        ({"doi": 5, "conceptdoi": "10.5281/zenodo.100"}, ""),
+        ({"doi": "", "conceptdoi": "10.5281/zenodo.100"}, ""),
+    ],
+)
+def test_a_publish_answer_with_no_doi_is_red(
+    capfd: pytest.CaptureFixture[str], mint: Mint, answer: object, said: str
+) -> None:
+    """A first mint has no concept to re-read: red, after saying why."""
+    z = stub_zenodo("both", None)
+    z.planted[f"POST {DEP}/101/actions/publish"] = (200, answer, {})
+    minting = mint("0BSD", zenodo=z)
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr == (
+        f"{said}::error::mint-doi: publish failed and the concept's latest"
+        " published version is not 1.3.5\n"
+    )
+    assert run.pauses == NOTHING
+    assert not run.summary
+
+
+def test_a_recovered_publish_is_verified_by_its_record(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """The record the oracle names is read back, and named when short."""
+    z = canon_zenodo(publish="drop", appear_after=1)
+    z.records[CANON_DRAFT] = recorded_object(DRAFT)
+    minting = canon_mint(mint, z, licence="MIT OR Apache-2.0")
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert (
+        "::error::mint-doi: the published record's licences read back as"
+        f' ["mit"], not {TWO} — the DOI 10.5281/zenodo.{CANON_DRAFT} states less'
+        " than CITATION.cff"
+    ) in run.stdout
+
+
+# The state oracle reads what a record says, and nothing it does not.
+@pytest.mark.parametrize(
+    ("answer", "latest"),
+    [
+        (
+            {
+                "doi": "d",
+                "conceptdoi": "c",
+                "id": 7,
+                "metadata": {"version": "1"},
+            },
+            mint_doi.Latest("d", "c", "7", "1"),
+        ),
+        ({"id": "7"}, mint_doi.Latest(None, "unrecorded", "7", "unversioned")),
+        (
+            {"doi": 5, "conceptdoi": "", "id": 7, "metadata": "x"},
+            mint_doi.Latest(5, "unrecorded", "7", "unversioned"),
+        ),
+        (
+            {"metadata": {"version": 3}},
+            mint_doi.Latest(None, "unrecorded", "null", "unversioned"),
+        ),
+        ([], None),
+    ],
+)
+def test_the_oracle_reads_a_record(
+    answer: object, latest: mint_doi.Latest | None
+) -> None:
+    """Each field as the record holds it; what it lacks reads as absent."""
+    z = Zenodo()
+    z.planted["GET /api/records/100/versions/latest"] = (200, answer, {})
+    with Fake(z):
+        oracle = oracle_of(z)
+        assert oracle.oracle("100") == latest
+
+
+def oracle_of(z: Zenodo) -> mint_doi.Mint:
+    """Make a step that asks only the fake's state oracle.
+
+    Returns:
+        The step, its client pointed at the fake.
+
+    """
+    client = mint_doi.Zenodo(z.base, support.FAKE_CREDENTIAL, AGENT)
+    return mint_doi.Mint({}, client, "1", "v1", CANON_REPO, "")
+
+
+def test_an_oracle_that_cannot_be_read_answers_nothing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An answer that is not JSON: None, and the cause said on stderr."""
+    z = Zenodo()
+    z.planted["GET /api/records/100/versions/latest"] = (200, b"<html>", {})
+    with Fake(z):
+        assert oracle_of(z).oracle("100") is None
+    assert capsys.readouterr() == ("", "Expecting value: line 1 column 1 (char 0)\n")
+
+
+# Retries: what is retried, how often, how far apart, and for how long.
+@pytest.mark.parametrize(("answer", "tries"), [(400, 6), (300, 1)])
+def test_an_authenticated_read_retries_every_error(
+    capfd: pytest.CaptureFixture[str], mint: Mint, answer: int, tries: int
+) -> None:
+    """A 400 is retried as `--retry-all-errors` does; a 300 is no answer."""
+    z = first_mint_zenodo([])
+    z.title_pages = [answer]
+    minting = mint("0BSD", zenodo=z, version="1.68.5", repo=CANON_REPO)
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert len(run.made("GET", f"{DEP}?q=title")) == tries
+    page = (
+        f"{minting.zenodo.base}{DEP}?q=title:%22monumental-archive%2F.github%22"
+        "&size=100&page=1"
+    )
+    assert f"GET {page}: HTTP {answer}\n" in run.stderr
+    assert "(0 entries read)" in run.stdout
+
+
+def test_retries_stop_at_two_minutes(clock: Clock) -> None:
+    """A try that starts at 120 s is the last, whatever its answer."""
+    # The start, then the tries at 0, 119 and 120 s after it.
+    clock.readings = iter([1000, 1000, 1119, 1120])
+    z = Zenodo(vocab_status=HTTPStatus.SERVICE_UNAVAILABLE)
+    with Fake(z):
+        client = mint_doi.Zenodo(z.base, support.FAKE_CREDENTIAL, AGENT)
+        got = client.status(f"{z.base}/api/vocabularies/licenses/mit")
+    assert got == HTTPStatus.SERVICE_UNAVAILABLE
+    assert [r[0] for r in z.log] == strings("GET", "GET", "GET")
+    assert clock.pauses == BACKOFF[:2]
+
+
+def closed_port() -> str:
+    """Find a local address nothing listens on: a fake's, once it stops.
+
+    Returns:
+        Its http origin.
+
+    """
+    z = Zenodo()
+    with Fake(z):
+        pass
+    return z.base
+
+
+def test_no_answer_at_all_is_retried_then_raised(
+    capsys: pytest.CaptureFixture[str], clock: Clock
+) -> None:
+    """A refused connection is said and retried; the last one is raised."""
+    url = f"{closed_port()}/api/records/1"
+    refused = f"[Errno {errno.ECONNREFUSED}] {os.strerror(errno.ECONNREFUSED)}"
+    with pytest.raises(mint_doi.HttpError) as caught:
+        mint_doi.Zenodo("", "t", AGENT).public(url)
+    assert str(caught.value) == f"GET {url}: {refused}"
+    assert capsys.readouterr() == ("", f"retrying after GET {url}: {refused}\n" * 5)
+    assert clock.pauses == BACKOFF
+
+
+def test_an_answer_that_never_comes_times_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A server that takes the request and never answers ends at the timeout."""
+    monkeypatch.setattr(mint_doi, "TIMEOUT", 0.05)
+    held = threading.Event()
+
+    class Silent(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            held.wait(5)
+            self.close_connection = True
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Silent)
+    serving = threading.Thread(target=server.serve_forever, args=(0.01,))
+    serving.start()
+    url = f"http://127.0.0.1:{server.server_address[1]}{DEP}"
+    try:
+        with pytest.raises(mint_doi.HttpError) as caught:
+            mint_doi.Zenodo("", "t", AGENT).post(url)
+    finally:
+        held.set()
+        server.shutdown()
+        server.server_close()
+        serving.join()
+    assert str(caught.value) == f"POST {url}: timed out"
+
+
+# The step's command line, its environment, and what it reports.
+def test_the_help_names_the_step_and_its_flag(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help prints the step's name, its first docstring line and the flag."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as caught:
+        mint_doi.main(["--help"])
+    assert caught.value.code == 0
+    assert capsys.readouterr().out == (
+        "usage: belt mint-doi [-h] --pipeline PIPELINE\n\n"
+        "Deposit the released source on Zenodo and publish its version DOI.\n\n"
+        "options:\n"
+        "  -h, --help           show this help message and exit\n"
+        "  --pipeline PIPELINE  the description's sentence on how the release"
+        " was built and proven\n"
+    )
+
+
+def test_the_pipeline_sentence_is_required(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No --pipeline: argparse refuses before anything is read."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as caught:
+        mint_doi.main([])
+    assert caught.value.code == USAGE
+    assert capsys.readouterr().err.endswith(
+        "belt mint-doi: error: the following arguments are required: --pipeline\n"
+    )
+
+
+def test_the_step_reads_its_own_environment(
+    capfd: pytest.CaptureFixture[str], one_id: OneId
+) -> None:
+    """Handed no environment, the step reads the process's, as a step does."""
+    with mock.patch.dict(os.environ, one_id.minting.environ, clear=True):
+        status = mint_doi.main(["--pipeline", PIPELINE])
+    run = one_id.minting.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout
+
+
+def test_a_create_that_fails_is_red_naming_the_request(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """A POST is made once; its failure ends the step, request named."""
+    z = stub_zenodo("both", None)
+    z.planted[f"POST {DEP}"] = (500, {}, {})
+    minting = mint("0BSD", zenodo=z)
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr == (
+        f"::error::mint-doi: HttpError: POST {minting.zenodo.base}{DEP}: HTTP 500\n"
+    )
+    assert len(run.made("POST", DEP)) == 1
+
+
+def test_a_tarball_that_cannot_be_fetched_is_red(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """The gh CLI's own error is passed on, what UTF-8 cannot read replaced."""
+    minting = mint("0BSD", tar_fail=True)
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr == (
+        "gh: � Not Found\n"
+        "::error::mint-doi: the source tarball of v1.3.5 could not be fetched\n"
+    )
+    assert run.requests == NOTHING
+
+
+def test_a_citation_that_is_not_utf8_is_no_citation(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """The read succeeded, but its content does not decode: refused by name."""
+    minting = mint("0BSD", cff_raw=b"\xff")
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert "::error::mint-doi: no CITATION.cff at v1.3.5 — " in run.stdout
+    assert run.requests == NOTHING
+
+
+def test_compact_writes_utf8_as_jq_does() -> None:
+    """No insignificant whitespace, and no escape for what UTF-8 carries."""
+    assert mint_doi.compact({"a": ["é", 1]}) == '{"a":["é",1]}'
+
+
+@pytest.mark.parametrize(
+    ("doi", "recid"),
+    [("10.5281/zenodo.100", "100"), ("1.2.3", "3"), ("100", "100")],
+)
+def test_the_concept_record_is_the_doi_s_last_part(doi: str, recid: str) -> None:
+    """The record id is what follows the last dot, or the whole DOI."""
+    assert mint_doi.Mint.concept_record(doi) == recid
+
+
+def test_a_concept_doi_with_no_dot_and_no_number_refuses() -> None:
+    """A DOI with no dot is read whole, and refused when not a number."""
+    refused(
+        functools.partial(mint_doi.Mint.concept_record, "abc"),
+        "CITATION.cff concept DOI 'abc' does not end in a Zenodo record id",
+    )
+
+
+# A published version the step converges on names its DOI, or is red.
+@pytest.mark.parametrize(
+    ("doi", "why"),
+    [(None, "is not a string"), ("", "is empty"), (5, "is not a string")],
+)
+def test_a_converged_record_with_no_doi_is_refused(
+    capfd: pytest.CaptureFixture[str], mint: Mint, doi: object, why: str
+) -> None:
+    """The canon's v1.68.4 without its DOI: red by the reader, no summary."""
+    z = canon_zenodo()
+    latest = z.latest[CANON_CONCEPT]
+    if doi is None:
+        del latest["doi"]
+    else:
+        latest["doi"] = doi
+    minting = canon_mint(mint, z, version="1.68.4")
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr.endswith(
+        f"::error::mint-doi: the latest published record {CANON_PREV}'s doi {why}\n"
+    )
+    assert not run.summary
+    assert run.writes() == NOTHING
+
+
+def test_a_recovered_record_with_no_doi_is_refused(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """The publish landed, its record names no DOI: red, never an empty one."""
+    z = canon_zenodo(publish="drop", appear_after=1)
+    landed = z.published_record
+    assert landed is not None
+    del landed["doi"]
+    minting = canon_mint(mint, z)
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr.endswith(
+        f"::error::mint-doi: the latest published record {CANON_DRAFT}'s doi"
+        " is not a string\n"
+    )
+    assert not run.summary
+
+
+def test_a_link_http_cannot_send_is_no_answer(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """http.client refuses the URL: retried, then red naming the request."""
+    bad = "http://bad host/x"
+    minting = canon_mint(
+        mint, canon_zenodo(newversion_body={"links": {"latest_draft": bad}})
+    )
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr.endswith(
+        f"::error::mint-doi: HttpError: GET {bad}: URL can't contain control"
+        " characters. 'bad host' (found at least ' ')\n"
+    )
+    assert run.pauses == BACKOFF
+
+
+def test_a_repository_name_with_no_owner_is_red(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """GITHUB_REPOSITORY is owner/name; anything else ends the step by name."""
+    minting = mint("0BSD", repo="edtf")
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr.endswith(
+        "::error::mint-doi: ValueError: not enough values to unpack"
+        " (expected 2, got 1)\n"
+    )
+    assert run.made("PUT", "/api/files/") == NOTHING

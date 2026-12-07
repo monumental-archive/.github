@@ -1,8 +1,9 @@
 """Table tests for lint:sql, fix:sql and the snapshots they leave out (#1240).
 
 lint:sql and fix:sql leave the belt's pg-schema snapshots to
-lint:pg-schema, and `belt pg-snapshots` is the one derivation of which
-files those are (#2191 moved both from shell). Each row plants a git
+lint:pg-schema, and belt/pg_snapshots.py's `derive` is the one
+derivation of which files those are (#2191 moved both from shell; its
+rows are in test_pg_snapshots.py). Each row plants a git
 repository and two shims first on PATH: cargo, which answers `metadata`
 with the planted document (the canon pins no Rust) and fails anything
 else, so a row that reaches for a build is red; and sqlfluff, which
@@ -628,117 +629,6 @@ def test_wrong_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
         err.splitlines()[-1],
         "belt sql-lint: error: argument mode: invalid choice: 'check'"
         " (choose from 'fix', 'lint')",
-    )
-
-
-# `belt pg-snapshots`, the derivation belt/pg_schema.py calls in process.
-type Snapshots = Callable[[list[str]], tuple[int, str, str]]
-
-
-@fixture
-def snapshots(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> Snapshots:
-    """Give a row the in-process call of `belt pg-snapshots`.
-
-    Returns:
-        The runner: its status, stdout and stderr.
-
-    """
-
-    def called(argv: list[str]) -> tuple[int, str, str]:
-        planted.enter(monkeypatch, "lint:pg-schema")
-        status = pg_snapshots.main(argv)
-        out, err = capfd.readouterr()
-        return status, out, err
-
-    return called
-
-
-def test_one_record_per_extension(planted: Planted, snapshots: Snapshots) -> None:
-    """Path, package name, highest major, directory; plain crates none."""
-    planted.member(".", pgrx=True)
-    planted.member("crates/ext", pgrx=True)
-    planted.member("crates/plain", pgrx=False)
-    status, out, err = snapshots([])
-    same((status, err), (0, ""))
-    same(
-        out.splitlines(),
-        [
-            "schema.snapshot.sql\trootext\t18\t.",
-            f"{SNAPSHOT}\text\t18\tcrates/ext",
-        ],
-    )
-
-
-def test_no_manifest_is_no_record(planted: Planted, snapshots: Snapshots) -> None:
-    """No Cargo.toml tracked (vendor/ is not): nothing, and no cargo asked."""
-    planted.sql("vendor/dep/Cargo.toml", "[package]\n")
-    same(snapshots([]), (0, "", ""))
-
-
-def test_no_cargo_is_red(planted: Planted, snapshots: Snapshots) -> None:
-    """A tracked Cargo.toml and no cargo: the pin is the remedy."""
-    planted.member("crates/ext", pgrx=True)
-    (planted.shims / "cargo").unlink()
-    planted.env["PATH"] = str(planted.shims)
-    status, out, err = snapshots([])
-    same((status, out), (pg_snapshots.EXIT_RED, ""))
-    same(err.splitlines(), [f"lint:pg-schema: {NO_CARGO}"])
-
-
-def test_a_failed_cargo_is_its_status(
-    planted: Planted, snapshots: Snapshots, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Cargo metadata fails: its status, never an empty answer."""
-    planted.member("crates/ext", pgrx=True)
-    planted.packages.clear()
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
-        snapshots([])
-    same((failed.value.status, *capfd.readouterr()), (support.CARGO_FAILED, "", ""))
-
-
-def test_unreadable_metadata_is_the_reads_red(
-    planted: Planted, snapshots: Snapshots, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A document that is not JSON: cargo_workspace.py's finding, status 1."""
-    planted.member("crates/ext", pgrx=True)
-    planted.packages.clear()
-    planted.metadata.write_text("not json\n", encoding="utf-8")
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
-        snapshots([])
-    out, err = capfd.readouterr()
-    same((failed.value.status, out), (1, ""))
-    same(err.splitlines()[0], "lint:pg-schema: cargo metadata did not give JSON")
-
-
-def test_an_extension_with_no_directory_is_red(
-    planted: Planted, snapshots: Snapshots
-) -> None:
-    """Cargo reports a manifest outside the workspace: no snapshot to name."""
-    planted.member("crates/ext", pgrx=True, manifest="/elsewhere/Cargo.toml")
-    status, out, err = snapshots([])
-    same((status, out), (pg_snapshots.EXIT_RED, ""))
-    same(
-        err.splitlines(),
-        [
-            (
-                "lint:pg-schema: ext@0.1.0 is a pgrx extension"
-                " cargo reports no directory for"
-            )
-        ],
-    )
-
-
-def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
-    """The command takes none: argparse's exit 2."""
-    with pytest.raises(SystemExit) as ended:
-        pg_snapshots.main(["extra"])
-    out, err = capfd.readouterr()
-    same((ended.value.code, out), (2, ""))
-    same(
-        err.splitlines()[-1],
-        "belt pg-snapshots: error: unrecognized arguments: extra",
     )
 
 

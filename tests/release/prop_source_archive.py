@@ -19,7 +19,6 @@ import io
 import tarfile
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 from hypothesis import example
@@ -27,9 +26,6 @@ from hypothesis import strategies as st
 
 from belt.release import source_archive as source
 from belt.testing.typed_hypothesis import given
-
-if TYPE_CHECKING:
-    from tests import support
 
 # The git calls one build makes.
 BUILD_CALLS = 2
@@ -74,23 +70,25 @@ def tarball() -> bytes:
 ARCHIVE = tarball()
 
 
-def fake_git() -> tuple[support.Tool, list[list[str]]]:
-    """Stand a `git` in: `ls-files` lists two files, `archive` writes one.
+class FakeGit:
+    """A stand-in `git`: `ls-files` lists two files, `archive` writes one."""
 
-    Returns:
-        The stand-in, and every `git archive` call's arguments.
+    def __init__(self) -> None:
+        """Start with no `git archive` call seen."""
+        self.calls: list[list[str]] = []
 
-    """
-    calls: list[list[str]] = []
+    def __call__(self, *args: str) -> bytes:
+        """Answer one run, keeping an `archive` call's arguments.
 
-    def git(*args: str) -> str:
+        Returns:
+            What git would print.
+
+        """
         if args[0] == "ls-files":
-            return "a\nb\n"
-        calls.append(list(args))
+            return b"a\nb\n"
+        self.calls.append(list(args))
         Path(args[args.index("-o") + 1]).write_bytes(ARCHIVE)
-        return ""
-
-    return git, calls
+        return b""
 
 
 # V: the name after the owner, one leading dot stripped.
@@ -102,7 +100,7 @@ def test_one_leading_dot_stripped(owner: str, name: str, version: str) -> None:
     """The asset, its prefix and the tag follow the stripped name."""
     shipped = name.removeprefix(".")
     base = f"{shipped}-{version}"
-    git, calls = fake_git()
+    git = FakeGit()
     with (
         tempfile.TemporaryDirectory() as tmp,
         pytest.MonkeyPatch.context() as patched,
@@ -115,7 +113,7 @@ def test_one_leading_dot_stripped(owner: str, name: str, version: str) -> None:
     want: list[str] = [f"{base}.tar.gz"]
     assert dist == want
     assert notice.startswith(f"{base}.tar.gz: "), notice
-    assert len(calls) == BUILD_CALLS
-    for call in calls:
+    assert len(git.calls) == BUILD_CALLS
+    for call in git.calls:
         assert f"--prefix={base}/" in call
         assert call[-1] == f"v{version}"
