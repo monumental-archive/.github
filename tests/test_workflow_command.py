@@ -20,14 +20,16 @@ import re
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
+
+import pytest
 
 from belt import workflow_command
 from belt.release import pgrx_images
 from tests import support
 
 if TYPE_CHECKING:
-    import pytest
+    from collections.abc import Callable
 
 CANON = support.CANON
 # Any workflow command: `::` and a command name, then `::` or the space
@@ -36,6 +38,23 @@ COMMAND = re.compile(r"::[A-Za-z][A-Za-z0-9_-]*(::| )")
 MODULE = Path("belt/workflow_command.py")
 # Directories the walk never enters: tool state, vendored trees, caches.
 SKIP = {"vendor", "testdata"}
+
+
+class Annotation(Protocol):
+    """error, warning or notice: one annotation, with its properties."""
+
+    __name__: str
+
+    def __call__(
+        self,
+        message: str,
+        *,
+        file: str | None = ...,
+        line: int | None = ...,
+        title: str | None = ...,
+    ) -> None:
+        """Print the annotation."""
+        ...
 
 
 def command_strings(source: str) -> list[int]:
@@ -98,7 +117,7 @@ def findings(root: Path) -> list[str]:
     for rel in python_files(root):
         if rel == MODULE:
             continue
-        source = (root / rel).read_text(encoding="utf-8")
+        source = (root / rel).read_text()
         out += [f"{rel}:{line}" for line in command_strings(source)]
     return out
 
@@ -126,12 +145,19 @@ def test_plain_text_is_unchanged(capfd: pytest.CaptureFixture[str]) -> None:
     assert capfd.readouterr().out == "::notice::published v1.2.3 — done\n"
 
 
+@pytest.mark.parametrize(
+    "annotate",
+    [workflow_command.error, workflow_command.warning, workflow_command.notice],
+)
 def test_properties_also_escape_colon_and_comma(
-    capfd: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str], annotate: Annotation
 ) -> None:
     """file, line and title, in that order, each value escaped."""
-    workflow_command.error("m", file="a:b,c", line=3, title="t\n%")
-    assert capfd.readouterr().out == "::error file=a%3Ab%2Cc,line=3,title=t%0A%25::m\n"
+    annotate("m", file="a:b,c", line=3, title="t\n%")
+    command = annotate.__name__
+    assert capfd.readouterr().out == (
+        f"::{command} file=a%3Ab%2Cc,line=3,title=t%0A%25::m\n"
+    )
 
 
 def test_a_masked_value_with_a_newline_is_one_line(
@@ -157,24 +183,45 @@ def test_a_group_title_is_escaped_and_closed(capfd: pytest.CaptureFixture[str]) 
     """The group title is escaped, and endgroup is the bare command."""
     workflow_command.group("log\n::error::x")
     assert capfd.readouterr().out == "::group::log%0A::error::x\n"
-    workflow_command.endgroup(stream=None)
+    workflow_command.endgroup()
     assert capfd.readouterr().out == "::endgroup::\n"
 
 
-def test_group_then_endgroup_in_process(capfd: pytest.CaptureFixture[str]) -> None:
-    """Called directly, the two write the group's start and its end."""
-    workflow_command.group("npm debug log\n::error::x")
-    workflow_command.endgroup()
-    out = capfd.readouterr().out
-    assert out == "::group::npm debug log%0A::error::x\n::endgroup::\n"
+# Each command, written to the stream it was handed, and its line.
+LINES = {
+    "error": "::error::x\n",
+    "warning": "::warning::x\n",
+    "notice": "::notice::x\n",
+    "mask": "::add-mask::x\n",
+    "group": "::group::x\n",
+    "endgroup": "::endgroup::\n",
+}
 
 
-def test_the_stream_is_the_callers(capfd: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("command", LINES)
+def test_the_stream_is_the_callers(
+    capfd: pytest.CaptureFixture[str], command: str
+) -> None:
     """stream= takes the line, and stdout gets nothing."""
     err = io.StringIO()
-    workflow_command.notice("x", stream=err)
+    writers: dict[str, Callable[[], None]] = {
+        "error": lambda: workflow_command.error("x", stream=err),
+        "warning": lambda: workflow_command.warning("x", stream=err),
+        "notice": lambda: workflow_command.notice("x", stream=err),
+        "mask": lambda: workflow_command.mask("x", stream=err),
+        "group": lambda: workflow_command.group("x", stream=err),
+        "endgroup": lambda: workflow_command.endgroup(stream=err),
+    }
+    writers[command]()
     assert not capfd.readouterr().out
-    assert err.getvalue() == "::notice::x\n"
+    assert err.getvalue() == LINES[command]
+
+
+def test_each_line_is_flushed(flushed: Callable[[], support.Flushed]) -> None:
+    """A command reaches the log before anything the step prints after it."""
+    out = flushed()
+    workflow_command.notice("x")
+    assert out.at == ["::notice::x\n"]
 
 
 # #1660's helper row: pgrx_images quotes the major it was given.
@@ -187,7 +234,7 @@ def test_the_refusal_is_one_line(
     """
     with tempfile.TemporaryDirectory() as tmp:
         table = Path(tmp) / "pgrx-base-images.toml"
-        table.write_text("[build]\n", "utf-8")
+        table.write_text("[build]\n")
         monkeypatch.setenv("MISE_TASK_NAME", "")
         monkeypatch.setenv("ORG_FINDINGS", "")
         monkeypatch.setattr(sys, "argv", ["pgrx_images.py"])

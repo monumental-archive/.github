@@ -24,33 +24,13 @@ with the sentence the lint prints.
 
 import argparse
 import os
-import subprocess
 from pathlib import Path
 
 from belt import tracked, vex_one_per_merge, workflow_command
-from belt.vex_one_per_merge import DECISIONS, GIT
+from belt.vex_one_per_merge import DECISIONS
 
 NO_RANGE = "no changed statements"
 NO_STATE = "security/vex/ holds no decisions"
-
-
-def is_commit(revision: str) -> bool:
-    """Say whether the revision names a commit in this repository.
-
-    Returns:
-        True for a commit git holds.
-
-    """
-    if not revision:
-        return False
-    return (
-        subprocess.run(
-            [GIT, "cat-file", "-e", f"{revision}^{{commit}}"],
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    )
 
 
 class Args(argparse.Namespace):
@@ -71,12 +51,15 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt vex-decisions", description=__doc__.splitlines()[0]
     )
-    parser.add_argument("--before", default="", help="the push's before-sha")
+    parser.add_argument("--before", required=True, help="the push's before-sha")
     parser.add_argument("--store", required=True, help="the attestation store")
     parser.add_argument("out", type=Path, help="the file stele's arguments go to")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
     args.out.write_bytes(b"")
-    if is_commit(args.before):
+    if vex_one_per_merge.is_commit(args.before):
         mode: list[str] = []
         none = NO_RANGE
         files = vex_one_per_merge.changed(f"{args.before}..")

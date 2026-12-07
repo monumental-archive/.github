@@ -21,6 +21,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,21 +29,20 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import shard, typed_std
+from belt import decoded, shard, typed_std
 from belt import typescript_properties as tp
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests import support
 
 # The restated settings the rows plant: every kind, then one file's.
 RESTATED_IN_ALL = 7
 RESTATED_IN_ONE = 3
 # A shell's status for a child killed by SIGTERM.
 TERMINATED = 143
-
-GIT = support.tool("git")
 
 GATE = "gate"
 AUDIT = "audit"
@@ -80,7 +80,8 @@ test("one", () => {
 # STUB_SIGNAL has it die by SIGTERM, and STUB_NO_REPORT writes no
 # report. Asked to `list`, it answers with
 # STUB_COLLECTS, the repository's own collection; STUB_LISTING is a
-# listing written as it is, and STUB_UNLISTED writes none.
+# listing written as it is, STUB_UNLISTED writes none, and
+# STUB_LIST_STDERR has it warn on stderr in bytes that are not UTF-8.
 STUB = """\
 #!/usr/bin/env bash
 out="${STUB_OUT:?}"
@@ -100,6 +101,7 @@ if [[ $1 == list ]]; then
   elif [[ -z ${STUB_UNLISTED:-} ]]; then
     echo "[${entries}]" > "${listing:?}"
   fi
+  [[ -z ${STUB_LIST_STDERR:-} ]] || printf 'warn \\377\\n' >&2
   echo "listed"
   exit "${STUB_LIST_EXIT:-0}"
 fi
@@ -150,19 +152,21 @@ STEERING = (
 
 def plant(root: Path, files: dict[str, str], *, runner: bool, env: support.Env) -> None:
     """Make `root` a git tree tracking `files`, with the stub installed."""
-    subprocess.run([GIT, "init", "-q", str(root)], check=True, env=env(**GIT_ISOLATED))
+    subprocess.run(
+        ["git", "init", "-q", str(root)], check=True, env=env(**GIT_ISOLATED)
+    )
     for name, text in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
     if files:
         subprocess.run(
-            [GIT, "-C", str(root), "add", "-A"], check=True, env=env(**GIT_ISOLATED)
+            ["git", "-C", str(root), "add", "-A"], check=True, env=env(**GIT_ISOLATED)
         )
     if runner:
         stub = root / "node_modules" / ".bin" / "vitest"
         stub.parent.mkdir(parents=True)
-        stub.write_text(STUB, encoding="utf-8")
+        stub.write_text(STUB)
         stub.chmod(0o755)
 
 
@@ -272,17 +276,17 @@ def leg(
             monkeypatch.delenv(name)
         argv = out / "argv"
         seed, runs_ = (
-            (out / "env").read_text("utf-8").split() if argv.exists() else (None, None)
+            (out / "env").read_text().split() if argv.exists() else (None, None)
         )
         return Ran(
             returncode=status,
             stdout=stdout,
             stderr=stderr,
             root=str(root.resolve()),
-            argv=argv.read_text("utf-8").splitlines() if argv.exists() else None,
+            argv=argv.read_text().splitlines() if argv.exists() else None,
             seed=seed,
             runs=runs_,
-            wrapper=(out / "wrapper").read_text("utf-8") if argv.exists() else None,
+            wrapper=(out / "wrapper").read_text() if argv.exists() else None,
         )
 
     make_env = env
@@ -318,7 +322,6 @@ def test_no_lockfile_skips_clean_by_name_in_the_task_file(
         env=env(ORG_PYTHON_UNSET="unset", ORG_PYTHON="/nonexistent") | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout == f"{task}: no fast-check in a tracked lockfile, skipped\n"
@@ -367,10 +370,11 @@ def test_no_vitest_in_the_lockfile_is_red(leg: Leg) -> None:
     """fast-check locked, vitest not: red, named."""
     done = leg(GATE, {"pnpm-lock.yaml": LOCK_FC_ONLY, "a.prop.test.ts": PROPERTY})
     assert done.returncode == 1
-    assert (
+    assert done.stderr == (
         "test:typescript-properties: *.prop.test.* tracked but the lockfile pins"
-        " no vitest"
-    ) in done.stderr
+        " no vitest —\n"
+        "  the leg runs properties with the repository's own vitest (#1549)\n"
+    )
 
 
 def test_vitest_not_installed_is_red(leg: Leg) -> None:
@@ -379,9 +383,10 @@ def test_vitest_not_installed_is_red(leg: Leg) -> None:
         GATE, {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY}, runner=False
     )
     assert done.returncode == 1
-    assert (
+    assert done.stderr == (
         "test:typescript-properties: vitest is in the lockfile but not installed"
-        in done.stderr
+        " — install from the\n"
+        "  lockfile first (pnpm install --frozen-lockfile, or npm ci)\n"
     )
 
 
@@ -422,6 +427,10 @@ def test_the_runner_gets_the_fixed_seed_and_only_property_files(leg: Leg) -> Non
     assert argv[4].endswith("/org-property.config.mts"), argv
     filters: list[str] = ["src/a.prop.test.ts", "src/b.prop.test.tsx"]
     assert args_after_config(argv) == filters
+    asked = (Path(done.root).parent / "out" / "list-argv").read_text().splitlines()
+    assert asked[:2] == ["list", "--filesOnly"]
+    assert re.fullmatch(r"--json=.*/collected\.json", asked[2]), asked
+    assert asked[3:] == ["--root", done.root]
     assert done.stdout == (
         "test:typescript-properties: seed 1336, 200 runs per property,"
         " vitest.config.ts\n"
@@ -532,14 +541,29 @@ def test_a_config_collecting_a_property_is_red_by_name(leg: Leg) -> None:
     assert done.argv is None, "nothing may run before the refusal"
 
 
-def test_a_listing_that_fails_is_red(leg: Leg) -> None:
-    """Refuse when vitest cannot resolve the repo's config: red, its output kept."""
-    done = leg(GATE, GATE_FILES, env={"STUB_LIST_EXIT": "1"})
+def test_a_collected_property_with_no_config_names_one_to_write(leg: Leg) -> None:
+    """No vitest config tracked: the remedy names the file to create."""
+    files = {k: v for k, v in GATE_FILES.items() if k != "vitest.config.ts"}
+    done = leg(GATE, files, env={"STUB_COLLECTS": "src/a.prop.test.ts"})
     assert done.returncode == 1
     assert (
-        "test:typescript-properties: vitest could not list the files the"
-        " repository's own config collects:\n  listed\n"
+        "  add the property pattern to test.exclude in a vitest.config.ts,"
+        " beside vitest's\n"
     ) in done.stderr
+
+
+def test_a_listing_that_fails_is_red(leg: Leg) -> None:
+    """Refuse when vitest cannot resolve the repo's config: red, its output kept.
+
+    Its standard error is kept too, in its place, and bytes that are not
+    UTF-8 are replaced rather than ending the leg.
+    """
+    done = leg(GATE, GATE_FILES, env={"STUB_LIST_EXIT": "1", "STUB_LIST_STDERR": "1"})
+    assert done.returncode == 1
+    assert done.stderr == (
+        "test:typescript-properties: vitest could not list the files the"
+        " repository's own config collects:\n  warn \ufffd\n  listed\n"
+    )
 
 
 def test_the_audit_does_not_ask(leg: Leg) -> None:
@@ -602,11 +626,11 @@ def test_the_staged_wrapper_seeds_projects_and_does_not_refuse() -> None:
     """No refusal for test.projects; the onInit reporter is there."""
     with tempfile.TemporaryDirectory() as scratch:
         config = Path(scratch, "vitest.config.ts")
-        config.write_text(PROJECTS_CONFIG, encoding="utf-8")
+        config.write_text(PROJECTS_CONFIG)
         staged = Path(scratch, "staged")
         staged.mkdir()
         tp.stage(staged, str(config), ["tests/unit/h.prop.test.ts"])
-        wrapper = (staged / "org-property.config.mts").read_text("utf-8")
+        wrapper = (staged / "org-property.config.mts").read_text()
     assert "throw" not in wrapper
     assert "does not inherit the root setupFiles the belt" not in wrapper
     assert "onInit(vitest: any) {" in wrapper
@@ -665,9 +689,10 @@ def test_a_failure_says_where_the_example_lands(leg: Leg) -> None:
     """Red at a seed: the seed and the remedy, on stderr."""
     done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "7", "STUB_EXIT": "1"})
     assert done.returncode == 1
-    assert (
+    assert done.stderr == (
         "audit:typescript-properties: seed 7 — commit each counterexample above"
-        in done.stderr
+        " as a fixed\n"
+        "  example of its property, with its fix, and the gate replays it\n"
     )
 
 
@@ -708,7 +733,7 @@ def judge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Judge:
         for name, text in files.items():
             path = tmp_path / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         found = tp.lint_findings(list(files))
         return (1 if found else 0), "".join(f"{line}\n" for line in found)
 
@@ -858,6 +883,18 @@ def test_clean_files_pass_and_text_is_not_an_import(leg: Leg) -> None:
     assert done.stdout == "lint:typescript-properties: 2 file(s) clean\n"
 
 
+def test_a_finding_reds_the_lint_by_name(leg: Leg) -> None:
+    """Each finding under the one sentence, exit 1."""
+    done = lint({"b.ts": 'import fc from "fast-check";\n'}, leg=leg)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr == (
+        "lint:typescript-properties: properties live in *.prop.test.* files and"
+        " take the belt's bounds:\n"
+        "  b.ts:1: imports fast-check but is not a *.prop.test.{ts,tsx,mts,cts}"
+        " file\n"
+    )
+
+
 def test_vendored_code_is_not_the_repository_s(leg: Leg) -> None:
     """vendor/ is upstream's code (the belt's walk rule)."""
     done = lint({"vendor/x.ts": 'import fc from "fast-check";\n'}, leg=leg)
@@ -878,6 +915,16 @@ def test_strings_and_comments_blank_with_offsets_kept() -> None:
         ("a(1) /* open", "a(1)        "),
         ('a("open\nb()', 'a("    \nb()'),
         ("{ x } }", "{ x } }"),
+        ('a("", 1)', 'a("", 1)'),
+        ('a("\\"", 1)', 'a("  ", 1)'),
+        ('a("open', 'a("    '),
+        ('"ab\\', '"   '),
+        ("`ab\\", "`   "),
+        ("// x\ny\nz", "    \ny\nz"),
+        ("a(1) // open", "a(1)        "),
+        ("/*/ x */ y", "         y"),
+        ("`a${'x'}b`", "` ${' '} `"),
+        ("`a`'b'", "` `' '"),
     )
     for text, want in rows:
         assert tp.masked(text) == want
@@ -893,7 +940,7 @@ def test_an_unclosed_call_and_a_bare_chain_still_read() -> None:
 def test_a_missing_seeded_list_is_red(tmp_path: Path) -> None:
     """Refuse a report with no seeded list to read: red, named."""
     report = tmp_path / "report.json"
-    report.write_text('{"testResults": []}', encoding="utf-8")
+    report.write_text('{"testResults": []}')
     gone = tmp_path / "seeded"
     got = tp.unproven(report, gone, ["a.prop.test.ts"])
     want: list[str] = [f"no seeded list at {gone} (FileNotFoundError)"]
@@ -915,9 +962,9 @@ def test_a_report_of_the_wrong_shape(tmp_path: Path) -> None:
     )
     report = tmp_path / "report.json"
     seeded = tmp_path / "seeded"
-    seeded.write_text("", encoding="utf-8")
+    seeded.write_text("")
     for text, why in rows:
-        report.write_text(text, encoding="utf-8")
+        report.write_text(text)
         got = tp.unproven(report, seeded, ["a.prop.test.ts"])
         want: list[str] = [f"no vitest JSON report at {report} ({why})"]
         assert want == got
@@ -1002,6 +1049,17 @@ def test_two_shards_hold_every_file_once(
             "x: shard 1/2, 2 of 3 file(s)\n",
             "x: shard 2/2, 1 of 3 file(s)\n",
         ]
+        named = {
+            (
+                decoded.as_str(body.get("runner"), "runner"),
+                decoded.as_str(body.get("scope"), "scope"),
+            )
+            for body in (
+                decoded.as_object(decoded.load_json(r.read_bytes()), r.name)
+                for r in Path(reports).iterdir()
+            )
+        }
+        assert named == {("typescript-properties", "")}
         none: list[str] = []
         got = shard.union(shard.load(Path(reports)), {"test:typescript-properties": 2})
         assert none == got
@@ -1082,7 +1140,7 @@ def test_the_lockfiles_name_what_they_carry(
     paths = []
     for at, text in enumerate(locks):
         path = tmp_path / f"lock{at}.yaml"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         paths.append(str(path))
     assert want == tp.carried(paths)
 
@@ -1106,6 +1164,22 @@ def test_a_file_the_lint_cannot_read_is_named(
     assert want == tp.lint_findings(["a.ts"])
 
 
+def test_the_lint_goes_on_past_a_file_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A spaced `vi . setConfig(` after an unreadable file is still named."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "b.prop.test.ts").write_text("vi . setConfig({});\n")
+    want: list[str] = [
+        "a.ts: cannot be read (FileNotFoundError)",
+        (
+            "b.prop.test.ts:1: restates vi.setConfig(); the belt's seed, run count"
+            " and time bound own every property"
+        ),
+    ]
+    assert want == tp.lint_findings(["a.ts", "b.prop.test.ts"])
+
+
 def test_a_curried_test_with_no_second_call_is_read_as_one() -> None:
     """`test.prop(...)` with no call after it: its own arguments, no more."""
     code = tp.masked("test.prop([fc.nat()]);\n")
@@ -1122,17 +1196,30 @@ def test_a_nested_group_is_one_argument() -> None:
     assert tp.arguments_of("(a(b), c)", 0) == ([(1, 5), (6, 8)], 9)
 
 
+def test_only_brackets_and_commas_split_a_group() -> None:
+    """Letters, whatever their case, are an argument's text."""
+    assert tp.arguments_of("(X, b)", 0) == ([(1, 2), (3, 5)], 6)
+
+
+def test_a_timeout_on_its_own_line_is_named_there() -> None:
+    """The finding's line is the timeout's, not the comma's before it."""
+    found = tp.time_bounds("a.prop.test.ts", 'test("x", f,\n  5000);\n')
+    assert found == [
+        (
+            "a.prop.test.ts:2: restates a per-test timeout (test()'s third"
+            " argument); the belt's seed, run count and time bound own every"
+            " property"
+        )
+    ]
+
+
 @pytest.mark.parametrize(
-    ("config", "imports", "expression"),
-    [
-        ("vitest.config.mts", "import * as repo from ", "repo.default"),
-        (None, "// The repository has no vitest config.", "{}"),
-    ],
+    ("config", "expression"),
+    [("vitest.config.mts", "repo.default"), (None, "{}")],
     ids=["a config", "no config"],
 )
 def test_the_stage_writes_the_wrapper_and_the_setup(
     config: str | None,
-    imports: str,
     expression: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1142,15 +1229,72 @@ def test_the_stage_writes_the_wrapper_and_the_setup(
     staged: list[str] = ["a.prop.test.ts", "b.prop.test.ts"]
     written = tp.stage(tmp_path, config, staged)
     assert written == tmp_path / "org-property.config.mts"
-    wrapper = written.read_text(encoding="utf-8")
-    assert imports in wrapper
-    assert expression in wrapper
-    assert json.dumps(staged) in wrapper
-    assert json.dumps(str(tmp_path / "org-property-setup.mts")) in wrapper
-    setup = (tmp_path / "org-property-setup.mts").read_text(encoding="utf-8")
-    assert setup == tp.SETUP
-    if config:
-        assert json.dumps(str(tmp_path / config)) in wrapper
+    lines = written.read_text().splitlines()
+    assert lines[1] == (
+        f"import * as repo from {json.dumps(str(tmp_path / config))};"
+        if config
+        else "// The repository has no vitest config."
+    )
+    assert f"  let config: any = {expression};" in lines
+    assert f"const files = {json.dumps(staged)};" in lines
+    setup = tmp_path / "org-property-setup.mts"
+    assert f"const setup = {json.dumps(str(setup))};" in lines
+    assert setup.read_text() == tp.SETUP
+
+
+def test_a_report_entry_with_no_name_is_no_file_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing or empty name is skipped, and the entries after it are read."""
+    monkeypatch.chdir(tmp_path)
+    report = {
+        "testResults": [
+            {"assertionResults": [{}]},
+            {"name": "", "assertionResults": [{}]},
+            {"name": "a.prop.test.ts", "assertionResults": [{}, {}]},
+        ]
+    }
+    want = {str(tmp_path / "a.prop.test.ts"): 2}
+    assert want == tp.report_runs(report)
+
+
+def test_the_header_is_flushed_before_vitest_runs(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """The run's line reaches the log ahead of anything vitest prints."""
+    root = tmp_path / "repo"
+    plant(root, {}, runner=True, env=env)
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("STUB_OUT", str(tmp_path))
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    vitest = root / tp.RUNNER
+    wrapper = tp.stage(scratch, None, [])
+    out = flushed()
+    ran = tp.Ran("x", "1", 2, None, vitest, wrapper, scratch, [])
+    assert tp.held(ran, audit=False) == 0
+    assert out.at[0] == "x: seed 1, 2 runs per property, no vitest config\n"
+
+
+def test_help_names_the_command_and_its_profiles(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        tp.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt typescript-properties [-h] {audit,gate,lint}",
+        "",
+        "A repository's fast-check properties, under the belt's seed (#1549).",
+    ]
 
 
 REPORT = '{"testResults": [{"name": "a.prop.test.ts", "assertionResults": [1]}]}'
@@ -1179,8 +1323,8 @@ def test_unproven_holds_every_file_to_a_seeded_run(
 ) -> None:
     """Each property file ran a test, under the seed; a blank line is no file."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "report.json").write_text(report, encoding="utf-8")
-    (tmp_path / "seeded").write_text(seeded, encoding="utf-8")
+    (tmp_path / "report.json").write_text(report)
+    (tmp_path / "seeded").write_text(seeded)
     got = tp.unproven(tmp_path / "report.json", tmp_path / "seeded", ["a.prop.test.ts"])
     assert want == got
 
@@ -1208,7 +1352,7 @@ def test_leaked_names_each_property_file_the_repository_runs(
 ) -> None:
     """A property file the repository's own vitest collects is named."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "list.json").write_text(listing, encoding="utf-8")
+    (tmp_path / "list.json").write_text(listing)
     got = tp.leaked(Path("list.json"), ["a.prop.test.ts", "b.prop.test.ts"])
     assert want == got
 
