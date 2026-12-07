@@ -198,18 +198,18 @@ def runs(path: Path) -> Iterator[Run]:
     This is the one reader of `run:` values: shfmt, shellcheck and the
     line ceiling all see the values it finds, and no others. It is
     `workflow_yaml.runs()` (#1846), one record per value, whatever its
-    style and wherever it sits; a file yq cannot parse is a ValueError
-    naming it.
+    style and wherever it sits. A file that is not UTF-8, or that yq
+    cannot parse, is a ValueError naming it, once.
 
     Yields:
         One Run per non-empty value, whatever its interpreter.
 
     Raises:
-        ValueError: yq cannot read the file; the text names it.
+        ValueError: the file does not read; the text names it.
 
     """
-    lines = decoded.load_text(path.read_bytes()).split("\n")
     try:
+        lines = decoded.load_text(path.read_bytes()).split("\n")
         values = workflow_yaml.runs(path)
     except ValueError as err:
         if str(err).startswith(f"{path}:"):
@@ -327,8 +327,10 @@ def rewrite(path: Path) -> int:
         The number of blocks rewritten.
 
     """
+    # The values first: `runs` refuses a file that does not read, by name.
+    found = list(linted(path))
     lines = decoded.load_text(path.read_bytes()).split("\n")
-    changed, lines = rewritten(lines, list(linted(path)), shfmt)
+    changed, lines = rewritten(lines, found, shfmt)
     if changed:
         path.write_text("\n".join(lines))
     return changed

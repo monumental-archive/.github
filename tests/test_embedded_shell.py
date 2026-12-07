@@ -2936,3 +2936,52 @@ def test_a_task_file_that_does_not_read_is_not_its_configs_refusal(
     with pytest.raises(decoded.UndecodableError) as refused:
         es.task_files([str(tasks_state.cfg)])
     assert str(refused.value) == f"not UTF-8: byte {len(OPENING)} cannot be decoded"
+
+
+# A workflow that is not UTF-8 is refused by name, once, by each handler
+# that reads it: the lint, the ceiling and the rewrite.
+NOT_UTF8 = workflow("- run: echo a\n").encode() + b"      - run: echo \xff\n"
+
+
+def test_the_lint_names_a_workflow_that_is_not_utf8(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The file, then the loaders' refusal, and the count."""
+    path = tmp_path / "w.yml"
+    path.write_bytes(NOT_UTF8)
+    assert es.main(["--no-format", "--no-lint", str(path)]) == 1
+    at = len(NOT_UTF8) - 2
+    assert capfd.readouterr().err.splitlines()[0] == (
+        f"{TASK}: {path}: not UTF-8: byte {at} cannot be decoded"
+    )
+
+
+def test_the_ceiling_names_a_workflow_that_is_not_utf8(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The refusal of a file whose blocks were not weighed names it."""
+    path = tmp_path / "w.yml"
+    path.write_bytes(NOT_UTF8)
+    monkeypatch.setenv("MISE_TASK_NAME", "lint:workflow-shell")
+    assert es.ceiling([str(path)], tmp_path / "debt.txt", write=False) == 1
+    at = len(NOT_UTF8) - 2
+    assert capfd.readouterr().err.splitlines()[0] == (
+        f"lint:workflow-shell: {path}: not UTF-8: byte {at} cannot be decoded"
+    )
+
+
+def test_the_rewrite_names_a_workflow_that_is_not_utf8(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--write` refuses it by name and leaves it as it was."""
+    path = tmp_path / "w.yml"
+    path.write_bytes(NOT_UTF8)
+    assert es.main(["--write", str(path)]) == 1
+    at = len(NOT_UTF8) - 2
+    assert capfd.readouterr() == (
+        "",
+        f"{TASK}: {path}: not UTF-8: byte {at} cannot be decoded\n",
+    )
+    assert path.read_bytes() == NOT_UTF8
