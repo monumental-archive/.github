@@ -151,7 +151,7 @@ def rust_env(label: str) -> dict[str, str]:
 
     """
     try:
-        document = cargo_workspace.workspace("cargo")
+        document = cargo_workspace.workspace()
     except OSError as err:
         sys.stderr.write(f"cargo: {err}\n")
         raise RustEnvError from err

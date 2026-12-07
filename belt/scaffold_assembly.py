@@ -254,7 +254,7 @@ class Inner:
             Every task name, hidden ones included, sorted.
 
         """
-        return sorted(mise_tasks.tasks("mise", cwd=self.tree, env=self.env))
+        return sorted(mise_tasks.tasks(cwd=self.tree, env=self.env))
 
     def run(self, task: str) -> bool:
         """Run one task in the assembled repository.

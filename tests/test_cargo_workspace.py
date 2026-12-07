@@ -1,12 +1,13 @@
 """Table tests for belt/cargo_workspace.py, the belt's one read of the workspace.
 
 One row per branch of `workspace` (#2455): cargo exits non-zero; cargo
-prints what is not JSON, or JSON that is no object (#2444); and the
-read that succeeds, its `where` on cargo's argv, its `cwd` and `env`
-cargo's own. cargo is a stub that logs its argv and directory and
-prints the row's answer.
+prints what is not JSON, or JSON that is no object (#2444); the read
+that succeeds, its `where` on cargo's argv, its `cwd` and `env` cargo's
+own; and no cargo on PATH. cargo is a stub, first on PATH, that logs
+its argv and directory and prints the row's answer.
 """
 
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -32,7 +33,7 @@ exit "${PLANT_STATUS:-0}"
 def cargo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]
 ) -> Path:
-    """Plant the stub cargo, logging beside it, as the task runs it.
+    """Plant the stub cargo first on PATH, logging beside it, as the task runs it.
 
     Returns:
         The stub's path.
@@ -42,6 +43,7 @@ def cargo(
     stub = tmp_path / "cargo"
     stub.write_text(CARGO)
     stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("PLANT_LOG", str(tmp_path / "log"))
     monkeypatch.setenv("PLANT_OUT", '{"workspace_root": "/w"}')
     return stub
@@ -57,24 +59,26 @@ def logged(cargo: Path) -> list[str]:
     return (cargo.parent / "log").read_text().splitlines()
 
 
+@pytest.mark.usefixtures("cargo")
 def test_a_failed_cargo_is_its_status(
-    cargo: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Cargo's own status, and no finding: cargo said why on its stderr."""
     monkeypatch.setenv("PLANT_STATUS", str(FAILED))
     with pytest.raises(cargo_workspace.WorkspaceError) as failed:
-        cargo_workspace.workspace(str(cargo))
+        cargo_workspace.workspace()
     assert failed.value.status == FAILED
     assert not capfd.readouterr().err
 
 
+@pytest.mark.usefixtures("cargo")
 def test_output_that_is_not_json_is_1_after_the_finding(
-    cargo: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Never a workspace with no crates: 1, the finding naming the loader's text."""
     monkeypatch.setenv("PLANT_OUT", "{")
     with pytest.raises(cargo_workspace.WorkspaceError) as refused:
-        cargo_workspace.workspace(str(cargo))
+        cargo_workspace.workspace()
     assert refused.value.status == 1
     head, detail, *rest = capfd.readouterr().err.splitlines()
     assert head == f"{TASK}: cargo metadata did not give JSON"
@@ -84,20 +88,21 @@ def test_output_that_is_not_json_is_1_after_the_finding(
     assert not rest
 
 
+@pytest.mark.usefixtures("cargo")
 def test_output_that_is_no_object_is_1_after_the_finding(
-    cargo: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`[]` names no workspace, and never reads as one with no crates (#1555)."""
     monkeypatch.setenv("PLANT_OUT", "[]")
     with pytest.raises(cargo_workspace.WorkspaceError) as refused:
-        cargo_workspace.workspace(str(cargo))
+        cargo_workspace.workspace()
     assert refused.value.status == 1
     assert capfd.readouterr().err == f"{TASK}: cargo metadata is not a JSON object\n"
 
 
 def test_where_reaches_cargos_argv(cargo: Path) -> None:
     """The one command line, `where` after it; the document decoded."""
-    got = cargo_workspace.workspace(str(cargo), ("--manifest-path", "fuzz/Cargo.toml"))
+    got = cargo_workspace.workspace(("--manifest-path", "fuzz/Cargo.toml"))
     assert got == {"workspace_root": "/w"}
     argv, _, _ = logged(cargo)[0].split("|")
     assert argv == (
@@ -109,8 +114,23 @@ def test_cwd_and_env_are_cargos(cargo: Path, tmp_path: Path) -> None:
     """Cargo runs where it is told, under the environment it is given."""
     there = tmp_path / "there"
     there.mkdir()
-    env = {"PLANT_LOG": str(tmp_path / "log"), "PLANT_OUT": "{}", "PLANT_SEEN": "y"}
-    assert cargo_workspace.workspace(str(cargo), cwd=there, env=env) == {}
+    env = {
+        "PATH": os.environ["PATH"],
+        "PLANT_LOG": str(tmp_path / "log"),
+        "PLANT_OUT": "{}",
+        "PLANT_SEEN": "y",
+    }
+    assert cargo_workspace.workspace(cwd=there, env=env) == {}
     _, directory, seen = logged(cargo)[0].split("|")
     assert Path(directory).resolve() == there.resolve()
     assert seen == "y"
+
+
+def test_no_cargo_on_path_is_not_started(
+    cargo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A PATH that holds no cargo: the start fails naming it, and nothing ran."""
+    monkeypatch.setenv("PATH", str(cargo.parent / "none"))
+    with pytest.raises(FileNotFoundError, match=r": 'cargo'$"):
+        cargo_workspace.workspace()
+    assert not (cargo.parent / "log").exists()

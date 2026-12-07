@@ -669,11 +669,32 @@ def report(verdict: Verdict, named: tuple[int, int]) -> int:
     return 0
 
 
+def listing(flags: list[str], env: Mapping[str, str]) -> list[str]:
+    """List the mutants cargo-mutants would run under `flags`.
+
+    Returns:
+        Each mutant's name.
+
+    Raises:
+        StoppedError: cargo-mutants failed, its own words above.
+
+    """
+    sys.stdout.flush()
+    done = subprocess.run(
+        ["cargo", "mutants", "--list", *flags],
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    if done.returncode != 0:
+        raise StoppedError
+    return mutant_names(done.stdout)
+
+
 @dataclass
 class Leg:
     """One shard's runs of cargo-mutants, and the log of them in order."""
 
-    cargo: str
     named: tuple[int, int]
     excludes: list[str]
     scratch: Path
@@ -693,38 +714,17 @@ class Leg:
         k, n = self.named
         return f", shard {k}/{n}" if n > 1 else ""
 
-    def listing(self, flags: list[str], env: Mapping[str, str]) -> list[str]:
-        """List the mutants cargo-mutants would run under `flags`.
-
-        Returns:
-            Each mutant's name.
-
-        Raises:
-            StoppedError: cargo-mutants failed, its own words above.
-
-        """
-        sys.stdout.flush()
-        done = subprocess.run(
-            [self.cargo, "mutants", "--list", *flags],
-            stdout=subprocess.PIPE,
-            text=True,
-            env=env,
-        )
-        if done.returncode != 0:
-            raise StoppedError
-        return mutant_names(done.stdout)
-
     def mutate(self, name: str, flags: list[str], env: Mapping[str, str]) -> None:
         """List one run's mutants, say what it mutates, and run it.
 
         The records' exclusions cut every listing but the `--no-config`
         one, which is the population they are counted and held against.
         """
-        names = self.listing(["--no-config", *flags], env)
-        listed = len(self.listing([*self.excludes, *flags], env))
+        names = listing(["--no-config", *flags], env)
+        listed = len(listing([*self.excludes, *flags], env))
         here = listed
         if self.sharding:
-            here = len(self.listing([*self.sharding, *self.excludes, *flags], env))
+            here = len(listing([*self.sharding, *self.excludes, *flags], env))
         plan = Plan(len(names), listed, here)
         print(
             f"{LABEL}: mutating {name}{self.where}"
@@ -741,7 +741,7 @@ class Leg:
         sys.stdout.flush()
         status = subprocess.run(
             [
-                self.cargo,
+                "cargo",
                 "mutants",
                 "--output",
                 str(out),
@@ -864,18 +864,14 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
         extensions(leg, document, pgrx, provisioned=provisioned)
 
 
-def tools() -> str:
+def tools() -> None:
     """Find cargo and cargo-mutants.
-
-    Returns:
-        cargo.
 
     Raises:
         StoppedError: either is missing, with its remedy.
 
     """
-    cargo = shutil.which("cargo")
-    if cargo is None:
+    if shutil.which("cargo") is None:
         findings.finding(
             LANGUAGE, f"{ADOPTION} present but cargo missing — pin rust in mise.toml"
         )
@@ -887,7 +883,6 @@ def tools() -> str:
             ["  mise install cargo:cargo-mutants"],
         )
         raise StoppedError
-    return cargo
 
 
 def mutate_all(named: tuple[int, int], found: Sequence[Record]) -> Verdict:
@@ -899,12 +894,12 @@ def mutate_all(named: tuple[int, int], found: Sequence[Record]) -> Verdict:
         The verdict, judged while the runs' outputs still exist.
 
     """
-    cargo = tools()
+    tools()
     sys.stdout.flush()
-    document = cargo_workspace.workspace(cargo)
+    document = cargo_workspace.workspace()
     excludes = [flag for r in found for flag in ("--exclude-re", r.pattern)]
     with tempfile.TemporaryDirectory() as scratch:
-        leg = Leg(cargo, named, excludes, Path(scratch))
+        leg = Leg(named, excludes, Path(scratch))
         mutated(leg, document)
         return judge(leg.log, found)
 

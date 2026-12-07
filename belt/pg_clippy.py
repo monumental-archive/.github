@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 
 def derive(
-    cargo: str, where: Sequence[str]
+    where: Sequence[str],
 ) -> tuple[int, list[tuple[Crate, int]], list[int]]:
     """Derive one workspace's extensions, each at its highest major.
 
@@ -59,13 +59,13 @@ def derive(
         The status, `(crate, major)` per extension, and the majors.
 
     """
-    status = rust_task.run([cargo, "fetch", "--locked", *where])
+    status = rust_task.run(["cargo", "fetch", "--locked", *where])
     if status != 0:
         return status, [], []
     # Every workspace is linted past a red one, a workspace cargo cannot
     # read among them: its status, and the next.
     try:
-        found = rust_task.surface(cargo, where)
+        found = rust_task.surface(where)
     except cargo_workspace.WorkspaceError as failed:
         return failed.status, [], []
     pairs, majors = rust_task.pgrx_pairs(found)
@@ -79,7 +79,7 @@ class Linted(NamedTuple):
     extensions: int = 0
 
 
-def workspace(cargo: str, root: str) -> Linted:
+def workspace(root: str) -> Linted:
     """Lint each pgrx extension of one workspace at its highest major.
 
     `root` is the workspace's root manifest, handed to every cargo
@@ -90,7 +90,7 @@ def workspace(cargo: str, root: str) -> Linted:
 
     """
     where = ("--manifest-path", root)
-    status, pairs, majors = derive(cargo, where)
+    status, pairs, majors = derive(where)
     if status != 0 or not pairs:
         return Linted(status)
     # clippy is a rustup COMPONENT of the repo's own pin, asserted with a
@@ -109,11 +109,10 @@ def workspace(cargo: str, root: str) -> Linted:
     status, prepared = rust_task.register(majors)
     if status != 0:
         return Linted(status)
-    return lint_each(cargo, root, pairs, prepared)
+    return lint_each(root, pairs, prepared)
 
 
 def lint_each(
-    cargo: str,
     root: str,
     pairs: list[tuple[Crate, int]],
     prepared: Mapping[str, str],
@@ -138,7 +137,7 @@ def lint_each(
         status = rust_task.at_major(
             str(major),
             [
-                cargo,
+                "cargo",
                 "clippy",
                 "-p",
                 crate.spec,
@@ -171,8 +170,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt pg-clippy", description="Run the task's body"
     ).parse_args(argv)
-    cargo = shutil.which("cargo")
-    if cargo is None:
+    if shutil.which("cargo") is None:
         findings.finding("", rust_task.NO_CARGO)
         return 1
     trees = rust_workspaces.resolved()
@@ -180,7 +178,7 @@ def main(argv: list[str]) -> int:
         return 1
     # EVERY WORKSPACE IN THE TREE (#2004), each run even when an earlier
     # one is red; the task exits with the last red status.
-    passes = [workspace(cargo, root) for root in trees]
+    passes = [workspace(root) for root in trees]
     status = 0
     for done in passes:
         status = done.status or status
