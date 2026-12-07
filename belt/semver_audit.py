@@ -121,7 +121,8 @@ class Postgres:
             try:
                 self.default = pgrx_env.provision(os.environ)
                 self.prepared = pgrx_env.sdk(os.environ)
-            except pgrx_env.RefusedError:
+            except findings.RefusedError as refused:
+                refused.write()
                 self.provisioned = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
         # A missing pin reds the ordinary crates and the extensions are
         # still judged.
@@ -136,7 +137,8 @@ class Postgres:
         """
         try:
             pgrx_env.icu_check(majors, {**os.environ, **self.prepared})
-        except pgrx_env.RefusedError:
+        except findings.RefusedError as refused:
+            refused.write()
             return False
         return True
 

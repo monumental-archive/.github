@@ -107,7 +107,6 @@ from belt import (
     coverage_js_runner,
     coverage_owner,
     coverage_run,
-    decoded,
     findings,
     once,
     pytest_env,
@@ -179,34 +178,37 @@ JS_FILES = (
 JS_RUNS = frozenset({"vitest v8", "vitest istanbul"})
 
 
-class RefusedError(Exception):
-    """The command cannot be measured; the message says why, by name."""
-
-
-class GoRefusedError(RefusedError):
-    """A second measurement of Go, named in the four lines the shell printed."""
+class GoRefusedError(findings.RefusedError):
+    """A second measurement of Go, named, with the remedy (#1651, #2675)."""
 
     def __init__(self, what: str, where: str) -> None:
         """Name what measures Go and where it stands."""
         super().__init__(
-            f"measured: {what} {where}, which would measure Go a second way or\n"
-            "  replace the measurement's own (#1651); drop it: the go leg measures"
-            " every\n"
-            "  go test with -cover -coverpkg=./... -covermode=atomic into the run\n"
+            f"{what} {where}, which would measure Go a second way or replace"
+            " the measurement's own (#1651)",
+            [
+                (
+                    "drop it: the go leg measures every go test with -cover"
+                    " -coverpkg=./... -covermode=atomic into the run"
+                )
+            ],
         )
 
 
-class RustRefusedError(RefusedError):
-    """A second measurement of Rust, named in the four lines the shell printed."""
+class RustRefusedError(findings.RefusedError):
+    """A second measurement of Rust, named, with the remedy (#1653, #2675)."""
 
     def __init__(self, what: str) -> None:
         """Name what measures Rust."""
         super().__init__(
-            f"measured: {what}, which would measure Rust a second way or\n"
-            "  replace the measurement's own (#1653); drop it: the rust leg measures"
-            " every\n"
-            "  cargo the test command starts, instrumented into a target directory"
-            " of its own\n"
+            f"{what}, which would measure Rust a second way or replace the"
+            " measurement's own (#1653)",
+            [
+                (
+                    "drop it: the rust leg measures every cargo the test command"
+                    " starts, instrumented into a target directory of its own"
+                )
+            ],
         )
 
 
@@ -259,16 +261,13 @@ def pytest_command(command: list[str]) -> list[str]:
     Returns:
         The command, rewritten, or as given when it is no pytest run.
 
-    Raises:
-        RefusedError: the environment was refused, its finding recorded.
+    An environment that cannot be built refuses through pytest_env.py.
 
     """
     skip = pytest_skip(command)
     if not skip:
         return command
     python = pytest_env.python("measured")
-    if python is None:
-        raise RefusedError
     return [python, "-m", "pytest", *command[skip:]]
 
 
@@ -366,7 +365,7 @@ def measure_go(command: list[str], env: dict[str, str], run: Path) -> None:
 
     Raises:
         GoRefusedError: the command measures Go itself.
-        RefusedError: the program's path holds a quote.
+        findings.RefusedError: the program's path holds a quote.
 
     """
     if env.get("GOCOVERDIR"):
@@ -392,8 +391,8 @@ def measure_go(command: list[str], env: dict[str, str], run: Path) -> None:
     program = [sys.executable, str(BELT)]
     quoted = next((w for w in program if "'" in w or '"' in w), None)
     if quoted is not None:
-        msg = f"measured: '{quoted}' holds a quote, which GOFLAGS cannot carry\n"
-        raise RefusedError(msg)
+        msg = f"'{quoted}' holds a quote, which GOFLAGS cannot carry"
+        raise findings.RefusedError(msg)
     (run / "go").mkdir(exist_ok=True)
     env["GOCOVERDIR"] = str(run / "go")
     exec_flag = f"\"-exec='{sys.executable}' -I '{BELT}' go-test-exec\""
@@ -434,9 +433,11 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
     into a directory the clean is emptying. A clean cargo refused is red by name:
     cargo-llvm-cov reports it as a warning (#2070).
 
+    A step of the measurement that fails refuses through its own
+    helper (coverage_run.py, coverage_owner.py), named (#2675).
+
     Raises:
         RustRefusedError: the command measures Rust itself.
-        RefusedError: a step of the measurement failed, its reason printed.
 
     """
     for name in RUST_OWN:
@@ -454,15 +455,15 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
             raise RustRefusedError(what)
         if not word.startswith("+"):
             after_cargo = base == "cargo"
-    try:
-        env.update(coverage_run.rust_env("measured"))
-    except coverage_run.RustEnvError as err:
-        raise RefusedError from err
+    env.update(coverage_run.rust_env("measured"))
     target = env["CARGO_TARGET_DIR"]
-    if coverage_owner.main(["claim", target, str(run)]) != 0:
-        raise RefusedError
-    if once.once(run / "rust", lambda: coverage_owner.clean(Path(target), env)) != 0:
-        raise RefusedError
+    coverage_owner.main(["claim", target, str(run)])
+
+    def cleaned() -> int:
+        coverage_owner.clean(Path(target), env)
+        return 0
+
+    once.once(run / "rust", cleaned)
 
 
 def task_directory(task: str) -> str:
@@ -502,19 +503,18 @@ def measure_typescript(
     Returns:
         The command, measured, or as given.
 
+    A tree file that does not read refuses through coverage_js_runner.py,
+    naming it (#2667).
+
     Raises:
-        RefusedError: refused by name, or the tree's files unreadable.
+        findings.RefusedError: refused by name.
 
     """
     js = [name for name in JS_FILES if tracked.has(name, root=Path(root))]
     if js[:1] != ["package.json"] or not js[1:]:
         return command
-    try:
-        with contextlib.chdir(root):
-            line = coverage_js_runner.runner(js)
-    except (OSError, decoded.UndecodableError) as err:
-        findings.finding("package.json", str(err))
-        raise RefusedError from err
+    with contextlib.chdir(root):
+        line = coverage_js_runner.runner(js)
     if line not in JS_RUNS:
         return command
     directory = run / "typescript" / task_directory(task)
@@ -523,25 +523,27 @@ def measure_typescript(
             line.removeprefix("vitest "), str(directory), command
         )
     except coverage_js_runner.RefusedError as err:
-        msg = f"measured: {err}\n"
-        raise RefusedError(msg) from err
+        raise findings.RefusedError(str(err)) from err
     if measured is None:
         return command
     if not task:
-        msg = (
-            "measured: no task names this vitest run (MISE_TASK_NAME is unset):\n"
-            "  its reports go to a directory of the task's own; run it in a task\n"
+        msg = "no task names this vitest run (MISE_TASK_NAME is unset):"
+        raise findings.RefusedError(
+            msg, ["its reports go to a directory of the task's own; run it in a task"]
         )
-        raise RefusedError(msg)
     try:
         directory.mkdir(parents=True)
     except FileExistsError as err:
-        msg = (
-            f"measured: a second vitest run in the task {task} ({directory}"
-            " exists):\n  one task is one suite; make the second a task of its"
-            " own or a vitest project\n"
-        )
-        raise RefusedError(msg) from err
+        msg = f"a second vitest run in the task {task} ({directory} exists):"
+        raise findings.RefusedError(
+            msg,
+            [
+                (
+                    "one task is one suite; make the second a task of its own"
+                    " or a vitest project"
+                )
+            ],
+        ) from err
     return measured
 
 
@@ -600,11 +602,13 @@ class Args(argparse.Namespace):
 def main(argv: list[str]) -> int:
     """Run the test command, measured where the run and the floor say so.
 
+    A command refused, or a measurement that failed, ends at the
+    launcher in its own words (#2675).
+
     Returns:
-        2 with no command, 1 when the command was refused or its
-        measurement failed, 127 or 126 as a shell's `exec` when it
-        cannot be run; otherwise it does not return: this process
-        becomes the command.
+        2 with no command, 1 when no shard adapter runs it, 127 or 126
+        as a shell's `exec` when it cannot be run; otherwise it does not
+        return: this process becomes the command.
 
     """
     parser = argparse.ArgumentParser(
@@ -623,9 +627,6 @@ def main(argv: list[str]) -> int:
         command = prepared(command, env)
     except shard_runner.NoAdapterError as err:
         findings.finding("", str(err))
-        return 1
-    except RefusedError as err:
-        sys.stderr.write(str(err))
         return 1
     sys.stdout.flush()
     sys.stderr.flush()

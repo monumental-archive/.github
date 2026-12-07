@@ -34,12 +34,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, pgrx_env, semver_audit
+from belt import cargo_workspace, findings, pgrx_env, semver_audit
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+
+# The words a planted refusal carries (#2675).
+PLANTED = "planted refusal"
 
 BELT = support.MISE
 GIT = support.tool("git")
@@ -86,12 +89,12 @@ def provisioned(env: Mapping[str, str]) -> str | None:
         The planted default major.
 
     Raises:
-        pgrx_env.RefusedError: PLANT_PROVISION is set.
+        findings.RefusedError: PLANT_PROVISION is set.
 
     """
     log(env["PLANT_LOG"], "provision")
     if env.get("PLANT_PROVISION", "0") != "0":
-        raise pgrx_env.RefusedError
+        raise findings.RefusedError(PLANTED)
     return env.get("PLANT_DEFAULT")
 
 
@@ -109,12 +112,12 @@ def checked(majors: str, env: Mapping[str, str]) -> None:
     """Stand in for pgrx_env.icu_check (#1774): log, answer PLANT_ICU_CHECK.
 
     Raises:
-        pgrx_env.RefusedError: PLANT_ICU_CHECK is set.
+        findings.RefusedError: PLANT_ICU_CHECK is set.
 
     """
     log(env["PLANT_LOG"] + ".icu", f"icu-check [{majors}]")
     if env.get("PLANT_ICU_CHECK", "0") != "0":
-        raise pgrx_env.RefusedError
+        raise findings.RefusedError(PLANTED)
 
 
 def marked(major: str, env: Mapping[str, str]) -> dict[str, str]:

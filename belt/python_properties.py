@@ -128,7 +128,5 @@ def main(argv: list[str]) -> int:
             )
             return 1
     venv = pytest_env.python(label)
-    if venv is None:
-        return 1
     runner = [venv, "-I", str(BELT), RUNNER, args.profile, *files]
     return subprocess.run(runner).returncode

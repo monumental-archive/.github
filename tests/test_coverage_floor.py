@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Self
 import pytest
 
 from belt import coverage_floor as cf
+from belt import findings
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -236,6 +237,21 @@ RECORDED_BARE_FLOOR = (
 )
 
 
+def holds(path: Path, label: str, source: str, jobs: frozenset[str]) -> int:
+    """Hold as the launcher ends it: a refusal's one finding, and its status.
+
+    Returns:
+        0 when every leg held, else the refusal's status (#2675).
+
+    """
+    try:
+        cf.hold(path, label, source, jobs)
+    except findings.RefusedError as refused:
+        refused.write()
+        return refused.status
+    return 0
+
+
 # #2143's Done when: every leg is held to a floor of its own.
 TWO = record(
     planted("python", "90", "95.0"), planted("python-branches", "80.0", "82.0")
@@ -247,7 +263,7 @@ def test_a_leg_below_its_own_floor_above_the_others_is_red(
 ) -> None:
     """Python at 85.0: above python-branches' 80.0, below its own 90."""
     with Tree(TWO) as tree:
-        status = cf.hold(tree.path, TASK, "python 85.0\npython-branches 83.0\n", GATE)
+        status = holds(tree.path, TASK, "python 85.0\npython-branches 83.0\n", GATE)
         got = (status, *capfd.readouterr())
     assert (
         1,
@@ -259,7 +275,7 @@ def test_a_leg_below_its_own_floor_above_the_others_is_red(
 def test_both_at_or_above_their_floors_hold(capfd: pytest.CaptureFixture[str]) -> None:
     """Each leg at its own floor or above is held, and named."""
     with Tree(TWO) as tree:
-        status = cf.hold(tree.path, TASK, "python 90\npython-branches 81.0\n", GATE)
+        status = holds(tree.path, TASK, "python 90\npython-branches 81.0\n", GATE)
         got = (status, *capfd.readouterr())
     assert (
         0,
@@ -320,7 +336,7 @@ def test_the_old_shape_is_refused_by_name(
         refused = f"{TASK}: {tree.path} states a bare floor line {line!r}: {SHARED}\n"
         status = cf.read(tree.path)
         assert (status, *capfd.readouterr()) == (1, "", refused)
-        status = cf.hold(tree.path, TASK, "python 95\n", GATE)
+        status = holds(tree.path, TASK, "python 95\n", GATE)
         assert (status, *capfd.readouterr()) == (1, "", refused)
 
 
@@ -334,7 +350,7 @@ def test_a_refused_floor_and_a_bad_input_are_both_said(
     """
     with Tree("83.4\n") as tree:
         refused = f"{TASK}: {tree.path} states a bare floor line '83.4': {SHARED}\n"
-        status = cf.hold(tree.path, TASK, "go high\n", GATE)
+        status = holds(tree.path, TASK, "go high\n", GATE)
         assert (status, *capfd.readouterr()) == (
             1,
             "",
@@ -359,7 +375,7 @@ def test_no_floor_file_exits_0(capfd: pytest.CaptureFixture[str]) -> None:
         status = cf.read(tree.path, "rust-branches")
         out, err = capfd.readouterr()
         assert (status, out, err) == (0, "", "")
-        status = cf.hold(tree.path, TASK, "go 1\n", GATE)
+        status = holds(tree.path, TASK, "go 1\n", GATE)
         out, err = capfd.readouterr()
         assert (status, out, err) == (0, "", "")
         status = cf.recorded_legs(tree.path)
@@ -382,7 +398,7 @@ def test_a_measured_leg_with_no_floor_is_red_by_name(
 ) -> None:
     """A leg the file holds no line for has nothing to be held to."""
     with Tree(record(PY)) as tree:
-        status = cf.hold(tree.path, TASK, "plpgsql 87.5\npython 86.0\n", GATE)
+        status = holds(tree.path, TASK, "plpgsql 87.5\npython 86.0\n", GATE)
         got = (status, *capfd.readouterr())
     assert (
         1,
@@ -1351,7 +1367,7 @@ def test_a_recorded_leg_that_reports_none_is_red_by_name(
     A branch leg needs what its family needs.
     """
     with Tree(record(PY, planted(name, "80.0", "82.0"))) as tree:
-        status = cf.hold(tree.path, TASK, "python 86.0\n", GATE)
+        status = holds(tree.path, TASK, "python 86.0\n", GATE)
         got = (status, *capfd.readouterr())
     assert (
         1,
@@ -1369,7 +1385,7 @@ def test_a_dropped_leg_is_not_demanded(capfd: pytest.CaptureFixture[str]) -> Non
         extra=("# dropped: plpgsql moved out",),
     )
     with Tree(text) as tree:
-        status = cf.hold(tree.path, "lbl", "python 86.0\n", GATE)
+        status = holds(tree.path, "lbl", "python 86.0\n", GATE)
         got = (status, *capfd.readouterr())
     assert got == (0, "lbl: python leg holds its floor 83.4 (86.0%)\n", "")
 
@@ -1456,7 +1472,7 @@ def test_a_recorded_leg_not_held_is_named_and_not_red(
 ) -> None:
     """Reported but unmeasurable (#2163): not missing, nothing held."""
     with Tree(PG_HELD) as tree:
-        status = cf.hold(
+        status = holds(
             tree.path,
             "coverage:check",
             "plpgsql 86.0\nplpgsql-branches not-held\n",
@@ -1480,7 +1496,7 @@ def test_a_leg_not_held_with_no_floor_yet_is_named(
     """Nothing to stand and nothing derived from it: named, not red."""
     text = record(planted("plpgsql", "83.4", "85.4"))
     with Tree(text) as tree:
-        status = cf.hold(
+        status = holds(
             tree.path,
             "coverage:check",
             "plpgsql 86.0\nplpgsql-branches not-held\n",
@@ -1520,7 +1536,7 @@ def test_a_leg_not_ruled_not_held_is_refused_by_hold(
 ) -> None:
     """coverage:check refuses the line by name and holds nothing."""
     with Tree(PY_HELD) as tree:
-        status = cf.hold(
+        status = holds(
             tree.path, "coverage:check", "python 86.0\npython-branches not-held\n", GATE
         )
         out, err = capfd.readouterr()
@@ -1658,7 +1674,7 @@ def test_hold_judges_only_the_calling_jobs_legs(
 ) -> None:
     """One row per branch of the scoped hold, each red row's message."""
     with Tree(owned_record(legs)) as tree:
-        status = cf.hold(tree.path, "lbl", source, jobs)
+        status = holds(tree.path, "lbl", source, jobs)
         assert (status, *capfd.readouterr()) == want
 
 
@@ -2141,7 +2157,7 @@ def test_the_gate_and_the_release_refuse_it_too(
     text = record(PY) + planted(MARKER, "88", "90.0")
     refused = f"{TASK}: {{path}} states {MARKER}: {LEFT}\n"
     with Tree(text) as tree:
-        status = cf.hold(tree.path, "lbl", "python 86.0\n", GATE)
+        status = holds(tree.path, "lbl", "python 86.0\n", GATE)
         gate = (status, *capfd.readouterr())
         status = cf.derive(tree.path, "python 86.0\n", "v1", adopt=False)
         release = (status, *capfd.readouterr())

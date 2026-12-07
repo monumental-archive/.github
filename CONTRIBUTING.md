@@ -120,6 +120,10 @@ holds, in every repository, for every change.
   a test that catches the wrong state afterwards: a loader that takes
   bytes alone, so that no caller can decode a document before it is
   checked ([#2478]).
+- **A failure carries its finding.** The code that finds a failure
+  raises an error holding its words, and the file it concerns where
+  there is one. One place writes it. Nothing relies on a finding
+  having been written before a raise.
 - **Idiomatic.** Every tool is used the way it is designed to be
   used, never wrapped or re-implemented, and there is one way to do
   each thing, so nothing drifts. Idiom is the tool's designed

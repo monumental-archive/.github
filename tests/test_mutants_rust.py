@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, pgrx_env
+from belt import cargo_workspace, findings, pgrx_env
 from belt import mutants_rust as helper
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -39,6 +39,9 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
+
+# The words a planted refusal carries (#2675).
+PLANTED = "planted refusal"
 
 # The seven of every configuration minus the five listed; and the site
 # the planted hit's record names.
@@ -279,7 +282,7 @@ class Planted:
         self.say("provision")
         self.handed.append(env)
         if not self.provisioned:
-            raise pgrx_env.RefusedError
+            raise findings.RefusedError(PLANTED)
         return self.default
 
     def check(self, major: str, env: Mapping[str, str]) -> dict[str, str]:
@@ -294,7 +297,7 @@ class Planted:
         """
         self.handed.append(env)
         if major in self.unpinned:
-            raise pgrx_env.RefusedError
+            raise findings.RefusedError(PLANTED)
         return {}
 
     def compile_env(self, major: str | None, env: Mapping[str, str]) -> dict[str, str]:
@@ -1003,7 +1006,7 @@ def test_a_major_that_cannot_be_provisioned_stops_the_leg(planted: Planted) -> N
     planted.default = "18"
 
     def refused(_major: str, _env: Mapping[str, str]) -> dict[str, str]:
-        raise pgrx_env.RefusedError
+        raise findings.RefusedError(PLANTED)
 
     planted.monkeypatch.setattr(planted, "compile_env", refused)
     planted.plant(

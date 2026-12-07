@@ -80,7 +80,7 @@ def test_no_tracked_package_json_names_nothing(
 ) -> None:
     """An untracked package.json is never read."""
     tree_state.enter(monkeypatch, {"package.json": "{"})
-    assert cj.runner_line([]) is None
+    assert cj.runner([]) is None
     assert capfd.readouterr() == ("", "")
 
 
@@ -89,8 +89,9 @@ def test_an_unreadable_package_json_is_refused(
 ) -> None:
     """Broken JSON is refused, named, never read as no runner."""
     tree_state.enter(monkeypatch, {"package.json": "{"})
-    with pytest.raises(cj.UnreadManifestError):
-        cj.runner_line(["package.json"])
+    with pytest.raises(cj.UnreadError) as refused:
+        cj.runner(["package.json"])
+    refused.value.write()
     out, err = capfd.readouterr()
     assert not out
     assert err.startswith(f"{TASK}: package.json: "), err
@@ -101,8 +102,9 @@ def test_a_tracked_package_json_that_is_gone_is_named(
 ) -> None:
     """The read's own error, under package.json."""
     tree_state.enter(monkeypatch, {})
-    with pytest.raises(cj.UnreadManifestError):
-        cj.runner_line(["package.json"])
+    with pytest.raises(cj.UnreadError) as refused:
+        cj.runner(["package.json"])
+    refused.value.write()
     assert capfd.readouterr() == (
         "",
         f"{TASK}: package.json: [Errno 2] No such file or directory: 'package.json'\n",
@@ -115,11 +117,27 @@ def test_a_lockfile_that_is_not_utf8_is_refused_by_name(
     """The loader's refusal names the lockfile it read."""
     tree_state.enter(monkeypatch, {"package.json": "{}"})
     Path("pnpm-lock.yaml").write_bytes(b"lockfileVersion: \xff\n")
-    with pytest.raises(cj.UnreadManifestError):
-        cj.runner_line(["package.json", "pnpm-lock.yaml"])
+    with pytest.raises(cj.UnreadError) as refused:
+        cj.runner(["package.json", "pnpm-lock.yaml"])
+    refused.value.write()
     assert capfd.readouterr() == (
         "",
-        f"{TASK}: package.json: pnpm-lock.yaml: not UTF-8: byte 17 cannot be decoded\n",
+        f"{TASK}: pnpm-lock.yaml: not UTF-8: byte 17 cannot be decoded\n",
+    )
+
+
+def test_a_lockfile_that_does_not_read_is_its_own_finding(
+    tree_state: Tree, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The finding's subject is the lockfile, not package.json (#2667)."""
+    tree_state.enter(monkeypatch, {"package.json": "{}"})
+    Path("package-lock.json").mkdir()
+    with pytest.raises(cj.UnreadError) as refused:
+        cj.runner(["package.json", "package-lock.json"])
+    refused.value.write()
+    assert capfd.readouterr() == (
+        "",
+        f"{TASK}: package-lock.json: [Errno 21] Is a directory: 'package-lock.json'\n",
     )
 
 
@@ -182,7 +200,7 @@ def test_the_runner_line(
     """Each provider a lockfile pins, a runner it does not, and none declared."""
     planted = {"package.json": "{}"} | files
     tree_state.enter(monkeypatch, planted)
-    assert cj.runner_line(list(planted)) == line
+    assert cj.runner(list(planted)) == line
     assert capfd.readouterr() == ("", "")
 
 

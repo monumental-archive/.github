@@ -7,12 +7,13 @@ in, or a planted one. A refusal row asserts the whole finding.
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pytest_env
+from belt import findings, launcher, pytest_env
 from belt.testing.typed_pytest import fixture
 from belt.tree import MISE
 from tests import support
@@ -70,13 +71,15 @@ def test_a_project_with_no_lock_is_refused_in_uvs_words(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A pyproject.toml and no uv.lock: None, and uv's refusal carried whole."""
+    """A pyproject.toml and no uv.lock: uv's refusal carried whole."""
     project = tmp_path / "belt" / "pytest"
     project.mkdir(parents=True)
     shutil.copy(MISE / "pytest" / "pyproject.toml", project)
     monkeypatch.setenv("ORG_BELT_DIR", str(project.parent))
     monkeypatch.setenv("PATH", path_of(tmp_path, PYTHON3, UV))
-    assert pytest_env.python(LABEL) is None
+    with pytest.raises(findings.RefusedError) as refused:
+        pytest_env.python(LABEL)
+    refused.value.write()
     assert capfd.readouterr() == (
         "",
         (
@@ -94,9 +97,11 @@ def test_no_python3_is_refused(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """No `python3` on PATH: None, and the remedy."""
+    """No `python3` on PATH: refused with the remedy."""
     monkeypatch.setenv("PATH", path_of(tmp_path, UV))
-    assert pytest_env.python(LABEL) is None
+    with pytest.raises(findings.RefusedError) as refused:
+        pytest_env.python(LABEL)
+    refused.value.write()
     assert capfd.readouterr() == (
         "",
         (
@@ -111,13 +116,37 @@ def test_no_uv_is_refused(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """No `uv` on PATH: None, and the remedy."""
+    """No `uv` on PATH: the remedy, one finding through the launcher (#2675)."""
     monkeypatch.setenv("PATH", path_of(tmp_path, PYTHON3))
-    assert pytest_env.python(LABEL) is None
+    monkeypatch.setattr(sys, "argv", sys.argv)
+    monkeypatch.setattr(findings, "_count", [0])
+
+    class Command:
+        """A command whose main builds the pytest environment."""
+
+        @staticmethod
+        def main(argv: list[str]) -> int:
+            """Build it.
+
+            Returns:
+                0, never reached: the build refuses.
+
+            """
+            assert not argv
+            pytest_env.python(LABEL)
+            return 0
+
+    def found(command: str) -> Command:
+        assert command == "planted"
+        return Command()
+
+    monkeypatch.setattr(launcher, "found", found)
+    assert launcher.launch(["planted"]) == 1
     assert capfd.readouterr() == (
         "",
         f"{TASK}: uv missing — the belt pins aqua:astral-sh/uv; run: mise install\n",
     )
+    assert findings.written() == 1
 
 
 @pytest.mark.parametrize(
@@ -143,5 +172,7 @@ def test_the_leg_heads_the_finding(
 ) -> None:
     """A caller's leg is the finding's subject, after the task's name."""
     monkeypatch.setenv("PATH", path_of(tmp_path, PYTHON3))
-    assert pytest_env.python(f"{TASK}: python") is None
+    with pytest.raises(findings.RefusedError) as refused:
+        pytest_env.python(f"{TASK}: python")
+    refused.value.write()
     assert capfd.readouterr().err.startswith(f"{TASK}: python: uv missing — ")

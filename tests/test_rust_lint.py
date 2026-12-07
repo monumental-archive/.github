@@ -32,6 +32,7 @@ import pytest
 
 from belt import (
     clippy_ladder,
+    findings,
     pgrx_env,
     pgrx_postgres,
     rust_lint,
@@ -39,6 +40,9 @@ from belt import (
 )
 from belt.testing.typed_pytest import fixture
 from tests import support
+
+# The words a planted refusal carries (#2675).
+PLANTED = "planted refusal"
 
 BELT = support.MISE
 METADATA = (
@@ -393,8 +397,8 @@ def test_a_reader_that_has_gone_does_not_kill_the_stub(
 # in a planted tree, against a planted belt whose pgrx provisioning
 # and Postgres pin check are stubs, under a ladder of one flag. cargo,
 # rustup and mise are stubs on a PATH that holds nothing else, and each
-# logs what it was asked. The workspace: two plain members, `a` and `b`; `ext`, a pgrx
-# extension at majors 16 and 17; and `held`, named in CLIPPY_EXCLUDE.
+# logs what it was asked. The workspace: two plain members, `a` and `b`;
+# and `ext`, a pgrx extension at majors 16 and 17.
 # The fuzz root's metadata is STUB_FUZZ_METADATA's; STUB_FMT_RED names
 # the one root whose format check fails, and STUB_RED the crates clippy
 # refuses; STUB_SAYS names the one crate whose clippy prints
@@ -472,13 +476,13 @@ def stub_check(majors: str, _env: object) -> dict[str, str]:
         A mark the stub cargo logs.
 
     Raises:
-        pgrx_env.RefusedError: STUB_PREPARE_FAILS is set.
+        findings.RefusedError: STUB_PREPARE_FAILS is set.
 
     """
     with Path(os.environ["STUB_LOG"]).open("a") as log:
         log.write(f"prepare {majors}\n")
     if os.environ.get("STUB_PREPARE_FAILS"):
-        raise pgrx_env.RefusedError
+        raise findings.RefusedError(PLANTED)
     return {"STUB_PREPARED": "yes"}
 
 
@@ -564,8 +568,8 @@ def workspace(*packages: dict[str, object]) -> str:
     return json.dumps(document)
 
 
-FOUR = workspace(member("a"), member("b"), member("ext", pgrx=True), member("held"))
-PLAIN = workspace(member("a"), member("b"), member("held"))
+THREE = workspace(member("a"), member("b"), member("ext", pgrx=True))
+PLAIN = workspace(member("a"), member("b"))
 # The members of PLAIN clippy is asked to lint, one call each.
 LINTED = ("a", "b")
 # The second root of a two-root tree: a cargo-fuzz crate, its own
@@ -642,7 +646,7 @@ class Planted:
         self.belt = self.plant_belt(tmp / "belt")
         self.log = tmp / "log"
         self.metadata = tmp / "metadata.json"
-        self.metadata.write_text(FOUR)
+        self.metadata.write_text(THREE)
         self.fuzz_metadata = tmp / "fuzz-metadata.json"
         self.fuzz_metadata.write_text(FUZZ)
         self.env = self.make_env(
@@ -651,7 +655,6 @@ class Planted:
             MISE_TASK_NAME=self.task,
             ORG_FINDINGS="",
             ORG_PYTHON=sys.executable,
-            CLIPPY_EXCLUDE="held",
             STUB_LOG=str(self.log),
             STUB_METADATA=str(self.metadata),
             STUB_FUZZ_METADATA=str(self.fuzz_metadata),
@@ -1206,7 +1209,7 @@ def test_a_clean_workspace_prints_its_population(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each plain member is linted; the extension and the excluded are named."""
+    """Each plain member is linted; the extension is named."""
     planted_state.enter(monkeypatch)
     status = rust_lint.main(["lint"])
     out, err = capfd.readouterr()
@@ -1215,7 +1218,6 @@ def test_a_clean_workspace_prints_its_population(
         "lint:rust: Cargo.toml: formatting clean",
         "lint:rust: Cargo.toml: 2 crate(s) linted: a b",
         "lint:rust: Cargo.toml: pgrx extension(s), linted by lint:pg-clippy: ext",
-        "lint:rust: Cargo.toml: excluded by CLIPPY_EXCLUDE: held",
         ("lint:rust: clean at every group (restriction minus 0 named contradictions)"),
     ]
     assert said == out.splitlines()
@@ -1305,11 +1307,7 @@ def test_a_feature_some_crate_lacks_is_red(
                 "every crate is linted as its own package (#726), so the value "
                 "has to be one"
             ),
-            (
-                "each member accepts — --all-features, or --no-default-features"
-                " — and a crate"
-            ),
-            "that genuinely cannot take it is named in CLIPPY_EXCLUDE instead",
+            "each member accepts — --all-features, or --no-default-features",
         )
         in err
     )
@@ -1479,7 +1477,7 @@ def test_a_workspace_without_extensions(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One --workspace pass, the excluded held out and named."""
+    """One --workspace pass over every member."""
     fix_branches.metadata.write_text(PLAIN)
     fix_branches.enter(monkeypatch)
     status = rust_lint.main(["fix"])
@@ -1490,7 +1488,7 @@ def test_a_workspace_without_extensions(
         f"cargo fetch --locked {at} [ ]",
         f"cargo metadata --no-deps --format-version 1 --locked {at} [ ]",
         (
-            "cargo clippy --fix --allow-dirty --workspace --exclude held"
+            "cargo clippy --fix --allow-dirty --workspace"
             f" --all-features --locked {at} -- -D warnings [ ]"
         ),
         f"cargo fmt --all {at} -- --config-path {fix_branches.belt}/rustfmt.toml [ ]",
@@ -1498,7 +1496,6 @@ def test_a_workspace_without_extensions(
     assert want == fix_branches.logged()
     said = [
         "fix:rust: Cargo.toml: a b rewritten where clippy could",
-        "fix:rust: Cargo.toml: excluded by CLIPPY_EXCLUDE: held",
         "fix:rust: Cargo.toml: formatted",
         "fix:rust: applied what is machine-applicable — the rest is judgement",
     ]
@@ -1510,8 +1507,8 @@ def test_nothing_left_to_fix_says_none(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every member excluded: ` none`, and no exclusion of an extension."""
-    fix_branches.metadata.write_text(workspace(member("held")))
+    """Every member an extension: ` none` rewritten by the workspace pass."""
+    fix_branches.metadata.write_text(workspace(member("ext", pgrx=True)))
     fix_branches.enter(monkeypatch)
     status = rust_lint.main(["fix"])
     out, err = capfd.readouterr()
@@ -1548,7 +1545,7 @@ def test_the_extension_is_fixed_at_its_highest_major(
     own = "--no-deps --all-targets --locked --no-default-features"
     want = [
         (
-            "cargo clippy --fix --allow-dirty --workspace --exclude held"
+            "cargo clippy --fix --allow-dirty --workspace"
             " --exclude ext --all-features --locked --manifest-path Cargo.toml"
             " -- -D warnings [ ]"
         ),
@@ -1564,7 +1561,6 @@ def test_the_extension_is_fixed_at_its_highest_major(
     said = [
         "fix:rust: Cargo.toml: a b rewritten where clippy could",
         "fix:rust: Cargo.toml: pgrx extension(s) fixed: ext(pg17)",
-        "fix:rust: Cargo.toml: excluded by CLIPPY_EXCLUDE: held",
         "fix:rust: Cargo.toml: formatted",
         "fix:rust: applied what is machine-applicable — the rest is judgement",
     ]
@@ -1610,7 +1606,7 @@ def test_a_failing_extension_fix_keeps_its_status(
 class EveryWorkspace(Planted):
     """A tree of two workspaces: each is formatted, linted and fixed (#2004).
 
-    `Cargo.toml` holds `a`, `b`, `ext` and `held`; `fuzz/Cargo.toml` is a
+    `Cargo.toml` holds `a`, `b` and `ext`; `fuzz/Cargo.toml` is a
     cargo-fuzz crate, `parse`, its own workspace root. Before #2004 the
     task ran cargo in the root workspace alone, and `parse` was never
     formatted or linted.
@@ -2011,11 +2007,7 @@ def test_what_clippy_says_on_stderr_is_read_and_shown(
                 "every crate is linted as its own package (#726), so the value"
                 " has to be one"
             ),
-            (
-                "each member accepts — --all-features, or --no-default-features"
-                " — and a crate"
-            ),
-            "that genuinely cannot take it is named in CLIPPY_EXCLUDE instead",
+            "each member accepts — --all-features, or --no-default-features",
         )
         in err
     )
@@ -2055,20 +2047,6 @@ def test_a_rustfmt_warning_on_stderr_is_read(
     )
 
 
-def test_an_excluded_first_crate_leaves_the_rest_linted(
-    planted_state: Planted,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """CLIPPY_EXCLUDE holds `a` out; `b` is still linted after it."""
-    planted_state.enter(monkeypatch, CLIPPY_EXCLUDE="a held")
-    status = rust_lint.main(["lint"])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert "lint:rust: Cargo.toml: 1 crate(s) linted: b\n" in out
-    assert "lint:rust: Cargo.toml: excluded by CLIPPY_EXCLUDE: a held\n" in out
-
-
 def test_every_red_crate_of_every_root_is_named(
     every_workspace: EveryWorkspace,
     capfd: pytest.CaptureFixture[str],
@@ -2080,24 +2058,6 @@ def test_every_red_crate_of_every_root_is_named(
     err = capfd.readouterr().err
     assert status == support.CARGO_FAILED
     assert every_workspace.finding("red: a (Cargo.toml) parse (fuzz/Cargo.toml)") in err
-
-
-def test_fix_holds_every_excluded_crate_out(
-    fix_branches: FixBranches,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Two crates in CLIPPY_EXCLUDE and the extension: each one --exclude."""
-    fix_branches.enter(monkeypatch, CLIPPY_EXCLUDE="a held")
-    status = rust_lint.main(["fix"])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert (
-        "cargo clippy --fix --allow-dirty --workspace --exclude a --exclude held"
-        " --exclude ext --all-features --locked --manifest-path Cargo.toml"
-        " -- -D warnings [ ]"
-    ) in fix_branches.logged()
-    assert "fix:rust: Cargo.toml: excluded by CLIPPY_EXCLUDE: a held\n" in out
 
 
 def test_fix_with_a_root_cargo_cannot_place_is_red(

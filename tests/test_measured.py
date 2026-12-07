@@ -25,6 +25,7 @@ from belt import (
     coverage_merge,
     coverage_owner,
     decoded,
+    findings,
     gate_cache_key,
     measured,
     pytest_env,
@@ -1341,6 +1342,22 @@ def test_an_unreadable_manifest_runs_nothing(
     assert measured.main(VITEST_RUN) == 1
     assert capsys.readouterr().err == (
         f"{TASK}: package.json: not UTF-8: byte 0 cannot be decoded\n"
+    )
+
+
+def test_a_lockfile_that_does_not_read_is_its_own_finding(
+    row: Measured, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The one finding names the lockfile, and the run is refused (#2667)."""
+    tree = row.plant({"package.json": "{}", "package-lock.json": "{}"})
+    (tree / "package-lock.json").unlink()
+    (tree / "package-lock.json").mkdir()
+    row.in_run()
+    with pytest.raises(findings.RefusedError) as refused:
+        measured.measure_typescript(VITEST_RUN, row.run_dir, str(tree), TASK)
+    refused.value.write()
+    assert capsys.readouterr().err == (
+        f"{TASK}: package-lock.json: [Errno 21] Is a directory: 'package-lock.json'\n"
     )
 
 

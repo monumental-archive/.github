@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, launcher
 from belt.release import forge as release_forge
 from belt.release import propose_fuzz_corpus
 from belt.testing.typed_pytest import fixture
@@ -229,7 +229,8 @@ class Forge:
         """
         self.inputs(*unset)
         self.capfd.readouterr()
-        status = propose_fuzz_corpus.main([mode])
+        self.monkeypatch.setattr(sys, "argv", sys.argv)
+        status = launcher.launch([COMMAND, mode])
         out, err = self.capfd.readouterr()
         return status, out, err
 
@@ -366,8 +367,8 @@ def test_a_path_outside_the_corpus_shapes_is_refused_by_name(forge: Forge) -> No
     status, out, err = forge.run("propose")
     assert status == 1, out
     assert err == (
-        f"{COMMAND}: refused .github/workflows/x.yml: {OUTSIDE}\n"
         f"{COMMAND}: the artifact is refused whole; nothing is committed\n"
+        f"  refused .github/workflows/x.yml: {OUTSIDE}\n"
     )
     assert forge.calls() == []
 
@@ -380,9 +381,9 @@ def test_every_refused_path_is_named(forge: Forge) -> None:
     status, out, err = forge.run("check")
     assert status == 1, out
     assert err == (
-        f"{COMMAND}: refused .github/workflows/x.yml: {OUTSIDE}\n"
-        f"{COMMAND}: refused src/lib.rs: {OUTSIDE}\n"
         f"{COMMAND}: the artifact is refused whole; nothing is committed\n"
+        f"  refused .github/workflows/x.yml: {OUTSIDE}\n"
+        f"  refused src/lib.rs: {OUTSIDE}\n"
     )
 
 
@@ -396,8 +397,8 @@ def test_a_link_to_a_directory_is_refused_and_never_entered(forge: Forge) -> Non
     status, out, err = forge.run("check")
     assert status == 1, out
     assert err == (
-        f"{COMMAND}: refused fuzz/corpus/t: a symbolic link\n"
         f"{COMMAND}: the artifact is refused whole; nothing is committed\n"
+        f"  refused fuzz/corpus/t: a symbolic link\n"
     )
 
 
@@ -408,8 +409,8 @@ def test_a_symbolic_link_is_refused_by_name(forge: Forge) -> None:
     status, out, err = forge.run("propose")
     assert status == 1, out
     assert err == (
-        f"{COMMAND}: refused fuzz/corpus/t/abc: a symbolic link\n"
         f"{COMMAND}: the artifact is refused whole; nothing is committed\n"
+        f"  refused fuzz/corpus/t/abc: a symbolic link\n"
     )
     assert forge.calls() == []
 
@@ -421,8 +422,8 @@ def test_a_file_that_is_not_regular_is_refused_by_name(forge: Forge) -> None:
     status, out, err = forge.run("check")
     assert status == 1, out
     assert err == (
-        f"{COMMAND}: refused fuzz/corpus/t/abc: not a regular file\n"
         f"{COMMAND}: the artifact is refused whole; nothing is committed\n"
+        f"  refused fuzz/corpus/t/abc: not a regular file\n"
     )
 
 

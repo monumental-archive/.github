@@ -29,7 +29,6 @@ red step.
 
 import argparse
 import os
-import shutil
 
 from belt import (
     coverage_floor,
@@ -72,7 +71,7 @@ def start() -> int:
 
     """
     try:
-        defined = shutil.which("mise") is not None and "test" in mise_tasks.tasks()
+        defined = "test" in mise_tasks.tasks()
     except mise_tasks.MiseUnanswerableError as err:
         findings.finding("", str(err))
         return 1

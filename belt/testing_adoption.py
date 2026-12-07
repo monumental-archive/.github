@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from belt import findings as writer
+from belt import findings
 from belt.tracked import stdin_paths
 
 if TYPE_CHECKING:
@@ -164,7 +164,7 @@ def shipped(paths: Iterable[str]) -> list[tuple[Language, str]]:
     return found
 
 
-def findings(paths: Iterable[str]) -> list[str]:
+def missing_files(paths: Iterable[str]) -> list[str]:
     """List every adoption file a shipped language is missing.
 
     Returns:
@@ -202,10 +202,10 @@ def main(argv: list[str]) -> int:
     if not ships:
         print(f"{NAME}: ships none of Rust, Go, Python, TypeScript, skipped")
         return 0
-    missing = findings(paths)
+    missing = missing_files(paths)
     if missing:
         for line in missing:
-            writer.finding("", line.removeprefix(f"{NAME}: "))
+            findings.finding("", line.removeprefix(f"{NAME}: "))
         return 1
     names = ", ".join(language.name for language, _ in ships)
     print(f"{NAME}: ok ({names} adopted)")

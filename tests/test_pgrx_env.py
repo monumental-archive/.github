@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from collections import ChainMap
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -36,7 +37,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_surface, pgrx_env
+from belt import decoded, findings, gate_surface, launcher, pgrx_env
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
@@ -165,7 +166,7 @@ def icu_check(majors: str) -> None:
 def refused(call: object) -> None:
     """Assert a step refuses."""
     assert callable(call)
-    with pytest.raises(pgrx_env.RefusedError):
+    with pytest.raises(findings.RefusedError):
         call()
 
 
@@ -789,9 +790,7 @@ def test_metadata_with_no_packages_has_none() -> None:
     assert pgrx_env.read_metadata({}) == ()
 
 
-def crate(
-    spec: str, majors: tuple[int, ...] = (), *, excluded: bool = False
-) -> gate_surface.Crate:
+def crate(spec: str, majors: tuple[int, ...] = ()) -> gate_surface.Crate:
     """Build one crate of gate_surface.py's surface.
 
     Returns:
@@ -799,23 +798,21 @@ def crate(
 
     """
     name = spec.partition("@")[0]
-    return gate_surface.Crate(name, spec, majors, name, excluded=excluded)
+    return gate_surface.Crate(name, spec, majors, name)
 
 
-# Two extensions, one plain crate between them, and an excluded
-# extension that no task builds (#1795).
+# Two extensions with one plain crate between them (#1795).
 TWO_EXTENSIONS = [
     crate("first@0.1.0", (15, 16, 17)),
     crate("plain@0.1.0"),
     crate("second@0.1.0", (14, 15, 16)),
-    crate("held@0.1.0", (18,), excluded=True),
 ]
 
 
 def test_two_extensions_each_at_its_own_highest() -> None:
     """Two extensions: each at its highest, and the union of both.
 
-    The excluded extension and the plain crate give nothing.
+    The plain crate gives nothing.
     """
     pairs = pgrx_env.highest(TWO_EXTENSIONS)
     want = [(TWO_EXTENSIONS[0], 17), (TWO_EXTENSIONS[2], 16)]
@@ -837,8 +834,8 @@ def test_majors_are_ordered_as_numbers() -> None:
 
 
 def test_no_extension_yields_nothing() -> None:
-    """Plain crates and an excluded extension: nothing."""
-    surface = [crate("plain@0.1.0"), crate("held@0.1.0", (18,), excluded=True)]
+    """Plain crates only: nothing."""
+    surface = [crate("plain@0.1.0"), crate("core@0.1.0")]
     none: list[tuple[gate_surface.Crate, int]] = []
     assert none == pgrx_env.highest(surface)
     assert not pgrx_env.union([])
@@ -1427,6 +1424,60 @@ def test_metadata_of_the_wrong_shape_is_refused_by_name() -> None:
         assert str(caught.value) == why
 
 
+def test_a_missing_cargo_is_a_finding_naming_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No cargo on the given PATH: the launcher writes one finding naming both."""
+    monkeypatch.setattr(sys, "argv", sys.argv)
+    monkeypatch.setenv("MISE_TASK_NAME", "t")
+    monkeypatch.setattr(findings, "_count", [0])
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_env.account({"PATH": "/nonexistent"})
+    assert str(refused.value) == "cargo is not on PATH (/nonexistent)"
+
+    class Command:
+        """A command whose main reads cargo's account on that PATH."""
+
+        @staticmethod
+        def main(argv: list[str]) -> int:
+            """Read it.
+
+            Returns:
+                0, never reached: the read refuses.
+
+            """
+            assert not argv
+            pgrx_env.account({"PATH": "/nonexistent"})
+            return 0
+
+    def found(command: str) -> Command:
+        assert command == "account"
+        return Command()
+
+    monkeypatch.setattr(launcher, "found", found)
+    assert launcher.launch(["account"]) == 1
+    assert capsys.readouterr() == ("", "t: cargo is not on PATH (/nonexistent)\n")
+    assert findings.written() == 1
+
+
+def test_a_command_not_on_path_is_refused_naming_it(tmp_path: Path) -> None:
+    """captured: a command the given PATH does not hold, named."""
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_env.captured(["org-no-such-tool", "x"], {"PATH": str(tmp_path)})
+    assert str(refused.value) == "org-no-such-tool is not on PATH"
+
+
+def test_a_command_that_fails_silently_is_refused_naming_it(tmp_path: Path) -> None:
+    """captured: a non-zero exit with nothing on stderr still names the command."""
+    script = tmp_path / "quiet"
+    script.write_text("#!/usr/bin/env bash\nexit 3\n")
+    script.chmod(0o755)
+    env = {"PATH": os.environ["PATH"]}
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_env.captured([str(script), "a"], env)
+    assert str(refused.value) == f"{script} a exited 3"
+
+
 def test_cargo_is_looked_for_on_the_given_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1440,7 +1491,7 @@ def test_cargo_is_looked_for_on_the_given_path(
     monkeypatch.setenv("PATH", f"{shims}{os.pathsep}{os.environ['PATH']}")
     empty = tmp_path / "empty"
     empty.mkdir()
-    with pytest.raises(pgrx_env.RefusedError):
+    with pytest.raises(findings.RefusedError):
         pgrx_env.account({"PATH": str(empty)})
     assert not ran.exists()
 

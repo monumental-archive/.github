@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, coverage_run, gate_cache_key
+from belt import cargo_workspace, coverage_run, findings, gate_cache_key, launcher
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -202,9 +203,11 @@ def test_the_target_directory_comes_first_then_show_env(
 def test_no_target_directory_is_refused_under_the_label(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Named by the caller's label; the task's own name is put back."""
+    """Named by the caller's label, one finding through the launcher (#2675)."""
     monkeypatch.setenv("STUB_NO_TARGET", "1")
-    assert coverage_run.main(["rust-env", "coverage:check: rust"]) == 1
+    monkeypatch.setattr(sys, "argv", sys.argv)
+    monkeypatch.setattr(findings, "_count", [0])
+    assert launcher.launch(["coverage-run", "rust-env", "coverage:check: rust"]) == 1
     assert capsys.readouterr() == (
         "",
         (
@@ -212,6 +215,7 @@ def test_no_target_directory_is_refused_under_the_label(
             " nowhere to measure Rust into\n"
         ),
     )
+    assert findings.written() == 1
     assert os.environ["MISE_TASK_NAME"] == TASK
 
 
@@ -219,11 +223,13 @@ def test_no_target_directory_is_refused_under_the_label(
 def test_no_task_name_stays_unset(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Outside a task, the label names the finding and is not left behind."""
+    """Outside a task, the refusal names the step and sets no task name."""
     monkeypatch.setenv("STUB_NO_TARGET", "1")
     monkeypatch.delenv("MISE_TASK_NAME")
-    assert coverage_run.main(["rust-env", "measured"]) == 1
-    assert capsys.readouterr().err.startswith("measured: cargo metadata named")
+    with pytest.raises(findings.RefusedError) as refused:
+        coverage_run.main(["rust-env", "measured"])
+    assert str(refused.value).startswith("cargo metadata named no target_directory")
+    assert not capsys.readouterr().err
     assert "MISE_TASK_NAME" not in os.environ
 
 

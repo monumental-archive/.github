@@ -11,6 +11,7 @@ clean` as a warning is red, one that cleaned is not.
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_owner
+from belt import coverage_owner, findings, launcher
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -184,12 +185,16 @@ def test_a_live_other_run_is_refused_by_name(
     claim_state: ClaimState,
     alive: subprocess.Popen[bytes],
     capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A live pid, its directory present: 1, and nothing written."""
+    """A live pid, its directory present: one finding, 1, the claim kept (#2675)."""
     other = claim_state.tmp / f"org-coverage-{alive.pid}"
     other.mkdir()
     claim_state.plant(other)
-    status = coverage_owner.main([
+    monkeypatch.setattr(sys, "argv", sys.argv)
+    monkeypatch.setattr(findings, "_count", [0])
+    status = launcher.launch([
+        "coverage-owner",
         "claim",
         str(claim_state.target),
         str(claim_state.run_dir),
@@ -200,6 +205,7 @@ def test_a_live_other_run_is_refused_by_name(
         f"test: {claim_state.target} is being measured by another run ({other});"
         " wait for it to finish\n"
     ) == err
+    assert findings.written() == 1
     assert f"{other}\n" == owner(claim_state.target)
 
 

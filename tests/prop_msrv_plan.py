@@ -102,23 +102,19 @@ def typed(members: list[Member]) -> list[mp.Package]:
 
 
 # Grouping does not depend on order.
-@given(st.data(), workspace(), st.sets(NAME, max_size=2))
+@given(st.data(), workspace())
 def test_member_order_does_not_matter(
-    data: st.DataObject, members: list[Member], exclude: set[str]
+    data: st.DataObject, members: list[Member]
 ) -> None:
     """The same members per promise, in any order."""
     shuffled = data.draw(st.permutations(members))
-    one, unreachable_one, _ = mp.promises(typed(members), exclude)
-    two, unreachable_two, _ = mp.promises(typed(shuffled), exclude)
+    one, _ = mp.promises(typed(members))
+    two, _ = mp.promises(typed(shuffled))
     groups_one = {k: sorted(v) for k, v in one.items()}
     groups_two = {k: sorted(v) for k, v in two.items()}
     assert groups_one == groups_two
-    lost_one, lost_two = sorted(unreachable_one), sorted(unreachable_two)
-    assert lost_one == lost_two
     grouped = {s.split("@")[0] for specs in one.values() for s in specs}
-    promised = {
-        m["name"] for m in members if m["rust_version"] and m["name"] not in exclude
-    }
+    promised = {m["name"] for m in members if m["rust_version"]}
     assert grouped == promised
 
 

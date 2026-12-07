@@ -124,10 +124,6 @@ class Offer(enum.Enum):
     UNKNOWN = enum.auto()
 
 
-class WriteRefusedError(RuntimeError):
-    """A write `apply` makes was refused; its finding has been written."""
-
-
 def raw(value: object) -> str:
     """Write a JSON value as `jq -r` prints it.
 
@@ -222,18 +218,15 @@ def write(what: str, grant: str, *args: str, stdin: bytes | None = None) -> None
     """Make one write `apply` performs.
 
     Raises:
-        WriteRefusedError: gh refused it; the finding has been written.
+        findings.RefusedError: gh refused it, naming the write, the grant
+            it needs and what gh said.
 
     """
     answer = gh(["api", *args], stdin=stdin)
     if answer.status == 0:
         return
-    findings.finding(
-        "",
-        f"failed: {what}",
-        [f"needs:   {grant}", f"gh said: {answer.said}"],
-    )
-    raise WriteRefusedError
+    msg = f"failed: {what}"
+    raise findings.RefusedError(msg, [f"needs:   {grant}", f"gh said: {answer.said}"])
 
 
 def probe(
@@ -501,7 +494,7 @@ class Apply(Baseline):
     def apply(self, repo: str) -> None:
         """PATCH one repository to the baseline and say what was applied.
 
-        A refused write raises `write`'s WriteRefusedError, already said.
+        A refused write raises `write`'s findings.RefusedError.
         """
         write(
             f"{repo}: settings baseline PATCH",
@@ -1097,11 +1090,8 @@ def main(argv: list[str]) -> int:
     if status != 0:
         return status
     if isinstance(baseline, Apply):
-        try:
-            for repo in names:
-                baseline.apply(repo)
-        except WriteRefusedError:
-            return 1
+        for repo in names:
+            baseline.apply(repo)
         return 0
     for repo in names:
         baseline.check(repo)

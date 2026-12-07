@@ -298,13 +298,13 @@ class Org:
         self.capfd = capfd
 
     def run(self, *argv: str) -> Run:
-        """Run `belt repo-baseline <argv>` against the forge.
+        """Run `belt repo-baseline <argv>` through the launcher, against the forge.
 
         Returns:
             Its status and what it printed.
 
         """
-        status = rb.main(list(argv))
+        status = launcher.launch(["repo-baseline", *argv])
         out, err = self.capfd.readouterr()
         return Run(status, out, err)
 
@@ -346,6 +346,8 @@ def org(
     monkeypatch.chdir(support.CANON)
     monkeypatch.setenv("GH_TOKEN", "audit-token")
     monkeypatch.setenv("PACKAGES_TOKEN", "packages-token")
+    # The launcher names the command in sys.argv; the row gets it back.
+    monkeypatch.setattr(sys, "argv", sys.argv)
     made = Org(capfd)
     monkeypatch.setattr(rb, "gh", made.forge)
     return made

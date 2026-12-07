@@ -344,7 +344,7 @@ def test_the_canons_own_tree_is_green() -> None:
         f"LICENSES/{path.name}" for path in (ROOT / "LICENSES").iterdir()
     ]
     clean: list[str] = []
-    assert clean == lt.findings(ROOT, tracked)
+    assert clean == lt.missing(ROOT, tracked)
     # The relabel is what makes this row mean something: the canon
     # names licences other than its own, and drops either text red.
     for name in ("MIT", "Apache-2.0"):
@@ -352,7 +352,7 @@ def test_the_canons_own_tree_is_green() -> None:
         want: list[str] = [
             f"REUSE.toml names {name}, and LICENSES/{name}.txt is not tracked"
         ]
-        assert want == lt.findings(ROOT, without)
+        assert want == lt.missing(ROOT, without)
 
 
 @pytest.mark.parametrize(

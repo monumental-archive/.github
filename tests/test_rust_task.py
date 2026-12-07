@@ -21,6 +21,7 @@ import pytest
 
 from belt import (
     cargo_workspace,
+    findings,
     gate_surface,
     pgrx_env,
     pgrx_postgres,
@@ -31,6 +32,9 @@ from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from tests import support
+
+# The words a planted refusal carries (#2675).
+PLANTED = "planted refusal"
 
 # Statuses the planted commands exit with, each its own: a command's
 # and a compile under at_major's.
@@ -63,7 +67,7 @@ exit "${PLANT_CARGO_STATUS:-0}"
 """
 
 
-def resolved(majors: str, listing: bytes) -> list[Path] | None:
+def resolved(majors: str, listing: bytes) -> list[Path]:
     """Stand in for pgrx_postgres.resolved, which `register` calls in process.
 
     It logs `resolved <majors> <listing>`, the majors and the bytes of
@@ -71,11 +75,16 @@ def resolved(majors: str, listing: bytes) -> list[Path] | None:
     when PLANT_CHECK_REFUSED is set.
 
     Returns:
-        A plan; None, as after its finding, when the row refuses.
+        A plan.
+
+    Raises:
+        findings.RefusedError: the row refuses.
 
     """
     log(f"resolved {majors} <{listing.decode().rstrip()}>")
-    return None if os.environ.get("PLANT_CHECK_REFUSED") else [Path("planned")]
+    if os.environ.get("PLANT_CHECK_REFUSED"):
+        raise findings.RefusedError(PLANTED)
+    return [Path("planned")]
 
 
 def log(line: str) -> None:
@@ -91,12 +100,12 @@ def checked(majors: str, _env: object) -> dict[str, str]:
         The SDK correction.
 
     Raises:
-        pgrx_env.RefusedError: the row planted a refusal.
+        findings.RefusedError: the row planted a refusal.
 
     """
     log(f"prepare {majors}")
     if os.environ.get("PLANT_PREPARE_STATUS", "0") != "0":
-        raise pgrx_env.RefusedError
+        raise findings.RefusedError(PLANTED)
     return {"PLANT_SDK": "sdk"}
 
 
@@ -107,12 +116,12 @@ def at(major: str, _env: object) -> dict[str, str]:
         The major's one variable.
 
     Raises:
-        pgrx_env.RefusedError: the row planted a refusal.
+        findings.RefusedError: the row planted a refusal.
 
     """
     log(f"major {major}")
     if os.environ.get("PLANT_MAJOR_REFUSED"):
-        raise pgrx_env.RefusedError
+        raise findings.RefusedError(PLANTED)
     return {"PLANT_MAJOR": major}
 
 
@@ -244,31 +253,30 @@ def test_a_component_is_had_when_a_line_starts_with_its_name() -> None:
 
 
 # A workspace of three members: a plain crate, an extension at 16 and
-# 17, and one CLIPPY_EXCLUDE may hold out.
+# 17, and a second plain crate.
 MEMBERS = (
-    '{"workspace_root": "/w", "workspace_members": ["a", "ext", "held"],'
+    '{"workspace_root": "/w", "workspace_members": ["a", "ext", "other"],'
     ' "packages": ['
     '{"id": "a", "name": "a", "version": "1.0.0",'
     ' "manifest_path": "/w/a/Cargo.toml"},'
     '{"id": "ext", "name": "ext", "version": "2.0.0",'
     ' "features": {"pg16": [], "pg17": []}, "dependencies": [{"name": "pgrx"}],'
     ' "manifest_path": "/w/ext/Cargo.toml"},'
-    '{"id": "held", "name": "held", "version": "3.0.0",'
-    ' "manifest_path": "/w/held/Cargo.toml"}]}'
+    '{"id": "other", "name": "other", "version": "3.0.0",'
+    ' "manifest_path": "/w/other/Cargo.toml"}]}'
 )
 
 
 def test_the_surface_is_gate_surfaces_reading_of_cargos_metadata(
     planted: Planted,
 ) -> None:
-    """Cargo's one read, its crates typed, CLIPPY_EXCLUDE's held out."""
-    os.environ["CLIPPY_EXCLUDE"] = "held"
+    """Cargo's one read, its crates typed, every member on it (#2676)."""
     os.environ["PLANT_CARGO_OUT"] = MEMBERS
     crates = rust_task.surface()
-    assert [(c.spec, c.kind, c.majors, c.dir, c.excluded) for c in crates] == [
-        ("a@1.0.0", "plain", (), "a", False),
-        ("ext@2.0.0", "pgrx", (16, 17), "ext", False),
-        ("held@3.0.0", "plain", (), "held", True),
+    assert [(c.spec, c.kind, c.majors, c.dir) for c in crates] == [
+        ("a@1.0.0", "plain", (), "a"),
+        ("ext@2.0.0", "pgrx", (16, 17), "ext"),
+        ("other@3.0.0", "plain", (), "other"),
     ]
     want = ["cargo metadata --no-deps --format-version 1 --locked"]
     assert want == planted.logged()
@@ -303,7 +311,7 @@ def test_a_cargo_absent_from_path_is_not_started(planted: Planted) -> None:
     assert planted.logged() == []
 
 
-def crate(spec: str, majors: tuple[int, ...], *, excluded: bool) -> gate_surface.Crate:
+def crate(spec: str, majors: tuple[int, ...]) -> gate_surface.Crate:
     """Build one crate of a surface.
 
     Returns:
@@ -311,20 +319,19 @@ def crate(spec: str, majors: tuple[int, ...], *, excluded: bool) -> gate_surface
 
     """
     name = spec.partition("@")[0]
-    return gate_surface.Crate(name, spec, majors, name, excluded=excluded)
+    return gate_surface.Crate(name, spec, majors, name)
 
 
 @pytest.mark.usefixtures("planted")
 def test_pairs_are_each_extension_and_its_major() -> None:
     """Each extension at its highest major, and their union."""
     surface = [
-        crate("a@1", (16, 17), excluded=False),
-        crate("plain@1", (), excluded=False),
-        crate("held@1", (18,), excluded=True),
-        crate("b@2", (16,), excluded=False),
+        crate("a@1", (16, 17)),
+        crate("plain@1", ()),
+        crate("b@2", (16,)),
     ]
     got = rust_task.pgrx_pairs(surface)
-    assert got == ([(surface[0], 17), (surface[3], 16)], [16, 17])
+    assert got == ([(surface[0], 17), (surface[2], 16)], [16, 17])
 
 
 def test_registering_prepares_then_checks_every_majors_postgres(

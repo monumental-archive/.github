@@ -137,13 +137,15 @@ def claim(target: Path, run: str) -> str | None:
     return None
 
 
-def clean(target: Path, env: Mapping[str, str]) -> int:
-    """Clean the workspace out of `target`, red when cargo refused or failed it.
+def clean(target: Path, env: Mapping[str, str]) -> None:
+    """Clean the workspace out of `target`, refused when cargo refused or failed it.
 
     `env` is cargo's environment, `target` its CARGO_TARGET_DIR.
 
-    Returns:
-        0 when the clean ran; else 1, or cargo-llvm-cov's own status.
+    Raises:
+        findings.RefusedError: cargo-llvm-cov exited non-zero (its status,
+            its words above), or reported the clean's failure as a
+            warning (#2675).
 
     """
     done = subprocess.run(
@@ -154,18 +156,17 @@ def clean(target: Path, env: Mapping[str, str]) -> int:
     )
     sys.stderr.write(done.stderr)
     if done.returncode != 0:
-        return done.returncode
+        msg = f"{' '.join(CLEAN)} exited {done.returncode}"
+        raise findings.RefusedError(msg, status=done.returncode)
     refused = [ln for ln in done.stderr.splitlines() if ln.startswith(FAILED)]
     if refused:
-        findings.finding(
-            "",
+        msg = (
             f"the workspace clean of {target} did not"
             " happen — its old executables would join the figure with zero"
             " hits (#2061): cargo-llvm-cov reported the failure above as a"
-            " warning",
+            " warning"
         )
-        return 1
-    return 0
+        raise findings.RefusedError(msg)
 
 
 class Args(argparse.Namespace):
@@ -202,23 +203,26 @@ def main(argv: list[str]) -> int:
     """Claim, or refuse naming the run that holds the directory; or clean.
 
     Returns:
-        0 when the directory is this run's, 1 when another live run's;
-        for `clean`, its status.
+        0 when the directory is this run's, or `clean` cleaned it.
+
+    Raises:
+        findings.RefusedError: the claim failed or another live run
+            holds the directory, named (#2675).
 
     """
     args = parse(argv)
     if args.command == "clean":
-        return clean(args.target, os.environ)
+        clean(args.target, os.environ)
+        return 0
     try:
         held = claim(args.target, args.run)
     except OSError as err:
-        findings.finding("", f"could not claim {args.target}: {err}")
-        return 1
+        msg = f"could not claim {args.target}: {err}"
+        raise findings.RefusedError(msg) from err
     if held is not None:
-        findings.finding(
-            "",
+        msg = (
             f"{args.target} is being measured by another run ({held});"
-            " wait for it to finish",
+            " wait for it to finish"
         )
-        return 1
+        raise findings.RefusedError(msg)
     return 0

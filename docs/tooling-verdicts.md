@@ -263,15 +263,13 @@ first alone. So each member is now linted as its own primary package,
 with `cargo metadata`'s `workspace_members` naming the population and
 the clippy book's `--no-deps` keeping a red dependency from failing the
 pass before its dependent is ever reached. The task prints the crates it
-linted, the crates `CLIPPY_EXCLUDE` held back and the crates that went
-red, in both directions, so a truncated run can never read as a whole
-one. On the iiif-server import branch that is 194 finding sites in one
+linted and the crates that went red, in both directions, so a truncated
+run can never read as a whole one. On the iiif-server import branch that is 194 finding sites in one
 crate before and 470 across three after, with `iiif-server` and
 `iiif-sources` linted for the first time; on the edtf branch the verdict
 is unchanged and the green line now names all five crates it covers.
 `fix:rust` mirrors the population — `--workspace` rather than the
-workspace's default members, and `CLIPPY_EXCLUDE` honoured — but not the
-mechanism: `cargo fix` caps lint denials to warnings and says so in its
+workspace's default members — but not the mechanism: `cargo fix` caps lint denials to warnings and says so in its
 own note, so one pass already reaches every crate (measured, both).
 
 *Every workspace the tree tracks, not the root's alone* (#2004). The
@@ -470,14 +468,12 @@ comment written beside it. An inert declaration is invisible to
 everything except a check that reads cargo's account rather than the
 file's text.
 
-*The compile surface is the gate's, stated once.* `CLIPPY_EXCLUDE` and
-`CLIPPY_FEATURES` are read here rather than given MSRV-flavoured twins,
-so a repo declares what the gate can compile in one place. The names say
-clippy and the meaning is wider — a wart kept on purpose, because the
-alternative is a second list that drifts. A member excluded there while
-declaring a minimum is therefore **unverified**, and the task prints it
-as such on every run rather than leaving the hole silent; #813 is what
-removes those exclusions, and this check widens with them.
+*The compile surface is the gate's: every member.* No exclusion holds a
+member out of it (#2676), so every member that declares a minimum is
+compiled at it. `CLIPPY_FEATURES` is read here rather than given an
+MSRV-flavoured twin, so a repo states the gate's features in one place.
+The name says clippy and the meaning is wider — a wart kept on purpose,
+because the alternative is a second setting that drifts.
 
 **The gate compiles what the publish path builds** (#813). edtf's v1.3.0
 publish failed all ten pgrx jobs on a parse error, and the gate had been
@@ -490,8 +486,8 @@ simply not published into it yet.
 
 *What replaced it.* `lint:pg-clippy` lints the extension at the org's
 level, `test:pgrx` runs its suite at every major the crate declares, and
-`lint:gate-surface` refuses any tree where a crate the publish path
-builds is held out of the gate. All three are belt tasks, because a
+`lint:gate-surface` holds the publish stub's majors to the crate's
+features. All three are belt tasks, because a
 repo-local task is what failed: the fix for a check nothing collected is
 not a better-written repo task but a task the wildcard takes, in a file no
 repository edits.
@@ -504,6 +500,15 @@ repositories, and `belt/gate_surface.py` is the single reader that
 `lint:rust`, `lint:msrv`, `lint:pg-clippy`, `test:pgrx` and `fix:rust` all
 consume. Four copies of that answer would have drifted; the exclusion was
 the first copy to.
+
+*The switch itself is deleted* (#2676). No org repository set
+`CLIPPY_EXCLUDE` once #813 removed it from edtf and release-lab, yet
+every Rust task still read it, and `test:pgrx` honoured it while
+`lint:pg-schema` did not: one surface filtered two ways, on a value
+nothing set. The belt no longer reads it. Every member of the workspace
+is on the gate's compile surface, compiled, linted and tested, and no
+derivation can filter one out; a repository's `CLIPPY_EXCLUDE` is
+ignored.
 
 *Postgres is pinned by the repository and everything else is the belt's.*
 Belt tools install in every repository in the org, so five majors in

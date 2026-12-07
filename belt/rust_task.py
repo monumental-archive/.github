@@ -21,7 +21,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import cargo_workspace, gate_surface, pgrx_env, pgrx_postgres
+from belt import cargo_workspace, findings, gate_surface, pgrx_env, pgrx_postgres
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -108,6 +108,8 @@ def register(majors: Sequence[int]) -> tuple[int, dict[str, str]]:
     The SDK, and the ICU headers and Postgres pin of every major the
     pass builds, checked first (#1774, #1940).
 
+    A refusal is written here and the caller goes on (#2675).
+
     Returns:
         The status, and the SDK correction for the compiles after it.
 
@@ -115,16 +117,16 @@ def register(majors: Sequence[int]) -> tuple[int, dict[str, str]]:
     spelled = ",".join(str(major) for major in majors)
     try:
         prepared = pgrx_env.check(spelled, os.environ)
-    except pgrx_env.RefusedError:
+        listed, installed = output([
+            "mise",
+            "ls",
+            POSTGRES,
+            "--json",
+        ])
+        pgrx_postgres.resolved(spelled, installed)
+    except findings.RefusedError as refused:
+        refused.write()
         return 1, {}
-    listed, installed = output([
-        "mise",
-        "ls",
-        POSTGRES,
-        "--json",
-    ])
-    if pgrx_postgres.resolved(spelled, installed) is None:
-        return 1, prepared
     return listed, prepared
 
 
@@ -145,7 +147,8 @@ def at_major(
     if major is not None:
         try:
             env |= pgrx_env.major_env(major, env)
-        except pgrx_env.RefusedError:
+        except findings.RefusedError as refused:
+            refused.write()
             return 1
     return run(argv, env)
 
@@ -183,16 +186,6 @@ def has(components: list[str], name: str) -> bool:
     return any(line.startswith(name) for line in components)
 
 
-def held() -> set[str]:
-    """Take the crates CLIPPY_EXCLUDE holds out of the gate.
-
-    Returns:
-        Its words.
-
-    """
-    return set(os.environ.get("CLIPPY_EXCLUDE", "").split())
-
-
 def surface(where: Sequence[str] = ()) -> list[Crate]:
     """Derive the workspace's compile surface, the belt's one derivation (#813).
 
@@ -208,4 +201,4 @@ def surface(where: Sequence[str] = ()) -> list[Crate]:
         The crates.
 
     """
-    return gate_surface.surface(cargo_workspace.workspace(where), held())
+    return gate_surface.surface(cargo_workspace.workspace(where))

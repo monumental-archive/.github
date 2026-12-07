@@ -133,8 +133,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from belt import decoded, tracked
-from belt import findings as writer
+from belt import decoded, findings, tracked
 from belt import shard as shard_
 
 KILLED = frozenset({"Killed", "Timeout"})
@@ -226,7 +225,7 @@ def read_config(config: object) -> StrykerConfig | None:
     )
 
 
-def findings(config: StrykerConfig | None) -> list[str]:
+def refused_settings(config: StrykerConfig | None) -> list[str]:
     """Name every setting that excludes mutants without a site's reason.
 
     Returns:
@@ -272,18 +271,18 @@ def check_config(path: str) -> int:
     try:
         config = read_config(decoded.load_json(Path(path).read_bytes()))
     except (OSError, decoded.UndecodableError) as err:
-        writer.finding(LANGUAGE, f"{path} is not readable JSON: {err}")
+        findings.finding(LANGUAGE, f"{path} is not readable JSON: {err}")
         return 1
-    found = findings(config)
+    found = refused_settings(config)
     for line in found:
-        writer.finding(LANGUAGE, f"{path} {line}")
+        findings.finding(LANGUAGE, f"{path} {line}")
     if found:
-        writer.finding(
+        findings.finding(
             LANGUAGE, f"record each equivalent mutant at its site instead: {MARK}"
         )
     incremental = config is not None and config.incremental
     if incremental:
-        writer.finding(
+        findings.finding(
             LANGUAGE,
             f"{path} sets `incremental` — a runner has no earlier"
             " results, so it would read as on and do nothing; the leg runs every"
@@ -526,7 +525,7 @@ def share(path: str, shard: str, summary_dir: str | None) -> str | None:
         mine, every = shares(path, shard)
         text = argument(mine)
     except (OSError, decoded.UndecodableError, ShareError, shard_.ShardError) as err:
-        writer.finding(LANGUAGE, str(err))
+        findings.finding(LANGUAGE, str(err))
         return None
     print(f"{LABEL}: shard {shard}: {len(mine)} of {every} files")
     if not mine:
@@ -741,7 +740,7 @@ def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> int:
     try:
         report = read_report(decoded.load_json(Path(path).read_bytes()))
     except (OSError, decoded.UndecodableError) as err:
-        writer.finding(LANGUAGE, f"no readable report at {path}: {err}")
+        findings.finding(LANGUAGE, f"no readable report at {path}: {err}")
         return 1
     verdict = classify(report, whole=shard.endswith("/1"))
     for survivor in verdict.survived:
@@ -751,9 +750,9 @@ def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> int:
     for where in verdict.not_covered:
         print(f"{LABEL}: not covered: {where}")
     for line in verdict.unjudged:
-        writer.finding(LANGUAGE, f"not judged: {line}")
+        findings.finding(LANGUAGE, f"not judged: {line}")
     for line in verdict.red:
-        writer.finding(LANGUAGE, line)
+        findings.finding(LANGUAGE, line)
     print(
         f"{LABEL}: {verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
@@ -767,7 +766,7 @@ def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> int:
             f"\t{verdict.excluded}\tshard",
         )
     if not verdict.green:
-        writer.finding(
+        findings.finding(
             LANGUAGE,
             "red — delete code a survivor proves redundant, kill each survivor"
             " with an assertion, add a test for each mutant no test reaches, or"
@@ -826,7 +825,7 @@ def refused() -> bool:
     """
     red = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
     if not os.environ.get("CI"):
-        writer.finding(
+        findings.finding(
             LANGUAGE,
             "CI is unset — mutants run in place with the tree's own environment,",
             [
@@ -840,7 +839,7 @@ def refused() -> bool:
     if check_config(ADOPTION) != 0:
         red = True
     if not os.access(STRYKER, os.X_OK):
-        writer.finding(
+        findings.finding(
             LANGUAGE,
             f"{ADOPTION} is tracked but {STRYKER} is missing — add",
             [
@@ -852,14 +851,14 @@ def refused() -> bool:
         )
         red = True
     if tracked.has(REPORT):
-        writer.finding(
+        findings.finding(
             LANGUAGE,
             f"{REPORT} is tracked; it is StrykerJS's output, and the leg replaces it",
         )
         red = True
     dirty = changed()
     for item in dirty:
-        writer.finding(
+        findings.finding(
             LANGUAGE,
             f"uncommitted: {item}",
             ["the leg mutates tracked files in place; it runs on a clean tree only"],
@@ -879,7 +878,7 @@ def mutated(mutate: str, shard: str, summary_dir: str | None) -> int:
     status, tail = stryker(mutate)
     left = changed()
     for item in left:
-        writer.finding(
+        findings.finding(
             LANGUAGE,
             f"left changed after the run: {item}",
             [
@@ -890,14 +889,14 @@ def mutated(mutate: str, shard: str, summary_dir: str | None) -> int:
             ],
         )
     if status != 0:
-        writer.finding(
+        findings.finding(
             LANGUAGE, f"StrykerJS exited {status} — nothing judged; its output:"
         )
         for line in tail:
             print(f"    {line}", file=sys.stderr)
         return 1
     if not report.is_file() or report.stat().st_size == 0:
-        writer.finding(LANGUAGE, f"StrykerJS wrote no {REPORT}")
+        findings.finding(LANGUAGE, f"StrykerJS wrote no {REPORT}")
         return 1
     try:
         judged = judge(REPORT, summary_dir, shard)
@@ -918,7 +917,7 @@ def run() -> int:
     summary_dir = os.environ.get(SUMMARY)
     others = [f for f in tracked.tracked(*OTHER_CONFIGS) if f != ADOPTION]
     for item in others:
-        writer.finding(
+        findings.finding(
             LANGUAGE,
             f"a StrykerJS config the leg cannot read: {item}",
             [f"the leg reads {ADOPTION} only; move the config there"],

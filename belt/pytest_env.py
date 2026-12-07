@@ -45,28 +45,28 @@ def leg(label: str) -> str:
     return rest if colon and head == task else ""
 
 
-def python(label: str) -> str | None:
+def python(label: str) -> str:
     """Build the pytest environment from its lock and name its interpreter.
 
     Returns:
-        The environment's interpreter; None with one finding recorded,
-        labelled for the caller, carrying uv's own words.
+        The environment's interpreter.
+
+    Raises:
+        findings.RefusedError: python3 or uv is missing, or uv cannot
+            build the environment, labelled for the caller and carrying
+            uv's own words (#2675).
 
     """
     suite = shutil.which("python3")
     if suite is None:
-        findings.finding(
-            leg(label),
+        msg = (
             "python3 missing — the pytest environment is built on the belt's"
-            " python pin; run: mise install",
+            " python pin; run: mise install"
         )
-        return None
+        raise findings.RefusedError(msg, subject=leg(label))
     if shutil.which("uv") is None:
-        findings.finding(
-            leg(label),
-            "uv missing — the belt pins aqua:astral-sh/uv; run: mise install",
-        )
-        return None
+        msg = "uv missing — the belt pins aqua:astral-sh/uv; run: mise install"
+        raise findings.RefusedError(msg, subject=leg(label))
     project = rust_task.belt() / PROJECT
     done = subprocess.run(
         [
@@ -83,10 +83,6 @@ def python(label: str) -> str | None:
         text=True,
     )
     if done.returncode:
-        findings.finding(
-            leg(label),
-            f"the pytest environment ({project}) cannot be built from its lock:",
-            done.stderr.splitlines(),
-        )
-        return None
+        msg = f"the pytest environment ({project}) cannot be built from its lock:"
+        raise findings.RefusedError(msg, done.stderr.splitlines(), subject=leg(label))
     return str(project.joinpath(*INTERPRETER))

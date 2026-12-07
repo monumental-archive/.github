@@ -48,8 +48,12 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from belt import findings
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 # What `gh api --include` prints of a refusal that names it (#633).
 _SAID = re.compile(
@@ -58,12 +62,12 @@ _SAID = re.compile(
 _OID = re.compile(r"[0-9a-f]{40}")
 
 
-class RefusedError(RuntimeError):
-    """A forge call failed; its finding has been written."""
+class RefusedError(findings.RefusedError):
+    """A forge call failed, carrying its finding and the forge's answer (#2675)."""
 
-    def __init__(self, message: str, answer: str) -> None:
-        """Keep the finding's message and the forge's whole answer."""
-        super().__init__(message)
+    def __init__(self, message: str, answer: str, detail: Iterable[str] = ()) -> None:
+        """Keep the finding's words and the forge's whole answer."""
+        super().__init__(message, detail)
         self.answer = answer
 
     def said(self, pattern: str) -> bool:
@@ -127,8 +131,8 @@ def api(what: str, *args: str, stdin: bytes | None = None) -> str:
     lines = answer.splitlines()
     if done.returncode != 0:
         message = f"could not {what}"
-        findings.finding("", message, [line for line in lines if _SAID.match(line)])
-        raise RefusedError(message, answer)
+        said = [line for line in lines if _SAID.match(line)]
+        raise RefusedError(message, answer, said)
     body = lines[lines.index("") + 1 :] if "" in lines else []
     return output("\n".join(body))
 
@@ -206,7 +210,6 @@ def planned_head() -> str:
     head = output(done.stdout.decode())
     if done.returncode != 0 or not _OID.fullmatch(head):
         message = f"could not read the default branch head of {repo}"
-        findings.finding("", message)
         raise RefusedError(message, "")
     if head != planned:
         print(
@@ -275,7 +278,6 @@ def signed_commit(commit: Commit) -> str:
     )
     if not oid:
         message = "the API returned no commit"
-        findings.finding("", message)
         raise RefusedError(message, "")
     verified = api(
         f"read back the {commit.noun} {oid}",
@@ -285,6 +287,5 @@ def signed_commit(commit: Commit) -> str:
     )
     if verified != "true":
         message = f"{commit.noun} {oid} is unsigned; the PR would be unmergeable"
-        findings.finding("", message)
         raise RefusedError(message, "")
     return oid

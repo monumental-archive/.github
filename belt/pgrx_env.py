@@ -79,16 +79,12 @@ PIN_HEAD = (
 LIBCLANG = ("libclang.so*", "libclang-*.so*", "libclang.dylib")
 
 
-class RefusedError(Exception):
-    """A step that cannot go on; what it found is already written."""
-
-
 @dataclass(frozen=True)
 class Missing:
     """An ICU major the pinned Postgres names and nothing pins (#1934).
 
     Its remedy is a pin to add, written once for every missing major
-    as the last finding's detail.
+    after the refusal's other detail (`unpinned`).
     """
 
     message: str
@@ -105,22 +101,29 @@ def kernel() -> str:
     return platform.system()
 
 
-def captured(argv: list[str], env: Mapping[str, str]) -> bytes | None:
+def captured(argv: list[str], env: Mapping[str, str]) -> bytes:
     """Run a command under `env`, reading what it prints; stderr is ours.
 
     The command is found on `env`'s PATH, as a shell started with that
     environment finds it.
 
     Returns:
-        Its standard output; None when it is not on that PATH or exits
-        non-zero, its own words, if any, already on stderr.
+        Its standard output.
+
+    Raises:
+        findings.RefusedError: it is not on that PATH, or it exited
+            non-zero (its own words, if any, are on stderr above).
 
     """
     try:
         done = subprocess.run(argv, env=env, stdout=subprocess.PIPE)
-    except FileNotFoundError:
-        return None
-    return done.stdout if done.returncode == 0 else None
+    except FileNotFoundError as err:
+        msg = f"{argv[0]} is not on PATH"
+        raise findings.RefusedError(msg) from err
+    if done.returncode != 0:
+        msg = f"{' '.join(argv)} exited {done.returncode}"
+        raise findings.RefusedError(msg)
+    return done.stdout
 
 
 def highest(
@@ -139,15 +142,10 @@ def highest(
     Returns:
         `(crate, highest major)` per extension of the gate's surface,
         the last of its majors (gate_surface.py derives them
-        ascending). An excluded crate, or one that is not an
-        extension, gives nothing.
+        ascending). A crate that is not an extension gives nothing.
 
     """
-    return [
-        (crate, crate.majors[-1])
-        for crate in crates
-        if not crate.excluded and crate.majors
-    ]
+    return [(crate, crate.majors[-1]) for crate in crates if crate.majors]
 
 
 def union(pairs: Iterable[tuple[gate_surface.Crate, int]]) -> list[int]:
@@ -190,15 +188,15 @@ def sdk(env: Mapping[str, str]) -> dict[str, str]:
         other kernel.
 
     Raises:
-        RefusedError: xcrun names no SDK, with the remedy.
+        findings.RefusedError: xcrun names no SDK, with the remedy.
 
     """
     if kernel() != "Darwin":
         return {}
-    shown = captured(["xcrun", "--show-sdk-path"], env)
-    if shown is None:
-        findings.finding("", NO_SDK)
-        raise RefusedError
+    try:
+        shown = captured(["xcrun", "--show-sdk-path"], env)
+    except findings.RefusedError as err:
+        raise findings.RefusedError(NO_SDK) from err
     path = shown.decode().removesuffix("\n")
     return {name: f"-isysroot {path} {env.get(name, '')}" for name in (BINDGEN, CFLAGS)}
 
@@ -212,18 +210,16 @@ def listing(package: str, env: Mapping[str, str]) -> list[pgrx_postgres.Entry]:
         somebody installed by hand is not a pin.
 
     Raises:
-        RefusedError: mise failed (its own words are above), or gave no
+        findings.RefusedError: mise is missing or failed, or gave no
             JSON of entries, named.
 
     """
     listed = captured(["mise", "ls", package, "--json"], env)
-    if listed is None:
-        raise RefusedError
     try:
         entries = pgrx_postgres.entries(decoded.load_json(listed))
     except decoded.UndecodableError as bad:
-        findings.finding("", f"`mise ls {package}` did not give JSON", [str(bad)])
-        raise RefusedError from bad
+        msg = f"`mise ls {package}` did not give JSON"
+        raise findings.RefusedError(msg, [str(bad)]) from bad
     return [entry for entry in entries if entry.active and entry.installed]
 
 
@@ -246,10 +242,8 @@ def icu_of(major: str, env: Mapping[str, str]) -> str:
     Returns:
         The ICU major; nothing when that Postgres names no ICU, or when
         no Postgres of that major is pinned, which pgrx_postgres.py reds
-        in its own words.
-
-    Raises:
-        RefusedError: the listing or the pg_config failed.
+        in its own words. A listing or a pg_config that fails refuses
+        through `captured`.
 
     """
     for entry in listing(POSTGRES, env):
@@ -263,8 +257,6 @@ def icu_of(major: str, env: Mapping[str, str]) -> str:
             if not os.access(config, os.X_OK):
                 continue
             flags = captured([str(config), "--cppflags"], env)
-            if flags is None:
-                raise RefusedError
             found = ICU_FLAG.search(flags.decode())
             return found.group(1) if found else ""
     return ""
@@ -274,11 +266,11 @@ def icu_headers(icu: str, pg: str, env: Mapping[str, str]) -> Path | Missing:
     """Find the pinned ICU of one major, its headers checked.
 
     Returns:
-        Its install path; or, when the remedy is a pin to add, the
-        finding to write, its pin appended by `icu_findings`.
+        Its install path; or, when the remedy is a pin to add, what is
+        missing, its pin appended by `unpinned`.
 
     Raises:
-        RefusedError: the pin is not ICU's source archive, written.
+        findings.RefusedError: the pin is not ICU's source archive.
 
     """
     entries = listing(ICU, env)
@@ -303,13 +295,11 @@ def icu_headers(icu: str, pg: str, env: Mapping[str, str]) -> Path | Missing:
     common = where / "source" / "common" / "unicode" / "utypes.h"
     i18n = where / "source" / "i18n" / "unicode" / "ucol.h"
     if not common.is_file() or not i18n.is_file():
-        findings.finding(
-            "",
+        msg = (
             f"ICU {last.version} at {where} carries no headers under"
-            " source/common and source/i18n",
-            [SOURCE_ARCHIVE],
+            " source/common and source/i18n"
         )
-        raise RefusedError
+        raise findings.RefusedError(msg, [SOURCE_ARCHIVE])
     return where
 
 
@@ -332,18 +322,33 @@ def icu_pin(majors: Iterable[str], env: Mapping[str, str]) -> list[str]:
     return [*lines, f'"{ICU}" = [', *tables, "]"]
 
 
-def icu_findings(
-    missing: list[Missing], icus: list[str], env: Mapping[str, str]
-) -> None:
-    """Write the headers' findings, the pin as the last one's detail (#1934).
+def unpinned(
+    icus: list[str],
+    found: list[Missing | findings.RefusedError],
+    env: Mapping[str, str],
+) -> tuple[str, list[str]]:
+    """Word the one refusal for the ICU majors with no headers (#1934, #2675).
 
-    The remedy belongs to the finding, so it is that call's detail, not
-    a line of its own.
+    Its detail is each major's own words, in the order found: a missing
+    pin's message and remedy, or an unusable pin's refusal. The pin to
+    add comes last, for the majors that have none.
+
+    Returns:
+        The refusal's message and detail.
+
     """
-    pin = icu_pin(icus, env)
-    for one in missing[:-1]:
-        findings.finding("", one.message, [one.detail])
-    findings.finding("", missing[-1].message, [missing[-1].detail, *pin])
+    detail: list[str] = []
+    for one in found:
+        if isinstance(one, Missing):
+            detail += [one.message, one.detail]
+        else:
+            detail += [str(one), *one.detail]
+    absent = [
+        icu for icu, one in zip(icus, found, strict=True) if isinstance(one, Missing)
+    ]
+    if absent:
+        detail += icu_pin(absent, env)
+    return f"no ICU headers for ICU {', '.join(icus)}", detail
 
 
 def icu_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
@@ -380,7 +385,8 @@ def icu_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
         Postgres that names no ICU, or on any kernel but Darwin.
 
     Raises:
-        RefusedError: the headers are not pinned, with the pin to add.
+        findings.RefusedError: the headers are not pinned, with the pin
+            to add.
 
     """
     if kernel() != "Darwin":
@@ -390,8 +396,7 @@ def icu_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
         return {}
     where = icu_headers(icu, major, env)
     if isinstance(where, Missing):
-        icu_findings([where], [icu], env)
-        raise RefusedError
+        raise findings.RefusedError(*unpinned([icu], [where], env))
     include = f"-I{where}/source/common -I{where}/source/i18n"
     return {name: f"{include} {env.get(name, '')}" for name in (BINDGEN, CFLAGS)}
 
@@ -405,15 +410,15 @@ def icu_check(majors: str, env: Mapping[str, str]) -> None:
     only guard.
 
     Raises:
-        RefusedError: a major's headers are missing, all of them named.
+        findings.RefusedError: a major's headers are missing or
+            unusable, all of them named in one refusal.
 
     """
     if kernel() != "Darwin":
         return
     seen: list[str] = []
-    missing: list[Missing] = []
     icus: list[str] = []
-    failed = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
+    found: list[Missing | findings.RefusedError] = []
     for major in majors.replace(",", " ").split():
         icu = icu_of(major, env)
         if not icu or icu in seen:
@@ -421,17 +426,15 @@ def icu_check(majors: str, env: Mapping[str, str]) -> None:
         seen.append(icu)
         try:
             where = icu_headers(icu, major, env)
-        except RefusedError:
-            failed = True
+        except findings.RefusedError as refused:
+            icus.append(icu)
+            found.append(refused)
             continue
         if isinstance(where, Missing):
-            missing.append(where)
             icus.append(icu)
-            failed = True
-    if missing:
-        icu_findings(missing, icus, env)
-    if failed:
-        raise RefusedError
+            found.append(where)
+    if found:
+        raise findings.RefusedError(*unpinned(icus, found, env))
 
 
 def check(majors: str, env: Mapping[str, str]) -> dict[str, str]:
@@ -476,15 +479,14 @@ def clang(env: Mapping[str, str]) -> dict[str, str]:
         caller set CLANG_PATH, and a caller's LIBCLANG_PATH is kept.
 
     Raises:
-        RefusedError: no driver, with the remedy.
+        findings.RefusedError: no driver, with the remedy.
 
     """
     if env.get("CLANG_PATH"):
         return {}
     driver = gate_cache_key.clang_driver(dict(env))
     if not driver:
-        findings.finding("", NO_CLANG)
-        raise RefusedError
+        raise findings.RefusedError(NO_CLANG)
     real = os.path.realpath(driver)
     named = {"CLANG_PATH": real}
     if env.get("LIBCLANG_PATH"):
@@ -501,17 +503,19 @@ def account(env: Mapping[str, str]) -> dict[str, object]:
     Returns:
         The decoded document.
 
+    A read of cargo's account that fails ends the command at the
+    launcher (#2444).
+
     Raises:
-        RefusedError: cargo is not on `env`'s PATH, failed, or printed
-            what names no workspace (named).
+        findings.RefusedError: cargo is not on `env`'s PATH, named with
+            it.
 
     """
-    if shutil.which("cargo", path=env.get("PATH")) is None:
-        raise RefusedError
-    try:
-        return cargo_workspace.workspace(env=env)
-    except cargo_workspace.WorkspaceError as failed:
-        raise RefusedError from failed
+    path = env.get("PATH", "")
+    if shutil.which("cargo", path=path) is None:
+        msg = f"cargo is not on PATH ({path})"
+        raise findings.RefusedError(msg)
+    return cargo_workspace.workspace(env=env)
 
 
 def cargo_target(env: Mapping[str, str]) -> str:
@@ -522,15 +526,15 @@ def cargo_target(env: Mapping[str, str]) -> str:
         else cargo's own answer, which also follows build.target-dir.
 
     Raises:
-        RefusedError: cargo failed, or named no target directory.
+        findings.RefusedError: cargo failed, or named no target directory.
 
     """
     target = env.get("CARGO_TARGET_DIR")
     if not target:
         value = account(env).get("target_directory")
         if not isinstance(value, str) or not value:
-            findings.finding("", "cargo metadata reported no target_directory")
-            raise RefusedError
+            msg = "cargo metadata reported no target_directory"
+            raise findings.RefusedError(msg)
         target = value
     return target if target.startswith("/") else f"{Path.cwd()}/{target}"
 
@@ -573,7 +577,7 @@ def make_home(home: Path) -> None:
     directory.
 
     Raises:
-        RefusedError: no directory holds the name after.
+        findings.RefusedError: no directory holds the name after.
 
     """
     if home.is_dir():
@@ -584,7 +588,8 @@ def make_home(home: Path) -> None:
     if not publish(made, home):
         remove(made)
     if not home.is_dir():
-        raise RefusedError
+        msg = f"could not publish {made.name} as {home}: no directory holds the name"
+        raise findings.RefusedError(msg)
 
 
 def make_clone(source: str, holder: Path) -> Path:
@@ -608,7 +613,8 @@ def make_clone(source: str, holder: Path) -> Path:
         The clone.
 
     Raises:
-        RefusedError: the copy failed, or the clone holds no pg_config.
+        findings.RefusedError: the copy failed, or the clone holds no
+            pg_config.
 
     """
     dest = holder / Path(source).name
@@ -621,10 +627,8 @@ def make_clone(source: str, holder: Path) -> Path:
             argv = ["cp", "-Rp", "--reflink=auto", f"{source}/.", str(made)]
         if subprocess.run(argv).returncode != 0:
             remove(made)
-            findings.finding(
-                "", f"could not clone the pinned Postgres {source} to {made}"
-            )
-            raise RefusedError
+            msg = f"could not clone the pinned Postgres {source} to {made}"
+            raise findings.RefusedError(msg)
         if publish(made, dest):
             for entry in sorted(holder.iterdir()):
                 kept = entry == dest or entry.name.startswith(f"{dest.name}.")
@@ -633,12 +637,11 @@ def make_clone(source: str, holder: Path) -> Path:
         else:
             remove(made)
     if not os.access(dest / "bin" / "pg_config", os.X_OK):
-        findings.finding(
-            "",
+        msg = (
             f"{dest} holds no bin/pg_config"
-            " — remove it, and the next task clones it again",
+            " — remove it, and the next task clones it again"
         )
-        raise RefusedError
+        raise findings.RefusedError(msg)
     return dest
 
 
@@ -679,15 +682,12 @@ def postgres(major: str, env: Mapping[str, str]) -> dict[str, str]:
         PGRX_PG_CONFIG_PATH and PGRX_HOME.
 
     Raises:
-        RefusedError: no pin, no clone, or a file system error, named.
+        findings.RefusedError: no pin, no clone, or a file system error,
+            named.
 
     """
     listed = captured(["mise", "ls", POSTGRES, "--json"], env)
-    if listed is None:
-        raise RefusedError
     configs = pgrx_postgres.resolved(major, listed)
-    if configs is None:
-        raise RefusedError
     source = str(configs[0].parent.parent)
     target = cargo_target(env)
     key = hashlib.sha256(target.encode()).hexdigest()[:16]
@@ -697,8 +697,8 @@ def postgres(major: str, env: Mapping[str, str]) -> dict[str, str]:
         make_home(cache / "pgrx-home")
         clone = make_clone(source, cache / "pgrx-postgres" / key / f"pg{major}")
     except OSError as err:
-        findings.finding("", f"pg{major}: {err}")
-        raise RefusedError from err
+        msg = f"pg{major}: {err}"
+        raise findings.RefusedError(msg) from err
     return {
         "PGRX_PG_CONFIG_PATH": f"{clone}/bin/pg_config",
         "PGRX_HOME": str(cache / "pgrx-home"),
@@ -826,19 +826,19 @@ def provision(env: Mapping[str, str]) -> str | None:
         workspace command runs as it is.
 
     Raises:
-        RefusedError: cargo, the metadata, the defaults, the SDK or a
-            pin, named.
+        findings.RefusedError: cargo, the metadata, the defaults, the SDK
+            or a pin, named.
 
     """
     document = account(env)
     try:
         packages = read_metadata(document)
     except decoded.UndecodableError as bad:
-        findings.finding("", f"cargo metadata: {bad}")
-        raise RefusedError from bad
+        msg = f"cargo metadata: {bad}"
+        raise findings.RefusedError(msg) from bad
     majors: list[int] = []
     defaults: list[str] = []
-    for crate in gate_surface.surface(document, set()):
+    for crate in gate_surface.surface(document):
         if not crate.majors:
             continue
         majors += crate.majors
@@ -848,18 +848,12 @@ def provision(env: Mapping[str, str]) -> str | None:
     if not majors:
         return None
     if len(defaults) > 1:
-        findings.finding(
-            "",
+        msg = (
             "the workspace's extensions default to different majors:"
-            f" {', '.join(defaults)}",
-            [UNIFIED],
+            f" {', '.join(defaults)}"
         )
-        raise RefusedError
+        raise findings.RefusedError(msg, [UNIFIED])
     sdk(env)
     listed = captured(["mise", "ls", POSTGRES, "--json"], env)
-    if (
-        listed is None
-        or pgrx_postgres.resolved(",".join(map(str, majors)), listed) is None
-    ):
-        raise RefusedError
+    pgrx_postgres.resolved(",".join(map(str, majors)), listed)
     return defaults[0] if defaults else None

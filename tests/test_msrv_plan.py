@@ -22,13 +22,12 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded, gate_surface, msrv_plan
+from belt import decoded, findings, gate_surface, msrv_plan
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from collections.abc import Set as AbstractSet
 
 # What the planner returns, named so an expected value states its type.
 Version = tuple[int, int, int]
@@ -277,25 +276,22 @@ def test_an_empty_workspace_has_no_members() -> None:
     assert msrv_plan.members({}) == want
 
 
-# Grouping the compile surface. Mutation: ignore CLIPPY_EXCLUDE.
+# Grouping the compile surface.
 def test_members_sharing_a_minimum_are_one_group() -> None:
     """The org shape: one rust-version in [workspace.package]."""
-    groups, unreachable, unreadable = msrv_plan.promises(
+    groups, unreadable = msrv_plan.promises(
         typed([member("edtf-core", "1.82"), member("edtf-cli", "1.82")]),
-        set(),
     )
     none: list[str] = []
     want: Groups = {(1, 82, 0): ["edtf-core@1.3.1", "edtf-cli@1.3.1"]}
-    assert unreachable == none
     assert unreadable == none
     assert groups == want
 
 
 def test_the_two_written_forms_land_in_one_group() -> None:
     """A member writing 1.82.0 promises what one writing 1.82 does."""
-    groups, _unreachable, _unreadable = msrv_plan.promises(
+    groups, _unreadable = msrv_plan.promises(
         typed([member("a", "1.82"), member("b", "1.82.0")]),
-        set(),
     )
     want: list[Version] = [(1, 82, 0)]
     got = list(groups)
@@ -304,9 +300,8 @@ def test_the_two_written_forms_land_in_one_group() -> None:
 
 def test_differing_minimums_are_separate_groups() -> None:
     """Each promise is verified at its own toolchain, never the other's."""
-    groups, _unreachable, _unreadable = msrv_plan.promises(
+    groups, _unreadable = msrv_plan.promises(
         typed([member("a", "1.82"), member("b", "1.90")]),
-        set(),
     )
     want: list[Version] = [(1, 82, 0), (1, 90, 0)]
     got = sorted(groups)
@@ -315,44 +310,17 @@ def test_differing_minimums_are_separate_groups() -> None:
 
 def test_a_member_declaring_nothing_is_not_checked() -> None:
     """No promise, nothing to keep — and no toolchain to demand."""
-    groups, unreachable, _unreadable = msrv_plan.promises(
+    groups, _unreadable = msrv_plan.promises(
         typed([member("a"), member("b", None)]),
-        set(),
     )
     nothing: Groups = {}
-    none: list[str] = []
     assert groups == nothing
-    assert unreachable == none
-
-
-def test_an_excluded_member_is_reported_and_not_checked() -> None:
-    """edtf-postgres exactly: promises 1.82, gate cannot compile it."""
-    groups, unreachable, _unreadable = msrv_plan.promises(
-        typed([member("edtf-core", "1.82"), member("edtf-postgres", "1.82")]),
-        {"edtf-postgres"},
-    )
-    want: Groups = {(1, 82, 0): ["edtf-core@1.3.1"]}
-    assert groups == want
-    assert len(unreachable) == 1
-    assert "edtf-postgres@1.3.1" in unreachable[0]
-    assert "unverified" in unreachable[0]
-
-
-def test_an_excluded_member_declaring_nothing_says_nothing() -> None:
-    """The note exists to name an unkept promise, not every exclusion."""
-    _groups, unreachable, _unreadable = msrv_plan.promises(
-        typed([member("lab-pg")]),
-        {"lab-pg"},
-    )
-    none: list[str] = []
-    assert unreachable == none
 
 
 def test_a_declaration_this_cannot_compare_is_refused() -> None:
     """Guessing would verify a promise the check never read."""
-    _groups, _unreachable, unreadable = msrv_plan.promises(
+    _groups, unreadable = msrv_plan.promises(
         typed([member("a", "stable")]),
-        set(),
     )
     assert len(unreadable) == 1
     assert "stable" in unreadable[0]
@@ -413,7 +381,6 @@ class Planner(Protocol):
         doc: dict[str, object],
         listing: object,
         *,
-        held: AbstractSet[str] = ...,
         extensions: Sequence[tuple[gate_surface.Crate, int]] = ...,
         floor: str = ...,
     ) -> msrv_plan.Plan:
@@ -436,13 +403,12 @@ def plan() -> Planner:
         doc: dict[str, object],
         listing: object,
         *,
-        held: AbstractSet[str] = frozenset(),
         extensions: Sequence[tuple[gate_surface.Crate, int]] = (),
         floor: str = PIN_ROWS_FLOOR,
     ) -> msrv_plan.Plan:
         text = json.dumps(listing).encode() if listing is not None else b"{"
         inputs = msrv_plan.Inputs(doc, text, floor_file(floor), "")
-        return msrv_plan.checks(inputs, held, extensions)
+        return msrv_plan.checks(inputs, extensions)
 
     return planned
 
@@ -454,7 +420,7 @@ def extension(name: str, major: int) -> tuple[gate_surface.Crate, int]:
         The crate and its major, as rust_task.pgrx_pairs hands them.
 
     """
-    crate = gate_surface.Crate(name, f"{name}@1.3.1", (major,), name, excluded=False)
+    crate = gate_surface.Crate(name, f"{name}@1.3.1", (major,), name)
     return crate, major
 
 
@@ -468,9 +434,6 @@ def plain(toolchain: str, *specs: str) -> msrv_plan.Check:
     return msrv_plan.Check(toolchain, specs, None)
 
 
-NO_NOTES: tuple[str, ...] = ()
-
-
 def test_a_pinned_minimum_plans_one_check(plan: Planner) -> None:
     """The org's own shape: 1.82 declared, 1.82.0 pinned beside the stable."""
     planned = plan(
@@ -478,18 +441,19 @@ def test_a_pinned_minimum_plans_one_check(plan: Planner) -> None:
         [pin("1.97.1"), pin("1.82.0"), pin("nightly-2026-07-20")],
     )
     want = (plain("1.82.0", "edtf-core@1.3.1", "edtf-cli@1.3.1"),)
-    assert planned == msrv_plan.Plan(NO_NOTES, want)
+    assert planned == msrv_plan.Plan(want)
 
 
 def test_a_promise_no_pin_covers_is_red(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """Direction one: the state edtf is in today, before the pin lands."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(
             metadata(member("edtf-core", "1.82")),
             [pin("1.97.1"), pin("nightly-2026-07-20")],
         )
+    refused.value.write()
     out, err = capfd.readouterr()
     assert not out
     assert "Cargo.toml" in err
@@ -501,8 +465,9 @@ def test_a_pin_moved_off_the_promise_is_red(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """Direction two: the pin bumped alone, which a green check would hide."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(metadata(member("edtf-core", "1.82")), [pin("1.97.1"), pin("1.85.0")])
+    refused.value.write()
     out, err = capfd.readouterr()
     assert not out
     assert "1.85.0" in err
@@ -513,8 +478,9 @@ def test_a_patch_apart_is_not_the_same_promise(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """1.82 promises 1.82.0; a green run at 1.82.1 answers nothing."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(metadata(member("edtf-core", "1.82")), [pin("1.82.1")])
+    refused.value.write()
     assert "1.82.0" in capfd.readouterr().err
 
 
@@ -522,44 +488,26 @@ def test_a_pin_that_is_not_installed_is_red_and_says_so(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """Otherwise the remedy printed would be an edit that changes nothing."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(metadata(member("edtf-core", "1.82")), [pin("1.82.0", installed=False)])
+    refused.value.write()
     assert "not installed" in capfd.readouterr().err
-
-
-def test_every_promise_excluded_plans_notes_and_no_check(plan: Planner) -> None:
-    """A repo whose only crate the gate cannot compile."""
-    planned = plan(metadata(member("lab-pg", "1.82")), [pin("1.97.1")], held={"lab-pg"})
-    (note,) = planned.notes
-    assert note.startswith("lab-pg@1.3.1 promises rust-version 1.82")
-    assert not planned.checks
-
-
-def test_an_excluded_promise_rides_beside_a_checked_one(plan: Planner) -> None:
-    """A note and a check in one plan, which is edtf after this lands."""
-    planned = plan(
-        metadata(member("edtf-core", "1.82"), member("edtf-postgres", "1.82")),
-        [pin("1.82.0")],
-        held={"edtf-postgres"},
-    )
-    (note,) = planned.notes
-    assert note.startswith("edtf-postgres@1.3.1 promises")
-    assert planned.checks == (plain("1.82.0", "edtf-core@1.3.1"),)
 
 
 def test_two_minimums_plan_two_checks(plan: Planner) -> None:
     """Each at its own pin; neither verified by the other's toolchain."""
     planned = plan(two_minimums(), [pin("1.82.0"), pin("1.90.0")])
     want = (plain("1.82.0", "a@1.3.1"), plain("1.90.0", "b@1.3.1"))
-    assert planned == msrv_plan.Plan(NO_NOTES, want)
+    assert planned == msrv_plan.Plan(want)
 
 
 def test_one_uncovered_minimum_reds_the_whole_plan(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """A partial plan would compile half a promise and report success."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(two_minimums(), [pin("1.82.0")])
+    refused.value.write()
     assert not capfd.readouterr().out
 
 
@@ -574,7 +522,7 @@ def test_a_pgrx_member_is_checked_at_its_own_major(plan: Planner) -> None:
         plain("1.82.0", "edtf-core@1.3.1"),
         msrv_plan.Check("1.82.0", ("edtf-postgres@1.3.1",), 18),
     )
-    assert planned == msrv_plan.Plan(NO_NOTES, want)
+    assert planned == msrv_plan.Plan(want)
 
 
 def test_a_workspace_of_nothing_but_an_extension_still_plans(plan: Planner) -> None:
@@ -585,15 +533,16 @@ def test_a_workspace_of_nothing_but_an_extension_still_plans(plan: Planner) -> N
         extensions=[extension("ext", 17)],
     )
     want = (msrv_plan.Check("1.82.0", ("ext@1.3.1",), 17),)
-    assert planned == msrv_plan.Plan(NO_NOTES, want)
+    assert planned == msrv_plan.Plan(want)
 
 
 def test_a_declaration_this_cannot_compare_is_red(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """Refuse rather than verify a promise the check never read."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(metadata(member("a", "stable")), [pin("1.97.1")])
+    refused.value.write()
     said = (
         f"{TASK}: a declared minimum this check cannot compare\n"
         '  a@1.3.1 declares rust-version = "stable", which is not a bare version'
@@ -621,8 +570,9 @@ def test_a_root_is_the_subject_of_each_finding_about_its_members(
     floor = floor_file(PIN_ROWS_FLOOR)
     for said, (doc, listing) in rows.items():
         inputs = msrv_plan.Inputs(doc, json.dumps(listing).encode(), floor, fuzz)
-        with pytest.raises(msrv_plan.RefusedError):
-            msrv_plan.checks(inputs, set(), ())
+        with pytest.raises(findings.RefusedError) as refused:
+            msrv_plan.checks(inputs, ())
+        refused.value.write()
         err = capfd.readouterr().err
         assert err.startswith(f"{TASK}: {fuzz}: {said}"), err
     msrv_plan.compile_failed(fuzz, "1.85.0", ["a@1", "b@2"])
@@ -664,8 +614,9 @@ def test_a_document_of_the_wrong_shape_is_red_by_where(
         (good, ["1.82.0"], "`mise ls rust`: listing[0] is not an object"),
     )
     for doc, listing, said in cases:
-        with pytest.raises(msrv_plan.RefusedError):
+        with pytest.raises(findings.RefusedError) as refused:
             plan(doc, listing)
+        refused.value.write()
         assert capfd.readouterr() == ("", f"{TASK}: {said}\n")
 
 
@@ -673,8 +624,9 @@ def test_a_toolchain_listing_that_is_not_json_is_red(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """No listing is not the same as no pins."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(metadata(member("a", "1.82")), None)
+    refused.value.write()
     said = (
         f"{TASK}: `mise ls rust` did not give JSON\n"
         "  Expecting property name enclosed in double quotes:"
@@ -953,8 +905,9 @@ def test_promise_below_the_floor_is_a_finding(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """Before #1883 edtf promised 1.82, which no distribution ships."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(converted("1.82", SERDE), [pin("1.82.0")], floor=TRIXIE)
+    refused.value.write()
     out, err = capfd.readouterr()
     assert not out
     assert (
@@ -969,8 +922,9 @@ def test_promise_above_the_floor_with_no_dependency_reason_is_a_finding(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """release-lab before #1883: 1.97 for a crate needing 1.81."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(converted("1.97", WASM_BINDGEN), [pin("1.97.0")], floor=TRIXIE)
+    refused.value.write()
     out, err = capfd.readouterr()
     assert not out
     assert "declares rust-version 1.97; the rule derives 1.85: the floor" in err
@@ -981,14 +935,15 @@ def test_promise_raised_by_a_dependency_passes_and_names_it(
 ) -> None:
     """lab-pg: 1.96 because pgrx 0.19.3 declares it, and says so."""
     planned = plan(converted("1.96", SERDE, PGRX), [pin("1.96.0")], floor=TRIXIE)
-    assert planned == msrv_plan.Plan(NO_NOTES, (plain("1.96.0", "edtf-core@1.3.5"),))
+    assert planned == msrv_plan.Plan((plain("1.96.0", "edtf-core@1.3.5"),))
     floor = msrv_plan.Floor((1, 85, 0), TRIXIE)
     assert (
         derived(converted("1.96", SERDE, PGRX), "edtf-core", floor).reason
         == "`pgrx 0.19.3` requires it"
     )
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(converted("1.85", SERDE, PGRX), [pin("1.85.0")], floor=TRIXIE)
+    refused.value.write()
     err = capfd.readouterr().err
     assert "the rule derives 1.96: `pgrx 0.19.3` requires it" in err
 
@@ -998,7 +953,7 @@ def test_promise_at_the_floor_passes(plan: Planner) -> None:
     planned = plan(
         converted("1.85", SERDE, WASM_BINDGEN), [pin("1.85.0")], floor=TRIXIE
     )
-    assert planned == msrv_plan.Plan(NO_NOTES, (plain("1.85.0", "edtf-core@1.3.5"),))
+    assert planned == msrv_plan.Plan((plain("1.85.0", "edtf-core@1.3.5"),))
 
 
 def test_compile_failure_at_the_derived_number_names_the_rule(
@@ -1013,26 +968,19 @@ def test_compile_failure_at_the_derived_number_names_the_rule(
     assert "declares less than it\n  needs, and is held back" in said
 
 
-def test_an_excluded_member_declaring_another_number_is_red(
+def test_a_member_declaring_another_number_is_red_before_any_compile(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
-    """#1909: CLIPPY_EXCLUDE keeps a crate out of the compile, not the rule."""
-    with pytest.raises(msrv_plan.RefusedError):
-        plan(converted("1.82"), [pin("1.85.0")], held={"edtf-core"}, floor=TRIXIE)
+    """#1909: the rule holds the number before the plan compiles anything."""
+    with pytest.raises(findings.RefusedError) as refused:
+        plan(converted("1.82"), [pin("1.85.0")], floor=TRIXIE)
+    refused.value.write()
     out, err = capfd.readouterr()
     assert not out
     assert (
         "edtf-core@1.3.5 declares rust-version 1.82; the rule derives 1.85: "
         f"the floor: Debian stable's rustc is {TRIXIE}"
     ) in err
-
-
-def test_an_excluded_member_at_its_number_is_noted_not_checked(plan: Planner) -> None:
-    """Held to the rule, it is still unverified at the number, and says so."""
-    planned = plan(converted("1.85"), [pin("1.85.0")], held={"edtf-core"}, floor=TRIXIE)
-    (note,) = planned.notes
-    assert "unverified" in note
-    assert not planned.checks
 
 
 def test_a_member_declaring_nothing_is_red_at_the_floor(
@@ -1046,8 +994,9 @@ def test_a_member_declaring_nothing_is_red_at_the_floor(
         nodes=[node(core, edge(SERDE)), node(app, edge(SERDE)), node(SERDE)],
         extra=(SERDE,),
     )
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(doc, [pin("1.85.0")], floor=TRIXIE)
+    refused.value.write()
     out, err = capfd.readouterr()
     assert not out
     assert (
@@ -1062,8 +1011,9 @@ def test_a_member_declaring_nothing_is_red_at_its_dependency(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """#1909: the number named is the derived one, dependency and all."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(converted("", SERDE, PGRX), [pin("1.96.0")], floor=TRIXIE)
+    refused.value.write()
     out, err = capfd.readouterr()
     assert not out
     assert (
@@ -1076,12 +1026,13 @@ def test_a_workspace_declaring_nothing_is_red_per_member(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """#1909: once the skip "no crate declares rust-version"."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(
             metadata(member("stele-core"), member("stele-cli")),
             [pin("1.97.1")],
             floor=TRIXIE,
         )
+    refused.value.write()
     out, err = capfd.readouterr()
     assert not out
     said = [line for line in err.splitlines() if "declares no" in line]
@@ -1104,8 +1055,9 @@ def test_a_member_reached_through_another_lends_no_number(
     """
     app, ext = member("app", "1.85"), member("ext", "1.99")
     doc = metadata(app, ext, nodes=[node(app, edge(ext)), node(ext)])
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(doc, [pin("1.85.0")], floor=TRIXIE)
+    refused.value.write()
     out, err = capfd.readouterr()
     assert not out
     assert "ext@1.3.1 declares rust-version 1.99; the rule derives" in err
@@ -1118,8 +1070,9 @@ def test_metadata_without_a_resolve_graph_is_red(
     """`--no-deps` metadata would derive every number as the floor."""
     doc = converted("1.85")
     doc.pop("resolve")
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(doc, [pin("1.85.0")], floor=TRIXIE)
+    refused.value.write()
     err = capfd.readouterr().err
     assert "no resolve graph" in err
 
@@ -1128,8 +1081,9 @@ def test_an_unreadable_floor_file_is_red_and_named(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """No floor is not a floor of zero."""
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         plan(converted("1.85"), [pin("1.85.0")], floor="1.85")
+    refused.value.write()
     err = capfd.readouterr().err
     assert "the floor file" in err
 
@@ -1239,23 +1193,15 @@ def test_every_pin_after_one_that_is_not_is_read() -> None:
 
 def test_promises_read_every_member_after_one_they_skip() -> None:
     """Each member is judged on its own, in order, named exactly."""
-    groups, unreachable, unreadable = msrv_plan.promises(
+    groups, unreadable = msrv_plan.promises(
         typed([
             member("none"),
-            member("held", "1.82"),
             member("odd", "stable"),
             member("odder", "1.x"),
             member("a", "1.82"),
         ]),
-        {"held"},
     )
     assert groups == {(1, 82, 0): ["a@1.3.1"]}
-    assert unreachable == [
-        (
-            "held@1.3.1 promises rust-version 1.82 and is excluded from the"
-            " gate's compile surface by CLIPPY_EXCLUDE — unverified"
-        )
-    ]
     assert unreadable == [
         (
             f'{name}@1.3.1 declares rust-version = "{said}", which is not a bare'
@@ -1285,14 +1231,14 @@ def test_every_uncovered_minimum_is_named_with_every_absent_pin(
 ) -> None:
     """One finding for the whole plan: each group's remedy, then the absent."""
     listing = [pin("1.85.0", installed=False), pin("1.86.0", installed=False)]
-    with pytest.raises(msrv_plan.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         msrv_plan.plan(
             {(1, 82, 0): ["a@1"], (1, 90, 0): ["b@1"]},
-            [],
             msrv_plan.toolchains(listing),
             {},
             "w/Cargo.toml",
         )
+    refused.value.write()
     lines = [
         *msrv_plan.remedy((1, 82, 0), ["a@1"], ["1.85.0", "1.86.0"]),
         *msrv_plan.remedy((1, 90, 0), ["b@1"], ["1.85.0", "1.86.0"]),
@@ -1310,9 +1256,9 @@ def test_the_rule_finding_says_how_the_number_is_derived(
 ) -> None:
     """Each member that differs, then the remedy, under the manifest."""
     doc = converted("1.82", SERDE)
-    assert not msrv_plan.rule(
-        doc, msrv_plan.members(doc), floor_file(TRIXIE), "w/Cargo.toml"
-    )
+    with pytest.raises(findings.RefusedError) as refused:
+        msrv_plan.rule(doc, msrv_plan.members(doc), floor_file(TRIXIE), "w/Cargo.toml")
+    refused.value.write()
     said = (
         f"{TASK}: w/Cargo.toml: a minimum is undeclared or differs from the one"
         " the rule derives\n"
@@ -1337,14 +1283,20 @@ def test_the_rule_names_what_it_could_not_read(
     """The floor file by its path and why; the graph as cargo metadata."""
     doc = converted("1.85")
     floor = floor_file("1.85")
-    assert not msrv_plan.rule(doc, msrv_plan.members(doc), floor, "w")
+    with pytest.raises(findings.RefusedError) as refused:
+        msrv_plan.rule(doc, msrv_plan.members(doc), floor, "w")
+    refused.value.write()
+    refused.value.write()
     said = (
         f'{TASK}: the floor file {floor}: debian_stable_rustc = "1.85" is not'
         " a Debian rustc package version\n"
     )
     assert capfd.readouterr() == ("", said)
     doc.pop("resolve")
-    assert not msrv_plan.rule(doc, msrv_plan.members(doc), floor_file(TRIXIE), "w")
+    with pytest.raises(findings.RefusedError) as refused:
+        msrv_plan.rule(doc, msrv_plan.members(doc), floor_file(TRIXIE), "w")
+    refused.value.write()
+    refused.value.write()
     said = (
         f"{TASK}: cargo metadata: no resolve graph: the dependencies were not"
         " read (--no-deps?)\n"
