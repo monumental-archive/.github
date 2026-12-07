@@ -154,7 +154,7 @@ def below_minimum(version: str) -> bool:
     return core < MINIMUM or (core == MINIMUM and match.group(4) is not None)
 
 
-def seed(given: str) -> int | None:
+def seed(given: str | None) -> int | None:
     """Choose the run's seed.
 
     Returns:
@@ -163,7 +163,7 @@ def seed(given: str) -> int | None:
 
     """
     if not given:
-        return random.SystemRandom().getrandbits(SEED_BITS)
+        return random.getrandbits(SEED_BITS)
     if not SEED.match(given) or int(given) >= 1 << SEED_BITS:
         return None
     return int(given)
@@ -225,7 +225,7 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
                 ],
             )
             red = 1
-    given = os.environ.get("ORG_PROPERTY_SEED", "")
+    given = os.environ.get("ORG_PROPERTY_SEED")
     chosen = seed(given)
     if chosen is None:
         findings.finding(
@@ -236,9 +236,8 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
         return red
     print(f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})", flush=True)
     status = subprocess.run(
-        [mise, "run", "test"],
+        ["mise", "run", "test"],
         env=os.environ | {"ORG_PROPERTY_SEED": str(chosen)},
-        check=False,
     ).returncode
     if status != 0:
         findings.finding(
@@ -276,7 +275,10 @@ def main(argv: list[str]) -> int:
         prog="belt rust-properties", description="Hold proptest to the belt's seed"
     )
     parser.add_argument("profile", choices=("lint", "audit"))
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     label = LABELS[args.profile]
     # The task this reports for, where mise named none (#1934).
     os.environ.setdefault("MISE_TASK_NAME", label)

@@ -754,7 +754,7 @@ class Leg:
         self.log.append(Run(name, plan, names, out, status))
 
 
-def at(major: str, env: Mapping[str, str]) -> dict[str, str]:
+def at(major: str | None, env: Mapping[str, str]) -> dict[str, str]:
     """Take the environment one compile at `major` runs in.
 
     Returns:
@@ -845,7 +845,7 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
         findings.finding(LANGUAGE, f"{ADOPTION} tracked but no crate in the workspace")
         raise StoppedError
     env = os.environ
-    default = ""  # pragma: no mutate -- None reads as no major, as "" does
+    default: str | None = None
     provisioned = True
     if pgrx:
         try:
@@ -854,7 +854,7 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
             provisioned = False  # pragma: no mutate -- None reads as False
     if plain:
         flags = [flag for name in plain for flag in ("--package", name)]
-        if default and not pinned_icu(default, env):
+        if default is not None and not pinned_icu(default, env):
             leg.log.append(
                 f"workspace at pg{default}: no ICU headers for it are pinned (above)"
             )

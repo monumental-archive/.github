@@ -76,7 +76,7 @@ def log(path: str, line: str) -> None:
         out.write(f"{line}\n")
 
 
-def provisioned(env: Mapping[str, str]) -> str:
+def provisioned(env: Mapping[str, str]) -> str | None:
     """Stand in for pgrx_env.provision: log, name PLANT_DEFAULT.
 
     Each stand-in reads the environment it is handed, as the real one
@@ -92,7 +92,7 @@ def provisioned(env: Mapping[str, str]) -> str:
     log(env["PLANT_LOG"], "provision")
     if env.get("PLANT_PROVISION", "0") != "0":
         raise pgrx_env.RefusedError
-    return env.get("PLANT_DEFAULT", "")
+    return env.get("PLANT_DEFAULT")
 
 
 def corrected(env: Mapping[str, str]) -> dict[str, str]:

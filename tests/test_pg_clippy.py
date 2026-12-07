@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pg_clippy, pgrx_env, pgrx_postgres, rust_workspaces
+from belt import pg_clippy, pgrx_env, pgrx_postgres
 from belt.testing.typed_pytest import fixture
 from tests import support
 from tests import test_rust_lint as planted
@@ -149,7 +149,6 @@ class Planted:
         The derivation resolves cargo when it is imported; here, the
         stub on the row's PATH is the cargo it asks.
         """
-        monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bins / "cargo"))
         for name, value in (self.env | {"ORG_BELT_DIR": str(self.belt)} | stub).items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)

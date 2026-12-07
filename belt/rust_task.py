@@ -17,7 +17,6 @@ Imported, never run; stdlib only.
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -60,14 +59,17 @@ def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:
     return subprocess.run(argv, env=env).returncode
 
 
-def output(argv: Sequence[str], stdin: str = "") -> tuple[int, str]:
+def output(argv: Sequence[str]) -> tuple[int, bytes]:
     """Run a command, reading what it prints; its stderr is this process's.
+
+    What it prints is a document for belt/decoded.py's loaders, so it is
+    handed on as the bytes it came as (#2478).
 
     Returns:
         Its exit status and its standard output.
 
     """
-    done = subprocess.run(argv, input=stdin, stdout=subprocess.PIPE, text=True)
+    done = subprocess.run(argv, stdout=subprocess.PIPE)
     return done.returncode, done.stdout
 
 
@@ -121,24 +123,26 @@ def register(majors: Sequence[int]) -> tuple[int, dict[str, str]]:
         POSTGRES,
         "--json",
     ])
-    if pgrx_postgres.resolved(spelled, installed.encode()) is None:
+    if pgrx_postgres.resolved(spelled, installed) is None:
         return 1, prepared
     return listed, prepared
 
 
-def at_major(major: str, argv: Sequence[str], prepared: Mapping[str, str]) -> int:
+def at_major(
+    major: str | None, argv: Sequence[str], prepared: Mapping[str, str]
+) -> int:
     """Run one compile with its own major's headers and Postgres.
 
     The variables are this command's alone, so the next major starts
-    from the caller's environment (#1774, #1940). An empty major runs
-    the command as it is.
+    from the caller's environment (#1774, #1940). No major runs the
+    command as it is.
 
     Returns:
         The command's status; 1 when the major could not be provisioned.
 
     """
     env = {**os.environ, **prepared}
-    if major:
+    if major is not None:
         try:
             env |= pgrx_env.major_env(major, env)
         except pgrx_env.RefusedError:
@@ -146,26 +150,26 @@ def at_major(major: str, argv: Sequence[str], prepared: Mapping[str, str]) -> in
     return run(argv, env)
 
 
-def installed_components(toolchain: str = "") -> list[str]:
+def installed_components(toolchain: str | None = None) -> list[str]:
     """List the rustup components a toolchain installed.
 
-    Empty: the repository's own pin; else the toolchain named (the
+    None: the repository's own pin; else the toolchain named (the
     declared nightly, say).
 
     Returns:
         One line per component; none when rustup is absent or fails.
 
     """
-    rustup = shutil.which("rustup")
-    if rustup is None:
+    named = [] if toolchain is None else ["--toolchain", toolchain]
+    try:
+        done = subprocess.run(
+            ["rustup", "component", "list", "--installed", *named],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except FileNotFoundError:
         return []
-    named: list[str] = ["--toolchain", toolchain] if toolchain else []
-    done = subprocess.run(
-        [rustup, "component", "list", "--installed", *named],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-    )
     return done.stdout.splitlines() if done.returncode == 0 else []
 
 

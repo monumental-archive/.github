@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import deny_audit, deny_lint, rust_workspaces
+from belt import deny_audit, deny_lint
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -218,7 +218,6 @@ class Planted:
             self.monkeypatch.delenv(name)
         for name, value in env.items():
             self.monkeypatch.setenv(name, value)
-        self.monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bin / "cargo"))
         command = deny_lint.main if task == "lint:deny" else deny_audit.main
         self.capfd.readouterr()
         status = command([])

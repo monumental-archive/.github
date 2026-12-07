@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -27,7 +28,9 @@ from belt import (
     tree,
 )
 from belt.testing.typed_pytest import fixture
-from tests import support
+
+if TYPE_CHECKING:
+    from tests import support
 
 # Statuses the planted commands exit with, each its own: a command's
 # and a compile under at_major's.
@@ -44,8 +47,12 @@ echo '[installed]'
 exit "${PLANT_MISE_STATUS:-0}"
 """
 RUSTUP_STUB = r"""#!/usr/bin/env bash
-[[ $* == "component list --installed" ]] || exit 99
-printf 'clippy-host\nrustfmt-host\n'
+case "$*" in
+  "component list --installed") printf 'clippy-host\nrustfmt-host\n' ;;
+  "component list --installed --toolchain nightly") printf 'miri-host\n' ;;
+  *) exit 99 ;;
+esac
+echo 'planted: rustup said this on stderr' >&2
 exit "${PLANT_RUSTUP_STATUS:-0}"
 """
 CARGO_STUB = r"""#!/usr/bin/env bash
@@ -56,25 +63,24 @@ exit "${PLANT_CARGO_STATUS:-0}"
 """
 
 
-def resolved(majors: str, text: bytes) -> list[str] | None:
+def resolved(majors: str, listing: bytes) -> list[Path] | None:
     """Stand in for pgrx_postgres.resolved, which `register` calls in process.
 
-    It logs `belt pgrx-postgres --majors <majors> <listing>` beside the
-    planted stubs and refuses when PLANT_CHECK_REFUSED is set.
+    It logs `resolved <majors> <listing>`, the majors and the bytes of
+    mise's listing it was handed, beside the planted stubs, and refuses
+    when PLANT_CHECK_REFUSED is set.
 
     Returns:
         A plan; None, as after its finding, when the row refuses.
 
     """
-    line = f"belt pgrx-postgres --majors {majors} <{text.decode().rstrip()}>\n"
-    with Path(os.environ["PLANT_DIR"], "log").open("a", encoding="utf-8") as log:
-        log.write(line)
-    return None if os.environ.get("PLANT_CHECK_REFUSED") else ["planned"]
+    log(f"resolved {majors} <{listing.decode().rstrip()}>")
+    return None if os.environ.get("PLANT_CHECK_REFUSED") else [Path("planned")]
 
 
 def log(line: str) -> None:
     """Append one line to the stubs' log."""
-    with Path(os.environ["PLANT_DIR"], "log").open("a", encoding="utf-8") as out:
+    with Path(os.environ["PLANT_DIR"], "log").open("a") as out:
         out.write(f"{line}\n")
 
 
@@ -137,7 +143,7 @@ class Planted:
         }
         for name, text in stubs.items():
             stub = bins / name
-            stub.write_text(text, encoding="utf-8")
+            stub.write_text(text)
             stub.chmod(0o755)
         (self.tmp / "log").touch()
         environ = self.make_env()
@@ -160,7 +166,7 @@ class Planted:
             One line per call, in order.
 
         """
-        text = (self.tmp / "log").read_text(encoding="utf-8")
+        text = (self.tmp / "log").read_text()
         return text.replace(str(self.belt), "<belt>").splitlines()
 
 
@@ -200,26 +206,27 @@ def test_features_are_clippy_features_else_all() -> None:
 @pytest.mark.usefixtures("planted")
 def test_run_returns_the_status_and_passes_the_environment() -> None:
     """The command's own status, under the environment it was given."""
-    bash = support.tool("bash")
-    assert rust_task.run([bash, "-c", f"exit {FAILED}"]) == FAILED
+    assert rust_task.run(["bash", "-c", f"exit {FAILED}"]) == FAILED
     script = "[[ $PLANT_X == y ]] && [[ -z ${PLANT_DIR-} ]]"
-    assert rust_task.run([bash, "-c", script], {"PLANT_X": "y"}) == 0
+    assert rust_task.run(["bash", "-c", script], {"PLANT_X": "y"}) == 0
 
 
 @pytest.mark.usefixtures("planted")
-def test_output_reads_stdout_and_feeds_stdin() -> None:
-    """The status and what it printed, the input on its stdin."""
-    bash = support.tool("bash")
-    assert rust_task.output([bash, "-c", 'echo "got:$(cat)"; exit 4'], "in") == (
-        4,
-        "got:in\n",
-    )
+def test_output_is_the_status_and_the_bytes_it_printed() -> None:
+    """Its stdout as it came, bytes that are not UTF-8 among them."""
+    script = r"printf '{}\377\n'; exit 4"
+    assert rust_task.output(["bash", "-c", script]) == (4, b"{}\xff\n")
 
 
-def test_installed_components_are_rustups_listing(planted: Planted) -> None:
-    """One per line; none when rustup fails or is absent."""
+def test_installed_components_are_rustups_listing(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One per line, rustup's stderr dropped; none when it fails or is absent."""
     want: list[str] = ["clippy-host", "rustfmt-host"]
     assert want == rust_task.installed_components()
+    nightly: list[str] = ["miri-host"]
+    assert nightly == rust_task.installed_components("nightly")
+    assert capfd.readouterr() == ("", "")
     os.environ["PLANT_RUSTUP_STATUS"] = "1"
     assert rust_task.installed_components() == NOTHING
     (planted.tmp / "bin" / "rustup").unlink()
@@ -318,7 +325,7 @@ def test_registering_prepares_then_checks_every_majors_postgres(
     want = [
         "prepare 16,17",
         "mise ls aqua:theseus-rs/postgresql-binaries --json",
-        "belt pgrx-postgres --majors 16,17 <[installed]>",
+        "resolved 16,17 <[installed]>",
     ]
     assert want == planted.logged()
 
@@ -345,13 +352,12 @@ def test_registrations_status_is_the_check_else_the_listing() -> None:
 
 def test_a_compile_runs_at_its_major_with_what_was_prepared(planted: Planted) -> None:
     """The major's variables and the prepared ones reach the compile."""
-    bash = support.tool("bash")
     out = planted.tmp / "out"
-    argv = [bash, "-c", f'{{ {SHOW}; }} > "{out}"', "show", str(FAILED_AT_MAJOR)]
+    argv = ["bash", "-c", f'{{ {SHOW}; }} > "{out}"', "show", str(FAILED_AT_MAJOR)]
     assert rust_task.at_major("17", argv, {"PLANT_SDK": "sdk"}) == FAILED_AT_MAJOR
-    assert out.read_text(encoding="utf-8") == "major=17 sdk=sdk\n"
-    assert rust_task.at_major("", argv[:-1], {}) == 0
-    assert out.read_text(encoding="utf-8") == "major=unset sdk=unset\n"
+    assert out.read_text() == "major=17 sdk=sdk\n"
+    assert rust_task.at_major(None, argv[:-1], {}) == 0
+    assert out.read_text() == "major=unset sdk=unset\n"
     want = ["major 17"]
     assert want == planted.logged()
     assert "PLANT_MAJOR" not in os.environ
@@ -361,6 +367,6 @@ def test_a_major_that_cannot_be_provisioned_runs_nothing(planted: Planted) -> No
     """A refused major is 1, and the compile never starts."""
     os.environ["PLANT_MAJOR_REFUSED"] = "1"
     out = planted.tmp / "out"
-    argv = [support.tool("bash"), "-c", f'echo ran > "{out}"']
+    argv = ["bash", "-c", f'echo ran > "{out}"']
     assert rust_task.at_major("17", argv, {}) == 1
     assert not out.exists()

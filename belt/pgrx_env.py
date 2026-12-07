@@ -717,7 +717,7 @@ def major_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
     return out
 
 
-def compile_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
+def compile_env(major: str | None, env: Mapping[str, str]) -> dict[str, str]:
     """Take what one compile at `major` runs with, the SDK correction first.
 
     What `env <major>` exports, for a caller that runs the compile
@@ -727,7 +727,7 @@ def compile_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
         Each variable that differs from `env`; nothing for no major.
 
     """
-    if not major:
+    if major is None:
         return {}
     out = sdk(env)
     out |= major_env(major, {**env, **out})
@@ -796,7 +796,7 @@ def default_major(packages: Sequence[Package], name: str) -> str:
     return ""
 
 
-def provision(env: Mapping[str, str]) -> str:
+def provision(env: Mapping[str, str]) -> str | None:
     """Name the major a workspace-wide build compiles the extensions at.
 
     For a caller that compiles the WHOLE workspace rather than naming
@@ -816,8 +816,9 @@ def provision(env: Mapping[str, str]) -> str:
     everywhere else, so a repository declares nothing.
 
     Returns:
-        The default major's digits; nothing for a workspace with no
-        extension, whose workspace command runs as it is.
+        The default major's digits; None for a workspace with no
+        extension, or whose extensions name no single default, whose
+        workspace command runs as it is.
 
     Raises:
         RefusedError: cargo, the metadata, the defaults, the SDK or a
@@ -840,7 +841,7 @@ def provision(env: Mapping[str, str]) -> str:
         if default and default not in defaults:
             defaults.append(default)
     if not majors:
-        return ""
+        return None
     if len(defaults) > 1:
         writer.finding(
             "",
@@ -856,4 +857,4 @@ def provision(env: Mapping[str, str]) -> str:
         or pgrx_postgres.resolved(",".join(map(str, majors)), listed) is None
     ):
         raise RefusedError
-    return defaults[0] if defaults else ""
+    return defaults[0] if defaults else None

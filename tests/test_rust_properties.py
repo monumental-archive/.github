@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 DRAWS = 2
 
 CANON = support.CANON
-CONFIG = decoded.load_toml((CANON / "mise" / "config.toml").read_text("utf-8"))
+CONFIG = decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
 LINT = "lint:rust-properties"
 AUDIT = "audit:rust-properties"
 SKIP_LINT = "lint:rust-properties: no tracked Cargo.lock locks proptest, skipped\n"
@@ -123,9 +123,9 @@ class Tree:
             returncode=code,
             stdout=said.out,
             stderr=said.err,
-            calls=calls.read_text("utf-8").splitlines() if calls.exists() else [],
-            seed=seed.read_text("utf-8").strip() if seed.exists() else None,
-            cases=cases.read_text("utf-8").strip() if cases.exists() else None,
+            calls=calls.read_text().splitlines() if calls.exists() else [],
+            seed=seed.read_text().strip() if seed.exists() else None,
+            cases=cases.read_text().strip() if cases.exists() else None,
         )
 
 
@@ -148,10 +148,10 @@ def planted(
     for name, text in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
     track(root)
     stub = stubs / "mise"
-    stub.write_text(STUB, encoding="utf-8")
+    stub.write_text(STUB)
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("STUB_OUT", str(out))
@@ -242,12 +242,18 @@ def test_a_vendored_lock_is_not_read(
 
 @pytest.mark.parametrize(("profile", "skip"), PROFILES)
 @pytest.mark.parametrize(
-    "files", [{"Cargo.lock": lock(("rand", "0.9.0"))}, {"README.md": "x\n"}, {}]
+    "files",
+    [
+        {"Cargo.lock": lock(("rand", "0.9.0"))},
+        {"Cargo.lock": lock()},
+        {"README.md": "x\n"},
+        {},
+    ],
 )
 def test_no_proptest_locked_skips_clean_by_name(
     profile: str, skip: str, files: dict[str, str], tree: Planter
 ) -> None:
-    """A lock without proptest, no lock, nothing tracked: the skip, no mise."""
+    """A lock without proptest or with no package, no lock, nothing tracked."""
     got = tree(files).run(profile)
     assert (got.returncode, got.stdout, got.stderr) == (0, skip, "")
     assert got.calls == NONE
@@ -324,6 +330,18 @@ def test_an_unset_seed_is_drawn_printed_and_handed_on(tree: Planter) -> None:
     assert int(typed_std.group(found, 1) or "") < 1 << rp.SEED_BITS
     assert got.calls == ["tasks ls --hidden --json", "run test"]
     assert got.cases == "unset"
+
+
+def test_the_seed_line_is_flushed_before_the_test_task_runs(
+    tree: Planter, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The seed reaches the log ahead of anything the test task prints."""
+    planted_tree = tree(LOCKED)
+    out = flushed()
+    got = planted_tree.run("audit", ORG_PROPERTY_SEED="9")
+    assert got.returncode == 0
+    want = "audit:rust-properties: seed 9 (reproduce: ORG_PROPERTY_SEED=9)\n"
+    assert out.at[-1] == want
 
 
 def test_two_unset_runs_draw_two_seeds(tree: Planter) -> None:
@@ -466,7 +484,6 @@ def test_the_task_file_skips_or_starts_the_belt(
         env=env(ORG_PYTHON=python) | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     skip = f"{task}: no tracked Cargo.lock locks proptest, skipped\n"
     assert (done.returncode, done.stdout, done.stderr) == (0, skip, "")
@@ -489,10 +506,33 @@ def test_the_gate_workflow_sets_no_property_seed() -> None:
     path = CANON / ".github" / "workflows" / "ci.yml"
     runs = "\n".join(r.text for r in workflow_yaml.runs(path))
     assert "ORG_PROPERTY_SEED" not in runs
-    assert "ORG_PROPERTY_SEED" not in path.read_text("utf-8")
+    assert "ORG_PROPERTY_SEED" not in path.read_text()
 
 
 # rust_properties.py's readings, in process.
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ('package = "proptest"\n', "[[package]] is not a list"),
+        (
+            'package = [{ name = "rand", version = "0.9.0" }, 2]\n',
+            "[[package]] 2 is not an object",
+        ),
+        ('[[package]]\nname = "proptest"\n', "proptest version is not a string"),
+    ],
+    ids=["not a list", "not a table", "no version"],
+)
+def test_a_lock_of_the_wrong_shape_is_refused_by_field(
+    text: str, said: str, tmp_path: Path
+) -> None:
+    """The reader's refusal names the field, counting entries from 1."""
+    path = tmp_path / "Cargo.lock"
+    path.write_text(text)
+    with pytest.raises(decoded.UndecodableError) as refused:
+        rp.versions(path)
+    assert str(refused.value) == said
+
+
 def test_versions_against_the_minimum() -> None:
     """Below, at and above 1.7.0, and what is no version."""
     rows = [
@@ -514,11 +554,44 @@ def test_locks_proptest_reads_tracked_locks_only(tmp_path: Path) -> None:
     """audit_legs.py's answer: the lock files the tasks read."""
     (tmp_path / "vendor").mkdir()
     (tmp_path / "bad").mkdir()
-    (tmp_path / "Cargo.lock").write_text(lock(("rand", "0.9.0")), "utf-8")
+    (tmp_path / "Cargo.lock").write_text(lock(("rand", "0.9.0")))
     vendored = lock(("proptest", "1.12.0"))
-    (tmp_path / "vendor" / "Cargo.lock").write_text(vendored, "utf-8")
-    (tmp_path / "bad" / "Cargo.lock").write_text("[[package\n", "utf-8")
+    (tmp_path / "vendor" / "Cargo.lock").write_text(vendored)
+    (tmp_path / "bad" / "Cargo.lock").write_text("[[package\n")
     assert not rp.locks_proptest(tmp_path, ["Cargo.lock"])
     assert not rp.locks_proptest(tmp_path, ["Cargo.lock", "vendor/Cargo.lock"])
     assert rp.locks_proptest(tmp_path, ["bad/Cargo.lock"])
     assert rp.locks_proptest(tmp_path, ["gone/Cargo.lock"])
+
+
+def test_the_help_says_what_the_command_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage with its two profiles, then the one line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        rp.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt rust-properties [-h] {lint,audit}",
+        "",
+        "Hold proptest to the belt's seed",
+    ]
+
+
+def test_a_profile_that_is_neither_is_a_usage_error(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only lint and audit are profiles: 2, and nothing is read."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        rp.main(["fix"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (rp.EXIT_USAGE, "")
+    assert err.splitlines()[-1] == (
+        "belt rust-properties: error: argument profile: invalid choice: 'fix'"
+        " (choose from 'lint', 'audit')"
+    )

@@ -467,10 +467,10 @@ def pgrx_surface() -> Surface:
     return surface
 
 
-def llvm_tools(toolchain: str) -> None:
+def llvm_tools(toolchain: str | None) -> None:
     """Assert the llvm-tools component on the toolchain a leg runs on.
 
-    Empty: the repository's stable pin. No task-time rustup, by rule: a
+    None: the repository's stable pin. No task-time rustup, by rule: a
     component installed mid-run races every other task driving the
     toolchain (measured twice on the lab's v0.18.0 release PR, #117).
     llvm-tools is a declared build input, pinned in the repository's
@@ -483,7 +483,7 @@ def llvm_tools(toolchain: str) -> None:
     """
     if rust_task.has(rust_task.installed_components(toolchain), "llvm-tools"):
         return
-    if not toolchain:
+    if toolchain is None:
         finding(
             "llvm-tools component missing — declare it with the",
             'rust pin in mise.toml: rust = { version = "1.xx.x", components ='
@@ -500,7 +500,7 @@ def llvm_tools(toolchain: str) -> None:
     raise RedError
 
 
-def rust_surface(toolchain: str = "") -> Surface:
+def rust_surface(toolchain: str | None = None) -> Surface:
     """Derive the Rust measurement surface the `rust` and `rust-branches` legs share.
 
     COVERAGE_EXCLUDE is removed (#1653). The rust leg measures what the

@@ -108,4 +108,4 @@ def test_every_inner_allow_and_no_decoy(lines: list[Line]) -> None:
 def test_every_manifest_allow(drawn: Manifest) -> None:
     """Each `allow` level, in both forms, in every table."""
     text, expected = drawn
-    assert expected == rsup.manifest_allows(decoded.load_toml(text))
+    assert expected == rsup.manifest_allows(decoded.load_toml(text.encode()))

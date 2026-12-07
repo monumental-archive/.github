@@ -115,7 +115,7 @@ class Postgres:
     def __init__(self, members: list[rust_api.Member]) -> None:
         """Provision when an extension is among the members (#1940)."""
         self.prepared: dict[str, str] = {}
-        self.default = ""
+        self.default: str | None = None
         self.provisioned = True
         if any(m.majors for m in members):
             try:
@@ -125,7 +125,7 @@ class Postgres:
                 self.provisioned = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
         # A missing pin reds the ordinary crates and the extensions are
         # still judged.
-        self.default_icu = not self.default or self.icu(self.default)
+        self.default_icu = self.default is None or self.icu(self.default)
 
     def icu(self, majors: str) -> bool:
         """Check every major has its ICU headers pinned, before a compile.
@@ -140,7 +140,7 @@ class Postgres:
             return False
         return True
 
-    def judge(self, major: str, crate: str, *flags: str) -> bool:
+    def judge(self, major: str | None, crate: str, *flags: str) -> bool:
         """Judge one crate at one major, in a shell holding that major's.
 
         Returns:

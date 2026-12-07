@@ -25,7 +25,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
@@ -36,7 +35,6 @@ from belt import (
     pgrx_env,
     pgrx_postgres,
     rust_lint,
-    rust_workspaces,
     tracked,
 )
 from belt.testing.typed_pytest import fixture
@@ -47,7 +45,6 @@ METADATA = (
     support.CANON / "tests" / "release" / "testdata"
 ) / "edtf-cargo-metadata.json"
 BASH = support.tool("bash")
-GIT = support.tool("git")
 MEMBERS = [
     "edtf-core",
     "edtf-calendars",
@@ -180,16 +177,16 @@ def lint(
         tree = tmp_path / "repo"
         for name, text in files.items():
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
-            (tree / name).write_text(text, encoding="utf-8")
+            (tree / name).write_text(text)
         bindir = tmp_path / "bin"
         bindir.mkdir()
         for name, text in (("cargo", CARGO), ("rustup", rustup)):
-            (bindir / name).write_text(text, encoding="utf-8")
+            (bindir / name).write_text(text)
             (bindir / name).chmod(0o755)
         log = tmp_path / "clippy.log"
         environ = env(tmp_path / "home", ORG_BELT_DIR=str(BELT))
-        subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
-        subprocess.run([GIT, "add", "."], cwd=tree, env=environ, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
+        subprocess.run(["git", "add", "."], cwd=tree, env=environ, check=True)
         environ["PATH"] = f"{bindir}{os.pathsep}{environ['PATH']}"
         environ |= {
             "STUB_METADATA": str(METADATA),
@@ -204,12 +201,10 @@ def lint(
             monkeypatch.delenv(name)
         for name, value in environ.items():
             monkeypatch.setenv(name, value)
-        # cargo as the helpers resolved it at import, before PATH had the stub.
-        monkeypatch.setattr(rust_workspaces, "CARGO", str(bindir / "cargo"))
         capfd.readouterr()
         status = rust_lint.main(["lint"])
         out, err = capfd.readouterr()
-        asked = log.read_text(encoding="utf-8").split() if log.exists() else []
+        asked = log.read_text().split() if log.exists() else []
         return Linted(status, out, err), asked
 
     return run
@@ -375,23 +370,22 @@ def test_a_lint_named_after_a_group_passes_the_group_grep(lint: Lint) -> None:
 
 
 # The rustup stub answers 0 even when nobody reads it (#1623).
-def test_a_reader_that_has_gone_does_not_kill_the_stub(env: support.Env) -> None:
+def test_a_reader_that_has_gone_does_not_kill_the_stub(
+    env: support.Env, tmp_path: Path
+) -> None:
     """Written into a pipe whose reader is closed, the stub still exits 0."""
-    with tempfile.TemporaryDirectory() as tmp:
-        stub = Path(tmp) / "rustup"
-        stub.write_text(RUSTUP, encoding="utf-8")
-        stub.chmod(0o755)
-        read, write = os.pipe()
-        os.close(read)
-        try:
-            done = subprocess.run(
-                [BASH, str(stub), "component", "list", "--installed"],
-                stdout=write,
-                env=env(),
-                check=False,
-            )
-        finally:
-            os.close(write)
+    stub = tmp_path / "rustup"
+    stub.write_text(RUSTUP)
+    read, write = os.pipe()
+    os.close(read)
+    try:
+        done = subprocess.run(
+            ["bash", str(stub), "component", "list", "--installed"],
+            stdout=write,
+            env=env(),
+        )
+    finally:
+        os.close(write)
     assert done.returncode == 0
 
 
@@ -402,17 +396,26 @@ def test_a_reader_that_has_gone_does_not_kill_the_stub(env: support.Env) -> None
 # logs what it was asked. The workspace: two plain members, `a` and `b`; `ext`, a pgrx
 # extension at majors 16 and 17; and `held`, named in CLIPPY_EXCLUDE.
 # The fuzz root's metadata is STUB_FUZZ_METADATA's; STUB_FMT_RED names
-# the one root whose format check fails.
+# the one root whose format check fails, and STUB_RED the crates clippy
+# refuses; STUB_SAYS names the one crate whose clippy prints
+# STUB_CLIPPY_OUT, every crate's where unset. Each clippy call logs the
+# CLIPPY_CONF_DIR it saw to `.conf`; the *_ERR variables are written to
+# stderr, `printf %b` reading their escapes.
 STUB_CARGO = (
     LOCATE
     + """\
 printf 'cargo %s\\n' "$*" >> "${STUB_LOG}"
 flags="${manifest} ${RUSTFLAGS-unset}"
 [[ $1 != clippy ]] || printf '%s\\n' "${flags}" >> "${STUB_LOG}.flags"
+[[ $1 != clippy ]] || printf '%s\\n' "${CLIPPY_CONF_DIR-unset}" >> "${STUB_LOG}.conf"
 if [[ $1 == clippy ]]; then
-  printf '%s' "${STUB_CLIPPY_OUT:-}"
+  says=${STUB_SAYS:-${3%@*}}
+  [[ $3 != "${says}@"* ]] || printf '%s' "${STUB_CLIPPY_OUT:-}"
+  printf '%b' "${STUB_CLIPPY_ERR:-}" >&2
   [[ $2 != --fix ]] || exit "${STUB_FIX_STATUS:-0}"
-  [[ $3 != "${STUB_RED:-none}@"* ]] || exit 101
+  for red in ${STUB_RED:-}; do
+    [[ $3 != "${red}@"* ]] || exit 101
+  done
   exit 0
 fi
 case "$1" in
@@ -422,6 +425,7 @@ case "$1" in
       exit 1
     fi
     printf '%s' "${STUB_FMT_OUT:-}"
+    printf '%b' "${STUB_FMT_ERR:-}" >&2
     exit "${STUB_FMT_STATUS:-0}"
     ;;
   fetch) exit "${STUB_FETCH_STATUS:-0}" ;;
@@ -471,7 +475,7 @@ def stub_check(majors: str, _env: object) -> dict[str, str]:
         pgrx_env.RefusedError: STUB_PREPARE_FAILS is set.
 
     """
-    with Path(os.environ["STUB_LOG"]).open("a", encoding="utf-8") as log:
+    with Path(os.environ["STUB_LOG"]).open("a") as log:
         log.write(f"prepare {majors}\n")
     if os.environ.get("STUB_PREPARE_FAILS"):
         raise pgrx_env.RefusedError
@@ -494,14 +498,14 @@ def plant_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
 
 
-def stub_pin(_majors: str, _listing: str) -> list[str] | None:
+def stub_pin(_majors: str, _listing: bytes) -> list[Path] | None:
     """Stand in for pgrx_postgres.resolved: refuse where STUB_PIN_MISSING is set.
 
     Returns:
         A plan; None, as after its finding, where the row names one.
 
     """
-    return None if os.environ.get("STUB_PIN_MISSING") else ["planned"]
+    return None if os.environ.get("STUB_PIN_MISSING") else [Path("planned")]
 
 
 FIX_CARGO = (
@@ -511,6 +515,7 @@ marks="${STUB_PREPARED:-} ${STUB_MAJOR:-}"
 printf 'cargo %s [%s]\\n' "$*" "${marks}" >> "${STUB_LOG}"
 flags="${manifest} ${RUSTFLAGS-unset}"
 [[ $1 != clippy ]] || printf '%s\\n' "${flags}" >> "${STUB_LOG}.flags"
+[[ $1 != clippy ]] || printf '%s\\n' "${CLIPPY_CONF_DIR-unset}" >> "${STUB_LOG}.conf"
 if [[ $1 == metadata ]]; then
   if [[ ${manifest} == fuzz/* ]]; then
     cat "${STUB_FUZZ_METADATA}"
@@ -629,7 +634,7 @@ class Planted:
             ("rustup", STUB_RUSTUP),
             ("mise", STUB_MISE),
         ):
-            (self.bins / name).write_text(text, encoding="utf-8")
+            (self.bins / name).write_text(text)
             (self.bins / name).chmod(0o755)
         # The stubs' own interpreter; the rest of PATH is the system's,
         # which holds no cargo, rustup or mise.
@@ -637,9 +642,9 @@ class Planted:
         self.belt = self.plant_belt(tmp / "belt")
         self.log = tmp / "log"
         self.metadata = tmp / "metadata.json"
-        self.metadata.write_text(FOUR, encoding="utf-8")
+        self.metadata.write_text(FOUR)
         self.fuzz_metadata = tmp / "fuzz-metadata.json"
-        self.fuzz_metadata.write_text(FUZZ, encoding="utf-8")
+        self.fuzz_metadata.write_text(FUZZ)
         self.env = self.make_env(
             tmp / "home",
             PATH=os.pathsep.join((str(self.bins), "/usr/bin", "/bin")),
@@ -657,18 +662,15 @@ class Planted:
         """Write files into the tree and track them."""
         for name, text in files.items():
             (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.tree / name).write_text(text, encoding="utf-8")
+            (self.tree / name).write_text(text)
         if not (self.tree / ".git").exists():
-            subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=self.env, check=True)
-        subprocess.run([GIT, "add", "."], cwd=self.tree, env=self.env, check=True)
+            subprocess.run(
+                ["git", "init", "-q"], cwd=self.tree, env=self.env, check=True
+            )
+        subprocess.run(["git", "add", "."], cwd=self.tree, env=self.env, check=True)
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, **stub: str) -> None:
-        """Stand in the tree from the planted belt, the row's stubs set.
-
-        The derivation resolves cargo when it is imported; here, the
-        stub on the row's PATH is the cargo it asks.
-        """
-        monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bins / "cargo"))
+        """Stand in the tree from the planted belt, the row's stubs set."""
         for name, value in (self.env | {"ORG_BELT_DIR": str(self.belt)} | stub).items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)
@@ -682,7 +684,7 @@ class Planted:
         """
         if not self.log.exists():
             return []
-        return self.log.read_text(encoding="utf-8").splitlines()
+        return self.log.read_text().splitlines()
 
     def finding(self, *lines: str) -> str:
         """Say a finding as the task writes it to stderr.
@@ -693,6 +695,15 @@ class Planted:
         """
         head, *detail = lines
         return f"{self.task}: {head}\n" + "".join(f"  {line}\n" for line in detail)
+
+    def conf(self) -> list[str]:
+        """Read the CLIPPY_CONF_DIR each clippy call saw.
+
+        Returns:
+            One directory per call.
+
+        """
+        return self.log.with_name(f"{self.log.name}.conf").read_text().splitlines()
 
 
 @fixture
@@ -772,7 +783,7 @@ def test_a_failing_rustup_reads_as_no_clippy(
 ) -> None:
     """A rustup that exits nonzero: what it printed is not believed."""
     (planted_state.bins / "rustup").write_text(
-        "#!/usr/bin/env bash\necho clippy-host\nexit 1\n", encoding="utf-8"
+        "#!/usr/bin/env bash\necho clippy-host\nexit 1\n"
     )
     planted_state.enter(monkeypatch)
     status = rust_lint.main(["lint"])
@@ -1162,7 +1173,7 @@ def test_unreadable_metadata_is_red(
     The finding is belt/cargo_workspace.py's, which
     test_cargo_workspace.py asserts.
     """
-    planted_state.metadata.write_text("not json", encoding="utf-8")
+    planted_state.metadata.write_text("not json")
     planted_state.enter(monkeypatch)
     status = rust_lint.main(["lint"])
     assert status == 1
@@ -1175,7 +1186,7 @@ def test_a_workspace_of_no_member_is_red(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Metadata naming no member: never a pass over nothing."""
-    planted_state.metadata.write_text(workspace(), encoding="utf-8")
+    planted_state.metadata.write_text(workspace())
     planted_state.enter(monkeypatch)
     status = rust_lint.main(["lint"])
     out, err = capfd.readouterr()
@@ -1348,7 +1359,7 @@ def test_no_extension_and_no_exclusion_print_neither_line(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Only the lines that name something are printed."""
-    planted_state.metadata.write_text(workspace(member("a")), encoding="utf-8")
+    planted_state.metadata.write_text(workspace(member("a")))
     planted_state.enter(monkeypatch)
     status = rust_lint.main(["lint"])
     out, err = capfd.readouterr()
@@ -1468,7 +1479,7 @@ def test_a_workspace_without_extensions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One --workspace pass, the excluded held out and named."""
-    fix_branches.metadata.write_text(PLAIN, encoding="utf-8")
+    fix_branches.metadata.write_text(PLAIN)
     fix_branches.enter(monkeypatch)
     status = rust_lint.main(["fix"])
     out, err = capfd.readouterr()
@@ -1499,7 +1510,7 @@ def test_nothing_left_to_fix_says_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every member excluded: ` none`, and no exclusion of an extension."""
-    fix_branches.metadata.write_text(workspace(member("held")), encoding="utf-8")
+    fix_branches.metadata.write_text(workspace(member("held")))
     fix_branches.enter(monkeypatch)
     status = rust_lint.main(["fix"])
     out, err = capfd.readouterr()
@@ -1633,7 +1644,7 @@ class EveryWorkspace(Planted):
 
         """
         log = self.log.with_name(f"{self.log.name}.flags")
-        return log.read_text(encoding="utf-8").splitlines()
+        return log.read_text().splitlines()
 
 
 @fixture
@@ -1742,13 +1753,14 @@ def test_git_failing_to_name_the_tree_is_red(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The derivation's git cannot name the top: the one error, git's words."""
-    git = every_workspace.bins / "failing-git"
+    git = every_workspace.bins / "git"
     git.write_text(
-        "#!/usr/bin/env bash\necho 'fatal: planted' >&2\nexit 128\n",
-        encoding="utf-8",
+        "#!/usr/bin/env bash\n"
+        '[[ $* != "rev-parse --show-toplevel" ]] || '
+        "{ echo 'fatal: planted' >&2; exit 128; }\n"
+        f'exec {support.tool("git")} "$@"\n'
     )
     git.chmod(0o755)
-    monkeypatch.setattr(rust_workspaces, "GIT", str(git))
     every_workspace.enter(monkeypatch)
     with pytest.raises(
         tracked.GitUnanswerableError,
@@ -1812,7 +1824,7 @@ def test_fix_rust_fixes_a_marked_root_with_cfg_fuzzing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """fix:rust: the marked root's clippy --fix has the cfg, the root's not."""
-    (every_workspace.bins / "cargo").write_text(FIX_CARGO, encoding="utf-8")
+    (every_workspace.bins / "cargo").write_text(FIX_CARGO)
     every_workspace.plant(MARKED)
     every_workspace.enter(monkeypatch)
     status = rust_lint.main(["fix"])
@@ -1831,7 +1843,7 @@ def test_fix_rust_formats_and_fixes_each_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """fix:rust: clippy --fix, then cargo fmt, for both roots."""
-    (every_workspace.bins / "cargo").write_text(FIX_CARGO, encoding="utf-8")
+    (every_workspace.bins / "cargo").write_text(FIX_CARGO)
     every_workspace.enter(monkeypatch)
     status = rust_lint.main(["fix"])
     out, err = capfd.readouterr()
@@ -1860,3 +1872,202 @@ def test_fix_rust_formats_and_fixes_each_root(
     ]
     assert want == order
     assert "fix:rust: fuzz/Cargo.toml: parse rewritten where clippy could\n" in out
+
+
+# What each clippy call is handed, and what it says on either stream.
+@pytest.mark.parametrize("mode", ["lint", "fix"])
+def test_every_clippy_call_reads_the_belts_clippy_toml(
+    mode: str,
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLIPPY_CONF_DIR is the belt each call runs from, lint and fix alike."""
+    planted_state.enter(monkeypatch)
+    status = rust_lint.main([mode])
+    assert status == 0, capfd.readouterr().err
+    calls = planted_state.conf()
+    assert calls
+    assert calls == [str(planted_state.belt)] * len(calls)
+
+
+def test_only_rust_sources_are_read_as_rust(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tracked file that is no .rs is neither format- nor allow-checked."""
+    planted_state.plant({"README.md": "#![rustfmt::skip]\n#![allow(x)]\n"})
+    planted_state.enter(monkeypatch)
+    status = rust_lint.main(["lint"])
+    err = capfd.readouterr().err
+    assert (status, err) == (0, "")
+
+
+def test_every_skip_is_named_past_a_source_gone_from_disk(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deleted source is passed over, and each skip after it is named."""
+    planted_state.plant({
+        "src/a.rs": "\n",
+        "src/b.rs": "#[rustfmt::skip]\nfn f() {}\n",
+        "src/c.rs": "#![rustfmt::skip]\n",
+    })
+    (planted_state.tree / "src" / "a.rs").unlink()
+    planted_state.enter(monkeypatch)
+    status = rust_lint.main(["lint"])
+    err = capfd.readouterr().err
+    assert status == 1
+    assert (
+        planted_state.finding(
+            "formatting suppressed without a written decision:"
+            " src/b.rs(no marker) src/c.rs(whole-file)",
+            *SKIP_MESSAGE,
+        )
+        in err
+    )
+
+
+def test_what_clippy_says_on_stderr_is_read_and_shown(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cargo writes its errors to stderr: read with stdout, bad bytes shown."""
+    lacked = "error: package `b` does not contain this feature: x\\n"
+    planted_state.enter(monkeypatch, STUB_CLIPPY_ERR=f"\\377 {lacked}")
+    status = rust_lint.main(["lint"])
+    out, err = capfd.readouterr()
+    assert status == 1, err
+    assert "\\xff error: package `b` does not contain this feature: x\n" in out
+    assert (
+        planted_state.finding(
+            "Cargo.toml: CLIPPY_FEATURES names a feature some crate in this"
+            " workspace lacks",
+            (
+                "every crate is linted as its own package (#726), so the value"
+                " has to be one"
+            ),
+            (
+                "each member accepts — --all-features, or --no-default-features"
+                " — and a crate"
+            ),
+            "that genuinely cannot take it is named in CLIPPY_EXCLUDE instead",
+        )
+        in err
+    )
+
+
+def test_a_feature_error_on_an_earlier_crate_is_still_read(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each pass's output is kept, not only the last pass's."""
+    planted_state.enter(
+        monkeypatch, STUB_SAYS="a", STUB_CLIPPY_OUT="warning: unknown lint, E0602\n"
+    )
+    status = rust_lint.main(["lint"])
+    err = capfd.readouterr().err
+    assert status == 1
+    assert "lint:rust: Cargo.toml: a lint name above is unknown" in err
+
+
+def test_a_rustfmt_warning_on_stderr_is_read(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rustfmt warning on stderr is the check, its bytes shown."""
+    planted_state.enter(monkeypatch, STUB_FMT_ERR="Warning: unknown option \\377\\n")
+    status = rust_lint.main(["lint"])
+    out, err = capfd.readouterr()
+    assert status == 1, out + err
+    assert err.startswith(
+        "Warning: unknown option \\xff\n"
+        + planted_state.finding(
+            "Cargo.toml: rustfmt warned — an ignored option means a weaker format,"
+            " silently"
+        )
+    )
+
+
+def test_an_excluded_first_crate_leaves_the_rest_linted(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLIPPY_EXCLUDE holds `a` out; `b` is still linted after it."""
+    planted_state.enter(monkeypatch, CLIPPY_EXCLUDE="a held")
+    status = rust_lint.main(["lint"])
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert "lint:rust: Cargo.toml: 1 crate(s) linted: b\n" in out
+    assert "lint:rust: Cargo.toml: excluded by CLIPPY_EXCLUDE: a held\n" in out
+
+
+def test_every_red_crate_of_every_root_is_named(
+    every_workspace: EveryWorkspace,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A red crate in each root: the one red finding names both."""
+    every_workspace.enter(monkeypatch, STUB_RED="a parse")
+    status = rust_lint.main(["lint"])
+    err = capfd.readouterr().err
+    assert status == support.CARGO_FAILED
+    assert every_workspace.finding("red: a (Cargo.toml) parse (fuzz/Cargo.toml)") in err
+
+
+def test_fix_holds_every_excluded_crate_out(
+    fix_branches: FixBranches,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two crates in CLIPPY_EXCLUDE and the extension: each one --exclude."""
+    fix_branches.enter(monkeypatch, CLIPPY_EXCLUDE="a held")
+    status = rust_lint.main(["fix"])
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert (
+        "cargo clippy --fix --allow-dirty --workspace --exclude a --exclude held"
+        " --exclude ext --all-features --locked --manifest-path Cargo.toml"
+        " -- -D warnings [ ]"
+    ) in fix_branches.logged()
+    assert "fix:rust: Cargo.toml: excluded by CLIPPY_EXCLUDE: a held\n" in out
+
+
+def test_fix_with_a_root_cargo_cannot_place_is_red(
+    fix_branches: FixBranches,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """locate-project fails: 1, cargo's words, and nothing fixed."""
+    fix_branches.enter(monkeypatch, STUB_LOCATE_FAILS="1")
+    status = rust_lint.main(["fix"])
+    err = capfd.readouterr().err
+    assert status == 1
+    assert "error: planted: Cargo.toml could not be read" in err
+    assert not any(" --fix " in line for line in fix_branches.logged())
+
+
+def test_the_help_names_both_tasks(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, the one line, and each mode's own."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        rust_lint.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    lines = [line.strip() for line in out.splitlines()]
+    assert lines[:3] == [
+        "usage: belt rust-lint [-h] {lint,fix} ...",
+        "",
+        "Lint or fix every Rust workspace",
+    ]
+    assert "lint      clippy and rustfmt, read-only" in lines
+    assert "fix       clippy and rustfmt, writing" in lines

@@ -35,7 +35,6 @@ from belt import (
     pgrx_env,
     pgrx_postgres,
     rust_lint,
-    rust_workspaces,
     tracked,
 )
 from belt.testing.typed_pytest import fixture
@@ -242,9 +241,7 @@ class TwoExtensions:
         monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
         monkeypatch.setattr(pgrx_env, "check", checked)
         monkeypatch.setattr(pgrx_env, "major_env", at)
-        # The tools the helpers resolved at import, before PATH had the stubs.
-        monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bins / "cargo"))
-        monkeypatch.setattr(rust_workspaces, "GIT", str(self.bins / "git"))
+        # The git tracked.py resolved at import, before PATH had the stubs.
         monkeypatch.setattr(tracked, "GIT", str(self.bins / "git"))
         capfd.readouterr()
         status = HELPERS[task]()

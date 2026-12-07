@@ -78,8 +78,12 @@ def library(value: object, at: str) -> bool:
     """
     for index, target in enumerate(decoded.as_array(value, f"{at}.targets")):
         here = f"{at}.targets[{index}]"
-        kinds = decoded.as_array(decoded.as_object(target, here).get("kind"), here)
-        if any(decoded.as_str(kind, f"{here}.kind") in LIBRARY for kind in kinds):
+        kinds = decoded.as_object(target, here).get("kind")
+        named = (
+            decoded.as_str(kind, f"{here}.kind[{n}]")
+            for n, kind in enumerate(decoded.as_array(kinds, f"{here}.kind"))
+        )
+        if any(kind in LIBRARY for kind in named):
             return True
     return False
 
@@ -103,7 +107,7 @@ def population(document: object) -> list[Member]:
         package = gate_surface.package(value)
         if package.id not in kept:
             continue
-        fields = decoded.as_object(value, at)
+        fields = gate_surface.mapped(value)
         members.append(
             Member(
                 name=package.name,
