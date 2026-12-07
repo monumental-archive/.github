@@ -68,7 +68,7 @@ exit 99
 """
 
 
-def no_extension(_document: object, _held: set[str]) -> list[gate_surface.Crate]:
+def no_extension(_document: object) -> list[gate_surface.Crate]:
     """Stand in for gate_surface.surface: no extension.
 
     Returns:

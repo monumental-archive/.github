@@ -436,15 +436,18 @@ def test_a_mise_that_cannot_list_is_red_by_its_words(tree: Planter) -> None:
     assert got.calls == ["tasks ls --hidden --json"]
 
 
-def test_no_mise_is_no_test_task(
+def test_no_mise_is_red_by_the_readers_words(
     tree: Planter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No mise on PATH: nothing can run the test task, so the same red."""
+    """No mise on PATH: the reader's words, never "no test task" (#2677)."""
     planted_tree = tree(LOCKED)
     monkeypatch.setenv("PATH", support.git_only(planted_tree.root.parent / "bare"))
     got = planted_tree.run("audit")
     assert got.returncode == 1
-    assert got.stderr == f"audit:rust-properties: Cargo.lock{NO_TEST}"
+    assert got.stderr == (
+        "audit:rust-properties: mise is not on PATH, so 'mise tasks ls --hidden"
+        " --json' cannot say which tasks exist\n"
+    )
     assert got.calls == NONE
 
 

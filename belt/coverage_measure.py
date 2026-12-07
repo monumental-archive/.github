@@ -89,7 +89,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import io
 import os
 import re
 import shutil
@@ -255,9 +254,6 @@ def test_task() -> bool:
         RedError: mise is missing or could not list the tree's tasks.
 
     """
-    if shutil.which("mise") is None:
-        finding("mise is not on PATH — nothing can say whether a test task exists")
-        raise RedError
     try:
         return "test" in mise_tasks.tasks()
     except mise_tasks.MiseUnanswerableError as err:
@@ -345,8 +341,7 @@ def tree_facts() -> Tree:
     Returns:
         The facts the legs and the probe decide by.
 
-    Raises:
-        RedError: the root package.json could not be read.
+    A tree file that does not read refuses through coverage_js_runner.py.
 
     """
     in_tree = quiet(["git", "rev-parse", "--is-inside-work-tree"]).strip() == "true"
@@ -354,21 +349,17 @@ def tree_facts() -> Tree:
     js = tracked.tracked(*JS_FILES) if in_tree else []
     ts_runner = ""
     if js:
-        try:
-            ts_runner = coverage_js_runner.runner_line(js) or ""
-        except coverage_js_runner.UnreadManifestError as unread:
-            raise RedError from unread
+        ts_runner = coverage_js_runner.runner(js) or ""
     # The leg measures the repository's own `test` task (#1357 item 2),
     # so a vitest tree with no `test` task has no suite the gate runs: it
     # skips clean, as a Python tree with no `test` task does.
     ts_test = ts_runner.startswith("vitest ") and (python_test or test_task())
     # The legs the floor's record names (#1666). A floor that cannot be
-    # read prints none, and its refusal is coverage:check's to say.
-    with contextlib.redirect_stderr(io.StringIO()):
-        try:
-            recorded = coverage_floor.gate_legs(coverage_floor.DEFAULT_PATH)
-        except coverage_floor.UnheldError:
-            recorded = ()
+    # read names none, and its refusal is coverage:check's to say.
+    try:
+        recorded = coverage_floor.gate_legs(coverage_floor.DEFAULT_PATH)
+    except findings.RefusedError:
+        recorded = ()
     # Discovery (ORG_COVERAGE_DISCOVER, coverage:adopt) probes plpgsql
     # wherever a `test` task exists: the suite's run is how a PL/pgSQL leg
     # is first found and recorded.
@@ -443,7 +434,7 @@ def pgrx_surface() -> Surface:
         finding(rust_task.NO_CARGO)
         raise RedError
     document = cargo_workspace.workspace()
-    crates = gate_surface.surface(document, set())
+    crates = gate_surface.surface(document)
     try:
         surface = Surface(
             workspace_root=decoded.as_str(
@@ -729,15 +720,12 @@ def rust_run(label: str, run: Path | None) -> RustRun:
     Returns:
         The run's surface, environment and, where it measured, its report.
 
-    Raises:
-        RedError: the surface or environment could not be derived.
+    A surface or environment that cannot be derived refuses through
+    its own reader.
 
     """
     surface = rust_surface()
-    try:
-        derived = coverage_run.rust_env(label)
-    except coverage_run.RustEnvError as err:
-        raise RedError from err
+    derived = coverage_run.rust_env(label)
     env = os.environ | derived
     export = run / MERGED if run is not None and profiled(run, env) else None
     return RustRun(surface, env, export)
@@ -830,7 +818,8 @@ def pgrx_leg() -> list[str]:
     ):
         try:
             return pgrx_test.measure(dict(os.environ))
-        except pgrx_test.RefusedError as refused:
+        except findings.RefusedError as refused:
+            refused.write()
             raise RedError(refused.status) from refused
 
 
@@ -984,8 +973,6 @@ def python_leg(leg: Leg) -> list[str]:
 
     """
     python = pytest_env.python(f"{leg.label}: python")
-    if python is None:
-        raise RedError
     run = leg.run
     if (
         run is None
@@ -1203,13 +1190,12 @@ def upload(leg: Leg) -> list[str]:
         # A floor that records its legs names each one this run lost
         # (#1666), which is the case a repository most needs named; the
         # generic line is for a floor with no record.
-        if coverage_floor.hold(
+        coverage_floor.hold(
             coverage_floor.DEFAULT_PATH,
             label,  # pragma: no mutate -- hold says its label only on a measured leg's line, and none was measured
             "",
             frozenset({coverage_floor.GATE_JOB}),
-        ):
-            raise RedError
+        )
         finding("no leg was measured — a check that reads nothing must not pass")
         raise RedError
     # The leg lines themselves, beside the reports (#1622): the gate keeps
@@ -1279,15 +1265,24 @@ def lines(label: str, selector: str) -> list[str]:
     """Measure the selected legs, as the task named `label` (#2444).
 
     What `main` prints, for a belt module that needs the measurement in
-    this process; a measurement that stops raises RedError, its reason
-    printed.
+    this process.
 
     Returns:
         The selector's lines.
 
+    Raises:
+        RedError: the measurement stopped, its reason printed: a
+            refusal is written here, under the label.
+
     """
     with task_named(label):
-        return selected(label, selector)
+        try:
+            return selected(label, selector)
+        except findings.RefusedError as refused:
+            # Written under the label, which names the task only inside
+            # this naming (#1934, #2675).
+            refused.write()
+            raise RedError(refused.status) from refused
 
 
 class Args(argparse.Namespace):

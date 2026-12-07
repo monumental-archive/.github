@@ -138,18 +138,14 @@ def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
     if not decoded.is_object(document):
         findings.finding("", cargo_workspace.NOT_AN_OBJECT)
         raise RedError(1)
-    held = rust_task.held()
     # belt/pgrx_env.py says, once, which major each extension is built at:
     # its highest, the same major lint:pg-clippy and fix:rust build it
     # at (#813, #1795). A pgrx crate cannot be compiled with
     # --all-features, so its own major rides the plan rather than this
     # task guessing.
-    pairs, majors = rust_task.pgrx_pairs(gate_surface.surface(document, held))
+    pairs, majors = rust_task.pgrx_pairs(gate_surface.surface(document))
     inputs = msrv_plan.Inputs(document, listing, MISE / "rust-floor.toml", root)
-    try:
-        return msrv_plan.checks(inputs, held, pairs), majors
-    except msrv_plan.RefusedError as refused:
-        raise RedError(1) from refused
+    return msrv_plan.checks(inputs, pairs), majors
 
 
 def compile_plan(plan: msrv_plan.Plan, root: str, prepared: Mapping[str, str]) -> int:
@@ -165,8 +161,6 @@ def compile_plan(plan: msrv_plan.Plan, root: str, prepared: Mapping[str, str]) -
         RedError: a compile was red, with the first red one's status.
 
     """
-    for note in plan.notes:
-        say(note)
     status = 0
     for each in plan.checks:
         red = check(each, root, prepared)
@@ -202,6 +196,8 @@ def workspace(root: str, listing: bytes) -> int:
 def every_root(roots: Sequence[str], listing: bytes) -> int:
     """Run every workspace, an earlier red stopping none after it.
 
+    A refusal is written here, and the next root still runs (#2675).
+
     Returns:
         How many groups were compiled across every root.
 
@@ -219,6 +215,9 @@ def every_root(roots: Sequence[str], listing: bytes) -> int:
                 checked += workspace(root, listing)
         except RedError as red:
             status = status or red.status
+        except findings.RefusedError as refused:
+            refused.write()
+            status = status or refused.status
     if status != 0:
         raise RedError(status)
     return checked

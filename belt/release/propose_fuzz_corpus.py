@@ -81,10 +81,6 @@ class Args(argparse.Namespace):
     mode: str
 
 
-class RefusedError(RuntimeError):
-    """The artifact is refused; every reason has been said."""
-
-
 def corpus_path_refusal(path: str) -> str:
     """Say why a path is no corpus path.
 
@@ -147,18 +143,19 @@ def check(candidates: Path) -> list[str]:
         The artifact's files, as repository paths, in path order.
 
     Raises:
-        RefusedError: an entry is not a regular file at a corpus path,
-            or there is no file; each reason has been said.
+        findings.RefusedError: the directory is not one, does not list,
+            holds no file, or holds an entry that is not a regular file
+            at a corpus path, every such entry named.
 
     """
     if not candidates.is_dir() or candidates.is_symlink():
-        findings.finding("", f"{candidates} is not the downloaded artifact directory")
-        raise RefusedError
+        msg = f"{candidates} is not the downloaded artifact directory"
+        raise findings.RefusedError(msg)
     try:
         listed = entries(candidates)
     except OSError:
-        findings.finding("", f"could not list {candidates}")
-        raise RefusedError from None
+        msg = f"could not list {candidates}"
+        raise findings.RefusedError(msg) from None
     files: list[str] = []
     refusals: list[str] = []
     for entry in listed:
@@ -170,14 +167,12 @@ def check(candidates: Path) -> list[str]:
             refusals.append(f"refused {path}: {why}")
         else:
             files.append(path)
-    for refusal in refusals:
-        findings.finding("", refusal)
     if refusals:
-        findings.finding("", "the artifact is refused whole; nothing is committed")
-        raise RefusedError
+        msg = "the artifact is refused whole; nothing is committed"
+        raise findings.RefusedError(msg, refusals)
     if not files:
-        findings.finding("", "the artifact holds no file; nothing to propose")
-        raise RefusedError
+        msg = "the artifact holds no file; nothing to propose"
+        raise findings.RefusedError(msg)
     return files
 
 
@@ -283,8 +278,7 @@ def body(summaries: Path) -> str:
 def propose(candidates: Path, files: list[str]) -> None:
     """Commit every file to fuzz-corpus, then open or update its PR.
 
-    A refused forge call is forge.RefusedError, said where it was
-    refused.
+    A refused forge call is forge.RefusedError, carrying its words.
 
     Raises:
         FailedError: a pull-request call failed; gh said why.
@@ -380,16 +374,13 @@ def staged_mode() -> int:
 
 
 def check_mode() -> int:
-    """Run `check`.
+    """Run `check`; a refused artifact ends the command at the launcher.
 
     Returns:
-        1 when the artifact is refused, else 0.
+        0.
 
     """
-    try:
-        files = check(Path(os.environ["CANDIDATES"]))
-    except RefusedError:
-        return 1
+    files = check(Path(os.environ["CANDIDATES"]))
     print(f"the artifact holds {len(files)} corpus file(s), every one at a corpus path")
     return 0
 
@@ -397,14 +388,16 @@ def check_mode() -> int:
 def propose_mode() -> int:
     """Run `propose`: check, then commit and open the PR.
 
+    A refused artifact or forge call ends the command at the launcher.
+
     Returns:
-        1 when the artifact is refused or a forge call fails, else 0.
+        1 when a pull-request call fails, else 0.
 
     """
     candidates = Path(os.environ["CANDIDATES"])
     try:
         propose(candidates, check(candidates))
-    except RefusedError, forge.RefusedError, FailedError:
+    except FailedError:
         return 1
     return 0
 

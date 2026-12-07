@@ -31,14 +31,9 @@ asked. Measured while building this: mise publishes rust 1.82.0 and no bare
 1.82, so the padding is not a hypothetical — the org's declared form and
 the org's pinnable form differ by exactly this.
 
-THE COMPILE SURFACE IS THE GATE'S, NOT THE PUBLISH PATH'S — today. Members
-a repository excludes from the gate's Rust lint (`CLIPPY_EXCLUDE`) are
-excluded here too, because the exclusion is the one place the org states
-what the gate can compile and a second list would drift from it. A member
-excluded there while promising an MSRV is therefore UNVERIFIED, which is a
-real hole and is printed as one on every run rather than left silent.
-#813 is what closes it: when the gate's compile surface widens to the
-publish path's, this check widens with it and no edit here is needed.
+THE COMPILE SURFACE IS THE GATE'S: every workspace member. No switch
+holds a member out of the gate (#2676 deleted the one that did), so every
+member that promises an MSRV is compiled at it.
 
 WHAT THE NUMBER IS, AND NOT ONLY THAT IT IS KEPT (#1850). Every org crate
 picked a `rust-version`, none wrote down why, and none had a rule for when
@@ -77,9 +72,7 @@ workspace member, not the compile surface: deriving a number compiles
 nothing. A member that declares no `rust-version` is a finding naming the
 number it must declare, since leaving the field out would otherwise be the
 one way to make no promise and pass; inheritance from `[workspace.package]`
-counts as declaring, as cargo metadata resolves it. A member CLIPPY_EXCLUDE
-keeps off the compile surface is held to its number like any other, and
-stays unverified at it until #813 widens the surface.
+counts as declaring, as cargo metadata resolves it.
 
 A DEPENDENCY THAT NEEDS MORE THAN IT DECLARES IS NOT TAKEN. The derived
 number stays where the declarations put it, and the compile at that number
@@ -101,7 +94,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import findings as writer
+from belt import findings
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -114,7 +107,6 @@ from belt.decoded import (
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
-    from collections.abc import Set as AbstractSet
     from pathlib import Path
 
     from belt.gate_surface import Crate
@@ -218,14 +210,9 @@ class Check:
 
 @dataclass(frozen=True)
 class Plan:
-    """One workspace's plan: what it cannot verify, and what it compiles."""
+    """One workspace's plan: what it compiles."""
 
-    notes: tuple[str, ...]
     checks: tuple[Check, ...]
-
-
-class RefusedError(Exception):
-    """The plan is refused; the finding is written."""
 
 
 def package(raw: object, where: str) -> Package:
@@ -525,29 +512,20 @@ def derivations(
 
 def promises(
     packages: list[Package],
-    exclude: AbstractSet[str],
-) -> tuple[dict[tuple[int, int, int], list[str]], list[str], list[str]]:
+) -> tuple[dict[tuple[int, int, int], list[str]], list[str]]:
     """Group the gate's compile surface by the minimum each member promises.
 
     Returns:
-        The members to check per declared minimum, one note per member
-        whose promise the gate cannot reach, and one line per member
-        whose declaration this cannot compare.
+        The members to check per declared minimum, and one line per
+        member whose declaration this cannot compare.
 
     """
     groups: dict[tuple[int, int, int], list[str]] = {}
-    unreachable: list[str] = []
     unreadable: list[str] = []
     for pkg in packages:
         promise = pkg.rust_version
         spec = f"{pkg.name}@{pkg.version}"
         if not promise:
-            continue
-        if pkg.name in exclude:
-            unreachable.append(
-                f"{spec} promises rust-version {promise} and is excluded from "
-                "the gate's compile surface by CLIPPY_EXCLUDE — unverified",
-            )
             continue
         version = parse_version(promise)
         if version is None:
@@ -557,7 +535,7 @@ def promises(
             )
             continue
         groups.setdefault(version, []).append(spec)
-    return groups, unreachable, unreadable
+    return groups, unreadable
 
 
 def pins(
@@ -641,7 +619,7 @@ def compile_failed(root: str, toolchain: str, specs: Sequence[str]) -> None:
     the remedy a reader reaches for, and the one the rule refuses.
     `root` is the workspace's manifest, the finding's subject (#2011).
     """
-    writer.finding(
+    findings.finding(
         root,
         f"{' '.join(specs)} failed to compile at {toolchain},",
         [
@@ -663,25 +641,23 @@ def read_inputs(inputs: Inputs) -> tuple[list[Package], list[Toolchain]]:
         The workspace's members and the toolchain entries.
 
     Raises:
-        RefusedError: a document was refused, after the finding saying
-            which and why.
+        findings.RefusedError: a document was refused, saying which and
+            why.
 
     """
     try:
         listing = load_json(inputs.listing)
     except UndecodableError as bad:
-        writer.finding("", "`mise ls rust` did not give JSON", [str(bad)])
-        raise RefusedError from bad
+        msg = "`mise ls rust` did not give JSON"
+        raise findings.RefusedError(msg, [str(bad)]) from bad
     try:
         workspace = members(inputs.metadata)
     except UndecodableError as bad:
-        writer.finding("cargo metadata", str(bad))
-        raise RefusedError from bad
+        raise findings.RefusedError(str(bad), subject="cargo metadata") from bad
     try:
         return workspace, toolchains(listing)
     except UndecodableError as bad:
-        writer.finding("`mise ls rust`", str(bad))
-        raise RefusedError from bad
+        raise findings.RefusedError(str(bad), subject="`mise ls rust`") from bad
 
 
 def rule(
@@ -689,71 +665,57 @@ def rule(
     workspace: list[Package],
     floor_file: Path,
     root: str,
-) -> bool:
+) -> None:
     """Hold every workspace member to the derived number.
-
-    A member CLIPPY_EXCLUDE keeps off the compile surface is held like
-    any other: the exclusion says what the gate cannot compile, not
-    which number the crate may promise (#1909).
 
     `root` is the workspace's manifest, the finding's subject (#2011).
 
-    Returns:
-        True when every member declares exactly it; False having said on
-        stderr which do not, or which input could not be read.
+    Raises:
+        findings.RefusedError: a member declares no number or another
+            one, every such member named, or an input could not be read.
 
     """
     try:
         floor = read_floor(floor_file.read_bytes())
     except (OSError, UndecodableError) as bad:
-        writer.finding(f"the floor file {floor_file}", str(bad))
-        return False
+        subject = f"the floor file {floor_file}"
+        raise findings.RefusedError(str(bad), subject=subject) from bad
     try:
         found = derivations(metadata, workspace, floor)
     except UndecodableError as bad:
-        writer.finding("cargo metadata", str(bad))
-        return False
+        raise findings.RefusedError(str(bad), subject="cargo metadata") from bad
     if found:
-        writer.finding(
-            root,
-            "a minimum is undeclared or differs from the one the rule derives",
-            [*found, *rule_remedy()],
-        )
-    return not found
+        msg = "a minimum is undeclared or differs from the one the rule derives"
+        raise findings.RefusedError(msg, [*found, *rule_remedy()], subject=root)
 
 
-def checks(
-    inputs: Inputs, held: AbstractSet[str], extensions: Sequence[tuple[Crate, int]]
-) -> Plan:
+def checks(inputs: Inputs, extensions: Sequence[tuple[Crate, int]]) -> Plan:
     """Plan one workspace's checks (#2444).
 
-    `held` is what CLIPPY_EXCLUDE holds out of the gate; `extensions`
-    each pgrx extension at the major it is built at (belt/pgrx_env.py).
+    `extensions` is each pgrx extension at the major it is built at
+    (belt/pgrx_env.py).
 
     Returns:
         The plan.
 
     Raises:
-        RefusedError: a document, a minimum, the rule or the pins
-            refused, after the finding.
+        findings.RefusedError: a declared minimum this check cannot
+            compare, named; a document, the rule or the pins refuse
+            through their own.
 
     """
     workspace, pinned_toolchains = read_inputs(inputs)
-    groups, unreachable, unreadable = promises(workspace, held)
+    groups, unreadable = promises(workspace)
     if unreadable:
-        writer.finding(
-            inputs.root, "a declared minimum this check cannot compare", unreadable
-        )
-        raise RefusedError
-    if not rule(inputs.metadata, workspace, inputs.floor, inputs.root):
-        raise RefusedError
+        msg = "a declared minimum this check cannot compare"
+        raise findings.RefusedError(msg, unreadable, subject=inputs.root)
+    rule(inputs.metadata, workspace, inputs.floor, inputs.root)
     majors = {crate.spec: major for crate, major in extensions}
-    return plan(groups, unreachable, pinned_toolchains, majors, inputs.root)
+    return plan(groups, pinned_toolchains, majors, inputs.root)
 
 
 def plan(
     groups: dict[tuple[int, int, int], list[str]],
-    unreachable: list[str],
     pinned_toolchains: list[Toolchain],
     majors: Mapping[str, int],
     root: str,
@@ -765,21 +727,20 @@ def plan(
     features.
 
     Returns:
-        The plan: a note per promise the gate cannot reach, then the
-        checks, by minimum.
+        The plan: the checks, by minimum.
 
     Raises:
-        RefusedError: a minimum's toolchain is not pinned, after the
-            finding.
+        findings.RefusedError: a minimum's toolchain is not pinned, with
+            the remedy.
 
     """
     pinned, absent = pins(pinned_toolchains)
     planned: list[Check] = []
-    findings: list[str] = []
+    found: list[str] = []
     for version, specs in sorted(groups.items()):
         toolchain = pinned.get(version)
         if toolchain is None:
-            findings.extend(remedy(version, specs, [*pinned.values(), *absent]))
+            found.extend(remedy(version, specs, [*pinned.values(), *absent]))
             continue
         plain = tuple(spec for spec in specs if spec not in majors)
         if plain:
@@ -787,11 +748,9 @@ def plan(
         planned.extend(
             Check(toolchain, (spec,), majors[spec]) for spec in specs if spec in majors
         )
-    if findings:
+    if found:
         if absent:
-            findings.append(f"({', '.join(absent)} is pinned but not installed)")
-        writer.finding(
-            root, "the declared minimum and the pinned toolchain disagree", findings
-        )
-        raise RefusedError
-    return Plan(tuple(unreachable), tuple(planned))
+            found.append(f"({', '.join(absent)} is pinned but not installed)")
+        msg = "the declared minimum and the pinned toolchain disagree"
+        raise findings.RefusedError(msg, found, subject=root)
+    return Plan(tuple(planned))

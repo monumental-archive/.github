@@ -37,8 +37,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import decoded
-from belt import findings as writer
+from belt import decoded, findings
 from belt.tracked import stdin_paths
 
 FORM = re.compile(r"biome-ignore-(?:all|start|end)(?![\w-])")
@@ -258,14 +257,14 @@ def check(names: list[str]) -> int:
         except FileNotFoundError:
             continue
         except decoded.UndecodableError as err:
-            writer.finding(name, str(err))
+            findings.finding(name, str(err))
             refused = True
             continue
         ignores = wide_ignores(path, text)
         found.extend(f"{name}:{line}: {form}" for line, form in ignores)
     if found:
-        writer.finding("", HEAD, found)
-        writer.finding("", "suppress one line, or change the config", REMEDY)
+        findings.finding("", HEAD, found)
+        findings.finding("", "suppress one line, or change the config", REMEDY)
     return int(refused or bool(found))
 
 

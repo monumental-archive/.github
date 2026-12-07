@@ -30,44 +30,28 @@ PROJECT = "pytest"
 INTERPRETER = (".venv", "bin", "python")
 
 
-def leg(label: str) -> str:
-    """Name what a caller's label adds to its task's name, as a subject.
-
-    `audit:mutants: python` under `audit:mutants` is the python leg. A
-    label that is the task's own name, or a helper's own name (`measured`),
-    adds nothing: the finding begins with the task's name (#1934).
-
-    Returns:
-        The rest of the label after the task's name, or "".
-
-    """
-    task = findings.task_name()
-    head, colon, rest = label.partition(": ")
-    return rest if colon and head == task else ""
-
-
-def python(label: str) -> str | None:
+def python(label: str) -> str:
     """Build the pytest environment from its lock and name its interpreter.
 
     Returns:
-        The environment's interpreter; None with one finding recorded,
-        labelled for the caller, carrying uv's own words.
+        The environment's interpreter.
+
+    Raises:
+        findings.RefusedError: python3 or uv is missing, or uv cannot
+            build the environment, labelled for the caller and carrying
+            uv's own words (#2675).
 
     """
     suite = shutil.which("python3")
     if suite is None:
-        findings.finding(
-            leg(label),
+        msg = (
             "python3 missing — the pytest environment is built on the belt's"
-            " python pin; run: mise install",
+            " python pin; run: mise install"
         )
-        return None
+        raise findings.RefusedError(msg, subject=findings.leg(label))
     if shutil.which("uv") is None:
-        findings.finding(
-            leg(label),
-            "uv missing — the belt pins aqua:astral-sh/uv; run: mise install",
-        )
-        return None
+        msg = "uv missing — the belt pins aqua:astral-sh/uv; run: mise install"
+        raise findings.RefusedError(msg, subject=findings.leg(label))
     project = MISE / PROJECT
     done = subprocess.run(
         [
@@ -84,10 +68,8 @@ def python(label: str) -> str | None:
         text=True,
     )
     if done.returncode:
-        findings.finding(
-            leg(label),
-            f"the pytest environment ({project}) cannot be built from its lock:",
-            done.stderr.splitlines(),
+        msg = f"the pytest environment ({project}) cannot be built from its lock:"
+        raise findings.RefusedError(
+            msg, done.stderr.splitlines(), subject=findings.leg(label)
         )
-        return None
     return str(project.joinpath(*INTERPRETER))

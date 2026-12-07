@@ -11,6 +11,7 @@ clean` as a warning is red, one that cleaned is not.
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_owner
+from belt import coverage_owner, findings, launcher
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -118,11 +119,13 @@ def test_no_file_writes_this_run(
     claim_state: ClaimState, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No claim yet, and no directory: made, and claimed for this run."""
-    status = coverage_owner.main([
-        "claim",
-        str(claim_state.target),
-        str(claim_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(claim_state.target),
+            str(claim_state.run_dir),
+        ])
+    )
     _out, err = capfd.readouterr()
     assert status == 0, err
     assert not err
@@ -135,11 +138,13 @@ def test_this_runs_own_claim_is_kept(
 ) -> None:
     """A second call in the same run finds its own claim: 0."""
     claim_state.plant(claim_state.run_dir)
-    status = coverage_owner.main([
-        "claim",
-        str(claim_state.target),
-        str(claim_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(claim_state.target),
+            str(claim_state.run_dir),
+        ])
+    )
     _out, err = capfd.readouterr()
     assert status == 0, err
     assert f"{claim_state.run_dir}\n" == owner(claim_state.target)
@@ -153,11 +158,13 @@ def test_a_dead_pids_run_is_taken_over(
     dead = claim_state.tmp / f"org-coverage-{dead_pid()}"
     dead.mkdir()
     claim_state.plant(dead)
-    status = coverage_owner.main([
-        "claim",
-        str(claim_state.target),
-        str(claim_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(claim_state.target),
+            str(claim_state.run_dir),
+        ])
+    )
     _out, err = capfd.readouterr()
     assert status == 0, err
     assert f"{claim_state.run_dir}\n" == owner(claim_state.target)
@@ -169,11 +176,13 @@ def test_a_missing_gate_named_run_is_taken_over(
 ) -> None:
     """A gate-named run whose directory is gone: not live, taken over."""
     claim_state.plant(claim_state.tmp / "coverage-run")
-    status = coverage_owner.main([
-        "claim",
-        str(claim_state.target),
-        str(claim_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(claim_state.target),
+            str(claim_state.run_dir),
+        ])
+    )
     _out, err = capfd.readouterr()
     assert status == 0, err
     assert f"{claim_state.run_dir}\n" == owner(claim_state.target)
@@ -184,12 +193,16 @@ def test_a_live_other_run_is_refused_by_name(
     claim_state: ClaimState,
     alive: subprocess.Popen[bytes],
     capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A live pid, its directory present: 1, and nothing written."""
+    """A live pid, its directory present: one finding, 1, the claim kept (#2675)."""
     other = claim_state.tmp / f"org-coverage-{alive.pid}"
     other.mkdir()
     claim_state.plant(other)
-    status = coverage_owner.main([
+    monkeypatch.setattr(sys, "argv", sys.argv)
+    monkeypatch.setattr(findings, "_count", [0])
+    status = launcher.launch([
+        "coverage-owner",
         "claim",
         str(claim_state.target),
         str(claim_state.run_dir),
@@ -200,6 +213,7 @@ def test_a_live_other_run_is_refused_by_name(
         f"test: {claim_state.target} is being measured by another run ({other});"
         " wait for it to finish\n"
     ) == err
+    assert findings.written() == 1
     assert f"{other}\n" == owner(claim_state.target)
 
 
@@ -211,11 +225,13 @@ def test_a_present_gate_named_run_is_live(
     other = claim_state.tmp / "coverage-run"
     other.mkdir()
     claim_state.plant(other)
-    status = coverage_owner.main([
-        "claim",
-        str(claim_state.target),
-        str(claim_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(claim_state.target),
+            str(claim_state.run_dir),
+        ])
+    )
     _out, err = capfd.readouterr()
     assert status == 1
     assert f"another run ({other})" in err
@@ -274,11 +290,13 @@ def test_a_new_directory_carries_cargos_tag(
     tag_state: Tag, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The planted row: on main the claim made the directory untagged."""
-    status = coverage_owner.main([
-        "claim",
-        str(tag_state.target),
-        str(tag_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(tag_state.target),
+            str(tag_state.run_dir),
+        ])
+    )
     _out, err = capfd.readouterr()
     assert status == 0, err
     assert tag_state.tag() == CARGO_TAG
@@ -291,11 +309,13 @@ def test_a_restored_untagged_directory_is_tagged(
     """A cache saved by main's claim holds the directory with no tag."""
     tag_state.target.mkdir(parents=True)
     (tag_state.target / "stale").write_text("from an earlier build\n")
-    status = coverage_owner.main([
-        "claim",
-        str(tag_state.target),
-        str(tag_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(tag_state.target),
+            str(tag_state.run_dir),
+        ])
+    )
     _out, err = capfd.readouterr()
     assert status == 0, err
     assert tag_state.tag() == CARGO_TAG
@@ -309,11 +329,13 @@ def test_an_invalid_tag_is_replaced(
     """A tag with the wrong signature is what cargo calls invalid."""
     tag_state.target.mkdir(parents=True)
     (tag_state.target / coverage_owner.TAG).write_text("Signature: wrong\n")
-    status = coverage_owner.main([
-        "claim",
-        str(tag_state.target),
-        str(tag_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(tag_state.target),
+            str(tag_state.run_dir),
+        ])
+    )
     _out, err = capfd.readouterr()
     assert status == 0, err
     assert tag_state.tag() == CARGO_TAG
@@ -325,11 +347,13 @@ def test_a_valid_tag_is_kept(tag_state: Tag, capfd: pytest.CaptureFixture[str]) 
     tag_state.target.mkdir(parents=True)
     mine = "Signature: 8a477f597d28d172789f06886806bc55\n# written by cargo\n"
     (tag_state.target / coverage_owner.TAG).write_text(mine)
-    status = coverage_owner.main([
-        "claim",
-        str(tag_state.target),
-        str(tag_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(tag_state.target),
+            str(tag_state.run_dir),
+        ])
+    )
     _out, err = capfd.readouterr()
     assert status == 0, err
     assert mine == tag_state.tag()
@@ -342,11 +366,13 @@ def test_a_tag_that_is_not_utf8_is_replaced(
     """Bytes no text decodes are no signature, and never stop the claim."""
     tag_state.target.mkdir(parents=True)
     (tag_state.target / coverage_owner.TAG).write_bytes(b"\xff\xfe\n")
-    status = coverage_owner.main([
-        "claim",
-        str(tag_state.target),
-        str(tag_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(tag_state.target),
+            str(tag_state.run_dir),
+        ])
+    )
     _out, err = capfd.readouterr()
     assert status == 0, err
     assert tag_state.tag() == CARGO_TAG
@@ -363,11 +389,13 @@ def test_a_refusal_writes_no_tag(
     other.mkdir()
     tag_state.target.mkdir(parents=True)
     (tag_state.target / coverage_owner.OWNER).write_text(f"{other}\n")
-    status = coverage_owner.main([
-        "claim",
-        str(tag_state.target),
-        str(tag_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(tag_state.target),
+            str(tag_state.run_dir),
+        ])
+    )
     _out, _err = capfd.readouterr()
     assert status == 1
     assert not (tag_state.target / coverage_owner.TAG).exists()
@@ -421,7 +449,7 @@ def test_a_clean_that_ran_is_green(
     """Nothing reported: 0, and the workspace clean was the call."""
     log = cargo("ok")
     monkeypatch.setenv("CARGO_TARGET_DIR", "/elsewhere")
-    status = coverage_owner.main(["clean", TARGET])
+    status = launcher.ended(lambda: coverage_owner.main(["clean", TARGET]))
     _out, err = capfd.readouterr()
     calls = logged(log)
     assert status == 0, err
@@ -435,7 +463,7 @@ def test_a_refused_clean_is_red_by_name(
 ) -> None:
     """The planted row: cargo-llvm-cov exits 0 over a refused clean."""
     cargo("refused")
-    status = coverage_owner.main(["clean", TARGET])
+    status = launcher.ended(lambda: coverage_owner.main(["clean", TARGET]))
     _out, err = capfd.readouterr()
     assert status == 1
     assert "missing or invalid `CACHEDIR.TAG` file\n" in err
@@ -452,7 +480,7 @@ def test_a_failed_cargo_llvm_cov_is_its_status(
 ) -> None:
     """cargo-llvm-cov's own failure is passed through unchanged."""
     cargo("failed")
-    status = coverage_owner.main(["clean", TARGET])
+    status = launcher.ended(lambda: coverage_owner.main(["clean", TARGET]))
     _out, _err = capfd.readouterr()
     assert status == LLVM_COV_FAILED
 
@@ -484,11 +512,13 @@ def test_an_empty_claim_is_taken_over(
     """An owner file naming no run: not live, claimed for this run."""
     claim_state.target.mkdir(parents=True)
     (claim_state.target / coverage_owner.OWNER).write_text("\n")
-    status = coverage_owner.main([
-        "claim",
-        str(claim_state.target),
-        str(claim_state.run_dir),
-    ])
+    status = launcher.ended(
+        lambda: coverage_owner.main([
+            "claim",
+            str(claim_state.target),
+            str(claim_state.run_dir),
+        ])
+    )
     _out, err = capfd.readouterr()
     assert status == 0, err
     assert f"{claim_state.run_dir}\n" == owner(claim_state.target)
@@ -513,7 +543,9 @@ def test_a_claim_that_cannot_be_made_is_red_by_name(
     blocker = claim_state.tmp / "file"
     blocker.write_text("")
     target = blocker / "target"
-    status = coverage_owner.main(["claim", str(target), str(claim_state.run_dir)])
+    status = launcher.ended(
+        lambda: coverage_owner.main(["claim", str(target), str(claim_state.run_dir)])
+    )
     assert (status, capfd.readouterr()) == (
         1,
         (
@@ -528,7 +560,7 @@ def test_clean_names_the_directory_as_a_path(
 ) -> None:
     """A trailing slash is the same directory: cargo is handed it bare."""
     log = cargo("ok")
-    status = coverage_owner.main(["clean", f"{TARGET}/"])
+    status = launcher.ended(lambda: coverage_owner.main(["clean", f"{TARGET}/"]))
     _out, err = capfd.readouterr()
     assert status == 0, err
     expected: list[str] = [f"llvm-cov clean --workspace | CARGO_TARGET_DIR={TARGET}"]

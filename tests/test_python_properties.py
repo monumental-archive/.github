@@ -29,7 +29,15 @@ from typing import Protocol
 
 import pytest
 
-from belt import decoded, pytest_env, python_properties, shard, workflow_yaml
+from belt import (
+    decoded,
+    findings,
+    launcher,
+    pytest_env,
+    python_properties,
+    shard,
+    workflow_yaml,
+)
 from belt.testing import property_runner
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -477,6 +485,9 @@ def test_the_audit_times_its_slowest_tests(
 # Four files finishing at all proves they ran at once; no clock decides
 # the verdict.
 CEILING = 60
+# The words a planted refusal carries (#2675).
+PLANTED = "planted refusal"
+
 MEETS = f"""\
 import os
 import time
@@ -733,16 +744,18 @@ def front(
         log = tmp_path / "started.log"
         checks: list[str] = []
 
-        def python(label: str) -> str | None:
+        def python(label: str) -> str:
             checks.append(label)
-            return None if refuse else str(venv)
+            if refuse:
+                raise findings.RefusedError(PLANTED)
+            return str(venv)
 
         monkeypatch.setattr(pytest_env, "python", python)
         monkeypatch.setenv("STUB_LOG", str(log))
         monkeypatch.setenv("STUB_STATUS", str(status))
         monkeypatch.delenv("MISE_TASK_NAME", raising=False)
         monkeypatch.chdir(tree)
-        got = python_properties.main([profile])
+        got = launcher.ended(lambda: python_properties.main([profile]))
         out, err = capfd.readouterr()
         started = log.read_text().splitlines() if log.exists() else []
         return Front(status=got, out=out, err=err, checks=checks, started=started)

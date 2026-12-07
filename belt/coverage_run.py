@@ -63,11 +63,16 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import cargo_workspace, coverage_owner, decoded, findings, gate_cache_key
+from belt import (
+    cargo_workspace,
+    coverage_owner,
+    decoded,
+    findings,
+    gate_cache_key,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -90,10 +95,6 @@ def sweep(run: str) -> None:
             and not coverage_owner.live(str(old))
         ):
             shutil.rmtree(old, ignore_errors=True)
-
-
-class RustEnvError(Exception):
-    """The Rust environment could not be derived; the reason is printed."""
 
 
 def exports(text: str) -> dict[str, str]:
@@ -134,45 +135,38 @@ def overriding(values: Mapping[str, str]) -> Generator[None]:
                 os.environ[name] = value
 
 
-def refused(label: str, message: str) -> None:
-    """Say a finding as the task named `label`, whatever task is running."""
-    with overriding({"MISE_TASK_NAME": label}):
-        findings.finding("", message)
-
-
 def rust_env(label: str) -> dict[str, str]:
     """Derive the Rust measurement's environment, in the order it needs.
+
+    `label` is the caller's, a refusal's subject as findings.leg
+    reads it.
 
     Returns:
         CARGO_TARGET_DIR first, then what show-env prints for it.
 
     Raises:
-        RustEnvError: a step failed; its reason is printed.
+        findings.RefusedError: a step failed, named, with show-env's
+            status when it was the step (#2675).
 
     """
+    subject = findings.leg(label)
     try:
         document = cargo_workspace.workspace()
     except OSError as err:
-        sys.stderr.write(f"cargo: {err}\n")
-        raise RustEnvError from err
+        raise findings.RefusedError(str(err), subject="cargo") from err
     try:
         target = decoded.as_str(
             document.get("target_directory"), "cargo metadata's target_directory"
         )
     except decoded.UndecodableError as err:
-        refused(label, str(err))
-        raise RustEnvError from err
+        raise findings.RefusedError(str(err), subject=subject) from err
     if not target:
-        refused(
-            label,
-            "cargo metadata named no target_directory — nowhere to measure Rust into",
-        )
-        raise RustEnvError
+        msg = "cargo metadata named no target_directory — nowhere to measure Rust into"
+        raise findings.RefusedError(msg, subject=subject)
     try:
         compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
     except (OSError, ValueError) as err:
-        findings.finding("", str(err))
-        raise RustEnvError from err
+        raise findings.RefusedError(str(err)) from err
     derived = {"CARGO_TARGET_DIR": f"{target}/llvm-cov-target-{compiler}"}
     shown = subprocess.run(
         SHOW_ENV,
@@ -181,7 +175,8 @@ def rust_env(label: str) -> dict[str, str]:
         env=os.environ | derived,
     )
     if shown.returncode != 0:
-        raise RustEnvError
+        msg = f"{' '.join(SHOW_ENV)} exited {shown.returncode}"
+        raise findings.RefusedError(msg, status=shown.returncode)
     return derived | exports(shown.stdout)
 
 
@@ -197,7 +192,8 @@ def main(argv: list[str]) -> int:
     """Sweep a run's stale siblings, or print the Rust environment's exports.
 
     Returns:
-        0; for `rust-env`, 1 when the environment could not be derived.
+        0. An environment that could not be derived refuses through
+        `rust_env`.
 
     """
     parser = argparse.ArgumentParser(
@@ -215,10 +211,7 @@ def main(argv: list[str]) -> int:
     if args.command == "sweep":
         sweep(args.run)
         return 0
-    try:
-        derived = rust_env(args.label)
-    except RustEnvError:
-        return 1
+    derived = rust_env(args.label)
     for name, value in derived.items():
         print(f"export {name}={shlex.quote(value)}")
     return 0

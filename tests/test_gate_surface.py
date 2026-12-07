@@ -2,11 +2,9 @@
 
 One row per branch of each guard, both directions: the state that must be
 compiled and the nearest one that must not, the stub that constrains the
-gate and the one that does not. The invariant is planted both ways —
-a published crate held out of the gate, and the same crate with the
-exclusion gone — because "the gate compiles what the publish path builds"
-is a claim that looks identical whether it was checked or assumed, which
-is precisely how edtf's v1.3.0 reached ten red publish jobs.
+gate and the one that does not. Every member is on the surface: the
+switch that held one out is how edtf's v1.3.0 reached ten red publish
+jobs, and #2676 deleted it.
 """
 
 import tempfile
@@ -125,9 +123,7 @@ def crate(name: str, majors: tuple[int, ...] = ()) -> gate_surface.Crate:
         The crate `published` and `invariant` consume.
 
     """
-    return gate_surface.Crate(
-        name, f"{name}@1.3.1", majors, f"crates/{name}", excluded=False
-    )
+    return gate_surface.Crate(name, f"{name}@1.3.1", majors, f"crates/{name}")
 
 
 PG_FEATURES: dict[str, list[str]] = {
@@ -382,7 +378,7 @@ def test_only_the_slashes_are_stripped_from_a_directory() -> None:
     """`XML/` names the crate in `XML`: its letters stay as written."""
     crates = [
         *surface(),
-        gate_surface.Crate("xml", "xml@1.3.1", (), "XML", excluded=False),
+        gate_surface.Crate("xml", "xml@1.3.1", (), "XML"),
     ]
     built: set[str] = {"xml"}
     assert (
@@ -395,8 +391,8 @@ def test_an_absent_crate_dir_is_publish_ymls_default() -> None:
     """`crate-dir` defaults to `.`: the crate at the workspace root."""
     crates = [
         *surface(),
-        gate_surface.Crate("root", "root@1.3.1", (), ".", excluded=False),
-        gate_surface.Crate("lost", "lost@1.3.1", (), "", excluded=False),
+        gate_surface.Crate("root", "root@1.3.1", (), "."),
+        gate_surface.Crate("lost", "lost@1.3.1", (), ""),
     ]
     built: set[str] = {"root"}
     assert gate_surface.published({"classes": "wasm-npm"}, crates) == built
@@ -406,7 +402,7 @@ def test_an_absent_extension_crate_dir_builds_nothing() -> None:
     """An empty `extension-crate-dir` is refused by its build, not guessed."""
     crates = [
         *surface(),
-        gate_surface.Crate("lost", "lost@1.3.1", (17,), "", excluded=False),
+        gate_surface.Crate("lost", "lost@1.3.1", (17,), ""),
     ]
     assert gate_surface.published({"classes": "pgrx-extension"}, crates) == NONE_BUILT
 
@@ -448,45 +444,13 @@ def invariant_test() -> InvariantTest:
     return InvariantTest()
 
 
-def test_a_published_crate_held_out_of_the_gate_is_a_finding(
+def test_a_stub_that_matches_its_crates_is_clean(
     invariant_test: InvariantTest,
 ) -> None:
-    """Edtf as it stands: the defect this issue exists for."""
-    findings = gate_surface.invariant(
-        invariant_test.stub, invariant_test.surface, {"ext"}
-    )
-    assert len(findings) == 1
-    assert "ext@1.3.1" in findings[0]
-    assert "CLIPPY_EXCLUDE" in findings[0]
-
-
-def test_the_same_tree_with_the_exclusion_gone_is_clean(
-    invariant_test: InvariantTest,
-) -> None:
-    """The other direction, which is what this PR leaves behind."""
+    """The stub states the majors the extension declares: nothing to say."""
     assert (
-        gate_surface.invariant(invariant_test.stub, invariant_test.surface, set())
-        == NOTHING
+        gate_surface.invariant(invariant_test.stub, invariant_test.surface) == NOTHING
     )
-
-
-def test_an_unpublished_crate_may_be_held_out(invariant_test: InvariantTest) -> None:
-    """CLIPPY_EXCLUDE stays legal for a crate the release does not build.
-
-    Note what this row had to do to be true: a `rust-crate` stub
-    publishes EVERY workspace member, so the only crate the gate may
-    hold out is one the stub excludes too. That is the invariant
-    biting, not a quirk of the fixture.
-    """
-    surface = [*invariant_test.surface, crate("bench")]
-    both = stub(
-        "    with:",
-        "      classes: rust-crate,pgrx-extension",
-        "      exclude: ext,bench",
-        "      extension-crate-dir: crates/ext",
-        "      pg-majors: 17",
-    )
-    assert gate_surface.invariant(both, surface, {"bench"}) == NOTHING
 
 
 def test_a_stub_claiming_fewer_majors_than_the_crate_is_a_finding(
@@ -499,7 +463,7 @@ def test_a_stub_claiming_fewer_majors_than_the_crate_is_a_finding(
         "      extension-crate-dir: crates/ext",
         "      pg-majors: 15,17",
     )
-    findings = gate_surface.invariant(thin, invariant_test.surface, set())
+    findings = gate_surface.invariant(thin, invariant_test.surface)
     assert findings == [
         (
             "ext@1.3.1 declares features for 17 and the stub publishes pg-majors:"
@@ -518,14 +482,14 @@ def test_spaces_in_the_stub_major_list_are_not_a_disagreement() -> None:
         "      extension-crate-dir: crates/ext",
         "      pg-majors: 15, 17",
     )
-    assert gate_surface.invariant(spaced, [crate("ext", (15, 17))], set()) == NOTHING
+    assert gate_surface.invariant(spaced, [crate("ext", (15, 17))]) == NOTHING
 
 
 @pytest.mark.usefixtures("invariant_test")
 def test_a_stub_with_no_classes_builds_nothing() -> None:
-    """No class requested: no crate is built, so none can be held out."""
+    """No class requested: no crate is built, so none is checked."""
     bare = stub("    with:", "      exclude: ext")
-    assert gate_surface.invariant(bare, surface(), {"ext"}) == NOTHING
+    assert gate_surface.invariant(bare, surface()) == NOTHING
 
 
 @pytest.mark.usefixtures("invariant_test")
@@ -538,7 +502,7 @@ def test_stated_majors_the_mapping_pins_are_clean() -> None:
         "      extension-crate-dir: crates/ext",
         "      pg-majors: 15,16,17,18",
     )
-    assert gate_surface.invariant(full, surface, set()) == NOTHING
+    assert gate_surface.invariant(full, surface) == NOTHING
 
 
 def test_stub_without_pg_majors_is_a_finding(invariant_test: InvariantTest) -> None:
@@ -548,7 +512,7 @@ def test_stub_without_pg_majors_is_a_finding(invariant_test: InvariantTest) -> N
         "      classes: pgrx-extension",
         "      extension-crate-dir: crates/ext",
     )
-    findings = gate_surface.invariant(bare, invariant_test.surface, set())
+    findings = gate_surface.invariant(bare, invariant_test.surface)
     assert findings == [
         (
             f"{bare} requests pgrx-extension and states no pg-majors — the input"
@@ -566,7 +530,7 @@ def test_the_extension_among_other_classes_states_its_majors() -> None:
         "      exclude: ext",
         "      extension-crate-dir: crates/ext",
     )
-    findings = gate_surface.invariant(listed, surface(), set())
+    findings = gate_surface.invariant(listed, surface())
     assert findings == [
         (
             f"{listed} requests pgrx-extension and states no pg-majors — the input"
@@ -585,7 +549,7 @@ def test_declared_major_without_base_image_is_a_finding() -> None:
         "      extension-crate-dir: crates/ext",
         "      pg-majors: 13,17",
     )
-    findings = gate_surface.invariant(retired, surface, set())
+    findings = gate_surface.invariant(retired, surface)
     assert findings == [
         (
             "ext@1.3.1 declares features for 13,17, and the release would refuse"
@@ -598,11 +562,7 @@ def test_declared_major_without_base_image_is_a_finding() -> None:
 
 def test_a_missing_stub_is_a_finding(invariant_test: InvariantTest) -> None:
     """Silence about a publish surface is not a clean publish surface."""
-    findings = gate_surface.invariant(
-        Path("/nope/publish.yml"),
-        invariant_test.surface,
-        set(),
-    )
+    findings = gate_surface.invariant(Path("/nope/publish.yml"), invariant_test.surface)
     assert findings == [
         (
             "/nope/publish.yml does not exist — a versioned repository's publish"
@@ -614,10 +574,10 @@ def test_a_missing_stub_is_a_finding(invariant_test: InvariantTest) -> None:
 # The one derivation, read in process by every Rust task (#2455).
 def test_a_plain_workspace_is_all_plain_crates() -> None:
     """Every repo in the org that is not edtf or release-lab."""
-    crates = gate_surface.surface(metadata(member("a"), member("b")), set())
+    crates = gate_surface.surface(metadata(member("a"), member("b")))
     assert crates == [
-        gate_surface.Crate("a", "a@1.3.1", (), "crates/a", excluded=False),
-        gate_surface.Crate("b", "b@1.3.1", (), "crates/b", excluded=False),
+        gate_surface.Crate("a", "a@1.3.1", (), "crates/a"),
+        gate_surface.Crate("b", "b@1.3.1", (), "crates/b"),
     ]
     assert [c.kind for c in crates] == ["plain", "plain"]
 
@@ -625,16 +585,10 @@ def test_a_plain_workspace_is_all_plain_crates() -> None:
 def test_an_extension_carries_its_majors() -> None:
     """What test:pgrx iterates and lint:pg-clippy picks from."""
     doc = metadata(member("ext", features=PG_FEATURES, pgrx=True))
-    (ext,) = gate_surface.surface(doc, set())
+    (ext,) = gate_surface.surface(doc)
     assert ext.majors == (15, 16, 17, 18)
     assert ext.kind == "pgrx"
     assert ext.dir == "crates/ext"
-
-
-def test_an_excluded_member_is_reported_as_excluded() -> None:
-    """Held out, and never silently absent from the population."""
-    crates = gate_surface.surface(metadata(member("a"), member("b")), {"b"})
-    assert [(c.name, c.excluded) for c in crates] == [("a", False), ("b", True)]
 
 
 def test_fields_of_the_wrong_type_read_as_absent() -> None:
@@ -648,7 +602,7 @@ def test_fields_of_the_wrong_type_read_as_absent() -> None:
         "workspace_members": [[], *ids],
         "workspace_root": 5,
     }
-    crates = gate_surface.surface(doc, set())
+    crates = gate_surface.surface(doc)
     assert [c.name for c in crates] == ["a"]
     assert not crates[0].dir
     wrong: dict[str, object] = {

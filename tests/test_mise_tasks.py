@@ -154,9 +154,13 @@ def test_the_query_runs_where_and_as_told(
 def test_no_mise_on_path_is_not_started(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A PATH that holds no mise: the start fails naming it, and nothing ran."""
+    """A PATH that holds no mise: the reader's own error, and nothing ran."""
     stub(tmp_path, monkeypatch, "[]")
     monkeypatch.setenv("PATH", str(tmp_path / "none"))
-    with pytest.raises(FileNotFoundError, match=r": 'mise'$"):
+    with pytest.raises(mise_tasks.MiseUnanswerableError) as missing:
         mise_tasks.tasks()
+    assert str(missing.value) == (
+        "mise is not on PATH, so 'mise tasks ls --hidden --json' cannot say"
+        " which tasks exist"
+    )
     assert not (tmp_path / "cwd").exists()

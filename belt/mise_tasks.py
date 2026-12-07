@@ -72,15 +72,20 @@ def tasks(
         Every task by name, hidden ones included.
 
     Raises:
-        MiseUnanswerableError: mise exited non-zero, with its own words.
+        MiseUnanswerableError: mise is not on PATH, or exited non-zero,
+            with its own words.
 
     """
-    done = subprocess.run(
-        ["mise", "tasks", "ls", "--hidden", "--json"],
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-    )
+    try:
+        done = subprocess.run(
+            ["mise", "tasks", "ls", "--hidden", "--json"],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+        )
+    except FileNotFoundError as err:
+        msg = f"mise is not on PATH, so '{SPELLED}' cannot say which tasks exist"
+        raise MiseUnanswerableError(msg) from err
     if done.returncode:
         said = os.fsdecode(done.stderr).strip()
         msg = f"'{SPELLED}' failed (exit {done.returncode})"

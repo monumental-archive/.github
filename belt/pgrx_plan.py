@@ -25,8 +25,7 @@ import argparse
 import json
 import shutil
 
-from belt import cargo_workspace, gate_surface, tracked
-from belt import findings as writer
+from belt import cargo_workspace, findings, gate_surface, tracked
 
 
 def planned(document: dict[str, object]) -> list[str]:
@@ -36,7 +35,7 @@ def planned(document: dict[str, object]) -> list[str]:
         The majors, each once, ascending, as strings.
 
     """
-    crates = gate_surface.surface(document, set())
+    crates = gate_surface.surface(document)
     found = {major for crate in crates for major in crate.majors}
     return [str(major) for major in sorted(found)]
 
@@ -60,7 +59,7 @@ def main(argv: list[str]) -> int:
         print("[]")
         return 0
     if shutil.which("cargo") is None:
-        writer.finding(
+        findings.finding(
             "", "cargo is not on this runner, so the fan-out cannot be planned"
         )
         return 1

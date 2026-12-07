@@ -22,6 +22,8 @@ import pytest
 
 from belt import (
     decoded,
+    findings,
+    launcher,
     pytest_env,
     python_roots,
     python_types,
@@ -247,10 +249,9 @@ def typed(
     """
 
     def call(files: dict[str, str], **options: Unpack[Running]) -> Run:
-        def python(label: str) -> str | None:
+        def python(_label: str) -> str:
             if options.get("refused"):
-                sys.stderr.write(f"{label}: {REFUSED}\n")
-                return None
+                raise findings.RefusedError(REFUSED)
             return sys.executable
 
         monkeypatch.setattr(pytest_env, "python", python)
@@ -262,7 +263,7 @@ def typed(
         for name, value in planted.overrides.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(planted.tree)
-        status = python_types.main([])
+        status = launcher.ended(lambda: python_types.main([]))
         out, err = capfd.readouterr()
         return ran(planted, status, out, err)
 

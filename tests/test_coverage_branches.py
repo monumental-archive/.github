@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
 
-from belt import coverage_branches, coverage_measure, gate_cache_key
+from belt import coverage_branches, coverage_measure, gate_cache_key, launcher
 from belt import coverage_floor as cf
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -628,7 +628,7 @@ class Measured:
         """
         Path(".coverage-floor").write_text(floor)
         self.out = out
-        return coverage_branches.main([]), self.calls
+        return launcher.ended(lambda: coverage_branches.main([])), self.calls
 
 
 @fixture

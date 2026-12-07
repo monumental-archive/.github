@@ -51,8 +51,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, typed_std
-from belt import findings as writer
+from belt import decoded, findings, typed_std
 
 NAME = "plan-producers"
 
@@ -274,7 +273,7 @@ def claims(policy: Policy, files: dict[str, str]) -> tuple[Claims, list[str]]:
         nothing: it must not go on to satisfy the obligation it misnames.
 
     """
-    findings: list[str] = []
+    found: list[str] = []
     declared = obligations(policy)
     classes = policy.classes
     claimed = Claims()
@@ -282,24 +281,24 @@ def claims(policy: Policy, files: dict[str, str]) -> tuple[Claims, list[str]]:
     for path in sorted(files):
         text = files[path]
         pairs, malformed = markers(text)
-        findings.extend(
+        found.extend(
             f"{path}: marker {line!r} is not `# plan-producer: <class> <prefix>`"
             for line in malformed
         )
         body = strip_markers(text)
         for klass, prefix in pairs:
             if klass not in classes:
-                findings.append(
+                found.append(
                     f"{path}: marker names class {klass!r}, which "
                     f"slsa/assert-policy.json does not declare",
                 )
             elif (klass, prefix) not in declared:
-                findings.append(
+                found.append(
                     f"{path}: marker claims prefix {prefix!r} for class "
                     f"{klass!r}, which declares no such planned obligation",
                 )
             elif klass not in body:
-                findings.append(
+                found.append(
                     f"{path}: marker names class {klass!r}, which this file "
                     f"never states — the marker belongs where the class "
                     f"name is written",
@@ -307,7 +306,7 @@ def claims(policy: Policy, files: dict[str, str]) -> tuple[Claims, list[str]]:
             else:
                 claimed.add(path, klass, prefix)
 
-    return claimed, findings
+    return claimed, found
 
 
 def production(
@@ -324,7 +323,7 @@ def production(
         finding per file that ships a plan whose prefix cannot be read.
 
     """
-    findings: list[str] = []
+    found: list[str] = []
     produced: dict[str, str] = {}
 
     for path in sorted(files):
@@ -333,7 +332,7 @@ def production(
         for prefix in sorted(prefixes):
             produced.setdefault(prefix, path)
         if uploads_plan(text) and not prefixes:
-            findings.append(
+            found.append(
                 f"{path}: uploads an sbom-plan artifact and states no "
                 f"document prefix this check can read — state it as "
                 f"`PLAN_DOC_PREFIX:`, as the leading literal of `doc:`, or "
@@ -341,7 +340,7 @@ def production(
                 f"that declares a planned prefix",
             )
 
-    return produced, findings
+    return produced, found
 
 
 def judge(policy: Policy, files: dict[str, str]) -> list[str]:
@@ -355,29 +354,29 @@ def judge(policy: Policy, files: dict[str, str]) -> list[str]:
         One finding per broken join, in a stable order.
 
     """
-    claimed, findings = claims(policy, files)
+    claimed, found = claims(policy, files)
     produced, upload_findings = production(policy, files)
 
-    findings.extend(
+    found.extend(
         f"class {klass!r} declares the planned obligation {prefix!r} and no "
         f"workflow declares itself its producer — a release declaring the "
         f"class refuses pre-publish in `stele assert plans`"
         for klass, prefix in sorted(obligations(policy) - claimed.pairs)
     )
-    findings.extend(upload_findings)
-    findings.extend(
+    found.extend(upload_findings)
+    found.extend(
         f"{produced[prefix]}: emits plans under {prefix!r} and no "
         f"`# plan-producer:` marker claims it for a class"
         for prefix in sorted(set(produced) - set(claimed.prefixes))
     )
-    findings.extend(
+    found.extend(
         f"{claimed.prefixes[prefix]}: a marker claims {prefix!r} and no "
         f"workflow emits a document under it — the producer was renamed "
         f"or removed on one side only"
         for prefix in sorted(set(claimed.prefixes) - set(produced))
     )
 
-    return findings
+    return found
 
 
 class Args(argparse.Namespace):
@@ -411,12 +410,12 @@ def main(argv: list[str]) -> int:
     try:
         document = decoded.load_json(args.policy.read_bytes())
     except (OSError, decoded.UndecodableError) as bad:
-        writer.finding("", f"{args.policy} does not read as JSON", [str(bad)])
+        findings.finding("", f"{args.policy} does not read as JSON", [str(bad)])
     else:
         try:
             policy = read_policy(document)
         except decoded.UndecodableError as bad:
-            writer.finding(str(args.policy), str(bad))
+            findings.finding(str(args.policy), str(bad))
 
     files: dict[str, str] = {}
     unread = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
@@ -424,7 +423,7 @@ def main(argv: list[str]) -> int:
         try:
             files[str(path)] = decoded.load_text(path.read_bytes())
         except OSError as bad:
-            writer.finding("", f"{path} does not read", [str(bad)])
+            findings.finding("", f"{path} does not read", [str(bad)])
             unread = True
     if policy is None or unread:
         return 1
@@ -434,13 +433,13 @@ def main(argv: list[str]) -> int:
         print(f"{NAME}: the policy declares no planned obligations, nothing to join")
         return 0
 
-    findings = judge(policy, files)
-    if findings:
-        writer.finding(
+    found = judge(policy, files)
+    if found:
+        findings.finding(
             "",
             "the planned obligations and their producers disagree",
             [
-                *findings,
+                *found,
                 (
                     "a planned obligation is a document some build leg must emit an "
                     "inventory plan for;"

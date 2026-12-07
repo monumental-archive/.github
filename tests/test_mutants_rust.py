@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, pgrx_env
+from belt import cargo_workspace, findings, pgrx_env
 from belt import mutants_rust as helper
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -39,6 +39,9 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
+
+# The words a planted refusal carries (#2675).
+PLANTED = "planted refusal"
 
 # The seven of every configuration minus the five listed; and the site
 # the planted hit's record names.
@@ -279,7 +282,7 @@ class Planted:
         self.say("provision")
         self.handed.append(env)
         if not self.provisioned:
-            raise pgrx_env.RefusedError
+            raise findings.RefusedError(PLANTED)
         return self.default
 
     def check(self, major: str, env: Mapping[str, str]) -> dict[str, str]:
@@ -294,7 +297,7 @@ class Planted:
         """
         self.handed.append(env)
         if major in self.unpinned:
-            raise pgrx_env.RefusedError
+            raise findings.RefusedError(PLANTED)
         return {}
 
     def compile_env(self, major: str | None, env: Mapping[str, str]) -> dict[str, str]:
@@ -961,7 +964,11 @@ def test_failed_provisioning_is_red(planted: Planted) -> None:
     planted.provisioned = False
     ran = planted.run_leg()
     assert ran.returncode == 1
-    want = [f"{LABEL}: ext at pg18: no Postgres could be provisioned", *RED]
+    want = [
+        f"{TASK}: {PLANTED}",
+        f"{LABEL}: ext at pg18: no Postgres could be provisioned",
+        *RED,
+    ]
     assert ran.stderr.splitlines() == want
 
 
@@ -971,7 +978,11 @@ def test_missing_icu_headers_are_red(planted: Planted) -> None:
     planted.unpinned = {"18"}
     ran = planted.run_leg()
     assert ran.returncode == 1
-    want = [f"{LABEL}: ext at pg18: no ICU headers for it are pinned (above)", *RED]
+    want = [
+        f"{TASK}: {PLANTED}",
+        f"{LABEL}: ext at pg18: no ICU headers for it are pinned (above)",
+        *RED,
+    ]
     assert ran.stderr.splitlines() == want
     mutated = [c for c in ran.log if c.startswith("cargo mutants")]
     assert mutated == list[str]()
@@ -990,6 +1001,7 @@ def test_missing_icu_headers_for_the_workspace_run_are_red(planted: Planted) -> 
     ran = planted.run_leg()
     assert ran.returncode == 1
     want = [
+        f"{TASK}: {PLANTED}",
         f"{LABEL}: workspace at pg17: no ICU headers for it are pinned (above)",
         *RED,
     ]
@@ -999,11 +1011,11 @@ def test_missing_icu_headers_for_the_workspace_run_are_red(planted: Planted) -> 
 
 
 def test_a_major_that_cannot_be_provisioned_stops_the_leg(planted: Planted) -> None:
-    """compile_env refusing: its finding stands, and nothing runs after."""
+    """compile_env refusing: its words are its one finding, nothing runs after."""
     planted.default = "18"
 
     def refused(_major: str, _env: Mapping[str, str]) -> dict[str, str]:
-        raise pgrx_env.RefusedError
+        raise findings.RefusedError(PLANTED)
 
     planted.monkeypatch.setattr(planted, "compile_env", refused)
     planted.plant(
@@ -1013,7 +1025,7 @@ def test_a_major_that_cannot_be_provisioned_stops_the_leg(planted: Planted) -> N
     )
     ran = planted.run_leg()
     assert ran.returncode == 1
-    assert not ran.stderr
+    assert ran.stderr == f"{TASK}: {PLANTED}\n"
     assert not [c for c in ran.log if c.startswith("cargo mutants")]
 
 

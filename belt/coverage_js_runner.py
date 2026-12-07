@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING
 from belt import decoded, findings, typed_std
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 # Lockfiles the leg reads, in the order a package manager would prefer.
 LOCKFILES = ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock")
@@ -250,28 +250,46 @@ def measured_run(
     ]
 
 
+class UnreadError(findings.RefusedError):
+    """One of the tree's files did not read: its finding, subject the path."""
+
+    def __init__(self, path: str, reason: str) -> None:
+        """Keep the path that failed as the finding's subject, beside why."""
+        super().__init__(reason, subject=path)
+        self.path = path
+
+
+def loaded[T](path: str, decode: Callable[[bytes], T]) -> T:
+    """Read one of the tree's files and decode it.
+
+    Returns:
+        What `decode` makes of its bytes.
+
+    Raises:
+        UnreadError: the file did not read or decode, naming it.
+
+    """
+    try:
+        return decode(Path(path).read_bytes())
+    except (OSError, decoded.UndecodableError) as err:
+        raise UnreadError(path, str(err)) from err
+
+
 def runner(tracked: Sequence[str]) -> str | None:
     """Name the tree's runner and provider from its tracked files.
+
+    A file that does not read refuses through `loaded`: the finding's
+    subject is that file (#2667), written once, by the launcher (#2675).
 
     Returns:
         The runner line, or None.
 
-    Raises:
-        UndecodableError: the lockfile is not UTF-8, its refusal naming
-            it; package.json's own refusals pass up as they are.
-
     """
     if "package.json" not in tracked:
         return None
-    manifest = read_manifest(decoded.load_json(Path("package.json").read_bytes()))
+    manifest = read_manifest(loaded("package.json", decoded.load_json))
     lockfile = next((name for name in LOCKFILES if name in tracked), None)
-    lock = None
-    if lockfile is not None:
-        try:
-            lock = decoded.load_text(Path(lockfile).read_bytes())
-        except decoded.UndecodableError as err:
-            msg = f"{lockfile}: {err}"
-            raise decoded.UndecodableError(msg) from err
+    lock = loaded(lockfile, decoded.load_text) if lockfile is not None else None
     if lock is not None and RUNNER.search(lock):
         found = providers(lock)
         provider = found.pop() if len(found) == 1 else ("both" if found else "none")
@@ -283,25 +301,3 @@ def runner(tracked: Sequence[str]) -> str | None:
     if other is not None:
         return f"unsupported {other}"
     return None
-
-
-class UnreadManifestError(Exception):
-    """The root package.json could not be read; the finding is written."""
-
-
-def runner_line(tracked: Sequence[str]) -> str | None:
-    """Name the tree's runner, its refusal written as a finding (#2444).
-
-    Returns:
-        The runner line, or None.
-
-    Raises:
-        UnreadManifestError: the root package.json or the lockfile does
-            not read, after the finding.
-
-    """
-    try:
-        return runner(tracked)
-    except (OSError, decoded.UndecodableError) as exc:
-        findings.finding("package.json", str(exc))
-        raise UnreadManifestError from exc

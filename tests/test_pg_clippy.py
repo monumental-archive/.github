@@ -53,11 +53,7 @@ case "$1" in
 esac
 """
 )
-TWO = planted.workspace(
-    planted.member("a"),
-    planted.member("ext", pgrx=True),
-    planted.member("other", pgrx=True),
-)
+TWO = planted.workspace(planted.member("a"), planted.member("ext", pgrx=True))
 AT = "--manifest-path Cargo.toml"
 # The statuses this file's rows plant, each its own; the prepare's is
 # test_rust_lint.py's stub's.
@@ -128,7 +124,6 @@ class Planted:
             MISE_TASK_NAME=TASK,
             ORG_FINDINGS="",
             ORG_PYTHON=sys.executable,
-            CLIPPY_EXCLUDE="other",
             STUB_LOG=str(self.log),
             STUB_METADATA=str(self.metadata),
             STUB_FUZZ_METADATA=str(self.fuzz_metadata),
@@ -375,8 +370,7 @@ def test_a_clean_extension_says_what_was_linted(
 ) -> None:
     """At its highest major, with the canon's clippy.toml, under the ladder.
 
-    `other` is excluded by CLIPPY_EXCLUDE and not linted; `a` is no
-    extension.
+    `a` is no extension.
     """
     planted_state.enter(monkeypatch)
     status = pg_clippy.main([])

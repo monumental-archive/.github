@@ -2282,7 +2282,7 @@ def test_a_gcc_line_number_int_refuses_is_skipped() -> None:
     """`²` is a digit `int()` refuses: no finding, no crash (#2422)."""
     run = es.Run(1, es.LITERAL, "true", "true", "bash", None, alias=False)
     gcc = "x:²:1: warning: SC2086\nx:3:1: note: SC2034\n"
-    assert es.findings(gcc, Path("w.yml"), run) == ["w.yml:3:note: SC2034"]
+    assert es.mapped(gcc, Path("w.yml"), run) == ["w.yml:3:note: SC2034"]
 
 
 # Rows the python leg's survivors asked for (#1872): each pins a branch

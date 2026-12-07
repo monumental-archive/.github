@@ -768,7 +768,8 @@ def at(major: str | None, env: Mapping[str, str]) -> dict[str, str]:
     """
     try:
         return {**env, **pgrx_env.compile_env(major, env)}
-    except pgrx_env.RefusedError as err:
+    except findings.RefusedError as err:
+        err.write()
         raise StoppedError from err
 
 
@@ -781,7 +782,8 @@ def pinned_icu(major: str, env: Mapping[str, str]) -> bool:
     """
     try:
         pgrx_env.check(major, env)
-    except pgrx_env.RefusedError:
+    except findings.RefusedError as refused:
+        refused.write()
         return False
     return True
 
@@ -840,7 +842,7 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
         StoppedError: no crate, or a step that cannot go on, as said.
 
     """
-    crates = gate_surface.surface(document, set())
+    crates = gate_surface.surface(document)
     plain = [crate.name for crate in crates if crate.kind == "plain"]
     pgrx = [crate.name for crate in crates if crate.kind == "pgrx"]
     if not plain and not pgrx:
@@ -852,7 +854,8 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
     if pgrx:
         try:
             default = pgrx_env.provision(env)
-        except pgrx_env.RefusedError:
+        except findings.RefusedError as refused:
+            refused.write()
             provisioned = False  # pragma: no mutate -- None reads as False
     if plain:
         flags = [flag for name in plain for flag in ("--package", name)]

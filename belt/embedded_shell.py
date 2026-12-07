@@ -37,8 +37,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, workflow_yaml
-from belt import findings as writer
+from belt import decoded, findings, workflow_yaml
 from belt.shell import DISABLE, ORG_RCFILE, SHFMT, disables
 from belt.tree import ROOT
 from belt.typed_std import required
@@ -371,7 +370,7 @@ def rewritten(
     return changed, lines
 
 
-def findings(gcc: str, path: Path, run: Run) -> list[str]:
+def mapped(gcc: str, path: Path, run: Run) -> list[str]:
     """Map shellcheck's gcc-format output back onto the YAML file.
 
     A literal block's findings land on their own lines, a single-line
@@ -464,7 +463,7 @@ def check(path: Path, *, fmt: bool, lint: bool, source_path: Path) -> list[str]:
             capture_output=True,
             text=True,
         )
-        out += findings(r.stdout, path, run)
+        out += mapped(r.stdout, path, run)
     return out
 
 
@@ -664,7 +663,7 @@ def judge(files: list[str], debt: Path) -> Verdict:
         The findings, plus the entries that shrank or went stale.
 
     """
-    entries, findings = read_debt(debt)
+    entries, red = read_debt(debt)
     listed = {(e.file, e.step): e for e in entries}
     weighed, refused = measure(files)
     named: dict[tuple[str, str], list[int]] = {}
@@ -676,14 +675,14 @@ def judge(files: list[str], debt: Path) -> Verdict:
             continue
         finding = over_block(block, named, listed, debt)
         if finding:
-            findings.append(finding)
+            red.append(finding)
     lowered: dict[int, int] = {}
     stale: set[int] = set()
     for e in (x for x in entries if x.file not in refused):
         at = f"{debt}:{e.lineno}: step '{e.step}' in {e.file}"
         if (e.file, e.step) not in named:
             stale.add(e.lineno)
-            findings.append(f"{at} names no run: block — remove the entry ({SETTLE})")
+            red.append(f"{at} names no run: block — remove the entry ({SETTLE})")
             continue
         top = max(named[e.file, e.step])
         if top > CEILING:
@@ -691,10 +690,10 @@ def judge(files: list[str], debt: Path) -> Verdict:
                 lowered[e.lineno] = top
             continue
         stale.add(e.lineno)
-        findings.append(
+        red.append(
             f"{at} now fits the ceiling ({top} lines) — remove the entry ({SETTLE})"
         )
-    return Verdict(findings, lowered, stale, list(refused.values()))
+    return Verdict(red, lowered, stale, list(refused.values()))
 
 
 def settled(text: str, verdict: Verdict) -> str:
@@ -734,7 +733,7 @@ def ceiling(files: list[str], debt: Path, *, write: bool) -> int:
         if verdict.refused:
             # Settling without a file's blocks would drop its entries.
             for line in verdict.refused:
-                writer.finding("", line)
+                findings.finding("", line)
             return 1
         settle(debt, verdict)
         print(
@@ -748,9 +747,9 @@ def ceiling(files: list[str], debt: Path, *, write: bool) -> int:
         )
     found = [*verdict.refused, *verdict.findings]
     for line in found:
-        writer.finding("", line)
+        findings.finding("", line)
     if found:
-        writer.finding(
+        findings.finding(
             "",
             f"{len(found)} finding(s) — a run: block holds "
             f"at most {CEILING} lines, and the debt file only shrinks",
@@ -1017,13 +1016,13 @@ def config_tasks(f: str) -> tuple[list[TaskFile], list[str]]:
         msg = f"{path}: tasks is not a table"
         raise decoded.UndecodableError(msg)
     declared: list[TaskFile] = []
-    findings: list[str] = []
+    red: list[str] = []
     given = own_belt(data, path)
     for name, task in tasks.items():
         if not decoded.is_object(task):
             continue
         if shell_in_run(task.get("run")):
-            findings.append(
+            red.append(
                 f"{path}: task '{name}' carries shell in `run` — move it to an "
                 "executable file and name it with `file =` (a `run` may only "
                 "list task references, #2189)"
@@ -1034,10 +1033,10 @@ def config_tasks(f: str) -> tuple[list[TaskFile], list[str]]:
         target = resolved(raw, path, given)
         if isinstance(target, str) or not target.is_file():
             why = target if isinstance(target, str) else f"{target} is not a file"
-            findings.append(f"{path}: task '{name}': {why}")
+            red.append(f"{path}: task '{name}': {why}")
             continue
         declared.append(TaskFile(f, name, target))
-    return declared, findings
+    return declared, red
 
 
 def task_files(
@@ -1058,7 +1057,7 @@ def task_files(
 
     """
     tasks: list[TaskFile] = []
-    findings: list[str] = []
+    red: list[str] = []
     refused: dict[str, str] = {}
     for f in (x for x in files if x.endswith(".toml")):
         try:
@@ -1067,7 +1066,7 @@ def task_files(
             refused[f] = str(err)
             continue
         tasks += declared
-        findings += found
+        red += found
     if not refused:
         claimed = {t.file.resolve() for t in tasks}
         for f in (x for x in files if not x.endswith(".toml")):
@@ -1078,7 +1077,7 @@ def task_files(
             tasks.append(TaskFile(f, name, target))
     # The bodies are read after the configs, out of the handler's reach:
     # a task file that does not read is no refusal of its config's.
-    return [task_body(t) for t in tasks], findings, refused
+    return [task_body(t) for t in tasks], red, refused
 
 
 class Scanned(NamedTuple):
@@ -1282,7 +1281,7 @@ def judge_tasks(
         its config and task name.
 
     """
-    entries, findings = read_debt(debt, TASKS)
+    entries, red = read_debt(debt, TASKS)
     listed = {(e.file, e.step): e for e in entries}
     weighed = {(b.config, b.name): task_weight(b.source) for b in bodies}
     over = {key: n for key, n in weighed.items() if n > CEILING}
@@ -1290,13 +1289,13 @@ def judge_tasks(
         at = f"{file}: task '{name}'"
         e = listed.get((file, name))
         if e is None:
-            findings.append(
+            red.append(
                 f"{at} holds a body of {weight} lines, over the {CEILING}-line "
                 f"ceiling, and {debt} does not list it — move the logic out "
                 "(CONTRIBUTING.md)"
             )
         elif weight > e.lines:
-            findings.append(
+            red.append(
                 f"{at} holds {weight} lines, more than its debt entry's "
                 f"{e.lines} ({debt}:{e.lineno}) — the debt only shrinks"
             )
@@ -1316,15 +1315,13 @@ def judge_tasks(
             continue
         stale.add(e.lineno)
         if n is None:
-            findings.append(
-                f"{at} names no task body — remove the entry ({TASK_SETTLE})"
-            )
+            red.append(f"{at} names no task body — remove the entry ({TASK_SETTLE})")
         else:
-            findings.append(
+            red.append(
                 f"{at} now fits the ceiling ({n} lines) — remove the entry "
                 f"({TASK_SETTLE})"
             )
-    return Verdict(findings, lowered, stale, list(refused.values())), over
+    return Verdict(red, lowered, stale, list(refused.values())), over
 
 
 def generated(over: Mapping[tuple[str, str], int]) -> str:
@@ -1362,7 +1359,7 @@ def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
         if verdict.refused:
             # Writing without a config's bodies would drop its entries.
             for line in verdict.refused:
-                writer.finding("", line)
+                findings.finding("", line)
             return 1
         if not debt.is_file():
             if over:
@@ -1388,9 +1385,9 @@ def task_ceiling(files: list[str], debt: Path, *, write: bool) -> int:
         )
     found = [*verdict.refused, *shaped, *nested(bodies), *verdict.findings]
     for line in found:
-        writer.finding("", line)
+        findings.finding("", line)
     if found:
-        writer.finding(
+        findings.finding(
             "",
             f"{len(found)} finding(s) — task shell lives in a file of at most "
             f"{CEILING} lines, the debt file only shrinks, and no task runs "
@@ -1453,7 +1450,7 @@ def main(argv: list[str]) -> int:
         return rewrite_all(args.files)
     except ValueError as err:
         # A file yq cannot parse is refused by name, never read as empty.
-        writer.finding("", str(err))
+        findings.finding("", str(err))
         return 1
 
 
@@ -1479,24 +1476,24 @@ def lint_all(args: Args) -> int:
         The process exit status.
 
     """
-    findings: list[str] = []
+    red: list[str] = []
     with canon_source_path() as source_path:
         for f in args.files:
             try:
-                findings += check(
+                red += check(
                     Path(f),
                     fmt=not args.no_format,
                     lint=not args.no_lint,
                     source_path=source_path,
                 )
             except ValueError as err:
-                findings.append(str(err))
-    for line in findings:
-        writer.finding("", line)
-    if findings:
-        writer.finding(
+                red.append(str(err))
+    for line in red:
+        findings.finding("", line)
+    if red:
+        findings.finding(
             "",
-            f"{len(findings)} finding(s) in `run:` values — "
+            f"{len(red)} finding(s) in `run:` values — "
             "the same bar the belt applies to standalone scripts",
         )
         return 1

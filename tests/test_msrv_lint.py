@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import (
+    findings,
     gate_surface,
     msrv_lint,
     msrv_plan,
@@ -43,7 +44,9 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
-    from collections.abc import Set as AbstractSet
+
+# The words a planted refusal carries (#2675).
+PLANTED = "planted refusal"
 
 # The calls and lines rows count: a run that registers nothing, and one
 # that ends in the remedy; what a red root leaves said, and what two
@@ -80,18 +83,20 @@ echo '[]'
 PG_CONFIG = [Path("/pg17/pg_config")]
 
 
-def pinned(majors: str, listing: bytes) -> list[Path] | None:
+def pinned(majors: str, listing: bytes) -> list[Path]:
     """Stand in for pgrx_postgres.resolved: log, refuse, or a plan.
 
     Returns:
-        The plan; None, as after its finding, when PLANT_FAIL names
-        `pgrx-postgres`.
+        The plan.
+
+    Raises:
+        findings.RefusedError: PLANT_FAIL names `pgrx-postgres`.
 
     """
     with Path(os.environ["PLANT_LOG"]).open("a") as log:
         log.write(f"resolved {majors} <{listing.decode().rstrip()}>\n")
     if os.environ.get("PLANT_FAIL") == "pgrx-postgres":
-        return None
+        raise findings.RefusedError(PLANTED)
     return PG_CONFIG
 
 
@@ -102,13 +107,13 @@ def checked(majors: str, _env: object) -> dict[str, str]:
         A mark for the correction.
 
     Raises:
-        pgrx_env.RefusedError: PLANT_FAIL names the check.
+        findings.RefusedError: PLANT_FAIL names the check.
 
     """
     with Path(os.environ["PLANT_LOG"]).open("a") as log:
         log.write(f"prepare {majors}\n")
     if os.environ.get("PLANT_FAIL") == "prepare":
-        raise pgrx_env.RefusedError
+        raise findings.RefusedError(PLANTED)
     return {"PLANT_PREPARED": "sdk"}
 
 
@@ -122,13 +127,10 @@ def at(major: str, env: Mapping[str, str]) -> dict[str, str]:
     return {"BINDGEN_EXTRA_CLANG_ARGS": f"-Iicu-pg{major}-{env['PLANT_PREPARED']}"}
 
 
-PLAIN = [gate_surface.Crate("plain", "plain@0.1.0", (), "plain", excluded=False)]
-EXTENSION = [
-    gate_surface.Crate("ext", "ext@0.2.0", (15, 16, 17), "ext", excluded=False)
-]
+PLAIN = [gate_surface.Crate("plain", "plain@0.1.0", (), "plain")]
+EXTENSION = [gate_surface.Crate("ext", "ext@0.2.0", (15, 16, 17), "ext")]
 CHECK = msrv_plan.Check("1.85.0", ("plain@0.1.0", "other@0.1.0"), None)
 PG_CHECK = msrv_plan.Check("1.85.0", ("ext@0.2.0",), 17)
-NOTE = "unverified: gone@0.1.0 (CLIPPY_EXCLUDE)"
 META = '<{"planted": true}>'
 ROOT = "--manifest-path Cargo.toml"
 FETCH = f"cargo fetch --locked {ROOT}"
@@ -185,7 +187,7 @@ class Planted:
         self.tree = self.tmp / "repo"
         self.manifests(WORKSPACE)
         self.crates: list[gate_surface.Crate] = []
-        self.plan = msrv_plan.Plan((), ())
+        self.plan = msrv_plan.Plan(())
         self.plant(PLAIN, planned_as(CHECK))
         environ = self.make_env()
         self.env = environ | {
@@ -215,7 +217,6 @@ class Planted:
     def checks(
         self,
         inputs: msrv_plan.Inputs,
-        held: AbstractSet[str],
         extensions: Sequence[tuple[gate_surface.Crate, int]],
     ) -> msrv_plan.Plan:
         """Stand in for msrv_plan.checks: log, refuse, or the planted plan.
@@ -224,18 +225,17 @@ class Planted:
             The planted plan.
 
         Raises:
-            msrv_plan.RefusedError: PLANT_FAIL names `plan`.
+            findings.RefusedError: PLANT_FAIL names `plan`.
 
         """
         pgrx = ",".join(f"{crate.name}:{major}" for crate, major in extensions)
         self.log_line(
-            f"plan --root {inputs.root} --exclude {' '.join(sorted(held))}"
-            f" --pgrx {pgrx} --floor {inputs.floor}"
+            f"plan --root {inputs.root} --pgrx {pgrx} --floor {inputs.floor}"
             f" --listing {inputs.listing.decode().strip()}"
             f" <{json.dumps(inputs.metadata)}>"
         )
         if os.environ.get("PLANT_FAIL") == "plan":
-            raise msrv_plan.RefusedError
+            raise findings.RefusedError(PLANTED)
         return self.plan
 
     def compile_failed(self, root: str, toolchain: str, specs: Sequence[str]) -> None:
@@ -243,17 +243,14 @@ class Planted:
         self.log_line(f"failed {toolchain} {' '.join(specs)} --root {root}")
         sys.stderr.write(f"lint:msrv: remedy for {toolchain}\n")
 
-    def surfaced(
-        self, document: dict[str, object], held: set[str]
-    ) -> list[gate_surface.Crate]:
+    def surfaced(self, document: dict[str, object]) -> list[gate_surface.Crate]:
         """Stand in for gate_surface.surface: log, then the planted crates.
 
         Returns:
             The planted crates.
 
         """
-        line = f"surface --exclude {' '.join(sorted(held))}"
-        self.log_line(f"{line} <{json.dumps(document)}>")
+        self.log_line(f"surface <{json.dumps(document)}>")
         return self.crates
 
     def enter(
@@ -322,20 +319,20 @@ def planned(pgrx: str = "") -> list[str]:
 
     """
     plan = (
-        f"plan --root Cargo.toml --exclude  --pgrx {pgrx}"
+        f"plan --root Cargo.toml --pgrx {pgrx}"
         f" --floor <belt>/rust-floor.toml --listing [] {META}"
     )
-    return [PINS, FETCH, METADATA, f"surface --exclude  {META}", plan]
+    return [PINS, FETCH, METADATA, f"surface {META}", plan]
 
 
-def planned_as(*checks: msrv_plan.Check, notes: tuple[str, ...] = ()) -> msrv_plan.Plan:
+def planned_as(*checks: msrv_plan.Check) -> msrv_plan.Plan:
     """Name the plan msrv_plan.py answers for a row.
 
     Returns:
-        The plan: its notes, then its checks.
+        The plan: its checks.
 
     """
-    return msrv_plan.Plan(notes, checks)
+    return msrv_plan.Plan(checks)
 
 
 def test_one_group_compiles_at_its_toolchain_and_is_counted(
@@ -359,8 +356,8 @@ def test_one_group_compiles_at_its_toolchain_and_is_counted(
 def test_the_gates_features_are_clippy_features(
     planted: Planted, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CLIPPY_FEATURES and CLIPPY_EXCLUDE reach every step that reads them."""
-    planted.env |= {"CLIPPY_FEATURES": "--features a", "CLIPPY_EXCLUDE": "gone"}
+    """CLIPPY_FEATURES reaches every step that reads it."""
+    planted.env |= {"CLIPPY_FEATURES": "--features a"}
     planted.enter(monkeypatch)
     status = msrv_lint.main([])
     assert status == 0
@@ -368,17 +365,15 @@ def test_the_gates_features_are_clippy_features(
     assert (
         f"cargo metadata --format-version 1 --locked {ROOT} --features a" == logged[2]
     )
-    assert f"surface --exclude gone {META}" == logged[3]
-    assert "--exclude gone --pgrx " in logged[4]
     check = f"cargo check --locked {ROOT} --features a -p plain@0.1.0 -p other@0.1.0"
     assert f"{check} {{1.85.0}}" == logged[5]
 
 
-def test_a_note_is_said_and_nothing_verified_says_so(
+def test_nothing_verified_says_so(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Every minimum excluded: the note, then both lines, and green."""
-    planted.plant(PLAIN, planned_as(notes=(NOTE,)))
+    """No check planned: both lines, and green."""
+    planted.plant(PLAIN, planned_as())
     planted.enter(monkeypatch)
     status = msrv_lint.main([])
     captured = capfd.readouterr()
@@ -386,7 +381,6 @@ def test_a_note_is_said_and_nothing_verified_says_so(
     assert (status, err) == (0, NONE)
     assert planned() == planted.logged()
     want = [
-        "lint:msrv: unverified: gone@0.1.0 (CLIPPY_EXCLUDE)",
         "lint:msrv: every declared minimum sits outside the gate's compile surface",
         "lint:msrv: nothing verified — the exclusions above are what to remove",
     ]

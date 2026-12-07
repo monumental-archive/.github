@@ -51,8 +51,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded
-from belt import findings as writer
+from belt import decoded, findings
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -113,7 +112,7 @@ SHAPE = f"""\
   An early `exit 0` after the trap sets {MARK} first."""
 
 
-def findings(path: str, source: str, *, bash: bool) -> Iterator[str]:
+def judged(path: str, source: str, *, bash: bool) -> Iterator[str]:
     """Judge one script: its EXIT traps, then its last statement.
 
     `bash` says whether the script runs under bash, where the `[[ ]]`
@@ -178,12 +177,12 @@ def main(argv: list[str]) -> int:
     for name in args.files:
         source = decoded.load_text(Path(name).read_bytes())
         bash = bool(BASH_SHEBANG_RE.match(source.partition("\n")[0]))
-        found.extend(findings(name, source, bash=bash))
+        found.extend(judged(name, source, bash=bash))
     if found:
         shape = [line.removeprefix("  ") for line in SHAPE.splitlines()]
         for line in found:
             subject, _, message = line.partition(": ")
-            writer.finding(subject, message, shape)
+            findings.finding(subject, message, shape)
         return 1
     print(f"exit-trap: {len(args.files)} script(s), every EXIT trap guarded")
     return 0

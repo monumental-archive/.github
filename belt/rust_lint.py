@@ -323,7 +323,6 @@ class Population:
 
     linted: list[str] = field(default_factory=list)
     red: list[str] = field(default_factory=list)
-    excluded: list[str] = field(default_factory=list)
     extensions: list[str] = field(default_factory=list)
     status: int = 0
     output: list[str] = field(default_factory=list)
@@ -365,9 +364,6 @@ def lint_members(root: str, crates: list[Crate], flags: list[str]) -> Population
     words = features()
     for crate in crates:
         name = crate.name
-        if crate.excluded:
-            seen.excluded.append(name)
-            continue
         if crate.kind == "pgrx":
             seen.extensions.append(name)
             continue
@@ -427,11 +423,7 @@ def verdict(seen: Population, root: str) -> int:
                     "every crate is linted as its own package (#726),"
                     " so the value has to be one"
                 ),
-                (
-                    "each member accepts — --all-features, or --no-default-features"
-                    " — and a crate"
-                ),
-                "that genuinely cannot take it is named in CLIPPY_EXCLUDE instead",
+                "each member accepts — --all-features, or --no-default-features",
             ],
         )
     # A lint name rustc does not recognise is warning E0602, and `-D
@@ -463,8 +455,6 @@ def verdict(seen: Population, root: str) -> int:
     if seen.extensions:
         named = joined(seen.extensions)
         print(f"{said} pgrx extension(s), linted by lint:pg-clippy:{named}")
-    if seen.excluded:
-        print(f"{said} excluded by CLIPPY_EXCLUDE:{joined(seen.excluded)}")
     return 1 if lacked or unknown else seen.status
 
 
@@ -725,10 +715,7 @@ def fix_workspace(
     without `--workspace` selects the workspace's DEFAULT members, so a
     repo could drop a crate from the write-mode twin by editing a field
     nobody reads as a lint setting (measured on a two-crate fixture with
-    `default-members = ["a"]`). CLIPPY_EXCLUDE applies for the reason it
-    applies to the gate leg — a crate that cannot build on a runner
-    cannot be fixed on one either (`--exclude` is accepted under
-    `--fix`).
+    `default-members = ["a"]`).
 
     What this leg does NOT need is the gate leg's per-crate iteration.
     `cargo fix` caps lint denials to warnings ("the `clippy::<lint>`
@@ -745,17 +732,8 @@ def fix_workspace(
 
     """
     majors, flags = build
-    excludes: list[str] = []
-    fixing: list[str] = []
-    excluded: list[str] = []
-    for crate in crates:
-        if crate.excluded:
-            excludes += ["--exclude", crate.name]
-            excluded.append(crate.name)
-        elif crate.kind != "pgrx":
-            fixing.append(crate.name)
-    for crate, _ in pairs:
-        excludes += ["--exclude", crate.name]
+    fixing = [crate.name for crate in crates if crate.kind != "pgrx"]
+    excludes = [arg for crate, _ in pairs for arg in ("--exclude", crate.name)]
     status = run([
         "cargo",
         "clippy",
@@ -777,8 +755,6 @@ def fix_workspace(
         status = fix_extensions(root, pairs, majors, flags)
         if status != 0:
             return status
-    if excluded:
-        print(f"fix:rust: {root}: excluded by CLIPPY_EXCLUDE:{joined(excluded)}")
     return 0
 
 

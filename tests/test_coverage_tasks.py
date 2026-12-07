@@ -36,6 +36,7 @@ from belt import (
     coverage_floor,
     coverage_measure,
     decoded,
+    launcher,
     pytest_env,
     workflow_yaml,
 )
@@ -92,7 +93,7 @@ def measure_in(
     """
     in_tree(tree, environ, monkeypatch)
     capfd.readouterr()
-    status = coverage_measure.main(argv)
+    status = launcher.ended(lambda: coverage_measure.main(argv))
     out, err = capfd.readouterr()
     return Measured(status, out, err)
 
@@ -129,7 +130,9 @@ def check_in(
         return Measured(1, "", legs.stderr)
     held, newline, upload = legs.stdout.rstrip("\n").rpartition("\n")
     monkeypatch.setattr(sys, "stdin", io.StringIO(f"{held if newline else upload}\n"))
-    status = coverage_floor.main(["hold", "--label", label, "--job", "gate"])
+    status = launcher.ended(
+        lambda: coverage_floor.main(["hold", "--label", label, "--job", "gate"])
+    )
     out, err = capfd.readouterr()
     if status:
         return Measured(1, out, legs.stderr + err)
@@ -804,9 +807,9 @@ def test_python_without_a_test_task_is_red_by_name(
     assert (
         1,
         "".join(
-            f"coverage:check: the floor was derived with {leg} and this"
+            f"{head}the floor was derived with {leg} and this"
             " run measured none\n" + needs.replace("LEG", leg)
-            for leg in ("python", "python-branches")
+            for leg, head in (("python", "coverage:check: "), ("python-branches", "  "))
         ),
     ) == (done.returncode, done.stderr)
 

@@ -22,6 +22,8 @@ from tests import support
 
 PYTHON = os.environ.get("ORG_PYTHON") or sys.executable
 USAGE = "usage: belt [-h] command\n"
+# The status a planted refusal carries: neither 1 nor 0.
+REFUSED_STATUS = 3
 TYPES_REFUSED = (
     "usage: belt python-types [-h]\n"
     "belt python-types: error: unrecognized arguments: --no-such-flag\n"
@@ -331,6 +333,42 @@ def test_a_git_that_cannot_answer_is_one_finding(
     raising(monkeypatch, tracked.GitUnanswerableError("x"))
     assert launcher.launch(["planted"]) == 1
     assert capsys.readouterr() == ("", "planted: x\n")
+    assert findings.written() == 1
+
+
+def test_a_refusal_is_its_one_finding_and_its_status(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal carries its words; the launcher writes them once (#2675)."""
+    refusal = findings.RefusedError("m", ["d"], subject="s", status=REFUSED_STATUS)
+    raising(monkeypatch, refusal)
+    assert launcher.launch(["planted"]) == REFUSED_STATUS
+    assert capsys.readouterr() == ("", "planted: s: m\n  d\n")
+    assert findings.written() == 1
+
+
+def test_ended_is_the_calls_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A body that returns: its status; one that returns nothing: 0."""
+    monkeypatch.setattr(findings, "_count", [0])
+    assert launcher.ended(lambda: REFUSED_STATUS) == REFUSED_STATUS
+    assert launcher.ended(lambda: None) == 0
+    assert findings.written() == 0
+
+
+def test_ended_writes_a_refusal_once_and_is_its_status(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The one ending a row and the launcher share (#2675)."""
+    monkeypatch.setattr(findings, "_count", [0])
+    monkeypatch.setenv("MISE_TASK_NAME", "t")
+
+    refusal = findings.RefusedError("m", ["d"], status=REFUSED_STATUS)
+
+    def refuses() -> int:
+        raise refusal
+
+    assert launcher.ended(refuses) == REFUSED_STATUS
+    assert capsys.readouterr() == ("", "t: m\n  d\n")
     assert findings.written() == 1
 
 

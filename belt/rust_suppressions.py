@@ -41,7 +41,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings as writer
+from belt import findings
 from belt.decoded import UndecodableError, is_object, load_text, load_toml
 from belt.tracked import stdin_paths
 
@@ -208,7 +208,7 @@ def manifest_allows(manifest: dict[str, object]) -> list[str]:
     return found
 
 
-def findings(path: Path) -> list[str]:
+def unseen(path: Path) -> list[str]:
     """Check one tracked path.
 
     A source that is not UTF-8, or a manifest that is not TOML, is
@@ -271,7 +271,7 @@ def check(names: list[str]) -> int:
     """
     blanket = [name for name in names if group_suppressed(Path(name))]
     if blanket:
-        writer.finding(
+        findings.finding(
             "",
             " ".join(["crate-level suppression of a whole clippy group:", *blanket]),
             GROUP_MESSAGE,
@@ -280,12 +280,12 @@ def check(names: list[str]) -> int:
     found: list[str] = []
     for name in names:
         try:
-            found.extend(findings(Path(name)))
+            found.extend(unseen(Path(name)))
         except UndecodableError as error:
             refused.append((name, str(error)))
     for name, why in refused:
-        writer.finding(name, why)
+        findings.finding(name, why)
     if found:
-        writer.finding("", "suppression clippy's allow_attributes cannot see:", found)
-        writer.finding("", REMEDY, REMEDY_DETAIL)
+        findings.finding("", "suppression clippy's allow_attributes cannot see:", found)
+        findings.finding("", REMEDY, REMEDY_DETAIL)
     return 1 if blanket or refused or found else 0

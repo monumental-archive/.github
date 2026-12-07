@@ -10,8 +10,8 @@ them, in order:
   a tracked Cargo.toml with no cargo on PATH is red: rust is a build
   input there, and skipping would be the vacuous success;
   cargo's own account of the workspace (belt/cargo_workspace.py's
-  `workspace`) is gate_surface.py's surface, CLIPPY_EXCLUDE held out,
-  checked against the stub; its finding is the task's;
+  `workspace`) is gate_surface.py's surface, every member, checked
+  against the stub; its finding is the task's;
   green says how many crates the gate compiles.
 
 Usage:
@@ -45,13 +45,12 @@ def main(argv: list[str]) -> int:
         findings.finding("", NO_CARGO)
         return 1
     surface = rust_task.surface()
-    found = gate_surface.invariant(Path(STUB), surface, rust_task.held())
+    found = gate_surface.invariant(Path(STUB), surface)
     if found:
         findings.finding("", "the publish path is not what the gate checks", found)
         return 1
-    count = sum(1 for crate in surface if not crate.excluded)
     print(
-        f"{NAME}: {count} crate(s) compiled by the gate, and the publish path"
+        f"{NAME}: {len(surface)} crate(s) compiled by the gate, and the publish path"
         " builds no others"
     )
     return 0

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
-from belt import mutants_python
+from belt import launcher, mutants_python
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -268,7 +268,7 @@ def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
 ) -> None:
     """The real mutmut: `weak`'s survivors and `untested`'s mutants, named."""
     leg(plant(tmp_path, "calc", CALC, CALC_TESTS, track=track))
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == RED
     assert (
@@ -290,7 +290,7 @@ def test_a_timeout_is_green_and_counted_killed(
 ) -> None:
     """`i += 1` made `i -= 1` or `i = 1` never ends: the suite noticed, killed."""
     leg(plant(tmp_path / "repo", "spin", SPIN, SPIN_TESTS, track=track), "1/1")
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out.endswith("audit:mutants: python: 6 mutant(s), 6 killed, shard 1/1\n")
@@ -361,7 +361,7 @@ def test_a_pragma_that_is_not_the_reasoned_line_form_is_red(
     comment, message = row
     source = CALC.replace("    return a + b\n", f"    return a + b  {comment}\n")
     leg(plant(tmp_path, "calc", source, CALC_TESTS, track=track))
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == RED
     assert err == (
@@ -384,7 +384,7 @@ def test_a_refused_pragma_and_a_tracked_copy_are_both_said(
         "    return a + b\n", "    return a + b  # pragma: no mutate\n"
     )
     leg(plant(tmp_path, "calc", source, CALC_TESTS, track=track))
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == RED
     assert err.endswith(
@@ -410,7 +410,7 @@ def test_a_refusal_and_a_missing_pytest_are_both_said(
     bin_dir.mkdir()
     (bin_dir / "git").symlink_to(support.tool("git"))
     monkeypatch.setenv("PATH", str(bin_dir))
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == RED
     assert err == (
@@ -440,7 +440,7 @@ def test_a_shard_runs_its_share_of_the_modules(
     (root / "pkg" / "sub.py").write_text(SUB)
     track(root)
     leg(root, shard)
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
     said = f"{mutants} mutant(s), {mutants} killed, shard {shard}"
@@ -509,7 +509,7 @@ def test_a_shard_whose_modules_hold_no_mutant_is_green_by_name(
     and exits 1; its list still names pkg.chain's one mutant.
     """
     leg(planted_chain(tmp_path / "repo", CHAIN_TESTS, track), "1/3")
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out.endswith(
@@ -527,7 +527,7 @@ def test_a_failed_run_with_the_shards_mutants_listed_is_red(
 ) -> None:
     """3/3 holds pkg.chain, and a test fails at the baseline: the run's exit."""
     leg(planted_chain(tmp_path / "repo", BASELINE_RED, track), "3/3")
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == RED
     assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
@@ -543,7 +543,7 @@ def test_a_package_with_no_mutant_is_red(
     """Every module function-free: mutmut lists nothing, so nothing holds one."""
     tests = "import pkg\n\n\ndef test_imports() -> None:\n    assert pkg\n"
     leg(plant(tmp_path, "__main__", "import sys\n\nsys.exit(0)\n", tests, track=track))
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == RED
     assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
@@ -567,7 +567,7 @@ def test_a_clean_run_that_lists_no_mutant_is_red(
 
     monkeypatch.setattr(mutants_python, "mutmut", finished)
     leg(planted_chain(tmp_path / "repo", CHAIN_TESTS, track))
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == RED
     assert err == "audit:mutants: python: mutmut generated no mutant\n"
@@ -583,7 +583,7 @@ def test_a_malformed_shard_is_red_with_the_readers_message(
 ) -> None:
     """0/n, k past n, not k/n: refused by belt/shard.py, nothing run."""
     leg(plant(tmp_path / "repo", "calc", CALC, CALC_TESTS, track=track), shard)
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert (status, out) == (USAGE, "")
     assert err == (
@@ -606,7 +606,7 @@ def test_a_suite_that_asks_git_for_its_tree_is_judged(
     """
     tests = SHAPED_TESTS.format(root=ASKED_OF_GIT)
     leg(plant(tmp_path / "repo", "core", CORE, tests, track=track))
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == RED
     assert (
@@ -626,7 +626,7 @@ def test_a_suite_that_names_its_tree_from_the_test_file_is_red(
     """Named from the file's place, the tree is mutmut's copy: the baseline fails."""
     tests = SHAPED_TESTS.format(root=FROM_THE_FILE)
     leg(plant(tmp_path / "repo", "core", CORE, tests, track=track))
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     err = capfd.readouterr().err
     assert status == RED
     assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
@@ -640,7 +640,7 @@ def test_tests_that_import_the_belts_typed_fixture_are_judged(
 ) -> None:
     """The tree the belt sits in is on mutmut's path: no `no tests`, a kill."""
     leg(plant(tmp_path / "repo", "add", ADD, TYPED_TESTS, track=track))
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert "no tests" not in err
@@ -668,7 +668,7 @@ def test_a_mutated_package_named_belt_is_imported_from_the_copy(
         package="belt",
     )
     leg(planted)
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out.endswith("audit:mutants: python: 1 mutant(s), 1 killed, shard 1/1\n")
@@ -683,7 +683,7 @@ def test_no_configuration_skips_clean_by_name(
     """No [mutmut] tracked: 0, the skip named, and a skipped row for the totals."""
     root = plant(tmp_path / "repo", "calc", CALC, CALC_TESTS, setup="", track=track)
     leg(root, "1/2")
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     out = capfd.readouterr().out
     assert status == 0
     assert out == (
@@ -795,7 +795,7 @@ def test_a_section_naming_no_source_paths_is_red(
     """Nothing to mutate is refused by name, never a run of nothing."""
     setup = "[mutmut]\npytest_add_cli_args_test_selection = tests/\n"
     leg(plant(tmp_path, "calc", CALC, CALC_TESTS, setup=setup, track=track))
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     assert (status, capfd.readouterr()) == (
         RED,
         ("", "audit:mutants: python: setup.cfg [mutmut] names no source_paths\n"),
@@ -817,7 +817,7 @@ def test_an_adopted_tree_with_no_pytest_is_red_by_name(
     bin_dir.mkdir()
     (bin_dir / "git").symlink_to(support.tool("git"))
     monkeypatch.setenv("PATH", str(bin_dir))
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert (status, out) == (RED, "")
     assert err == (
@@ -834,7 +834,7 @@ def test_a_shard_that_holds_no_module_is_green_by_name(
 ) -> None:
     """pkg, pkg.__main__ and pkg.chain: 4/4 holds none, and nothing runs."""
     leg(planted_chain(tmp_path / "repo", CHAIN_TESTS, track), "4/4")
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     assert (status, capfd.readouterr()) == (
         0,
         ("audit:mutants: python: shard 4/4 holds none of the 3 module(s)\n", ""),
@@ -867,7 +867,7 @@ def test_mutmut_runs_the_shards_modules_and_lists_every_mutant(
     (root / "pkg" / "sub.py").write_text(SUB)
     track(root)
     leg(root, "2/2")
-    status = mutants_python.main([])
+    status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert called == [("run", "pkg.add.x*"), ("results", "--all", "true")]

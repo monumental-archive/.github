@@ -431,15 +431,16 @@ def run(where: str) -> int:
     except RefusedError as bad:
         for message in bad.messages:
             findings.finding("python", message)
-        pytest_env.python(LABEL)
+        try:
+            pytest_env.python(LABEL)
+        except findings.RefusedError as refused:
+            refused.write()
         return EXIT_RED
     if files is None:
         print(f"{LABEL}: no mutmut configuration tracked ({SETUP} [mutmut]), skipped")
         summary(where, "skipped")
         return 0
     venv = pytest_env.python(LABEL)
-    if venv is None:
-        return EXIT_RED
     every = sorted({module_of(f) for f in files})
     k, n = (int(x) for x in where.split("/"))
     mine = every[k - 1 :: n]

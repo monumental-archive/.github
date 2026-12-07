@@ -1456,7 +1456,7 @@ def test_a_record_whose_every_leg_reports_nothing_names_them(
         "coverage:check: the floor was derived with python and this run"
         " measured none\n"
         + python_remedy("python")
-        + "coverage:check: the floor was derived with python-branches and"
+        + "  the floor was derived with python-branches and"
         " this run measured none\n" + python_remedy("python-branches")
     ) == done.stderr.removeprefix("suite ran\n")
     assert "no leg was measured" not in done.stderr
@@ -1480,7 +1480,7 @@ def test_a_recorded_leg_that_reports_nothing_is_red_by_name(
         " measured none\n" + plpgsql_remedy("plpgsql")
     ) in done.stderr
     assert (
-        "coverage:check: the floor was derived with plpgsql-branches and"
+        "  the floor was derived with plpgsql-branches and"
         " this run measured none\n" + plpgsql_remedy("plpgsql-branches")
     ) in done.stderr
 
