@@ -2476,7 +2476,7 @@ def test_one_function_whose_check_raises_leaves_the_others_read(
     stamp = read.pop("stamp()")
     assert isinstance(stamp, pc.Reading), stamp
     said = [(g.level, g.message) for g in stamp.findings]
-    assert said == [("warning extra", 'unused variable "unused"')]
+    assert said == [("warning", 'unused variable "unused"')]
     sign = read.pop("sign(integer)")
     assert isinstance(sign, pc.Reading), sign
     assert (sign.findings, read) == ((), {})
