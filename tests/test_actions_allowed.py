@@ -10,7 +10,8 @@ one, a byte that is not UTF-8 is read past, a forbidden reference is
 named with the allowed list, and an unreadable file is a finding that
 does not stop the files after it being judged. The
 audit, against a stub `gh`: gh absent, the read failing, an answer
-with no patterns, the setting matching in any order, and each drift
+with no patterns, an answer the loader refuses by name (not JSON, not
+UTF-8), the setting matching in any order, and each drift
 and their sum; drift itself reads patterns that are no list as none.
 The parser: each usage error, and the help naming each reader and
 option. The rows that run the task files are
@@ -36,6 +37,7 @@ OWNER = "example-org"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 LINT = "lint:actions-allowed"
 AUDIT = "audit:actions-allowlist"
+ENDPOINT = f"orgs/{OWNER}/actions/permissions/selected-actions"
 ALLOWED = (
     f"  allowed: GitHub-owned plus actions/* github/* {OWNER}/*"
     " jdx/mise-action@* codecov/codecov-action@* ossf/scorecard-action@*"
@@ -249,13 +251,14 @@ class Org:
         self.monkeypatch = monkeypatch
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
 
-    def answers(self, body: str, status: int = 0) -> None:
+    def answers(self, body: bytes, status: int = 0) -> None:
         """Make `gh api` print `body` and exit `status`."""
+        answer = self.bin / "answer"
+        answer.write_bytes(body)
         stub = self.bin / "gh"
         stub.write_text(
-            '#!/bin/sh\n[ "$1 $2" = "api orgs/example-org/actions/permissions/'
-            'selected-actions" ] || exit 9\n'
-            f"printf '%s' '{body}'\nexit {status}\n"
+            f'#!/bin/sh\n[ "$1 $2" = "api {ENDPOINT}" ] || exit 9\n'
+            f"cat '{answer}'\nexit {status}\n"
         )
         stub.chmod(0o755)
 
@@ -267,7 +270,7 @@ class Org:
             "patterns_allowed": patterns,
             **switches,
         }
-        self.answers(json.dumps(answer))
+        self.answers(json.dumps(answer).encode())
 
 
 @fixture
@@ -308,9 +311,9 @@ def test_an_unreadable_setting_is_its_own_red(
     org: Org, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A failed read is 'unreadable', never compared (#349 finding 10)."""
-    org.answers("null", status=1)
+    org.answers(b"null", status=1)
     want = [
-        f"{AUDIT}: could not read orgs/{OWNER}/actions/permissions/selected-actions",
+        f"{AUDIT}: could not read {ENDPOINT}",
         "  no comparison was made — this red is 'unreadable', not 'drifted'.",
         "  The endpoint needs an org-admin-capable token (AUDIT_TOKEN).",
     ]
@@ -320,15 +323,14 @@ def test_an_unreadable_setting_is_its_own_red(
 @pytest.mark.parametrize(
     "body",
     [
-        "null",
-        "not json",
-        "[]",
-        '{"github_owned_allowed": true}',
-        '{"patterns_allowed": "x/*"}',
+        b"null",
+        b"[]",
+        b'{"github_owned_allowed": true}',
+        b'{"patterns_allowed": "x/*"}',
     ],
 )
 def test_an_answer_without_patterns_is_refused(
-    body: str, org: Org, capfd: pytest.CaptureFixture[str]
+    body: bytes, org: Org, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Nothing to compare is said, never compared against."""
     org.answers(body)
@@ -339,6 +341,36 @@ def test_an_answer_without_patterns_is_refused(
         )
     ]
     assert audit(capfd) == (actions_allowed.EXIT_RED, "", want)
+
+
+def test_an_answer_that_is_not_json_is_refused_by_name(
+    org: Org, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The loader's reason is the finding: nothing is compared."""
+    org.answers(b"not json")
+    want = [
+        (
+            f"{AUDIT}: the answer from {ENDPOINT} could not be read:"
+            " Expecting value: line 1 column 1 (char 0)"
+        )
+    ]
+    assert audit(capfd) == (actions_allowed.EXIT_RED, "", want)
+
+
+def test_output_that_is_not_utf8_is_refused_by_name(
+    org: Org, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Bytes that are not UTF-8 are the loader's refusal, never a traceback."""
+    org.answers(b"\xff\xfe{}")
+    assert actions_allowed.live_setting(OWNER) is None
+    out, err = capfd.readouterr()
+    want = [
+        (
+            f"{AUDIT}: the answer from {ENDPOINT} could not be read:"
+            " not UTF-8: byte 0 cannot be decoded"
+        )
+    ]
+    assert (out, err.splitlines()) == ("", want)
 
 
 def test_the_setting_matching_in_any_order_is_green(

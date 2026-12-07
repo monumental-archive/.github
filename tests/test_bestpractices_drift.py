@@ -35,10 +35,8 @@ if TYPE_CHECKING:
 
 CANON = support.CANON
 BELT = CANON / "mise"
-BASH = support.tool("bash")
-GIT = support.tool("git")
 ANSWERS = decoded.as_object(
-    decoded.load_json((CANON / ".bestpractices.json").read_text()),
+    decoded.load_json((CANON / ".bestpractices.json").read_bytes()),
     ".bestpractices.json",
 )
 REPO = "monumental-archive/example"
@@ -93,7 +91,7 @@ class Planted(TypedDict, total=False):
 def track_bulk(tree: Path, bulk: int, environ: dict[str, str]) -> None:
     """Track `bulk` empty files after the README, then an empty readme.md."""
     blob = subprocess.run(
-        [GIT, "hash-object", "-w", "--stdin"],
+        ["git", "hash-object", "-w", "--stdin"],
         cwd=tree,
         env=environ,
         input="",
@@ -104,7 +102,7 @@ def track_bulk(tree: Path, bulk: int, environ: dict[str, str]) -> None:
     names = [*(f"p/{n:0>72}.txt" for n in range(bulk)), "readme.md"]
     index = "".join(f"100644 {blob}\t{name}\n" for name in names)
     subprocess.run(
-        [GIT, "update-index", "--index-info"],
+        ["git", "update-index", "--index-info"],
         cwd=tree,
         env=environ,
         input=index,
@@ -158,14 +156,14 @@ def run(
             "PLANT_CODE": code,
             "PLANT_LOG": str(log),
         }
-        subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
         if answers:
             (tree / ".bestpractices.json").write_text(
                 json.dumps(ANSWERS, indent=2) + "\n"
             )
         if readme is not None:
             (tree / "README.md").write_text(readme)
-        subprocess.run([GIT, "add", "-A"], cwd=tree, env=environ, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=tree, env=environ, check=True)
         if bulk:
             track_bulk(tree, bulk, environ)
         as_mise = task_run("audit:bestpractices")
@@ -519,7 +517,7 @@ def test_a_file_answer_that_is_not_a_string_is_refused(
     with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
         handle.write('{"name": 1, "test_most_status": true}')
         handle.flush()
-        assert drift.compare(handle.name, REPO, ID, "{}") == 1
+        assert drift.compare(handle.name, REPO, ID, b"{}") == 1
         err = capfd.readouterr().err
     assert err == f"{LABEL}: {handle.name}: test_most_status is not a string or null\n"
 
@@ -578,7 +576,7 @@ class Site:
         """
         if not self.log.exists():
             return []
-        lines = self.log.read_text().splitlines()
+        lines = self.log.read_bytes().splitlines()
         return [decoded.load_json(line) for line in lines]
 
 
@@ -744,12 +742,12 @@ def test_help_names_the_command_and_its_arguments(
 @pytest.mark.parametrize(
     ("out", "status", "read"),
     [
-        pytest.param('{"a":\n"b"}\n200', 0, ("200", '{"a":\n"b"}'), id="a body"),
-        pytest.param("\n000", 7, ("000", ""), id="curl failed"),
+        pytest.param('{"a":\n"b"}\n200', 0, ("200", b'{"a":\n"b"}'), id="a body"),
+        pytest.param("\n000", 7, ("000", b""), id="curl failed"),
     ],
 )
 def test_the_fetch_splits_the_status_from_the_last_line(
-    out: str, status: int, read: tuple[str, str], site: Site
+    out: str, status: int, read: tuple[str, bytes], site: Site
 ) -> None:
     """The status is after the last newline; the body keeps its own."""
     site.serve(out, status)
@@ -809,6 +807,6 @@ def test_an_unreadable_file_is_named_by_its_path(
     with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
         handle.write("{")
         handle.flush()
-        assert drift.compare(handle.name, REPO, ID, "{}") == 1
+        assert drift.compare(handle.name, REPO, ID, b"{}") == 1
         err = capfd.readouterr().err
     assert err.startswith(f"{LABEL}: {handle.name} is not JSON: "), err

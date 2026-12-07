@@ -35,8 +35,6 @@ from tests import support
 if TYPE_CHECKING:
     from pathlib import Path
 
-GIT = support.tool("git")
-BASH = support.tool("bash")
 OWNER = "example-org"
 TASK = "audit:adoption"
 IDENTITY = 'owner = "example-org"\nrepo = "canon"\n'
@@ -51,18 +49,18 @@ CANON_STUBS = [
     "self-records.yml",
 ]
 
-GH_STUB = f"""#!{BASH}
-echo "$*" >> "${{STUBS}}/gh.argv"
-repo="${{2#repos/*/}}"
-repo="${{repo%%/*}}"
-[[ -f ${{STUBS}}/${{repo}}.workflows ]] || exit 1
-cat "${{STUBS}}/${{repo}}.workflows"
+GH_STUB = """#!/usr/bin/env bash
+echo "$*" >> "${STUBS}/gh.argv"
+repo="${2#repos/*/}"
+repo="${repo%%/*}"
+[[ -f ${STUBS}/${repo}.workflows ]] || exit 1
+cat "${STUBS}/${repo}.workflows"
 """
 
-STELE_STUB = f"""#!{BASH}
-echo "$*" > "${{STUBS}}/stele.argv"
-cat "${{STUBS}}/population.json"
-exit "$(cat "${{STUBS}}/stele.rc")"
+STELE_STUB = """#!/usr/bin/env bash
+echo "$*" > "${STUBS}/stele.argv"
+cat "${STUBS}/population.json"
+exit "$(cat "${STUBS}/stele.rc")"
 """
 
 
@@ -167,7 +165,7 @@ class Planted:
         for where in (self.stubs, self.bin):
             where.mkdir()
         for name, text in (("gh", GH_STUB), ("stele", STELE_STUB)):
-            (self.bin / name).write_text(text, encoding="utf-8")
+            (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
         self.env["PATH"] = f"{self.bin}:{self.env['PATH']}"
         self.population(document(member("app"), member("canon")))
@@ -176,25 +174,32 @@ class Planted:
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
-        subprocess.run([GIT, *args], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", *args], cwd=self.tree, env=self.env, check=True)
 
     def population(self, doc: object, rc: int = 0) -> None:
-        """Plant what stele prints, and its status."""
-        text = doc if isinstance(doc, str) else json.dumps(doc)
-        (self.stubs / "population.json").write_text(text, encoding="utf-8")
-        (self.stubs / "stele.rc").write_text(str(rc), encoding="utf-8")
+        """Plant what stele prints, and its status: bytes as they are."""
+        printed = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
+        (self.stubs / "population.json").write_bytes(printed)
+        (self.stubs / "stele.rc").write_text(str(rc))
 
     def workflows(self, repo: str, *names: str) -> None:
         """Plant what GitHub lists in one member's .github/workflows."""
         text = "".join(f"{name}\n" for name in names)
-        (self.stubs / f"{repo}.workflows").write_text(text, encoding="utf-8")
+        (self.stubs / f"{repo}.workflows").write_text(text)
 
     def optout(self, text: str) -> None:
         """Plant and track security/adoption-optout.txt."""
-        (self.tree / "security" / "adoption-optout.txt").write_text(
-            text, encoding="utf-8"
-        )
+        (self.tree / "security" / "adoption-optout.txt").write_text(text)
         self.git("add", "security/adoption-optout.txt")
+
+    def enter(self) -> None:
+        """Stand in the planted tree, with its environment, as the task."""
+        patch = self.tools.monkeypatch
+        for name, value in self.env.items():
+            patch.setenv(name, value)
+        patch.setenv("MISE_TASK_NAME", TASK)
+        patch.setenv("ORG_FINDINGS", "")
+        patch.chdir(self.tree)
 
     def run_audit(self, *argv: str) -> Done:
         """Run the walk in process, in the planted tree, as the task names it.
@@ -203,12 +208,7 @@ class Planted:
             Its status and what it printed.
 
         """
-        patch = self.tools.monkeypatch
-        for name, value in self.env.items():
-            patch.setenv(name, value)
-        patch.setenv("MISE_TASK_NAME", TASK)
-        patch.setenv("ORG_FINDINGS", "")
-        patch.chdir(self.tree)
+        self.enter()
         self.tools.capfd.readouterr()
         status = audit_adoption.main(list(argv))
         said = self.tools.capfd.readouterr()
@@ -244,7 +244,6 @@ class Planted:
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -266,7 +265,7 @@ def test_a_clean_org_passes_and_counts(org: Planted) -> None:
     """Every member carries what it owes: one line, the counts."""
     done = org.run_audit()
     assert (done.returncode, done.stdout, done.stderr) == (0, CLEAN, "")
-    argv = (org.stubs / "stele.argv").read_text(encoding="utf-8")
+    argv = (org.stubs / "stele.argv").read_text()
     assert argv == f"derive population --policy slsa/assert-policy.json --org {OWNER}\n"
 
 
@@ -274,7 +273,7 @@ def test_gh_is_asked_for_each_members_workflows(org: Planted) -> None:
     """One `gh api` per member, in the document's order, naming the org."""
     done = org.run_audit()
     assert done.returncode == 0, done.stderr
-    argv = (org.stubs / "gh.argv").read_text(encoding="utf-8").splitlines()
+    argv = (org.stubs / "gh.argv").read_text().splitlines()
     assert argv == [
         f"api repos/{OWNER}/{repo}/contents/.github/workflows --jq .[].name"
         for repo in ("app", "canon")
@@ -298,7 +297,9 @@ def test_the_help_says_what_the_walk_checks(
 
 def test_an_unread_member_does_not_end_the_judging() -> None:
     """Judging skips an unread member and goes on to the next."""
-    pop = adoption_population.load(json.dumps(document(member("app"), member("canon"))))
+    pop = adoption_population.load(
+        json.dumps(document(member("app"), member("canon"))).encode()
+    )
     walk = audit_adoption.Walk()
     walk.judge(pop, {"canon": set(CANON_STUBS)}, "canon", [])
     none: list[str] = []
@@ -371,7 +372,7 @@ def test_an_unnamed_org_is_red(org: Planted) -> None:
 
 def test_a_stele_that_could_not_read_cannot_judge(org: Planted) -> None:
     """Exit 4 (or any other but 0 and 1) is no population."""
-    org.population("", rc=4)
+    org.population(b"", rc=4)
     org.red(
         f"{TASK}: stele derive population exited 4 — CANNOT_JUDGE",
         "  (no population, no reconciliation: the roster would go unchecked)",
@@ -388,11 +389,28 @@ def test_a_refused_document_derives_nothing(org: Planted) -> None:
     )
 
 
+def test_a_population_that_is_not_utf8_is_refused_by_name(
+    org: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Bytes that are not UTF-8 are the loader's refusal, never a traceback."""
+    org.population(b"\xff\xfe{}")
+    org.enter()
+    capfd.readouterr()
+    assert audit_adoption.derive(OWNER) is None
+    out, err = capfd.readouterr()
+    want = [
+        (
+            f"{TASK}: population document is not JSON — not UTF-8: byte 0"
+            " cannot be decoded"
+        ),
+        f"{TASK}: the population document was refused, so no obligations were derived",
+    ]
+    assert (out, err.splitlines()) == ("", want)
+
+
 def test_an_unreadable_identity_is_red(org: Planted) -> None:
     """The canon's own name spares it two subjects; it is never defaulted."""
-    (org.tree / "security" / "identity.toml").write_text(
-        'owner = "example-org"\n', encoding="utf-8"
-    )
+    (org.tree / "security" / "identity.toml").write_text('owner = "example-org"\n')
     path = org.tree / "security" / "identity.toml"
     org.red(
         f"{TASK}: field 'repo' missing from {path} — declare it; a task never"

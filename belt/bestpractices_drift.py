@@ -160,14 +160,14 @@ def drift(answers: dict[str, str | None], entry: dict[str, str | None]) -> list[
     return [f"{criterion}: {'; '.join(why)}" for criterion, why in found.items()]
 
 
-def load(source: str | bytes, what: str) -> dict[str, object]:
+def load(source: bytes, what: str) -> dict[str, object]:
     """Parse one JSON object.
 
     Returns:
         The object.
 
     Raises:
-        ValueError: the text is not JSON.
+        ValueError: the bytes are not a JSON document.
         TypeError: the JSON is not an object.
 
     """
@@ -182,7 +182,7 @@ def load(source: str | bytes, what: str) -> dict[str, object]:
     return data
 
 
-def compare(path: str, repo: str, ident: str, entry_text: str) -> int:
+def compare(path: str, repo: str, ident: str, answer: bytes) -> int:
     """Judge the fetched entry against the file.
 
     Returns:
@@ -192,7 +192,7 @@ def compare(path: str, repo: str, ident: str, entry_text: str) -> int:
     entry_name = f"{repo} (bestpractices.dev project {ident})"
     try:
         wanted = answers(load(Path(path).read_bytes(), path), path)
-        entry = load(entry_text, "the site's answer")
+        entry = load(answer, "the site's answer")
         have = published(entry, list(wanted))
     except (ValueError, TypeError) as err:
         findings.finding(entry_name, str(err))
@@ -208,7 +208,7 @@ def compare(path: str, repo: str, ident: str, entry_text: str) -> int:
     return 1
 
 
-def fetch(url: str, repo: str) -> tuple[str, str]:
+def fetch(url: str, repo: str) -> tuple[str, bytes]:
     """Ask bestpractices.dev for the entry, through curl.
 
     Returns:
@@ -240,10 +240,9 @@ def fetch(url: str, repo: str) -> tuple[str, str]:
             url,
         ],
         capture_output=True,
-        text=True,
     )
-    body, _, code = done.stdout.rpartition("\n")
-    return code, body
+    body, _, code = done.stdout.rpartition(b"\n")
+    return code.decode(errors="replace"), body
 
 
 def audit(path: str, repo: str, readme: str) -> int:
@@ -253,12 +252,7 @@ def audit(path: str, repo: str, readme: str) -> int:
         The process exit status.
 
     """
-    text = (
-        Path(readme).read_text()
-        if readme
-        else ""  # pragma: no mutate -- no shield in any other text either
-    )
-    ident, problem = project(text)
+    ident, problem = project(Path(readme).read_text()) if readme else (None, None)
     if problem is not None:
         findings.finding(repo, "cannot tell which entry to compare", [problem])
         return 1

@@ -44,7 +44,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 BELT = support.MISE
-GIT = support.tool("git")
 HEAD = f"{TASK}: bash 4+ syntax found (macOS ships 3.2):"
 TAIL = [
     "  these pass in CI and fail locally, which is how a script reaches",
@@ -99,7 +98,7 @@ class Planted:
             ORG_BELT_DIR=str(BELT),
             ORG_PYTHON=sys.executable,
         )
-        subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)
 
     def plant(self, rel: str, text: str | bytes, *, track: bool = True) -> str:
         """Write one file, tracked unless asked otherwise.
@@ -116,7 +115,7 @@ class Planted:
             path.write_text(text)
         if track:
             subprocess.run(
-                [GIT, "add", "--", rel], cwd=self.tree, env=self.env, check=True
+                ["git", "add", "--", rel], cwd=self.tree, env=self.env, check=True
             )
         return rel
 

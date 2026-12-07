@@ -34,8 +34,19 @@ if TYPE_CHECKING:
 
 TASK = "lint:bestpractices"
 STUB_PATH = "scaffold/.bestpractices.json"
-STUB = (support.CANON / STUB_PATH).read_text()
+STUB_BYTES = (support.CANON / STUB_PATH).read_bytes()
+STUB = STUB_BYTES.decode()
 CANON_URL = "https://github.com/monumental-archive/.github/"
+
+
+def stub() -> dict[str, object]:
+    """Decode the stub afresh, so a row can change what it is handed.
+
+    Returns:
+        The stub's object.
+
+    """
+    return decoded.as_object(decoded.load_json(STUB_BYTES), "the stub")
 
 
 def clean(count: int = 1) -> list[str]:
@@ -77,7 +88,7 @@ def planted(edit: dict[str, object]) -> str:
             plant nothing.
 
     """
-    data = decoded.as_object(decoded.load_json(STUB), "the stub")
+    data = stub()
     missing = sorted(set(edit) - set(data))
     if missing:
         message = f"the stub carries no {missing!r}"
@@ -101,7 +112,7 @@ def kept(criterion: str) -> str:
             plant a change to an answer that is not there.
 
     """
-    data = decoded.as_object(decoded.load_json(STUB), "the stub")
+    data = stub()
     if data.get(f"{criterion}_status", "?") == "?":
         message = f"{criterion} is not a pre-set answer in the stub"
         raise ValueError(message)
@@ -260,7 +271,7 @@ def test_a_readable_file_passes(tree: Tree, edit: dict[str, object], name: str) 
 
 def test_a_null_status_owes_no_citation(tree: Tree) -> None:
     """A status the file holds as null answers nothing, like `?`."""
-    data = decoded.as_object(decoded.load_json(STUB), "the stub")
+    data = stub()
     data |= {"dco_status": None, "dco_justification": None}
     path = tree.plant(json.dumps(data, indent=2) + "\n")
     assert tree.judged(path) == (0, clean(), [])
@@ -315,7 +326,7 @@ def test_an_unsourced_answer_is_red(
 
 def test_a_null_justification_is_red(tree: Tree) -> None:
     """A justification the file holds as null cites nothing."""
-    data = decoded.as_object(decoded.load_json(STUB), "the stub")
+    data = stub()
     data["dco_justification"] = None
     path = tree.plant(json.dumps(data, indent=2) + "\n")
     assert tree.judged(path) == (1, [], unsourced("dco"))
@@ -340,7 +351,7 @@ def test_every_offender_is_named_in_file_order(tree: Tree) -> None:
 
 def test_a_file_not_one_key_per_line_is_read(tree: Tree) -> None:
     """The file is read as JSON, so its layout is its own."""
-    path = tree.plant(json.dumps(decoded.load_json(STUB)) + "\n")
+    path = tree.plant(json.dumps(stub()) + "\n")
     assert tree.judged(path) == (0, clean(), [])
 
 

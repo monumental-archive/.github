@@ -3,12 +3,14 @@
 The properties of `test_adoption_population.py`'s fixed rows (#1548),
 over generated population documents:
 
-- Invariance (V): every member owes `ci` and `audit`; a public one
-  owes `scorecard` and `dependency-review`, a private one never does;
+- Invariance (V): every member owes `ci`, `dependencies`, `deep-tests`
+  and `records`, and none owes `audit`; a member that is not the canon
+  owes `public-api` and `own-audits`; a public one owes `scorecard`
+  and `dependency-review`, a private one never does;
   `source-attest` is owed exactly when the member is on the source
   track, `release` and `publish` exactly when it has released; and the
   order of the members never changes the gaps the walk names.
-- Refusal (R): whatever text stele prints, `load` returns a population
+- Refusal (R): whatever bytes stele prints, `load` returns a population
   or raises its own RefusalError, never anything else.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
@@ -87,17 +89,17 @@ def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
 JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=15)
 
 
-def dumped(value: object) -> str:
+def dumped(value: object) -> bytes:
     """Serialise a value as JSON.
 
     Returns:
         The document.
 
     """
-    return json.dumps(value)
+    return json.dumps(value).encode()
 
 
-def document(members: Sequence[object]) -> str:
+def document(members: Sequence[object]) -> bytes:
     """Wrap members in a population document.
 
     Returns:
@@ -109,7 +111,7 @@ def document(members: Sequence[object]) -> str:
         "members": members,
         "reconciliation": {"undeclared": [], "unlisted": []},
     }
-    return json.dumps(doc)
+    return json.dumps(doc).encode()
 
 
 # Membership derives the obligations.
@@ -153,17 +155,17 @@ def test_member_order_does_not_matter(
     st.one_of(
         JSON.map(dumped),
         st.lists(st.one_of(MEMBER, JSON), max_size=3).map(document),
-        st.text(max_size=40),
+        st.binary(max_size=40),
     )
 )
 @example(
-    '{"schema": 9, "members": [{"repo": "a", "tracks": []}],'
-    ' "reconciliation": {"undeclared": [], "unlisted": []}}'
+    b'{"schema": 9, "members": [{"repo": "a", "tracks": []}],'
+    b' "reconciliation": {"undeclared": [], "unlisted": []}}'
 )
-def test_population_or_refusal(text: str) -> None:
+def test_population_or_refusal(printed: bytes) -> None:
     """A population that names someone, or RefusalError."""
     try:
-        pop = ap.load(text)
+        pop = ap.load(printed)
     except ap.RefusalError:
         return
     assert pop.members or pop.undeclared or pop.unlisted

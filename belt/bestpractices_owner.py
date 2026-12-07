@@ -76,8 +76,8 @@ def finding(entry: Entry, wearer: str) -> str | None:
     )
 
 
-def verdict(text: str, wearer: str) -> str | None:
-    """Judge the issuer's answer, as text, against the wearer.
+def verdict(answer: bytes, wearer: str) -> str | None:
+    """Judge the issuer's answer, as it came, against the wearer.
 
     Returns:
         None when the entry is the wearer's, else the one line saying
@@ -86,7 +86,7 @@ def verdict(text: str, wearer: str) -> str | None:
 
     """
     try:
-        entry = decoded.load_json(text)
+        entry = decoded.load_json(answer)
     except decoded.UndecodableError as err:
         return f"the issuer's answer is not JSON: {err}"
     if not decoded.is_object(entry):

@@ -68,7 +68,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
-from belt import bestpractices_owner, decoded, findings, identity, tracked, typed_std
+from belt import bestpractices_owner, decoded, findings, identity, tracked
 from belt.typed_std import required
 
 if TYPE_CHECKING:
@@ -98,12 +98,7 @@ def say(line: str) -> None:
     print(f"{TASK}: {line}", flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
-        with (
-            Path(summary).open(
-                "a",
-                encoding="utf-8",  # pragma: no mutate -- encoding="utf-8" is the lint-required spelling of the default: in Python 3.15's UTF-8 mode (PEP 686) an absent or None encoding reads UTF-8, and codec names ignore case
-            ) as out
-        ):
+        with Path(summary).open("a") as out:
             out.write(f"- {line}\n")
 
 
@@ -114,11 +109,7 @@ def gh(*args: str) -> str | None:
         What gh printed, or None when it failed.
 
     """
-    done = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
-        [typed_std.on_path("gh"), *args],
-        capture_output=True,
-        check=False,
-    )
+    done = subprocess.run(["gh", *args], capture_output=True)
     if done.returncode != 0:
         return None
     return done.stdout.decode(errors="replace")
@@ -185,11 +176,11 @@ class Answer:
     """One issuer's answer: its status, its body and its cache age."""
 
     code: str
-    body: str
+    body: bytes
     stale: int | None = None
     old: int | None = None
 
-    def heard(self, read: str) -> str:
+    def heard(self, read: str | bytes) -> str:
         """Read the answer under the cache rule.
 
         `read` is what the leg read from the answer; a leg whose
@@ -235,7 +226,7 @@ def ask(agent: str, *args: str) -> Answer:
 
     """
     command = [
-        typed_std.on_path("curl"),
+        "curl",
         "-s",
         "--retry",
         "3",
@@ -249,19 +240,17 @@ def ask(agent: str, *args: str) -> Answer:
     ]
     with tempfile.NamedTemporaryFile(suffix=".headers") as dump:
         try:
-            done = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
+            done = subprocess.run(
                 [*command, "-D", dump.name, "-w", "\n%{http_code}", *args],
                 capture_output=True,
-                check=False,
             )
         except OSError:
-            return Answer(code="", body="")
+            return Answer(code="", body=b"")
         headers = Path(dump.name).read_bytes().decode(errors="replace")
-    out = done.stdout.decode(errors="replace")
-    body, _, code = out.rpartition("\n")
+    body, _, code = done.stdout.rpartition(b"\n")
     stale, age = cache_age(headers)
     old = age if age is not None and age > AUDIT_WEEK else None
-    return Answer(code=code, body=body, stale=stale, old=old)
+    return Answer(code=code.decode(errors="replace"), body=body, stale=stale, old=old)
 
 
 def scalar(value: object) -> str:
@@ -485,13 +474,7 @@ class Walk:
             The floor as the file writes it, empty when it has none.
 
         """
-        for line in (
-            Path(self.floors)
-            .read_text(
-                encoding="utf-8",  # pragma: no mutate -- encoding="utf-8" is the lint-required spelling of the default: in Python 3.15's UTF-8 mode (PEP 686) an absent or None encoding reads UTF-8, and codec names ignore case
-            )
-            .splitlines()
-        ):
+        for line in Path(self.floors).read_text().splitlines():
             fields = line.split()
             if fields and fields[0] == repo:
                 return fields[1] if len(fields) > 1 else ""
@@ -1105,17 +1088,9 @@ def walk(owner: str) -> int:
         agent=f"{owner}/.github {TASK} (https://github.com/{owner}/.github)",
         fresh=f"fresh={int(time.time())}",
     )
-    listing = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
-        [
-            typed_std.on_path("gh"),
-            "api",
-            f"orgs/{owner}/repos",
-            "--paginate",
-            "--jq",
-            ".[].name",
-        ],
+    listing = subprocess.run(
+        ["gh", "api", f"orgs/{owner}/repos", "--paginate", "--jq", ".[].name"],
         stdout=subprocess.PIPE,
-        check=False,
     )
     if listing.returncode != 0:
         return listing.returncode

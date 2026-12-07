@@ -52,9 +52,9 @@ CLEAN = (
 # A stand-in actionlint: it records the SHELLCHECK_OPTS it was given
 # and what its --source-path directory holds: the `.org-canon` link, by
 # name, and where it leads. Then it passes.
-RECORDER = f"""#!{support.tool("bash")}
-printf '%s\\n' "${{SHELLCHECK_OPTS-unset}}" > "$RECORDED/opts"
-src="${{SHELLCHECK_OPTS##*--source-path=}}"
+RECORDER = """#!/usr/bin/env bash
+printf '%s\\n' "${SHELLCHECK_OPTS-unset}" > "$RECORDED/opts"
+src="${SHELLCHECK_OPTS##*--source-path=}"
 ls -A "$src" > "$RECORDED/names"
 readlink "$src/.org-canon" > "$RECORDED/link" || :
 """

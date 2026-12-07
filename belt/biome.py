@@ -114,7 +114,7 @@ def counts(report: Path) -> list[int] | None:
 
     """
     try:
-        document = load_json(report.read_text())
+        document = load_json(report.read_bytes())
     except OSError, UndecodableError:
         return None
     summary = document.get("summary") if is_object(document) else None
