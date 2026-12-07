@@ -14,7 +14,8 @@ this is its logic (#1911). Two checks per file:
 
 Every offender is named in one finding, in the order the files are
 given (workflows, then templates), the first floating line of a file
-by its line number. Lines are split on "\n" alone, as grep's.
+by its line number. A CRLF or a lone CR ends a line, as
+Path.read_text() reads it.
 
 Usage:
   belt runner-pin --workflows WORKFLOW... --templates TEMPLATE...
@@ -29,7 +30,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings
+from belt import decoded, findings
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -46,23 +47,6 @@ TAIL = [
     "ubuntu-latest) — Renovate rolls named pins as visible diffs;",
     "a floating label migrates with no diff at all (#290).",
 ]
-
-
-def read(path: Path) -> str:
-    """Read a workflow as UTF-8, strictly.
-
-    Returns:
-        Its text.
-
-    Raises:
-        ValueError: the file cannot be read or is not UTF-8.
-
-    """
-    try:
-        return path.read_bytes().decode()
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"{path}: cannot be read as UTF-8: {err}"
-        raise ValueError(msg) from err
 
 
 def indirect(value: str) -> bool:
@@ -135,10 +119,11 @@ def main(argv: list[str]) -> int:
     bad: list[str] = []
     for name in names:
         try:
-            bad.extend(offences(name, read(Path(name))))
-        except ValueError as err:
-            findings.finding("", str(err))
+            text = decoded.load_text(Path(name).read_bytes())
+        except (OSError, decoded.UndecodableError) as err:
+            findings.finding("", f"{name}: {err}")
             return EXIT_ERROR
+        bad.extend(offences(name, text))
     if bad:
         listed = "".join(f" {each}" for each in bad)
         findings.finding("", f"floating or unpinned runner labels:{listed}", TAIL)

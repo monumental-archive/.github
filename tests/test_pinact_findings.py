@@ -481,7 +481,25 @@ def test_a_missing_file_is_refused_by_name(
     assert status == 1, err
     assert (
         f"{TASK}: pinact exited 3: the output is not pinact's report:"
-        f" runs[0].results[0]: locations[0]: {WORKFLOW} cannot be read"
+        f" runs[0].results[0]: locations[0]: {WORKFLOW}: [Errno 2] No such file"
+        f" or directory: '{WORKFLOW}'\n"
+    ) in err
+    refused(adapter.file, err)
+
+
+def test_a_file_that_is_not_utf8_is_refused_by_name(
+    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A result naming a file that is not UTF-8: decoded's refusal, by name."""
+    (adapter.dir / WORKFLOW).write_bytes(b"jobs: \xff\n")
+    adapter.answer(monkeypatch, QUOTED, PINACT_RED)
+    status = pinact_findings.main([WORKFLOW])
+    _out, err = capfd.readouterr()
+    assert status == 1, err
+    assert (
+        f"{TASK}: pinact exited 3: the output is not pinact's report:"
+        f" runs[0].results[0]: locations[0]: {WORKFLOW}: not UTF-8: byte 6"
+        " cannot be decoded\n"
     ) in err
     refused(adapter.file, err)
 

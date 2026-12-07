@@ -260,21 +260,20 @@ def test_unpinned_values_are_red(
     assert err.splitlines() == red(f"{rel}(runs-on: {shown})")
 
 
-def test_a_carriage_return_is_part_of_the_value(
+def test_a_crlf_workflow_reads_as_lf(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Lines split on newline alone: a trailing CR leaves the value unpinned.
-
-    The finding writer prints the CR as its escape, as the shell's did.
-    """
+    """A CRLF line ends at its line break, so its value is the pin."""
     planted.enter(monkeypatch)
     status = runner_pin.main(
         planted.alone("jobs:\n  a:\n    runs-on: ubuntu-24.04\r\n")
     )
-    _out, err = capfd.readouterr()
-    assert status == runner_pin.EXIT_RED
-    expected = red(".github/workflows/ci.yml(runs-on: ubuntu-24.04\\r)")
-    assert err.splitlines() == expected
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out == (
+        "lint:runner-pin: every runs-on pinned or matrix-indirected, no floating"
+        " labels\n"
+    )
 
 
 def test_a_matrix_include_is_red(
@@ -394,7 +393,7 @@ def test_not_utf8_is_an_error(
     status = runner_pin.main(["--workflows", rel, "--templates"])
     _out, err = capfd.readouterr()
     assert status == runner_pin.EXIT_ERROR
-    assert err.startswith(f"{TASK}: {rel}: cannot be read as UTF-8:"), err
+    assert err == f"{TASK}: {rel}: not UTF-8: byte 6 cannot be decoded\n"
 
 
 def test_a_missing_file_is_an_error(
@@ -409,9 +408,10 @@ def test_a_missing_file_is_an_error(
     ])
     _out, err = capfd.readouterr()
     assert status == runner_pin.EXIT_ERROR
-    assert err.startswith(
-        f"{TASK}: workflow-templates/gone.yml: cannot be read as UTF-8:"
-    ), err
+    assert err == (
+        f"{TASK}: workflow-templates/gone.yml: [Errno 2] No such file or"
+        " directory: 'workflow-templates/gone.yml'\n"
+    )
 
 
 def test_a_file_no_option_names_is_a_usage_error(

@@ -244,18 +244,14 @@ def test_a_second_jobs_line_closes_nothing(
 def test_trailing_blanks_and_carriage_returns(
     nested: Nested, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Trailing blanks still open a job; a carriage return stays in its name.
-
-    awk's first field keeps the carriage return, so its `:` is not
-    the last character and stays; the writer prints it escaped.
-    """
+    """Trailing blanks still open a job, and a CRLF line reads as LF."""
     blanks = nested.plant("blanks.yml", "jobs: \t\n  ci:  \n" + CALL)
     crlf = nested.plant("crlf.yml", "jobs:\r\n  ci:\r\n" + CALL)
     nested.enter(monkeypatch)
     status = nested_permissions.main([blanks, crlf])
     _out, err = capfd.readouterr()
     assert status == nested_permissions.EXIT_RED
-    assert err.splitlines() == red(f"{blanks}:ci", f"{crlf}:ci:\\r")
+    assert err.splitlines() == red(f"{blanks}:ci", f"{crlf}:ci")
 
 
 def test_not_a_job_key(
@@ -280,9 +276,9 @@ def test_not_utf8_is_an_error(
     status = nested_permissions.main([rel])
     _out, err = capfd.readouterr()
     assert status == nested_permissions.EXIT_ERROR
-    assert err.startswith(
-        f"lint:nested-permissions: {rel}: cannot be read as UTF-8:"
-    ), err
+    assert err == (
+        f"lint:nested-permissions: {rel}: not UTF-8: byte 6 cannot be decoded\n"
+    )
 
 
 def test_missing_file_is_an_error(
@@ -293,9 +289,10 @@ def test_missing_file_is_an_error(
     status = nested_permissions.main([".github/workflows/gone.yml"])
     _out, err = capfd.readouterr()
     assert status == nested_permissions.EXIT_ERROR
-    assert err.startswith(
-        "lint:nested-permissions: .github/workflows/gone.yml: cannot be read as UTF-8:"
-    ), err
+    assert err == (
+        "lint:nested-permissions: .github/workflows/gone.yml: [Errno 2] No such"
+        " file or directory: '.github/workflows/gone.yml'\n"
+    )
 
 
 @pytest.mark.parametrize(

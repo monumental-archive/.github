@@ -99,15 +99,15 @@ def template_pins(path: Path, text: str, canon: str) -> tuple[list[str], list[st
     return shas, bad
 
 
-def first_tag(*args: str) -> str:
+def first_tag(*args: str) -> str | None:
     """Name the first release tag git lists for a query.
 
     Returns:
-        The tag, or "" when there is none.
+        The tag, or None when there is none.
 
     """
     listed = git("tag", *args, "--list", "v[0-9]*").stdout.splitlines()
-    return listed[0] if listed else ""
+    return listed[0] if listed else None
 
 
 def released(shas: list[str]) -> tuple[list[str], list[str]]:
@@ -119,13 +119,13 @@ def released(shas: list[str]) -> tuple[list[str], list[str]]:
         release.
 
     """
-    if not first_tag():
+    if first_tag() is None:
         return ["(no tags in this clone, released-tag check skipped)"], []
     names: list[str] = []
     bad: list[str] = []
     for sha in shas:
         tag = first_tag("--points-at", sha)
-        if tag:
+        if tag is not None:
             names.append(tag)
         else:
             bad.append(

@@ -34,7 +34,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import decoded, findings
-from belt.decoded import UndecodableError
 
 VERSION = "2.1.0"
 EXIT_REFUSED = 1
@@ -79,13 +78,13 @@ def source(uri: str, line: int, where: str) -> str:
 
     """
     try:
-        lines = Path(uri).read_text().splitlines()
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"{where}: {uri} cannot be read: {err}"
-        raise UndecodableError(msg) from err
+        lines = decoded.load_text(Path(uri).read_bytes()).splitlines()
+    except (OSError, decoded.UndecodableError) as err:
+        msg = f"{where}: {uri}: {err}"
+        raise decoded.UndecodableError(msg) from err
     if not 1 <= line <= len(lines):
         msg = f"{where}: {uri} has no line {line}"
-        raise UndecodableError(msg)
+        raise decoded.UndecodableError(msg)
     return lines[line - 1]
 
 
@@ -106,7 +105,7 @@ def found(item: object, where: str) -> Found:
     locations = decoded.as_array(result.get("locations"), f"{where}: locations")
     if not locations:
         msg = f"{where}: locations is empty"
-        raise UndecodableError(msg)
+        raise decoded.UndecodableError(msg)
     at = f"{where}: locations[0]"
     location = decoded.as_object(locations[0], at)
     physical = decoded.as_object(

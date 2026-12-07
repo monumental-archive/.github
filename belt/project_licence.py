@@ -26,7 +26,14 @@ finding here.
 import pathlib
 
 from belt import findings, tracked
-from belt.decoded import UndecodableError, as_array, as_object, is_strings, load_toml
+from belt.decoded import (
+    UndecodableError,
+    as_array,
+    as_object,
+    is_strings,
+    load_text,
+    load_toml,
+)
 
 DECLARE = "say which is the project's in .badge-states: 'licence <SPDX expression>'"
 
@@ -155,4 +162,5 @@ def licence(config: dict[str, object]) -> str | None:
     # tree is the working directory's, whatever GIT_DIR a hook carries.
     states = pathlib.Path(".badge-states")
     tracked_states = tracked.has(str(states), root=pathlib.Path.cwd())
-    return decide(names, declared(states.read_text()) if tracked_states else "")
+    declaration = declared(load_text(states.read_bytes())) if tracked_states else ""
+    return decide(names, declaration)

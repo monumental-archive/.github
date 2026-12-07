@@ -85,7 +85,7 @@ def run_record(
     }
 
 
-def zipped(text: str | None, member: str = figures.FILE) -> bytes:
+def zipped(text: str | bytes | None, member: str = figures.FILE) -> bytes:
     """Zip a figures file as the artifact download does.
 
     Returns:
@@ -304,11 +304,19 @@ def test_a_leg_not_held_is_a_leg_line() -> None:
                 b"not a zip",
                 "the artifact holds no readable coverage-figures.txt",
             ),
+            (
+                "not UTF-8",
+                zipped(b"python \xff\n"),
+                (
+                    "the artifact holds no readable coverage-figures.txt"
+                    " (not UTF-8: byte 7 cannot be decoded)"
+                ),
+            ),
         ]
     ],
 )
 def test_figures_refusals_say_why(data: bytes, said: str) -> None:
-    """Empty, a stray line, no file in the zip, not a zip."""
+    """Empty, a stray line, no file in the zip, not a zip, not UTF-8."""
     with pytest.raises(figures.RefusedError) as raised:
         figures.figures(figures.unpack(data))
     assert said in str(raised.value)

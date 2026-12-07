@@ -6,16 +6,17 @@ reader in process for the branches neither derivation's rows reach.
 """
 
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import decoded
 from belt import project_licence as pl
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from tests import support
 
@@ -165,6 +166,18 @@ def test_the_declaration_is_the_working_tree_s_whatever_git_dir_says(
         "annotations": [{"SPDX-License-Identifier": ["0BSD", "MIT"]}]
     }
     assert pl.licence(config) == "MIT"
+
+
+def test_a_declaration_that_is_not_utf8_is_refused(
+    repo: Callable[[dict[str, str]], None],
+) -> None:
+    """A tracked `.badge-states` that is not UTF-8: decoded's refusal."""
+    repo({".badge-states": "licence MIT\n"})
+    Path(".badge-states").write_bytes(b"licence \xff\n")
+    config: dict[str, object] = {"annotations": [{"SPDX-License-Identifier": "MIT"}]}
+    with pytest.raises(decoded.UndecodableError) as refused:
+        pl.licence(config)
+    assert str(refused.value) == "not UTF-8: byte 8 cannot be decoded"
 
 
 def test_comments_and_other_keys_are_not_the_licence_line() -> None:

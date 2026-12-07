@@ -28,16 +28,17 @@ import itertools
 import re
 from pathlib import Path
 
-from belt import findings
+from belt import decoded, findings
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# awk's [[:space:]] within one line: lines split on "\n" alone, as awk's.
+# awk's [[:space:]] within one line; a CRLF or a lone CR has already
+# been read as "\n", as Path.read_text() reads it.
 SPACE = r"[ \t\r\f\v]"
 JOBS = re.compile(rf"jobs:{SPACE}*")
 # A job's line; its name is awk's first field, the run up to a blank, so
-# a carriage return stays in it, and its trailing `:` is dropped.
-JOB = re.compile(rf"  ([A-Za-z0-9_-]+:[\r\f\v]*){SPACE}*")
+# a form feed or vertical tab stays in it, and its trailing `:` is dropped.
+JOB = re.compile(rf"  ([A-Za-z0-9_-]+:[\f\v]*){SPACE}*")
 USES = "    uses:"
 PERMISSIONS = "    permissions:"
 TAIL = [
@@ -45,23 +46,6 @@ TAIL = [
     "state exactly what the called workflow needs, or the run dies as",
     "startup_failure with no jobs and no log.",
 ]
-
-
-def read(path: Path) -> str:
-    """Read a workflow as UTF-8, strictly.
-
-    Returns:
-        Its text.
-
-    Raises:
-        ValueError: the file cannot be read or is not UTF-8.
-
-    """
-    try:
-        return path.read_bytes().decode()
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"{path}: cannot be read as UTF-8: {err}"
-        raise ValueError(msg) from err
 
 
 def offenders(lines: list[str]) -> list[str]:
@@ -113,9 +97,9 @@ def main(argv: list[str]) -> int:
     checked = 0
     for name in args.workflows:
         try:
-            lines = read(Path(name)).split("\n")
-        except ValueError as err:
-            findings.finding("", str(err))
+            lines = decoded.load_text(Path(name).read_bytes()).split("\n")
+        except (OSError, decoded.UndecodableError) as err:
+            findings.finding("", f"{name}: {err}")
             return EXIT_ERROR
         if not any(line.startswith(USES) for line in lines):
             continue
