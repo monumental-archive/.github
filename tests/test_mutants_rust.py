@@ -254,7 +254,7 @@ class Planted:
         }
         # What the stand-ins answer: the default major `provision` names,
         # whether it provisions, and the majors with no ICU headers.
-        self.default = ""
+        self.default: str | None = None
         self.provisioned = True
         self.unpinned: set[str] = set()
         # The environment each stand-in was handed, in call order.
@@ -266,7 +266,7 @@ class Planted:
         with self.log.open("a") as out:
             out.write(f"{line}\n")
 
-    def provision(self, env: Mapping[str, str]) -> str:
+    def provision(self, env: Mapping[str, str]) -> str | None:
         """Stand in for `pgrx_env.provision`: log, and name the default.
 
         Returns:
@@ -297,7 +297,7 @@ class Planted:
             raise pgrx_env.RefusedError
         return {}
 
-    def compile_env(self, major: str, env: Mapping[str, str]) -> dict[str, str]:
+    def compile_env(self, major: str | None, env: Mapping[str, str]) -> dict[str, str]:
         """Stand in for `pgrx_env.compile_env`: log the major, give its mark.
 
         Returns:
@@ -305,7 +305,7 @@ class Planted:
 
         """
         self.handed.append(env)
-        if not major:
+        if major is None:
             return {}
         self.say(f"major {major}")
         return {ICU: f"-Iicu-pg{major}"}

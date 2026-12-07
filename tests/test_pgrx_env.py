@@ -701,13 +701,13 @@ def test_one_extension_names_its_default(provision_state: Provision) -> None:
 def test_no_default_major_names_none(provision_state: Provision) -> None:
     """An extension whose default names no major: checked, and empty."""
     provision_state.plant(ext=[])
-    assert not pgrx_env.provision(os.environ)
+    assert pgrx_env.provision(os.environ) is None
 
 
 def test_no_extension_leaves_it_empty(provision_state: Provision) -> None:
     """No extension: nothing provisioned, the command runs as it is."""
     provision_state.plant(plain=None)
-    assert not pgrx_env.provision(os.environ)
+    assert pgrx_env.provision(os.environ) is None
     assert not (provision_state.root / "mise.log").exists()
 
 
@@ -1377,7 +1377,7 @@ def test_one_compile_runs_with_the_sdk_then_its_headers(with_icu: IcuCase) -> No
         "BINDGEN_EXTRA_CLANG_ARGS": f"{include} -isysroot /sdk parent-b",
         "CFLAGS": f"{include} -isysroot /sdk parent-c",
     }
-    assert pgrx_env.compile_env("", os.environ) == NOTHING
+    assert pgrx_env.compile_env(None, os.environ) == NOTHING
     with_icu.icu({})
     refused(lambda: pgrx_env.compile_env("17", os.environ))
 
