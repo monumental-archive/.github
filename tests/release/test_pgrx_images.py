@@ -225,12 +225,17 @@ def test_staging_into_a_staged_tree_is_refused(
     )
 
 
+@pytest.mark.parametrize(
+    ("given", "named"), [("tarballs/", "tarballs"), ("./builtX//", "./builtX")]
+)
 def test_a_tarball_directory_named_with_a_slash(
     stage_state: Stage,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    given: str,
+    named: str,
 ) -> None:
-    """`--tarballs tarballs/` names the tarball as `tarballs` does."""
+    """The directory is named as given, its trailing slashes alone dropped."""
     monkeypatch.chdir(stage_state.root)
     status = pgrx_images.main([
         "stage",
@@ -241,13 +246,13 @@ def test_a_tarball_directory_named_with_a_slash(
         "--crate-dir",
         CRATE,
         "--tarballs",
-        "tarballs/",
+        given,
     ])
     _out, err = capfd.readouterr()
     assert status == 1
     assert err == (
-        "::error::pgrx-images: missing"
-        " tarballs/edtf_postgres-1.2.3-pg18-linux-amd64.tar.gz"
+        f"::error::pgrx-images: missing {named}/"
+        "edtf_postgres-1.2.3-pg18-linux-amd64.tar.gz"
         " — the extension build did not produce this cell\n"
     )
 

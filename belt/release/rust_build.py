@@ -338,7 +338,7 @@ def compile_and_stage(environ: dict[str, str]) -> None:
             ["git", "log", "-1", "--pretty=%ct"],
             check=True,
             stdout=subprocess.PIPE,
-            text=True,
+            text=True,  # pragma: no mutate -- Popen hands cargo a bytes epoch as it does a str one
         ).stdout.strip()
     )
     workspace = environ.get("GITHUB_WORKSPACE") or str(Path.cwd())

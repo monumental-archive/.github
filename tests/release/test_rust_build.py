@@ -9,7 +9,7 @@ document. The stub cargo-auditable records its arguments and the five
 determinism inputs it was handed, then writes an executable for each
 name in STUB_BINS under target/<triple>/release. The others record
 their arguments, and all but git say so on stdout, which is the step's
-log as the shell's was.
+log as the shell's was; the call STUB_FAIL names fails with status 3.
 """
 
 import itertools
@@ -36,8 +36,9 @@ COMMAND = "rust-build"
 START = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" rust-build'
 GNU = "x86_64-unknown-linux-gnu"
 MUSL = "x86_64-unknown-linux-musl"
-# Cargo's own status for a failed build.
+# Cargo's own status for a failed build, and a stub tool's.
 CARGO_FAILED = 101
+TOOL_FAILED = 3
 INPUTS = (
     "SOURCE_DATE_EPOCH",
     "CARGO_INCREMENTAL",
@@ -67,6 +68,7 @@ exit "${STUB_STATUS}"
 
 LOGGER_STUB = """#!/usr/bin/env bash
 printf '%s %s\\n' "$(basename "$0")" "$*" >> "${STUB_LOG}"
+[[ "$(basename "$0") $*" != "${STUB_FAIL-}" ]] || exit 3
 if [[ $(basename "$0") == git ]]; then
   echo 1600000000
 else
@@ -131,6 +133,7 @@ class Build(Protocol):
         packages: object = ...,
         bins: str = ...,
         status: int = ...,
+        fail: str = ...,
     ) -> Run:
         """Run the command over a planted workspace."""
         ...
@@ -157,6 +160,7 @@ def build(
         packages: object = WORKSPACE,
         bins: str = "tool tool-admin",
         status: int = 0,
+        fail: str = "",
     ) -> Run:
         tmp = tmp_path / f"build{next(made)}"
         stubs, work = tmp / "bin", tmp / "work"
@@ -184,6 +188,7 @@ def build(
             STUB_ENV=str(handed),
             STUB_BINS=bins,
             STUB_STATUS=str(status),
+            STUB_FAIL=fail,
             GITHUB_WORKSPACE="/home/runner/work/x/x",
         )
         for name, value in (environ | defaults | inputs).items():
@@ -404,6 +409,25 @@ def test_a_bin_the_build_did_not_produce_is_refused(build: Build) -> None:
         f"::error::rust-build: expected binary target/{GNU}/release/tool-admin"
         " was not produced\n"
     ) == run.stderr
+
+
+@pytest.mark.parametrize(
+    ("target", "call"),
+    [
+        (GNU, f"rustup target add {GNU}"),
+        (MUSL, "sudo apt-get update -qq"),
+        (MUSL, "sudo apt-get install -y -qq musl-tools"),
+        (GNU, "git log -1 --pretty=%ct"),
+    ],
+)
+def test_a_failed_setup_exits_with_its_status(
+    build: Build, target: str, call: str
+) -> None:
+    """The tool said why; nothing runs after it, nothing is staged."""
+    run = build({"TARGET": target, "SOURCE_DATE_EPOCH": ""}, fail=call)
+    assert run.status == TOOL_FAILED
+    assert run.log[-1] == call
+    assert run.staged() == {}
 
 
 def test_a_failed_build_exits_with_cargo_s_status(build: Build) -> None:

@@ -47,11 +47,11 @@ INPUTS, from the environment: `PLAN` (the release plan `belt
 prepare-release` wrote), `GITHUB_REPOSITORY`, `GH_TOKEN` (read access
 to this repository; issues: write when `FILE_ISSUE` is true),
 `FILE_ISSUE` ("true" to open the needs-a-human issue: the workflow sets
-it, a local run leaves it unset) and `ORG_CANON_DIR` (the canon tree;
-this package's own where unset). OUTPUTS, to `GITHUB_OUTPUT` when it is
-set: `merge` (true only when all five questions pass), `pr` (the
-Release PR number, when merge is true) and `reason` (one sentence: why,
-or why not).
+it, a local run leaves it unset). The canon tree whose policy and VEX
+decisions are read is this package's own (belt/tree.py). OUTPUTS, to
+`GITHUB_OUTPUT` when it is set: `merge` (true only when all five
+questions pass), `pr` (the Release PR number, when merge is true) and
+`reason` (one sentence: why, or why not).
 """
 
 from __future__ import annotations
@@ -238,7 +238,7 @@ def release_pr(repo: str, branch: str, subject: str) -> int:
     return number
 
 
-def blast_radius(repo: str, canon: Path) -> dict[str, object]:
+def blast_radius(repo: str) -> dict[str, object]:
     """Ask stele whether the supported release, as published, is affected.
 
     The org canary lives in ONE repository's history, so the
@@ -256,7 +256,7 @@ def blast_radius(repo: str, canon: Path) -> dict[str, object]:
         FailedError: stele gave no verdict.
 
     """
-    canonical = canon / "slsa" / "assert-policy.json"
+    canonical = ROOT / "slsa" / "assert-policy.json"
     policy = decoded.as_object(
         read_json(canonical.read_bytes(), "the assert policy"), "the policy"
     )
@@ -277,7 +277,7 @@ def blast_radius(repo: str, canon: Path) -> dict[str, object]:
                 "--policy",
                 str(written),
                 "--vex",
-                str(canon / "security" / "vex"),
+                str(ROOT / "security" / "vex"),
                 "--json",
             ],
             stdout=subprocess.PIPE,
@@ -573,7 +573,7 @@ def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
     )
 
 
-def decide(plan_path: Path, repo: str, canon: Path) -> tuple[int, str]:
+def decide(plan_path: Path, repo: str) -> tuple[int, str]:
     """Ask the five questions; the first "no" raises DeclinedError.
 
     Returns:
@@ -586,7 +586,7 @@ def decide(plan_path: Path, repo: str, canon: Path) -> tuple[int, str]:
     )
     subject, branch = releasable(plan)
     number = release_pr(repo, branch, subject)
-    report = blast_radius(repo, canon)
+    report = blast_radius(repo)
     supported = affected(report, name)
     remedied, standing = compare(supported_findings(report, supported), resolved())
     # Nothing comparable is not "nothing remedied". An image whose only
@@ -641,10 +641,9 @@ def main(argv: list[str]) -> int:
         if shutil.which(tool) is None:
             findings.finding("", f"{tool} missing from the belt")
             return 1
-    canon = Path(os.environ.get("ORG_CANON_DIR") or ROOT)
     try:
         number, reason = decide(
-            Path(os.environ["PLAN"]), os.environ["GITHUB_REPOSITORY"], canon
+            Path(os.environ["PLAN"]), os.environ["GITHUB_REPOSITORY"]
         )
     except DeclinedError as no:
         print(f"security-release: no — {no}")

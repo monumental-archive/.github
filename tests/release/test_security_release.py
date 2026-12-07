@@ -246,7 +246,6 @@ class Repo:
             "GITHUB_REPOSITORY": "monumental-archive/stele",
             "GITHUB_OUTPUT": str(self.output),
             "GH_TOKEN": support.FAKE_CREDENTIAL,
-            "ORG_CANON_DIR": str(self.canon),
             "ORG_FINDINGS": "",
         }
 
@@ -293,6 +292,7 @@ class Repo:
             else:
                 self.monkeypatch.setenv(name, value)
         self.monkeypatch.setattr(sys, "argv", [COMMAND])
+        self.monkeypatch.setattr(security_release, "ROOT", self.canon)
         self.monkeypatch.chdir(self.tree)
         self.capfd.readouterr()
         status = security_release.main([])
@@ -378,6 +378,19 @@ def test_an_affected_release_that_main_remedies_releases(repo: Repo) -> None:
         "mise run audit:deny",
         "mise run audit:go-vulns",
     ]
+
+
+def test_the_variable_is_not_read(repo: Repo, tmp_path: Path) -> None:
+    """The canon is the package's own tree, whatever the environment names.
+
+    Both variables name an empty directory; the planted tree still answers.
+    """
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    status, _, err = repo.run(ORG_BELT_DIR=str(empty), ORG_CANON_DIR=str(empty))
+    assert status == 0, err
+    assert repo.outputs()["merge"] == "true"
+    assert f"--vex {repo.canon}/security/vex --json" in repo.calls()
 
 
 def test_the_org_canary_is_not_asked_of_one_repository(repo: Repo) -> None:
@@ -602,13 +615,12 @@ def test_the_issue_is_filed_once(repo: Repo) -> None:
     assert repo.outputs()["reason"] == NOTHING_REMEDIED
 
 
-def test_a_failed_publish_check_files_its_tail(repo: Repo) -> None:
+@pytest.mark.parametrize("task", ["audit:deny", "audit:go-vulns"])
+def test_a_failed_publish_check_files_its_tail(repo: Repo, task: str) -> None:
     """The issue quotes the last lines the refusing check printed."""
-    printed = [f"audit:deny: advisory {n} is in scope" for n in range(1, 26)]
-    (repo.fake / "fail-audit:deny").write_text("\n".join(printed) + "\n")
-    why = (
-        "main would refuse its own publish: audit:deny fails on the tree being released"
-    )
+    printed = [f"{task}: advisory {n} is in scope" for n in range(1, 26)]
+    (repo.fake / f"fail-{task}").write_text("\n".join(printed) + "\n")
+    why = f"main would refuse its own publish: {task} fails on the tree being released"
     body = security_release.ISSUE_BODY.format(
         supported="stele@v0.20.0", why=why, detail="\n".join(printed[-20:])
     )

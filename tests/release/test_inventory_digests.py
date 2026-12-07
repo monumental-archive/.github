@@ -3,7 +3,8 @@
 WHAT RUNS. The command's `main`, called in this process, from a scratch
 workspace holding digests/<arch>, with stub `docker`, `trivy` and
 `stele` first on PATH, each appending its argv to $STUB_LOG; `docker`
-and `stele` keep their stdin beside it, as <name>.stdin.
+and `stele` keep their stdin beside it, as <name>.stdin. The tool
+$STUB_FAIL names fails with status 3, after recording its call.
 GITHUB_OUTPUT is a real file the command writes and the row reads back.
 
 THE TRIVY STUB IS TRIVY'S SHAPE: it writes `{"name": <reference>}` to
@@ -27,11 +28,12 @@ WORKFLOW = support.CANON / ".github" / "workflows" / "continuous.yml"
 COMMAND = "inventory-digests"
 SHA = "sha256:" + "a" * 64
 REF = f"ghcr.io/org/repo@{SHA}"
-TRIVY_FAILED = 3
+TOOL_FAILED = 3
 
 RECORDER = """#!/usr/bin/env bash
 { printf '%s\\n' "$(basename "$0")" "$@"; echo; } >> "${STUB_LOG}"
 cat > "${STUB_LOG%/*}/$(basename "$0").stdin"
+[[ ${STUB_FAIL-} != "$(basename "$0")" ]] || exit 3
 """
 
 TRIVY = """#!/usr/bin/env bash
@@ -41,8 +43,8 @@ while (($#)); do
   case $1 in --output) out=$2; shift ;; *) ref=$1 ;; esac
   shift
 done
+[[ ${STUB_FAIL-} != trivy ]] || exit 3
 case ${STUB_MODE} in
-  fail) exit 3 ;;
   nameless) printf '{}' > "${out}" ;;
   garbled) printf 'not json' > "${out}" ;;
   listed) printf '[]' > "${out}" ;;
@@ -83,7 +85,9 @@ class Workspace:
 class Lay(Protocol):
     """What the `lay` fixture hands a row."""
 
-    def __call__(self, digests: dict[str, str], mode: str = ...) -> Workspace:
+    def __call__(
+        self, digests: dict[str, str], mode: str = ..., fail: str = ...
+    ) -> Workspace:
         """Lay out the workspace."""
         ...
 
@@ -97,7 +101,7 @@ def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
 
     """
 
-    def planted(digests: dict[str, str], mode: str = "ok") -> Workspace:
+    def planted(digests: dict[str, str], mode: str = "ok", fail: str = "") -> Workspace:
         stubs, work = tmp_path / "bin", tmp_path / "work"
         (work / "digests").mkdir(parents=True)
         stubs.mkdir()
@@ -112,6 +116,7 @@ def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
         monkeypatch.setenv("PATH", f"{stubs}:/usr/bin:/bin")
         monkeypatch.setenv("STUB_LOG", str(log))
         monkeypatch.setenv("STUB_MODE", mode)
+        monkeypatch.setenv("STUB_FAIL", fail)
         monkeypatch.setenv("GITHUB_REPOSITORY", "Org/Repo")
         monkeypatch.setenv("GITHUB_ACTOR", "bot")
         monkeypatch.setenv("GH_TOKEN", support.FAKE_CREDENTIAL)
@@ -211,14 +216,22 @@ def test_a_partial_image_is_refused_by_name(
     assert not space.output.read_text()
 
 
+@pytest.mark.parametrize(
+    ("tool", "ran"),
+    [
+        ("docker", ["docker"]),
+        ("trivy", ["docker", "trivy"]),
+        ("stele", ["docker", "trivy", "trivy", "stele"]),
+    ],
+)
 def test_a_failing_tool_is_the_steps_status(
-    capfd: pytest.CaptureFixture[str], lay: Lay
+    tool: str, ran: list[str], capfd: pytest.CaptureFixture[str], lay: Lay
 ) -> None:
-    """The status of trivy ends the step, before stele and the output."""
-    space = lay({"amd64": SHA, "arm64": SHA}, mode="fail")
-    assert inventory_digests.main([]) == TRIVY_FAILED
+    """A tool's status ends the step: nothing runs after it, no output."""
+    space = lay({"amd64": SHA, "arm64": SHA}, fail=tool)
+    assert inventory_digests.main([]) == TOOL_FAILED
     assert capfd.readouterr() == ("", "")
-    assert [argv[0] for argv in space.calls()] == ["docker", "trivy"]
+    assert [argv[0] for argv in space.calls()] == ran
     assert not space.output.read_text()
 
 

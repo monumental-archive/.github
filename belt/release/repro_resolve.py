@@ -148,7 +148,11 @@ def resolve(repo: str) -> tuple[str, str]:
     )
     manifest = MANIFEST.read_bytes() if MANIFEST.is_file() else b""
     if manifest and types_its_entries(manifest):
-        handed = manifest.decode().rstrip("\n")
+        handed = decoded.load_text(
+            manifest
+        ).rstrip(
+            "\n",  # pragma: no mutate -- a JSON object never ends in X: only its newlines go
+        )
         workflow_command.notice(
             f"{tag} types its entries — the rebuilt class scopes the population"
         )
@@ -158,7 +162,7 @@ def resolve(repo: str) -> tuple[str, str]:
             f"{tag} carries no per-class typing — judging every build subject"
             " it published"
         )
-    checksums = CHECKSUMS.read_text()
+    checksums = decoded.load_text(CHECKSUMS.read_bytes())
     return tag, (
         f"checksums<<CHECKSUMS_EOF\n{checksums}CHECKSUMS_EOF\n"
         f"manifest<<MANIFEST_EOF\n{handed}\nMANIFEST_EOF\n"
