@@ -1,4 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" biome-rules \
-  "${ORG_BELT_DIR:?}/biome-org.json" "${ORG_BELT_DIR}/biome-domains.tsv"
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" biome-rules

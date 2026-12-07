@@ -57,6 +57,24 @@ DELIVERED = biome_config.read_domains(DOMAINS_FILE)
 NURSERY = biome_config.read_nursery(NURSERY_FILE)
 
 
+@fixture
+def belt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Plant the belt's three biome files as the module's MISE.
+
+    A row overwrites the one it is about.
+
+    Returns:
+        The planted directory.
+
+    """
+    planted = tmp_path / "mise"
+    planted.mkdir()
+    for source in (DOMAINS_FILE, NURSERY_FILE, ORG_FILE):
+        (planted / source.name).write_bytes(source.read_bytes())
+    monkeypatch.setattr(biome_config, "MISE", planted)
+    return planted
+
+
 # What a row expects, named so each carries its element type.
 NO_PROBLEMS: list[str] = []
 NO_PACKAGES: dict[str, list[str]] = {}
@@ -987,22 +1005,18 @@ def declared(body: object, manifests: dict[str, object]) -> tuple[Path, list[Pat
     ],
 )
 def test_an_org_config_it_cannot_read_is_refused_by_name(
-    text: str, said: str, capfd: pytest.CaptureFixture[str]
+    text: str, said: str, belt: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Not JSON, or a linter / rules / nursery not an object: named."""
     tree = Path(tempfile.mkdtemp())
-    args = biome_config.Args()
-    args.org = tree / "biome-org.json"
-    args.org.write_text(text)
-    args.domains = DOMAINS_FILE
-    args.nursery = NURSERY_FILE
-    args.out = tree / "generated.json"
-    args.declaration = tree / "biome.json"
+    org = belt / "biome-org.json"
+    org.write_text(text)
+    args = arguments(tree, tree / "generated.json")
     status = biome_config.run(args, [])
     err = capfd.readouterr().err
     lines = err.splitlines()
     assert status == 1
-    assert f"{TASK}: {args.org} cannot be read" == lines[0]
+    assert f"{TASK}: {org} cannot be read" == lines[0]
     assert lines[1].startswith(f"  {said}"), lines[1]
     assert lines[2] == "  it is the belt's delivered config; restore it from the canon"
     assert not args.out.exists()
@@ -1052,16 +1066,13 @@ NODE_OFF = {"rules": {"correctness": {"noNodejsModules": "off"}}}
 
 
 def arguments(tree: Path, generated: Path) -> biome_config.Args:
-    """Name the delivered files, a tree's declaration and the output.
+    """Name a tree's declaration and the output.
 
     Returns:
         The generator's arguments.
 
     """
     args = biome_config.Args()
-    args.org = ORG_FILE
-    args.domains = DOMAINS_FILE
-    args.nursery = NURSERY_FILE
     args.out = generated
     args.declaration = tree / "biome.json"
     return args
@@ -1384,15 +1395,15 @@ def test_an_identity_row_reads_every_trigger(tmp_path: Path) -> None:
 
 
 def test_a_malformed_nursery_row_is_refused_by_name(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path, belt: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A nursery row of one column: status 1, its file, line and text (#2448)."""
     args = arguments(tmp_path, tmp_path / "generated.json")
-    args.nursery = tmp_path / "nursery.tsv"
-    args.nursery.write_text("# rule, domain\nnoA\treact\nnoB\n")
+    nursery = belt / "biome-nursery-domains.tsv"
+    nursery.write_text("# rule, domain\nnoA\treact\nnoB\n")
     status = biome_config.run(args, [])
     out, err = capfd.readouterr()
-    said = f"{TASK}: {args.nursery}:3: a nursery row has two columns: noB\n"
+    said = f"{TASK}: {nursery}:3: a nursery row has two columns: noB\n"
     assert (status, out, err) == (1, "", said)
     assert not args.out.exists()
 

@@ -3,8 +3,8 @@
 Seam 2 of #358: a caller of a `workflow_call` workflow must grant the
 union of the callee's job-level permissions, or the run dies as
 startup_failure with no jobs and no log. stele computes that join
-(`stele assert permissions`) from the canon tree the belt came from,
-ORG_CANON_DIR, against the callers this checkout declares. The task's
+(`stele assert permissions`) from the canon tree the package sits in
+(belt/tree.py's ROOT), against the callers this checkout declares. The task's
 comment in mise/config.toml has the history; this is its logic (#1911).
 
   no stele on PATH: red, by name, before anything runs;
@@ -14,11 +14,10 @@ comment in mise/config.toml has the history; this is its logic (#1911).
 
 The workflows are the task's guard: the selection that says this tree
 runs workflows at all. A workflow-free tree seals CANNOT_JUDGE rather
-than passing vacuously, so the task skips before calling this, and a
-call with none is a usage error.
+than passing vacuously, so the task skips before calling this.
 
 Usage:
-  belt caller-permissions CANON_DIR WORKFLOW...
+  belt caller-permissions
 
 Exit 0 when the grants hold, 1 on a finding, 2 on a usage error. Stdlib
 only, and stele on PATH.
@@ -30,11 +29,12 @@ import argparse
 import shutil
 
 from belt import findings, stele_findings
+from belt.tree import ROOT
 
 EXIT_RED = 1
 
 
-def assertion(canon: str) -> list[str]:
+def assertion() -> list[str]:
     """Build the stele-findings call judging this checkout's callers.
 
     Returns:
@@ -46,19 +46,12 @@ def assertion(canon: str) -> list[str]:
         "permissions",
         "--",
         "--policy",
-        f"{canon}/slsa/assert-policy.json",
+        str(ROOT / "slsa" / "assert-policy.json"),
         "--tree",
-        canon,
+        str(ROOT),
         "--callers",
         ".",
     ]
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    canon_dir: str
-    workflows: list[str]
 
 
 def main(argv: list[str]) -> int:
@@ -73,22 +66,11 @@ def main(argv: list[str]) -> int:
         prog="belt caller-permissions",
         description="Judge every caller's grant against its callee's requirement",
     )
-    parser.add_argument("canon_dir", metavar="CANON_DIR")
-    parser.add_argument(
-        "workflows",  # pragma: no mutate -- nothing reads args.workflows, only its count
-        nargs="+",
-        metavar="WORKFLOW",
-    )
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
-    if not args.canon_dir:
-        parser.error("the canon directory is empty")
+    parser.parse_args(argv)
     if shutil.which("stele") is None:
         findings.finding("", "stele missing from the belt")
         return EXIT_RED
-    if stele_findings.main(assertion(args.canon_dir)):
+    if stele_findings.main(assertion()):
         findings.finding(
             "",
             "see above — grant what the pinned canon's",

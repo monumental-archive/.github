@@ -5,8 +5,8 @@ arguments, says a line on stderr, prints the row's report and exits
 with the row's status, then asserts the exit status and every line
 printed: the skip when the tree tracks no workflow, an untracked
 workflow (still a skip), a passing join end to end, stele missing,
-stele's FAIL with its findings and the fix, and a call with no canon or
-no workflow. Three rows run the task's own body, read from
+stele's FAIL with its findings and the fix, and a call with an argument.
+Three rows run the task's own body, read from
 mise/config.toml; the rest call the helper's `main` in this process.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
@@ -44,8 +44,8 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 BELT = support.MISE
-# The real canon: the task body starts the belt from it, and the stub
-# stele reads no policy, so the call names it and nothing reads it.
+# The real canon, the package's own tree: the call names it, and the
+# stub stele reads no policy.
 CANON = str(support.CANON)
 STUB = """\
 import os, sys
@@ -241,10 +241,10 @@ def test_stele_missing_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No stele on PATH: red by name, nothing run."""
-    rel = planted.plant("ci.yml")
+    planted.plant("ci.yml")
     planted.env["PATH"] = str(planted.tree)
     planted.enter(monkeypatch)
-    status = caller_permissions.main([CANON, rel])
+    status = caller_permissions.main([])
     out, err = capfd.readouterr()
     assert status == caller_permissions.EXIT_RED
     assert out == ""
@@ -257,10 +257,10 @@ def test_a_short_grant_is_red_with_the_fix(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A FAIL from stele: its findings, its verdict, then the fix."""
-    rel = planted.plant("ci.yml")
+    planted.plant("ci.yml")
     planted.answer(FAIL, 1)
     planted.enter(monkeypatch)
-    status = caller_permissions.main([CANON, rel])
+    status = caller_permissions.main([])
     out, err = capfd.readouterr()
     assert status == caller_permissions.EXIT_RED
     assert out.splitlines() == ["lint:caller-permissions: stele: FAIL"]
@@ -279,21 +279,22 @@ def test_a_pass_is_quiet(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A PASS from stele: its report alone, exit 0."""
-    rel = planted.plant("ci.yml")
+    planted.plant("ci.yml")
     planted.enter(monkeypatch)
-    status = caller_permissions.main([CANON, rel])
+    status = caller_permissions.main([])
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out.splitlines() == ["lint:caller-permissions: stele: PASS"]
 
 
-def test_every_workflow_named_is_taken(
+def test_every_workflow_is_one_call(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two workflows: one call, judging the tree's callers."""
-    first, second = planted.plant("ci.yml"), planted.plant("release.yml")
+    planted.plant("ci.yml")
+    planted.plant("release.yml")
     planted.enter(monkeypatch)
-    status = caller_permissions.main([CANON, first, second])
+    status = caller_permissions.main([])
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out.splitlines() == ["lint:caller-permissions: stele: PASS"]
@@ -307,38 +308,26 @@ def test_help_says_what_it_judges(capfd: pytest.CaptureFixture[str]) -> None:
     out, err = capfd.readouterr()
     assert (ended.value.code, err) == (0, "")
     lines = out.splitlines()
-    assert (
-        lines[0]
-        == "usage: belt caller-permissions [-h] CANON_DIR WORKFLOW [WORKFLOW ...]"
-    )
+    assert lines[0] == "usage: belt caller-permissions [-h]"
     assert "Judge every caller's grant against its callee's requirement" in lines
 
 
-@pytest.mark.parametrize(
-    ("argv", "error"),
-    [
-        pytest.param(
-            [], "the following arguments are required: CANON_DIR, WORKFLOW", id="none"
-        ),
-        pytest.param(
-            [CANON], "the following arguments are required: WORKFLOW", id="no workflow"
-        ),
-        pytest.param(["", "ci.yml"], "the canon directory is empty", id="empty canon"),
-    ],
-)
-def test_a_bad_call_is_a_usage_error(
-    argv: list[str],
-    error: str,
+def test_an_argument_is_a_usage_error(
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No canon, an empty canon, or no workflow: argparse's exit 2, its error."""
+    """An argument: argparse's exit 2, its usage and error; stele never runs.
+
+    The canon is the package's own tree, so nothing is handed one (#2681).
+    """
     planted.enter(monkeypatch)
     with pytest.raises(SystemExit) as ended:
-        caller_permissions.main(argv)
+        caller_permissions.main(["x"])
     out, err = capfd.readouterr()
     assert (ended.value.code, out) == (2, "")
-    assert err.startswith("usage: belt caller-permissions "), err
-    assert err.splitlines()[-1] == f"belt caller-permissions: error: {error}"
+    assert err.splitlines() == [
+        "usage: belt caller-permissions [-h]",
+        "belt caller-permissions: error: unrecognized arguments: x",
+    ]
     assert planted.logged() == []
