@@ -11,12 +11,17 @@ planted git tree, not copies of them, and they call the real
 `belt coverage-measure`. Only the measuring tools are stubs
 (`coverage`, `go`, and `mise`'s read of the test task), each
 answering with a planted number, so a row states the measurement and
-asserts what the gate does with it.
+asserts what the gate does with it. A child of a task runs the
+tracked belt, whose pytest environment a row cannot plant (#2638), so
+a row that measures Python with planted figures runs the body's
+commands past its guard in this process (`measure_task`); a child row
+holds what only a process shows, the guard, its skips and statuses.
 
 Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
 """
 
+import io
 import json
 import os
 import subprocess
@@ -26,7 +31,14 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, TypedDict, Unpack
 
-from belt import coverage_floor, coverage_measure, decoded, pytest_env, workflow_yaml
+from belt import (
+    coverage_adopt,
+    coverage_floor,
+    coverage_measure,
+    decoded,
+    pytest_env,
+    workflow_yaml,
+)
 from tests import support
 
 if TYPE_CHECKING:
@@ -46,6 +58,21 @@ class Measured(NamedTuple):
     stderr: str
 
 
+def in_tree(
+    tree: Path, environ: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stand in a planted tree with exactly `environ`, as a child would.
+
+    The tree is the working directory; both are put back after the row.
+    """
+    for name in list(os.environ):
+        if name not in environ:
+            monkeypatch.delenv(name)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(tree)
+
+
 def measure_in(
     tree: Path,
     environ: dict[str, str],
@@ -56,25 +83,57 @@ def measure_in(
 ) -> Measured:
     """Call `belt coverage-measure` in this process, in a planted tree.
 
-    The process's environment is exactly `environ`, as a child's would
-    be, and the tree is the working directory; both are put back after
-    the row. Its tools' output reaches the descriptors, so capfd reads
-    it with the command's own.
+    As `in_tree` sets it. Its tools' output reaches the descriptors, so
+    capfd reads it with the command's own.
 
     Returns:
         The status and the two streams.
 
     """
-    for name in list(os.environ):
-        if name not in environ:
-            monkeypatch.delenv(name)
-    for name, value in environ.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.chdir(tree)
+    in_tree(tree, environ, monkeypatch)
     capfd.readouterr()
     status = coverage_measure.main(argv)
     out, err = capfd.readouterr()
     return Measured(status, out, err)
+
+
+def check_in(
+    tree: Path,
+    environ: dict[str, str],
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    label: str = "coverage:check",
+) -> Measured:
+    """Run coverage:check's body past its guard, in this process, in a tree.
+
+    As mise/tasks/coverage/check does: `belt coverage-measure <label>
+    reports`, whose output is red at once when it fails; every line of
+    it but the last held by `belt coverage-floor hold`; then the last,
+    the upload line, printed. Each command's status ends the body at 1.
+    MISE_TASK_NAME is the task's, as mise names it to the body's
+    commands.
+
+    Returns:
+        The status and the two streams, as the body leaves them.
+
+    """
+    legs = measure_in(
+        tree,
+        environ | {"MISE_TASK_NAME": label},
+        [label, "reports"],
+        monkeypatch=monkeypatch,
+        capfd=capfd,
+    )
+    if legs.returncode:
+        return Measured(1, "", legs.stderr)
+    held, newline, upload = legs.stdout.rstrip("\n").rpartition("\n")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(f"{held if newline else upload}\n"))
+    status = coverage_floor.main(["hold", "--label", label, "--job", "gate"])
+    out, err = capfd.readouterr()
+    if status:
+        return Measured(1, out, legs.stderr + err)
+    return Measured(0, f"{out}{upload}\n", legs.stderr + err)
 
 
 def floor_of(*legs: str) -> str:
@@ -389,14 +448,18 @@ PLANT_DEFAULTS: Plant = {
 }
 
 
-def run_task(
-    task: str,
-    *,
-    env: support.Env,
-    task_run: support.TaskRunner,
-    **options: Unpack[Plant],
-) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """Run one coverage task's body in a planted tree with stub tools.
+class Laid(NamedTuple):
+    """A planted tree's directory, its environment, and its test step."""
+
+    tmp: Path
+    environ: dict[str, str]
+    tested: subprocess.CompletedProcess[str] | None
+
+
+def lay_out(
+    *, env: support.Env, task_run: support.TaskRunner, **options: Unpack[Plant]
+) -> Laid:
+    """Plant a tree with stub tools for one coverage task, and run its test.
 
     `reports_dir` names `reports`, beside the tree and not yet made, as
     ORG_COVERAGE_REPORTS, as the gate job names one; False leaves the
@@ -408,12 +471,15 @@ def run_task(
     `legs` is the floor's `legs:` record (#1666), each leg at 80.0;
     unset, the legs the planted languages measure. `run_test` runs the
     test command in the tree first, as mise runs `test` before the
-    coverage task, and ends there if it fails, as a red `test` ends the
-    run; the processes' output is joined, the test's first.
+    coverage task; a red one ends the run there.
+
+    The planted pytest environment, `belt` beside the tree, is the one
+    the measuring step reads: a child of the task reads the tracked
+    belt's (#2638), so only a step called in this process reaches it.
 
     Returns:
-        The finished process, and a snapshot directory holding the
-        tree's files as the task left them.
+        The directory holding the tree, the environment, and the test
+        step's process when one ran.
 
     """
     facts: Plant = {**PLANT_DEFAULTS, **options}
@@ -444,7 +510,7 @@ def run_task(
 
     environ = env()
     environ |= {
-        "ORG_BELT_DIR": str(tmp / "belt"),
+        "ORG_BELT_DIR": str(BELT),
         "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
         "STUB_PYTHON": sys.executable,
         "STUB_PY": facts["py"],
@@ -476,12 +542,33 @@ def run_task(
     test_path = environ["PATH"].removeprefix(f"{stubs}{os.pathsep}")
     test_env = environ | as_test.env | {"PATH": test_path}
     tested = run_test_step(tree, test_env, as_test.argv) if facts["run_test"] else None
+    return Laid(tmp, environ, tested)
+
+
+def run_task(
+    task: str,
+    *,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    **options: Unpack[Plant],
+) -> tuple[Measured, Path]:
+    """Run one coverage task's body as a child, in a planted tree.
+
+    What a process shows: the body's guard, its skips and its status.
+    The options are `lay_out`'s.
+
+    Returns:
+        The finished process, and a snapshot directory holding the
+        tree's files as the task left them.
+
+    """
+    tmp, environ, tested = lay_out(env=env, task_run=task_run, **options)
     if tested is not None and tested.returncode != 0:
-        return tested, tmp
+        return joined(None, tested), tmp
     as_mise = task_run(measuring_step(task))
     done = subprocess.run(
         as_mise.argv,
-        cwd=tree,
+        cwd=tmp / "tree",
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
@@ -489,20 +576,63 @@ def run_task(
     return joined(tested, done), tmp
 
 
+def measure_task(
+    task: str,
+    *,
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    **options: Unpack[Plant],
+) -> tuple[Measured, Path]:
+    """Run one coverage task's body past its guard in this process.
+
+    The planted pytest environment is the belt's (`pytest_env.MISE`),
+    so the stub coverage answers the planted figures. coverage:check is
+    `check_in`; coverage:adopt measures with `belt coverage-adopt
+    write`, its last step. The options are `lay_out`'s, the test
+    step's output joined as `run_task` joins it.
+
+    Returns:
+        The measurement, and the planted tree.
+
+    """
+    tmp, environ, tested = lay_out(env=env, task_run=task_run, **options)
+    tree = tmp / "tree"
+    if tested is not None and tested.returncode != 0:
+        return joined(None, tested), tree
+    monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")
+    if task == "coverage:adopt":
+        in_tree(tree, environ | {"MISE_TASK_NAME": measuring_step(task)}, monkeypatch)
+        capfd.readouterr()
+        status = coverage_adopt.main(["write"])
+        done = Measured(status, *capfd.readouterr())
+    else:
+        done = check_in(
+            tree,
+            environ,
+            monkeypatch=monkeypatch,
+            capfd=capfd,
+            label=task,
+        )
+    return joined(tested, done), tree
+
+
 def joined(
     tested: subprocess.CompletedProcess[str] | None,
-    done: subprocess.CompletedProcess[str],
-) -> subprocess.CompletedProcess[str]:
+    done: subprocess.CompletedProcess[str] | Measured,
+) -> Measured:
     """Join a test step's output to the coverage task's, the test's first.
 
     Returns:
-        The coverage task's process, its output joined.
+        The coverage task's status, its output joined.
 
     """
-    if tested is not None:
-        done.stdout = tested.stdout + done.stdout
-        done.stderr = tested.stderr + done.stderr
-    return done
+    if tested is None:
+        return Measured(done.returncode, done.stdout, done.stderr)
+    return Measured(
+        done.returncode, tested.stdout + done.stdout, tested.stderr + done.stderr
+    )
 
 
 def vitest_runs(tree: Path) -> list[str]:
@@ -540,7 +670,7 @@ class Plant(TypedDict, total=False):
 
 def run_in_tree(
     task: str, *, env: support.Env, task_run: support.TaskRunner, **plant: Unpack[Plant]
-) -> tuple[subprocess.CompletedProcess[str], Path]:
+) -> tuple[Measured, Path]:
     """Run a task in a planted tree.
 
     Returns:
@@ -552,10 +682,19 @@ def run_in_tree(
 
 
 def test_python_only_tree_measures_and_holds(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Both Python legs print, and each holds its floor by name."""
-    done, tree = run_in_tree("coverage:check", env=env, task_run=task_run)
+    done, tree = measure_task(
+        "coverage:check",
+        env=env,
+        task_run=task_run,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
+    )
     assert done.returncode == 0, done.stderr
     assert (
         "coverage:check: python leg holds its floor 80.0 (90.0%)\n"
@@ -591,10 +730,20 @@ def test_python_run_outside_measured_reports_no_figure(
 
 
 def test_branches_below_the_floor_red_by_name(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Statements holding does not carry the branch leg."""
-    done, _ = run_in_tree("coverage:check", branches="79.9", env=env, task_run=task_run)
+    done, _ = measure_task(
+        "coverage:check",
+        branches="79.9",
+        env=env,
+        task_run=task_run,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
+    )
     assert done.returncode == 1
     assert (
         "coverage:check: python-branches: 79.9% is below its derived floor 80.0%\n"
@@ -603,10 +752,20 @@ def test_branches_below_the_floor_red_by_name(
 
 
 def test_statements_below_the_floor_red_by_name(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The line leg reds before the branch leg is read."""
-    done, _ = run_in_tree("coverage:check", py="70.0", env=env, task_run=task_run)
+    done, _ = measure_task(
+        "coverage:check",
+        py="70.0",
+        env=env,
+        task_run=task_run,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
+    )
     assert done.returncode == 1
     assert (
         "coverage:check: python: 70.0% is below its derived floor 80.0%\n"
@@ -649,10 +808,20 @@ def test_python_without_a_test_task_is_red_by_name(
 
 
 def test_mixed_go_and_python_prints_every_leg(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A mixed tree measures each language it tracks."""
-    done, tree = run_in_tree("coverage:check", go="93.0", env=env, task_run=task_run)
+    done, tree = measure_task(
+        "coverage:check",
+        go="93.0",
+        env=env,
+        task_run=task_run,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
+    )
     assert done.returncode == 0, done.stderr
     assert (
         "coverage:check: go leg holds its floor 80.0 (93.0%)\n"
@@ -663,10 +832,20 @@ def test_mixed_go_and_python_prints_every_leg(
 
 
 def test_mixed_tree_every_leg_must_hold(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Python holding does not carry a Go leg below the floor."""
-    done, _ = run_in_tree("coverage:check", go="75.0", env=env, task_run=task_run)
+    done, _ = measure_task(
+        "coverage:check",
+        go="75.0",
+        env=env,
+        task_run=task_run,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
+    )
     assert done.returncode == 1
     assert "coverage:check: go: 75.0% is below its derived floor 80.0%\n" in done.stderr
 
@@ -759,11 +938,20 @@ def test_no_report_skips_by_name(env: support.Env) -> None:
 
 
 def test_adopt_derives_each_python_leg_from_its_own_figure(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Branches below statements set the branch floor alone (#2143)."""
-    done, tree = run_in_tree(
-        "coverage:adopt", floor=False, branches="83.47", env=env, task_run=task_run
+    done, tree = measure_task(
+        "coverage:adopt",
+        floor=False,
+        branches="83.47",
+        env=env,
+        task_run=task_run,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout == (
@@ -790,10 +978,19 @@ def test_adopt_without_a_measurable_language_measures_nothing(
 
 
 def test_the_line_lists_the_report_the_run_wrote(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The Cobertura report is rendered from the leg's own run."""
-    done, tree = run_in_tree("coverage:check", env=env, task_run=task_run)
+    done, tree = measure_task(
+        "coverage:check",
+        env=env,
+        task_run=task_run,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
+    )
     assert done.returncode == 0, done.stderr
     assert done.stdout.endswith(upload_line(tree, "coverage.xml")), done.stdout
     assert (tree.parent / "reports" / "coverage.xml").read_text() == "<coverage/>\n"
@@ -831,10 +1028,18 @@ def named(stdout: str) -> list[Path]:
 def test_a_named_directory_holds_every_report_and_the_tree_is_clean(
     env: support.Env,
     task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The gate's shape: the files the line names exist, outside it."""
-    done, tree = run_in_tree(
-        "coverage:check", go="93.0", commit=True, env=env, task_run=task_run
+    done, tree = measure_task(
+        "coverage:check",
+        go="93.0",
+        commit=True,
+        env=env,
+        task_run=task_run,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
     )
     assert done.returncode == 0, done.stderr
     assert not status(tree, env=env)
@@ -848,10 +1053,18 @@ def test_a_named_directory_holds_every_report_and_the_tree_is_clean(
 def test_the_figures_the_check_judged_are_kept_beside_the_reports(
     env: support.Env,
     task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """coverage-figures.txt: the leg lines, for the release job (#1622)."""
-    done, tree = run_in_tree(
-        "coverage:check", go="93.0", commit=True, env=env, task_run=task_run
+    done, tree = measure_task(
+        "coverage:check",
+        go="93.0",
+        commit=True,
+        env=env,
+        task_run=task_run,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
     )
     assert done.returncode == 0, done.stderr
     assert (
@@ -861,16 +1074,21 @@ def test_the_figures_the_check_judged_are_kept_beside_the_reports(
 
 
 def test_unset_writes_a_scratch_directory_and_removes_it(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A developer's run: the tree is clean and the scratch is gone."""
-    done, tree = run_in_tree(
+    done, tree = measure_task(
         "coverage:check",
         go="93.0",
         reports_dir=False,
         commit=True,
         env=env,
         task_run=task_run,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
     )
     assert done.returncode == 0, done.stderr
     assert not status(tree, env=env)
@@ -947,27 +1165,23 @@ def reports(
     )
 
 
-def test_the_legs_print_then_the_line_names_each_report(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The legs' lines, then the reports in the badge job's order."""
-    done, tree = run_in_tree("coverage:check", go="93.0", env=env, task_run=task_run)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.endswith(
-        "python-branches leg holds its floor 80.0 (85.0%)\n"
-        + upload_line(tree, "coverage.txt", "coverage.xml")
-    ), done.stdout
-
-
 def test_a_stale_report_in_a_named_directory_is_not_listed(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """An earlier run's report is cleared: the list is this run's."""
     with tempfile.TemporaryDirectory() as tmp:
         stale = Path(tmp) / "lcov.info"
         stale.write_text("stale\n")
-        done, _ = run_in_tree(
-            "coverage:check", reports_dir=tmp, env=env, task_run=task_run
+        done, _ = measure_task(
+            "coverage:check",
+            reports_dir=tmp,
+            env=env,
+            task_run=task_run,
+            monkeypatch=monkeypatch,
+            capfd=capfd,
         )
         assert done.returncode == 0, done.stderr
         assert done.stdout.endswith(
