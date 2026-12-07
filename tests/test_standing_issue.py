@@ -1236,11 +1236,29 @@ def test_a_malformed_line_is_counted(findings_body: FindingsBody) -> None:
     (findings_body.dir / "b.jsonl").write_bytes(b"\x80\n")
     found = standing.read_findings(findings_body.dir)
     same(found.records, (DENY,))
-    same(found.unreadable, 4)
+    same(
+        found.refused,
+        (
+            "a.jsonl:2: Expecting value: line 1 column 1 (char 0)",
+            (
+                "a.jsonl:3: the record's keys are message, subject, task, v, not"
+                " detail, message, subject, task, v"
+            ),
+            "a.jsonl:4: v is 2, not 1",
+            "b.jsonl:1: not UTF-8: byte 0 cannot be decoded",
+        ),
+    )
     text = findings_body.red([red_job(1, None)])
     assert (
-        "4 line(s) of the findings files were not a record and are not counted." in text
-    )
+        "4 line(s) of the findings files were not a record and are not counted.\n"
+        "\n"
+        "- a.jsonl:2: Expecting value: line 1 column 1 (char 0)\n"
+        "- a.jsonl:3: the record&#x27;s keys are message, subject, task, v, not"
+        " detail, message, subject, task, v\n"
+        "- a.jsonl:4: v is 2, not 1\n"
+        "- b.jsonl:1: not UTF-8: byte 0 cannot be decoded\n"
+        "\n"
+    ) in text
     assert "### audit:deny (1)" in text
 
 
@@ -1749,7 +1767,55 @@ def test_a_findings_file_that_cannot_be_read_is_counted(
     records(findings_body.dir, "c.jsonl", LOOSE)
     same(
         standing.read_findings(findings_body.dir),
-        standing.Findings((DENY, SPELL, LOOSE), 2),
+        standing.Findings(
+            (DENY, SPELL, LOOSE),
+            (
+                "a.jsonl:3: Expecting value: line 1 column 1 (char 0)",
+                "b.jsonl: Is a directory",
+            ),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "why"),
+    [
+        ("[1]", "the record is not an object"),
+        (
+            '{"v": true, "task": "t", "subject": "", "message": "m", "detail": []}',
+            "v is not an integer",
+        ),
+        (
+            '{"v": 1, "task": 1, "subject": "", "message": "m", "detail": []}',
+            "task is not a string",
+        ),
+        (
+            '{"v": 1, "task": "t", "subject": 2, "message": "m", "detail": []}',
+            "subject is not a string",
+        ),
+        (
+            '{"v": 1, "task": "t", "subject": "", "message": 3, "detail": []}',
+            "message is not a string",
+        ),
+        (
+            '{"v": 1, "task": "t", "subject": "", "message": "m", "detail": {}}',
+            "detail is not a list",
+        ),
+        (
+            '{"v": 1, "task": "t", "subject": "", "message": "m", "detail": ["a", 4]}',
+            "detail 1 is not a string",
+        ),
+    ],
+)
+def test_a_line_that_is_not_a_record_says_why(
+    findings_body: FindingsBody, line: str, why: str
+) -> None:
+    """Each field a line gets wrong is named with its file and line."""
+    findings_body.dir.mkdir()
+    (findings_body.dir / "a.jsonl").write_text(f"{line}\n")
+    same(
+        standing.read_findings(findings_body.dir),
+        standing.Findings((), (f"a.jsonl:1: {why}",)),
     )
 
 
@@ -1817,7 +1883,7 @@ LISTING = standing.Listing(
         standing.Listed(STRAY, new=True, outside=True),
     ),
     frozenset({"lint:a", "audit:b"}),
-    2,
+    ("a.jsonl:2: v is 2, not 1", "b.jsonl: <Is a directory>"),
 )
 
 
@@ -1848,6 +1914,9 @@ Detail dropped for the last 2 finding(s): {limit}
 ## Findings
 
 2 line(s) of the findings files were not a record and are not counted.
+
+- a.jsonl:2: v is 2, not 1
+- b.jsonl: &lt;Is a directory&gt;
 
 ### lint:a (2)
 
@@ -1915,7 +1984,7 @@ def test_a_body_that_cuts_findings_says_so() -> None:
 def test_every_finding_outside_the_job_is_said() -> None:
     """No finding of this job's own: the section says so first."""
     listing = standing.Listing(
-        (standing.Listed(STRAY, new=False, outside=True),), frozenset(), 0
+        (standing.Listed(STRAY, new=False, outside=True),), frozenset(), ()
     )
     same(
         standing.findings_section(listing, 1, 0),

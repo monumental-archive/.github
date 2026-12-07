@@ -65,7 +65,8 @@ body says so.
 With `--findings DIR` the body is also written from the run's findings
 (#1890, docs/findings.md): every `*.jsonl` in DIR, one record per line
 as mise/findings.sh and belt/findings.py append them. A line that is
-not a record is counted, and the body says how many. A failing step
+not a record is counted, and the body says how many and lists each as
+`<file>:<line>: <reason>`, the reason its reader gave. A failing step
 ran a task when the task is named after `mise run ` in the step's name,
 in a `[<task>] ` prefix of its output, is the command a `belt
 <command>` in the step's name runs, or is the file name of a `.sh`
@@ -244,10 +245,14 @@ class Finding:
 
 @dataclass(frozen=True)
 class Findings:
-    """Every record in a run's findings files, and the lines that were not."""
+    """Every record in a run's findings files, and the lines that were not.
+
+    `refused` names each line that is not a record, `<file>:<line>:
+    <reason>`, and each file that could not be read, `<file>: <reason>`.
+    """
 
     records: tuple[Finding, ...]
-    unreadable: int
+    refused: tuple[str, ...]
 
 
 class Args(argparse.Namespace):
@@ -595,57 +600,60 @@ def read_tail(repo: str, job: Job) -> Entry:
     return Entry(job, tail(log), None)
 
 
-def record(line: bytes) -> Finding | None:
+def record(line: bytes) -> Finding:
     """Read one line of a findings file as a record.
 
     Returns:
-        The finding, or None when the line is not a record with the
-        five keys, each of its type.
+        The finding: the five keys, each of its type.
+
+    Raises:
+        UndecodableError: the line is not such a record, by name.
 
     """
-    try:
-        item = decoded.as_object(decoded.load_json(line), "the record")
-        if set(item) != RECORD_KEYS or item["v"] != RECORD_VERSION:
-            return None
-        detail = item["detail"]
-        if not decoded.is_strings(detail):
-            return None
-        return Finding(
-            decoded.as_str(item["task"], "task"),
-            decoded.as_str(item["subject"], "subject"),
-            decoded.as_str(item["message"], "message"),
-            tuple(detail),
-        )
-    except decoded.UndecodableError:
-        return None
+    item = decoded.as_object(decoded.load_json(line), "the record")
+    if set(item) != RECORD_KEYS:
+        keys, wanted = ", ".join(sorted(item)), ", ".join(sorted(RECORD_KEYS))
+        msg = f"the record's keys are {keys}, not {wanted}"
+        raise decoded.UndecodableError(msg)
+    version = decoded.as_int(item["v"], "v")
+    if version != RECORD_VERSION:
+        msg = f"v is {version}, not {RECORD_VERSION}"
+        raise decoded.UndecodableError(msg)
+    detail = decoded.as_array(item["detail"], "detail")
+    return Finding(
+        decoded.as_str(item["task"], "task"),
+        decoded.as_str(item["subject"], "subject"),
+        decoded.as_str(item["message"], "message"),
+        tuple(decoded.as_str(x, f"detail {at}") for at, x in enumerate(detail)),
+    )
 
 
 def read_findings(directory: Path) -> Findings:
     """Read every record in a run's findings files.
 
     Returns:
-        The records, file by file in name order, and how many lines (or
-        files that could not be read) were not records. A blank line is
-        neither. A directory that is not there holds none.
+        The records, file by file in name order, and the lines (or files
+        that could not be read) that were not records, each with its
+        reason. A blank line is neither. A directory that is not there
+        holds none.
 
     """
     records: list[Finding] = []
-    unreadable = 0
+    refused: list[str] = []
     for path in sorted(directory.glob("*.jsonl")):
         try:
             data = path.read_bytes()
-        except OSError:
-            unreadable += 1
+        except OSError as err:
+            refused.append(f"{path.name}: {err.strerror}")
             continue
-        for line in data.splitlines():
+        for number, line in enumerate(data.splitlines(), start=1):
             if not line.strip():
                 continue
-            found = record(line)
-            if found is None:
-                unreadable += 1
-            else:
-                records.append(found)
-    return Findings(tuple(records), unreadable)
+            try:
+                records.append(record(line))
+            except decoded.UndecodableError as err:
+                refused.append(f"{path.name}:{number}: {err}")
+    return Findings(tuple(records), tuple(refused))
 
 
 def seen_hashes(previous: Issue | None) -> frozenset[str]:
@@ -678,12 +686,13 @@ class Listed:
 class Listing:
     """A red job's findings in the order its body lists them.
 
-    `tasks` is every task with a record in the run.
+    `tasks` is every task with a record in the run; `refused` the lines
+    of its findings files that were not records, each with its reason.
     """
 
     items: tuple[Listed, ...]
     tasks: frozenset[str]
-    unreadable: int
+    refused: tuple[str, ...]
 
 
 def listing(
@@ -704,7 +713,7 @@ def listing(
         them, so the body is written without findings.
 
     """
-    if findings is None or not (findings.records or findings.unreadable):
+    if findings is None or not (findings.records or findings.refused):
         return None
     unique: dict[str, Finding] = {}
     for found in findings.records:
@@ -718,7 +727,7 @@ def listing(
             items.append(Listed(found, new, outside=True))
     items.sort(key=lambda i: (i.outside, i.finding.task, not i.new))
     tasks = frozenset(f.task for f in unique.values())
-    return Listing(tuple(items), tasks, findings.unreadable)
+    return Listing(tuple(items), tasks, findings.refused)
 
 
 def one_line(text: str) -> str:
@@ -794,12 +803,14 @@ def findings_section(found: Listing, shown: int, details: int) -> str:
     """
     counts = Counter((item.outside, item.finding.task) for item in found.items)
     parts = ["## Findings", ""]
-    if found.unreadable:
+    if found.refused:
         parts += [
             (
-                f"{found.unreadable} line(s) of the findings files were not a record"
-                " and are not counted."
+                f"{len(found.refused)} line(s) of the findings files were not a"
+                " record and are not counted."
             ),
+            "",
+            *(f"- {one_line(reason)}" for reason in found.refused),
             "",
         ]
     if all(item.outside for item in found.items):
