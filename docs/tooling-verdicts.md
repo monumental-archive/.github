@@ -3347,8 +3347,9 @@ and mutation, and that command's code is tested in process too
   suite names the repository by asking git (`tests/support.py`
   `CANON`).
 - **Lint.** `tests/` and `belt/` carry no suppression: no `# ruff:
-  ignore`, no `# fmt: skip`, no `# type: ignore`. The one ignore in the
-  config is S101 for test and property files, pytest's bare `assert`.
+  ignore`, no `# fmt: skip`, no `# type: ignore`. The config's ignores
+  for test and property files are S101, pytest's bare `assert`, and
+  PLC1901, whose `not out` would weaken an exact assertion (#2602).
   Each fixture is typed `belt.testing.typed_pytest.fixture`, never
   wrapped.
 
