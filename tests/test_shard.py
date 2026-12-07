@@ -500,7 +500,12 @@ SUITE = {f"test_{name}.py": "def test_it():\n    pass\n" for name in "abcde"}
 PYTEST_SHARE = [
     "--",
     sys.executable,
-    *("-m", "pytest", "-q", "-p", "no:cacheprovider", "suite"),
+    "-m",
+    "pytest",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+    "suite",
 ]
 
 
