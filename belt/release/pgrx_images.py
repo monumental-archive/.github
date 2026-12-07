@@ -2,8 +2,9 @@
 
 Verbs for build-pgrx-images.yml, which kept them inline until #1381:
 `stage` builds the per-architecture trees the image copies, and
-`prove` proves the pushed image the way a consumer uses it, through
-`consumer-dockerfile`, `extension-name` and `base-image`.
+`prove` proves the pushed image the way a consumer uses it, through the
+three steps below it: the recipe's Dockerfile, the extension's name and
+the base image.
 
 STAGE.
 
@@ -28,7 +29,7 @@ Refusals, each on stderr as an error workflow command and exit 1:
 - a missing tarball: the extension build did not produce that cell;
 - a tarball without its `lib` or `extension` directory.
 
-CONSUMER-DOCKERFILE. Prints the Dockerfile for one of the consumer
+THE RECIPE'S DOCKERFILE. The Dockerfile for one of the consumer
 proof's two recipes (docs/release.md), the text the workflow used to
 write through a heredoc: `copy` COPYs the image's one layout into the
 stock postgres's own directories, `path` puts the image whole under
@@ -38,7 +39,7 @@ build (#1381: a base named by a build argument is decided where the
 build runs, out of lint:from-digests' sight, so the text is rendered
 here instead of tracked).
 
-EXTENSION-NAME. Prints the name of the one extension the artifact image
+THE EXTENSION'S NAME. The name of the one extension the artifact image
 ships, the stem of the one `*.control` file in the staged
 `share/extension/` tree it was built from. The consumer proof creates
 that name and no other (#1439): the stock image's own extension
@@ -47,17 +48,13 @@ them created adminpack or amcheck on every major. A tree with no
 control file, or more than one, is refused by name: the proof cannot
 tell what it is proving.
 
-BASE-IMAGE. Prints the `[build]` row for the major from
+THE BASE IMAGE. The `[build]` row for the major from
 docker/pgrx-base-images.toml: the digest-pinned image the extension was
 built against, so the proof installs it where it was built. A major
 with no row is refused by name.
 
     belt pgrx-images stage --version V --crate-dir DIR --pg MAJOR
                          [--tarballs DIR] [--out DIR]
-    belt pgrx-images consumer-dockerfile --recipe copy|path --image REF
-                                       --base REF --pg MAJOR
-    belt pgrx-images extension-name --tree DIR
-    belt pgrx-images base-image --pg MAJOR --table FILE
     belt pgrx-images prove --image REF --record FILE --pg MAJOR
                          --canon DIR --staged DIR
 
@@ -76,8 +73,8 @@ the canon's docker/pgrx-base-images.toml):
                   through extension_control_path and
                   dynamic_library_path.
 
-The COPY recipe creates the extension EXTENSION-NAME reads from the
-staged tree the image was built from (#1439). Below 18 there is no
+The COPY recipe creates the extension named by the one control file of
+the staged tree the image was built from (#1439). Below 18 there is no
 extension_control_path, so there is nothing to prove on the second
 recipe and it says so. Every Dockerfile is rendered, and so every
 refusal met, before the first docker call; a docker call that fails
@@ -368,11 +365,7 @@ class Args(argparse.Namespace):
     pg: str
     tarballs: str
     out: str
-    recipe: str
     image: str
-    base: str
-    tree: Path
-    table: Path
     record: Path
     canon: Path
     staged: Path
@@ -393,17 +386,6 @@ def main(argv: list[str]) -> int:
     staging.add_argument("--pg", required=True)
     staging.add_argument("--tarballs", default="tarballs")
     staging.add_argument("--out", default="staged")
-    render = verbs.add_parser("consumer-dockerfile")
-    recipes: list[str] = sorted(RECIPES)
-    render.add_argument("--recipe", choices=recipes, required=True)
-    render.add_argument("--image", required=True)
-    render.add_argument("--base", required=True)
-    render.add_argument("--pg", required=True)
-    named = verbs.add_parser("extension-name")
-    named.add_argument("--tree", type=Path, required=True)
-    base = verbs.add_parser("base-image")
-    base.add_argument("--pg", required=True)
-    base.add_argument("--table", type=Path, required=True)
     proving = verbs.add_parser("prove")
     proving.add_argument("--image", required=True)
     proving.add_argument("--record", type=Path, required=True)
@@ -419,30 +401,13 @@ def main(argv: list[str]) -> int:
             return prove(
                 Proof(args.image, args.record, args.pg, args.canon, args.staged)
             )
-        sys.stdout.write(run(args))
+        stage(
+            Cell(args.crate_dir, args.version, args.pg),
+            Path(args.tarballs),
+            Path(args.out),
+            args.tarballs.rstrip("/"),
+        )
     except RefusalError as refusal:
         findings.finding("", str(refusal), annotate=True)
         return 1
     return 0
-
-
-def run(args: Args) -> str:
-    """Do the verb the arguments name.
-
-    Returns:
-        What the verb prints: a reference, a Dockerfile, or nothing.
-
-    """
-    if args.verb == "base-image":
-        return base_image(args.table, args.pg) + "\n"
-    if args.verb == "extension-name":
-        return extension_name(args.tree) + "\n"
-    if args.verb == "consumer-dockerfile":
-        return consumer_dockerfile(args.recipe, args.image, args.base, args.pg)
-    stage(
-        Cell(args.crate_dir, args.version, args.pg),
-        Path(args.tarballs),
-        Path(args.out),
-        args.tarballs.rstrip("/"),
-    )
-    return ""
