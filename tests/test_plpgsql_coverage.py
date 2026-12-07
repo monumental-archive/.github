@@ -2439,3 +2439,95 @@ def test_a_function_no_database_runs_is_red_by_name(
             " whatever the total\n"
         ),
     )
+
+
+# Two functions whose names hold a tab and a newline (#2665): psql's
+# text rows split on either, so the listing read them as other fields
+# and other rows.
+NAMED = """\
+CREATE FUNCTION public."a\tb"(n integer) RETURNS integer
+  LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  RETURN n;
+END
+$$;
+CREATE FUNCTION public."c\nd"(n integer) RETURNS integer
+  LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  RETURN n;
+END
+$$;
+"""
+
+# A trigger function on two tables, its one warning the same on each,
+# and a trigger function on none, whose static check (relid 0) raises.
+TRIGGERS = """\
+CREATE TABLE public.one (n integer);
+CREATE TABLE public.two (n integer);
+CREATE FUNCTION public.stamp() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  unused integer;
+BEGIN
+  NEW.n := 1;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER one_stamp BEFORE INSERT ON public.one
+  FOR EACH ROW EXECUTE FUNCTION public.stamp();
+CREATE TRIGGER two_stamp BEFORE INSERT ON public.two
+  FOR EACH ROW EXECUTE FUNCTION public.stamp();
+CREATE FUNCTION public.loose() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN NEW;
+END
+$$;
+"""
+
+
+def collected(served: Server, database: str, reports: Path) -> pc.Report:
+    """Collect one real database and read the report it wrote.
+
+    Returns:
+        The report.
+
+    """
+    assert pc.main(teardown(served, database)) == 0
+    (written,) = reports.glob("*.json")
+    report = pc.decode(written.read_bytes())
+    assert isinstance(report, pc.Report), report
+    return report
+
+
+def test_a_name_with_a_tab_or_a_newline_reads_intact(
+    served: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each is a reading under its exact signature, never a failed listing."""
+    reports = tmp_path / "reports"
+    monkeypatch.setenv("ORG_PLPGSQL_COVERAGE", str(reports))
+    report = collected(served, served.database(NAMED), reports)
+    assert [(type(f), f.function) for f in report.functions] == [
+        (pc.Reading, '"a\tb"(integer)'),
+        (pc.Reading, '"c\nd"(integer)'),
+    ]
+
+
+def test_one_function_whose_check_raises_leaves_the_others_read(
+    served: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The raising function is unreadable by the extension's words alone.
+
+    The trigger function is checked against each of its two tables, and
+    the warning both checks give is one finding.
+    """
+    reports = tmp_path / "reports"
+    monkeypatch.setenv("ORG_PLPGSQL_COVERAGE", str(reports))
+    report = collected(served, served.database(FIXTURE, TRIGGERS), reports)
+    read = {f.function: f for f in report.functions}
+    assert read.pop("loose()") == pc.Unreadable("loose()", "missing trigger relation")
+    stamp = read.pop("stamp()")
+    assert isinstance(stamp, pc.Reading), stamp
+    said = [(g.level, g.message) for g in stamp.findings]
+    assert said == [("warning extra", 'unused variable "unused"')]
+    sign = read.pop("sign(integer)")
+    assert isinstance(sign, pc.Reading), sign
+    assert (sign.findings, read) == ((), {})
