@@ -233,22 +233,25 @@ def test_the_refusal_is_one_line(
     On main this printed two lines, the second `::error::b`.
     """
     with tempfile.TemporaryDirectory() as tmp:
-        table = Path(tmp) / "pgrx-base-images.toml"
-        table.write_text("[build]\n")
         monkeypatch.setenv("MISE_TASK_NAME", "")
         monkeypatch.setenv("ORG_FINDINGS", "")
         monkeypatch.setattr(sys, "argv", ["pgrx_images.py"])
         code = pgrx_images.main([
-            "base-image",
+            "stage",
+            "--version",
+            "1",
+            "--crate-dir",
+            "c",
             "--pg",
             "a\n::error::b",
-            "--table",
-            str(table),
+            "--tarballs",
+            tmp,
         ])
         err = capfd.readouterr().err
     assert code == 1
     assert err == (
-        f"::error::pgrx_images.py: pga%0A::error::b has no build image in {table}\n"
+        f"::error::pgrx_images.py: missing {tmp}/c-1-pga%0A::error::b-linux-amd64"
+        ".tar.gz — the extension build did not produce this cell\n"
     )
 
 
