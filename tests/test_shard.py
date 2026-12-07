@@ -495,7 +495,13 @@ def test_a_malformed_command_line_is_a_usage_error(
 
 SUITE = {f"test_{name}.py": "def test_it():\n    pass\n" for name in "abcde"}
 # The suite's pytest run, as the task hands it to the shard runner.
-PYTEST_SHARE = ["--", "pytest", "-q", "-p", "no:cacheprovider", "suite"]
+# The belt's pytest environment, as `measured` hands it to the share
+# (#2498): the suite runs in it.
+PYTEST_SHARE = [
+    "--",
+    sys.executable,
+    *("-m", "pytest", "-q", "-p", "no:cacheprovider", "suite"),
+]
 
 
 class Guarded:
