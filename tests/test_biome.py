@@ -32,7 +32,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-BELT = support.MISE
 SOURCE = "export const a: number = 1;\n"
 NOT_FORMATTED = "export const a: number   =   1\n"
 # A lint finding biome cannot fix: a `debugger` statement.
@@ -112,10 +111,7 @@ class Tree:
 
         """
         self.as_task(f"{mode}:biome")
-        argv = [mode, "--org", str(BELT / "biome-org.json")]
-        argv += ["--domains", str(BELT / "biome-domains.tsv")]
-        argv += ["--nursery", str(BELT / "biome-nursery-domains.tsv")]
-        status = biome.main(argv)
+        status = biome.main([mode])
         assert not (self.root / GENERATED).exists(), "the generated config was left"
         return status
 
@@ -192,12 +188,7 @@ def test_a_tracked_generated_config_is_refused_and_kept(
     """The belt writes it; a tracked one is not the belt's to remove."""
     tree.plant({"a.ts": SOURCE, GENERATED: "{}\n"})
     tree.as_task("lint:biome")
-    status = biome.main([
-        "lint",
-        *("--org", str(BELT / "biome-org.json")),
-        *("--domains", str(BELT / "biome-domains.tsv")),
-        *("--nursery", str(BELT / "biome-nursery-domains.tsv")),
-    ])
+    status = biome.main(["lint"])
     said = (
         f"lint:biome: {GENERATED} is tracked; the belt writes it for the length"
         " of one run\n"
@@ -230,12 +221,7 @@ def test_every_refusal_is_said_in_one_run(
         GENERATED: "{}\n",
     })
     tree.as_task("lint:biome")
-    status = biome.main([
-        "lint",
-        *("--org", str(BELT / "biome-org.json")),
-        *("--domains", str(BELT / "biome-domains.tsv")),
-        *("--nursery", str(BELT / "biome-nursery-domains.tsv")),
-    ])
+    status = biome.main(["lint"])
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     heads = [line for line in err.splitlines() if line.startswith("lint:biome: ")]
@@ -551,39 +537,32 @@ def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
         biome.main(["--help"])
     assert exited.value.code == 0
     out, _err = capfd.readouterr()
-    assert out.startswith("usage: belt biome [-h] --org ORG --domains DOMAINS"), out
+    assert out.startswith("usage: belt biome [-h] {lint,fix}\n"), out
     assert "biome against the org's generated config" in out.splitlines()
-
-
-FLAGS = {"--org": "biome-org.json", "--domains": "biome-domains.tsv"}
-FLAGS |= {"--nursery": "biome-nursery-domains.tsv"}
 
 
 @pytest.mark.parametrize(
     ("argv", "said"),
     [
         pytest.param(
-            ["check", *(a for f, n in FLAGS.items() for a in (f, str(BELT / n)))],
+            ["check"],
             "argument mode: invalid choice: 'check' (choose from 'lint', 'fix')",
             id="mode",
         ),
-        *(
-            pytest.param(
-                [
-                    "lint",
-                    *(a for f, n in FLAGS.items() if f != flag for a in (f, n)),
-                ],
-                f"the following arguments are required: {flag}",
-                id=flag,
-            )
-            for flag in FLAGS
+        pytest.param(
+            ["lint", "--org", "x"],
+            "unrecognized arguments: --org x",
+            id="--org",
         ),
     ],
 )
 def test_a_usage_error_is_argparse_s(
     argv: list[str], said: str, tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A mode not lint or fix, and each config flag missing.
+    """A mode not lint or fix, and a config handed it (#2681).
+
+    The package reads the belt's configs from its own tree, so a flag
+    naming one is refused with argparse's usage line.
 
     In a tree biome has nothing to read, so a parser that let one
     through would skip clean rather than touch the suite's checkout.
@@ -593,4 +572,7 @@ def test_a_usage_error_is_argparse_s(
         biome.main(argv)
     assert exited.value.code == support.USAGE
     _out, err = capfd.readouterr()
-    assert err.splitlines()[-1] == f"belt biome: error: {said}"
+    assert err.splitlines() == [
+        "usage: belt biome [-h] {lint,fix}",
+        f"belt biome: error: {said}",
+    ]

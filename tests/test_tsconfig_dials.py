@@ -416,7 +416,7 @@ def command() -> int:
         Its status.
 
     """
-    return tsconfig_dials.main(["--flags", str(FLAGS_FILE)])
+    return tsconfig_dials.main([])
 
 
 def test_no_tracked_tsconfig_is_a_skip(
@@ -488,15 +488,16 @@ def test_a_project_below_the_level_is_named_then_counted(
     assert lines[-1] == said
 
 
-def test_no_flags_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
-    """No --flags: argparse's exit 2 and its error."""
+def test_a_flags_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """--flags: argparse's exit 2, usage and error; the file is the belt's (#2681)."""
     with pytest.raises(SystemExit) as ended:
-        tsconfig_dials.main([])
+        tsconfig_dials.main(["--flags", "x"])
     out, err = capfd.readouterr()
     assert (ended.value.code, out) == (2, "")
-    assert err.splitlines()[-1] == (
-        "belt tsconfig-dials: error: the following arguments are required: --flags"
-    )
+    assert err.splitlines() == [
+        "usage: belt tsconfig-dials [-h]",
+        "belt tsconfig-dials: error: unrecognized arguments: --flags x",
+    ]
 
 
 def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
@@ -507,7 +508,7 @@ def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     assert (ended.value.code, err) == (0, "")
     said = [" ".join(line.split()) for line in out.splitlines()]
     assert said[:3] == [
-        "usage: belt tsconfig-dials [-h] --flags FLAGS",
+        "usage: belt tsconfig-dials [-h]",
         "",
         "the org's TypeScript level",
     ]

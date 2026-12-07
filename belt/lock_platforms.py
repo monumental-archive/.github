@@ -11,19 +11,18 @@ the first thing ever to ask for `macos-x64`, after the tag was minted
 
 Usage:
 
-    belt lock-platforms --defaults <canon publish.yml> [--config <mise config>
-                      --lock <mise.lock>] < workflow-paths
+    belt lock-platforms < workflow-paths
 
-With no `--config`, the config is the first of mise/config.toml,
-mise.toml and .mise.toml present in the working directory, and the lock
-the mise.lock beside it; neither present is a skip, said so (#1911).
+The config is the first of mise/config.toml, mise.toml and .mise.toml
+present in the working directory, and the lock the mise.lock beside
+it; neither present is a skip, said so (#1911).
 
 The workflows, NUL-separated on stdin (`org_tracked`, #1986), are the
 repository's tracked ones; the jobs among them that call the canon's publish.yml are the
 publish stub. The declared
 targets are read, never guessed: the stub's own `binary-targets:` /
 `go-targets:` when it sets them, else the default the canon's
-publish.yml declares for that input — the tree this belt came from.
+publish.yml declares for that input, PUBLISH in the package's own tree.
 
 Exit 0 with one summary line on stdout when nothing is missing, or when
 the stub declares no binary class (a skip, said so). Exit 1 with the
@@ -47,8 +46,11 @@ from belt.decoded import (
     load_toml,
 )
 from belt.tracked import has, stdin_paths
+from belt.tree import ROOT
 
 NAME = "lint:lock-platforms"
+# The canon's publish workflow, whose inputs declare the default targets.
+PUBLISH = ROOT / ".github" / "workflows" / "publish.yml"
 
 # The binary classes, and the publish input that declares each one's
 # targets. Other classes build on linux in containers or on the gate's
@@ -85,14 +87,6 @@ COMMENT = re.compile(r"\s+#.*$")
 
 Span = tuple[int, int, str]
 Rows = list[tuple[str | None, list[str] | None]]
-
-
-class Args(argparse.Namespace):
-    """The parsed command line, typed."""
-
-    defaults: pathlib.Path
-    config: pathlib.Path | None
-    lock: pathlib.Path | None
 
 
 # Where a mise config may sit, in the order mise's own task looked.
@@ -481,25 +475,16 @@ def main(argv: list[str]) -> int:
         The exit status.
 
     """
-    parser = argparse.ArgumentParser(prog="belt lock-platforms")
-    parser.add_argument("--defaults", required=True, type=pathlib.Path)
-    parser.add_argument("--config", type=pathlib.Path)
-    parser.add_argument("--lock", type=pathlib.Path)
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
-    )
+    argparse.ArgumentParser(prog="belt lock-platforms").parse_args(argv)
     # The listing is read whole first, so the writer is never cut off by
     # a skip below.
     workflows = [pathlib.Path(path) for path in stdin_paths()]
-    config, lock = args.config, args.lock
-    if config is None or lock is None:
-        found = located(NAME)
-        if found is None:
-            return 0
-        config, lock = found
+    found = located(NAME)
+    if found is None:
+        return 0
+    config, lock = found
     try:
-        platforms, stubs = declared(workflows, canon_defaults(args.defaults))
+        platforms, stubs = declared(workflows, canon_defaults(PUBLISH))
     except UnreadableError as err:
         findings.finding(
             "",

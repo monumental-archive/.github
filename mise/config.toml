@@ -3036,7 +3036,8 @@ dir = "{{cwd}}"
 # The rule list is not derivable offline: the binary ships no schema and
 # `biome explain` answers one name at a time. So the pinned version's
 # published schema is fetched — network, therefore audit:*, never the
-# gate. Guarded on the config, so it skips clean in every repo but canon.
+# gate. The config and the domain table are the belt's own files, read
+# from the package's tree (belt/tree.py's MISE), never handed it (#2681).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/biome-rules"
 
 [tasks."lint:trivy"]
@@ -4726,18 +4727,19 @@ dir = "{{cwd}}"
 # lint:nested-permissions requires the grant to be WRITTEN; this
 # requires it to be SUFFICIENT.
 #
-# ONE RESOLUTION, NO BRANCH. The requirement is computed from the
-# canon tree the belt itself came from, which ORG_CANON_DIR names in
-# both worlds: in the canon that is this tree, in a consumer the tree
-# ci.yml resolved at the same SHA that fetched the shared workflow
-# (#165). The task and the engine therefore arrive together and cannot
-# skew. This used to probe `.` then `.org-canon` and skip clean when
-# it found neither, so a consumer clone running the gate locally
-# checked no grant at all and reported a pass (#568) — the degraded
-# state is now unrepresentable rather than detected. Strictly earlier
-# than audit:caller-permissions, which asks the same question weekly
-# against canon HEAD — a forecast; this reddens the PR where the
-# answer is actionable.
+# ONE RESOLUTION, NO BRANCH. The requirement is computed from the canon
+# tree the belt itself came from. That tree is the package's own
+# (belt/tree.py's ROOT, #2681), which ORG_CANON_DIR names in both
+# worlds: in the canon that is this tree, in a consumer the tree ci.yml
+# resolved at the same SHA that fetched the shared workflow (#165). The
+# task and the engine therefore arrive together and cannot skew. This
+# used to probe `.` then `.org-canon` and skip clean when it found
+# neither, so a consumer clone running the gate locally checked no grant
+# at all and reported a pass (#568) — the degraded state is now
+# unrepresentable rather than detected. Strictly earlier than
+# audit:caller-permissions, which asks the same question weekly against
+# canon HEAD — a forecast; this reddens the PR where the answer is
+# actionable.
 #
 # Which workflows are callers and where the reusable tree sits are
 # DECLARED (the policy's permissions section), never conventions in
