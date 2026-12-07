@@ -9,7 +9,7 @@ own rows, in test_property_profiles.py.
 from __future__ import annotations
 
 import os
-import re
+import random
 import sys
 import types
 from pathlib import Path
@@ -17,18 +17,19 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import shard
+from belt import decoded, pytest_run, shard
 from belt.testing import property_runner
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests import support
 
-# The runner in this process, over a stand-in pytest: the rows above
-# start the task body, whose runner is a child they do not measure.
 GATE_LABEL = property_runner.LABELS["gate"]
 AUDIT_LABEL = property_runner.LABELS["audit"]
+# What every run's pytest is handed before its own words.
+SHARED = [*pytest_run.arguments(), "-p", property_runner.PLUGIN]
 # The plugin as the runner reads it, after a collection: a stand-in,
 # since importing the real one here is a module pytest could not
 # rewrite when a row's own pytest loads it.
@@ -99,11 +100,11 @@ def test_a_held_run_collects_then_runs(
     )
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"{GATE_LABEL}: 1 file(s) held\n", "")
-    collect, run = stub.calls
-    assert collect[-3:] == ["a/prop_x.py", "--collect-only", "-q"]
-    assert run[-1] == "a/prop_x.py"
-    assert "--collect-only" not in run
-    assert os.environ[property_runner.STORAGE]
+    gate = [*SHARED, "--hypothesis-profile=gate", "-q", "a/prop_x.py"]
+    assert stub.calls == [[*gate, "--collect-only", "-q"], gate]
+    storage = Path(os.environ[property_runner.STORAGE])
+    assert storage.is_dir()
+    assert storage.name.startswith("org-hypothesis-")
     assert sys.dont_write_bytecode
     assert os.environ["PYTHONDONTWRITEBYTECODE"] == "1"
 
@@ -150,28 +151,35 @@ def test_a_failed_gate_run_is_red(
 
 
 def test_the_runner_prints_the_audit_seed_and_honours_a_given_one(
-    labelled: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+    labelled: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    flushed: Callable[[], support.Flushed],
 ) -> None:
-    """ORG_PROPERTY_SEED reproduces a run; the seed comes first."""
+    """ORG_PROPERTY_SEED reproduces a run; the seed is out before pytest starts.
+
+    Flushed, so a run its job's timeout ends still printed its seed.
+    """
     stub = Pytest((0, []), (1, []))
     labelled("audit")
+    out = flushed()
     status = property_runner.run(
         "audit",
         [Path("prop_x.py")],
         {"ORG_PROPERTY_SEED": "7", "ORG_TEST_WORKERS": "1"},
         pytest_main=stub,
     )
-    out, err = capfd.readouterr()
+    said = f"{AUDIT_LABEL}: seed 7 (reproduce: ORG_PROPERTY_SEED=7)\n"
     assert status == 1
-    assert out == f"{AUDIT_LABEL}: seed 7 (reproduce: ORG_PROPERTY_SEED=7)\n"
-    assert err == (
+    assert (out.getvalue(), out.at) == (said, [said])
+    assert capfd.readouterr().err == (
         f"{AUDIT_LABEL}: seed 7 — commit each falsifying example above as an"
         " @example row with its fix\n"
     )
-    assert "--hypothesis-seed=7" not in stub.calls[0]
-    assert [
-        word for word in stub.calls[1] if word.startswith("--d") or "seed" in word
-    ] == ["--hypothesis-seed=7", "--durations=10"]
+    audit = [*SHARED, "--hypothesis-profile=audit", "-q"]
+    assert stub.calls == [
+        [*audit, "prop_x.py", "--collect-only", "-q"],
+        [*audit, "--hypothesis-seed=7", "--durations=10", "prop_x.py"],
+    ]
 
 
 def test_more_workers_than_one_spread_the_files(
@@ -190,40 +198,64 @@ def test_more_workers_than_one_spread_the_files(
     assert run_[run_.index("-n") + 1] == "2"
 
 
-@pytest.mark.parametrize("named", ["", "0", "x", "²"])
-def test_workers_default_to_the_cores_at_most_eight(named: str) -> None:
-    """ORG_TEST_WORKERS unset, zero or not a number: the cores, capped.
+@pytest.mark.parametrize(
+    ("named", "cores", "count"),
+    [
+        ("", 16, 8),
+        ("0", 4, 4),
+        ("x", 16, 8),
+        ("²", 3, 3),
+        ("", None, 1),
+        ("1", 16, 1),
+        ("3", 16, 3),
+        ("12", 2, 12),
+    ],
+)
+def test_workers_are_the_named_count_else_the_cores_at_most_eight(
+    named: str, cores: int | None, count: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A positive ORG_TEST_WORKERS is the count; else the cores, capped.
 
-    `²` is a digit `int()` refuses (#2422).
+    Unset, zero or not a number is the cores, one where they are
+    unknown. `²` is a digit `int()` refuses (#2422).
     """
-    cores = min(os.cpu_count() or 1, property_runner.MAX_WORKERS)
-    assert property_runner.workers({property_runner.WORKERS: named}) == cores
+    monkeypatch.setattr(os, "cpu_count", lambda: cores)
+    environ = {property_runner.WORKERS: named} if named else {}
+    assert property_runner.workers(environ) == count
+
+
+def widest(bits: int) -> int:
+    """Stand in for `random.getrandbits`: the largest value of `bits` bits.
+
+    Returns:
+        Every one of the bits set.
+
+    """
+    return (1 << bits) - 1
 
 
 @pytest.mark.parametrize("environ", [{}, {"ORG_PROPERTY_SEED": "²"}])
-def test_an_audit_with_no_seed_chooses_and_prints_one(
+def test_an_audit_with_no_seed_draws_64_bits_and_prints_them(
     environ: dict[str, str],
     labelled: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No seed, or one that is no number: one is drawn, printed, handed on.
+    """No seed, or one that is no number: 64 bits drawn, printed, handed on.
 
     `²` is a digit `int()` refuses (#2422).
     """
+    monkeypatch.setattr(random, "getrandbits", widest)
     stub = Pytest((0, []), (0, []))
     labelled("audit")
     status = property_runner.run(
         "audit", [Path("prop_x.py")], environ, pytest_main=stub
     )
-    out = capfd.readouterr().out
-    assert status == 0
-    seed = re.fullmatch(
-        rf"{AUDIT_LABEL}: seed (\d+) \(reproduce: ORG_PROPERTY_SEED=\1\)\n"
-        rf"{AUDIT_LABEL}: 1 file\(s\) held\n",
-        out,
-    )
-    assert seed is not None
-    assert f"--hypothesis-seed={seed.group(1)}" in stub.calls[1]
+    seed = (1 << 64) - 1
+    said = f"{AUDIT_LABEL}: seed {seed} (reproduce: ORG_PROPERTY_SEED={seed})\n"
+    held = f"{AUDIT_LABEL}: 1 file(s) held\n"
+    assert (status, capfd.readouterr().out) == (0, said + held)
+    assert f"--hypothesis-seed={seed}" in stub.calls[1]
 
 
 class Ran:
@@ -254,9 +286,64 @@ def ran(monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]) -> Ran:
     """
     stand_in = Ran()
     monkeypatch.setattr(property_runner, "run", stand_in)
-    monkeypatch.setenv("ORG_SHARD_REPORTS", "")
+    monkeypatch.setenv(shard.REPORTS, "")
     as_task(GATE_LABEL)
     return stand_in
+
+
+def test_the_help_names_each_mode_and_its_task(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, what the command runs, and the task each mode is."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        property_runner.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:8] == [
+        "usage: belt property-runner [-h] {gate,audit} ...",
+        "",
+        "Run the property files",
+        "",
+        "positional arguments:",
+        "  {gate,audit}",
+        "    gate        as test:python-properties",
+        "    audit       as audit:python-properties",
+    ]
+
+
+def test_a_modes_help_names_its_files(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A mode's --help: one FILE or more."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        property_runner.main(["gate", "--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:4] == [
+        "usage: belt property-runner gate [-h] FILE [FILE ...]",
+        "",
+        "positional arguments:",
+        "  FILE",
+    ]
+
+
+def test_no_mode_is_a_usage_error(
+    ran: Ran, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No mode named: exit 2, the mode asked for, nothing run."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        property_runner.main([])
+    usage = "usage: belt property-runner [-h] {gate,audit} ...\n"
+    asked = "belt property-runner: error: the following arguments are required: mode\n"
+    assert ended.value.code == property_runner.EXIT_USAGE
+    assert capfd.readouterr().err == usage + asked
+    assert ran.calls == []
 
 
 def test_an_unsharded_run_takes_every_file_as_given(ran: Ran) -> None:
@@ -289,6 +376,37 @@ def test_a_named_shard_runs_its_share_in_one_process(
     ((_, files, environ),) = ran.calls
     assert files == [Path("b/prop_y.py")]
     assert environ[property_runner.WORKERS] == "1"
+
+
+def test_a_shard_sorts_the_files_as_text(
+    ran: Ran, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`a-b/` sorts before `a/` as text, after it as a path: text decides."""
+    monkeypatch.setenv(shard.VARIABLE, "1/2")
+    assert property_runner.main(["gate", "a/prop_x.py", "a-b/prop_y.py"]) == 0
+    ((_, files, _),) = ran.calls
+    assert files == [Path("a-b/prop_y.py")]
+
+
+def test_a_shard_reports_what_it_chose_from_and_kept(
+    ran: Ran, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ORG_SHARD_REPORTS names a directory: one report, the shard's own."""
+    monkeypatch.setenv(shard.VARIABLE, "1/2")
+    monkeypatch.setenv(shard.REPORTS, str(tmp_path))
+    monkeypatch.setenv(shard.TASK, "test:python-properties-2")
+    assert property_runner.main(["gate", "b/prop_y.py", "a/prop_x.py"]) == 0
+    assert len(ran.calls) == 1
+    (report,) = tmp_path.iterdir()
+    assert decoded.load_json(report.read_bytes()) == {
+        "task": "test:python-properties-2",
+        "runner": "python-properties",
+        "scope": GATE_LABEL,
+        "shard": 1,
+        "of": 2,
+        "population": ["a/prop_x.py", "b/prop_y.py"],
+        "ran": ["a/prop_x.py"],
+    }
 
 
 def test_a_shard_holding_no_file_says_so_and_runs_nothing(

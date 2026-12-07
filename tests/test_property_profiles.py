@@ -19,11 +19,7 @@ if TYPE_CHECKING:
     import pytest
 
 GATE_LABEL = property_runner.LABELS["gate"]
-
-
-# The real plugin, collecting planted property files in a pytest this
-# row runs in process: what it refuses, and what it lets through.
-PLANTED_HOLDS = """\
+HOLDS = """\
 from hypothesis import given, strategies as st
 
 
@@ -31,18 +27,39 @@ from hypothesis import given, strategies as st
 def test_holds(n):
     assert 2 * n % 2 == 0
 """
-PLANTED_PLAIN = """\
+PLAIN = """\
 def test_plain():
     pass
 """
-PLANTED_BOUNDED = """\
+BOUNDED = """\
 from hypothesis import given, settings, strategies as st
 
 
-@settings(max_examples=3)
+@settings(max_examples=3, derandomize=False)
 @given(st.integers())
 def test_few(n):
     assert isinstance(n, int)
+"""
+# pytest's own example of tests that are not Python: each line of a
+# `.yaml` file is an item with no function behind it.
+NOT_PYTHON = """\
+import pytest
+
+
+class Lines(pytest.File):
+    def collect(self):
+        for line in self.path.read_text().splitlines():
+            yield Line.from_parent(self, name=line)
+
+
+class Line(pytest.Item):
+    def runtest(self):
+        pass
+
+
+def pytest_collect_file(parent, file_path):
+    if file_path.suffix == ".yaml":
+        return Lines.from_parent(parent, path=file_path)
 """
 
 
@@ -64,7 +81,9 @@ class Kept:
 
 
 def collected_by_the_plugin(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, **files: str
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, str],
 ) -> int:
     """Run the gate over planted files, its pytest a real in-process one.
 
@@ -76,7 +95,7 @@ def collected_by_the_plugin(
     monkeypatch.chdir(pytester.path)
     monkeypatch.setenv("MISE_TASK_NAME", GATE_LABEL)
     for name, text in files.items():
-        pytester.makepyfile(**{name: text})
+        (pytester.path / name).write_text(text)
 
     def inprocess(argv: list[str]) -> int:
         # Each run imports the plugin afresh, with the Hypothesis it
@@ -90,7 +109,7 @@ def collected_by_the_plugin(
             monkeypatch.setitem(sys.modules, property_runner.PLUGIN, kept.module)
         return status
 
-    paths = [pytester.path / f"{name}.py" for name in files]
+    paths = [pytester.path / name for name in files if name != "conftest.py"]
     environ = {property_runner.WORKERS: "1"}
     return property_runner.run("gate", paths, environ, pytest_main=inprocess)
 
@@ -101,9 +120,39 @@ def test_the_plugin_lets_a_property_file_run(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A file whose one test is a property, under the profile's bounds, holds."""
-    status = collected_by_the_plugin(pytester, monkeypatch, prop_holds=PLANTED_HOLDS)
-    assert status == 0, capfd.readouterr()
-    assert capfd.readouterr().out.endswith(f"{GATE_LABEL}: 1 file(s) held\n")
+    status = collected_by_the_plugin(pytester, monkeypatch, {"prop_holds.py": HOLDS})
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, ""), out
+    assert out.endswith(f"{GATE_LABEL}: 1 file(s) held\n")
+
+
+def test_one_property_among_plain_tests_holds_the_file(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A property, then a plain test: the file holds a property, so it runs."""
+    files = {"prop_mixed.py": HOLDS + "\n\n" + PLAIN}
+    status = collected_by_the_plugin(pytester, monkeypatch, files)
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, ""), out
+    assert out.endswith(f"{GATE_LABEL}: 1 file(s) held\n")
+
+
+def test_a_bound_the_profile_already_sets_is_not_refused(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """`derandomize=True` restates the gate's own value: judged by the gate's."""
+    files = {
+        "prop_same.py": HOLDS.replace(
+            "@given", "@settings(derandomize=True)\n@given"
+        ).replace("import given,", "import given, settings,")
+    }
+    status = collected_by_the_plugin(pytester, monkeypatch, files)
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, ""), out
 
 
 def test_the_plugin_refuses_a_bare_file_and_a_test_with_its_own_bounds(
@@ -111,14 +160,40 @@ def test_the_plugin_refuses_a_bare_file_and_a_test_with_its_own_bounds(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Both refusals named by the real plugin, and nothing run after."""
-    status = collected_by_the_plugin(
-        pytester, monkeypatch, prop_plain=PLANTED_PLAIN, prop_few=PLANTED_BOUNDED
-    )
-    err = capfd.readouterr().err
+    """Both refusals named by the real plugin, each bound, and nothing run."""
+    files = {"prop_few.py": BOUNDED, "prop_plain.py": PLAIN}
+    status = collected_by_the_plugin(pytester, monkeypatch, files)
     assert status == 1
-    assert f"{GATE_LABEL}: prop_plain.py: holds no Hypothesis test (no @given)" in err
-    assert (
-        f"{GATE_LABEL}: prop_few.py::test_few sets its own bounds (max_examples=3);"
-        " the belt's profile owns them"
-    ) in err
+    assert capfd.readouterr().err == (
+        f"{GATE_LABEL}: prop_plain.py: holds no Hypothesis test (no @given)\n"
+        f"{GATE_LABEL}: prop_few.py::test_few sets its own bounds"
+        " (max_examples=3, derandomize=False); the belt's profile owns them\n"
+    )
+
+
+def test_a_class_of_plain_tests_is_refused_by_its_file(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A test class's rows are judged by the file that holds them."""
+    files = {"prop_class.py": "class TestPlain:\n    def test_a(self):\n        pass\n"}
+    status = collected_by_the_plugin(pytester, monkeypatch, files)
+    assert status == 1
+    assert capfd.readouterr().err == (
+        f"{GATE_LABEL}: prop_class.py: holds no Hypothesis test (no @given)\n"
+    )
+
+
+def test_an_item_with_no_function_is_no_property(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A file a plugin collects as items with no function holds no property."""
+    files = {"conftest.py": NOT_PYTHON, "prop_lines.yaml": "one\ntwo\n"}
+    status = collected_by_the_plugin(pytester, monkeypatch, files)
+    assert status == 1
+    assert capfd.readouterr().err == (
+        f"{GATE_LABEL}: prop_lines.yaml: holds no Hypothesis test (no @given)\n"
+    )
