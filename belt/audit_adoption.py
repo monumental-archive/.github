@@ -30,7 +30,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from belt import adoption_population, findings, identity, tracked, typed_std
+from belt import adoption_population, findings, identity, tracked
 
 TASK = "audit:adoption"
 ROSTER = "slsa/assert-policy.json"
@@ -52,7 +52,7 @@ def workflows(owner: str, repo: str) -> set[str] | None:
     """
     done = subprocess.run(
         [
-            typed_std.on_path("gh"),
+            "gh",
             "api",
             f"repos/{owner}/{repo}/contents/.github/workflows",
             "--jq",
@@ -60,7 +60,6 @@ def workflows(owner: str, repo: str) -> set[str] | None:
         ],
         capture_output=True,
         text=True,
-        check=False,  # pragma: no mutate -- None, or no check at all, is False too
     )
     if done.returncode != 0:
         return None
@@ -170,18 +169,8 @@ def derive(owner: str) -> adoption_population.Population | None:
 
     """
     done = subprocess.run(
-        [
-            typed_std.on_path("stele"),
-            "derive",
-            "population",
-            "--policy",
-            ROSTER,
-            "--org",
-            owner,
-        ],
+        ["stele", "derive", "population", "--policy", ROSTER, "--org", owner],
         stdout=subprocess.PIPE,
-        text=True,
-        check=False,
     )
     if done.returncode not in {AGREED, DISAGREED}:
         findings.finding(
@@ -288,15 +277,7 @@ def main(argv: list[str]) -> int:
     except identity.IdentityError as err:
         findings.finding("", str(err))
         return 1
-    rows = (
-        Path(OPTOUT)
-        .read_text(
-            encoding="utf-8",  # pragma: no mutate -- the belt runs Python in UTF-8 mode, and codec names ignore case
-        )
-        .splitlines()
-        if optout
-        else []
-    )
+    rows = Path(OPTOUT).read_text().splitlines() if optout else []
     walk = Walk()
     seen: dict[str, set[str]] = {}
     for member in pop.members:

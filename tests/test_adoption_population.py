@@ -327,7 +327,7 @@ def test_each_refusal_names_its_field(doc: object, message: str) -> None:
     """A refused document says so, naming the field it could not read."""
     text = doc if isinstance(doc, str) else json.dumps(doc)
     with pytest.raises(ap.RefusalError) as refused:
-        ap.load(text)
+        ap.load(text.encode())
     assert str(refused.value).startswith(message), refused.value
 
 
@@ -339,7 +339,7 @@ def test_the_document_reads_in_its_order() -> None:
         undeclared=["stray"],
         unlisted=["gone"],
     )
-    read = ap.load(json.dumps(doc))
+    read = ap.load(json.dumps(doc).encode())
     repos = ["signer", "canon"]
     assert [m.repo for m in read.members] == repos
     assert (read.undeclared, read.unlisted) == (["stray"], ["gone"])
@@ -359,7 +359,7 @@ def test_a_disagreeing_roster_reads_with_no_members(
 ) -> None:
     """A disagreeing roster (exit 1): no members, the reconciliation says why."""
     doc = document(undeclared=undeclared, unlisted=unlisted)
-    read = ap.load(json.dumps(doc))
+    read = ap.load(json.dumps(doc).encode())
     none: list[ap.Member] = []
     assert (read.members, read.undeclared, read.unlisted) == (
         none,

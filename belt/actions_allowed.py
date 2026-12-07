@@ -163,12 +163,11 @@ def live_setting(owner: str) -> dict[str, object] | None:
         The answer, or None after its finding.
 
     """
-    gh = shutil.which("gh")
-    if gh is None:
+    if shutil.which("gh") is None:
         findings.finding("", "gh missing")
         return None
     endpoint = f"orgs/{owner}/actions/permissions/selected-actions"
-    done = subprocess.run([gh, "api", endpoint], capture_output=True, text=True)
+    done = subprocess.run(["gh", "api", endpoint], capture_output=True)
     if done.returncode != 0:
         findings.finding(
             "",
@@ -180,9 +179,10 @@ def live_setting(owner: str) -> dict[str, object] | None:
         )
         return None
     try:
-        live: object = decoded.load_json(done.stdout)
-    except decoded.UndecodableError:
-        live = None  # pragma: no mutate -- "" fails is_object exactly as None does
+        live = decoded.load_json(done.stdout)
+    except decoded.UndecodableError as err:
+        findings.finding("", f"the answer from {endpoint} could not be read: {err}")
+        return None
     if not decoded.is_object(live) or not decoded.is_strings(
         live.get("patterns_allowed")
     ):
