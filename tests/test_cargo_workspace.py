@@ -40,7 +40,7 @@ def cargo(
     """
     as_task(TASK)
     stub = tmp_path / "cargo"
-    stub.write_text(CARGO, encoding="utf-8")
+    stub.write_text(CARGO)
     stub.chmod(0o755)
     monkeypatch.setenv("PLANT_LOG", str(tmp_path / "log"))
     monkeypatch.setenv("PLANT_OUT", '{"workspace_root": "/w"}')
@@ -54,7 +54,7 @@ def logged(cargo: Path) -> list[str]:
         One `argv|directory|PLANT_SEEN` line per run.
 
     """
-    return (cargo.parent / "log").read_text(encoding="utf-8").splitlines()
+    return (cargo.parent / "log").read_text().splitlines()
 
 
 def test_a_failed_cargo_is_its_status(
@@ -79,7 +79,7 @@ def test_output_that_is_not_json_is_1_after_the_finding(
     head, detail, *rest = capfd.readouterr().err.splitlines()
     assert head == f"{TASK}: cargo metadata did not give JSON"
     with pytest.raises(decoded.UndecodableError) as loader:
-        decoded.load_json("{")
+        decoded.load_json(b"{")
     assert detail == f"  {loader.value}"
     assert not rest
 

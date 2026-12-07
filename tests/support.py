@@ -47,17 +47,19 @@ A row that runs a belt task runs its file as mise does (#1934,
 `support.task_file` names the file, for a row that reads or edits it;
 `task_run(name, source)` runs edited text in its place.
 
-A test finds the tools it runs here too (#1684):
+A test starts a tool by its bare name, as the belt does
+(`subprocess.run(["git", ...])`): the child's PATH finds it, and a
+missing one fails by its own name. A tool's path is looked up here only
+where the path is itself a value (#1684):
 
-    BASH = support.tool("bash")                  # absolute, or raises
+    bash = support.tool("bash")                  # absolute, or raises
     DASH = support.optional_tool("dash")         # None when absent
 
-`tool` is for a tool the row needs: a missing one is red by name at the
-lookup, never a `TypeError` in `subprocess` three frames later, and
-never a bare name the child's own PATH resolves to something else.
-`optional_tool` is for a lookup whose absence is a decision the row
-makes: a skip, or a planted "tool missing". No test calls
-`shutil.which` itself; `test_support.py` holds them to that.
+`tool` is for a path the row needs: a shell run under a child PATH of
+stubs alone, a path compared, linked or planted; a missing one is red by
+name at the lookup. `optional_tool` is for a lookup whose absence is a
+decision the row makes: a skip, or a planted "tool missing". No test
+calls `shutil.which` itself; `test_support.py` holds them to that.
 
 A test that needs a belt or a canon tree of its own gets the whole one
 (#1714) from the conftest fixtures `belt` and `canon`, every tracked file
@@ -138,18 +140,12 @@ def toplevel(here: Path) -> Path:
         The repository's top, as git names it.
 
     Raises:
-        RuntimeError: git is not on PATH, or the directory is in no
-            repository.
+        RuntimeError: the directory is in no repository.
 
     """
-    path = os.environ.get("PATH", "")
-    git = shutil.which("git", path=path)
-    if git is None:
-        msg = "support.CANON: git is not on PATH"
-        raise RuntimeError(msg)
     asked = subprocess.run(
-        [git, "-C", str(here), "rev-parse", "--show-toplevel"],
-        env={"PATH": path},
+        ["git", "-C", str(here), "rev-parse", "--show-toplevel"],
+        env={"PATH": os.environ.get("PATH", "")},
         capture_output=True,
         text=True,
     )
@@ -426,19 +422,19 @@ def config_lines(config: Path, table: str, *keys: str) -> dict[str, str]:
         AssertionError: a key is not one whole line of `config`.
 
     """
-    text = config.read_text()
-    lines = text.splitlines()
-    parsed = decoded.as_object(decoded.load_toml(text)[table], f"[{table}]")
+    source = config.read_bytes()
+    parsed = decoded.as_object(decoded.load_toml(source)[table], f"[{table}]")
+    lines = source.splitlines()
     found: dict[str, str] = {}
     for key in keys:
-        hits = [ln for ln in lines if ln.startswith(f"{key} = ")]
+        hits = [ln for ln in lines if ln.startswith(f"{key} = ".encode())]
         if len(hits) != 1:
             msg = f"{config.name} holds {len(hits)} `{key} = ` lines, not one"
             raise AssertionError(msg)
         if decoded.load_toml(hits[0])[key] != parsed[key]:
             msg = f"the `{key} = ` line of {config.name} is not the whole value"
             raise AssertionError(msg)
-        found[key] = hits[0]
+        found[key] = hits[0].decode()
     return found
 
 
@@ -474,24 +470,12 @@ def tracked(root: Path | str, *pathspecs: str, **overrides: str) -> list[str]:
         The names, in git's order.
 
     Raises:
-        RuntimeError: git is not on PATH, or lists no file at all: an
-            empty listing where files were asked for is never a pass.
+        RuntimeError: git lists no file at all: an empty listing where
+            files were asked for is never a pass.
 
     """
-    git = shutil.which("git")
-    if git is None:
-        msg = "support.tracked: git is not on PATH"
-        raise RuntimeError(msg)
     listed = subprocess.run(
-        [
-            git,
-            "-C",
-            str(root),
-            "ls-files",
-            "-z",
-            "--",
-            *pathspecs,
-        ],
+        ["git", "-C", str(root), "ls-files", "-z", "--", *pathspecs],
         env=environment(**overrides),
         capture_output=True,
         text=True,
@@ -616,14 +600,6 @@ class TaskRunner(Protocol):
 
     def __call__(self, name: str, source: str | None = None) -> TaskRun:
         """Run the task's file, or `source` written in its place."""
-        ...
-
-
-class Tool(Protocol):
-    """A stand-in for a tool a helper runs: its arguments in, its output out."""
-
-    def __call__(self, *args: str) -> str:
-        """Answer one run of the tool."""
         ...
 
 

@@ -39,7 +39,6 @@ Step = dict[str, object]
 
 CANON = support.CANON
 WORKFLOWS = CANON / ".github" / "workflows"
-BASH = support.tool("bash")
 
 UPLOAD = "actions/upload-artifact@"
 DOWNLOAD = "actions/download-artifact@"
@@ -278,7 +277,7 @@ def stage(
     body = step.get("run")
     assert isinstance(body, str), step
     done = subprocess.run(
-        [BASH, "-e", "-c", str(body)],
+        ["bash", "-e", "-c", str(body)],
         env=env(SOURCE=str(source), STAGE=str(stage), ARTIFACT=artifact),
         capture_output=True,
         text=True,

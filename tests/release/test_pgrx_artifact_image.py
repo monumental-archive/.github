@@ -78,7 +78,7 @@ TAIL = "USER 65534:65534\n"
 # Every branch of `one_tree()`, on the real file and on plants.
 def test_shipped_dockerfile_copies_one_tree() -> None:
     """The Dockerfile the release builds passes."""
-    assert one_tree(DOCKERFILE.read_text(encoding="utf-8")) is None
+    assert one_tree(DOCKERFILE.read_text()) is None
 
 
 def test_continuation_and_comments_still_pass() -> None:
