@@ -42,8 +42,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, selections, tracked
-from belt import findings as writer
+from belt import decoded, findings, selections, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -112,7 +111,7 @@ def locate(manifest: str) -> Path | None:
     )
     if done.returncode != 0:
         text = (done.stderr + done.stdout).strip().splitlines()
-        writer.finding("", f"cargo locate-project failed for {manifest}", text)
+        findings.finding("", f"cargo locate-project failed for {manifest}", text)
         return None
     return Path(done.stdout.strip()).resolve()
 
@@ -140,7 +139,7 @@ def placed(manifest: str, known: set[Path], top: Path) -> str | None:
     if root is None:
         return None
     if root not in known:
-        writer.finding(
+        findings.finding(
             "",
             f"{manifest} belongs to a workspace outside this tree: {root}",
             [REMEDY],

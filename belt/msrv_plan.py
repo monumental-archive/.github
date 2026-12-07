@@ -101,7 +101,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import findings as writer
+from belt import findings
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -641,7 +641,7 @@ def compile_failed(root: str, toolchain: str, specs: Sequence[str]) -> None:
     the remedy a reader reaches for, and the one the rule refuses.
     `root` is the workspace's manifest, the finding's subject (#2011).
     """
-    writer.finding(
+    findings.finding(
         root,
         f"{' '.join(specs)} failed to compile at {toolchain},",
         [
@@ -670,17 +670,17 @@ def read_inputs(inputs: Inputs) -> tuple[list[Package], list[Toolchain]]:
     try:
         listing = load_json(inputs.listing)
     except UndecodableError as bad:
-        writer.finding("", "`mise ls rust` did not give JSON", [str(bad)])
+        findings.finding("", "`mise ls rust` did not give JSON", [str(bad)])
         raise RefusedError from bad
     try:
         workspace = members(inputs.metadata)
     except UndecodableError as bad:
-        writer.finding("cargo metadata", str(bad))
+        findings.finding("cargo metadata", str(bad))
         raise RefusedError from bad
     try:
         return workspace, toolchains(listing)
     except UndecodableError as bad:
-        writer.finding("`mise ls rust`", str(bad))
+        findings.finding("`mise ls rust`", str(bad))
         raise RefusedError from bad
 
 
@@ -706,15 +706,15 @@ def rule(
     try:
         floor = read_floor(floor_file.read_bytes())
     except (OSError, UndecodableError) as bad:
-        writer.finding(f"the floor file {floor_file}", str(bad))
+        findings.finding(f"the floor file {floor_file}", str(bad))
         return False
     try:
         found = derivations(metadata, workspace, floor)
     except UndecodableError as bad:
-        writer.finding("cargo metadata", str(bad))
+        findings.finding("cargo metadata", str(bad))
         return False
     if found:
-        writer.finding(
+        findings.finding(
             root,
             "a minimum is undeclared or differs from the one the rule derives",
             [*found, *rule_remedy()],
@@ -741,7 +741,7 @@ def checks(
     workspace, pinned_toolchains = read_inputs(inputs)
     groups, unreachable, unreadable = promises(workspace, held)
     if unreadable:
-        writer.finding(
+        findings.finding(
             inputs.root, "a declared minimum this check cannot compare", unreadable
         )
         raise RefusedError
@@ -775,11 +775,11 @@ def plan(
     """
     pinned, absent = pins(pinned_toolchains)
     planned: list[Check] = []
-    findings: list[str] = []
+    found: list[str] = []
     for version, specs in sorted(groups.items()):
         toolchain = pinned.get(version)
         if toolchain is None:
-            findings.extend(remedy(version, specs, [*pinned.values(), *absent]))
+            found.extend(remedy(version, specs, [*pinned.values(), *absent]))
             continue
         plain = tuple(spec for spec in specs if spec not in majors)
         if plain:
@@ -787,11 +787,11 @@ def plan(
         planned.extend(
             Check(toolchain, (spec,), majors[spec]) for spec in specs if spec in majors
         )
-    if findings:
+    if found:
         if absent:
-            findings.append(f"({', '.join(absent)} is pinned but not installed)")
-        writer.finding(
-            root, "the declared minimum and the pinned toolchain disagree", findings
+            found.append(f"({', '.join(absent)} is pinned but not installed)")
+        findings.finding(
+            root, "the declared minimum and the pinned toolchain disagree", found
         )
         raise RefusedError
     return Plan(tuple(unreachable), tuple(planned))

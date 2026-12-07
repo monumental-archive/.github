@@ -24,8 +24,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import decoded, typed_std
-from belt import findings as writer
+from belt import decoded, findings, typed_std
 from belt import standing_issue as standing
 from belt.testing.typed_pytest import fixture
 
@@ -251,7 +250,7 @@ class Stubbed:
         *,
         ref: str = "refs/heads/main",
         default: str = "main",
-        findings: Path | None = None,
+        findings_dir: Path | None = None,
         workflow: str = WORKFLOW,
     ) -> list[str]:
         """Set the world the report runs in, as the job runs it.
@@ -270,8 +269,8 @@ class Stubbed:
             "--default-branch",
             default,
         ]
-        if findings is not None:
-            argv += ["--findings", str(findings)]
+        if findings_dir is not None:
+            argv += ["--findings", str(findings_dir)]
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.setattr(sys, "argv", [TASK])
@@ -1038,7 +1037,7 @@ def records(directory: Path, name: str, *found: standing.Finding) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / name).open("a") as out:
         for f in found:
-            out.write(writer.record(f.task, f.subject, f.message, f.detail) + "\n")
+            out.write(findings.record(f.task, f.subject, f.message, f.detail) + "\n")
 
 
 def red_job(number: int, tail: standing.Excerpt | None) -> standing.Entry:
@@ -1321,7 +1320,7 @@ def test_records_reach_the_issue(
     """The run's records are listed, and the red job points at them."""
     found = stubbed.dir / "findings"
     records(found, "job.jsonl", standing.Finding("lint:caller", "edtf", "caller-grant"))
-    argv = stubbed.enter(monkeypatch, findings=found)
+    argv = stubbed.enter(monkeypatch, findings_dir=found)
     status = standing.main(argv)
     err = capfd.readouterr().err
     assert status == 0, err
@@ -1354,7 +1353,7 @@ def test_each_record_reaches_the_job_whose_step_ran_it(
         standing.Finding("verdict", "leg 1", "finding of the watch"),
         standing.Finding("audit:loose", "", "finding of no failing step"),
     )
-    argv = stubbed.enter(monkeypatch, findings=found)
+    argv = stubbed.enter(monkeypatch, findings_dir=found)
     status = standing.main(argv)
     err = capfd.readouterr().err
     assert status == 0, err
@@ -1645,7 +1644,7 @@ def test_a_finding_the_last_body_showed_is_still_red(
     records(found, "job.jsonl", finding)
     before = f"{previous(FIRST, 1)}<!-- findings: {finding.digest} -->"
     stubbed.env["STUB_LIST"] = issues((42, TITLE, before))
-    argv = stubbed.enter(monkeypatch, findings=found)
+    argv = stubbed.enter(monkeypatch, findings_dir=found)
     status = standing.main(argv)
     err = capfd.readouterr().err
     assert status == 0, err

@@ -38,8 +38,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import cargo_workspace, decoded, gate_cache_key, gate_surface, pgrx_postgres
-from belt import findings as writer
+from belt import (
+    cargo_workspace,
+    decoded,
+    findings,
+    gate_cache_key,
+    gate_surface,
+    pgrx_postgres,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -191,7 +197,7 @@ def sdk(env: Mapping[str, str]) -> dict[str, str]:
         return {}
     shown = captured(["xcrun", "--show-sdk-path"], env)
     if shown is None:
-        writer.finding("", NO_SDK)
+        findings.finding("", NO_SDK)
         raise RefusedError
     path = shown.decode().removesuffix("\n")
     return {name: f"-isysroot {path} {env.get(name, '')}" for name in (BINDGEN, CFLAGS)}
@@ -216,7 +222,7 @@ def listing(package: str, env: Mapping[str, str]) -> list[pgrx_postgres.Entry]:
     try:
         entries = pgrx_postgres.entries(decoded.load_json(listed))
     except decoded.UndecodableError as bad:
-        writer.finding("", f"`mise ls {package}` did not give JSON", [str(bad)])
+        findings.finding("", f"`mise ls {package}` did not give JSON", [str(bad)])
         raise RefusedError from bad
     return [entry for entry in entries if entry.active and entry.installed]
 
@@ -297,7 +303,7 @@ def icu_headers(icu: str, pg: str, env: Mapping[str, str]) -> Path | Missing:
     common = where / "source" / "common" / "unicode" / "utypes.h"
     i18n = where / "source" / "i18n" / "unicode" / "ucol.h"
     if not common.is_file() or not i18n.is_file():
-        writer.finding(
+        findings.finding(
             "",
             f"ICU {last.version} at {where} carries no headers under"
             " source/common and source/i18n",
@@ -336,8 +342,8 @@ def icu_findings(
     """
     pin = icu_pin(icus, env)
     for one in missing[:-1]:
-        writer.finding("", one.message, [one.detail])
-    writer.finding("", missing[-1].message, [missing[-1].detail, *pin])
+        findings.finding("", one.message, [one.detail])
+    findings.finding("", missing[-1].message, [missing[-1].detail, *pin])
 
 
 def icu_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
@@ -477,7 +483,7 @@ def clang(env: Mapping[str, str]) -> dict[str, str]:
         return {}
     driver = gate_cache_key.clang_driver(dict(env))
     if not driver:
-        writer.finding("", NO_CLANG)
+        findings.finding("", NO_CLANG)
         raise RefusedError
     real = os.path.realpath(driver)
     named = {"CLANG_PATH": real}
@@ -523,7 +529,7 @@ def cargo_target(env: Mapping[str, str]) -> str:
     if not target:
         value = account(env).get("target_directory")
         if not isinstance(value, str) or not value:
-            writer.finding("", "cargo metadata reported no target_directory")
+            findings.finding("", "cargo metadata reported no target_directory")
             raise RefusedError
         target = value
     return target if target.startswith("/") else f"{Path.cwd()}/{target}"
@@ -615,7 +621,7 @@ def make_clone(source: str, holder: Path) -> Path:
             argv = ["cp", "-Rp", "--reflink=auto", f"{source}/.", str(made)]
         if subprocess.run(argv).returncode != 0:
             remove(made)
-            writer.finding(
+            findings.finding(
                 "", f"could not clone the pinned Postgres {source} to {made}"
             )
             raise RefusedError
@@ -627,7 +633,7 @@ def make_clone(source: str, holder: Path) -> Path:
         else:
             remove(made)
     if not os.access(dest / "bin" / "pg_config", os.X_OK):
-        writer.finding(
+        findings.finding(
             "",
             f"{dest} holds no bin/pg_config"
             " — remove it, and the next task clones it again",
@@ -691,7 +697,7 @@ def postgres(major: str, env: Mapping[str, str]) -> dict[str, str]:
         make_home(cache / "pgrx-home")
         clone = make_clone(source, cache / "pgrx-postgres" / key / f"pg{major}")
     except OSError as err:
-        writer.finding("", f"pg{major}: {err}")
+        findings.finding("", f"pg{major}: {err}")
         raise RefusedError from err
     return {
         "PGRX_PG_CONFIG_PATH": f"{clone}/bin/pg_config",
@@ -828,7 +834,7 @@ def provision(env: Mapping[str, str]) -> str | None:
     try:
         packages = read_metadata(document)
     except decoded.UndecodableError as bad:
-        writer.finding("", f"cargo metadata: {bad}")
+        findings.finding("", f"cargo metadata: {bad}")
         raise RefusedError from bad
     majors: list[int] = []
     defaults: list[str] = []
@@ -842,7 +848,7 @@ def provision(env: Mapping[str, str]) -> str | None:
     if not majors:
         return None
     if len(defaults) > 1:
-        writer.finding(
+        findings.finding(
             "",
             "the workspace's extensions default to different majors:"
             f" {', '.join(defaults)}",

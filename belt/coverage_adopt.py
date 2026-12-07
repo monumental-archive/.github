@@ -36,10 +36,10 @@ from belt import (
     coverage_go_branches,
     coverage_measure,
     coverage_run,
+    findings,
     mise_tasks,
     tracked,
 )
-from belt import findings as writer
 
 LABEL = "coverage:adopt"
 NO_TEST = "no test task — adoption measures the repository's own test run;"
@@ -74,10 +74,10 @@ def start() -> int:
     try:
         defined = shutil.which("mise") is not None and "test" in mise_tasks.tasks()
     except mise_tasks.MiseUnanswerableError as err:
-        writer.finding("", str(err))
+        findings.finding("", str(err))
         return 1
     if not defined:
-        writer.finding("", NO_TEST, [REMEDY])
+        findings.finding("", NO_TEST, [REMEDY])
         return 1
     floor = coverage_floor.DEFAULT_PATH
     if not floor.is_file():

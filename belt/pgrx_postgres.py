@@ -37,7 +37,7 @@ the equivalent, and it resolves identically on both platforms.
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import findings as writer
+from belt import findings
 from belt.decoded import UndecodableError, as_array, as_object, load_json
 
 # The package the belt provisions from. Named here rather than in each
@@ -157,26 +157,26 @@ def plan(
     """
     found, absent = pinned(listing)
     configs: list[Path] = []
-    findings: list[str] = []
+    found_lines: list[str] = []
     for major in majors:
         entry = found.get(major)
         if entry is None:
-            findings.append(
+            found_lines.append(
                 f"pg{major} is declared by the crate's features and no "
                 f"Postgres {major}.x is pinned",
             )
             continue
         where = pg_config(entry)
         if where is None:
-            findings.append(
+            found_lines.append(
                 f"pg{major} is pinned at {entry.version} and that "
                 "install carries no bin/pg_config — reinstall it",
             )
             continue
         configs.append(where)
-    if not findings:
+    if not found_lines:
         return configs, []
-    findings.extend(
+    found_lines.extend(
         (
             "pin them in this repository's mise.toml, beside cargo-pgrx:",
             f'  "{PACKAGE}" = ["18.6.0", "17.11.0", ...]',
@@ -187,11 +187,11 @@ def plan(
         ),
     )
     if absent:
-        findings.append(f"  ({', '.join(absent)} is pinned but not installed)")
+        found_lines.append(f"  ({', '.join(absent)} is pinned but not installed)")
     # No partial plan: a caller handed some of the majors would test some
     # of them and report success, which is the failure this exists to
     # prevent wearing a smaller hat.
-    return [], findings
+    return [], found_lines
 
 
 def resolved(majors: str, listed: bytes) -> list[Path] | None:
@@ -207,23 +207,23 @@ def resolved(majors: str, listed: bytes) -> list[Path] | None:
     try:
         document = load_json(listed)
     except UndecodableError as bad:
-        writer.finding("", f"`mise ls {PACKAGE}` did not give JSON", [str(bad)])
+        findings.finding("", f"`mise ls {PACKAGE}` did not give JSON", [str(bad)])
         return None
     try:
         listing = entries(document)
     except UndecodableError as bad:
-        writer.finding(f"`mise ls {PACKAGE}`", str(bad))
+        findings.finding(f"`mise ls {PACKAGE}`", str(bad))
         return None
 
     wanted = [int(m) for m in majors.split(",") if digits(m.strip())]
     if not wanted:
-        writer.finding("", f"{majors!r} names no Postgres major")
+        findings.finding("", f"{majors!r} names no Postgres major")
         return None
 
-    configs, findings = plan(wanted, listing)
-    if findings:
-        writer.finding(
-            "", "the crate declares a major this repository does not pin", findings
+    configs, found = plan(wanted, listing)
+    if found:
+        findings.finding(
+            "", "the crate declares a major this repository does not pin", found
         )
         return None
     return configs
