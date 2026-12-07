@@ -58,8 +58,7 @@ where the path is itself a value (#1684):
 `tool` is for a path the row needs: a shell run under a child PATH of
 stubs alone, a path compared, linked or planted; a missing one is red by
 name at the lookup. `optional_tool` is for a lookup whose absence is a
-decision the row makes: a skip, or a planted "tool missing". No test
-calls `shutil.which` itself; `test_support.py` holds them to that.
+decision the row makes: a skip, or a planted "tool missing".
 
 A test that needs a belt or a canon tree of its own gets the whole one
 (#1714) from the conftest fixtures `belt` and `canon`, every tracked file
