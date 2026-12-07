@@ -37,14 +37,12 @@ from __future__ import annotations
 
 import argparse
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
 from belt import findings, typed_std
 from belt.arguments import repository
 
-GIT = shutil.which("git") or "git"
 EXIT_RED = 1
 EXIT_ERROR = 2
 # The canon actions scorecard.yml may pin (#1887, #2224).
@@ -59,7 +57,7 @@ def git(*args: str) -> subprocess.CompletedProcess[str]:
         The finished process; its status is the caller's to judge.
 
     """
-    return subprocess.run([GIT, *args], capture_output=True, text=True, check=False)
+    return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
 def canon_lines(text: str, canon: str) -> list[str]:
@@ -112,22 +110,23 @@ def first_tag(*args: str) -> str:
     return listed[0] if listed else ""
 
 
-def released(shas: list[str]) -> tuple[str, list[str]]:
+def released(shas: list[str]) -> tuple[list[str], list[str]]:
     """Name the release each SHA is, or that it is none.
 
     Returns:
-        The summary's "released as" text, and one violation per SHA
-        that names no release.
+        What the summary names as released: each SHA's tag, or that the
+        check was skipped. And one violation per SHA that names no
+        release.
 
     """
     if not first_tag():
-        return " (no tags in this clone, released-tag check skipped)", []
-    names = ""
+        return ["(no tags in this clone, released-tag check skipped)"], []
+    names: list[str] = []
     bad: list[str] = []
     for sha in shas:
         tag = first_tag("--points-at", sha)
         if tag:
-            names += f" {tag}"
+            names.append(tag)
         else:
             bad.append(
                 f"({sha[:8]} names no released tag — pins must name a release,"
@@ -147,7 +146,7 @@ def read(path: Path) -> str:
 
     """
     try:
-        return path.read_bytes().decode("utf-8")
+        return path.read_text()
     except (OSError, UnicodeDecodeError) as err:
         msg = f"{path}: cannot be read as UTF-8: {err}"
         raise ValueError(msg) from err
@@ -175,27 +174,29 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("canon", type=repository, metavar="OWNER/REPO")
     parser.add_argument("templates", nargs="*", metavar="TEMPLATE")
-    args = parser.parse_args(argv, namespace=Args())
-    canon, files = args.canon, [Path(f) for f in args.templates]
-    count = 0
-    distinct: list[str] = []
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
+    shas: list[str] = []
     bad: list[str] = []
-    for path in files:
+    for path in map(Path, args.templates):
         try:
             text = read(path)
         except ValueError as err:
             findings.finding("", str(err))
             return EXIT_ERROR
-        shas, found = template_pins(path, text, canon)
+        pinned, found = template_pins(path, text, args.canon)
+        shas += pinned
         bad += found
-        count += len(shas)
-        # One template may pin one SHA twice (scorecard's two actions).
-        for sha in shas:
-            if sha not in distinct:
-                distinct.append(sha)
+    # One template may pin one SHA twice (scorecard's two actions).
+    distinct: list[str] = []
+    for sha in shas:
+        if sha not in distinct:
+            distinct.append(sha)
     if len(distinct) > 1:
-        listed = "".join(f" {sha}" for sha in distinct)
-        bad.append(f"(templates disagree, {len(distinct)} distinct SHAs:{listed})")
+        listed = " ".join(distinct)
+        bad.append(f"(templates disagree, {len(distinct)} distinct SHAs: {listed})")
     names, unreleased = released(distinct)
     bad += unreleased
     if bad:
@@ -212,7 +213,8 @@ def main(argv: list[str]) -> int:
         )
         return EXIT_RED
     print(
-        f"lint:template-pins: {count} pins at one ancestor SHA, scorecard calls no"
-        f" reusable, released as{names}"
+        f"lint:template-pins: {len(shas)} pins at one ancestor SHA, scorecard calls"
+        " no reusable, released as",
+        *names,
     )
     return 0

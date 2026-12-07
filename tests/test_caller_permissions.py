@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import caller_permissions, stele_findings
+from belt import caller_permissions
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -169,8 +169,6 @@ class Planted:
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)
-        # stele as stele_findings resolved it at import, before PATH had the stub.
-        monkeypatch.setattr(stele_findings, "STELE", str(self.bin / "stele"))
 
     def task(self) -> subprocess.CompletedProcess[str]:
         """Run the task body in the planted tree.
