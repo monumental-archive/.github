@@ -8,6 +8,7 @@ own rows, in test_property_profiles.py.
 
 from __future__ import annotations
 
+import functools
 import os
 import random
 import sys
@@ -100,8 +101,11 @@ def test_a_held_run_collects_then_runs(
     )
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"{GATE_LABEL}: 1 file(s) held\n", "")
-    gate = [*SHARED, "--hypothesis-profile=gate", "-q", "a/prop_x.py"]
-    assert stub.calls == [[*gate, "--collect-only", "-q"], gate]
+    gate = [*SHARED, "--hypothesis-profile=gate", "-q"]
+    assert stub.calls == [
+        [*gate, "a/prop_x.py", "--collect-only", "-q"],
+        [*gate, "-n", "1", "a/prop_x.py"],
+    ]
     storage = Path(os.environ[property_runner.STORAGE])
     assert storage.is_dir()
     assert storage.name.startswith("org-hypothesis-")
@@ -178,7 +182,7 @@ def test_the_runner_prints_the_audit_seed_and_honours_a_given_one(
     audit = [*SHARED, "--hypothesis-profile=audit", "-q"]
     assert stub.calls == [
         [*audit, "prop_x.py", "--collect-only", "-q"],
-        [*audit, "--hypothesis-seed=7", "--durations=10", "prop_x.py"],
+        [*audit, "--hypothesis-seed=7", "--durations=10", "-n", "1", "prop_x.py"],
     ]
 
 
@@ -196,6 +200,58 @@ def test_more_workers_than_one_spread_the_files(
     collect, run_ = stub.calls
     assert "-n" not in collect
     assert run_[run_.index("-n") + 1] == "2"
+
+
+def test_one_worker_is_a_worker_process(
+    labelled: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One worker asked for: `-n 1` on the run, none to collect (#2621).
+
+    A test run in the runner's own process counts its findings against
+    the run, so one worker is one worker process, never this one.
+    """
+    stub = Pytest((0, []), (0, []))
+    labelled("gate")
+    files = [Path("prop_a.py"), Path("prop_b.py")]
+    status = property_runner.run(
+        "gate", files, {property_runner.WORKERS: "1"}, pytest_main=stub
+    )
+    assert (status, capfd.readouterr().out) == (0, f"{GATE_LABEL}: 2 file(s) held\n")
+    collect, run_ = stub.calls
+    assert "-n" not in collect
+    assert run_[run_.index("-n") + 1] == "1"
+
+
+def test_a_shard_runs_on_one_worker(
+    labelled: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ORG_SHARD=1/2 with workers to spare: `-n 1` on its run, none to collect."""
+    stub = Pytest((0, []), (0, []))
+    labelled("gate")
+    monkeypatch.setattr(
+        property_runner,
+        "run",
+        functools.partial(property_runner.run, pytest_main=stub),
+    )
+    monkeypatch.setenv(shard.VARIABLE, "1/2")
+    monkeypatch.setenv(shard.REPORTS, "")
+    monkeypatch.setenv(property_runner.WORKERS, "8")
+    assert property_runner.main(["gate", "prop_a.py", "prop_b.py", "prop_c.py"]) == 0
+    assert capfd.readouterr().out == (
+        f"{GATE_LABEL}: shard 1/2, 2 of 3 file(s)\n{GATE_LABEL}: 2 file(s) held\n"
+    )
+    collect, run_ = stub.calls
+    assert "-n" not in collect
+    assert run_[run_.index("-n") + 1] == "1"
+    assert run_[-2:] == ["prop_a.py", "prop_c.py"]
+
+
+def test_a_run_never_names_no_worker() -> None:
+    """A count of none is one worker: xdist reads `-n 0` as this process."""
+    argv = property_runner.arguments("gate", [Path("prop_x.py")], seed=None, count=0)
+    assert argv[argv.index("-n") + 1] == "1"
 
 
 @pytest.mark.parametrize(
@@ -365,7 +421,7 @@ def test_one_of_one_is_every_file_unsharded(
     assert property_runner.WORKERS not in environ
 
 
-def test_a_named_shard_runs_its_share_in_one_process(
+def test_a_named_shard_takes_its_sorted_share_on_one_worker(
     ran: Ran, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """2/2 of three files is the second sorted one, on one worker."""
