@@ -60,6 +60,14 @@ records every options line that turns a check off; `totals` names every
 one on every run and reds one with no comment line directly above it
 saying why.
 
+Each database is read in one client session, as one JSON document
+(#2665): the client starts once per `collect`, and a function whose
+name holds a tab or a newline reads intact, since nothing is split on
+either. A temporary function in the session (`pg_temp.org_reading`)
+reads each function whole and answers one function's error as that
+function's, so every other function still reads; it goes with the
+session.
+
 The run is not this helper's: the repository's `test` command runs
 through `measured`, which sets ORG_PLPGSQL_COVERAGE; the leg then
 calls `totals` on the reports the teardowns wrote.
@@ -129,7 +137,6 @@ figures beside the totals, so the totals can be checked by hand.
 """
 
 import argparse
-import base64
 import hashlib
 import json
 import os
@@ -154,21 +161,85 @@ NAME = "plpgsql-coverage"
 LEG = "plpgsql"
 ENV = "ORG_PLPGSQL_COVERAGE"
 
-# Settings, read in the teardown's own session.
-META_SQL = (
-    "SELECT coalesce(current_setting('plpgsql_check.profiler', true), ''),"
-    " current_setting('shared_preload_libraries')"
-)
-
 CREATE_SQL = "CREATE EXTENSION IF NOT EXISTS plpgsql_check"
 
-# Every PL/pgSQL function the repository wrote: outside the system
-# schemas, and owned by no extension (pg_depend deptype 'e').
-LIST_SQL = """\
-SELECT p.oid, p.oid::regprocedure,
-       coalesce((SELECT string_agg(DISTINCT t.tgrelid::text, ' ')
-                   FROM pg_trigger t
-                  WHERE t.tgfoid = p.oid AND NOT t.tgisinternal), '')
+# One function's whole reading, as one JSON object (#2665). The
+# extension's two fractions as text, so no figure passes through a
+# float; over its visible statements (the statement fraction's own
+# denominator) the count, the executed count, how many open a branch
+# (statement types are plpgsql's own names; every loop's starts LOOP,
+# WHILE or FOR), and the ids of those that ran, which merge across
+# databases (#2163). Its static check (#1605): plpgsql_check_function_tb
+# with every optional check on, and fatal errors reported rather than
+# ending the check at the first; a trigger function is checked against
+# each table a trigger attaches it to, since its NEW and OLD are that
+# table's rows, and relid 0 checks any other function. Then its source
+# as the database holds it. A function whose read raises is that
+# function's error, and every other function still reads. It lives in
+# pg_temp, which the listing's `pg\_%` leaves out, so it never reads
+# itself.
+READER_SQL = """\
+CREATE FUNCTION pg_temp.org_reading(f regprocedure, relids oid[])
+  RETURNS json LANGUAGE plpgsql AS $reader$
+BEGIN
+  RETURN (
+    SELECT json_build_object(
+      'function', f::text,
+      'statements', plpgsql_coverage_statements(f)::text,
+      'branches', plpgsql_coverage_branches(f)::text,
+      'statement_count', s.statements,
+      'executed', s.executed,
+      'branching', s.branching,
+      'ran', s.ran,
+      'findings', (
+        SELECT coalesce(
+          json_agg(
+            json_build_object('line', c.lineno, 'level', c.level,
+                              'message', c.message)
+            ORDER BY c.lineno NULLS FIRST, c.level, c.message),
+          '[]')
+          FROM (SELECT DISTINCT t.lineno, t.level, t.message
+                  FROM unnest(CASE WHEN cardinality(relids) = 0
+                                   THEN ARRAY[0::oid] ELSE relids END) r(relid),
+                       plpgsql_check_function_tb(
+                         f, r.relid::regclass,
+                         fatal_errors => false,
+                         other_warnings => true,
+                         performance_warnings => true,
+                         extra_warnings => true,
+                         security_warnings => true,
+                         compatibility_warnings => true) t) c),
+      'source', (SELECT p.prosrc FROM pg_proc p WHERE p.oid = f))
+      FROM (SELECT count(*) AS statements,
+                   count(*) FILTER (WHERE exec_stmts > 0) AS executed,
+                   count(*) FILTER (WHERE stmtname IN ('IF', 'CASE', 'LOOP',
+                                                       'WHILE')
+                                       OR stmtname LIKE 'FOR%') AS branching,
+                   coalesce(json_agg(stmtid ORDER BY stmtid)
+                              FILTER (WHERE exec_stmts > 0), '[]') AS ran
+              FROM plpgsql_profiler_function_statements_tb(f)) s);
+EXCEPTION WHEN OTHERS THEN
+  RETURN json_build_object('function', f::text, 'error', SQLERRM);
+END
+$reader$"""
+
+# The database's whole answer, one JSON document: the settings, read in
+# the teardown's own session, and the reading of every PL/pgSQL function
+# the repository wrote, by signature: outside the system schemas, and
+# owned by no extension (pg_depend deptype 'e').
+REPORT_SQL = """\
+SELECT json_build_object(
+  'profiler', coalesce(current_setting('plpgsql_check.profiler', true), ''),
+  'preload', current_setting('shared_preload_libraries'),
+  'functions', coalesce(
+    json_agg(
+      pg_temp.org_reading(
+        p.oid::regprocedure,
+        ARRAY(SELECT DISTINCT t.tgrelid
+                FROM pg_trigger t
+               WHERE t.tgfoid = p.oid AND NOT t.tgisinternal))
+      ORDER BY p.oid::regprocedure::text),
+    '[]'))
   FROM pg_proc p
   JOIN pg_language l ON l.oid = p.prolang
   JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -179,63 +250,13 @@ SELECT p.oid, p.oid::regprocedure,
      SELECT FROM pg_depend d
       WHERE d.classid = 'pg_proc'::regclass
         AND d.objid = p.oid
-        AND d.deptype = 'e')
- ORDER BY 2"""
-
-# One function's figures: the extension's two fractions, then over its
-# visible statements (the statement fraction's own denominator) the
-# count, the executed count, and how many open a branch. Statement
-# types are plpgsql's own names; every loop's starts LOOP, WHILE or FOR.
-READ_SQL = """\
-SELECT plpgsql_coverage_statements({oid}::regprocedure),
-       plpgsql_coverage_branches({oid}::regprocedure),
-       s.statements, s.executed, s.branching
-  FROM (SELECT count(*) AS statements,
-               count(*) FILTER (WHERE exec_stmts > 0) AS executed,
-               count(*) FILTER (WHERE stmtname IN ('IF', 'CASE', 'LOOP', 'WHILE')
-                                   OR stmtname LIKE 'FOR%') AS branching
-          FROM plpgsql_profiler_function_statements_tb({oid}::regprocedure)) s"""
-
-# The ids of one function's statements that ran (#2163): what merges
-# across databases, by the function's signature.
-RAN_SQL = """\
-SELECT stmtid
-  FROM plpgsql_profiler_function_statements_tb({oid}::regprocedure)
- WHERE exec_stmts > 0
- ORDER BY stmtid"""
-
-# One function's static check (#1605): plpgsql_check_function_tb with
-# every optional check on, and fatal errors reported rather than ending
-# the check at the first. A trigger function is checked against each
-# table a trigger attaches it to, since its NEW and OLD are that
-# table's rows; relid 0 checks any other function. The message is base64
-# so a newline in it cannot split the row psql prints.
-LINT_SQL = """\
-SELECT coalesce(lineno::text, ''), level,
-       replace(encode(convert_to(message, 'UTF8'), 'base64'), E'\\n', '')
-  FROM plpgsql_check_function_tb({oid}::regprocedure, {relid}::regclass,
-                                 fatal_errors => false,
-                                 other_warnings => true,
-                                 performance_warnings => true,
-                                 extra_warnings => true,
-                                 security_warnings => true,
-                                 compatibility_warnings => true)"""
-
-# One function's source, base64 so its newlines survive psql's rows.
-SOURCE_SQL = (
-    "SELECT replace(encode(convert_to(prosrc, 'UTF8'), 'base64'), E'\\n', '')"
-    " FROM pg_proc WHERE oid = {oid}"
-)
+        AND d.deptype = 'e')"""
 
 # The extension's own per-function option (#1605): the one suppression
 # allowed, read from the function's source as the database holds it.
 OPTIONS = re.compile(r"--\s*@plpgsql_check_options:\s*(?P<options>.*)")
 SETTING = re.compile(r"(?P<name>\w+)\s*=\s*(?P<value>\w+)")
 
-OID = re.compile(r"[0-9]+")
-SETTINGS = 2  # the profiler and the preload list
-LISTING = 3  # an oid, a signature, and the tables its triggers sit on
-FINDING = 3  # a line, a level, a message
 PLACES = Decimal("0.01")
 HUNDRED = Decimal(100)
 # A report file's name, created exclusively in the reports directory.
@@ -273,9 +294,9 @@ class Suppression:
 class Reading:
     """One function the extension read.
 
-    The fractions are Decimals parsed from the text psql printed, never
-    floats: a figure must never be rounded up past a floor on its way
-    through.
+    The fractions are Decimals parsed from the decimal text the database
+    answered, never floats: a figure must never be rounded up past a
+    floor on its way through.
     """
 
     function: str
@@ -330,14 +351,16 @@ class NotAReportError(Exception):
     """The report file does not decode to a coverage report."""
 
 
-def psql(client: tuple[str, ...], conninfo: str, sql: str) -> list[list[str]]:
-    """Run one statement through the client and return its rows, tab-split.
+def psql(client: tuple[str, ...], conninfo: str) -> bytes:
+    """Start the client once and read the database's whole answer (#2665).
 
     `client` is the command line the call named, or PSQL; psql's own
     arguments are appended to it as words, never joined into a string.
+    The statements go as repeated `-c`, not on stdin, so a named client
+    run without `-i` still reads them.
 
     Returns:
-        One list of fields per output row.
+        What the client printed: the answer's one JSON document.
 
     Raises:
         ReadError: psql exited non-zero.
@@ -351,55 +374,23 @@ def psql(client: tuple[str, ...], conninfo: str, sql: str) -> list[list[str]]:
             "-q",
             "-A",
             "-t",
-            "-F",
-            "\t",
             "-v",
             "ON_ERROR_STOP=1",
             "-d",
             conninfo,
             "-c",
-            sql,
+            CREATE_SQL,
+            "-c",
+            READER_SQL,
+            "-c",
+            REPORT_SQL,
         ],
         capture_output=True,
-        text=True,
     )
     if done.returncode != 0:
-        raise ReadError(done.stderr.strip() or f"psql exited {done.returncode}")
-    return [line.split("\t") for line in done.stdout.splitlines() if line]
-
-
-def lint_function(
-    client: tuple[str, ...], conninfo: str, oid: str, relids: list[str]
-) -> tuple[Finding, ...]:
-    """Ask plpgsql_check's static check about one function.
-
-    Returns:
-        Every distinct finding, across each table the function's
-        triggers sit on (or none).
-
-    Raises:
-        ReadError: psql failed, or printed a row of the wrong shape.
-
-    """
-    found: list[Finding] = []
-    for relid in relids or ["0"]:
-        if not OID.fullmatch(relid):
-            msg = f"its trigger table oid '{relid}' is not a number"
-            raise ReadError(msg)
-        for row in psql(client, conninfo, LINT_SQL.format(oid=oid, relid=relid)):
-            if len(row) != FINDING:
-                msg = f"unreadable finding: {row!r}"
-                raise ReadError(msg)
-            line, level, encoded = row
-            try:
-                message = base64.b64decode(encoded, validate=True).decode()
-            except ValueError as exc:
-                msg = f"unreadable finding: {row!r}"
-                raise ReadError(msg) from exc
-            finding = Finding(int(line) if line.isdecimal() else None, level, message)
-            if finding not in found:
-                found.append(finding)
-    return tuple(found)
+        said = done.stderr.decode(errors="replace").strip()
+        raise ReadError(said or f"psql exited {done.returncode}")
+    return done.stdout
 
 
 def suppresses(options: str) -> bool:
@@ -452,85 +443,43 @@ def comment(line: str) -> str | None:
     return said.removeprefix("--").strip() or None
 
 
-def read_source(client: tuple[str, ...], conninfo: str, oid: str) -> str:
-    """Read one function's source as the database holds it.
+def answered_function(value: object, where: str) -> Reading | Unreadable:
+    """Build one function's reading from the database's answer for it.
 
     Returns:
-        The source text.
-
-    Raises:
-        ReadError: psql failed, or printed something not one source.
+        The reading, or the function the extension could not read, with
+        the error its read raised.
 
     """
-    rows = psql(client, conninfo, SOURCE_SQL.format(oid=oid))
-    try:
-        (encoded,) = rows[0]
-        return base64.b64decode(encoded, validate=True).decode()
-    except (IndexError, ValueError) as exc:
-        msg = f"unreadable source: {rows!r}"
-        raise ReadError(msg) from exc
-
-
-def read_function(
-    client: tuple[str, ...],
-    conninfo: str,
-    oid: str,
-    signature: str,
-    relids: list[str],
-) -> Reading | Unreadable:
-    """Read one function's figures, or the reason they cannot be read.
-
-    Returns:
-        The function's reading, or why it is unreadable.
-
-    """
-    if not OID.fullmatch(oid):
-        return Unreadable(signature, f"its oid '{oid}' is not a number")
-    try:
-        rows = psql(client, conninfo, READ_SQL.format(oid=oid))
-        ran_rows = psql(client, conninfo, RAN_SQL.format(oid=oid))
-        findings = lint_function(client, conninfo, oid, relids)
-        source = read_source(client, conninfo, oid)
-    except ReadError as exc:
-        return Unreadable(signature, str(exc))
-    try:
-        statements, branches, count, executed, branching = rows[0]
-        figures = (
-            Decimal(statements),
-            Decimal(branches),
-            int(count),
-            int(executed),
-            int(branching),
-        )
-    except IndexError, ValueError, InvalidOperation:
-        return Unreadable(signature, f"unreadable figures: {rows!r}")
-    if any(len(row) != 1 or not OID.fullmatch(row[0]) for row in ran_rows):
-        return Unreadable(signature, f"unreadable statement ids: {ran_rows!r}")
+    entry = as_object(value, where)
+    function = text_field(entry, "function", where)
+    if "error" in entry:
+        return Unreadable(function, text_field(entry, "error", where))
+    branches = fraction_field(entry, "branches", where)
+    source = text_field(entry, "source", where)
     return Reading(
-        function=signature,
-        statements=figures[0],
-        branches=figures[1],
-        statement_count=figures[2],
-        executed=figures[3],
-        branch_free=figures[1] == 1 and figures[4] == 0,
-        ran=tuple(int(row[0]) for row in ran_rows),
+        function=function,
+        statements=fraction_field(entry, "statements", where),
+        branches=branches,
+        statement_count=count_field(entry, "statement_count", where),
+        executed=count_field(entry, "executed", where),
+        branch_free=branches == 1 and count_field(entry, "branching", where) == 0,
+        ran=ran_field(entry, where),
         source=hashlib.sha256(source.encode()).hexdigest(),
-        findings=findings,
+        findings=findings_field(entry, where),
         suppressions=suppressions_in(source),
     )
 
 
 def gather(client: tuple[str, ...], conninfo: str) -> Report | Failed:
-    """Read the settings and every function from the database.
+    """Read the settings and every function from the database, in one session.
 
     Returns:
         The report, or the failure that stopped the collection.
 
     """
     try:
-        settings = psql(client, conninfo, META_SQL)
-        psql(client, conninfo, CREATE_SQL)
-        listed = psql(client, conninfo, LIST_SQL)
+        answer = psql(client, conninfo)
     except FileNotFoundError:
         # One line: a finding escapes a newline, so the remedy follows a `;`.
         return Failed(
@@ -540,23 +489,26 @@ def gather(client: tuple[str, ...], conninfo: str) -> Report | Failed:
         )
     except ReadError as exc:
         return Failed(str(exc))
-    if len(settings) != 1 or len(settings[0]) != SETTINGS:
-        return Failed(f"unreadable settings from the database: {settings!r}")
-    functions: list[Reading | Unreadable] = []
-    for row in listed:
-        if len(row) != LISTING:
-            return Failed(f"unreadable function listing: {row!r}")
-        functions.append(
-            read_function(client, conninfo, row[0], row[1], row[2].split())
+    try:
+        document = as_object(load_json(answer), "the document")
+        listed = as_array(document.get("functions"), "the document: 'functions'")
+        return Report(
+            profiler=text_field(document, "profiler", "the document"),
+            preload=text_field(document, "preload", "the document"),
+            functions=tuple(
+                answered_function(item, f"function {index}")
+                for index, item in enumerate(listed)
+            ),
         )
-    return Report(settings[0][0], settings[0][1], tuple(functions))
+    except (UndecodableError, NotAReportError) as exc:
+        return Failed(f"unreadable answer from the database: {exc}")
 
 
 def encode(report: Report | Failed) -> str:
     """Write a report in the helper's own wire format.
 
     Returns:
-        The JSON text; fractions as the decimal text psql printed.
+        The JSON text; fractions as the decimal text the database answered.
 
     """
     if isinstance(report, Failed):
@@ -723,6 +675,23 @@ def decode_finding(value: object, where: str) -> Finding:
     )
 
 
+def findings_field(entry: dict[str, object], where: str) -> tuple[Finding, ...]:
+    """Read a function's static-check findings (#1605).
+
+    A reading without the static check's answer is not a clean result:
+    the helper that wrote it did not ask.
+
+    Returns:
+        The findings; empty is clean.
+
+    """
+    listed = as_array(entry.get("findings"), f"{where}: 'findings'")
+    return tuple(
+        decode_finding(item, f"{where} finding {index}")
+        for index, item in enumerate(listed)
+    )
+
+
 def decode_function(value: object, where: str) -> Reading | Unreadable:
     """Decode one function entry, in one of its two shapes.
 
@@ -741,9 +710,6 @@ def decode_function(value: object, where: str) -> Reading | Unreadable:
     if not isinstance(branch_free, bool):
         msg = f"{where}: 'branch_free' is not a boolean"
         raise NotAReportError(msg)
-    # A reading without the static check's answer is not a clean result:
-    # the helper that wrote it did not ask (#1605).
-    findings = as_array(entry.get("findings"), f"{where}: 'findings'")
     suppressed = as_array(entry.get("suppressions"), f"{where}: 'suppressions'")
     reading = Reading(
         function=function,
@@ -754,10 +720,7 @@ def decode_function(value: object, where: str) -> Reading | Unreadable:
         branch_free=branch_free,
         ran=ran_field(entry, where),
         source=text_field(entry, "source", where),
-        findings=tuple(
-            decode_finding(item, f"{where} finding {index}")
-            for index, item in enumerate(findings)
-        ),
+        findings=findings_field(entry, where),
         suppressions=tuple(
             decode_suppression(item, f"{where} suppression {index}")
             for index, item in enumerate(suppressed)
@@ -1059,21 +1022,29 @@ def reports_at(path: Path) -> list[Path]:
     return [path] if path.is_file() else []
 
 
-def read_reports(paths: list[Path]) -> list[Report | Failed] | None:
+def read_reports(paths: list[Path]) -> list[Report | Failed]:
     """Decode every report, naming each that is not one.
 
     Returns:
-        The decoded reports, or None once every bad file is named.
+        The decoded reports.
+
+    Raises:
+        findings.RefusedError: a file is not a report, every such file
+            named.
 
     """
     decoded: list[Report | Failed] = []
+    bad: list[str] = []
     for path in paths:
         which = "the report" if len(paths) == 1 else f"the report {path.name}"
         try:
             decoded.append(decode(path.read_bytes()))
         except NotAReportError as exc:
-            findings.finding(LEG, f"{which} is not a coverage report: {exc}")
-    return decoded if len(decoded) == len(paths) else None
+            bad.append(f"{which} is not a coverage report: {exc}")
+    if bad:
+        first, *rest = bad
+        raise findings.RefusedError(first, rest, subject=LEG)
+    return decoded
 
 
 def one_database(label: str, readings: list[Reading]) -> Decimal | None:
@@ -1220,10 +1191,6 @@ def totalled(label: str, reports: list[Report], merged: list[Merged]) -> list[st
     return legs
 
 
-class RefusedError(Exception):
-    """No report was written, or one is refused; the finding is written."""
-
-
 def leg_lines(label: str, report_path: str) -> list[str]:
     """Take the two legs from every report, merged, or refuse by name (#2444).
 
@@ -1231,29 +1198,25 @@ def leg_lines(label: str, report_path: str) -> list[str]:
         The leg lines; none with no PL/pgSQL function.
 
     Raises:
-        RefusedError: no report was written or one is refused, after
-            the finding.
+        findings.RefusedError: no report was written, or one is refused,
+            with every reason.
 
     """
     paths = reports_at(Path(report_path))
     if not paths:
-        findings.finding(
-            LEG,
+        msg = (
             "the test task wrote no report — its teardown"
-            f" must call belt plpgsql-coverage collect while {ENV} is set",
+            f" must call belt plpgsql-coverage collect while {ENV} is set"
         )
-        raise RefusedError
+        raise findings.RefusedError(msg, subject=LEG)
     decoded = read_reports(paths)
-    if decoded is None:
-        raise RefusedError
     reports = [r for r in decoded if isinstance(r, Report)]
     for line in once(x for r in reports for x in suppressed_lines(label, r)):
         print(line, file=sys.stderr)
     merged, lines = judged(decoded)
-    for line in lines:
-        findings.finding(LEG, line)
     if lines:
-        raise RefusedError
+        first, *rest = lines
+        raise findings.RefusedError(first, rest, subject=LEG)
     if not merged:
         print(
             f"{label}: plpgsql: the database holds no PL/pgSQL function",
@@ -1264,18 +1227,13 @@ def leg_lines(label: str, report_path: str) -> list[str]:
 
 
 def totals(label: str, report_path: str) -> int:
-    """Print the two legs from every report, merged, or refuse by name.
+    """Print the two legs from every report, merged.
 
     Returns:
-        0 with the totals printed (or none, with no PL/pgSQL function);
-        1 when no report was written or one is refused.
+        0 with the totals printed (or none, with no PL/pgSQL function).
 
     """
-    try:
-        legs = leg_lines(label, report_path)
-    except RefusedError:
-        return 1
-    for line in legs:
+    for line in leg_lines(label, report_path):
         print(line)
     return 0
 
