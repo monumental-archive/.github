@@ -11,8 +11,8 @@ generated zizmor findings:
 - Refusal (R): whatever zizmor writes to stdout, `main` answers 0,
   zizmor's status, or its own refusal 1, and never raises (#1555: a
   finding whose ident, locations or location fields were the wrong
-  type raised). A kept finding drawn here carries no record's fields,
-  so it is refused: 1.
+  type raised). A finding drawn whole is recorded when it is kept, so
+  the run is zizmor's 14; one of any other shape is refused: 1.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -46,6 +46,23 @@ IDENT = st.sampled_from([*zs.AUDITS, "unpinned-uses", "excessive-permissions"])
 Drawn = tuple[dict[str, object], bool]
 
 
+def location(kind: str, feature: str) -> dict[str, object]:
+    """Write one location whole, as zizmor does.
+
+    Returns:
+        The location, of that kind, covering that source.
+
+    """
+    return {
+        "symbolic": {
+            "key": {"Local": {"verbatim_path": ".github/workflows/x.yml"}},
+            "annotation": "this step",
+            "kind": kind,
+        },
+        "concrete": {"location": {"start_point": {"row": 0}}, "feature": feature},
+    }
+
+
 def draw_finding(draw: st.DrawFn) -> Drawn:
     """Draw a finding and whether it is on the signer.
 
@@ -62,15 +79,19 @@ def draw_finding(draw: st.DrawFn) -> Drawn:
         feature = draw(
             st.sampled_from([ref, f"- uses: {ref} # main", f"uses: '{ref}'"])
         )
-        locations.append({"symbolic": {"kind": kind}, "concrete": {"feature": feature}})
-    if draw(st.booleans()):
+        locations.append(location(kind, feature))
+    # Every finding has a Primary location; another kind is context.
+    if kind != "Primary" or draw(st.booleans()):
         other = "Hidden" if kind == "Primary" else "Primary"
-        locations.append({
-            "symbolic": {"kind": other},
-            "concrete": {"feature": "else/where@main"},
-        })
+        locations.append(location(other, "else/where@main"))
     on = ident in zs.AUDITS and all(r.lower() == SIGNER.lower() for r in repos)
-    return {"ident": ident, "locations": locations}, on
+    found: dict[str, object] = {
+        "ident": ident,
+        "desc": "a finding",
+        "determinations": {"severity": "Low"},
+        "locations": locations,
+    }
+    return found, on
 
 
 finding = st.composite(draw_finding)
@@ -82,7 +103,9 @@ def test_on_signer_exactly_when_every_reference_is(drawn: Drawn) -> None:
     """Case of owner and repository does not matter."""
     found, on = drawn
     signer = zs.signer_repository(WORKFLOW)
-    assert zs.on_signer(zs.Finding.of(found), signer) == on, found
+    read = zs.finding(found, "findings[0]")
+    assert read is not None
+    assert read.on_signer(signer) == on, found
 
 
 @given(st.data(), st.lists(finding(), max_size=6))
@@ -105,7 +128,7 @@ def test_order_does_not_matter(data: st.DataObject, drawn: list[Drawn]) -> None:
             status = zs.main(["--signer-workflow", WORKFLOW])
         results.append((status, out.getvalue()))
     assert results[0] == results[1]
-    assert results[0][0] == (0 if all(on for _, on in drawn) else 1)
+    assert results[0][0] == (0 if all(on for _, on in drawn) else 14)
 
 
 # The leg's environment, a token present and no findings file.
