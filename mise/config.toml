@@ -4727,18 +4727,19 @@ dir = "{{cwd}}"
 # lint:nested-permissions requires the grant to be WRITTEN; this
 # requires it to be SUFFICIENT.
 #
-# ONE RESOLUTION, NO BRANCH. The requirement is computed from the
-# canon tree the belt itself came from, the package's own (belt/tree.py's
-# ROOT, #2681), which ORG_CANON_DIR names in both worlds: in the canon that is this tree, in a consumer the tree
-# ci.yml resolved at the same SHA that fetched the shared workflow
-# (#165). The task and the engine therefore arrive together and cannot
-# skew. This used to probe `.` then `.org-canon` and skip clean when
-# it found neither, so a consumer clone running the gate locally
-# checked no grant at all and reported a pass (#568) — the degraded
-# state is now unrepresentable rather than detected. Strictly earlier
-# than audit:caller-permissions, which asks the same question weekly
-# against canon HEAD — a forecast; this reddens the PR where the
-# answer is actionable.
+# ONE RESOLUTION, NO BRANCH. The requirement is computed from the canon
+# tree the belt itself came from. That tree is the package's own
+# (belt/tree.py's ROOT, #2681), which ORG_CANON_DIR names in both
+# worlds: in the canon that is this tree, in a consumer the tree ci.yml
+# resolved at the same SHA that fetched the shared workflow (#165). The
+# task and the engine therefore arrive together and cannot skew. This
+# used to probe `.` then `.org-canon` and skip clean when it found
+# neither, so a consumer clone running the gate locally checked no grant
+# at all and reported a pass (#568) — the degraded state is now
+# unrepresentable rather than detected. Strictly earlier than
+# audit:caller-permissions, which asks the same question weekly against
+# canon HEAD — a forecast; this reddens the PR where the answer is
+# actionable.
 #
 # Which workflows are callers and where the reusable tree sits are
 # DECLARED (the policy's permissions section), never conventions in
