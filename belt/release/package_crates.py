@@ -2,8 +2,8 @@
 
 The rust-crate class's Package step (#1384 moved it here from the
 workflow's shell, refusals unchanged). Run from the caller's workspace
-root, with EXCLUDE_FLAGS as the resolve step wrote it (` --exclude a
---exclude b`, or empty).
+root, with EXCLUDE_FLAGS as the resolve step always writes it
+(` --exclude a --exclude b`, or empty).
 
 VERIFIED, THEN WITHOUT VERIFYING (#1273). `exclude` means only "this job
 cannot compile it", so an excluded member is still packaged: the
@@ -41,27 +41,12 @@ from belt.release import crates_io_members
 PACKAGE = Path("target") / "package"
 
 
-class CargoFailedError(Exception):
-    """A cargo run failed; its own output already said why."""
-
-    def __init__(self, status: int) -> None:
-        """Keep cargo's exit status, which the step exits with."""
-        super().__init__(status)
-        self.status = status
-
-
 def cargo(*args: str) -> None:
     """Run cargo, its output straight to the step's log.
 
-    Raises:
-        CargoFailedError: cargo exited non-zero.
-
+    cargo exiting non-zero raises, having said why.
     """
-    done = subprocess.run(
-        ["cargo", *args],
-    )
-    if done.returncode != 0:
-        raise CargoFailedError(done.returncode)
+    subprocess.run(["cargo", *args], check=True)
 
 
 def digests() -> dict[Path, str]:
@@ -145,7 +130,6 @@ def package(flags: str) -> list[str]:
             print(
                 f"{packed.name} is not published to crates.io (publish key);"
                 " not a release subject",
-                flush=True,
             )
     return []
 
@@ -161,9 +145,9 @@ def main(argv: list[str]) -> int:
         prog="belt package-crates", description="Run the Package step"
     ).parse_args(argv)
     try:
-        refused = package(os.environ.get("EXCLUDE_FLAGS", ""))
-    except CargoFailedError as e:
-        return e.status
+        refused = package(os.environ["EXCLUDE_FLAGS"])
+    except subprocess.CalledProcessError as e:
+        return e.returncode
     for line in refused:
         findings.finding("", line, annotate=True)
     return 1 if refused else 0

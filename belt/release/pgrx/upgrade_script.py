@@ -9,23 +9,20 @@ the statement. The derivation's round-trip proof (ALTER EXTENSION UPDATE
 against a live installation, catalog compared with a fresh install) is
 the authority either way.
 
-The derivation calls `write` in process. Usage as a command: belt
-upgrade-script PREV NEW OUT [DATA], with EXT_NAME, PREV_V and NEW_V
-naming the extension and the two versions. DATA is the
-cycle's sql/next-data.sql, the author's declaration that an underivable
-change is handled there.
-
-Exit status: 0 written, 1 refused, 2 usage.
+The derivation calls `write` in process, with the cycle's
+sql/next-data.sql where there is one: the author's declaration that an
+underivable change is handled there.
 """
 
-import argparse
-import os
 import re
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import findings, workflow_command
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 EXIT_REFUSED = 1
 
@@ -114,8 +111,9 @@ class Release:
 class Statement:
     """One statement of a schema: its class, its key, normalised and as written.
 
-    A function's key is its DROP signature, upper-cased; a named object's
-    is its kind and name (`TABLE foo`); any other statement's is itself,
+    The key is what names the statement across the two schemas. A
+    function's is its DROP signature, upper-cased; a named object's is
+    its kind and name (`TABLE foo`); any other statement's is itself,
     normalised.
     """
 
@@ -131,7 +129,7 @@ class Schema:
 
     funcs: dict[str, str] = field(default_factory=dict[str, str])
     named: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
-    other: dict[str, int] = field(default_factory=dict[str, int])
+    other: set[str] = field(default_factory=set[str])
     order: list[Statement] = field(default_factory=list[Statement])
 
 
@@ -168,18 +166,15 @@ def strip_leading_comments(stmt: str) -> str:
     stmt = stmt.strip()
     while True:
         if stmt.startswith("/*"):
-            end = stmt.find("*/")
-            if end < 0:
+            _, closed, rest = stmt[2:].partition("*/")
+            if not closed:
                 msg = f"unterminated block comment: {stmt[:200]!r}"
                 raise RefusedError(msg)
-            stmt = stmt[end + 2 :].lstrip()
         elif stmt.startswith("--"):
-            nl = stmt.find("\n")
-            if nl < 0:
-                return ""
-            stmt = stmt[nl + 1 :].lstrip()
+            _, _, rest = stmt.partition("\n")
         else:
             return stmt
+        stmt = rest.lstrip()
 
 
 def split_statements(text: str) -> list[str]:
@@ -256,8 +251,7 @@ def func_parts(n: str) -> tuple[str, str, str]:
         The name, the parenthesised argument list, and what follows it.
 
     """
-    m = FUNC_RE.match(n)
-    rest = n[m.end() :] if m else n
+    rest = FUNC_RE.sub("", n)
     p = rest.index("(")
     close = paren_span(rest, p)
     return rest[:p].strip(), rest[p : close + 1], rest[close + 1 :].strip()
@@ -324,7 +318,14 @@ def classify(stmt: str) -> Statement:
     u = n.upper()
     if FUNC_RE.match(n):
         name, args, _after = func_parts(n)
-        return Statement("function", drop_sig(name, args).upper(), n, stmt)
+        return Statement(
+            "function",
+            drop_sig(
+                name, args
+            ).upper(),  # pragma: no mutate -- the key is only compared with keys folded alike, so lower() names the same functions
+            n,
+            stmt,
+        )
     for prefix, kind in NAMED_KINDS:
         if u.startswith(prefix):
             m = re.match(r"[^\s(;]+", n[len(prefix) :])
@@ -332,9 +333,8 @@ def classify(stmt: str) -> Statement:
                 msg = f"cannot name {kind} in: {n[:200]!r}"
                 raise RefusedError(msg)
             return Statement("named", f"{kind} {m.group(0)}", n, stmt)
-    if u.startswith(REPLAY):
-        return Statement("replay", n, n, stmt)
-    return Statement("opaque", n, n, stmt)
+    kind = "replay" if u.startswith(REPLAY) else "opaque"
+    return Statement(kind, n, n, stmt)
 
 
 def index(stmts: list[str]) -> Schema:
@@ -353,18 +353,8 @@ def index(stmts: list[str]) -> Schema:
         elif one.kind == "named":
             schema.named.setdefault(one.key, []).append(one.normal)
         else:
-            schema.other[one.normal] = schema.other.get(one.normal, 0) + 1
+            schema.other.add(one.key)
     return schema
-
-
-def terminated(text: str) -> str:
-    """End a statement with its `;`.
-
-    Returns:
-        The statement, terminated.
-
-    """
-    return text if text.rstrip().endswith(";") else text + ";"
 
 
 def drops(prev: Schema, new: Schema, release: Release, diff: Diff) -> None:
@@ -382,7 +372,7 @@ def drops(prev: Schema, new: Schema, release: Release, diff: Diff) -> None:
         elif one.kind == "named" and one.key not in new.named and one.key not in seen:
             seen.add(one.key)
             diff.drops.append(f"DROP {one.key};")
-        elif one.kind == "opaque" and one.normal not in new.other:
+        elif one.kind == "opaque" and one.key not in new.other:
             diff.failures.append(
                 f"statement removed since {release.prev_v} and not derivable:"
                 f" {one.normal[:160]!r}"
@@ -395,13 +385,13 @@ def function(one: Statement, prev: Schema, diff: Diff) -> None:
     prev_n = prev.funcs.get(one.key)
     if prev_n == one.normal:
         return
-    stmt = FUNC_RE.sub("CREATE OR REPLACE FUNCTION ", one.text.strip(), count=1)
+    stmt = FUNC_RE.sub("CREATE OR REPLACE FUNCTION ", one.text)
     if prev_n is not None:
         _, _, p_after = func_parts(prev_n)
         name, args, n_after = func_parts(one.normal)
         if returns_region(p_after) != returns_region(n_after):
             diff.body.append(f"DROP FUNCTION {drop_sig(name, args)};")
-    diff.body.append(terminated(stmt))
+    diff.body.append(stmt)
 
 
 def creates(prev: Schema, new: Schema, release: Release, diff: Diff) -> None:
@@ -411,17 +401,17 @@ def creates(prev: Schema, new: Schema, release: Release, diff: Diff) -> None:
             function(one, prev, diff)
         elif one.kind == "named":
             if one.key not in prev.named:
-                diff.body.append(terminated(one.text))
+                diff.body.append(one.text)
             elif prev.named[one.key] != new.named[one.key]:
                 diff.failures.append(
                     f"{one.key} changed since {release.prev_v}; in-place changes"
                     " to this kind are not derivable — provide the migration"
                     " in sql/next-data.sql"
                 )
-        elif one.normal in prev.other:
+        elif one.key in prev.other:
             continue
         elif one.kind == "replay":
-            diff.body.append(terminated(one.text))
+            diff.body.append(one.text)
         else:
             diff.failures.append(
                 f"statement new since {release.prev_v} and not derivable:"
@@ -561,56 +551,23 @@ def accepted(diff: Diff, release: Release, *, declared: bool) -> bool:
     return True
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    prev: str
-    new: str
-    out: str
-    data: str
-
-
-def main(argv: list[str]) -> int:
-    """Run the derivation.
-
-    Underivable changes end it, unless the author shipped a
-    sql/next-data.sql fragment: the explicit declaration that the
-    underivable part is handled there. The declaration is not trusted:
-    the round-trip proof compares the upgraded catalog against a fresh
-    install either way, so a fragment that does not close the gap still
-    fails the Release PR.
-
-    Returns:
-        The exit status: 0 written, 1 refused, 2 usage.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt upgrade-script", description="Derive the extension's upgrade script"
-    )
-    parser.add_argument("prev", metavar="PREV")
-    parser.add_argument("new", metavar="NEW")
-    parser.add_argument("out", metavar="OUT")
-    parser.add_argument("data", nargs="?", default="", metavar="DATA")
-    args = parser.parse_args(argv, namespace=Args())
-    release = Release(os.environ["EXT_NAME"], os.environ["PREV_V"], os.environ["NEW_V"])
-    data = Path(args.data) if args.data else None
-    return write(release, Path(args.prev), Path(args.new), Path(args.out), data)
-
-
 def write(release: Release, prev: Path, new: Path, out: Path, data: Path | None) -> int:
     """Derive the upgrade script from the two schemas and write it to `out`.
 
-    `data` is the author's sql/next-data.sql, where there is one: the
-    explicit declaration that what the generator cannot derive is
-    handled there.
+    Underivable changes end it, unless `data` is the author's
+    sql/next-data.sql: the explicit declaration that what the generator
+    cannot derive is handled there. The declaration is not trusted: the
+    round-trip proof compares the upgraded catalog against a fresh
+    install either way, so a fragment that does not close the gap still
+    fails the Release PR.
 
     Returns:
         0 written, 1 refused, each refusal said.
 
     """
-    prev_text = prev.read_text(encoding="utf-8")
-    new_text = new.read_text(encoding="utf-8")
-    fragment = data.read_text(encoding="utf-8").strip() if data else ""
+    prev_text = prev.read_text()
+    new_text = new.read_text()
+    fragment = data.read_text().strip() if data else ""
     try:
         diff = derive(prev_text, new_text, release)
         if not accepted(diff, release, declared=data is not None):
@@ -619,5 +576,5 @@ def write(release: Release, prev: Path, new: Path, out: Path, data: Path | None)
     except RefusedError as refused:
         findings.finding("", str(refused))
         return EXIT_REFUSED
-    out.write_text(text, encoding="utf-8")
+    out.write_text(text)
     return 0

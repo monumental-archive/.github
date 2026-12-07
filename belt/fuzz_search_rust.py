@@ -274,12 +274,7 @@ class Search:
             self.failed.append(f"{target}(merge)")
             return
         merge = cargo_fuzz(target, base, self.scratch(target, "finds"), "-merge=1")
-        merged = fuzz_measure.logged(
-            Path(f"{log}.merge"),
-            ".",  # pragma: no mutate -- the search runs from the repository root, so "." and None start cargo in the one directory
-            merge,
-            env=self.env,
-        )
+        merged = fuzz_measure.logged(Path(f"{log}.merge"), merge, env=self.env)
         if not merged:
             findings.finding(
                 "", f"{target}: libFuzzer's merge of the finds failed (above)"

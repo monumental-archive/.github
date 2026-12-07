@@ -37,10 +37,6 @@ from pathlib import Path, PurePosixPath
 
 from belt import cargo_workspace, decoded, findings, gate_cache_key, tracked, typed_std
 
-CARGO = "cargo"
-GO = "go"
-RUSTC = "rustc"
-
 # `go tool cover -func`'s closing line: `total:  (statements)  <pct>%`.
 TOTAL = re.compile(r"^total:\s+\S+\s+(\S+)", re.MULTILINE)
 
@@ -52,9 +48,13 @@ READS_NOTHING = "measurement that reads nothing must not decide what the search 
 
 
 def logged(
-    log: Path, cwd: str, argv: list[str], env: dict[str, str] | None = None
+    log: Path,
+    argv: list[str],
+    *,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> bool:
-    """Run `argv` in `cwd`, all of its output to `log`.
+    """Run `argv`, in `cwd` when one is named, all of its output to `log`.
 
     Returns:
         True when it exits 0; False after its last TAIL lines are
@@ -73,34 +73,41 @@ def logged(
     return False
 
 
-def _output(argv: list[str], cwd: str = ".") -> str | None:
+def _output(argv: list[str], cwd: str | None = None) -> bytes | None:
     """Run a tool for its standard output, its errors passed through.
 
     Returns:
         What it printed; None when it failed.
 
     """
-    done = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, text=True)
+    done = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE)
     return done.stdout if done.returncode == 0 else None
 
 
-def _lines(exported: str) -> tuple[object, object]:
+def _lines(exported: bytes) -> tuple[int, int]:
     """Read llvm-cov's line totals out of its export.
 
     Returns:
-        The count and the covered, as llvm-cov wrote them; None for
-        either it did not write.
+        The count and the covered.
+
+    Raises:
+        decoded.UndecodableError: the export is not JSON, or a field
+            the totals are read from is missing or of another kind,
+            naming which (#1676).
 
     """
-    try:
-        export = decoded.load_json(exported)
-    except decoded.UndecodableError:
-        return None, None
-    match export:
-        case {"data": [{"totals": {"lines": dict() as lines}}, *_]}:
-            return lines.get("count"), lines.get("covered")
-        case _:
-            return None, None
+    export = decoded.as_object(decoded.load_json(exported), "the export")
+    data = decoded.as_array(export.get("data"), "data")
+    if not data:
+        msg = "data is empty"
+        raise decoded.UndecodableError(msg)
+    first = decoded.as_object(data[0], "data[0]")
+    totals = decoded.as_object(first.get("totals"), "data[0].totals")
+    lines = decoded.as_object(totals.get("lines"), "data[0].totals.lines")
+    return (
+        decoded.as_int(lines.get("count"), "data[0].totals.lines.count"),
+        decoded.as_int(lines.get("covered"), "data[0].totals.lines.covered"),
+    )
 
 
 @dataclass(frozen=True)
@@ -129,10 +136,12 @@ def toolchain() -> Toolchain | None:
         s.removeprefix("host: ") for s in verbose.splitlines() if s.startswith("host: ")
     ]
     host = hosts[0] if hosts else ""
-    sysroot = _output([RUSTC, "--print", "sysroot"])
+    sysroot = _output(["rustc", "--print", "sysroot"])
     if sysroot is None:
         return None
-    llvm_cov = Path(sysroot.strip()) / "lib" / "rustlib" / host / "bin" / "llvm-cov"
+    llvm_cov = (
+        Path(sysroot.decode().strip()) / "lib" / "rustlib" / host / "bin" / "llvm-cov"
+    )
     if not host or not shutil.which(llvm_cov):
         findings.finding(
             "",
@@ -150,31 +159,38 @@ def build_dir(tools: Toolchain) -> Path | None:
     empty directory, never an old compiler's binary read as this one's.
 
     Returns:
-        The directory; None after a finding when cargo names none.
+        The directory; None when cargo fails, and after a finding when
+        its target_directory is not a string, named by the reader
+        (#1676), or is empty.
 
     """
     try:
         document = cargo_workspace.workspace(
-            CARGO, ("--manifest-path", "fuzz/Cargo.toml")
+            "cargo", ("--manifest-path", "fuzz/Cargo.toml")
+        )
+        named = decoded.as_str(
+            document.get("target_directory"),
+            "cargo metadata's target_directory for fuzz/",
         )
     except cargo_workspace.WorkspaceError:
         return None
-    match document:
-        case {"target_directory": str(named)} if named:
-            digest = gate_cache_key.directory_digest(tools.verbose)
-            return Path(named) / f"coverage-{digest}"
-        case _:
-            findings.finding(
-                "",
-                "cargo metadata named no target_directory for fuzz/ — nowhere to"
-                " build into",
-            )
-            return None
+    except decoded.UndecodableError as err:
+        findings.finding("", str(err))
+        return None
+    if not named:
+        findings.finding(
+            "",
+            "cargo metadata named no target_directory for fuzz/ — nowhere to"
+            " build into",
+        )
+        return None
+    digest = gate_cache_key.directory_digest(tools.verbose)
+    return Path(named) / f"coverage-{digest}"
 
 
 def replayed(
     leg: str, target: str, corpus: Path, log: Path, tools: Toolchain
-) -> tuple[object, object] | None:
+) -> tuple[int, int] | None:
     """Replay `corpus` once and read llvm-cov's line totals.
 
     cargo fuzz coverage writes its profiles under fuzz/coverage/<target>/
@@ -187,8 +203,9 @@ def replayed(
     the repository (registry, toolchain, generated code) is named.
 
     Returns:
-        The count and the covered, as llvm-cov wrote them; None after a
-        finding when the replay fails or cargo names no build directory.
+        The count and the covered; None after a finding when the replay
+        fails, cargo names no build directory or the export cannot be
+        read, and with llvm-cov's own errors when it fails.
 
     """
     build = build_dir(tools)
@@ -199,13 +216,9 @@ def replayed(
     coverage = Path("fuzz/coverage")
     made = not coverage.exists()
     shutil.rmtree(coverage / target / "raw", ignore_errors=True)
-    replay = [CARGO, "fuzz", "coverage", "-s", "none", "--target-dir", str(build)]
+    replay = ["cargo", "fuzz", "coverage", "-s", "none", "--target-dir", str(build)]
     try:
-        if not logged(
-            log,
-            ".",  # pragma: no mutate -- None runs in the current directory too
-            [*replay, target, str(corpus)],
-        ):
+        if not logged(log, [*replay, target, str(corpus)]):
             findings.finding(
                 "",
                 f"{leg}: cargo fuzz coverage failed replaying the committed"
@@ -220,7 +233,12 @@ def replayed(
             str(build / tools.host / "release" / target),
             *sources,
         ])
-        return (None, None) if exported is None else _lines(exported)
+        if exported is None:
+            return None
+        return _lines(exported)
+    except decoded.UndecodableError as err:
+        findings.finding("", f"{leg}: llvm-cov's export could not be read: {err}")
+        return None
     finally:
         if made:
             shutil.rmtree(coverage, ignore_errors=True)
@@ -245,11 +263,10 @@ def rust(leg: str, target: str, corpus: Path, log: Path) -> str | None:
     if totals is None:
         return None
     count, covered = totals
-    if not isinstance(count, int) or not isinstance(covered, int) or count <= 0:
-        shown = "absent" if count is None else count
+    if count <= 0:
         findings.finding(
             "",
-            f"{leg}: llvm-cov counted no tracked line (count '{shown}') — a",
+            f"{leg}: llvm-cov counted no tracked line (count '{count}') — a",
             [READS_NOTHING],
         )
         return None
@@ -268,7 +285,7 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str | None:
     # included: the code its seeds can reach.
     pkgs = _output(
         [
-            GO,
+            "go",
             "list",
             "-deps",
             "-f",
@@ -279,7 +296,7 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str | None:
     )
     if pkgs is None:
         return None
-    coverpkg = ",".join(p for p in pkgs.splitlines() if p)
+    coverpkg = ",".join(p for p in pkgs.decode().splitlines() if p)
     if not coverpkg:
         findings.finding(
             "", f"{leg}: go list named no package of the module for ./{package}"
@@ -289,9 +306,8 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str | None:
         profile = Path(work) / f"{leg}.out"
         replayed = logged(
             log,
-            module,
             [
-                GO,
+                "go",
                 "test",
                 "-count=1",
                 "-run",
@@ -300,14 +316,15 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str | None:
                 f"-coverprofile={profile}",
                 f"./{rel}",
             ],
+            cwd=module,
         )
         if not replayed:
             findings.finding(
                 "", f"{leg}: {name}'s seed corpus failed under measurement (above)"
             )
             return None
-        cover = _output([GO, "tool", "cover", f"-func={profile}"], module)
-    total = TOTAL.search(cover) if cover else None
+        cover = _output(["go", "tool", "cover", f"-func={profile}"], module)
+    total = TOTAL.search(cover.decode()) if cover else None
     pct = typed_std.required(total, 1).removesuffix("%") if total else ""
     if not pct:
         findings.finding(

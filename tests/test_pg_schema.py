@@ -39,22 +39,23 @@ the caller's real index when the suite runs from pre-push.
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pg_schema
+from belt import pg_schema, pg_snapshots
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests import support
+
 normalise = pg_schema.normalise
 
-GIT = support.tool("git")
 SNAPSHOT = "crates/ext/schema.snapshot.sql"
 
 RAW = """\
@@ -225,26 +226,16 @@ def write(text: str) -> str:
 
     """
     path = Path(tempfile.mkdtemp()) / "raw.sql"
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text)
     return str(path)
-
-
-def scrubbed(*, env: support.Env) -> dict[str, str]:
-    """Build the environment with the `GIT_*` family removed (#857).
-
-    Returns:
-        A copy of the environment safe to run git in a fixture with.
-
-    """
-    return env()
 
 
 def git(root: Path, *args: str, env: support.Env) -> None:
     """Run git in a fixture repository, never the caller's."""
     subprocess.run(
-        [GIT, *args],
+        ["git", *args],
         cwd=root,
-        env=scrubbed(env=env),
+        env=env(),
         check=True,
         capture_output=True,
     )
@@ -263,13 +254,13 @@ class InRepo:
         (self.root / "crates" / "ext").mkdir(parents=True)
         for name in list(os.environ):
             monkeypatch.delenv(name)
-        for name, value in scrubbed(env=self.make_env).items():
+        for name, value in self.make_env().items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.root)
 
     def track(self, text: str) -> None:
         """Commit-stage a snapshot with the given content."""
-        (self.root / SNAPSHOT).write_text(text, encoding="utf-8")
+        (self.root / SNAPSHOT).write_text(text)
         git(self.root, "add", SNAPSHOT, env=self.make_env)
 
 
@@ -398,7 +389,7 @@ def test_untracked_file_on_disk_is_the_same_red(
     in_repo: InRepo, capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
 ) -> None:
     """A snapshot written and never committed guards nothing in CI."""
-    (in_repo.root / SNAPSHOT).write_text(EDTF_SNAPSHOT, encoding="utf-8")
+    (in_repo.root / SNAPSHOT).write_text(EDTF_SNAPSHOT)
     as_task(LINT)
     status = pg_schema.check(write(RAW), SNAPSHOT)
     err = capfd.readouterr().err
@@ -415,8 +406,18 @@ def test_surface_change_is_red_with_the_diff_and_read_it_first(
     status = pg_schema.check(write(add_argument(RAW)), SNAPSHOT)
     out, err = capfd.readouterr()
     assert status == 1
-    assert '-CREATE FUNCTION "edtf_level"( "input" TEXT )' in out
-    assert '+CREATE FUNCTION "edtf_level"( "input" TEXT, "_strict"' in out
+    recorded = EDTF_SNAPSHOT.splitlines()
+    level = normalise(add_argument(RAW)).splitlines()[1]
+    assert '"edtf_level"( "input" TEXT, "_strict" bool )' in level
+    assert out.splitlines() == [
+        f"--- {SNAPSHOT}",
+        "+++ generated",
+        "@@ -1,5 +1,5 @@",
+        f" {recorded[0]}",
+        f"-{recorded[1]}",
+        f"+{level}",
+        *(f" {line}" for line in recorded[2:5]),
+    ]
     assert err == (
         f"lint:pg-schema: the SQL surface differs from {SNAPSHOT}\n"
         "  read the diff above first: it is the surface change this commit"
@@ -447,7 +448,10 @@ def test_comment_only_output_is_red_not_an_empty_match(
     status = pg_schema.check(write(BLOCK + header), SNAPSHOT)
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert "normalised to nothing" in err
+    assert err == (
+        f"{LINT}: the generated schema normalised to nothing\n"
+        "  an extension with no SQL surface cannot be right\n"
+    )
 
 
 def test_missing_generation_is_red(
@@ -458,9 +462,28 @@ def test_missing_generation_is_red(
     missing = str(Path(tempfile.mkdtemp()) / "absent.sql")
     as_task(LINT)
     status = pg_schema.check(missing, SNAPSHOT)
-    err = capfd.readouterr().err
-    assert status == 1
-    assert "cannot read the generated schema" in err
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{LINT}: cannot read the generated schema:"
+        f" [Errno 2] No such file or directory: '{missing}'\n"
+    )
+
+
+def test_an_unreadable_snapshot_is_red_by_name(
+    in_repo: InRepo, capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
+) -> None:
+    """A tracked snapshot that is not text: its error, and no comparison."""
+    (in_repo.root / SNAPSHOT).write_bytes(b"\xff\n")
+    git(in_repo.root, "add", SNAPSHOT, env=in_repo.make_env)
+    as_task(LINT)
+    status = pg_schema.check(write(RAW), SNAPSHOT)
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{LINT}: cannot read {SNAPSHOT}: 'utf-8' codec can't decode byte 0xff"
+        " in position 0: invalid start byte\n"
+    )
 
 
 def test_written_snapshot_is_what_check_passes(
@@ -478,7 +501,7 @@ def test_written_snapshot_is_what_check_passes(
     status = pg_schema.write(raw, SNAPSHOT)
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"fix:pg-schema: wrote {SNAPSHOT}\n", "")
-    assert (in_repo.root / SNAPSHOT).read_text(encoding="utf-8") == EDTF_SNAPSHOT
+    assert (in_repo.root / SNAPSHOT).read_text() == EDTF_SNAPSHOT
     git(in_repo.root, "add", SNAPSHOT, env=env)
     as_task(LINT)
     status = pg_schema.check(raw, SNAPSHOT)
@@ -512,7 +535,49 @@ def test_empty_generation_writes_nothing(
     err = capfd.readouterr().err
     assert status == 1
     assert "fix:pg-schema: the generated schema normalised" in err
-    assert (in_repo.root / SNAPSHOT).read_text(encoding="utf-8") == EDTF_SNAPSHOT
+    assert (in_repo.root / SNAPSHOT).read_text() == EDTF_SNAPSHOT
+
+
+@pytest.mark.usefixtures("in_repo")
+def test_a_snapshot_that_cannot_be_written_is_red(
+    capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
+) -> None:
+    """A path no file can take: the error, named, and no success line."""
+    as_task(FIX)
+    absent = "crates/gone/schema.snapshot.sql"
+    status = pg_schema.write(write(RAW), absent)
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{FIX}: cannot write {absent}:"
+        f" [Errno 2] No such file or directory: '{absent}'\n"
+    )
+
+
+def test_a_second_generation_reuses_the_output_directory(
+    in_repo: InRepo,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+) -> None:
+    """The raw output's directory stays between runs, and is written again."""
+    in_repo.track(EDTF_SNAPSHOT)
+    each = pg_snapshots.Snapshot(path=SNAPSHOT, name="ext", major=18, dir="crates/ext")
+
+    def generate(_each: pg_snapshots.Snapshot, out: Path, _prepared: object) -> int:
+        (out / "ext.raw.sql").write_text(RAW)
+        return 0
+
+    monkeypatch.setattr(pg_schema, "generate", generate)
+    monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
+    as_task(LINT)
+    for _ in range(2):
+        assert pg_schema.generated("check", [each], {}) == 0
+        assert capfd.readouterr() == (
+            f"{LINT}: SQL surface matches the snapshot: ext(pg18)\n",
+            "",
+        )
+    assert (in_repo.root / "target" / "pg-schema" / "ext.raw.sql").read_text() == RAW
 
 
 # The entry point's argument guard.
@@ -546,3 +611,21 @@ def test_wrong_arguments_are_red(
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt pg-schema"), err
     assert err.splitlines()[-1] == error
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        pg_schema.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt pg-schema [-h] {check,write}",
+        "",
+        "Check or write the schema snapshot",
+    ]

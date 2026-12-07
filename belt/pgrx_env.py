@@ -10,22 +10,12 @@ Postgres recorded on somebody else's machine. Written in each they
 would drift; written here they cannot. It was `mise/pgrx-env.sh`, a
 library the tasks sourced, until #2191 moved it here.
 
-Python callers (belt/rust_task.py, belt/semver_audit.py,
-belt/mutants_rust.py) call the functions in process. A
-shell caller runs one of three commands:
-
-    belt pgrx-env check <majors>   the SDK, and every major's ICU headers,
-                                   checked before anything compiles
-    belt pgrx-env provision        the default major a workspace-wide
-                                   build compiles the extensions at
-    belt pgrx-env env <major>      `export` lines for one compile at one
-                                   major, evaluated in the subshell that
-                                   runs it; nothing for an empty major
-
-`env` prints rather than runs, so the command it serves may be several
-commands (test:pgrx's measured run), and its subshell ends the variables
-with it, so the next major starts from the caller's environment. A
-Python caller takes the same variables from `compile_env`.
+Its callers (belt/rust_task.py, belt/semver_audit.py,
+belt/mutants_rust.py) call the functions in process: `check` before
+anything compiles (the SDK, and every major's ICU headers), `provision`
+for the default major a workspace-wide build compiles the extensions
+at, and `compile_env` or `major_env` for what one compile at one major
+runs with, so the next major starts from the caller's environment.
 
 The coverage measurement is no longer among the callers (#1656). It
 compiled the extension under `cargo llvm-cov --workspace` (#917), but
@@ -37,12 +27,10 @@ run built instrumented where the repository holds a floor.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import os
 import platform
 import re
-import shlex
 import shutil
 import subprocess
 import tempfile
@@ -111,24 +99,22 @@ def kernel() -> str:
     return platform.system()
 
 
-def captured(argv: list[str], env: Mapping[str, str]) -> tuple[int, str]:
+def captured(argv: list[str], env: Mapping[str, str]) -> bytes | None:
     """Run a command under `env`, reading what it prints; stderr is ours.
 
+    The command is found on `env`'s PATH, as a shell started with that
+    environment finds it.
+
     Returns:
-        Its status and its standard output; 127 and nothing when the
-        command is not on `env`'s PATH, as a shell says.
+        Its standard output; None when it is not on that PATH or exits
+        non-zero, its own words, if any, already on stderr.
 
     """
-    found = shutil.which(argv[0], path=env.get("PATH"))
-    if found is None:
-        return 127, ""
-    done = subprocess.run(
-        [found, *argv[1:]],
-        env=dict(env),
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    return done.returncode, done.stdout
+    try:
+        done = subprocess.run(argv, env=dict(env), stdout=subprocess.PIPE)
+    except FileNotFoundError:
+        return None
+    return done.stdout if done.returncode == 0 else None
 
 
 def highest(
@@ -203,11 +189,11 @@ def sdk(env: Mapping[str, str]) -> dict[str, str]:
     """
     if kernel() != "Darwin":
         return {}
-    status, path = captured(["xcrun", "--show-sdk-path"], env)
-    if status != 0:
+    shown = captured(["xcrun", "--show-sdk-path"], env)
+    if shown is None:
         writer.finding("", NO_SDK)
         raise RefusedError
-    path = path.rstrip("\n")
+    path = shown.decode().removesuffix("\n")
     return {name: f"-isysroot {path} {env.get(name, '')}" for name in (BINDGEN, CFLAGS)}
 
 
@@ -224,11 +210,11 @@ def listing(package: str, env: Mapping[str, str]) -> list[pgrx_postgres.Entry]:
             JSON of entries, named.
 
     """
-    status, text = captured(["mise", "ls", package, "--json"], env)
-    if status != 0:
+    listed = captured(["mise", "ls", package, "--json"], env)
+    if listed is None:
         raise RefusedError
     try:
-        entries = pgrx_postgres.entries(decoded.load_json(text))
+        entries = pgrx_postgres.entries(decoded.load_json(listed))
     except decoded.UndecodableError as bad:
         writer.finding("", f"`mise ls {package}` did not give JSON", [str(bad)])
         raise RefusedError from bad
@@ -242,7 +228,7 @@ def major_of(version: str) -> str:
         The major, as text.
 
     """
-    return version.split(".", 1)[0]
+    return version.partition(".")[0]
 
 
 def icu_of(major: str, env: Mapping[str, str]) -> str:
@@ -270,10 +256,10 @@ def icu_of(major: str, env: Mapping[str, str]) -> str:
         ]:
             if not os.access(config, os.X_OK):
                 continue
-            status, flags = captured([str(config), "--cppflags"], env)
-            if status != 0:
+            flags = captured([str(config), "--cppflags"], env)
+            if flags is None:
                 raise RefusedError
-            found = ICU_FLAG.search(flags)
+            found = ICU_FLAG.search(flags.decode())
             return found.group(1) if found else ""
     return ""
 
@@ -421,7 +407,7 @@ def icu_check(majors: str, env: Mapping[str, str]) -> None:
     seen: list[str] = []
     missing: list[Missing] = []
     icus: list[str] = []
-    failed = False
+    failed = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
     for major in majors.replace(",", " ").split():
         icu = icu_of(major, env)
         if not icu or icu in seen:
@@ -534,7 +520,7 @@ def cargo_target(env: Mapping[str, str]) -> str:
         RefusedError: cargo failed, or named no target directory.
 
     """
-    target = env.get("CARGO_TARGET_DIR", "")
+    target = env.get("CARGO_TARGET_DIR")
     if not target:
         value = account(env).get("target_directory")
         if not isinstance(value, str) or not value:
@@ -620,7 +606,7 @@ def make_clone(source: str, holder: Path) -> Path:
         RefusedError: the copy failed, or the clone holds no pg_config.
 
     """
-    dest = holder / source.rsplit("/", 1)[-1]
+    dest = holder / Path(source).name
     if not os.access(dest / "bin" / "pg_config", os.X_OK):
         holder.mkdir(parents=True, exist_ok=True)
         made = Path(tempfile.mkdtemp(prefix=f"{dest.name}.", dir=holder))
@@ -691,13 +677,13 @@ def postgres(major: str, env: Mapping[str, str]) -> dict[str, str]:
         RefusedError: no pin, no clone, or a file system error, named.
 
     """
-    status, text = captured(["mise", "ls", POSTGRES, "--json"], env)
-    if status != 0:
+    listed = captured(["mise", "ls", POSTGRES, "--json"], env)
+    if listed is None:
         raise RefusedError
-    records = pgrx_postgres.resolved(major, text)
-    if records is None:
+    configs = pgrx_postgres.resolved(major, listed)
+    if configs is None:
         raise RefusedError
-    source = records[0].split("\t", 2)[2].removesuffix("/bin/pg_config")
+    source = str(configs[0].parent.parent)
     target = cargo_target(env)
     key = hashlib.sha256(target.encode()).hexdigest()[:16]
     base = env.get("XDG_CACHE_HOME") or f"{env.get('HOME', '')}/.cache"
@@ -725,8 +711,7 @@ def major_env(major: str, env: Mapping[str, str]) -> dict[str, str]:
         Each variable that differs from `env`.
 
     """
-    out: dict[str, str] = {}
-    out |= clang({**env, **out})
+    out = clang(env)
     out |= icu_env(major, {**env, **out})
     out |= postgres(major, {**env, **out})
     return out
@@ -865,48 +850,10 @@ def provision(env: Mapping[str, str]) -> str:
         )
         raise RefusedError
     sdk(env)
-    status, text = captured(["mise", "ls", POSTGRES, "--json"], env)
-    if status != 0 or pgrx_postgres.resolved(",".join(map(str, majors)), text) is None:
+    listed = captured(["mise", "ls", POSTGRES, "--json"], env)
+    if (
+        listed is None
+        or pgrx_postgres.resolved(",".join(map(str, majors)), listed) is None
+    ):
         raise RefusedError
     return defaults[0] if defaults else ""
-
-
-class Args(argparse.Namespace):
-    """The parsed command line, typed."""
-
-    command: str
-    majors: str
-    major: str
-
-
-def main(argv: list[str]) -> int:
-    """Run one of the shell callers' three steps.
-
-    Returns:
-        0, or 1 when the step refused (its findings are written).
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt pgrx-env", description="the pgrx build's provisioning"
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("check").add_argument("majors")
-    sub.add_parser("provision")
-    sub.add_parser("env").add_argument("major")
-    args = parser.parse_args(argv, namespace=Args())
-    try:
-        step(args, dict(os.environ))
-    except RefusedError:
-        return 1
-    return 0
-
-
-def step(args: Args, env: Mapping[str, str]) -> None:
-    """Run the step `args` names, printing what its caller reads."""
-    if args.command == "check":
-        check(args.majors, env)
-    elif args.command == "provision":
-        print(provision(env))
-    else:
-        for name, value in compile_env(args.major, env).items():
-            print(f"export {name}={shlex.quote(value)}")

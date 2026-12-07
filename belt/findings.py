@@ -44,7 +44,7 @@ Every belt module reaches it the one way, `from belt import findings`
 
 import json
 import os
-import secrets
+import random
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -162,7 +162,7 @@ def records_file() -> Path | None:
     if not (temp and job):
         return None
     if not _drawn:
-        _drawn.append(secrets.token_hex(8))
+        _drawn.append(f"{random.getrandbits(64):016x}")
     return Path(temp) / "findings" / f"{job}-{_drawn[0]}.jsonl"
 
 
@@ -171,13 +171,12 @@ def _append(task: str, line: str) -> None:
     path = records_file()
     if path is None:
         return
-    file = str(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as out:
             out.write(f"{line}\n")
     except OSError as err:
-        _say(f"{task}: the finding was not recorded in {file}: {err}")
+        _say(f"{task}: the finding was not recorded in {path}: {err}")
 
 
 def finding(

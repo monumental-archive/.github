@@ -48,6 +48,7 @@ Run through the gate as `mise run test`, which `ci` collects.
 """
 
 import subprocess
+import sys
 import textwrap
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
@@ -62,9 +63,6 @@ if TYPE_CHECKING:
 
 RECORD = pg_upgrade_path.RECORD
 
-# Absolute, resolved once: a partial path lets PATH decide which binary a
-# test ran.
-GIT = support.tool("git")
 CARGO = support.optional_tool("cargo")
 
 # The graph the defect was measured on. 1.3.1 is the target nothing was
@@ -147,7 +145,7 @@ class Tree:
     def git(self, *args: str) -> None:
         """Run one git command against this tree, and nothing else (#857)."""
         subprocess.run(
-            [GIT, *args],
+            ["git", *args],
             cwd=self.root,
             env=self.make_env(),
             check=True,
@@ -170,7 +168,7 @@ class Tree:
         """
         subprocess.run(
             [
-                support.tool("cargo"),
+                "cargo",
                 "generate-lockfile",
                 "--offline",
                 "--manifest-path",
@@ -477,13 +475,13 @@ def judged(
 
     """
     (tmp_path / EXT).mkdir()
-    (tmp_path / EXT / f"{NAME}.control").write_text("", encoding="utf-8")
+    (tmp_path / EXT / f"{NAME}.control").write_text("")
     for path in paths:
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / path).write_text("", encoding="utf-8")
+        (tmp_path / path).write_text("")
     record = planted.get("record")
     if record is not None:
-        (tmp_path / RECORD).write_text(record, encoding="utf-8")
+        (tmp_path / RECORD).write_text(record)
     track(tmp_path)
     version = planted.get("version", CURRENT)
 
@@ -622,22 +620,150 @@ def test_a_record_off_the_derived_state_law_is_refused(
     """A record the release path did not write is drift, and reds."""
     record, problem = case
     assert judged(tmp_path, monkeypatch, track, scripts(PLANTED), record=record) == 1
+    assert capfd.readouterr().out.splitlines() == [
+        f"::error::{RECORD} {problem}",
+        f"::error::{RECORD} is derived state written by the release path;",
+        "::error::regenerate it by re-running the Release PR, never by hand",
+    ]
+
+
+def test_every_target_only_version_is_noted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Two open questions, each said whole; one excused target, one accused."""
+    edges = [*PLANTED, ("1.2.2", "1.2.9")]
+    assert judged(tmp_path, monkeypatch, track, scripts(edges)) == 0
+    said = capfd.readouterr().out.splitlines()
+    for dead in ("1.2.9", "1.3.1"):
+        start = said.index(
+            f"NOTE: {NAME} {dead} is a target nothing was derived from; no"
+        )
+        assert said[start + 1 : start + 3] == [
+            f"      {RECORD} in this tree says whether it published, and",
+            "      if it did, installations on it are stranded",
+        ]
+
+
+def test_every_recorded_target_only_version_is_noted_and_accused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each target the record excuses is noted; each it accuses is explained."""
+    edges = [*PLANTED, ("1.2.2", "1.2.9"), ("1.2.2", "1.2.8"), ("1.2.2", "1.2.7")]
+    record = record_file(f"{NAME} 1.3.2 1.2.3 1.2.2 1.2.8 1.2.7")
+    assert judged(tmp_path, monkeypatch, track, scripts(edges), record=record) == 1
     out = capfd.readouterr().out
-    assert f"::error::{RECORD} {problem}" in out
-    assert f"::error::{RECORD} is derived state written by the release path;" in out
-    assert "regenerate it by re-running the Release PR, never by hand" in out
+    for excused in ("1.2.9", "1.3.1"):
+        assert (
+            f"NOTE: {NAME} {excused} is a target nothing was derived from, and no"
+            in out
+        )
+    for accused in ("1.2.7", "1.2.8"):
+        assert f"::error::{NAME} {accused} is a target nothing was derived from," in out
+    assert "::error::no ALTER EXTENSION UPDATE path to 1.3.2 from: 1.2.7 1.2.8" in out
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ("other_pg 9.9", "# a comment between", f"{NAME} 1.3.2 1.2.3 1.2.2"),
+        ("other_pg 9.9", "", f"{NAME} 1.3.2 1.2.3 1.2.2"),
+    ],
+    ids=["comment between", "blank between"],
+)
+def test_every_record_line_is_read_past_comments_and_blanks(
+    lines: tuple[str, ...],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A comment or a blank line ends nothing: every extension after it counts."""
+    record = record_file(*lines)
+    assert judged(tmp_path, monkeypatch, track, scripts(PLANTED), record=record) == 0
+    out = capfd.readouterr().out
+    assert f"::notice::every installable {NAME} version reaches {CURRENT}" in out
+
+
+def test_a_derivation_holding_a_colon_is_read_whole(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A key ends at its first colon; the value keeps every later one."""
+    derived = "https://example.com/r/releases/tag/v1.3.2"
+    record = record_file(f"{NAME} 1.3.2 1.2.3 1.2.2", derived=derived)
+    assert judged(tmp_path, monkeypatch, track, scripts(PLANTED), record=record) == 0
+    out = capfd.readouterr().out
+    assert f"::notice::installable set recorded {derived}, observed 2026-08-24" in out
+
+
+def test_an_extension_with_no_scripts_is_skipped_and_the_next_judged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A first publish says so and is not counted; every other extension is."""
+    for ext in ("a", "b", "c"):
+        (tmp_path / ext).mkdir()
+        (tmp_path / ext / f"{ext}_pg.control").write_text("")
+    for ext in ("b", "c"):
+        (tmp_path / ext / "sql").mkdir()
+        (tmp_path / ext / "sql" / f"{ext}_pg--1.0.0--1.1.0.sql").write_text("")
+    track(tmp_path)
+
+    def resolved(_crate_dir: str) -> str:
+        return "1.1.0"
+
+    monkeypatch.setattr(pg_upgrade_path, "crate_version", resolved)
+    monkeypatch.chdir(tmp_path)
+    assert pg_upgrade_path.main([]) == 0
+    said = capfd.readouterr().out.splitlines()
+    assert said[0] == (
+        "lint:pg-upgrade-path: a_pg has no upgrade scripts;"
+        " first publish has no predecessor to strand"
+    )
+    assert said[-1] == "lint:pg-upgrade-path: 2 extension(s) checked"
+
+
+def test_a_version_reached_two_ways_is_walked_past() -> None:
+    """A version seen twice is passed over, and the walk goes on beyond it."""
+    graph = pg_upgrade_path.Graph(
+        NAME,
+        [
+            f"{NAME}--1.0--1.1a.sql",
+            f"{NAME}--1.0--1.1b.sql",
+            f"{NAME}--1.1a--1.2.sql",
+            f"{NAME}--1.1b--1.2.sql",
+            f"{NAME}--1.2--2.0.sql",
+        ],
+    )
+    assert graph.reaches("1.0", "2.0")
+    assert not graph.reaches("2.0", "1.0")
 
 
 # cargo itself: what `cargo pkgid` says, and what it cannot.
+def cargo_saying(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
+    """Make the only cargo on PATH a stub that runs `body`."""
+    stub = tmp_path / "cargo"
+    stub.write_text(f"#!/bin/sh\n{body}\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+
 def test_the_version_is_after_cargo_s_last_hash_or_at(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both of cargo's pkgid spellings give the bare version."""
     for said in ("path+file:///x/demo-pg#1.3.2", "path+file:///x/demo#demo-pg@1.3.2"):
-        stub = tmp_path / "cargo"
-        stub.write_text(f"#!/bin/sh\necho '{said}'\n", encoding="utf-8")
-        stub.chmod(0o755)
-        monkeypatch.setattr(pg_upgrade_path, "CARGO", str(stub))
+        cargo_saying(tmp_path, monkeypatch, f"echo '{said}'")
         assert pg_upgrade_path.crate_version("crate") == CURRENT
 
 
@@ -645,10 +771,7 @@ def test_a_failed_cargo_resolves_no_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A manifest cargo refuses is no version, never cargo's error text."""
-    stub = tmp_path / "cargo"
-    stub.write_text("#!/bin/sh\necho 'x#9.9.9'\nexit 101\n", encoding="utf-8")
-    stub.chmod(0o755)
-    monkeypatch.setattr(pg_upgrade_path, "CARGO", str(stub))
+    cargo_saying(tmp_path, monkeypatch, "echo 'x#9.9.9'\nexit 101")
     assert not pg_upgrade_path.crate_version("crate")
 
 
@@ -656,7 +779,7 @@ def test_a_missing_cargo_resolves_no_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No cargo to ask is no version, and the caller names the crate."""
-    monkeypatch.setattr(pg_upgrade_path, "CARGO", str(tmp_path / "no-cargo"))
+    monkeypatch.setenv("PATH", str(tmp_path))
     assert not pg_upgrade_path.crate_version("crate")
 
 
@@ -666,3 +789,21 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         pg_upgrade_path.main(["demo_pg"])
     assert stopped.value.code == support.USAGE
     assert "unrecognized arguments: demo_pg" in capfd.readouterr().err
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        pg_upgrade_path.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt pg-upgrade-path [-h]",
+        "",
+        "Every published pgrx extension version reaches the current one",
+    ]

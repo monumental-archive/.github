@@ -1,16 +1,17 @@
 """Table tests for lint:scaffold-assembly (#777, #2189, #2191).
 
 Each row plants a canon tree (the real scaffold/, LICENSE, the workflow
-template and the belt's config, each a link to the canon's file) and a
-stub `mise` first on PATH. The stub lists the tasks the row names, and
-on `run` logs the task, what the assembled repository tracks and the
-environment the task met, then fails a task the row names red after
-saying a mise warning and twenty-five lines. Every branch has a row
-asserting its message: the task file's skip, an unreadable stub, a
-commit that fails, no fixer and no gate task named, a fixer red, a gate
-red, and the green run with its report. Two rows run the task's own
-file, its skip and a green run; the rest call the command's `main` in
-this process. The assembled repository's own gate is the real task's
+template and the belt's config, each a link to the canon's file), a
+stub `mise` first on PATH and a caller whose git signs every commit with
+a gpg that fails. The stub lists the tasks the row names, and on `run`
+logs the task, what the assembled repository tracks, its branch, who
+committed it, the probe's files and the environment the task met, then
+fails a task the row names red after saying twenty-five lines. Every
+branch has a row asserting its message: the task file's skip, an
+unreadable stub, a commit that fails, no fixer and no gate task named, a
+fixer red, a gate red, and the green run with its report. Two rows run
+the task's own file, its skip and a green run; the rest call the
+command's `main` in this process. The assembled repository's own gate is the real task's
 business in the canon's gate, not these rows'.
 """
 
@@ -32,12 +33,15 @@ if TYPE_CHECKING:
 
 TASK = "lint:scaffold-assembly"
 GIT = support.tool("git")
-NEW = "docs/new-guide.md.stub"
+NEW = "docs/guides/new-guide.md.stub"
 FIXERS = ["fix:one", "fix:two"]
 GATES = ["lint:one", "lint:two"]
-# A stub mise: `tasks ls --hidden --json` answers STUB_TASKS (or exits
-# STUB_LS_RC), and
-# `run` logs one JSON line per task and fails a task STUB_RED names.
+# A stub mise: `tasks ls --hidden --json` logs where it was asked and
+# answers STUB_TASKS (or exits STUB_LS_RC); `run` logs one JSON line per
+# task, the probe's files STUB_PROBE names read in, and fails a task
+# STUB_RED names after saying twenty-five lines: a mise warning among
+# the last twenty, one on stderr and one not UTF-8. Any other command
+# is refused.
 MISE = f"""\
 import json, os, subprocess, sys
 args = sys.argv[1:]
@@ -46,24 +50,47 @@ if args == ["tasks", "ls", "--hidden", "--json"]:
     rc = int(os.environ.get("STUB_LS_RC", "0"))
     if rc:
         sys.exit(rc)
+    with open(os.environ["STUB_LOG"] + ".ls", "a") as log:
+        log.write(json.dumps({{
+            "cwd": os.getcwd(),
+            "belt": os.environ.get("MISE_GLOBAL_CONFIG_FILE"),
+        }}) + "\\n")
     print(json.dumps([{{"name": n}} for n in os.environ["STUB_TASKS"].split()]))
     sys.exit(0)
+if args[0] != "run":
+    sys.exit(f"stub mise: no command {{args[0]}}")
 task = args[1]
-listed = subprocess.run(
-    [{GIT!r}, "ls-files"], capture_output=True, text=True, check=True
-).stdout.split()
-with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+def git(*argv):
+    return subprocess.run(
+        [{GIT!r}, *argv], capture_output=True, text=True, check=True
+    ).stdout
+probe = {{}}
+for name in os.environ.get("STUB_PROBE", "").split():
+    with open(name) as file:
+        probe[name] = file.read()
+with open(os.environ["STUB_LOG"], "a") as log:
     log.write(json.dumps({{
         "task": task,
-        "tracked": listed,
+        "tracked": git("ls-files").split(),
+        "branch": git("symbolic-ref", "--short", "HEAD").strip(),
+        "author": git("log", "-1", "--format=%an <%ae>, %cn <%ce>").strip(),
+        "node_modules": os.path.isdir("node_modules"),
+        "probe": probe,
+        "cwd": os.getcwd(),
         "belt": os.environ.get("MISE_GLOBAL_CONFIG_FILE"),
         "trusted": os.environ.get("MISE_TRUSTED_CONFIG_PATHS"),
         "git_dir": os.environ.get("GIT_DIR"),
     }}) + "\\n")
 if task in os.environ.get("STUB_RED", "").split():
-    print("mise WARN a warning nobody asked for")
     for i in range(25):
-        print(f"{{task}} said {{i}}")
+        if i == 10:
+            print("mise WARN a warning nobody asked for", flush=True)
+        if i == 23:
+            print(f"{{task}} said {{i}}", file=sys.stderr, flush=True)
+        elif i == 24:
+            sys.stdout.buffer.write(f"{{task}} said {{i}} ".encode() + b"\\xff\\n")
+        else:
+            print(f"{{task}} said {{i}}", flush=True)
     sys.exit(1)
 """
 SKIPPED = f"{TASK}: no tracked scaffold/, not the canon, skipped"
@@ -97,10 +124,15 @@ def spoke(task: str) -> list[str]:
     """Say what a red task's finding prints.
 
     Returns:
-        The finding's lines: the last twenty its stub said, no warning.
+        The finding's lines: the last twenty its stub said, no warning,
+        the byte that is not UTF-8 replaced.
 
     """
-    return [f"{TASK}: {task} spoke:", *(f"    {task} said {i}" for i in range(5, 25))]
+    return [
+        f"{TASK}: {task} spoke:",
+        *(f"    {task} said {i}" for i in range(5, 24)),
+        f"    {task} said 24 \ufffd",
+    ]
 
 
 class Planted:
@@ -117,10 +149,15 @@ class Planted:
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
         mise = self.bin / "mise"
-        mise.write_text(f"#!{sys.executable}\n{MISE}", encoding="utf-8")
+        mise.write_text(f"#!{sys.executable}\n{MISE}")
         mise.chmod(0o755)
         self.log = tmp_path / "log"
+        # A caller whose git signs every commit with a gpg that fails:
+        # the scratch commit is the probe's, never signed.
+        signing = tmp_path / "gitconfig"
+        signing.write_text("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
         self.env = support.environment(
+            GIT_CONFIG_GLOBAL=str(signing),
             MISE_TASK_NAME=TASK,
             ORG_FINDINGS="",
             ORG_PYTHON=sys.executable,
@@ -138,8 +175,20 @@ class Planted:
         """
         if not self.log.exists():
             return []
-        lines = self.log.read_text(encoding="utf-8").splitlines()
+        lines = self.log.read_bytes().splitlines()
         return [decoded.as_object(decoded.load_json(x), "a run") for x in lines]
+
+    def listed(self) -> list[dict[str, object]]:
+        """Read where the stub was asked for the task list.
+
+        Returns:
+            One record per listing, in order.
+
+        """
+        lines = Path(f"{self.log}.ls").read_text().splitlines()
+        return [
+            decoded.as_object(decoded.load_json(x.encode()), "a listing") for x in lines
+        ]
 
     def ran(self) -> list[object]:
         """Name the tasks the stub ran.
@@ -180,10 +229,10 @@ def run(capfd: pytest.CaptureFixture[str], argv: list[str]) -> tuple[int, str, s
     return status, out, err
 
 
-def test_the_task_assembles_a_new_stub_with_no_table_change(
+def test_the_task_runs_the_command(
     planted: Planted, task_run: support.TaskRunner
 ) -> None:
-    """The task's file: a stub planted under scaffold/ lands, `.stub` stripped."""
+    """The task's file runs the command: green, every task once."""
     as_mise = task_run(TASK)
     done = subprocess.run(
         as_mise.argv,
@@ -191,14 +240,23 @@ def test_the_task_assembles_a_new_stub_with_no_table_change(
         env=planted.env | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(done.returncode, 0, done.stdout + done.stderr)
     same(done.stdout.splitlines()[-1], GREEN)
     same(planted.ran(), [*FIXERS, *GATES])
+
+
+def test_each_stub_lands_at_its_path(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A new stub lands two directories down, `.stub` stripped; none declined."""
+    planted.enter(monkeypatch)
+    same(run(capfd, [])[0], 0)
     listed = planted.logged()[0]["tracked"]
     assert decoded.is_strings(listed)
-    assert "docs/new-guide.md" in listed
+    assert "docs/guides/new-guide.md" in listed
     assert NEW not in listed
     assert {".github/CODEOWNERS", "mise-tasks/test", "biome.json"} <= set(listed)
     assert not {"REUSE.toml.stub", "REUSE.toml", "README.md"} & set(listed)
@@ -217,11 +275,20 @@ def test_the_green_run_reports_and_pins_the_belt(
     same(out.splitlines(), report)
     same(err, "", "mise's own words on a listing are not the run's")
     same(planted.ran(), [*FIXERS, *GATES])
+    belt = str(planted.tree / "mise/config.toml")
     first = planted.logged()[0]
-    same(first["belt"], str(planted.tree / "mise/config.toml"))
+    same(first["belt"], belt)
     trusted = first["trusted"]
+    cwd = first["cwd"]
     assert isinstance(trusted, str)
+    assert isinstance(cwd, str)
+    same(Path(trusted).resolve(), Path(cwd))
     assert not Path(trusted).exists(), "the scratch tree outlives the run"
+    same(planted.listed(), [{"cwd": cwd, "belt": belt}])
+    same(first["branch"], "main")
+    probe = f"{scaffold_assembly.NAME} <{scaffold_assembly.EMAIL}>"
+    same(first["author"], f"{probe}, {probe}")
+    assert first["node_modules"] is True
 
 
 def test_the_probe_files_are_tracked(
@@ -230,24 +297,28 @@ def test_the_probe_files_are_tracked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The probe's own files are committed with the stubs, nothing more."""
-    planted.enter(monkeypatch)
-    same(run(capfd, [])[0], 0)
-    listed = planted.logged()[0]["tracked"]
-    assert decoded.is_strings(listed)
     probe = {
-        "LICENSE",
-        "package.json",
-        "stryker.config.json",
-        ".coverage-floor",
-        ".github/workflows/ci.yml",
-        "src/ts/helper.ts",
-        "src/ts/index.ts",
-        "src/mts/helper.mts",
-        "src/mts/index.mts",
+        "LICENSE": (planted.tree / "LICENSE").read_text(),
+        "package.json": scaffold_assembly.PACKAGE_JSON,
+        "stryker.config.json": "{}\n",
+        ".coverage-floor": "90\n",
+        ".github/workflows/ci.yml": (
+            planted.tree / "workflow-templates/ci.yml"
+        ).read_text(),
+        "src/ts/helper.ts": scaffold_assembly.HELPER,
+        "src/ts/index.ts": scaffold_assembly.INDEX,
+        "src/mts/helper.mts": scaffold_assembly.HELPER,
+        "src/mts/index.mts": scaffold_assembly.INDEX,
     }
-    assert probe <= set(listed)
+    planted.enter(monkeypatch, STUB_PROBE=" ".join(probe))
+    same(run(capfd, [])[0], 0)
+    first = planted.logged()[0]
+    listed = first["tracked"]
+    assert decoded.is_strings(listed)
+    assert set(probe) <= set(listed)
     stubs = tracked.tracked("scaffold/", root=planted.tree)
     same(len(listed), len(probe) + len(stubs) - len(DECLINED))
+    same(first["probe"], dict[str, object](probe))
 
 
 def test_an_inherited_git_dir_is_scrubbed(
@@ -268,10 +339,9 @@ def test_an_inherited_git_dir_is_scrubbed(
     assert "package.json" in listed
     # The planted canon was tracked, never committed: still no commit.
     head = subprocess.run(
-        [GIT, "-C", str(planted.tree), "rev-parse", "-q", "--verify", "HEAD"],
+        ["git", "-C", str(planted.tree), "rev-parse", "-q", "--verify", "HEAD"],
         env=support.environment(),
         capture_output=True,
-        check=False,
     )
     same(head.returncode, 1)
 
@@ -281,11 +351,11 @@ def test_the_task_skips_with_no_tracked_scaffold(
 ) -> None:
     """The task's file: no tracked scaffold/ is not the canon, a skip."""
     (tmp_path / "scaffold").mkdir()
-    (tmp_path / "scaffold/untracked.md").write_text("x\n", encoding="utf-8")
-    (tmp_path / "README.md").write_text("x\n", encoding="utf-8")
+    (tmp_path / "scaffold/untracked.md").write_text("x\n")
+    (tmp_path / "README.md").write_text("x\n")
     track(tmp_path)
     subprocess.run(
-        [GIT, "-C", str(tmp_path), "rm", "-q", "--cached", "scaffold/untracked.md"],
+        ["git", "-C", str(tmp_path), "rm", "-q", "--cached", "scaffold/untracked.md"],
         env=support.environment(),
         check=True,
     )
@@ -296,7 +366,6 @@ def test_the_task_skips_with_no_tracked_scaffold(
         env=support.environment(ORG_PYTHON="false") | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same((done.returncode, done.stdout, done.stderr), (0, f"{SKIPPED}\n", ""))
 
@@ -324,9 +393,7 @@ def test_a_failed_commit_is_red(
 ) -> None:
     """A scratch repository git cannot commit: red, nothing run."""
     git = planted.bin / "git"
-    git.write_text(
-        f'#!/bin/sh\n[ "$1" = commit ] && exit 1\nexec {GIT} "$@"\n', encoding="utf-8"
-    )
+    git.write_text(f'#!/bin/sh\n[ "$1" = commit ] && exit 1\nexec {GIT} "$@"\n')
     git.chmod(0o755)
     planted.enter(monkeypatch)
     monkeypatch.setattr(tracked, "GIT", str(git))
@@ -444,3 +511,35 @@ def test_an_argument_is_a_usage_error(
         "belt scaffold-assembly: error: unrecognized arguments: extra",
     )
     same(planted.ran(), [])
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage line, then what the command does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        scaffold_assembly.main(["--help"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, err), (0, ""))
+    same(
+        out.splitlines()[:3],
+        [
+            "usage: belt scaffold-assembly [-h]",
+            "",
+            "A repository built from scaffold/ survives the org's own gate",
+        ],
+    )
+
+
+def test_the_report_is_flushed_before_the_tasks_run(
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """Every line of the report is out before an inner task starts."""
+    out = flushed()
+    scaffold_assembly.report(3)
+    assert out.getvalue().startswith(
+        f"{TASK}: 3 stub(s) assembled into a scratch repository\n"
+    )
+    same(out.at[-1], out.getvalue())

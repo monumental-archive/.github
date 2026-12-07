@@ -6,9 +6,9 @@ it is a pure function, and it is the part that decides what consumers
 run: two generated schemas in, one upgrade script or one refusal out.
 Every branch of it is reachable with two strings and no container.
 
-WHAT DRIVES WHAT. The generator is `belt upgrade-script`
-(belt/release/pgrx/upgrade_script.py), whose `write` the derivation
-calls; each row calls its `main` in this process.
+WHAT DRIVES WHAT. The generator is belt/release/pgrx/upgrade_script.py,
+whose `write` the derivation (`belt generate-pgrx-upgrade`) calls in
+process; each row calls `write` the same way.
 
 FIXTURES ARE REAL, then mutated where history offers nothing.
 `testdata/lab_pg--0.27.0.sql` and `testdata/lab_pg--0.28.1.sql` are
@@ -49,6 +49,7 @@ of them, the byte-for-byte reproduction among them (#1807).
 """
 
 import itertools
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -66,6 +67,9 @@ TESTDATA = Path(__file__).resolve().parent / "testdata"
 REAL_PREV = (TESTDATA / "lab_pg--0.27.0.sql").read_text()
 REAL_NEW = (TESTDATA / "lab_pg--0.28.1.sql").read_text()
 REAL_DERIVED = (TESTDATA / "lab_pg--0.27.0--0.28.1.sql").read_text()
+# What every derived script opens with: the guard and the provenance,
+# as the real one carries them.
+HEADER = REAL_DERIVED.partition("-- No schema change")[0]
 
 # The guard the loader tolerates: one line, `\quit` after an `\echo`.
 GOOD_GUARD = "\\echo Use ALTER EXTENSION {ext} UPDATE to load this file. \\quit"
@@ -75,15 +79,18 @@ GUARD_COLUMNS = 80
 # 58 fixed characters, so the longest name that fits is 22.
 GUARD_FIXED = len(GOOD_GUARD.format(ext=""))
 LONGEST_NAME_THAT_FITS = GUARD_COLUMNS - GUARD_FIXED
+# The two outcomes a row sees.
+WRITTEN, REFUSED = 0, 1
 
 
 @dataclass(frozen=True)
-class Run:
-    """What one derivation answered."""
+class Derived:
+    """What one derivation answered, and the script it wrote."""
 
     returncode: int
     stdout: str
     stderr: str
+    script: str
 
 
 class Derive(Protocol):
@@ -97,63 +104,90 @@ class Derive(Protocol):
         ext: str = ...,
         versions: tuple[str, str] = ...,
         data: str | None = ...,
-    ) -> list[str]:
+    ) -> Derived:
         """Run derive."""
         ...
 
 
 @fixture
-def derive(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Derive:
-    """Lay out one derivation of an upgrade script from two schema texts.
+def derive(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+) -> Derive:
+    """Run one derivation of an upgrade script from two schema texts.
 
     Returns:
-        A function that writes the schemas, sets the release script's
-        environment and returns the generator's argv.
+        A function that writes the schemas, calls `write` as the
+        derivation does, and returns what it answered and the script it
+        wrote: the empty string where it wrote none.
 
     """
     made = itertools.count()
+    # The name the release step runs it under (#1934).
+    monkeypatch.setattr(sys, "argv", ["generate-pgrx-upgrade"])
+    monkeypatch.delenv("MISE_TASK_NAME", raising=False)
+    monkeypatch.setenv("ORG_FINDINGS", "")
 
-    def lay_out(
+    def run(
         prev: str,
         new: str,
         *,
         ext: str = "lab_pg",
         versions: tuple[str, str] = ("0.27.0", "0.28.1"),
         data: str | None = None,
-    ) -> list[str]:
+    ) -> Derived:
         root = tmp_path / f"derivation{next(made)}"
         root.mkdir()
         (root / "prev.sql").write_text(prev)
         (root / "new.sql").write_text(new)
-        args = [
-            str(root / "prev.sql"),
-            str(root / "new.sql"),
-            str(root / "upgrade.sql"),
-        ]
+        fragment = None
         if data is not None:
-            (root / "next-data.sql").write_text(data)
-            args.append(str(root / "next-data.sql"))
-        prev_v, new_v = versions
-        monkeypatch.setenv("EXT_NAME", ext)
-        monkeypatch.setenv("PREV_V", prev_v)
-        monkeypatch.setenv("NEW_V", new_v)
-        # The name the release step runs it under (#1934).
-        monkeypatch.setenv("MISE_TASK_NAME", "generate-pgrx-upgrade")
-        monkeypatch.setenv("ORG_FINDINGS", "")
-        return args
+            fragment = root / "next-data.sql"
+            fragment.write_text(data)
+        out = root / "upgrade.sql"
+        status = upgrade_script.write(
+            upgrade_script.Release(ext, *versions),
+            root / "prev.sql",
+            root / "new.sql",
+            out,
+            fragment,
+        )
+        script = out.read_text() if out.exists() else ""
+        return Derived(status, *capfd.readouterr(), script)
 
-    return lay_out
+    return run
 
 
-def emitted(args: list[str]) -> str:
-    """Read the script a derivation wrote.
+def refused(*messages: str) -> Derived:
+    """Name a refusal: these findings, each annotated, and no script.
 
     Returns:
-        The emitted script, or the empty string when the generator refused.
+        What the derivation answers.
 
     """
-    out = Path(args[2])
-    return out.read_text(encoding="utf-8") if out.exists() else ""
+    lines = "".join(f"::error::generate-pgrx-upgrade: lab_pg: {m}\n" for m in messages)
+    return Derived(REFUSED, "", lines, "")
+
+
+def stopped(message: str) -> Derived:
+    """Name a derivation stopped by a RefusedError, and no script.
+
+    Returns:
+        What the derivation answers.
+
+    """
+    return Derived(REFUSED, "", f"generate-pgrx-upgrade: {message}\n", "")
+
+
+def written(*lines: str) -> Derived:
+    """Name a script written: the header, then these lines.
+
+    Returns:
+        What the derivation answers.
+
+    """
+    return Derived(WRITTEN, "", "", HEADER + "".join(f"{line}\n" for line in lines))
 
 
 # The DDL deltas, named once. Kept out of the concatenations below
@@ -161,9 +195,13 @@ def emitted(args: list[str]) -> str:
 # construction, and the org suppresses no rule anywhere.
 PAIR_OF_INTS = "CREATE TYPE lab_pair AS (a INT, b INT);\n"
 PAIR_WIDENED = "CREATE TYPE lab_pair AS (a INT, b TEXT);\n"
+# pgrx declares a type's shell before its definition.
+PAIR_SHELL = "CREATE TYPE lab_pair;\n"
 WIDEN_MIGRATION = "ALTER TYPE lab_pair ALTER ATTRIBUTE b TYPE TEXT;"
 SEED_ROW = "INSERT INTO lab_seed VALUES (1);\n"
 ANSWER_COMMENT = "COMMENT ON FUNCTION lab_answer() IS 'the answer';\n"
+# A statement longer than any message quotes.
+LONG_ROW = f"ALTER TABLE lab_seed RENAME TO lab_{'x' * 250};\n"
 
 
 def a_function(name: str, returns: str = "INT /* i32 */", args: str = "") -> str:
@@ -189,71 +227,64 @@ def a_function(name: str, returns: str = "INT /* i32 */", args: str = "") -> str
     )
 
 
+def replaced(name: str, returns: str = "INT /* i32 */", args: str = "") -> str:
+    """Spell `a_function`'s statement as the script creates it.
+
+    Returns:
+        Its CREATE OR REPLACE, as written over its lines.
+
+    """
+    return (
+        f'CREATE OR REPLACE FUNCTION "{name}"({args}) RETURNS {returns}\n'
+        "STRICT\n"
+        "LANGUAGE c /* Rust */\n"
+        f"AS 'MODULE_PATHNAME', '{name}_wrapper';"
+    )
+
+
 # The psql guard must fit 80 columns AND stay one line (#792, #801).
-def test_the_real_derived_script_is_reproduced_byte_for_byte(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
+def test_the_real_derived_script_is_reproduced_byte_for_byte(derive: Derive) -> None:
     """The oracle row: real inputs, real published output.
 
     release-lab v0.28.1 shipped this exact file. If the generator
     stops producing it, something in the emission changed under a
     release path whose output is immutable once tagged.
     """
-    args = derive(REAL_PREV, REAL_NEW)
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert result.returncode == 0, result.stderr
-    assert script == REAL_DERIVED
+    assert derive(REAL_PREV, REAL_NEW) == Derived(WRITTEN, "", "", REAL_DERIVED)
 
 
-def test_the_guard_is_one_line_carrying_both_meta_commands(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
+def test_the_guard_is_one_line_carrying_both_meta_commands(derive: Derive) -> None:
     r"""#801's invariant: only `\echo` lines are ignored by the loader.
 
     A bare `\\quit` on its own line is parsed by the server and
     fails. This is the shape assertion that v1.58.2 would not have
     survived.
     """
-    args = derive(REAL_PREV, REAL_NEW)
-    upgrade_script.main(args)
-    capfd.readouterr()
-    script = emitted(args)
+    script = derive(REAL_PREV, REAL_NEW).script
     first = script.splitlines()[0]
     assert first.startswith("\\echo "), first
     assert "\\quit" in first
     assert "\\quit" not in script.splitlines()[1:]
 
 
-def test_every_emitted_line_fits_the_orgs_eighty_columns(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
+def test_every_emitted_line_fits_the_orgs_eighty_columns(derive: Derive) -> None:
     """The org's derived files meet the org's own rules (#792, ruled (a))."""
-    args = derive(REAL_PREV, REAL_NEW)
-    upgrade_script.main(args)
-    capfd.readouterr()
-    script = emitted(args)
+    script = derive(REAL_PREV, REAL_NEW).script
     too_long = [line for line in script.splitlines() if len(line) > GUARD_COLUMNS]
     assert list[str]() == too_long
 
 
 def test_the_longest_name_that_fits_is_emitted_at_exactly_eighty(
-    capfd: pytest.CaptureFixture[str], derive: Derive
+    derive: Derive,
 ) -> None:
     """The ceiling is a measured boundary, not a rounded one."""
     name = "e" * LONGEST_NAME_THAT_FITS
-    args = derive(REAL_PREV, REAL_NEW, ext=name)
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert result.returncode == 0, result.stderr
-    assert len(script.splitlines()[0]) == GUARD_COLUMNS
+    result = derive(REAL_PREV, REAL_NEW, ext=name)
+    assert result.returncode == WRITTEN, result.stderr
+    assert len(result.script.splitlines()[0]) == GUARD_COLUMNS
 
 
-def test_one_character_more_refuses_with_the_arithmetic(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
+def test_one_character_more_refuses_with_the_arithmetic(derive: Derive) -> None:
     """A name a database would accept but the guard cannot carry.
 
     A PostgreSQL identifier may be 63 bytes, so this is a real
@@ -261,14 +292,12 @@ def test_one_character_more_refuses_with_the_arithmetic(
     later in `lint:sql` with a column count.
     """
     name = "e" * (LONGEST_NAME_THAT_FITS + 1)
-    args = derive(REAL_PREV, REAL_NEW, ext=name)
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert result.returncode == 1
-    assert "the psql guard would exceed 80 columns" in result.stderr
-    assert f"= {GUARD_COLUMNS + 1} > {GUARD_COLUMNS}" in result.stderr
-    assert not script
+    assert derive(REAL_PREV, REAL_NEW, ext=name) == stopped(
+        f"the psql guard would exceed 80 columns: {GUARD_FIXED} + len('{name}')"
+        f" = {GUARD_COLUMNS + 1} > {GUARD_COLUMNS}. The guard must stay one line"
+        " (only \\echo lines are ignored by the extension loader), so shorten"
+        " the extension name or re-shape the guard in this script."
+    )
 
 
 # What the diff of two generated schemas is allowed to become.
@@ -277,187 +306,192 @@ def test_one_character_more_refuses_with_the_arithmetic(
 # named objects are creatable and droppable but not changeable,
 # COMMENT/GRANT/REVOKE are always replayable, and everything else is
 # opaque — fine while identical, underivable otherwise.
-def test_identical_schemas_derive_a_library_only_release(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
+def test_identical_schemas_derive_a_library_only_release(derive: Derive) -> None:
     """No DDL at all is a valid answer, and says which release it was."""
-    args = derive(REAL_PREV, REAL_PREV)
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert result.returncode == 0, result.stderr
-    assert "No schema change between 0.27.0 and 0.28.1" in script
-    assert "CREATE" not in script
-
-
-def test_a_new_function_is_created_replaceably(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
-    """CREATE OR REPLACE, so a re-run over a partial upgrade is safe."""
-    args = derive(REAL_PREV, REAL_PREV + a_function("lab_extra"))
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert result.returncode == 0, result.stderr
-    assert 'CREATE OR REPLACE FUNCTION "lab_extra"()' in script
-
-
-def test_an_unchanged_function_emits_nothing(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
-    """The previous install already ran it; re-emitting it is noise."""
-    args = derive(REAL_PREV, REAL_PREV + a_function("lab_extra"))
-    upgrade_script.main(args)
-    capfd.readouterr()
-    script = emitted(args)
-    assert "lab_answer" not in script
-    assert "lab_version" not in script
-
-
-def test_a_removed_function_is_dropped_by_signature(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
-    """DROP FUNCTION names the identity arguments, never the defaults."""
-    args = derive(
-        REAL_PREV + a_function("lab_extra", args="a INT DEFAULT 1, b TEXT"),
-        REAL_PREV,
+    assert derive(REAL_PREV, REAL_PREV) == written(
+        "-- No schema change between 0.27.0 and 0.28.1: this",
+        "-- release alters only the compiled library.",
     )
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert result.returncode == 0, result.stderr
-    assert 'DROP FUNCTION "lab_extra"(a INT, b TEXT);' in script
-    assert "DEFAULT" not in script
+
+
+def test_a_new_function_is_created_replaceably(derive: Derive) -> None:
+    """CREATE OR REPLACE, so a re-run over a partial upgrade is safe.
+
+    An unchanged function is not emitted: the previous install
+    already ran it.
+    """
+    assert derive(REAL_PREV, REAL_PREV + a_function("lab_extra")) == written(
+        replaced("lab_extra")
+    )
+
+
+def test_a_removed_function_is_dropped_by_signature(derive: Derive) -> None:
+    """DROP FUNCTION names the identity arguments, never the defaults.
+
+    A comma inside a default's own parentheses does not split an
+    argument.
+    """
+    args = "a INT DEFAULT lab_f(lab_g(1), 2), b TEXT"
+    assert derive(REAL_PREV + a_function("lab_extra", args=args), REAL_PREV) == (
+        written('DROP FUNCTION "lab_extra"(a INT, b TEXT);')
+    )
 
 
 def test_a_changed_return_type_is_dropped_before_it_is_recreated(
-    capfd: pytest.CaptureFixture[str], derive: Derive
+    derive: Derive,
 ) -> None:
-    """CREATE OR REPLACE cannot change a return type; Postgres refuses it."""
-    args = derive(
-        REAL_PREV + a_function("lab_extra", returns="INT /* i32 */"),
-        REAL_PREV + a_function("lab_extra", returns="TEXT /* String */"),
+    """CREATE OR REPLACE cannot change a return type; Postgres refuses it.
+
+    The arguments are read to their own closing parenthesis, past a
+    type's.
+    """
+    args = "a NUMERIC(10, 2)"
+    assert derive(
+        REAL_PREV + a_function("lab_extra", returns="INT /* i32 */", args=args),
+        REAL_PREV + a_function("lab_extra", returns="TEXT /* String */", args=args),
+    ) == written(
+        'DROP FUNCTION "lab_extra"(a NUMERIC(10, 2));',
+        replaced("lab_extra", returns="TEXT /* String */", args=args),
     )
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert result.returncode == 0, result.stderr
-    drop = script.index('DROP FUNCTION "lab_extra"()')
-    create = script.index('CREATE OR REPLACE FUNCTION "lab_extra"()')
-    assert drop < create, script
 
 
-def test_drops_come_out_in_reverse_creation_order(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
+def test_a_changed_default_is_replaced_in_place(derive: Derive) -> None:
+    """Only a change between the arguments and LANGUAGE drops the function."""
+    assert derive(
+        REAL_PREV + a_function("lab_extra", args="a INT DEFAULT 1"),
+        REAL_PREV + a_function("lab_extra", args="a INT DEFAULT 2"),
+    ) == written(replaced("lab_extra", args="a INT DEFAULT 2"))
+
+
+def test_the_return_type_is_read_whole_after_the_arguments(derive: Derive) -> None:
+    """`)RETURNS` and `) RETURNS` return the same type: no drop."""
+    unspaced = a_function("lab_extra").replace(") RETURNS", ")RETURNS")
+    assert derive(REAL_PREV + a_function("lab_extra"), REAL_PREV + unspaced) == (
+        written(replaced("lab_extra").replace(") RETURNS", ")RETURNS"))
+    )
+
+
+def test_a_quoted_name_may_hold_a_parenthesis(derive: Derive) -> None:
+    """The arguments open at the first `(`, after the name."""
+    assert derive(REAL_PREV + a_function("lab)x", args="a INT"), REAL_PREV) == (
+        written('DROP FUNCTION "lab)x"(a INT);')
+    )
+
+
+def test_an_unclosed_argument_list_is_refused_by_name(derive: Derive) -> None:
+    """A function whose arguments never close is not guessed at."""
+    rest = f'"lab_extra"({"a INT, " * 40}z INT RETURNS INT'
+    unclosed = f"CREATE FUNCTION {rest};\n"
+    assert derive(REAL_PREV, REAL_PREV + unclosed) == stopped(
+        f"unbalanced parentheses in: {rest[:200]!r}"
+    )
+
+
+def test_drops_come_out_in_reverse_creation_order(derive: Derive) -> None:
     """The closest thing to a correct destroy order two schemas offer."""
     removed = a_function("lab_first") + a_function("lab_second")
-    args = derive(REAL_PREV + removed, REAL_PREV)
-    upgrade_script.main(args)
-    capfd.readouterr()
-    script = emitted(args)
-    assert script.index('DROP FUNCTION "lab_second"') < script.index(
-        'DROP FUNCTION "lab_first"'
-    ), script
+    assert derive(REAL_PREV + removed, REAL_PREV) == written(
+        'DROP FUNCTION "lab_second"();',
+        'DROP FUNCTION "lab_first"();',
+    )
 
 
 def test_a_new_named_object_is_created_and_a_removed_one_dropped(
-    capfd: pytest.CaptureFixture[str], derive: Derive
+    derive: Derive,
 ) -> None:
-    """Named kinds are creatable when new and droppable when gone."""
-    typ = PAIR_OF_INTS
-    args = derive(REAL_PREV, REAL_PREV + typ)
-    status = upgrade_script.main(args)
-    result_added = Run(status, *capfd.readouterr())
-    script_added = emitted(args)
-    args = derive(REAL_PREV + typ, REAL_PREV)
-    status = upgrade_script.main(args)
-    result_gone = Run(status, *capfd.readouterr())
-    script_gone = emitted(args)
-    assert result_added.returncode == 0, result_added.stderr
-    assert "CREATE TYPE lab_pair AS (a INT, b INT);" in script_added
-    assert result_gone.returncode == 0, result_gone.stderr
-    assert "DROP TYPE lab_pair;" in script_gone
+    """Named kinds are creatable when new and droppable when gone.
 
-
-def test_a_changed_named_object_refuses_and_names_the_remedy(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
-    """An in-place change to a TYPE is not derivable from two schemas."""
-    args = derive(REAL_PREV + PAIR_OF_INTS, REAL_PREV + PAIR_WIDENED)
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert result.returncode == 1
-    assert "TYPE lab_pair changed since 0.27.0" in result.stderr
-    assert "sql/next-data.sql" in result.stderr
-    assert not script
-
-
-def test_a_new_opaque_statement_refuses(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
-    """Anything the generator cannot classify must not be guessed at."""
-    args = derive(REAL_PREV, REAL_PREV + SEED_ROW)
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    assert result.returncode == 1
-    assert "new since 0.27.0 and not derivable" in result.stderr
-
-
-def test_a_removed_opaque_statement_refuses(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
-    """Both directions: a disappearing opaque statement is not a drop."""
-    args = derive(REAL_PREV + SEED_ROW, REAL_PREV)
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    assert result.returncode == 1
-    assert "removed since 0.27.0 and not derivable" in result.stderr
-
-
-def test_an_unchanged_opaque_statement_is_fine_and_silent(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
-    """It is already in the installed extension; replaying it is not owed."""
-    opaque = SEED_ROW
-    args = derive(REAL_PREV + opaque, REAL_PREV + opaque)
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert result.returncode == 0, result.stderr
-    assert "INSERT" not in script
-
-
-def test_a_new_comment_is_replayed(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
-    """COMMENT/GRANT/REVOKE are always safe to re-apply."""
-    args = derive(
-        REAL_PREV,
-        REAL_PREV + ANSWER_COMMENT,
+    A type pgrx declares twice, its shell then its definition, is
+    dropped once.
+    """
+    typ = PAIR_SHELL + PAIR_OF_INTS
+    assert derive(REAL_PREV, REAL_PREV + typ) == written(
+        "CREATE TYPE lab_pair;", "CREATE TYPE lab_pair AS (a INT, b INT);"
     )
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert result.returncode == 0, result.stderr
-    assert "COMMENT ON FUNCTION lab_answer() IS 'the answer';" in script
+    assert derive(REAL_PREV + typ, REAL_PREV) == written("DROP TYPE lab_pair;")
 
 
-def test_an_unchanged_comment_is_not_replayed(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
+def test_drops_and_creates_are_two_paragraphs(derive: Derive) -> None:
+    """A blank line between them, and only where there are both."""
+    assert derive(
+        REAL_PREV + PAIR_OF_INTS, REAL_PREV + a_function("lab_extra")
+    ) == written("DROP TYPE lab_pair;", "", replaced("lab_extra"))
+
+
+def test_a_changed_named_object_refuses_and_names_the_remedy(derive: Derive) -> None:
+    """An in-place change to a TYPE is not derivable from two schemas."""
+    assert derive(REAL_PREV + PAIR_OF_INTS, REAL_PREV + PAIR_WIDENED) == refused(
+        "TYPE lab_pair changed since 0.27.0; in-place changes to this kind are"
+        " not derivable — provide the migration in sql/next-data.sql"
+    )
+
+
+def test_a_named_object_without_a_name_is_refused(derive: Derive) -> None:
+    """The name is read, never guessed: the statement is quoted to 200."""
+    nameless = f"CREATE TYPE (a INT{', b INT' * 40});\n"
+    statement = nameless.removesuffix(";\n")
+    assert derive(REAL_PREV, REAL_PREV + nameless) == stopped(
+        f"cannot name TYPE in: {statement[:200]!r}"
+    )
+
+
+def test_a_new_opaque_statement_refuses(derive: Derive) -> None:
+    """Anything the generator cannot classify must not be guessed at.
+
+    Each is named, quoted to 160 characters.
+    """
+    assert derive(REAL_PREV, REAL_PREV + SEED_ROW + LONG_ROW) == refused(
+        "statement new since 0.27.0 and not derivable:"
+        " 'INSERT INTO lab_seed VALUES (1)'",
+        "statement new since 0.27.0 and not derivable:"
+        f" {LONG_ROW.removesuffix(';\n')[:160]!r}",
+    )
+
+
+def test_a_removed_opaque_statement_refuses(derive: Derive) -> None:
+    """Both directions: a disappearing opaque statement is not a drop.
+
+    Quoted normalised, to 160 characters: no comment, one space for
+    each run of white space, no `;`.
+    """
+    row = "INSERT INTO lab_seed\n-- the seed\n  /* one */ VALUES (1);\n"
+    assert derive(REAL_PREV + row + LONG_ROW, REAL_PREV) == refused(
+        "statement removed since 0.27.0 and not derivable:"
+        " 'INSERT INTO lab_seed VALUES (1)'",
+        "statement removed since 0.27.0 and not derivable:"
+        f" {LONG_ROW.removesuffix(';\n')[:160]!r}",
+    )
+
+
+def test_an_unchanged_opaque_statement_is_fine_and_silent(derive: Derive) -> None:
+    """It is already in the installed extension; replaying it is not owed.
+
+    What follows it is still derived.
+    """
+    opaque = SEED_ROW
+    assert derive(
+        REAL_PREV + opaque, REAL_PREV + opaque + a_function("lab_extra")
+    ) == written(replaced("lab_extra"))
+
+
+def test_a_new_comment_is_replayed(derive: Derive) -> None:
+    """COMMENT/GRANT/REVOKE are always safe to re-apply."""
+    assert derive(REAL_PREV, REAL_PREV + ANSWER_COMMENT) == written(
+        "COMMENT ON FUNCTION lab_answer() IS 'the answer';"
+    )
+
+
+def test_an_unchanged_comment_is_not_replayed(derive: Derive) -> None:
     """Replayable is not the same as replayed: identical means nothing to do."""
     comment = ANSWER_COMMENT
-    args = derive(REAL_PREV + comment, REAL_PREV + comment)
-    upgrade_script.main(args)
-    capfd.readouterr()
-    script = emitted(args)
-    assert "COMMENT ON" not in script
+    assert derive(REAL_PREV + comment, REAL_PREV + comment) == written(
+        "-- No schema change between 0.27.0 and 0.28.1: this",
+        "-- release alters only the compiled library.",
+    )
 
 
 def test_a_data_fragment_downgrades_refusals_and_is_folded_in(
-    capfd: pytest.CaptureFixture[str], derive: Derive
+    derive: Derive,
 ) -> None:
     """`sql/next-data.sql` is the author declaring they handled it.
 
@@ -465,29 +499,94 @@ def test_a_data_fragment_downgrades_refusals_and_is_folded_in(
     compares catalogs — but it must stop the generator refusing, and
     the fragment must reach the emitted script.
     """
-    args = derive(
+    result = derive(
         REAL_PREV + PAIR_OF_INTS,
         REAL_PREV + PAIR_WIDENED,
-        data=WIDEN_MIGRATION,
+        data=f"\n{WIDEN_MIGRATION}\n\n",
     )
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert result.returncode == 0, result.stderr
-    assert "::warning::" in result.stderr
-    assert "the round-trip proof decides" in result.stderr
-    assert "ALTER TYPE lab_pair ALTER ATTRIBUTE b TYPE TEXT;" in script
+    assert result == Derived(
+        WRITTEN,
+        "",
+        "::warning::lab_pg: TYPE lab_pair changed since 0.27.0; in-place changes"
+        " to this kind are not derivable — provide the migration in"
+        " sql/next-data.sql — assuming sql/next-data.sql handles it; the"
+        " round-trip proof decides\n",
+        written(
+            "",
+            "-- Authored data migration for this cycle (sql/next-data.sql):",
+            WIDEN_MIGRATION,
+        ).script,
+    )
+
+
+def test_a_fragment_follows_what_was_derived(derive: Derive) -> None:
+    """The derived change first, then the author's, a blank line between."""
+    assert derive(
+        REAL_PREV, REAL_PREV + ANSWER_COMMENT, data=WIDEN_MIGRATION
+    ) == written(
+        "COMMENT ON FUNCTION lab_answer() IS 'the answer';",
+        "",
+        "-- Authored data migration for this cycle (sql/next-data.sql):",
+        WIDEN_MIGRATION,
+    )
+
+
+# How the schemas are read into statements.
+def test_a_dollar_quoted_body_is_one_statement(derive: Derive) -> None:
+    """A `;` inside the quotes ends no statement, under any tag.
+
+    A line's trailing white space after its `;` still ends one.
+    """
+    body = (
+        'CREATE  FUNCTION "lab_plpgsql"() RETURNS INT\n'
+        "LANGUAGE plpgsql AS $body$\n"
+        "BEGIN\n"
+        "  PERFORM $x$ a; $x$;\n"
+        "  RETURN 1;\n"
+        "END\n"
+        "$body$;  \n"
+    )
+    assert derive(REAL_PREV, REAL_PREV + body) == written(
+        body.replace("CREATE  FUNCTION", "CREATE OR REPLACE FUNCTION").rstrip()
+    )
+
+
+def test_leading_comments_are_not_the_statement(derive: Derive) -> None:
+    """Line and block comments before a statement, indented or not, go."""
+    commented = (
+        "-- one\n"
+        "   -- two, indented\n"
+        "/* a banner */CREATE TYPE lab_pair;\n"
+        "-- a schema may end on a comment"
+    )
+    assert derive(REAL_PREV, REAL_PREV + commented) == written("CREATE TYPE lab_pair;")
 
 
 def test_an_unterminated_statement_fails_rather_than_truncating(
-    capfd: pytest.CaptureFixture[str], derive: Derive
+    derive: Derive,
 ) -> None:
-    """A schema the splitter cannot finish reading is not a smaller schema."""
-    args = derive(REAL_PREV, REAL_PREV + PAIR_OF_INTS.replace(";\n", "\n"))
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    assert result.returncode == 1
-    assert "unterminated statement" in result.stdout + result.stderr
+    """A schema the splitter cannot finish reading is not a smaller schema.
+
+    The message quotes its first line, to 200 characters.
+    """
+    first = LONG_ROW.removesuffix(";\n")
+    assert derive(REAL_PREV, f"{first}\n-- unended\n") == stopped(
+        f"unterminated statement in generated schema: {first[:200]!r}"
+    )
+
+
+def test_a_block_comment_does_not_close_on_its_own_opener(derive: Derive) -> None:
+    """`/*/` opens a comment; PostgreSQL rereads none of `/*` as `*/`."""
+    commented = "/*/ a banner */CREATE TYPE lab_pair;\n"
+    assert derive(REAL_PREV, REAL_PREV + commented) == written("CREATE TYPE lab_pair;")
+
+
+def test_an_unterminated_block_comment_fails_by_name(derive: Derive) -> None:
+    """A comment that never closes hides no statement: quoted to 200."""
+    comment = f"/* {'x' * 250};\n"
+    assert derive(REAL_PREV, REAL_PREV + comment) == stopped(
+        f"unterminated block comment: {comment.strip()[:200]!r}"
+    )
 
 
 FLOOR_SQL = CANON / "release" / "pgrx" / "floor.sql.in"
@@ -549,43 +648,12 @@ A_CANDIDATE_CARRYING_THE_BLOCK_IS_REFUSED_NOT_DIFFED_ROWS = [
 # A previous release's shipped schema begins with it; the candidate,
 # a package build, never does. Dropped from the previous schema as its
 # one leading statement, refused anywhere else, in either schema.
-def test_a_leading_block_derives_what_the_bare_pair_derives(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
+def test_a_leading_block_derives_what_the_bare_pair_derives(derive: Derive) -> None:
     """The block changes nothing: the real oracle pair, and a delta."""
-    news = (REAL_NEW, REAL_NEW + a_function("lab_extra"))
-    for new in news:
-        args = derive(REAL_PREV, new)
-        status = upgrade_script.main(args)
-        bare = Run(status, *capfd.readouterr())
-        bare_script = emitted(args)
-        args = derive(floor_block() + REAL_PREV, new)
-        status = upgrade_script.main(args)
-        floored = Run(status, *capfd.readouterr())
-        floored_script = emitted(args)
-        assert floored.returncode == 0, floored.stderr
-        assert (bare.returncode, bare.stderr, bare_script) == (
-            floored.returncode,
-            floored.stderr,
-            floored_script,
-        )
-    args = derive(floor_block() + REAL_PREV, REAL_NEW)
-    upgrade_script.main(args)
-    capfd.readouterr()
-    script = emitted(args)
-    assert script == REAL_DERIVED
-
-
-def test_without_the_block_nothing_changes(
-    capfd: pytest.CaptureFixture[str], derive: Derive
-) -> None:
-    """A previous release from before #1274 derives as it always did."""
-    args = derive(REAL_PREV, REAL_NEW)
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert (result.returncode, result.stderr) == (0, "")
-    assert script == REAL_DERIVED
+    for new in (REAL_NEW, REAL_NEW + a_function("lab_extra")):
+        bare = derive(REAL_PREV, new)
+        assert bare.returncode == WRITTEN, bare.stderr
+        assert derive(floor_block() + REAL_PREV, new) == bare
 
 
 @pytest.mark.parametrize(
@@ -596,17 +664,10 @@ def test_without_the_block_nothing_changes(
     ],
 )
 def test_the_tag_anywhere_else_is_refused_by_name(
-    prev: str,
-    new: str,
-    capfd: pytest.CaptureFixture[str],
-    derive: Derive,
+    prev: str, new: str, derive: Derive
 ) -> None:
     """A block that is not the one leading statement is never stripped."""
-    args = derive(prev, new)
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert (result.returncode, result.stderr, script) == (1, PREV_REFUSED, "")
+    assert derive(prev, new) == Derived(REFUSED, "", PREV_REFUSED, "")
 
 
 @pytest.mark.parametrize(
@@ -617,14 +678,7 @@ def test_the_tag_anywhere_else_is_refused_by_name(
     ],
 )
 def test_a_candidate_carrying_the_block_is_refused_not_diffed(
-    prev: str,
-    new: str,
-    capfd: pytest.CaptureFixture[str],
-    derive: Derive,
+    prev: str, new: str, derive: Derive
 ) -> None:
     """The candidate is a package build; the block there is a defect."""
-    args = derive(prev, new)
-    status = upgrade_script.main(args)
-    result = Run(status, *capfd.readouterr())
-    script = emitted(args)
-    assert (result.returncode, result.stderr, script) == (1, NEW_REFUSED, "")
+    assert derive(prev, new) == Derived(REFUSED, "", NEW_REFUSED, "")

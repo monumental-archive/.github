@@ -91,7 +91,7 @@ class Planted:
         """
         out, err = said
         plan = self.work / "plan" / "plan.json"
-        return Run(status, out, err, plan.read_text("utf-8") if plan.exists() else None)
+        return Run(status, out, err, plan.read_text() if plan.exists() else None)
 
 
 class Plant(Protocol):
@@ -157,7 +157,7 @@ def test_the_shipped_step_calls_the_helper() -> None:
 
 def test_the_step_states_its_prefix_and_its_marker() -> None:
     """belt/plan_producers.py joins the marker to PLAN_DOC_PREFIX."""
-    declared, _ = plan_producers.markers(WORKFLOW.read_text("utf-8"))
+    declared, _ = plan_producers.markers(WORKFLOW.read_text())
     assert ("pgrx-extension", "sbom-pgrx-") in declared
     env = decoded.as_object(step()["env"], "env")
     assert env["PLAN_DOC_PREFIX"] == "sbom-pgrx-"
@@ -176,6 +176,41 @@ def test_the_cell_plan_is_the_shells_bytes(
     assert (
         run.stdout
         == "::notice::plans inventory sbom-pgrx-pg_edtf-pg16 for package pg_edtf\n"
+    )
+
+
+def test_a_plan_directory_already_there_is_written_into(
+    plant: Plant, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A tree that already holds plan/ gets its plan.json there."""
+    planted = plant()
+    (planted.work / "plan").mkdir()
+    status = inventory_plan.main(["crate", "16"])
+    run = planted.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.plan == GOLDEN
+
+
+def test_help_names_the_command_and_its_arguments(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help prints the usage, what the command does and each argument."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as exited:
+        inventory_plan.main(["--help"])
+    assert exited.value.code == 0
+    assert capfd.readouterr().out == (
+        "usage: belt inventory-plan [-h] CRATE_DIR MAJOR\n"
+        "\n"
+        "Run the step\n"
+        "\n"
+        "positional arguments:\n"
+        "  CRATE_DIR\n"
+        "  MAJOR\n"
+        "\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n"
     )
 
 
@@ -201,6 +236,19 @@ def assert_refused(run: Run, want: str) -> None:
 def test_no_prefix_is_refused(plant: Plant, capfd: pytest.CaptureFixture[str]) -> None:
     """The class's prefix names the document; the leg never invents one."""
     planted = plant(prefix=None)
+    status = inventory_plan.main(["crate", "16"])
+    run = planted.ran(status, capfd.readouterr())
+    assert_refused(
+        run,
+        "PLAN_DOC_PREFIX is unset — the class's planned prefix names the document",
+    )
+
+
+def test_an_empty_prefix_is_refused(
+    plant: Plant, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A prefix stated empty names no document either."""
+    planted = plant(prefix="")
     status = inventory_plan.main(["crate", "16"])
     run = planted.ran(status, capfd.readouterr())
     assert_refused(
@@ -261,6 +309,19 @@ def test_a_nameless_package_is_refused(
 ) -> None:
     """A [package] table with no name."""
     planted = plant(manifest='[package]\nversion = "1.0.0"\n')
+    status = inventory_plan.main(["crate", "16"])
+    run = planted.ran(status, capfd.readouterr())
+    assert_refused(
+        run,
+        "crate/Cargo.toml names no package — a cell plans the crate it built",
+    )
+
+
+def test_an_empty_package_name_is_refused(
+    plant: Plant, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`name = ""` names no crate."""
+    planted = plant(manifest='[package]\nname = ""\n')
     status = inventory_plan.main(["crate", "16"])
     run = planted.ran(status, capfd.readouterr())
     assert_refused(

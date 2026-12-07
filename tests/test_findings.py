@@ -30,7 +30,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -100,7 +99,7 @@ class Writer:
         """
         if self.bash is not None:
             argv = [self.bash, str(Path.cwd() / self.script), entry, *args]
-            return subprocess.run(argv, check=False).returncode
+            return subprocess.run(argv).returncode
         subject, message, *detail = args
         self.drawn.clear()
         findings.finding(subject, message, detail, annotate=entry == "annotated")
@@ -124,11 +123,11 @@ def _as_a_task(
     """
     for name in list(os.environ):
         monkeypatch.delenv(name)
-    for name, value in env(PYTHONUTF8="1").items():
+    for name, value in env().items():
         if name not in {"MISE_TASK_NAME", "ORG_FINDINGS"}:
             monkeypatch.setenv(name, value)
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "reporter.sh").write_text(SHELL_REPORTER, encoding="utf-8")
+    (tmp_path / "reporter.sh").write_text(SHELL_REPORTER)
     monkeypatch.setattr(sys, "argv", [str(tmp_path / "reporter.py")])
 
 
@@ -157,7 +156,7 @@ def records(file: Path) -> list[dict[str, object]]:
     """
     return [
         decoded.as_object(decoded.load_json(line), "a record")
-        for line in file.read_text(encoding="utf-8").splitlines()
+        for line in file.read_bytes().splitlines()
     ]
 
 
@@ -237,7 +236,7 @@ def test_a_finding_is_printed_and_recorded(
         }
     ]
     assert records(recording) == expected
-    assert recording.read_text(encoding="utf-8").count("\n") == 1
+    assert recording.read_text().count("\n") == 1
 
 
 @pytest.mark.parametrize(
@@ -277,7 +276,7 @@ def test_a_failed_append_is_said_and_is_not_fatal(
 ) -> None:
     """A path under a file: printed, one more line names it, status 0."""
     blocker = tmp_path / "a-file"
-    blocker.write_text("", encoding="utf-8")
+    blocker.touch()
     target = blocker / "out" / "job.jsonl"
     monkeypatch.setenv("MISE_TASK_NAME", "lint:demo")
     monkeypatch.setenv("ORG_FINDINGS", str(target))
@@ -489,29 +488,28 @@ def test_an_empty_path_still_loads_the_writer(env: support.Env) -> None:
                 text=True,
                 env=env(PATH=""),
                 cwd=cwd,
-                check=False,
             )
             assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 
 # A lone surrogate is recorded as its backslash escape (#1984).
 def test_a_lone_surrogate_is_recorded_as_printed(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exit 0, one record json.loads reads, the stderr line the same text."""
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        file = root / "out" / "job.jsonl"
-        monkeypatch.setenv("MISE_TASK_NAME", "t")
-        monkeypatch.setenv("ORG_FINDINGS", str(file))
-        findings.finding(os.fsdecode(b"bad\xffname"), "x\ud800y")
-        out, err = capfd.readouterr()
-        lines = file.read_text(encoding="utf-8").splitlines()
-        assert len(lines) == 1
-        got = decoded.as_object(decoded.load_json(lines[0]), "a record")
-        assert got["message"] == "x\\ud800y"
-        assert got["subject"] == "bad\\udcffname"
-        assert (out, err) == ("", "t: bad\\udcffname: x\\ud800y\n")
+    file = tmp_path / "out" / "job.jsonl"
+    monkeypatch.setenv("MISE_TASK_NAME", "t")
+    monkeypatch.setenv("ORG_FINDINGS", str(file))
+    findings.finding(os.fsdecode(b"bad\xffname"), "x\ud800y")
+    out, err = capfd.readouterr()
+    lines = file.read_bytes().splitlines()
+    assert len(lines) == 1
+    got = decoded.as_object(decoded.load_json(lines[0]), "a record")
+    assert got["message"] == "x\\ud800y"
+    assert got["subject"] == "bad\\udcffname"
+    assert (out, err) == ("", "t: bad\\udcffname: x\\ud800y\n")
 
 
 def test_a_character_beyond_ascii_is_recorded_as_itself(
@@ -519,7 +517,7 @@ def test_a_character_beyond_ascii_is_recorded_as_itself(
 ) -> None:
     """The record holds `naïve ✓` as printed, never as its JSON escape."""
     assert writer.report("plain", "", AWKWARD) == 0
-    assert "naïve ✓" in recording.read_text(encoding="utf-8")
+    assert "naïve ✓" in recording.read_text()
 
 
 def test_a_runner_command_opener_mid_line_is_escaped(

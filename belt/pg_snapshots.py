@@ -13,23 +13,20 @@ features. The snapshot is `schema.snapshot.sql` beside that extension's
 Cargo.toml. Never a filename match: a hand-written `schema.snapshot.sql`
 anywhere else is the repository's own SQL and stays linted.
 
-`belt pg-snapshots` prints one record per extension, tab-separated, no
-field ever empty:
-
-    <snapshot path> <package name> <highest declared major> <crate dir>
-
-Nothing at all when no Cargo.toml is tracked or no member is an
-extension; the caller says which of those it was. Exit 1 on a finding
-(cargo missing, an extension with no directory, a document that names
-no workspace), cargo's status when `cargo metadata` fails: a red
-derivation must never read as a workspace with no extension.
+`derive` gives one Snapshot per extension: the snapshot's path, the
+package's name, its highest declared major and the crate's directory.
+None at all when no Cargo.toml is tracked or no member is an
+extension; the caller says which of those it was. Status 1 on a
+finding (cargo missing, an extension with no directory); a failed
+`cargo metadata`, or a document that names no workspace, ends the
+command at the launcher with its own status (#2444): a red derivation
+must never read as a workspace with no extension.
 
 Stdlib only.
 """
 
 from __future__ import annotations
 
-import argparse
 import shutil
 from dataclasses import dataclass
 
@@ -96,20 +93,3 @@ def derive() -> tuple[int, list[Snapshot]]:
             )
         )
     return 0, owned
-
-
-def main(argv: list[str]) -> int:
-    """Print the snapshots the belt owns, one record each.
-
-    Returns:
-        0, or the derivation's red status.
-
-    """
-    argparse.ArgumentParser(
-        prog="belt pg-snapshots",
-        description="the pg-schema snapshots the belt owns",
-    ).parse_args(argv)
-    status, owned = derive()
-    for each in owned:
-        print(f"{each.path}\t{each.name}\t{each.major}\t{each.dir}")
-    return status

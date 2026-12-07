@@ -1,6 +1,6 @@
 """inventory_plan.py, one pgrx cell's inventory plan, on any manifest.
 
-The properties of `test_pgrx_inventory_plan.py`'s fixed rows (#1556),
+The properties of `test_inventory_plan.py`'s fixed rows (#1556),
 over generated crate manifests, majors and document prefixes:
 
 - V: the plan keeps the crate's own package name — the identity the
@@ -92,16 +92,16 @@ def test_prefix_moves_only_the_document(
     """Package and artifact equal under both; doc is prefix + artifact."""
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "Cargo.toml").write_text(
-            f"[package]\nname = {toml_value(crate)}\n", "utf-8"
+            f"[package]\nname = {toml_value(crate)}\n"
         )
-        plans = [inventory.plan(Path(tmp), major, p) for p in (one, other)]
-    for prefix, (entry,) in zip((one, other), plans, strict=True):
+        entries = [inventory.cell(Path(tmp), major, p).entry() for p in (one, other)]
+    for prefix, entry in zip((one, other), entries, strict=True):
         params = decoded.as_object(entry["params"], "params")
         assert params["cargoPackage"] == crate
         assert entry["artifact"] == f"{crate}-pg{major}"
         assert entry["doc"] == f"{prefix}{crate}-pg{major}"
     undocumented: list[dict[str, object]] = [
-        {k: v for k, v in plan[0].items() if k != "doc"} for plan in plans
+        {k: v for k, v in entry.items() if k != "doc"} for entry in entries
     ]
     assert undocumented[0] == undocumented[1]
 
@@ -124,7 +124,7 @@ def test_plans_or_refuses(package: object, major: str) -> None:
     ):
         (Path(tmp) / "crate").mkdir()
         manifest = f"package = {toml_value(package)}\n"
-        (Path(tmp) / "crate" / "Cargo.toml").write_text(manifest, "utf-8")
+        (Path(tmp) / "crate" / "Cargo.toml").write_text(manifest)
         # A run outside mise, recording nothing (#1934): named by its file.
         patched.setenv("MISE_TASK_NAME", "")
         patched.setenv("ORG_FINDINGS", "")
@@ -133,9 +133,7 @@ def test_plans_or_refuses(package: object, major: str) -> None:
         patched.chdir(tmp)
         code = inventory.main(["crate", major])
         written = Path(tmp) / "plan" / "plan.json"
-        plan = (
-            decoded.load_json(written.read_text("utf-8")) if written.is_file() else None
-        )
+        plan = decoded.load_json(written.read_bytes()) if written.is_file() else None
     out = said.getvalue()
     if code == 0:
         assert isinstance(plan, list)

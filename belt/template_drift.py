@@ -15,10 +15,10 @@ task's comment in mise/config.toml has the reasons; this is its logic
   post-release window: a release cannot pin itself (#227), so for 24
   hours after the first release tag newer than the pin's own the lag
   is reported and passes (#290 finding 4). The clock starts at that
-  EARLIEST newer tag (#310 finding 1), so a burst of releases is one
-  short staleness and a week-old lag stays red. A pin on the newest tag
-  measures from its own tag, as the shell's `getline` past the last
-  line did.
+  EARLIEST newer tag in git's version order (#310 finding 1), so a burst
+  of releases is one short staleness and a week-old lag stays red. A pin
+  on the newest tag measures from its own tag, as the shell's `getline`
+  past the last line did.
 
 Usage:
   belt template-drift OWNER/REPO TEMPLATE...
@@ -34,25 +34,21 @@ from __future__ import annotations
 
 import argparse
 import re
-import shutil
 import subprocess
 import time
 from pathlib import Path
 
 from belt import findings, typed_std
 from belt.arguments import repository
+from belt.template_pins import read
 
-GIT = shutil.which("git") or "git"
 EXIT_RED = 1
 EXIT_ERROR = 2
-# The canon and at least one template.
+# The post-release window (#290) and an hour, in seconds.
 GRACE = 86400
 HOUR = 3600
 PATHS = (".github/workflows/", "mise/")
 HEX = re.compile(r"[0-9a-f]{40}")
-# sort -V's order on the tags this repository cuts: digit runs compare
-# as numbers, everything else as text.
-RUNS = re.compile(r"\d+|\D+")
 
 
 class GitError(RuntimeError):
@@ -69,28 +65,11 @@ def git(*args: str) -> str:
         GitError: git exited non-zero.
 
     """
-    done = subprocess.run([GIT, *args], capture_output=True, text=True, check=False)
+    done = subprocess.run(["git", *args], capture_output=True, text=True)
     if done.returncode != 0:
         msg = f"git {' '.join(args)} failed ({done.returncode}): {done.stderr.strip()}"
         raise GitError(msg)
     return done.stdout
-
-
-def read(path: Path) -> str:
-    """Read a template as UTF-8, strictly.
-
-    Returns:
-        Its text.
-
-    Raises:
-        ValueError: the file cannot be read or is not UTF-8.
-
-    """
-    try:
-        return path.read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"{path}: cannot be read as UTF-8: {err}"
-        raise ValueError(msg) from err
 
 
 def pinned(texts: list[str], canon: str) -> list[str]:
@@ -110,45 +89,17 @@ def pinned(texts: list[str], canon: str) -> list[str]:
     return sorted(shas)
 
 
-def version_key(tag: str) -> list[tuple[int, int, str]]:
-    """Order a tag as `sort -V` does for `v<major>.<minor>.<patch>` names.
-
-    Returns:
-        Its runs, a digit run by number and any other run by text.
-
-    """
-    key: list[tuple[int, int, str]] = []
-    for found in RUNS.finditer(tag):
-        run = typed_std.required(found)
-        key.append((0, int(run), "") if run.isdecimal() else (1, 0, run))
-    return key
-
-
 def successor(pin_tag: str) -> str:
-    """Name the release tag after the pin's, in version order.
+    """Name the release tag after the pin's, in git's version order.
 
     Returns:
         The next tag; the pin's own when it is the newest (awk's
-        `getline` at the end leaves the line as it was); "" when the pin
-        names no tag.
+        `getline` at the end leaves the line as it was).
 
     """
-    if not pin_tag:
-        return ""
-    tags = sorted(git("tag", "--list", "v[0-9]*").split(), key=version_key)
+    tags = git("tag", "--list", "v[0-9]*", "--sort=version:refname").split()
     at = tags.index(pin_tag)
     return tags[at + 1] if at + 1 < len(tags) else pin_tag
-
-
-def hours(age: int) -> int:
-    """Whole hours in an age, truncated toward zero as bash's `/` is.
-
-    Returns:
-        The hours.
-
-    """
-    whole = abs(age) // HOUR
-    return whole if age >= 0 else -whole
 
 
 def in_window(sha: str, now: int) -> bool:
@@ -158,17 +109,18 @@ def in_window(sha: str, now: int) -> bool:
         True when it is, after printing the report.
 
     """
-    first = git("tag", "--points-at", sha, "--list", "v[0-9]*").split()
-    pin_tag = first[0] if first else ""
-    succ_tag = successor(pin_tag)
-    if not pin_tag or not succ_tag:
+    tags = git("tag", "--points-at", sha, "v[0-9]*").split()
+    if not tags:
         return False
-    age = now - int(git("log", "-1", "--format=%ct", succ_tag).strip())
+    pin_tag = tags[0]
+    succ_tag = successor(pin_tag)
+    age = now - int(git("log", "-1", "--format=%ct", succ_tag))
     if age >= GRACE:
         return False
+    # Whole hours, truncated toward zero as bash's `/` is.
     print(
         f"audit:template-pins: post-release window — pin at {pin_tag},"
-        f" stale for {hours(age)}h (since {succ_tag})"
+        f" stale for {int(age / HOUR)}h (since {succ_tag})"
     )
     print("  the lag is structural (#227); Renovate's chore(canon) bump")
     print("  closes it. Red only past the 24h grace (#290, #310).")
@@ -184,9 +136,7 @@ def audit(sha: str, now: int) -> int:
 
     """
     if subprocess.run(
-        [GIT, "cat-file", "-e", f"{sha}^{{commit}}"],
-        capture_output=True,
-        check=False,
+        ["git", "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True
     ).returncode:
         findings.finding(
             "", f"pinned SHA {sha[:8]} not in local history (shallow clone?)"
@@ -233,7 +183,10 @@ def main(argv: list[str], now: int | None = None) -> int:
     )
     parser.add_argument("canon", type=repository, metavar="OWNER/REPO")
     parser.add_argument("templates", nargs="+", metavar="TEMPLATE")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
     texts: list[str] = []
     unread = False
     for name in args.templates:

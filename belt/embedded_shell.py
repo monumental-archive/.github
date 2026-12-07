@@ -1110,7 +1110,7 @@ def scan(source: str) -> Scanned:
     """
     out: list[str] = []
     comments: list[int] = []
-    quote = ""  # pragma: no mutate -- None is falsy too; compared once set
+    quote: str | None = None
     comment = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     chars = enumerate(source)
     for index, char in chars:
@@ -1119,13 +1119,13 @@ def scan(source: str) -> Scanned:
             out.append(char)
         elif comment:
             out.append(" ")
-        elif quote:
+        elif quote is not None:
             # A backslash escapes inside "…" and is literal inside '…'.
             if quote == '"' and char == "\\" and index + 1 < len(source):
                 out.append(" ")
                 next(chars)
             elif char == quote:
-                quote = ""  # pragma: no mutate -- None is falsy too; compared once set
+                quote = None
             out.append(" ")
         elif char in {"'", '"'}:
             quote = char

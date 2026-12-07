@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
+import http.client
 import itertools
 import json
 import os
@@ -47,6 +49,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
 RDM = "application/vnd.inveniordm.v1+json"
+JSON = "application/json"
 # curl's transient set, which `--retry` without `--retry-all-errors`
 # retries: a read whose 404 is an answer (the licence vocabulary).
 TRANSIENT = frozenset({408, 429, 500, 502, 503, 504, 522, 524})
@@ -134,6 +137,16 @@ def an_object(value: object, where: str) -> dict[str, object]:
         raise RefusedError(str(e)) from None
 
 
+def loaded_object(raw: bytes, what: str) -> dict[str, object]:
+    """Decode an answer that is one object, or refuse it by name.
+
+    Returns:
+        The object.
+
+    """
+    return an_object(loaded(raw, what), what)
+
+
 def a_string(value: object, where: str) -> str:
     """Narrow an answer's value to a string, or refuse it by name.
 
@@ -166,6 +179,16 @@ def a_list(value: object, where: str) -> list[object]:
         raise RefusedError(str(e)) from None
 
 
+def nonempty(value: object) -> str | None:
+    """Read a field Zenodo answered that the step reports as text.
+
+    Returns:
+        The string, or None when the field is absent, empty or not one.
+
+    """
+    return value if isinstance(value, str) and value else None
+
+
 def rendered(value: object) -> str:
     """Render an id as the step always has: a string as is, else compact.
 
@@ -188,7 +211,7 @@ class Deposition:
     files: list[str]
 
 
-def deposition(value: object, what: str) -> Deposition:
+def deposition(raw: bytes, what: str) -> Deposition:
     """Read a deposition Zenodo answered.
 
     Returns:
@@ -198,7 +221,7 @@ def deposition(value: object, what: str) -> Deposition:
         RefusedError: not that shape, naming `what` and the field.
 
     """
-    dep = an_object(value, what)
+    dep = loaded_object(raw, what)
     links = an_object(dep.get("links"), f"{what}'s links")
     files: list[str] = []
     for item in a_list(dep.get("files") or [], f"{what}'s files"):
@@ -240,18 +263,14 @@ def rights_ids(value: object, where: str) -> str:
     return compact(ids)
 
 
-@dataclass(frozen=True)
-class Listed:
-    """A deposition listing's entry, as the title guard reads it."""
+class Latest(NamedTuple):
+    """The state oracle's answer: the concept's latest published version."""
 
-    # The title; None where it is not a string, which no repo's name equals.
-    title: str | None
-    submitted: bool
-
-
-def pause(seconds: float) -> None:
-    """Wait between retries; one seam, so the tests run without waiting."""
-    time.sleep(seconds)
+    # The record's `doi` as it said it, read where the step reports it.
+    doi: object
+    concept: str
+    recid: str
+    version: str
 
 
 def compact(value: object) -> str:
@@ -291,9 +310,7 @@ def read_citation(text: str) -> Citation:
     """
     lines = text.splitlines()
     creators = []
-    # Each line beside the next, the last beside nothing; an empty file
-    # has no pairs (zip's strict length check refused it, #1556).
-    for here, after in itertools.pairwise([*lines, ""]):
+    for here, after in itertools.pairwise(lines):
         family, given = FAMILY.match(here), GIVEN.match(after)
         if family and given:
             creators.append(f"{family.group(1)}, {given.group(1)}")
@@ -305,13 +322,13 @@ def read_citation(text: str) -> Citation:
         ),
         "",
     )
-    concept = ""
-    seen = False
-    for line in lines:
-        seen = seen or line.startswith("identifiers:")
-        if seen and "value:" in line:
-            concept = line.split()[-1]
-            break
+    identifiers = itertools.dropwhile(
+        lambda line: not line.startswith("identifiers:"), lines
+    )
+    concept = next(
+        (line.split()[-1] for line in identifiers if "value:" in line),
+        "",
+    )
     return Citation(creators, licence, concept)
 
 
@@ -385,9 +402,10 @@ class Ask(NamedTuple):
 
     method: str
     url: str
-    auth: bool
+    auth: bool = False
     body: bytes | None = None
-    headers: Mapping[str, str] | None = None
+    accept: str | None = None
+    content_type: str | None = None
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -401,21 +419,22 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 @dataclass
 class Zenodo:
-    """The Zenodo client, split by idempotency (#484)."""
+    """The Zenodo client, by verb, each retried as its idempotency allows (#484)."""
 
     base: str
     token: str
     agent: str
-    _authed: urllib.request.OpenerDirector = field(init=False, repr=False)
-    _public: urllib.request.OpenerDirector = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        """Build one opener that never redirects, one that follows."""
-        self._authed = urllib.request.build_opener(_NoRedirect())
-        self._public = urllib.request.build_opener()
+    _authed: urllib.request.OpenerDirector = field(
+        init=False,
+        repr=False,
+        default_factory=lambda: urllib.request.build_opener(_NoRedirect()),
+    )
 
     def _once(self, ask: Ask) -> tuple[int, bytes]:
         """Make one request.
+
+        An authenticated one goes through the opener that never
+        redirects; a public one through urllib's own, which follows.
 
         Returns:
             The status and body, whatever the status.
@@ -425,14 +444,21 @@ class Zenodo:
             RefusedError: what answered is not an HTTP response.
 
         """
-        method, url, auth, body, headers = ask
-        h = {"User-Agent": self.agent, **(headers or {})}
-        if auth:
-            h["Authorization"] = f"Bearer {self.token}"
-        opener = self._authed if auth else self._public
+        bearer = f"Bearer {self.token}" if ask.auth else None
+        offered = {
+            "User-Agent": self.agent,  # pragma: no mutate -- urllib sends a header's name capitalized, whatever case it is given
+            "Authorization": bearer,  # pragma: no mutate -- urllib sends a header's name capitalized, whatever case it is given
+            "Accept": ask.accept,  # pragma: no mutate -- urllib sends a header's name capitalized, whatever case it is given
+            "Content-Type": ask.content_type,  # pragma: no mutate -- urllib sends a header's name capitalized, whatever case it is given
+        }
+        headers = {name: value for name, value in offered.items() if value is not None}
         try:
-            req = typed_std.request(url, data=body, headers=h, method=method)
-            with typed_std.urlopen(req, timeout=TIMEOUT, opener=opener) as resp:
+            req = typed_std.request(
+                ask.url, data=ask.body, headers=headers, method=ask.method
+            )
+            with typed_std.urlopen(
+                req, timeout=TIMEOUT, opener=self._authed if ask.auth else None
+            ) as resp:
                 return resp.status, resp.read()
         except typed_std.NotAResponseError as e:
             raise RefusedError(str(e)) from None
@@ -441,89 +467,99 @@ class Zenodo:
             # socket is left for the collector.
             with e:
                 return e.code, e.read()
-        except (urllib.error.URLError, OSError) as e:
-            reason = e.reason if isinstance(e, urllib.error.URLError) else e
-            raise HttpError(method, url, str(reason)) from e
+        except urllib.error.URLError as e:
+            raise HttpError(ask.method, ask.url, str(e.reason)) from e
+        except (OSError, http.client.HTTPException) as e:
+            raise HttpError(ask.method, ask.url, str(e)) from e
 
-    def _retrying(self, ask: Ask, *, all_errors: bool) -> tuple[int, bytes]:
+    def _retrying(self, ask: Ask, *, transient_only: bool = False) -> tuple[int, bytes]:
         """Make a request, retrying as curl `--retry 5` does.
+
+        Every answer of 400 or above is retried, as
+        `--retry-all-errors` does, unless `transient_only`. The last try
+        answers whatever it gets, and its HttpError is the caller's.
 
         Returns:
             The last status and body.
 
-        Raises:
-            HttpError: no answer at all on the last try.
-
         """
         start = time.monotonic()
-        delay = 1.0
-        attempt = 0
-        while True:
-            last = attempt == RETRIES or time.monotonic() - start >= RETRY_MAX_TIME
-            attempt += 1
+        for retry in range(RETRIES):
+            if time.monotonic() - start >= RETRY_MAX_TIME:
+                break
             try:
                 status, data = self._once(ask)
             except HttpError as e:
-                if last:
-                    raise
                 print(f"retrying after {e}", file=sys.stderr)
             else:
-                retry = (
-                    status >= HTTPStatus.BAD_REQUEST
-                    if all_errors
-                    else status in TRANSIENT
+                again = (
+                    status in TRANSIENT
+                    if transient_only
+                    else status >= HTTPStatus.BAD_REQUEST
                 )
-                if last or not retry:
+                if not again:
                     return status, data
                 print(
                     f"retrying {ask.method} {ask.url}: HTTP {status}", file=sys.stderr
                 )
-            pause(delay)
-            delay *= 2
+            time.sleep(2.0**retry)
+        return self._once(ask)
 
     @staticmethod
-    def _ok(method: str, url: str, status: int, data: bytes) -> bytes:
+    def _body(ask: Ask, status: int, data: bytes) -> bytes:
+        """Take the body of a 2xx answer.
+
+        Returns:
+            The body.
+
+        Raises:
+            HttpError: any other status.
+
+        """
         if not HTTPStatus.OK <= status < HTTPStatus.MULTIPLE_CHOICES:
-            raise HttpError(method, url, f"HTTP {status}")
+            raise HttpError(ask.method, ask.url, f"HTTP {status}")
         return data
 
-    def call(
-        self,
-        method: str,
-        url: str,
-        *,
-        body: bytes | None = None,
-        headers: Mapping[str, str] | None = None,
-    ) -> bytes:
-        """Make an authenticated non-idempotent call (POST/DELETE), once.
+    def get(self, url: str, *, accept: str | None = None) -> bytes:
+        """Make an authenticated read, retrying.
 
         Returns:
             The body of a 2xx answer.
 
         """
-        status, data = self._once(
-            Ask(method, url, auth=True, body=body, headers=headers)
-        )
-        return self._ok(method, url, status, data)
+        ask = Ask("GET", url, auth=True, accept=accept)
+        return self._body(ask, *self._retrying(ask))
 
-    def idem(
-        self,
-        method: str,
-        url: str,
-        *,
-        body: bytes | None = None,
-        headers: Mapping[str, str] | None = None,
+    def put(
+        self, url: str, body: bytes, *, content_type: str, accept: str | None = None
     ) -> bytes:
-        """Make an authenticated idempotent call (GET/PUT), retrying.
+        """Make an authenticated PUT, retrying.
 
         Returns:
             The body of a 2xx answer.
 
         """
-        status, data = self._retrying(
-            Ask(method, url, auth=True, body=body, headers=headers), all_errors=True
+        ask = Ask(
+            "PUT", url, auth=True, body=body, accept=accept, content_type=content_type
         )
-        return self._ok(method, url, status, data)
+        return self._body(ask, *self._retrying(ask))
+
+    def post(
+        self, url: str, body: bytes | None = None, *, content_type: str | None = None
+    ) -> bytes:
+        """Make an authenticated POST, once.
+
+        Returns:
+            The body of a 2xx answer.
+
+        """
+        ask = Ask("POST", url, auth=True, body=body, content_type=content_type)
+        return self._body(ask, *self._once(ask))
+
+    def delete(self, url: str) -> None:
+        """Make an authenticated DELETE, once, and take a 2xx answer."""
+        ask = Ask("DELETE", url, auth=True)
+        self._body(ask, *self._once(ask))
 
     def public(self, url: str, *, accept: str | None = None) -> bytes:
         """PUBLIC read that may REDIRECT, with no token (#316).
@@ -538,11 +574,8 @@ class Zenodo:
             The body of a 2xx answer.
 
         """
-        headers = {"Accept": accept} if accept else None
-        status, data = self._retrying(
-            Ask("GET", url, auth=False, headers=headers), all_errors=True
-        )
-        return self._ok("GET", url, status, data)
+        ask = Ask("GET", url, accept=accept)
+        return self._body(ask, *self._retrying(ask))
 
     def status(self, url: str) -> int:
         """Public read whose 404 is an answer: transient retries only.
@@ -551,7 +584,7 @@ class Zenodo:
             The final HTTP status.
 
         """
-        status, _ = self._retrying(Ask("GET", url, auth=False), all_errors=False)
+        status, _ = self._retrying(Ask("GET", url), transient_only=True)
         return status
 
 
@@ -562,12 +595,7 @@ def gh(env: Mapping[str, str], *args: str) -> subprocess.CompletedProcess[bytes]
         The finished process, stdout and stderr captured.
 
     """
-    return subprocess.run(
-        [typed_std.on_path("gh", env), *args],
-        env=dict(env),
-        capture_output=True,
-        check=False,
-    )
+    return subprocess.run(["gh", *args], env=env, capture_output=True)
 
 
 @dataclass
@@ -587,15 +615,15 @@ class Mint:
         """The licence ids as InvenioRDM `rights`."""
         return [{"id": i} for i in self.ids]
 
-    def oracle(self, concept_recid: str) -> tuple[str, str, str, str] | None:
+    def oracle(self, concept_recid: str) -> Latest | None:
         """Read the state oracle (#484).
 
         The concept's latest PUBLISHED version, read directly — no
         search, so no page cap to resolve it wrongly (#316 addendum A).
 
         Returns:
-            (doi, concept DOI, record id, version), or None when the
-            read fails or does not answer a record.
+            The latest version, or None when the read fails or does not
+            answer a record.
 
         """
         url = f"{self.zenodo.base}/api/records/{concept_recid}/versions/latest"
@@ -606,17 +634,38 @@ class Mint:
             return None
         if not decoded.is_object(rec):
             return None
-        meta = rec.get("metadata") or {}
+        meta = rec.get("metadata")
         version = meta.get("version") if decoded.is_object(meta) else None
-        doi, concept = rec.get("doi"), rec.get("conceptdoi")
-        return (
-            (doi if isinstance(doi, str) else "") or "",
-            (concept if isinstance(concept, str) else "") or "unrecorded",
-            rendered(rec.get("id")),
-            (version if isinstance(version, str) else "") or "unversioned",
+        return Latest(
+            doi=rec.get("doi"),
+            concept=nonempty(rec.get("conceptdoi")) or "unrecorded",
+            recid=rendered(rec.get("id")),
+            version=nonempty(version) or "unversioned",
         )
 
-    def done(self, doi: str, concept: str, extra: str = "") -> int:
+    def converged(self, latest: Latest, extra: str) -> int:
+        """Finish green on a version already published: verify it, report it.
+
+        The record's DOI is what the summary names, so a record that
+        carries none is refused, as `publish` refuses an answer without
+        one, never reported empty.
+
+        Returns:
+            0, the green exit.
+
+        Raises:
+            RefusedError: the record's `doi` is not a string, or is empty.
+
+        """
+        where = f"the latest published record {latest.recid}'s doi"
+        doi = a_string(latest.doi, where)
+        if not doi:
+            msg = f"{where} is empty"
+            raise RefusedError(msg)
+        self.verify_published(latest.recid, doi)
+        return self.done(doi, latest.concept, extra)
+
+    def done(self, doi: str, concept: str, extra: str | None) -> int:
         """Write the summary and the notice.
 
         Returns:
@@ -624,9 +673,9 @@ class Mint:
 
         """
         lines = ["### DOI minted", "", f"- version: `{doi}`", f"- concept: `{concept}`"]
-        if extra:
+        if extra is not None:
             lines += ["", extra]
-        with Path(self.summary).open("a", encoding="utf-8") as f:
+        with Path(self.summary).open("a") as f:
             f.write("\n".join(lines) + "\n")
         workflow_command.notice(f"DOI {doi} (concept {concept})")
         return 0
@@ -702,10 +751,8 @@ class Mint:
         text = None
         if cff.returncode == 0:
             # binascii.Error and UnicodeDecodeError both subclass ValueError.
-            try:
+            with contextlib.suppress(ValueError):
                 text = base64.b64decode(cff.stdout).decode()
-            except ValueError:
-                text = None
         if text is None:
             msg = (
                 f"no CITATION.cff at {self.tag} — a DOI-minting repo derives one"
@@ -741,7 +788,7 @@ class Mint:
                 )
                 raise RefusedError(msg)
 
-    def read_listing(self, query: str) -> list[Listed]:
+    def read_listing(self, query: str) -> list[dict[str, object]]:
         """Read a deposition listing to its end, page by page (#1389).
 
         The end is a page shorter than the page size. A page that cannot
@@ -758,26 +805,23 @@ class Mint:
 
         """
         z = self.zenodo
-        entries: list[Listed] = []
+        entries: list[dict[str, object]] = []
         for page in range(1, LISTING_MAX_PAGES + 1):
             url = (
                 f"{z.base}/api/deposit/depositions?{query}"
                 f"&size={LISTING_PAGE}&page={page}"
             )
             try:
-                got = decoded.load_json(z.idem("GET", url))
+                got = decoded.load_json(z.get(url))
             except (HttpError, decoded.UndecodableError) as e:
                 print(e, file=sys.stderr)
-                got = None
+                break
             if not decoded.is_array(got):
                 break
-            for item in got:
-                entry = an_object(item, f"an entry of the deposition listing ({query})")
-                said = entry.get("title")
-                title = said if isinstance(said, str) else None
-                entries.append(
-                    Listed(title=title, submitted=entry.get("submitted") is True)
-                )
+            entries += (
+                an_object(item, f"an entry of the deposition listing ({query})")
+                for item in got
+            )
             if len(got) < LISTING_PAGE:
                 return entries
         msg = (
@@ -806,21 +850,24 @@ class Mint:
         # for both `.github` and `edtf`, so the guard had never matched
         # anything; `title:"<owner>/<repo>"` answered exactly the record
         # for both, the slash encoded or literal.
-        listing = self.read_listing(f"q=title:%22{quote(self.repo, safe='')}%22")
-        if any(d.title == self.repo and d.submitted for d in listing):
+        title = quote(
+            self.repo,
+            safe="",  # pragma: no mutate -- quote never escapes a letter, so a safe set of letters is the empty one
+        )
+        listing = self.read_listing(f"q=title:%22{title}%22")
+        if any(
+            d.get("title") == self.repo and d.get("submitted") is True for d in listing
+        ):
             msg = (
                 "a submitted deposition already bears this title but CITATION.cff"
                 " records no concept DOI — record it under identifiers: before"
                 " minting again"
             )
             raise RefusedError(msg)
-        created = self.zenodo.call(
-            "POST",
-            f"{self.zenodo.base}/api/deposit/depositions",
-            body=b"{}",
-            headers={"Content-Type": "application/json"},
+        created = self.zenodo.post(
+            f"{self.zenodo.base}/api/deposit/depositions", b"{}", content_type=JSON
         )
-        return deposition(loaded(created, "the new deposition"), "the new deposition")
+        return deposition(created, "the new deposition")
 
     def new_version(self, concept_recid: str, latest: str) -> Deposition:
         """Open a new version of the concept, emptied of inherited files.
@@ -837,15 +884,14 @@ class Mint:
         """
         z = self.zenodo
         what = "the draft listing"
-        raw = z.idem(
-            "GET",
+        listing = z.get(
             f"{z.base}/api/deposit/depositions?q=conceptrecid:{concept_recid}"
-            "&status=draft&size=50",
+            "&status=draft&size=50"
         )
-        for item in a_list(loaded(raw, what), what):
+        for item in a_list(loaded(listing, what), what):
             d = an_object(item, f"an entry of {what}")
-            rid = d.get("conceptrecid") or ""
-            if d.get("submitted") is False and rendered(rid) == concept_recid:
+            under = rendered(d.get("conceptrecid")) == concept_recid
+            if d.get("submitted") is False and under:
                 links = an_object(d.get("links"), f"a stale draft's links in {what}")
                 url = a_string(
                     links.get("self"), f"a stale draft's links.self in {what}"
@@ -853,23 +899,17 @@ class Mint:
                 workflow_command.notice(
                     f"deleting stale unpublished draft {url} left by an interrupted run"
                 )
-                z.call("DELETE", url)
+                z.delete(url)
         what = "the newversion answer"
-        newv = an_object(
-            loaded(
-                z.call(
-                    "POST",
-                    f"{z.base}/api/deposit/depositions/{latest}/actions/newversion",
-                ),
-                what,
-            ),
+        newv = loaded_object(
+            z.post(f"{z.base}/api/deposit/depositions/{latest}/actions/newversion"),
             what,
         )
         links = an_object(newv.get("links"), f"{what}'s links")
         draft = a_string(links.get("latest_draft"), f"{what}'s links.latest_draft")
-        dep = deposition(loaded(z.idem("GET", draft), "the new draft"), "the new draft")
+        dep = deposition(z.get(draft), "the new draft")
         for fid in dep.files:
-            z.call("DELETE", f"{dep.self_url}/files/{fid}")
+            z.delete(f"{dep.self_url}/files/{fid}")
         return dep
 
     def set_rights(self, recid: str) -> None:
@@ -891,27 +931,17 @@ class Mint:
         z = self.zenodo
         url = f"{z.base}/api/records/{recid}/draft"
         what = f"the InvenioRDM draft {recid}"
-        draft = an_object(
-            loaded(z.idem("GET", url, headers={"Accept": RDM}), what), what
-        )
+        draft = loaded_object(z.get(url, accept=RDM), what)
         meta = an_object(draft.get("metadata"), f"{what}'s metadata")
         if "files" not in draft:
             msg = f"{what} has no files"
             raise RefusedError(msg)
         meta["rights"] = self.rights
-        sent: dict[str, object] = {"metadata": meta, "files": draft["files"]}
-        body = compact(sent).encode()
-        back = loaded(
-            z.idem(
-                "PUT",
-                url,
-                body=body,
-                headers={"Accept": RDM, "Content-Type": "application/json"},
-            ),
-            f"{what}'s read-back",
-        )
+        body = compact({"metadata": meta, "files": draft["files"]}).encode()
+        what = f"{what}'s read-back"
+        back = loaded(z.put(url, body, content_type=JSON, accept=RDM), what)
         try:
-            got = rights_ids(back, f"{what}'s read-back")
+            got = rights_ids(back, what)
         except decoded.UndecodableError as e:
             raise RefusedError(str(e)) from None
         if got != compact(self.ids):
@@ -961,7 +991,7 @@ class Mint:
             RefusedError: the DOI does not end in one.
 
         """
-        recid = concept_doi.rsplit(".", 1)[-1]
+        recid = concept_doi.rpartition(".")[2]
         if not recid.isascii() or not recid.isdecimal():
             msg = (
                 f"CITATION.cff concept DOI '{concept_doi}' does not end"
@@ -972,49 +1002,38 @@ class Mint:
 
     def upload(self, dep: Deposition, tarball: bytes, metadata: str) -> None:
         """Put the tarball and the metadata on the draft, then its rights."""
-        name = self.repo.rsplit("/", 1)[-1]
-        self.zenodo.idem(
-            "PUT",
+        _, name = self.repo.split("/")
+        self.zenodo.put(
             f"{dep.bucket}/{name}-{self.version}.tar.gz",
-            body=tarball,
-            headers={"Content-Type": "application/octet-stream"},
+            tarball,
+            content_type="application/octet-stream",
         )
-        self.zenodo.idem(
-            "PUT",
-            dep.self_url,
-            body=metadata.encode(),
-            headers={"Content-Type": "application/json"},
-        )
+        self.zenodo.put(dep.self_url, metadata.encode(), content_type=JSON)
         if len(self.ids) > 1:
             self.set_rights(dep.id)
 
-    def publish(self, dep: Deposition) -> tuple[str, str]:
+    def publish(self, dep: Deposition) -> tuple[str, str] | None:
         """Make the one POST that publishes, reading its DOIs.
 
         The commitment point. One POST — then the truth is the archive's
         state (#484, measured on v1.34.1: the publish landed and the
         response was lost). A failure to get a DOI out of the response
-        is said and answers no DOI, for the caller to re-read the oracle.
+        is said, for the caller to re-read the oracle.
 
         Returns:
-            The version DOI and the concept DOI; "" for the version DOI
-            when the response did not carry one.
+            The version DOI and the concept DOI, or None when the
+            response did not carry a version DOI.
 
         """
         try:
-            published = an_object(
-                loaded(self.zenodo.call("POST", dep.publish), "the publish answer"),
-                "the publish answer",
-            )
+            answer = loaded_object(self.zenodo.post(dep.publish), "the publish answer")
         except (HttpError, RefusedError) as e:
             print(e, file=sys.stderr)
-            return "", ""
-        said_doi, said_concept = published.get("doi"), published.get("conceptdoi")
-        doi = (said_doi if isinstance(said_doi, str) else "") or ""
-        concept = (
-            said_concept if isinstance(said_concept, str) else ""
-        ) or FIRST_CONCEPT
-        return doi, concept
+            return None
+        doi = nonempty(answer.get("doi"))
+        if doi is None:
+            return None
+        return doi, nonempty(answer.get("conceptdoi")) or FIRST_CONCEPT
 
     def recovered(self, concept_recid: str) -> int | None:
         """Re-read the oracle after a lost publish response, spaced.
@@ -1026,13 +1045,12 @@ class Mint:
             The green exit when this version appeared; None when it never did.
 
         """
-        for attempt in range(1, RECOVERY_READS + 1):
+        for read in range(RECOVERY_READS):
+            if read:
+                time.sleep(RECOVERY_SPACING)
             now = self.oracle(concept_recid)
-            if now is not None and now[3] == self.version:
-                self.verify_published(now[2], now[0])
-                return self.done(now[0], now[1], RECOVERED)
-            if attempt < RECOVERY_READS:
-                pause(RECOVERY_SPACING)
+            if now is not None and now.version == self.version:
+                return self.converged(now, RECOVERED)
         return None
 
     def run(self, pipeline: str) -> int:
@@ -1055,10 +1073,7 @@ class Mint:
         self.ids = licence_ids(cff.licence)
         self.check_vocabulary(cff.licence)
         metadata = self.metadata(cff, pipeline)
-        concept_recid = ""
-        if not cff.concept_doi:
-            dep = self.first_deposit()
-        else:
+        if cff.concept_doi:
             concept_recid = self.concept_record(cff.concept_doi)
             # One read answers two questions: is the goal state already
             # true (a rerun after a lost publish response), and if not,
@@ -1070,28 +1085,31 @@ class Mint:
                     " latest published version"
                 )
                 raise RefusedError(msg)
-            if latest[3] == self.version:
-                self.verify_published(latest[2], latest[0])
-                return self.done(latest[0], latest[1], ALREADY)
-            dep = self.new_version(concept_recid, latest[2])
+            if latest.version == self.version:
+                return self.converged(latest, ALREADY)
+            dep = self.new_version(concept_recid, latest.recid)
+        else:
+            concept_recid = None
+            dep = self.first_deposit()
         self.upload(dep, tarball, metadata)
         # Present on a re-read means this run's publish landed — green;
         # absent means it failed — red. First mints have no concept to
         # re-read; there a lost response stays red, and the rerun fails
         # closed on the title guard.
-        doi, concept = self.publish(dep)
-        if not doi and concept_recid:
+        published = self.publish(dep)
+        if published is None and concept_recid is not None:
             status = self.recovered(concept_recid)
             if status is not None:
                 return status
-        if not doi:
+        if published is None:
             msg = (
                 "publish failed and the concept's latest published version is"
                 f" not {self.version}"
             )
             raise RefusedError(msg)
+        doi, concept = published
         self.verify_published(dep.id, doi)
-        return self.done(doi, concept, "" if concept_recid else FIRST)
+        return self.done(doi, concept, FIRST if concept_recid is None else None)
 
 
 class Args(argparse.Namespace):
@@ -1115,7 +1133,10 @@ def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
         required=True,
         help="the description's sentence on how the release was built and proven",
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     env = os.environ if env is None else env
     mint = Mint(
         env=env,
@@ -1129,6 +1150,6 @@ def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
         return mint.run(args.pipeline)
     except RefusedError as e:
         findings.finding("", str(e), e.detail, annotate=True)
-    except (HttpError, ValueError, KeyError, TypeError) as e:
+    except (HttpError, ValueError) as e:
         findings.finding("", f"{type(e).__name__}: {e}", annotate=True)
     return 1

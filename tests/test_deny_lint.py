@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import deny_audit, deny_lint, rust_workspaces, stele_findings
+from belt import deny_audit, deny_lint, rust_workspaces
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -37,7 +37,6 @@ if TYPE_CHECKING:
 
 BELT = support.MISE
 BASH = support.tool("bash")
-GIT = support.tool("git")
 ADVISORY = "RUSTSEC-2021-0127"
 
 # What the bodies reach for besides the stubs, linked into a PATH of
@@ -202,8 +201,8 @@ class Planted:
         for name, text in files.items():
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text(text)
-        subprocess.run([GIT, "init", "-q"], cwd=self.root, env=env, check=True)
-        subprocess.run([GIT, "add", "--", *files], cwd=self.root, env=env, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, env=env, check=True)
+        subprocess.run(["git", "add", "--", *files], cwd=self.root, env=env, check=True)
 
     def in_process(
         self, task: str, env: dict[str, str]
@@ -220,7 +219,6 @@ class Planted:
         for name, value in env.items():
             self.monkeypatch.setenv(name, value)
         self.monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bin / "cargo"))
-        self.monkeypatch.setattr(stele_findings, "STELE", str(self.bin / "stele"))
         command = deny_lint.main if task == "lint:deny" else deny_audit.main
         self.capfd.readouterr()
         status = command([])

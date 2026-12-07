@@ -116,8 +116,19 @@ export function main(): string {
   return helped();
 }
 """
+EXTENSIONS = ("ts", "mts")
 COMMIT = "chore: assemble a repository from the scaffold"
-SIGNOFF = "Signed-off-by: scaffold probe <probe@invalid>"
+NAME = "scaffold probe"
+EMAIL = "probe@invalid"
+SIGNOFF = f"Signed-off-by: {NAME} <{EMAIL}>"
+# Who commits in the scratch tree, the probe and any inner task alike:
+# the identity its sign-off names, whatever git identity the caller has.
+IDENTITY = {
+    "GIT_AUTHOR_NAME": NAME,
+    "GIT_AUTHOR_EMAIL": EMAIL,
+    "GIT_COMMITTER_NAME": NAME,
+    "GIT_COMMITTER_EMAIL": EMAIL,
+}
 
 
 def probe(tree: Path, canon: Path) -> None:
@@ -151,18 +162,24 @@ def probe(tree: Path, canon: Path) -> None:
         gate stub a new repository copies, so the probe gates what one
         gets.
     """
-    (tree / "node_modules").mkdir(parents=True, exist_ok=True)
-    (tree / ".github/workflows").mkdir(parents=True, exist_ok=True)
-    shutil.copy(canon / "LICENSE", tree / "LICENSE")
-    shutil.copy(canon / "workflow-templates/ci.yml", tree / ".github/workflows/ci.yml")
-    (tree / "package.json").write_text(PACKAGE_JSON, encoding="utf-8")
-    (tree / "stryker.config.json").write_text("{}\n", encoding="utf-8")
-    (tree / ".coverage-floor").write_text("90\n", encoding="utf-8")
-    for ext in ("ts", "mts"):
-        src = tree / "src" / ext
-        src.mkdir(parents=True, exist_ok=True)
-        (src / f"helper.{ext}").write_text(HELPER, encoding="utf-8")
-        (src / f"index.{ext}").write_text(INDEX, encoding="utf-8")
+    (tree / "node_modules").mkdir()
+    copied = {
+        "LICENSE": canon / "LICENSE",
+        ".github/workflows/ci.yml": canon / "workflow-templates/ci.yml",
+    }
+    written = {
+        "package.json": PACKAGE_JSON,
+        "stryker.config.json": "{}\n",
+        ".coverage-floor": "90\n",
+        **{f"src/{ext}/helper.{ext}": HELPER for ext in EXTENSIONS},
+        **{f"src/{ext}/index.{ext}": INDEX for ext in EXTENSIONS},
+    }
+    files = {name: source.read_bytes() for name, source in copied.items()}
+    files |= {name: text.encode() for name, text in written.items()}
+    for name, data in files.items():
+        dest = tree / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
 
 
 def assemble(stubs: list[str], tree: Path) -> int | None:
@@ -193,10 +210,11 @@ def clean() -> dict[str, str]:
     """Name the environment every git and inner task gets.
 
     Returns:
-        This process's environment, every GIT_* override in SCRUBBED out.
+        This process's environment, every GIT_* override in SCRUBBED out
+        and the probe's IDENTITY in.
 
     """
-    return {k: v for k, v in os.environ.items() if k not in SCRUBBED}
+    return {k: v for k, v in os.environ.items() if k not in SCRUBBED} | IDENTITY
 
 
 def commit(tree: Path) -> bool:
@@ -206,19 +224,13 @@ def commit(tree: Path) -> bool:
         Whether it was committed; False after the finding.
 
     """
-    steps: tuple[tuple[str, ...], ...] = (
-        ("init", "-q", "-b", "main"),
-        ("config", "user.name", "scaffold probe"),
-        ("config", "user.email", "probe@invalid"),
-        ("config", "commit.gpgsign", "false"),
-        ("add", "-A"),
-        ("commit", "-q", "-m", COMMIT, "-m", SIGNOFF),
-    )
     env = clean()
-    for step in steps:
-        if subprocess.run(
-            [tracked.GIT, *step], cwd=tree, env=env, check=False
-        ).returncode:
+    for argv in (
+        ["git", "init", "-q", "-b", "main"],
+        ["git", "add", "-A"],
+        ["git", "commit", "-q", "--no-gpg-sign", "-m", COMMIT, "-m", SIGNOFF],
+    ):
+        if subprocess.run(argv, cwd=tree, env=env).returncode:
             findings.finding("", "the scratch repository could not be committed")
             return False
     return True
@@ -230,7 +242,6 @@ class Inner:
     def __init__(self, tree: Path, belt: Path) -> None:
         """Pin the inner mise to `belt`, trusting only `tree`."""
         self.tree = tree
-        self.mise = shutil.which("mise") or "mise"
         self.env = clean() | {
             "MISE_GLOBAL_CONFIG_FILE": str(belt),
             "MISE_TRUSTED_CONFIG_PATHS": str(tree),
@@ -243,7 +254,7 @@ class Inner:
             Every task name, hidden ones included, sorted.
 
         """
-        return sorted(mise_tasks.tasks(self.mise, cwd=self.tree, env=self.env))
+        return sorted(mise_tasks.tasks("mise", cwd=self.tree, env=self.env))
 
     def run(self, task: str) -> bool:
         """Run one task in the assembled repository.
@@ -261,18 +272,16 @@ class Inner:
 
         """
         done = subprocess.run(
-            [self.mise, "run", task],
+            ["mise", "run", task],
             cwd=self.tree,
             env=self.env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-            check=False,
         )
         if not done.returncode:
             return True
-        said = [x for x in done.stdout.splitlines() if not x.startswith("mise WARN")]
+        lines = done.stdout.decode(errors="replace").splitlines()
+        said = [x for x in lines if not x.startswith("mise WARN")]
         detail = [f"  {line}" for line in said[-SPOKE_LINES:]]
         findings.finding("", f"{task} spoke:", detail)
         return False
@@ -281,17 +290,20 @@ class Inner:
 def report(count: int) -> None:
     """Say what was assembled and what this run does not exercise."""
     task = findings.task_name()
-    print(f"{task}: {count} stub(s) assembled into a scratch repository", flush=True)
+    print(f"{task}: {count} stub(s) assembled into a scratch repository")
     for stub, why in DECLINED.items():
-        print(f"  not assembled: {stub} — {why}", flush=True)
+        print(f"  not assembled: {stub} — {why}")
+    # Before the inner tasks, which take minutes, so the report is read
+    # while they run.
     print(REPORT, end="", flush=True)
 
 
-def gate(inner: Inner, names: list[str]) -> int | None:
+def gate(inner: Inner, names: list[str]) -> tuple[int, int] | None:
     """Run the fixers, then the gate tasks, collecting every red.
 
     Returns:
-        How many gate tasks ran, all green; None after the finding.
+        How many fixers and gate tasks ran, all green; None after the
+        finding.
 
     """
     fixers = [name for name in names if name.startswith("fix:")]
@@ -322,7 +334,7 @@ def gate(inner: Inner, names: list[str]) -> int | None:
             ],
         )
         return None
-    return len(gates)
+    return len(fixers), len(gates)
 
 
 def main(argv: list[str]) -> int:
@@ -355,9 +367,9 @@ def main(argv: list[str]) -> int:
         except mise_tasks.MiseUnanswerableError as err:
             findings.finding("", str(err))
             return EXIT_RED
-        fixers = sum(name.startswith("fix:") for name in names)
-        gates = gate(inner, names)
-        if gates is None:
+        ran = gate(inner, names)
+        if ran is None:
             return EXIT_RED
-    print(f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green", flush=True)
+    fixers, gates = ran
+    print(f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green")
     return 0
