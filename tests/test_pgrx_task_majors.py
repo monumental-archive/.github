@@ -229,6 +229,7 @@ class TwoExtensions:
             monkeypatch.delenv(name)
         for name, value in (self.env | {"MISE_TASK_NAME": task}).items():
             monkeypatch.setenv(name, value)
+        monkeypatch.setattr(rust_lint, "MISE", self.belt)
         monkeypatch.setattr(gate_surface, "surface", surfaced)
         monkeypatch.setattr(pgrx_postgres, "resolved", resolved)
         monkeypatch.setattr(msrv_plan, "checks", checks)
