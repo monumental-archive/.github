@@ -448,101 +448,103 @@ PLANT_DEFAULTS: Plant = {
 }
 
 
-class Laid(NamedTuple):
-    """A planted tree's directory, its environment, and its test step."""
+class Laid:
+    """A planted tree with stub tools for one coverage task, its test run.
 
-    tmp: Path
-    environ: dict[str, str]
-    tested: subprocess.CompletedProcess[str] | None
-
-
-def lay_out(
-    *, env: support.Env, task_run: support.TaskRunner, **options: Unpack[Plant]
-) -> Laid:
-    """Plant a tree with stub tools for one coverage task, and run its test.
-
-    `reports_dir` names `reports`, beside the tree and not yet made, as
-    ORG_COVERAGE_REPORTS, as the gate job names one; False leaves the
-    variable unset, as on a developer's machine; a path names that.
-    `commit` commits the planted tree, so `git status` reads what the
-    run changed. `measured` leaves the run's directory as a suite run
-    through `measured` does (#1667); False, as one that ran outside it;
-    `python_measured` False, with Go's counters and no Python data.
-    `legs` is the floor's `legs:` record (#1666), each leg at 80.0;
-    unset, the legs the planted languages measure. `run_test` runs the
-    test command in the tree first, as mise runs `test` before the
-    coverage task; a red one ends the run there.
-
-    The planted pytest environment, `belt` beside the tree, is the one
-    the measuring step reads: a child of the task reads the tracked
-    belt's (#2638), so only a step called in this process reaches it.
-
-    Returns:
-        The directory holding the tree, the environment, and the test
-        step's process when one ran.
-
+    `tmp` holds the tree, `environ` is its environment, and `tested` the
+    test step's process when one ran.
     """
-    facts: Plant = {**PLANT_DEFAULTS, **options}
-    test_run = facts["test_run"]
-    tmp = Path(tempfile.mkdtemp())
-    tree = tmp / "tree"
-    stubs = tmp / "stubs"
-    tree.mkdir()
-    stubs.mkdir()
-    for name, text in (("coverage", COVERAGE), ("go", GO), ("mise", MISE)):
-        (stubs / name).write_text(text)
-        (stubs / name).chmod(0o755)
-    (stubs / "python3").symlink_to(sys.executable)
-    plant_pytest_environment(tmp / "belt", stubs)
-    task_json = tmp / "task.json"
-    if test_run is None and facts["typescript"] is not None:
-        # A vitest tree's test task runs vitest through `measured` (#2105);
-        # the stub binary, not pnpm.
-        test_run = MEASURED_VITEST
-    if facts["test_task"]:
-        test_answer: dict[str, object] = {
-            "dir": str(tree),
-            "run": [test_run or "echo suite ran"],
+
+    def __init__(
+        self,
+        *,
+        env: support.Env,
+        task_run: support.TaskRunner,
+        **options: Unpack[Plant],
+    ) -> None:
+        """Plant the tree and its stubs, then run the test step.
+
+        `reports_dir` names `reports`, beside the tree and not yet made, as
+        ORG_COVERAGE_REPORTS, as the gate job names one; False leaves the
+        variable unset, as on a developer's machine; a path names that.
+        `commit` commits the planted tree, so `git status` reads what the
+        run changed. `measured` leaves the run's directory as a suite run
+        through `measured` does (#1667); False, as one that ran outside it;
+        `python_measured` False, with Go's counters and no Python data.
+        `legs` is the floor's `legs:` record (#1666), each leg at 80.0;
+        unset, the legs the planted languages measure. `run_test` runs the
+        test command in the tree first, as mise runs `test` before the
+        coverage task; a red one ends the run there.
+
+        The planted pytest environment, `belt` beside the tree, is the one
+        the measuring step reads: a child of the task reads the tracked
+        belt's (#2638), so only a step called in this process reaches it.
+
+        """
+        facts: Plant = {**PLANT_DEFAULTS, **options}
+        test_run = facts["test_run"]
+        tmp = Path(tempfile.mkdtemp())
+        tree = tmp / "tree"
+        stubs = tmp / "stubs"
+        tree.mkdir()
+        stubs.mkdir()
+        for name, text in (("coverage", COVERAGE), ("go", GO), ("mise", MISE)):
+            (stubs / name).write_text(text)
+            (stubs / name).chmod(0o755)
+        (stubs / "python3").symlink_to(sys.executable)
+        plant_pytest_environment(tmp / "belt", stubs)
+        task_json = tmp / "task.json"
+        if test_run is None and facts["typescript"] is not None:
+            # A vitest tree's test task runs vitest through `measured` (#2105);
+            # the stub binary, not pnpm.
+            test_run = MEASURED_VITEST
+        if facts["test_task"]:
+            test_answer: dict[str, object] = {
+                "dir": str(tree),
+                "run": [test_run or "echo suite ran"],
+            }
+            task_json.write_text(json.dumps(test_answer))
+
+        tracked = plant_tree(tree, facts)
+
+        self.environ = env()
+        self.environ |= {
+            "ORG_BELT_DIR": str(BELT),
+            "PATH": f"{stubs}{os.pathsep}{self.environ['PATH']}",
+            "STUB_PYTHON": sys.executable,
+            "STUB_PY": facts["py"],
+            "STUB_BR": facts["branches"],
+            "STUB_GO": facts["go"] or "",
+            "STUB_GO_NO_PROFILE": "" if facts["go_profile"] else "1",
+            "STUB_TASK": str(task_json),
+            "STUB_TS": facts["ts"],
+            "STUB_TS_BR": facts["ts_branches"],
+            "STUB_VITEST_LOG": str(tmp / "vitest.log"),
         }
-        task_json.write_text(json.dumps(test_answer))
-
-    tracked = plant_tree(tree, facts)
-
-    environ = env()
-    environ |= {
-        "ORG_BELT_DIR": str(BELT),
-        "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
-        "STUB_PYTHON": sys.executable,
-        "STUB_PY": facts["py"],
-        "STUB_BR": facts["branches"],
-        "STUB_GO": facts["go"] or "",
-        "STUB_GO_NO_PROFILE": "" if facts["go_profile"] else "1",
-        "STUB_TASK": str(task_json),
-        "STUB_TS": facts["ts"],
-        "STUB_TS_BR": facts["ts_branches"],
-        "STUB_VITEST_LOG": str(tmp / "vitest.log"),
-    }
-    environ |= reports_env(tmp, reports_dir=facts["reports_dir"])
-    environ["ORG_COVERAGE_RUN"] = str(tmp / "run")
-    if facts["measured"]:
-        plant_run(
-            tmp / "run",
-            python=facts["python_measured"],
-            typescript=(facts["ts"], facts["ts_branches"])
-            if facts["typescript"] == "vitest"
-            else None,
+        self.environ |= reports_env(tmp, reports_dir=facts["reports_dir"])
+        self.environ["ORG_COVERAGE_RUN"] = str(tmp / "run")
+        if facts["measured"]:
+            plant_run(
+                tmp / "run",
+                python=facts["python_measured"],
+                typescript=(facts["ts"], facts["ts_branches"])
+                if facts["typescript"] == "vitest"
+                else None,
+            )
+        init_tree(tree, self.environ, tracked, commit=facts["commit"])
+        # The test runs without the measuring stubs: they answer the coverage
+        # task's reads, and `measured` would start the stub `coverage` as
+        # coverage.py.
+        as_test = task_run(
+            "test", f"#!/usr/bin/env bash\nset -euo pipefail\n{test_run or 'true'}\n"
         )
-    init_tree(tree, environ, tracked, commit=facts["commit"])
-    # The test runs without the measuring stubs: they answer the coverage
-    # task's reads, and `measured` would start the stub `coverage` as
-    # coverage.py.
-    as_test = task_run(
-        "test", f"#!/usr/bin/env bash\nset -euo pipefail\n{test_run or 'true'}\n"
-    )
-    test_path = environ["PATH"].removeprefix(f"{stubs}{os.pathsep}")
-    test_env = environ | as_test.env | {"PATH": test_path}
-    tested = run_test_step(tree, test_env, as_test.argv) if facts["run_test"] else None
-    return Laid(tmp, environ, tested)
+        test_path = self.environ["PATH"].removeprefix(f"{stubs}{os.pathsep}")
+        test_env = self.environ | as_test.env | {"PATH": test_path}
+        tested = (
+            run_test_step(tree, test_env, as_test.argv) if facts["run_test"] else None
+        )
+        self.tmp = tmp
+        self.tested = tested
 
 
 def run_task(
@@ -555,25 +557,25 @@ def run_task(
     """Run one coverage task's body as a child, in a planted tree.
 
     What a process shows: the body's guard, its skips and its status.
-    The options are `lay_out`'s.
+    The options are `Laid`'s.
 
     Returns:
         The finished process, and a snapshot directory holding the
         tree's files as the task left them.
 
     """
-    tmp, environ, tested = lay_out(env=env, task_run=task_run, **options)
-    if tested is not None and tested.returncode != 0:
-        return joined(None, tested), tmp
+    laid = Laid(env=env, task_run=task_run, **options)
+    if laid.tested is not None and laid.tested.returncode != 0:
+        return joined(None, laid.tested), laid.tmp
     as_mise = task_run(measuring_step(task))
     done = subprocess.run(
         as_mise.argv,
-        cwd=tmp / "tree",
-        env=environ | as_mise.env,
+        cwd=laid.tmp / "tree",
+        env=laid.environ | as_mise.env,
         capture_output=True,
         text=True,
     )
-    return joined(tested, done), tmp
+    return joined(laid.tested, done), laid.tmp
 
 
 def measure_task(
@@ -590,32 +592,34 @@ def measure_task(
     The planted pytest environment is the belt's (`pytest_env.MISE`),
     so the stub coverage answers the planted figures. coverage:check is
     `check_in`; coverage:adopt measures with `belt coverage-adopt
-    write`, its last step. The options are `lay_out`'s, the test
+    write`, its last step. The options are `Laid`'s, the test
     step's output joined as `run_task` joins it.
 
     Returns:
         The measurement, and the planted tree.
 
     """
-    tmp, environ, tested = lay_out(env=env, task_run=task_run, **options)
-    tree = tmp / "tree"
-    if tested is not None and tested.returncode != 0:
-        return joined(None, tested), tree
-    monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")
+    laid = Laid(env=env, task_run=task_run, **options)
+    tree = laid.tmp / "tree"
+    if laid.tested is not None and laid.tested.returncode != 0:
+        return joined(None, laid.tested), tree
+    monkeypatch.setattr(pytest_env, "MISE", laid.tmp / "belt")
     if task == "coverage:adopt":
-        in_tree(tree, environ | {"MISE_TASK_NAME": measuring_step(task)}, monkeypatch)
+        in_tree(
+            tree, laid.environ | {"MISE_TASK_NAME": measuring_step(task)}, monkeypatch
+        )
         capfd.readouterr()
         status = coverage_adopt.main(["write"])
         done = Measured(status, *capfd.readouterr())
     else:
         done = check_in(
             tree,
-            environ,
+            laid.environ,
             monkeypatch=monkeypatch,
             capfd=capfd,
             label=task,
         )
-    return joined(tested, done), tree
+    return joined(laid.tested, done), tree
 
 
 def joined(
