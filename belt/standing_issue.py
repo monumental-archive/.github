@@ -123,8 +123,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from belt import decoded, typed_std
-from belt import findings as writer
+from belt import decoded, findings, typed_std
 
 EXIT_ERROR = 2
 LABEL = "red-check"
@@ -697,7 +696,7 @@ class Listing:
 
 
 def listing(
-    findings: Findings | None,
+    recorded: Findings | None,
     seen: frozenset[str],
     mine: frozenset[str],
     ran: frozenset[str],
@@ -714,10 +713,10 @@ def listing(
         them, so the body is written without findings.
 
     """
-    if findings is None or not (findings.records or findings.refused):
+    if recorded is None or not (recorded.records or recorded.refused):
         return None
     unique: dict[str, Finding] = {}
-    for found in findings.records:
+    for found in recorded.records:
         unique.setdefault(found.digest, found)
     items: list[Listed] = []
     for found in unique.values():
@@ -728,7 +727,7 @@ def listing(
             items.append(Listed(found, new, outside=True))
     items.sort(key=lambda i: (i.outside, i.finding.task, not i.new))
     tasks = frozenset(f.task for f in unique.values())
-    return Listing(tuple(items), tasks, findings.refused)
+    return Listing(tuple(items), tasks, recorded.refused)
 
 
 def one_line(text: str) -> str:
@@ -994,7 +993,7 @@ def least(fits: Callable[[int], bool], top: int) -> int:
 def body(
     red: Red,
     entries: list[Entry],
-    findings: Findings | None = None,
+    recorded: Findings | None = None,
     seen: frozenset[str] = frozenset(),
     ran: frozenset[str] | None = None,
 ) -> str:
@@ -1010,7 +1009,7 @@ def body(
 
     """
     mine = frozenset(t for e in entries if e.tail for t in e.tail.tasks)
-    found = listing(findings, seen, mine, mine if ran is None else ran)
+    found = listing(recorded, seen, mine, mine if ran is None else ran)
     groups = len(grouped(entries))
     count = len(found.items) if found else 0
     refused = len(found.refused) if found else 0
@@ -1151,7 +1150,7 @@ def keep_red(
     run: Run,
     named: dict[str, list[Job]],
     listed: list[Issue],
-    findings: Findings | None = None,
+    recorded: Findings | None = None,
 ) -> list[str]:
     """Create each red job's issue, or replace its body in place.
 
@@ -1178,7 +1177,7 @@ def keep_red(
         red = Red(
             run.workflow, name, run.branch, run.url, since, runs, len(named[name])
         )
-        text = body(red, legs, findings, seen_hashes(found), ran)
+        text = body(red, legs, recorded, seen_hashes(found), ran)
         writes.append(Write(title, found, text, runs))
     done: list[str] = []
     for write in writes:
@@ -1238,8 +1237,8 @@ def report(repo: str, args: Args, run_url: str) -> str:
         return f"neither red nor green yet, nothing changed: {names}"
     listed = every_open(repo)
     run = Run(repo, args.workflow, args.ref.removeprefix("refs/heads/"), run_url)
-    findings = read_findings(Path(args.findings)) if args.findings else None
-    done = keep_red(run, named, listed, findings)
+    recorded = read_findings(Path(args.findings)) if args.findings else None
+    done = keep_red(run, named, listed, recorded)
     if settled:
         done += keep_green(run, named, listed)
     neither = [
@@ -1288,7 +1287,7 @@ def main(argv: list[str]) -> int:
     )
     repo = os.environ.get("GITHUB_REPOSITORY")
     if not repo:
-        writer.finding("", "GITHUB_REPOSITORY is not set")
+        findings.finding("", "GITHUB_REPOSITORY is not set")
         return EXIT_ERROR
     server = os.environ.get("GITHUB_SERVER_URL") or "https://github.com"
     run_url = f"{server}/{repo}/actions/runs/{args.run_id}"
@@ -1300,7 +1299,7 @@ def main(argv: list[str]) -> int:
             return 0
         done = report(repo, args, run_url)
     except StandingIssueError as err:
-        writer.finding("", f"{err}; nothing was filed")
+        findings.finding("", f"{err}; nothing was filed")
         return EXIT_ERROR
     print(f"red-check: {done}")
     return 0

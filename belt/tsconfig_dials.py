@@ -51,8 +51,7 @@ import argparse
 import json
 from pathlib import Path
 
-from belt import findings as writer
-from belt import tsconfig
+from belt import findings, tsconfig
 from belt.decoded import UndecodableError, is_object, load_json, load_text
 
 NAME = "tsconfig-dials"
@@ -110,19 +109,19 @@ def judge(stated: dict[str, object], required: dict[str, bool]) -> list[str]:
         One line per dial that is absent or weaker, in the file's order.
 
     """
-    findings = []
+    found = []
     for key, want in required.items():
         if key not in stated:
-            findings.append(
+            found.append(
                 f'"{key}" is absent — the belt forces it for tsc, but every '
                 "other type-aware tool reads this file and would not",
             )
         elif stated[key] != want:
-            findings.append(
+            found.append(
                 f'"{key}": {json.dumps(stated[key])} is weaker than the org\'s '
                 f"{json.dumps(want)}",
             )
-    return findings
+    return found
 
 
 def check(flags: Path, name: str, document: bytes) -> int:
@@ -136,33 +135,33 @@ def check(flags: Path, name: str, document: bytes) -> int:
     # wrong; the dials are compared only when both are whole.
     required, unreadable = dials(flags)
     if unreadable:
-        writer.finding("", f"{flags} has a flag this check cannot read", unreadable)
+        findings.finding("", f"{flags} has a flag this check cannot read", unreadable)
     elif not required:
-        writer.finding("", f"{flags} names no dial at all")
+        findings.finding("", f"{flags} names no dial at all")
 
     try:
         resolved = load_json(document)
     except UndecodableError as bad:
-        writer.finding(name, "tsc did not resolve to JSON", [str(bad)])
+        findings.finding(name, "tsc did not resolve to JSON", [str(bad)])
         return 1
     # tsc --showConfig prints an object; anything else is not a config
     # this can judge (#1555: an array raised AttributeError).
     if not is_object(resolved):
-        writer.finding(name, "tsc did not resolve to an object")
+        findings.finding(name, "tsc did not resolve to an object")
         return 1
     stated = resolved.get("compilerOptions", {})
     if not is_object(stated):
-        writer.finding(name, "compilerOptions is not an object")
+        findings.finding(name, "compilerOptions is not an object")
         return 1
     if unreadable or not required:
         return 1
-    findings = judge(stated, required)
-    if findings:
-        writer.finding(
+    found = judge(stated, required)
+    if found:
+        findings.finding(
             "",
             f"{name} does not state the org's level",
             [
-                *findings,
+                *found,
                 (
                     "copy the dials from scaffold/tsconfig.json, or extend a config "
                     "that has them —"
@@ -204,7 +203,7 @@ def main(argv: list[str]) -> int:
         if document is None or check(args.flags, cfg, document):
             status = 1
     if status:
-        writer.finding(
+        findings.finding(
             "", f"{len(configs)} config(s) checked, at least one below the org's level"
         )
     return status

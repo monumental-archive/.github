@@ -40,8 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import cargo_workspace, rust_workspaces
-from belt import findings as writer
+from belt import cargo_workspace, findings, rust_workspaces
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -172,7 +171,7 @@ def workspace_package(root: Path) -> dict[str, object] | None:
         workspace = as_object(doc.get("workspace", {}), "workspace")
         return as_object(workspace.get("package", {}), "workspace.package")
     except (OSError, UndecodableError) as exc:
-        writer.finding("", f"{manifest} is unreadable ({exc})")
+        findings.finding("", f"{manifest} is unreadable ({exc})")
         return None
 
 
@@ -226,7 +225,7 @@ def judge(
         One finding per key no member takes, in declared order.
 
     """
-    findings: list[Finding] = []
+    found: list[Finding] = []
     for key, declared in table.items():
         if key in UNRESOLVABLE:
             report.append(f"{key}: {UNRESOLVABLE[key]}")
@@ -240,11 +239,11 @@ def judge(
         if any(v is None for v in verdicts):
             report.append(f"{key}: its declared value is not decidable per member")
             continue
-        findings.append(Finding(key, declared, [m.name for m in members]))
-    return findings
+        found.append(Finding(key, declared, [m.name for m in members]))
+    return found
 
 
-def explain(findings: list[Finding], root: Path) -> list[str]:
+def explain(found: list[Finding], root: Path) -> list[str]:
     """Name the inert keys and the one line that fixes each.
 
     Returns:
@@ -252,7 +251,7 @@ def explain(findings: list[Finding], root: Path) -> list[str]:
 
     """
     lines = [""]
-    for key, declared, takers in findings:
+    for key, declared, takers in found:
         lines += [
             f"{key} = {declared!r} is declared and inherited by no member",
             f"      could take it: {', '.join(takers)}",
@@ -311,7 +310,7 @@ def check(document: object, where: str) -> int:
     try:
         root, members = metadata(document)
     except UndecodableError as exc:
-        writer.finding(where, f"cargo metadata is unreadable ({exc})")
+        findings.finding(where, f"cargo metadata is unreadable ({exc})")
         return 1
 
     table = workspace_package(root)
@@ -322,7 +321,7 @@ def check(document: object, where: str) -> int:
         return 0
 
     if not members:
-        writer.finding(
+        findings.finding(
             where,
             "[workspace.package] is declared and cargo "
             "metadata names no workspace member to inherit it",
@@ -330,23 +329,23 @@ def check(document: object, where: str) -> int:
         return 1
 
     report: list[str] = []
-    findings = judge(table, members, root, report)
+    found = judge(table, members, root, report)
     for line in report:
         print(f"lint:workspace-inherit: {where}: unjudged — {line}", file=sys.stderr)
 
     counted = len(table)
     noun = "key" if counted == 1 else "keys"
-    if not findings:
+    if not found:
         print(
             f"lint:workspace-inherit: {where}: {counted} [workspace.package] {noun}, "
             f"every one inherited by a member of {len(members)}",
         )
         return 0
 
-    writer.finding(
+    findings.finding(
         where,
-        f"{len(findings)} of {counted} [workspace.package] {noun} reach no member",
-        explain(findings, root),
+        f"{len(found)} of {counted} [workspace.package] {noun} reach no member",
+        explain(found, root),
     )
     return 1
 
@@ -369,12 +368,12 @@ def account(manifest: str) -> tuple[int, object]:
     )
     if done.returncode != 0:
         said = done.stderr.strip().splitlines()
-        writer.finding(manifest, "cargo fetch failed", said)
+        findings.finding(manifest, "cargo fetch failed", said)
         return 1, None
     try:
         return 0, cargo_workspace.workspace(path)
     except cargo_workspace.WorkspaceError:
-        writer.finding(manifest, "cargo metadata failed")
+        findings.finding(manifest, "cargo metadata failed")
         return 1, None
 
 

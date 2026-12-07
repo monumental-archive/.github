@@ -67,12 +67,12 @@ from belt import (
     coverage_owner,
     coverage_run,
     decoded,
+    findings,
     gate_cache_key,
     gate_surface,
     pgrx_env,
     rust_task,
 )
-from belt import findings as writer
 from belt.rust_task import NO_CARGO, has, installed_components, register
 
 if TYPE_CHECKING:
@@ -165,7 +165,7 @@ def derive() -> Plan:
         if crate.excluded or crate.kind != "pgrx":
             continue
         if not crate.dir:
-            writer.finding(
+            findings.finding(
                 "", f"{crate.spec} is a pgrx extension cargo reports no directory for"
             )
             raise RefusedError
@@ -173,7 +173,7 @@ def derive() -> Plan:
     try:
         root = decoded.as_str(document.get("target_directory"), "target_directory")
     except decoded.UndecodableError as bad:
-        writer.finding("", f"cargo metadata: {bad}")
+        findings.finding("", f"cargo metadata: {bad}")
         raise RefusedError from bad
     declared = tuple(sorted({m for crate in crates for m in crate.majors}))
     return Plan(crates=tuple(crates), declared=declared, root=root)
@@ -194,13 +194,13 @@ def fanned(value: str, declared: str) -> bool:
     try:
         planned = listed([int(m) for m in coverage_floor.planned_majors(value)])
     except decoded.UndecodableError as bad:
-        writer.finding(
+        findings.finding(
             "",
             f"{FANNED} '{value}' is not a JSON array of canonical major strings",
         )
         raise RefusedError from bad
     if planned != declared:
-        writer.finding(
+        findings.finding(
             "",
             f"the gate planned legs for majors [{planned}]; the crate declares"
             f" [{declared}]",
@@ -240,12 +240,12 @@ def ready_to_measure(env: Mapping[str, str]) -> None:
 
     """
     if not has(installed_components(), "llvm-tools"):
-        writer.finding("", LLVM_TOOLS[0], [LLVM_TOOLS[1]])
+        findings.finding("", LLVM_TOOLS[0], [LLVM_TOOLS[1]])
         raise RefusedError
     # The run each major's build directory is claimed for (#2062). The
     # belt's `[env]` always names it, so empty means outside the belt.
     if not env.get("ORG_COVERAGE_RUN"):
-        writer.finding("", NO_RUN[0], [NO_RUN[1]])
+        findings.finding("", NO_RUN[0], [NO_RUN[1]])
         raise RefusedError
 
 
@@ -287,7 +287,7 @@ def measured_env(run: Run, root: str, env: Mapping[str, str]) -> dict[str, str]:
     try:
         compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
     except (OSError, ValueError) as err:
-        writer.finding("", str(err))
+        findings.finding("", str(err))
         raise RefusedError from err
     target = f"{root}/llvm-cov-{run.leg}-{compiler}"
     out = {**env, "CARGO_TARGET_DIR": target}
@@ -306,7 +306,7 @@ def measured_env(run: Run, root: str, env: Mapping[str, str]) -> dict[str, str]:
     # there and goes with it.
     profile = out.get("LLVM_PROFILE_FILE", "")
     if not Path(profile).is_absolute():
-        writer.finding(
+        findings.finding(
             "",
             f"pg{run.major}: the profile path '{profile}' is not absolute —",
             [RELATIVE],
@@ -416,7 +416,7 @@ def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
     """
     profiles = Path(env["LLVM_PROFILE_FILE"]).parent
     if not any(profiles.glob("*.profraw")):
-        writer.finding(
+        findings.finding(
             "",
             f"{run.leg}: the suite passed and wrote no coverage profile — an extension",
             ["that measured nothing must not read as held (#1656)"],
@@ -440,7 +440,7 @@ def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
         raise RefusedError(done.returncode)
     pct = total(report)
     if not pct:
-        writer.finding(
+        findings.finding(
             "",
             f"{run.leg}: could not read a total from the report — a",
             ["measurement that reads nothing must not become a floor"],
@@ -504,7 +504,7 @@ def alone(run: Run, env: Mapping[str, str], *, measured: bool) -> None:
     if done.returncode == 0:
         return
     if measured:
-        writer.finding(
+        findings.finding(
             "",
             f"{run.dir} at pg{run.major} failed — a suite that does not pass"
             " measures nothing",
@@ -551,13 +551,15 @@ def side_by_side(prepared: list[tuple[Run, dict[str, str]]], *, measured: bool) 
             )
             sys.stderr.write((logs / f"pg{run.major}.log").read_text(errors="replace"))
             if measured:
-                writer.finding(
+                findings.finding(
                     "",
                     f"{run.dir} at pg{run.major} failed — a suite that does not pass"
                     " measures nothing",
                 )
     if failed:
-        writer.finding("", "failed at:" + "".join(f" pg{run.major}" for run in failed))
+        findings.finding(
+            "", "failed at:" + "".join(f" pg{run.major}" for run in failed)
+        )
         raise RefusedError
 
 
@@ -604,7 +606,7 @@ def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
 
     """
     if shutil.which("cargo") is None:
-        writer.finding("", NO_CARGO)
+        findings.finding("", NO_CARGO)
         raise RefusedError
     plan = derive()
     declared = listed(plan.declared)
@@ -619,7 +621,7 @@ def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
         ready_to_measure(env)
     only = env.get("ORG_PGRX_MAJOR")
     if only and only not in declared.split(","):
-        writer.finding("", f"asked for pg{only}; the crate declares [{declared}]")
+        findings.finding("", f"asked for pg{only}; the crate declares [{declared}]")
         raise RefusedError
     majors = (int(only),) if only else plan.declared
     return Owed(

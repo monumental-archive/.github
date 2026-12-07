@@ -74,8 +74,7 @@ import sys
 from collections import Counter
 from dataclasses import dataclass
 
-from belt import decoded
-from belt import findings as writer
+from belt import decoded, findings
 from belt.decoded import UndecodableError
 from belt.typed_std import required
 
@@ -238,7 +237,7 @@ class Finding:
 
     def record(self) -> None:
         """Record the finding: its first location's file, its message, its detail."""
-        writer.finding(
+        findings.finding(
             self.places[0].path,
             self.message(),
             (self.desc, f"severity: {self.severity}", *(p.line for p in self.places)),
@@ -327,7 +326,7 @@ def judge(task: str, ran: Ran, signer: str) -> int:
     try:
         found = read(ran.stdout)
     except UndecodableError as err:
-        writer.finding(
+        findings.finding(
             "",
             f"zizmor exited {ran.status}: the output is not zizmor's report: {err}",
         )
@@ -379,14 +378,14 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    task = writer.task_name()
+    task = findings.task_name()
     try:
         signer = signer_repository(args.signer_workflow)
     except ValueError as err:
-        writer.finding("", str(err))
+        findings.finding("", str(err))
         return EXIT_REFUSED
     if not os.environ.get("GH_TOKEN"):
-        writer.finding(
+        findings.finding(
             "",
             "GH_TOKEN is unset — the offline run skips every",
             ["API-backed audit this task exists for; refusing to pass blind"],
@@ -395,12 +394,12 @@ def main(argv: list[str]) -> int:
     try:
         ran = run_zizmor(rest)
     except FileNotFoundError:
-        writer.finding("", "zizmor is not on PATH")
+        findings.finding("", "zizmor is not on PATH")
         return EXIT_REFUSED
     sys.stderr.write(ran.stderr.decode(errors="replace"))
     sys.stderr.flush()
     if OFFLINE in ran.stderr:
-        writer.finding(
+        findings.finding(
             "",
             "zizmor degraded to offline despite GH_TOKEN —",
             ["the online audits did not run; a green result would be blind"],

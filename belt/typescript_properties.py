@@ -103,8 +103,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import coverage_js_runner, decoded, shard, tracked, typed_std
-from belt import findings as writer
+from belt import coverage_js_runner, decoded, findings, shard, tracked, typed_std
 
 EXIT_USAGE = 2
 
@@ -491,16 +490,16 @@ def lint_findings(files: list[str]) -> list[str]:
         One line per finding; empty when clean.
 
     """
-    findings = []
+    found = []
     for name in files:
         try:
             text = decoded.load_text(Path(name).read_bytes())
         except (OSError, decoded.UndecodableError) as err:
-            findings.append(f"{name}: {err}")
+            found.append(f"{name}: {err}")
             continue
         if not PROPERTY.search(name):
             for number, line in enumerate(text.splitlines(), 1):
-                findings.extend(
+                found.extend(
                     f"{name}:{number}: imports {typed_std.required(match, 1)}"
                     " but is not a *.prop.test.{ts,tsx,mts,cts} file"
                     for match in IMPORT.finditer(line)
@@ -514,12 +513,12 @@ def lint_findings(files: list[str]) -> list[str]:
                 what = typed_std.group(match, 1) or (
                     re.sub(r"\s+", "", typed_std.required(match, 2)) + "()"
                 )
-                findings.append(
+                found.append(
                     f"{name}:{number}: restates {what}; the belt's seed, run"
                     " count and time bound own every property"
                 )
-        findings.extend(time_bounds(name, text))
-    return findings
+        found.extend(time_bounds(name, text))
+    return found
 
 
 def stage(scratch: Path, config: str | None, files: list[str]) -> Path:
@@ -672,7 +671,7 @@ def lint(label: str) -> int:
         return 0
     found = lint_findings(sources)
     if found:
-        writer.finding(
+        findings.finding(
             "",
             "properties live in *.prop.test.* files and take the belt's bounds:",
             found,
@@ -690,7 +689,7 @@ def runner(pins: set[str]) -> Path | None:
 
     """
     if "vitest" not in pins:
-        writer.finding(
+        findings.finding(
             "",
             "*.prop.test.* tracked but the lockfile pins no vitest —",
             ["the leg runs properties with the repository's own vitest (#1549)"],
@@ -698,7 +697,7 @@ def runner(pins: set[str]) -> Path | None:
         return None
     vitest = Path.cwd() / RUNNER
     if not os.access(vitest, os.X_OK):
-        writer.finding(
+        findings.finding(
             "",
             "vitest is in the lockfile but not installed — install from the",
             ["lockfile first (pnpm install --frozen-lockfile, or npm ci)"],
@@ -724,7 +723,7 @@ def collects_none(
         errors="replace",
     )
     if listed.returncode != 0:
-        writer.finding(
+        findings.finding(
             "",
             "vitest could not list the files the repository's own config collects:",
             listed.stdout.splitlines(),
@@ -733,16 +732,16 @@ def collects_none(
     try:
         found = leaked(listing, files)
     except OSError as err:
-        writer.finding(
+        findings.finding(
             "",
             f"no readable vitest file list at {listing} ({err.__class__.__name__})",
         )
         return False
     except decoded.UndecodableError as err:
-        writer.finding("", f"no readable vitest file list at {listing} ({err})")
+        findings.finding("", f"no readable vitest file list at {listing} ({err})")
         return False
     if found:
-        writer.finding(
+        findings.finding(
             "",
             "the repository's own vitest run collects these property files,",
             [
@@ -771,7 +770,7 @@ def share(label: str, files: list[str]) -> list[str] | None:
     try:
         named = shard.parse(os.environ.get(shard.VARIABLE, ""))
     except shard.ShardError as err:
-        writer.finding("", str(err))
+        findings.finding("", str(err))
         return None
     if named is None or named == (1, 1):
         return files
@@ -815,7 +814,7 @@ def run(name: str) -> int:
     # The lint takes no seed: "" passes, and only a given one can fail.
     seed = seed_of(profile)
     if not re.fullmatch(r"[0-9]*", seed):
-        writer.finding(
+        findings.finding(
             "", f"ORG_PROPERTY_SEED must be a non-negative integer, got '{seed}'"
         )
         return EXIT_USAGE
@@ -899,7 +898,7 @@ def held(ran: Ran, *, audit: bool) -> int:
         status = SIGNALLED - status
     if status != 0:
         if audit:
-            writer.finding(
+            findings.finding(
                 "",
                 f"seed {ran.seed} — commit each counterexample above as a fixed",
                 ["example of its property, with its fix, and the gate replays it"],
@@ -907,7 +906,7 @@ def held(ran: Ran, *, audit: bool) -> int:
         return status
     found = unproven(report, seeded, ran.files)
     if found:
-        writer.finding("", "not every property file ran:", found)
+        findings.finding("", "not every property file ran:", found)
         return 1
     print(f"{ran.label}: every property file held")
     return 0
