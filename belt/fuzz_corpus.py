@@ -120,16 +120,6 @@ def copy(target: str, dest: Path) -> int | None:
     return len(files)
 
 
-def cargo() -> str:
-    """Find cargo on the PATH the lint runs under.
-
-    Returns:
-        Its path, or the bare name for the OS to refuse.
-
-    """
-    return shutil.which("cargo") or "cargo"
-
-
 def said(text: str) -> None:
     """Pass a tool's captured words through, as the shell's printf did."""
     sys.stderr.write(text.rstrip("\n") + "\n")
@@ -189,7 +179,7 @@ def locked() -> bool:
 
     """
     probe = subprocess.run(
-        [cargo(), "metadata", "--locked", "--manifest-path", MANIFEST, *VERSION],
+        ["cargo", "metadata", "--locked", "--manifest-path", MANIFEST, *VERSION],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
@@ -255,7 +245,7 @@ def replayed(targets: list[str], scratch: Path) -> bool:
     clean = True
     for target in targets:
         run = subprocess.run(
-            [cargo(), *RUN, target, str(scratch / target), *replay(scratch)],
+            ["cargo", *RUN, target, str(scratch / target), *replay(scratch)],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -285,11 +275,11 @@ def main(argv: list[str]) -> int:
     parser.parse_args(argv)
     if not guarded() or not locked():
         return 1
-    build = subprocess.run([cargo(), "fuzz", "build", "-s", "none"])
+    build = subprocess.run(["cargo", "fuzz", "build", "-s", "none"])
     if build.returncode:
         return build.returncode
     listed = subprocess.run(
-        [cargo(), "fuzz", "list"], stdout=subprocess.PIPE, text=True
+        ["cargo", "fuzz", "list"], stdout=subprocess.PIPE, text=True
     )
     if listed.returncode:
         return listed.returncode

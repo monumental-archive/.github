@@ -87,7 +87,7 @@ def crate(item: object) -> str:
 def test_entries_in_order(drawn: Drawn) -> None:
     """Every skip and skip-tree entry, in declaration order."""
     text, skips, _ = drawn
-    assert ds.entries(decoded.load_toml(text)) == skips
+    assert ds.entries(decoded.load_toml(text.encode())) == skips
 
 
 @given(config())
@@ -109,7 +109,7 @@ def test_each_variant_drops_exactly_its_entry(drawn: Drawn) -> None:
         kept = ds.variant_without(lines, key, spec, 0)
         if kept is None:
             pytest.fail(f"no variant without {key} {spec}")
-        bans = decoded.load_toml("".join(kept))["bans"]
+        bans = decoded.load_toml("".join(kept).encode())["bans"]
         back = decoded.as_object(bans, "bans")
         for other in ds.SKIP_KEYS:
             expected = [s for k, s in skips if k == other and (k, s) != (key, spec)]

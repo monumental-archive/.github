@@ -63,6 +63,8 @@ NO_MANIFEST = (
 NO_POLICY = (
     "Cargo.lock present but no deny.toml — copy scaffold/deny.toml from the canon"
 )
+# cargo-deny as `cargo deny` starts it: the plugin, then `deny`.
+DENY = ("cargo-deny", "deny")
 
 
 def policy(manifest: str) -> tuple[str, str]:
@@ -87,16 +89,6 @@ def run(*argv: str, quiet: bool = False) -> int:
     return subprocess.run(list(argv), stdout=sink, stderr=sink).returncode
 
 
-def deny() -> tuple[str, str]:
-    """Name cargo-deny as `cargo deny` runs it: the plugin, then `deny`.
-
-    Returns:
-        The argv's head.
-
-    """
-    return "cargo-deny", "deny"
-
-
 def lint_root(cargo_path: str, manifest: str) -> bool:
     """Check one workspace against its own policy.
 
@@ -115,7 +107,7 @@ def lint_root(cargo_path: str, manifest: str) -> bool:
     checked = ("check", "bans", "licenses", "sources")
     if (
         run(cargo_path, "fetch", "--locked", *on) != 0
-        or run(*deny(), *on, "--config", config, *checked) != 0
+        or run(*DENY, *on, "--config", config, *checked) != 0
     ):
         return False
     with tempfile.TemporaryDirectory() as out:
@@ -126,7 +118,7 @@ def lint_root(cargo_path: str, manifest: str) -> bool:
             spec
             for spec, variant in variants
             if run(
-                *deny(),
+                *DENY,
                 *on,
                 "--config",
                 str(variant),
