@@ -60,16 +60,11 @@ ORIGIN = f"https://{REGISTRY}"
 BUILDX_FLOOR = (0, 12)
 
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
-INDEX_ACCEPT = (
-    "application/vnd.oci.image.index.v1+json,"
-    " application/vnd.docker.distribution.manifest.list.v2+json"
-)
+INDEX_ACCEPT = f"{OCI_INDEX}, application/vnd.docker.distribution.manifest.list.v2+json"
 
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 IMAGE_REF = re.compile(r"ghcr\.io/[a-z0-9._/-]+")
 TAG = re.compile(r"[A-Za-z0-9._-]+")
-# The fields tag-images.yml's input holds per image.
-KEYS = ("image", "tag", "digest")
 
 # The determinism set (#118), measured in the lab's first full-width gate
 # run. --provenance=false and --sbom=false: buildx otherwise embeds a
@@ -139,31 +134,38 @@ class Registry:
             raise RefusedError(msg)
         return value
 
-    def docker(
-        self, *args: str, stdin: bytes | None = None, capture: bool = True
-    ) -> bytes:
-        """Run `docker` with the step's env; its log goes to the step's.
-
-        `capture=False` leaves stdout on the step's log too (a build).
+    def run(
+        self, *args: str, stdin: bytes | None, stdout: int | None
+    ) -> subprocess.CompletedProcess[bytes]:
+        """Run `docker` with the step's env; its stderr goes to the step's log.
 
         Returns:
-            What the command printed on stdout, b"" when not captured.
+            The finished command.
 
         Raises:
             RefusedError: the command exited non-zero.
 
         """
         done = subprocess.run(
-            [typed_std.on_path("docker", self.env), *args],
-            input=stdin,
-            stdout=subprocess.PIPE if capture else None,
-            env=dict(self.env),
-            check=False,
+            ["docker", *args], input=stdin, stdout=stdout, env=self.env
         )
         if done.returncode != 0:
             msg = f"docker {' '.join(args[:3])} exited {done.returncode}"
             raise RefusedError(msg)
-        return done.stdout or b""
+        return done
+
+    def docker(self, *args: str, stdin: bytes | None = None) -> bytes:
+        """Run `docker` for what it prints.
+
+        Returns:
+            What the command printed on stdout.
+
+        """
+        return self.run(*args, stdin=stdin, stdout=subprocess.PIPE).stdout
+
+    def build(self, *args: str) -> None:
+        """Run `docker buildx build`, its stdout in the step's log too."""
+        self.run("buildx", "build", *args, stdin=None, stdout=None)
 
     def login(self) -> None:
         """Log `docker` in to the registry with the Actions token."""
@@ -186,7 +188,7 @@ class Registry:
         """Make one request; anything but 2xx refuses, as `curl -f` did.
 
         Returns:
-            The body and the response's Content-Type.
+            The body and the response's Content-Type, "" when it names none.
 
         Raises:
             RefusedError: no answer, an answer that is not 2xx, or one that
@@ -196,7 +198,10 @@ class Registry:
         try:
             req = typed_std.request(url, data=body, headers=headers, method=method)
             with typed_std.urlopen(req, timeout=60) as resp:
-                return resp.read(), resp.getheader("Content-Type", "") or ""
+                ctype = resp.getheader(
+                    "Content-Type",  # pragma: no mutate -- http.client finds a header by its name in any case
+                )
+                return resp.read(), ctype or ""
         except typed_std.NotAResponseError as e:
             raise RefusedError(str(e)) from None
         except urllib.error.HTTPError as e:
@@ -221,66 +226,86 @@ class Registry:
 
         """
         basic = f"{self.need('GITHUB_ACTOR')}:{self.need('GH_TOKEN')}"
-        url = (
-            f"{self.origin}/token?scope=repository:{name}:pull,push&service={REGISTRY}"
-        )
+        credential = base64.b64encode(basic.encode()).decode()
         body, _ = self.request(
             "GET",
-            url,
-            {"Authorization": "Basic " + base64.b64encode(basic.encode()).decode()},
+            f"{self.origin}/token?scope=repository:{name}:pull,push&service={REGISTRY}",
+            {
+                "Authorization": f"Basic {credential}",  # pragma: no mutate -- urllib sends a header's name in title case, whatever case it is given
+            },
         )
-        token = field(body, "token")
-        if not isinstance(token, str) or not token:
-            msg = f"the token endpoint answered no token for {name}"
+        try:
+            answer = decoded.as_object(decoded.load_json(body), "the answer")
+            token = decoded.as_str(answer.get("token"), "its token")
+        except decoded.UndecodableError as e:
+            msg = f"the token endpoint answered no token for {name}: {e}"
+            raise RefusedError(msg) from None
+        if not token:
+            msg = f"the token endpoint answered an empty token for {name}"
             raise RefusedError(msg)
         return token
-
-    def manifest_url(self, name: str, reference: str) -> str:
-        """Name a manifest by tag or digest.
-
-        Returns:
-            The manifest's URL.
-
-        """
-        return f"{self.origin}/v2/{name}/manifests/{reference}"
 
     def resolve(self, ref: str) -> str:
         """Ask the registry which digest a reference resolves to.
 
         Returns:
-            The digest buildx reads back, "" when it names none.
+            The digest buildx reads back.
+
+        Raises:
+            RefusedError: buildx read back no digest.
 
         """
         out = self.docker(
             "buildx", "imagetools", "inspect", ref, "--format", "{{json .Manifest}}"
         )
-        digest = field(out, "digest")
-        return digest if isinstance(digest, str) else ""
+        try:
+            manifest = decoded.as_object(decoded.load_json(out), "the manifest")
+            digest = decoded.as_str(manifest.get("digest"), "its digest")
+        except decoded.UndecodableError as e:
+            msg = f"buildx read no digest for {ref}: {e}"
+            raise RefusedError(msg) from None
+        return digest
 
 
-def field(source: str | bytes, key: str) -> object:
-    """Read one field of a JSON object, or None where there is none.
+class Repository:
+    """One package's manifests on the registry, under a token for it."""
 
-    Returns:
-        The field's value; None when the text is not a JSON object or
-        holds no such field.
+    def __init__(self, reg: Registry, image: str) -> None:
+        """Ask the registry for a pull+push token on a fully-qualified image."""
+        self.reg = reg
+        name = image.removeprefix(f"{REGISTRY}/")
+        self.manifests = f"{reg.origin}/v2/{name}/manifests"
+        self.authorised = {
+            "Authorization": f"Bearer {reg.token(name)}",  # pragma: no mutate -- urllib sends a header's name in title case, whatever case it is given
+        }
 
-    """
-    try:
-        doc = decoded.load_json(source)
-    except decoded.UndecodableError:
-        return None
-    return doc.get(key) if decoded.is_object(doc) else None
+    def get(self, reference: str) -> tuple[bytes, str]:
+        """Fetch a manifest by tag or digest, as an index or a list.
 
+        Returns:
+            Its bytes and their Content-Type.
 
-def name_of(image: str) -> str:
-    """Strip the registry host off a fully-qualified image.
+        """
+        return self.reg.request(
+            "GET",
+            f"{self.manifests}/{reference}",
+            {
+                **self.authorised,
+                "Accept": INDEX_ACCEPT,  # pragma: no mutate -- urllib sends a header's name in title case, whatever case it is given
+            },
+        )
 
-    Returns:
-        The repository path the registry's API names.
-
-    """
-    return image.removeprefix(f"{REGISTRY}/")
+    def put(self, reference: str, body: bytes, ctype: str) -> None:
+        """Store manifest bytes under a tag or digest, as their media type."""
+        self.reg.request(
+            "PUT",
+            f"{self.manifests}/{reference}",
+            {
+                **self.authorised,
+                "Content-Type": ctype,  # pragma: no mutate -- urllib sends a header's name in title case, whatever case it is given
+            },
+            body,
+        )
 
 
 def buildx_floor(version_output: str) -> None:
@@ -293,7 +318,7 @@ def buildx_floor(version_output: str) -> None:
         RefusedError: buildx below the floor, or no version to read.
 
     """
-    line = version_output.splitlines()[0] if version_output else ""
+    line = version_output.partition("\n")[0]
     found = re.search(r"(\d+)\.(\d+)\.\d+", line)
     have = (
         (int(typed_std.required(found, 1)), int(typed_std.required(found, 2)))
@@ -311,48 +336,46 @@ def facts_pairs(facts: str) -> list[str]:
 
     The key set exists once, in the resolver: nothing here names a key.
     A value that is not a string is written as compact JSON, as jq's
-    string interpolation wrote it.
+    string interpolation wrote it. One map, rendered the same way at
+    every surface: a label changes the config digest, so the
+    per-architecture images and the index carry the same set.
 
     Returns:
         One `key=value` per fact.
 
     Raises:
-        RefusedError: the facts are not a JSON object.
+        RefusedError: the facts are not a JSON object, with the reason.
 
     """
     try:
-        parsed = decoded.load_json(facts)
-    except decoded.UndecodableError:
-        parsed = None
-    if not decoded.is_object(parsed):
-        msg = "facts is not a JSON object"
-        raise RefusedError(msg)
+        parsed = decoded.as_object(decoded.load_json(facts.encode()), "the map")
+    except decoded.UndecodableError as e:
+        msg = f"FACTS could not be read: {e}"
+        raise RefusedError(msg) from None
     return [
         f"{k}={v if isinstance(v, str) else json.dumps(v, separators=(',', ':'))}"
         for k, v in parsed.items()
     ]
 
 
-def fact_flags(facts: str, *, labels: bool, index: bool) -> list[str]:
-    """Turn the facts into buildx flags: config labels, index annotations.
-
-    One map, generated the same way at every surface: a label changes the
-    config digest, so the per-architecture images and the index carry the
-    same set.
+def label_flags(pairs: list[str]) -> list[str]:
+    """Turn the facts into a build's config labels.
 
     Returns:
-        `--label k=v` and/or `--annotation index:k=v`, per fact.
+        `--label k=v` per fact.
 
     """
-    out: list[str] = []
-    pairs = facts_pairs(facts)
-    if labels:
-        for kv in pairs:
-            out += ["--label", kv]
-    if index:
-        for kv in pairs:
-            out += ["--annotation", f"index:{kv}"]
-    return out
+    return [arg for kv in pairs for arg in ("--label", kv)]
+
+
+def annotation_flags(pairs: list[str]) -> list[str]:
+    """Turn the facts into an index's annotations.
+
+    Returns:
+        `--annotation index:k=v` per fact.
+
+    """
+    return [arg for kv in pairs for arg in ("--annotation", f"index:{kv}")]
 
 
 def read_metadata_digest(path: Path, refusal: str) -> str:
@@ -362,15 +385,20 @@ def read_metadata_digest(path: Path, refusal: str) -> str:
         The digest.
 
     Raises:
-        RefusedError: no well-formed digest, with `refusal` as the message.
+        RefusedError: no well-formed digest, `refusal` and the reason.
 
     """
     try:
-        digest = field(path.read_bytes(), "containerimage.digest")
-    except OSError:
-        digest = None
-    if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
-        raise RefusedError(refusal)
+        meta = decoded.as_object(decoded.load_json(path.read_bytes()), "the metadata")
+        digest = decoded.as_str(
+            meta.get("containerimage.digest"), "containerimage.digest"
+        )
+    except (OSError, decoded.UndecodableError) as e:
+        msg = f"{refusal}: {e}"
+        raise RefusedError(msg) from None
+    if not DIGEST.fullmatch(digest):
+        msg = f"{refusal}: {digest} is not sha256:<64 lowercase hex>"
+        raise RefusedError(msg)
     return digest
 
 
@@ -402,41 +430,40 @@ def push(reg: Registry, args: Args) -> int:
         else Path(tempfile.mkdtemp(prefix="registry-")) / "meta.json"
     )
     platform = ["--platform", args.platform] if args.platform else []
+    pairs = facts_pairs(reg.need("FACTS"))
     # Build as its own statement, then read the metadata: a failed build
     # refuses on its exit status, with its log already in the step's.
-    reg.docker(
-        "buildx",
-        "build",
+    reg.build(
         "--file",
         args.file,
         *platform,
-        *fact_flags(reg.need("FACTS"), labels=True, index=index),
+        *label_flags(pairs),
+        *(annotation_flags(pairs) if index else []),
         *DETERMINISM,
         "--output",
         OUTPUT.format(image=args.image),
         "--metadata-file",
         str(meta),
         args.context,
-        capture=False,
     )
     digests = Path(args.digests)
     digests.mkdir(parents=True, exist_ok=True)
     if index:
         digest = read_metadata_digest(meta, "no index digest from the push")
         record = {"pg": args.pg, "image": args.image, "tag": args.tag, "digest": digest}
-        (digests / f"pg{args.pg}.json").write_text(
-            json.dumps(record, indent=2) + "\n", "utf-8"
-        )
+        (digests / f"pg{args.pg}.json").write_text(json.dumps(record, indent=2) + "\n")
         workflow_command.notice(f"pg{args.pg} index {digest}")
     elif args.arch is not None:  # the group requires --arch or --pg
         digest = read_metadata_digest(meta, "no digest from the push")
-        (digests / args.arch).write_text(digest, "utf-8")
+        (digests / args.arch).write_text(digest)
         workflow_command.notice(f"{args.arch} pushed as {digest}")
     return 0
 
 
 def read_arch_digests(digests: Path, arches: list[str]) -> list[str]:
     """Read one digest per architecture, refusing a partial set.
+
+    Trailing newlines are dropped, as `$(cat f)` dropped them.
 
     Returns:
         The digests, in `arches` order.
@@ -445,22 +472,20 @@ def read_arch_digests(digests: Path, arches: list[str]) -> list[str]:
         RefusedError: a digest is missing or malformed.
 
     """
+    missing = "a per-architecture digest is missing; refusing to tag a partial image"
     out = []
     for arch in arches:
         try:
-            d = (digests / arch).read_text("utf-8").rstrip("\n")
+            d = (digests / arch).read_text().rstrip("\n")
         except OSError:
-            d = ""
+            raise RefusedError(missing) from None
         if not DIGEST.fullmatch(d):
-            msg = (
-                "a per-architecture digest is missing; refusing to tag a partial image"
-            )
-            raise RefusedError(msg)
+            raise RefusedError(missing)
         out.append(d)
     return out
 
 
-def index_bytes(dry_run: bytes) -> tuple[bytes, str]:
+def index_bytes(dry_run: bytes) -> bytes:
     """Take the index manifest out of `imagetools create --dry-run`.
 
     --dry-run prints the exact bytes a tagged create would push,
@@ -469,7 +494,7 @@ def index_bytes(dry_run: bytes) -> tuple[bytes, str]:
     newline is dropped).
 
     Returns:
-        The manifest bytes and their media type.
+        The manifest bytes, an OCI image index's.
 
     Raises:
         RefusedError: no trailing newline, or not an OCI image index.
@@ -482,19 +507,21 @@ def index_bytes(dry_run: bytes) -> tuple[bytes, str]:
         )
         raise RefusedError(msg)
     body = dry_run[:-1]
-    ctype = field(body, "mediaType") or ""
+    try:
+        index = decoded.as_object(decoded.load_json(body), "the index")
+        ctype = decoded.as_str(index.get("mediaType"), "its mediaType")
+    except decoded.UndecodableError as e:
+        msg = f"the assembled index is not an OCI image index: {e}"
+        raise RefusedError(msg) from None
     if ctype != OCI_INDEX:
-        msg = (
-            f"the assembled index is '{ctype or 'no media type'}',"
-            " not an OCI image index"
-        )
+        msg = f"the assembled index is '{ctype}', not an OCI image index"
         raise RefusedError(msg)
-    return body, OCI_INDEX
+    return body
 
 
 def write_outputs(path: str, outputs: dict[str, str]) -> None:
     """Append `key=value` lines to the step's GITHUB_OUTPUT."""
-    with Path(path).open("a", encoding="utf-8") as f:
+    with Path(path).open("a") as f:
         f.writelines(f"{k}={v}\n" for k, v in outputs.items())
 
 
@@ -522,25 +549,15 @@ def assemble(reg: Registry, args: Args) -> int:
         "imagetools",
         "create",
         "--dry-run",
-        *fact_flags(reg.need("FACTS"), labels=False, index=True),
+        *annotation_flags(facts_pairs(reg.need("FACTS"))),
         *(f"{image}@{d}" for d in digests),
     )
-    body, ctype = index_bytes(dry)
+    body = index_bytes(dry)
     index = "sha256:" + hashlib.sha256(body).hexdigest()
-    name = name_of(image)
-    token = reg.token(name)
-    reg.request(
-        "PUT",
-        reg.manifest_url(name, index),
-        {"Authorization": f"Bearer {token}", "Content-Type": ctype},
-        body,
-    )
+    Repository(reg, image).put(index, body, OCI_INDEX)
     answered = reg.resolve(f"{image}@{index}")
     if answered != index:
-        msg = (
-            f"the registry answered {answered or 'no digest'}"
-            f" for the index pushed as {index}"
-        )
+        msg = f"the registry answered {answered} for the index pushed as {index}"
         raise RefusedError(msg)
     images = [{"image": image, "tag": args.tag, "digest": index}]
     # registry-subjects: one index, one leg. The class varies nothing
@@ -559,51 +576,57 @@ def assemble(reg: Registry, args: Args) -> int:
     return 0
 
 
-def parse_images(raw: str) -> list[tuple[str, str, str]]:
-    """Validate tag-images.yml's input whole, before anything is tagged.
+def gated(entry: object) -> tuple[str, str, str]:
+    """Read one entry of tag-images.yml's input, each field on its whitelist.
 
     Extra keys are ignored, so a build's signing-matrix output passes
-    through unchanged.
+    through unchanged. An entry that is not an object of three strings
+    is the readers' `decoded.UndecodableError`.
+
+    Returns:
+        Its image, tag and digest.
+
+    Raises:
+        RefusedError: a field that fails its whitelist.
+
+    """
+    fields = decoded.as_object(entry, "an entry")
+    image = decoded.as_str(fields.get("image"), "its image")
+    name_tag = decoded.as_str(fields.get("tag"), "its tag")
+    digest = decoded.as_str(fields.get("digest"), "its digest")
+    if not IMAGE_REF.fullmatch(image):
+        msg = "not a lowercase ghcr.io reference"
+        raise RefusedError(msg)
+    if not TAG.fullmatch(name_tag):
+        msg = "implausible tag"
+        raise RefusedError(msg)
+    if not DIGEST.fullmatch(digest):
+        msg = "digest is not sha256:<64 lowercase hex>"
+        raise RefusedError(msg)
+    return image, name_tag, digest
+
+
+def parse_images(raw: str) -> list[tuple[str, str, str]]:
+    """Validate tag-images.yml's input whole, before anything is tagged.
 
     Returns:
         (image, tag, digest) per entry.
 
     Raises:
-        RefusedError: not an array of string triples, or a field that
-            fails its whitelist.
+        RefusedError: not an array of entries, none, or an entry that
+            `gated` refuses, with the reason.
 
     """
-    # RecursionError too: JSON nested past the parser's depth is a shape
-    # untrusted input can take, and it died here as a traceback (#1556).
     try:
-        parsed = decoded.load_json(raw)
-    except decoded.UndecodableError:
-        parsed = None
-    triples: list[tuple[str, str, str]] = []
-    for e in parsed if decoded.is_array(parsed) else []:
-        image, tag, digest = (e.get(k) if decoded.is_object(e) else None for k in KEYS)
-        if not (
-            isinstance(image, str) and isinstance(tag, str) and isinstance(digest, str)
-        ):
-            triples = []
-            break
-        triples.append((image, tag, digest))
+        entries = decoded.as_array(decoded.load_json(raw.encode()), "the input")
+        triples = [gated(e) for e in entries]
+    except decoded.UndecodableError as e:
+        msg = f"UNTRUSTED_IMAGES could not be read: {e}"
+        raise RefusedError(msg) from None
     if not triples:
-        msg = "images is not a JSON array of {image, tag, digest}"
+        msg = "UNTRUSTED_IMAGES names no image"
         raise RefusedError(msg)
-    out: list[tuple[str, str, str]] = []
-    for image, tag, digest in triples:
-        if not IMAGE_REF.fullmatch(image):
-            msg = "not a lowercase ghcr.io reference"
-            raise RefusedError(msg)
-        if not TAG.fullmatch(tag):
-            msg = "implausible tag"
-            raise RefusedError(msg)
-        if not DIGEST.fullmatch(digest):
-            msg = "digest is not sha256:<64 lowercase hex>"
-            raise RefusedError(msg)
-        out.append((image, tag, digest))
-    return out
+    return triples
 
 
 def tag(reg: Registry, _args: Args) -> int:
@@ -623,19 +646,9 @@ def tag(reg: Registry, _args: Args) -> int:
 
     """
     for image, name_tag, digest in parse_images(reg.need("UNTRUSTED_IMAGES")):
-        name = name_of(image)
-        token = reg.token(name)
-        body, ctype = reg.request(
-            "GET",
-            reg.manifest_url(name, digest),
-            {"Authorization": f"Bearer {token}", "Accept": INDEX_ACCEPT},
-        )
-        reg.request(
-            "PUT",
-            reg.manifest_url(name, name_tag),
-            {"Authorization": f"Bearer {token}", "Content-Type": ctype},
-            body,
-        )
+        repository = Repository(reg, image)
+        body, ctype = repository.get(digest)
+        repository.put(name_tag, body, ctype)
         # The proof: the tag resolves to the gated digest, byte for byte
         # the index the repro gate compared.
         resolved = reg.resolve(f"{image}:{name_tag}")
@@ -701,7 +714,10 @@ def main(
 
     """
     p = parser()
-    args = p.parse_args(argv, namespace=Args())
+    args = p.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     if args.command == "push" and args.pg is not None and not args.tag:
         p.error("push --pg needs --tag")
     reg = Registry(os.environ if env is None else env, origin)
