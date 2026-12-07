@@ -16,9 +16,10 @@ fixed like any other, and a cargo-fuzz crate is built the way
 cargo-fuzz builds it, with `--cfg fuzzing` (#2093).
 
 The task's reasoning for each step rides beside the step below. The
-steps every Rust task's helper shares (the belt and its Python, the
-compile surface, the pgrx derivation and provisioning) are
-belt/rust_task.py's, and the clippy ladder is belt/clippy_ladder.py's.
+steps every Rust task's helper shares (the compile surface, the pgrx
+derivation and provisioning) are belt/rust_task.py's, the clippy
+ladder is belt/clippy_ladder.py's, and the belt whose configs clippy
+and rustfmt read is the package's own tree (belt/tree.py, #2650).
 
 Run in the repository's root, with cargo, rustup and the belt on PATH;
 stdlib only.
@@ -49,7 +50,6 @@ from belt.rust_task import (
     NO_CARGO,
     PIN,
     at_major,
-    belt,
     features,
     has,
     installed_components,
@@ -58,6 +58,7 @@ from belt.rust_task import (
     run,
     surface,
 )
+from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -186,11 +187,10 @@ def format_check(root: str) -> int:
             root,
             "--",
             "--config-path",
-            str(belt() / "rustfmt.toml"),
+            str(MISE / "rustfmt.toml"),
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
         errors="backslashreplace",
     )
     # Both of rustfmt's config failure modes are WARNINGS that exit 0
@@ -408,8 +408,8 @@ def verdict(seen: Population, root: str) -> int:
     """Say what one workspace's clippy passes found, the population first (#726).
 
     Returns:
-        The workspace's status; its red crates stay in `seen` for the
-        task's one `red:` finding.
+        1 for a finding here, else the passes' status; the red crates
+        stay in `seen` for the task's one `red:` finding.
 
     """
     # A bare `--features NAME` means different things to the two shapes:
@@ -417,8 +417,8 @@ def verdict(seen: Population, root: str) -> int:
     # workspace, and rejects it for a member that lacks it when each
     # crate gets its own pass (measured, both). Each finding below reads
     # the passes' output alone, so each is said (#2500).
-    status = 0
-    if any("does not contain this feature" in line for line in seen.output):
+    lacked = any("does not contain this feature" in line for line in seen.output)
+    if lacked:
         findings.finding(
             root,
             "CLIPPY_FEATURES names a feature some crate in this workspace lacks",
@@ -434,14 +434,14 @@ def verdict(seen: Population, root: str) -> int:
                 "that genuinely cannot take it is named in CLIPPY_EXCLUDE instead",
             ],
         )
-        status = 1
     # A lint name rustc does not recognise is warning E0602, and `-D
     # warnings` cannot reach it: it is emitted by the command-line parser
     # before lint levels apply (measured). With levels stated as
     # exclusions a stale name fails closed anyway, but the run must say
     # WHY rather than leave a maintainer reading a contradiction that
     # looks like a false positive.
-    if any(UNKNOWN_LINT.search(line) for line in seen.output):
+    unknown = any(UNKNOWN_LINT.search(line) for line in seen.output)
+    if unknown:
         findings.finding(
             root,
             (
@@ -455,7 +455,6 @@ def verdict(seen: Population, root: str) -> int:
                 ),
             ],
         )
-        status = 1
     # The population, printed before the verdict and in BOTH directions,
     # so that no run of this task can read as a whole workspace when it
     # was not one (#726). Each line names its workspace (#2004).
@@ -466,7 +465,7 @@ def verdict(seen: Population, root: str) -> int:
         print(f"{said} pgrx extension(s), linted by lint:pg-clippy:{named}")
     if seen.excluded:
         print(f"{said} excluded by CLIPPY_EXCLUDE:{joined(seen.excluded)}")
-    return status or seen.status
+    return 1 if lacked or unknown else seen.status
 
 
 def lint() -> int:
@@ -493,9 +492,9 @@ def clippy_leg(installed: list[str]) -> int:
         The task's status.
 
     """
-    # The canon's clippy.toml, delivered by directory: an unresolvable
-    # belt would leave clippy at its own defaults, silently.
-    os.environ["CLIPPY_CONF_DIR"] = str(belt())
+    # The canon's clippy.toml, delivered by directory: without it clippy
+    # would lint at its own defaults, silently.
+    os.environ["CLIPPY_CONF_DIR"] = str(MISE)
     flags = clippy_ladder.flags()
     trees = rust_workspaces.resolved()
     if trees is None:
@@ -645,7 +644,7 @@ def fix_leg() -> int:
         The task's status.
 
     """
-    os.environ["CLIPPY_CONF_DIR"] = str(belt())
+    os.environ["CLIPPY_CONF_DIR"] = str(MISE)
     flags = clippy_ladder.flags()
     trees = rust_workspaces.resolved()
     if trees is None:
@@ -686,7 +685,7 @@ def fix_root(root: str, flags: list[str]) -> int:
         root,
         "--",
         "--config-path",
-        str(belt() / "rustfmt.toml"),
+        str(MISE / "rustfmt.toml"),
     ])
     if formatted == 0:
         print(f"fix:rust: {root}: formatted")

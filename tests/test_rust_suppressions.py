@@ -91,6 +91,7 @@ DECOYS = [
     "// #![allow(dead_code)]\n",
     "/* outer /* #![allow(x)] */ still #![allow(y)] */",
     "/* ends where its close does *//",
+    "/**/",
     '"#![allow(x)] \\" #![allow(y)]"',
     '"a\\\\"',
     '"two\nlines #![allow(x)]"',
@@ -139,6 +140,34 @@ def test_a_raw_identifier_is_not_a_raw_string() -> None:
     """`r#allow` is a name; the attribute after it is still read."""
     text = "fn r#allow() {}\n#![allow(x)]\n"
     want: Found = [(2, "#![allow(x)]")]
+    assert want == allows(text)
+
+
+def test_a_word_is_read_whole() -> None:
+    """A raw string cannot open inside a word, as rustc reads it.
+
+    Before edition 2021 `xr"…"` is the name `xr` and a plain string,
+    whose escaped quote does not end it; read from the `r`, it would be
+    a raw string that ends there, and `allow(x)` after it code.
+    """
+    text = '#![attr(xr"\\"allow(x)")]\n#![allow(z)]\n'
+    want: Found = [(2, "#![allow(z)]")]
+    assert want == allows(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "attribute"),
+    [
+        ("#![allow /* c */ (x)]\n", "#![allow /* c */ (x)]"),
+        ("#![allow // c\n(x)]\n", "#![allow // c (x)]"),
+    ],
+    ids=["block comment", "line comment"],
+)
+def test_a_comment_between_allow_and_its_list_is_still_an_allow(
+    text: str, attribute: str
+) -> None:
+    """A comment is whitespace to rustc: `allow /* c */ (x)` allows."""
+    want: Found = [(1, attribute)]
     assert want == allows(text)
 
 
@@ -305,7 +334,7 @@ def test_an_undecodable_file_does_not_hide_the_next(
     assert (status, *capfd.readouterr()) == (
         1,
         "",
-        "lint:rust: bad.rs: not UTF-8\n"
+        "lint:rust: bad.rs: not UTF-8: byte 0 cannot be decoded\n"
         "lint:rust: suppression clippy's allow_attributes cannot see:\n"
         "  lib.rs:1: #![allow(y)]\n" + REMEDY,
     )

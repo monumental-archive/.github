@@ -41,7 +41,7 @@ import re
 from pathlib import Path
 
 from belt import findings as writer
-from belt.decoded import UndecodableError, is_object, load_toml
+from belt.decoded import UndecodableError, is_object, load_text, load_toml
 from belt.tracked import stdin_paths
 
 ALLOW = re.compile(r"\ballow\s*\(")
@@ -90,15 +90,16 @@ REMEDY_DETAIL = (
 def _skip_block_comment(text: str, i: int) -> int:
     """Skip a block comment, nested ones included, opening at `i`.
 
+    The comment its `/*` opens is depth one, and the marks after the
+    opener raise or lower it.
+
     Returns:
         The index after its close, or the end of the text.
 
     """
-    depth = 0
-    for mark in COMMENT_MARK.finditer(text, i):
-        depth += (
-            1 if mark.group() == "/*" else -1
-        )  # pragma: no mutate -- the first mark is the opener, so swapped signs meet 0 at the same close
+    depth = 1
+    for mark in COMMENT_MARK.finditer(text, i + 2):
+        depth += 1 if mark.group() == "/*" else -1
         if depth == 0:
             return mark.end()
     return len(text)
@@ -204,12 +205,11 @@ def manifest_allows(manifest: dict[str, object]) -> list[str]:
 def findings(path: Path) -> list[str]:
     """Check one tracked path.
 
+    A source that is not UTF-8, or a manifest that is not TOML, is
+    refused by `decoded`'s readers, their UndecodableError raised on.
+
     Returns:
         One `path:where: what` line per suppression clippy cannot see.
-
-    Raises:
-        UndecodableError: the file is not UTF-8, or a manifest is not
-            TOML.
 
     """
     try:
@@ -218,12 +218,7 @@ def findings(path: Path) -> list[str]:
         return []
     if path.name == MANIFEST:
         return [f"{path}: {key}" for key in manifest_allows(load_toml(raw))]
-    try:
-        text = raw.decode()
-    except UnicodeDecodeError:
-        msg = "not UTF-8"
-        raise UndecodableError(msg) from None
-    return [f"{path}:{line}: {attr}" for line, attr in inner_allows(text)]
+    return [f"{path}:{line}: {attr}" for line, attr in inner_allows(load_text(raw))]
 
 
 def group_suppressed(path: Path) -> bool:
@@ -275,15 +270,16 @@ def check(names: list[str]) -> int:
             " ".join(["crate-level suppression of a whole clippy group:", *blanket]),
             GROUP_MESSAGE,
         )
-    undecodable = False
+    refused: list[tuple[str, str]] = []
     found: list[str] = []
     for name in names:
         try:
             found.extend(findings(Path(name)))
         except UndecodableError as error:
-            writer.finding(name, str(error))
-            undecodable = True
+            refused.append((name, str(error)))
+    for name, why in refused:
+        writer.finding(name, why)
     if found:
         writer.finding("", "suppression clippy's allow_attributes cannot see:", found)
         writer.finding("", REMEDY, REMEDY_DETAIL)
-    return 1 if blanket or undecodable or found else 0
+    return 1 if blanket or refused or found else 0

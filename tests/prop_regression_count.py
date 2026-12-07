@@ -27,6 +27,9 @@ PINS = {
     "date": st.from_regex(r"20[0-9]{2}-[01][0-9]-[0-3][0-9]", fullmatch=True),
 }
 SEGMENT = st.from_regex(r"[a-z][a-z0-9_-]{0,6}", fullmatch=True)
+# A patch's file headers and its hunk's, as git prints them: the lines
+# after the `@@` are the hunk.
+HEADER = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n"
 
 
 def draw_pinned_line(draw: st.DrawFn) -> list[tuple[str | None, str]]:
@@ -65,7 +68,7 @@ def test_a_pin_bump_is_pin_only(
             st.permutations([f"-{r}" for r in removed] + [f"+{a}" for a in added])
         )
     )
-    assert rc.is_pin_only(f"--- a/x\n+++ b/x\n{patch}\n")
+    assert rc.is_pin_only(f"{HEADER}{patch}\n")
 
 
 @given(st.lists(pinned_line(), min_size=1, max_size=5), WORD)
@@ -76,7 +79,7 @@ def test_another_word_is_not(
     removed = [" ".join(w for _, w in line) for line in lines]
     added = [*removed[:-1], removed[-1] + " " + extra]
     patch = "\n".join([*(f"-{r}" for r in removed), *(f"+{a}" for a in added)])
-    assert not rc.is_pin_only(patch)
+    assert not rc.is_pin_only(f"{HEADER}{patch}\n")
 
 
 # Tests by name, anywhere; anything under a test directory.

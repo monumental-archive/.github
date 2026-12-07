@@ -193,6 +193,37 @@ def lint(label: str, pins: list[tuple[str, str]]) -> int:
     return 0
 
 
+def defines_test_task(pins: list[tuple[str, str]]) -> bool:
+    """Say whether a `test` task is there to run the properties.
+
+    They run inside the repository's own `test` task: with none,
+    nothing runs them, and a green audit would say nothing.
+
+    Returns:
+        True when mise lists one; False with the reason recorded, no
+        such task or a mise that cannot list the tasks.
+
+    """
+    try:
+        defined = shutil.which("mise") is not None and "test" in mise_tasks.tasks()
+    except mise_tasks.MiseUnanswerableError as err:
+        findings.finding("", str(err))
+        return False
+    if not defined:
+        files = " ".join(sorted({name for name, _ in pins}))
+        findings.finding(
+            "",
+            f"{files} locks proptest, but the repository defines no test task —",
+            [
+                (
+                    "nothing runs its properties; the gate's and this run's"
+                    " seed reach proptest through mise run test"
+                )
+            ],
+        )
+    return defined
+
+
 def audit(label: str, pins: list[tuple[str, str]]) -> int:
     """Run the repository's `test` task at a drawn seed, printed first.
 
@@ -202,37 +233,16 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
         either of those or both said before anything runs.
 
     """
-    red = 0
-    # The properties run inside the repository's own `test` task: with
-    # none, nothing runs them, and a green audit would say nothing.
-    try:
-        defined = shutil.which("mise") is not None and "test" in mise_tasks.tasks()
-    except mise_tasks.MiseUnanswerableError as err:
-        findings.finding("", str(err))
-        red = 1
-    else:
-        if not defined:
-            files = " ".join(sorted({name for name, _ in pins}))
-            findings.finding(
-                "",
-                f"{files} locks proptest, but the repository defines no test task —",
-                [
-                    (
-                        "nothing runs its properties; the gate's and this run's"
-                        " seed reach proptest through mise run test"
-                    )
-                ],
-            )
-            red = 1
+    runnable = defines_test_task(pins)
     given = os.environ.get("ORG_PROPERTY_SEED")
     chosen = seed(given)
     if chosen is None:
         findings.finding(
             "", f"ORG_PROPERTY_SEED must be an integer from 0 to 2^64-1, got '{given}'"
         )
-        red = EXIT_USAGE
-    if red or chosen is None:
-        return red
+        return EXIT_USAGE
+    if not runnable:
+        return 1
     print(f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})", flush=True)
     status = subprocess.run(
         ["mise", "run", "test"],
