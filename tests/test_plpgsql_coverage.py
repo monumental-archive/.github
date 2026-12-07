@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol
 import pytest
 
 from belt import coverage_floor as cf
-from belt import launcher, pytest_env
+from belt import findings, launcher, pytest_env
 from belt import plpgsql_coverage as pc
 from belt.decoded import as_object, as_str, load_json, load_toml
 from belt.testing.typed_pytest import fixture
@@ -356,8 +356,11 @@ def finding(line: int | None, level: str, message: str) -> dict[str, object]:
     return {"line": line, "level": level, "message": message}
 
 
+# A refusal with several reasons: one line saying how many, then each.
+TWO_REASONS = "leg: plpgsql: the reports are not a measurement, for 2 reasons\n"
+
 LINT_RED = (
-    "leg: plpgsql: {function}: line {line}: {level}: {message}\n"
+    TWO_REASONS + "  {function}: line {line}: {level}: {message}\n"
     "  {count} static-check finding(s) — plpgsql_check reads each"
     " as a body that cannot do what it says\n"
 )
@@ -373,6 +376,8 @@ REMEDY = (
 )
 
 UNREADABLE = (
+    TWO_REASONS + "  plpgsql_check cannot read public.stamp(integer):"
+    " cache lookup failed\n"
     "  1 function(s) unreadable — a function the extension"
     " cannot read is never dropped from the total\n"
 )
@@ -472,8 +477,7 @@ COLLECTED = [
         COLLECT,
         1,
         "",
-        "leg: plpgsql: plpgsql_check cannot read public.stamp(integer):"
-        " cache lookup failed\n" + UNREADABLE,
+        UNREADABLE,
     ),
     Collected(
         "figures that are not decimal text fail the collection",
@@ -1810,6 +1814,28 @@ def test_a_report_that_is_not_one_is_named_by_its_file(
     )
 
 
+def test_several_reports_that_are_not_ones_are_one_refusal(
+    merging: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each bad file named, under one line saying how many (#2675)."""
+    assert pc.main(COLLECT) == 0
+    (merging.reports / "database-a.json").write_text("[")
+    (merging.reports / "database-b.json").write_text("{}")
+    status = totals(merging.reports)
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (
+        1,
+        "",
+        (
+            "leg: plpgsql: 2 reports are not coverage reports\n"
+            "  the report database-a.json is not a coverage report: not JSON"
+            " (Expecting value: line 1 column 2 (char 1))\n"
+            "  the report database-b.json is not a coverage report: the"
+            " document: 'functions' is not a list\n"
+        ),
+    )
+
+
 def test_an_empty_directory_is_no_report(
     merging: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -2351,17 +2377,18 @@ def test_a_function_no_database_runs_is_red_by_name(
     monkeypatch.setenv("ORG_PLPGSQL_COVERAGE", str(reports))
     for database in (ahead, behind):
         assert pc.main(teardown(served, database)) == 0
-    status = totals(reports)
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (
-        1,
-        "",
+    capfd.readouterr()
+    with pytest.raises(findings.RefusedError) as refused:
+        pc.main(["totals", "leg", str(reports)])
+    assert (str(refused.value), refused.value.subject, refused.value.status) == (
         (
-            "leg: plpgsql: idle(): none of its 2 statements ran in any"
-            " of the 2 databases measured — a function no test runs is red,"
-            " whatever the total\n"
+            "idle(): none of its 2 statements ran in any of the 2 databases"
+            " measured — a function no test runs is red, whatever the total"
         ),
+        "plpgsql",
+        1,
     )
+    assert capfd.readouterr() == ("", "")
 
 
 # Two functions whose names hold a tab and a newline (#2665): psql's

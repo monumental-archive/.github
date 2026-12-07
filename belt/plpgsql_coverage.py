@@ -1041,9 +1041,11 @@ def read_reports(paths: list[Path]) -> list[Report | Failed]:
             decoded.append(decode(path.read_bytes()))
         except NotAReportError as exc:
             bad.append(f"{which} is not a coverage report: {exc}")
+    if len(bad) == 1:
+        raise findings.RefusedError(bad[0], subject=LEG)
     if bad:
-        first, *rest = bad
-        raise findings.RefusedError(first, rest, subject=LEG)
+        msg = f"{len(bad)} reports are not coverage reports"
+        raise findings.RefusedError(msg, bad, subject=LEG)
     return decoded
 
 
@@ -1214,9 +1216,11 @@ def leg_lines(label: str, report_path: str) -> list[str]:
     for line in once(x for r in reports for x in suppressed_lines(label, r)):
         print(line, file=sys.stderr)
     merged, lines = judged(decoded)
+    if len(lines) == 1:
+        raise findings.RefusedError(lines[0], subject=LEG)
     if lines:
-        first, *rest = lines
-        raise findings.RefusedError(first, rest, subject=LEG)
+        msg = f"the reports are not a measurement, for {len(lines)} reasons"
+        raise findings.RefusedError(msg, lines, subject=LEG)
     if not merged:
         print(
             f"{label}: plpgsql: the database holds no PL/pgSQL function",
