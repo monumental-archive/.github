@@ -42,7 +42,7 @@ GATES = ["lint:one", "lint:two"]
 # STUB_RED names after saying twenty-five lines: a mise warning among
 # the last twenty, one on stderr and one not UTF-8. Any other command
 # is refused.
-MISE = f"""\
+MISE = """\
 import json, os, subprocess, sys
 args = sys.argv[1:]
 if args == ["tasks", "ls", "--hidden", "--json"]:
@@ -51,25 +51,25 @@ if args == ["tasks", "ls", "--hidden", "--json"]:
     if rc:
         sys.exit(rc)
     with open(os.environ["STUB_LOG"] + ".ls", "a") as log:
-        log.write(json.dumps({{
+        log.write(json.dumps({
             "cwd": os.getcwd(),
             "belt": os.environ.get("MISE_GLOBAL_CONFIG_FILE"),
-        }}) + "\\n")
-    print(json.dumps([{{"name": n}} for n in os.environ["STUB_TASKS"].split()]))
+        }) + "\\n")
+    print(json.dumps([{"name": n} for n in os.environ["STUB_TASKS"].split()]))
     sys.exit(0)
 if args[0] != "run":
-    sys.exit(f"stub mise: no command {{args[0]}}")
+    sys.exit(f"stub mise: no command {args[0]}")
 task = args[1]
 def git(*argv):
     return subprocess.run(
-        [{GIT!r}, *argv], capture_output=True, text=True, check=True
+        ["git", *argv], capture_output=True, text=True, check=True
     ).stdout
-probe = {{}}
+probe = {}
 for name in os.environ.get("STUB_PROBE", "").split():
     with open(name) as file:
         probe[name] = file.read()
 with open(os.environ["STUB_LOG"], "a") as log:
-    log.write(json.dumps({{
+    log.write(json.dumps({
         "task": task,
         "tracked": git("ls-files").split(),
         "branch": git("symbolic-ref", "--short", "HEAD").strip(),
@@ -80,17 +80,17 @@ with open(os.environ["STUB_LOG"], "a") as log:
         "belt": os.environ.get("MISE_GLOBAL_CONFIG_FILE"),
         "trusted": os.environ.get("MISE_TRUSTED_CONFIG_PATHS"),
         "git_dir": os.environ.get("GIT_DIR"),
-    }}) + "\\n")
+    }) + "\\n")
 if task in os.environ.get("STUB_RED", "").split():
     for i in range(25):
         if i == 10:
             print("mise WARN a warning nobody asked for", flush=True)
         if i == 23:
-            print(f"{{task}} said {{i}}", file=sys.stderr, flush=True)
+            print(f"{task} said {i}", file=sys.stderr, flush=True)
         elif i == 24:
-            sys.stdout.buffer.write(f"{{task}} said {{i}} ".encode() + b"\\xff\\n")
+            sys.stdout.buffer.write(f"{task} said {i} ".encode() + b"\\xff\\n")
         else:
-            print(f"{{task}} said {{i}}", flush=True)
+            print(f"{task} said {i}", flush=True)
     sys.exit(1)
 """
 SKIPPED = f"{TASK}: no tracked scaffold/, not the canon, skipped"
@@ -396,7 +396,6 @@ def test_a_failed_commit_is_red(
     git.write_text(f'#!/bin/sh\n[ "$1" = commit ] && exit 1\nexec {GIT} "$@"\n')
     git.chmod(0o755)
     planted.enter(monkeypatch)
-    monkeypatch.setattr(tracked, "GIT", str(git))
     status, out, err = run(capfd, [])
     same((status, out), (scaffold_assembly.EXIT_RED, ""))
     same(err.splitlines(), [f"{TASK}: the scratch repository could not be committed"])

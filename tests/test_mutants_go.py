@@ -959,10 +959,10 @@ def isolated(planted: Planted, *names: str) -> str:
 
     """
     alone = planted.tmp / "alone"
-    alone.mkdir()
+    path = support.git_only(alone)
     for name in names:
         (alone / name).symlink_to(planted.shims / name)
-    return str(alone)
+    return path
 
 
 def test_a_missing_go_is_red_by_name(planted: Planted) -> None:

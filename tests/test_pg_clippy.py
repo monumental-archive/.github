@@ -146,8 +146,7 @@ class Planted:
     def enter(self, monkeypatch: pytest.MonkeyPatch, **stub: str) -> None:
         """Stand in the tree from the planted belt, the row's stubs set.
 
-        The derivation resolves cargo when it is imported; here, the
-        stub on the row's PATH is the cargo it asks.
+        The stub on the row's PATH is the cargo the derivation starts.
         """
         for name, value in (self.env | {"ORG_BELT_DIR": str(self.belt)} | stub).items():
             monkeypatch.setenv(name, value)

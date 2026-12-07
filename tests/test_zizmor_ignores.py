@@ -288,7 +288,7 @@ def test_no_zizmor_on_path_is_an_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exit 2, by name."""
-    monkeypatch.setenv("PATH", str(tree / "bin"))
+    monkeypatch.setenv("PATH", support.git_only(tree / "bin"))
     as_task(TASK)
     assert zi.main(["w.yml"]) == zi.EXIT_ERROR
     assert capfd.readouterr().err == f"{TASK}: zizmor is not on PATH\n"

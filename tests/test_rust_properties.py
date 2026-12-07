@@ -441,7 +441,7 @@ def test_no_mise_is_no_test_task(
 ) -> None:
     """No mise on PATH: nothing can run the test task, so the same red."""
     planted_tree = tree(LOCKED)
-    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("PATH", support.git_only(planted_tree.root.parent / "bare"))
     got = planted_tree.run("audit")
     assert got.returncode == 1
     assert got.stderr == f"audit:rust-properties: Cargo.lock{NO_TEST}"

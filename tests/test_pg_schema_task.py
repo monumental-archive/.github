@@ -31,7 +31,6 @@ from tests import test_rust_lint as planted
 if TYPE_CHECKING:
     from pathlib import Path
 
-GIT = support.tool("git")
 LINT, FIX = pg_schema.LINT, pg_schema.FIX
 # The stub cargo: metadata from the row's document, `pgrx schema` writes
 # a surface named after its --package (or STUB_SIGNATURE's) to its --out,
@@ -105,7 +104,7 @@ class Planted:
             ("cargo-pgrx", "#!/usr/bin/env bash\nexit 0\n"),
             ("mise", planted.STUB_MISE),
         ):
-            (self.bins / name).write_text(text, encoding="utf-8")
+            (self.bins / name).write_text(text)
             (self.bins / name).chmod(0o755)
         self.log = tmp_path / "log"
         self.metadata = tmp_path / "metadata.json"
@@ -127,14 +126,14 @@ class Planted:
     def git(self, *args: str) -> None:
         """Run git in the planted repository."""
         subprocess.run(
-            [GIT, *args], cwd=self.root, env=self.env, capture_output=True, check=True
+            ["git", *args], cwd=self.root, env=self.env, capture_output=True, check=True
         )
 
     def member(self, name: str, *, pgrx: bool = True) -> None:
         """Plant a tracked crate under crates/, an extension when `pgrx`."""
         crate = self.root / "crates" / name
         crate.mkdir(parents=True)
-        (crate / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+        (crate / "Cargo.toml").write_text("[package]\n")
         self.git("add", f"crates/{name}/Cargo.toml")
         self.packages.append({
             "id": f"path+file://{crate}#0.1.0",
@@ -148,7 +147,7 @@ class Planted:
     def track(self, name: str, text: str) -> None:
         """Track a snapshot beside the crate `name`."""
         path = self.root / "crates" / name / pg_snapshots.SNAPSHOT
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         self.git("add", str(path.relative_to(self.root)))
 
     def snapshot(self, name: str) -> str:
@@ -159,7 +158,7 @@ class Planted:
 
         """
         path = self.root / "crates" / name / pg_snapshots.SNAPSHOT
-        return path.read_text(encoding="utf-8")
+        return path.read_text()
 
     def run(self, task: str, **stub: str) -> int:
         """Run the task's command as `task` runs it, the row's stubs set.
@@ -173,7 +172,7 @@ class Planted:
             "workspace_members": [pkg["id"] for pkg in self.packages],
             "packages": self.packages,
         }
-        self.metadata.write_text(json.dumps(document), encoding="utf-8")
+        self.metadata.write_text(json.dumps(document))
         self.monkeypatch.setenv("MISE_TASK_NAME", task)
         for name, value in stub.items():
             self.monkeypatch.setenv(name, value)
@@ -188,7 +187,7 @@ class Planted:
         """
         if not self.log.exists():
             return []
-        return self.log.read_text(encoding="utf-8").splitlines()
+        return self.log.read_text().splitlines()
 
 
 @fixture

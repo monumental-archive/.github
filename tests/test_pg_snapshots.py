@@ -163,7 +163,7 @@ def test_no_cargo_is_red(
     """A tracked Cargo.toml and no cargo: the pin is the remedy."""
     planted.member("crates/ext", pgrx=True)
     (planted.shims / "cargo").unlink()
-    monkeypatch.setenv("PATH", str(planted.shims))
+    monkeypatch.setenv("PATH", support.git_only(planted.shims))
     assert derived() == (pg_snapshots.EXIT_RED, [], "", f"{TASK}: {NO_CARGO}\n")
 
 

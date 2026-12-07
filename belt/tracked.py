@@ -32,7 +32,6 @@ stdlib only.
 """
 
 import os
-import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -40,8 +39,6 @@ from belt import typed_std
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-GIT = shutil.which("git") or "git"
 
 
 def split(listing: bytes) -> list[str]:
@@ -80,7 +77,7 @@ def tracked(*pathspecs: str, root: Path | None = None) -> list[str]:
     """
     where, env = _where(root)
     done = subprocess.run(
-        [GIT, *where, "-c", "core.quotePath=false", "ls-files", "-z", "--", *pathspecs],
+        ["git", *where, "ls-files", "-z", "--", *pathspecs],
         capture_output=True,
         env=env,
     )
@@ -118,7 +115,7 @@ def has(path: str, root: Path | None = None) -> bool:
     """
     where, env = _where(root)
     done = subprocess.run(
-        [GIT, *where, "ls-files", "--error-unmatch", "--", path],
+        ["git", *where, "ls-files", "--error-unmatch", "--", path],
         capture_output=True,
         env=env,
     )

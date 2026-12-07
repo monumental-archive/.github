@@ -85,6 +85,7 @@ from typing import TYPE_CHECKING
 from belt import (
     arguments,
     coverage_measure,
+    coverage_run,
     decoded,
     embedded_shell,
     findings,
@@ -871,7 +872,7 @@ def rust_export(task: str) -> int:
         findings.finding("", str(err))
         return 1
     given = {k: v for k, v in answer.items() if isinstance(v, str)}
-    with coverage_measure.overriding(given):
+    with coverage_run.overriding(given):
         return coverage_measure.main([task, "rust-export"])
 
 

@@ -35,6 +35,7 @@ from belt import (
     coverage_floor,
     coverage_go_branches,
     coverage_measure,
+    coverage_run,
     mise_tasks,
     tracked,
 )
@@ -100,7 +101,7 @@ def legs() -> list[str] | None:
             finding; coverage_measure's own, with its status.
 
     """
-    with coverage_measure.overriding({"ORG_COVERAGE_DISCOVER": "1"}):
+    with coverage_run.overriding({"ORG_COVERAGE_DISCOVER": "1"}):
         if not coverage_measure.lines(LABEL, "probe"):
             print(NOTHING)
             return None

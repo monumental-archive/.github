@@ -824,7 +824,7 @@ def pgrx_leg() -> list[str]:
 
     """
     with (
-        overriding({"ORG_PGRX_MAJOR": ""}),
+        coverage_run.overriding({"ORG_PGRX_MAJOR": ""}),
         contextlib.redirect_stdout(sys.stderr),
     ):
         try:
@@ -1259,28 +1259,6 @@ def selected(label: str, selector: str) -> list[str]:
     return pgrx_leg() if selector == "pgrx" else rust_branches_leg()
 
 
-@contextlib.contextmanager
-def overriding(values: Mapping[str, str]) -> Generator[None]:
-    """Set variables in this process's environment, and put them back after.
-
-    The children it starts meanwhile see them too.
-
-    Yields:
-        Nothing.
-
-    """
-    saved = {name: os.environ.get(name) for name in values}
-    os.environ.update(values)
-    try:
-        yield
-    finally:
-        for name, value in saved.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
-
-
 def task_named(label: str) -> contextlib.AbstractContextManager[None]:
     """Name the task this command reports for, where mise named none (#1934).
 
@@ -1288,7 +1266,9 @@ def task_named(label: str) -> contextlib.AbstractContextManager[None]:
         The naming, put back after the measurement.
 
     """
-    return overriding({"MISE_TASK_NAME": os.environ.get("MISE_TASK_NAME") or label})
+    return coverage_run.overriding({
+        "MISE_TASK_NAME": os.environ.get("MISE_TASK_NAME") or label
+    })
 
 
 def lines(label: str, selector: str = "all") -> list[str]:

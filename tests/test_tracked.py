@@ -495,7 +495,7 @@ def test_a_failed_listing_carries_gits_words_stripped(
     stub = tmp_path / "git"
     stub.write_text(FAILING_GIT)
     stub.chmod(0o755)
-    monkeypatch.setattr(tracked, "GIT", str(stub))
+    monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")
     with pytest.raises(
         tracked.GitUnanswerableError,
         match=(
@@ -704,7 +704,7 @@ def test_python_raises_on_a_git_that_cannot_answer(
     stub = tree.parent / "git"
     stub.write_text(FAILING_GIT)
     stub.chmod(0o755)
-    monkeypatch.setattr(tracked, "GIT", str(stub))
+    monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")
     with pytest.raises(
         tracked.GitUnanswerableError,
         match=(

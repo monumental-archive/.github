@@ -1718,7 +1718,7 @@ def test_a_go_proposal_git_cannot_read_is_named(search_case: SearchCase) -> None
 def test_go_missing_is_red_naming_the_pin(search_case: SearchCase) -> None:
     """A go.mod with no go on PATH is red, naming the pin."""
     search_case.go()
-    search_case.env["PATH"] = str(search_case.tmp / "empty")
+    search_case.env["PATH"] = support.git_only(search_case.tmp / "empty")
     result = search_case.run_task("audit:go-fuzz")
     assert (result.returncode, result.stderr) == (
         1,

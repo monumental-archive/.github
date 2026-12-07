@@ -12,20 +12,19 @@ say so, and only those shapes are read.
   `belt_scripts.script(home, "x.sh")`, the one way a helper reaches a
   script beside it. A file name in a message, a table or a usage line
   runs nothing.
-- A TOOL is called when its command is a literal tool lookup
-  (`shutil.which("x")`, `typed_std.on_path("x")`, the one way a helper
-  starts a tool, `support.tool("x")`, or a module function
-  that hands its parameter to `shutil.which`), the literal COMMAND
-  handed to the belt's venv check (`tool_python.check(label, "x")`,
-  which finds x on PATH and runs the venv beside it, #1788, #2191),
-  or the literal first
-  element (one word) of a list or tuple, wherever it stands: an argv,
-  a module constant splatted later (`[*SHFMT, "-"]`), a list a
-  wrapper runs (`rust_task.run([cargo, ...])`). A module name bound
-  to a string constant reads as that string. A list headed `cargo`
-  whose second element is a literal word also calls `cargo-<word>`:
-  `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov plugin, as
-  gate_tools.py reads `cargo llvm-cov` in shell.
+- A TOOL is called when its command is the literal first element (one
+  word) of a list or tuple, wherever it stands: an argv, the one way a
+  helper starts a tool; a module constant splatted later
+  (`[*SHFMT, "-"]`); a list a wrapper runs (`rust_task.run([cargo,
+  ...])`). It is also called when its command is a literal tool lookup
+  (`shutil.which("x")`, `support.tool("x")`, or a module function that
+  hands its parameter to `shutil.which`), or the literal COMMAND handed
+  to the belt's venv check (`tool_python.check(label, "x")`, which finds
+  x on PATH and runs the venv beside it, #1788, #2191). A module name
+  bound to a string constant reads as that string. A list headed
+  `cargo` whose second element is a literal word also calls
+  `cargo-<word>`: `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov
+  plugin, as gate_tools.py reads `cargo llvm-cov` in shell.
 - A TASK runs when it is a string inside a subprocess call's
   arguments (`mise run audit:deny`, #1903).
 - An IMPORT is every `import` and `from ... import`, at any depth.
@@ -53,7 +52,6 @@ SUBPROCESS = frozenset(
 # The calls that find a tool by its command name.
 LOOKUPS = frozenset({
     "shutil.which",
-    "belt.typed_std.on_path",
     "tests.support.tool",
     "tests.support.optional_tool",
 })
@@ -140,7 +138,7 @@ def finders(tree: ast.Module) -> set[str]:
     """Name the calls in this helper that find a tool by its command.
 
     `LOOKUPS`, and each module function whose first parameter it hands
-    to `shutil.which` (mutants_python.py's `which(name)`).
+    to `shutil.which` (gate_cache_key.py's `compiler_identity(command)`).
 
     Returns:
         The calls, as `call_names` spells them.

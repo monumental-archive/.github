@@ -60,7 +60,7 @@
 # Loading this file runs no command: function definitions only.
 
 org_tracked() {
-  git -c core.quotePath=false ls-files -z -- "$@"
+  git ls-files -z -- "$@"
 }
 
 org_nul_read() {

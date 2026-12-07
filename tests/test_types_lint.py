@@ -136,7 +136,7 @@ def test_tsc_missing_is_a_finding(
 ) -> None:
     """Named before any source is read."""
     tree = planted(CLEAN)
-    monkeypatch.setenv("PATH", str(tree / "nothing"))
+    monkeypatch.setenv("PATH", support.git_only(tree.with_name(f"{tree.name}-bin")))
     status = command()
     assert (status, *capfd.readouterr()) == (
         1,
@@ -221,7 +221,7 @@ def test_every_refusal_before_tsc_is_said_in_one_run(
         "src/b.ts": "// @ts-nocheck\n// @ts-expect-error\n",
     })
     (tree / "node_modules").rmdir()
-    monkeypatch.setenv("PATH", str(tree / "nothing"))
+    monkeypatch.setenv("PATH", support.git_only(tree.with_name(f"{tree.name}-bin")))
     status = command()
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
@@ -437,7 +437,7 @@ def test_a_listing_that_fails_is_the_status(
     stubs.mkdir()
     (stubs / "tsc").write_text(f"#!{sys.executable}\n{NO_LISTING}")
     (stubs / "tsc").chmod(0o755)
-    monkeypatch.setenv("PATH", str(stubs))
+    monkeypatch.setenv("PATH", support.git_only(stubs))
     status = command()
     out, err = capfd.readouterr()
     assert (status, out, err) == (LISTING_FAILED, "the listing failed\n" * 2, "")

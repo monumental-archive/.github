@@ -578,7 +578,7 @@ def test_no_cargo_and_a_bad_input_are_both_said(planted: Planted, run: Run) -> N
     planted.member("crates/ext", pgrx=True)
     planted.sql("db/up.sql", CLEAN_SQL)
     (planted.shims / "cargo").unlink()
-    planted.env["PATH"] = str(planted.shims)
+    planted.env["PATH"] = support.git_only(planted.shims)
     planted.env[sql_lint.INPUT] = 'zone,year"'
     status, out, err = run("lint")
     same((status, out), (pg_snapshots.EXIT_RED, ""))
@@ -607,7 +607,7 @@ def test_no_sqlfluff_is_red_by_name(planted: Planted, run: Run) -> None:
     """No sqlfluff on PATH: one finding naming the remedy, nothing run."""
     planted.sql("db/up.sql", CLEAN_SQL)
     (planted.shims / "sqlfluff").unlink()
-    planted.env["PATH"] = str(planted.shims)
+    planted.env["PATH"] = support.git_only(planted.shims)
     status, out, err = run("lint")
     same((status, out), (sql_lint.EXIT_RED, ""))
     same(err.splitlines(), ["lint:sql: sqlfluff is not on PATH — run: mise install"])

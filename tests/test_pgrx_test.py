@@ -296,7 +296,7 @@ class Planted:
         monkeypatch.setattr(pgrx_env, "check", self.check)
         monkeypatch.setattr(pgrx_env, "major_env", marked)
         monkeypatch.setattr(pgrx_postgres, "resolved", self.resolved)
-        self.pins: list[str] | None = ["plan"]
+        self.pins: list[Path] | None = [Path("plan")]
 
     def write_metadata(self, **extra: object) -> None:
         """Write what the stub `cargo metadata` prints."""
@@ -321,14 +321,14 @@ class Planted:
             out.write(f"icu-check [{majors}]\n")
         return {}
 
-    def resolved(self, majors: str, text: str) -> list[str] | None:
+    def resolved(self, majors: str, listing: bytes) -> list[Path] | None:
         """Stand in for pgrx_postgres.resolved: the row's pins.
 
         Returns:
             The planted records, or None for a row with no pin.
 
         """
-        assert (majors, text) != ("", "")
+        assert (majors, listing) != ("", b"")
         return self.pins
 
     def git(self, *args: str) -> None:

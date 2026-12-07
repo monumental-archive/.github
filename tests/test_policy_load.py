@@ -197,7 +197,7 @@ def test_stele_missing_is_named(
 ) -> None:
     """No stele on PATH reds by name, before anything is loaded."""
     planted.plant(VERIFY)
-    planted.monkeypatch.setenv("PATH", "")
+    planted.monkeypatch.setenv("PATH", support.git_only(planted.tree.parent / "bare"))
     same(policy_load.main([]), 1)
     out, err = capfd.readouterr()
     same(out, "")

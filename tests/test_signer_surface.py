@@ -132,14 +132,17 @@ class Planted:
         """
         self.track(self.tree)
         if self.gh_missing:
-            # After the tracking: one directory can hold git beside gh.
+            # One directory can hold git beside gh: git comes back alone.
             self.monkeypatch.setenv(
                 "PATH",
-                os.pathsep.join(
-                    entry
-                    for entry in os.environ["PATH"].split(os.pathsep)
-                    if not (Path(entry) / "gh").exists()
-                ),
+                os.pathsep.join((
+                    support.git_only(self.tree.parent / "git"),
+                    *(
+                        entry
+                        for entry in os.environ["PATH"].split(os.pathsep)
+                        if not (Path(entry) / "gh").exists()
+                    ),
+                )),
             )
         status = signer_surface.main([])
         out, err = capfd.readouterr()

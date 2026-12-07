@@ -40,7 +40,6 @@ ROOTS = 2
 
 BELT = support.MISE
 TASK = "lint:msrv"
-GIT = support.tool("git")
 FUZZ = "fuzz/Cargo.toml"
 
 CARGO_STUB = r"""#!/usr/bin/env bash
@@ -107,17 +106,16 @@ class TwoRoots:
     def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
         """Plant the tree, its metadata, the stubs and the log."""
         self.make_env = env
-        tmp = tmp_path
-        self.tree = tmp / "tree"
+        self.tree = tmp_path / "tree"
         (self.tree / "fuzz").mkdir(parents=True)
         for manifest in ("Cargo.toml", FUZZ):
-            (self.tree / manifest).write_text("", encoding="utf-8")
+            (self.tree / manifest).write_text("")
         environ = self.make_env()
-        subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=environ, check=True)
-        subprocess.run([GIT, "add", "."], cwd=self.tree, env=environ, check=True)
-        self.plants = tmp / "plants"
+        subprocess.run(["git", "init", "-q"], cwd=self.tree, env=environ, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.tree, env=environ, check=True)
+        self.plants = tmp_path / "plants"
         self.plants.mkdir()
-        bins = self.bins = tmp / "bin"
+        bins = tmp_path / "bin"
         bins.mkdir()
         stubs = {
             "cargo": CARGO_STUB,
@@ -126,9 +124,9 @@ class TwoRoots:
         }
         for name, text in stubs.items():
             stub = bins / name
-            stub.write_text(text, encoding="utf-8")
+            stub.write_text(text)
             stub.chmod(0o755)
-        self.log = tmp / "log"
+        self.log = tmp_path / "log"
         self.log.touch()
         self.overrides = {
             "PATH": f"{bins}:{environ['PATH']}",
@@ -147,7 +145,7 @@ class TwoRoots:
             (FUZZ, "app-fuzz", fuzz),
         ):
             path = self.plants / f"{manifest.replace('/', '_')}.json"
-            path.write_text(document(name, promise), encoding="utf-8")
+            path.write_text(document(name, promise))
 
     def run_task(
         self,
@@ -167,7 +165,6 @@ class TwoRoots:
         for name, value in (self.make_env() | self.overrides | plant).items():
             monkeypatch.setenv(name, value)
         monkeypatch.setattr(gate_surface, "surface", no_extension)
-        # cargo as the helpers resolved it at import, before PATH had the stub.
         capfd.readouterr()
         status = msrv_lint.main([])
         out, err = capfd.readouterr()
@@ -180,7 +177,7 @@ class TwoRoots:
             One line per `cargo check`, in order.
 
         """
-        logged = self.log.read_text(encoding="utf-8").splitlines()
+        logged = self.log.read_text().splitlines()
         return [line for line in logged if line.startswith("cargo check ")]
 
 
