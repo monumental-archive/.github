@@ -374,6 +374,9 @@ class Repo:
             (bindir / stub).write_text(body)
             (bindir / stub).chmod(0o755)
         mp = self.rig.monkeypatch
+        # Both are resolved on PATH once, at import: the step is given
+        # the stubs it would have found first on its PATH.
+        mp.setattr(previous_release, "GH", str(bindir / "gh"))
         gh_log = self.root.parent / "gh.log"
         environ = hermetic_env(
             self.home,
