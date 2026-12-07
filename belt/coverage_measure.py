@@ -434,7 +434,8 @@ def pgrx_surface() -> Surface:
     launcher (#2444).
 
     Raises:
-        RedError: cargo is missing.
+        RedError: cargo is missing, or its workspace_root or
+            target_directory is not a string, named by the reader (#1676).
 
     """
     cargo = shutil.which("cargo")
@@ -443,10 +444,18 @@ def pgrx_surface() -> Surface:
         raise RedError
     document = cargo_workspace.workspace(cargo)
     crates = gate_surface.surface(document, set())
-    surface = Surface(
-        workspace_root=str(at(document, "workspace_root") or ""),
-        target_directory=str(at(document, "target_directory") or ""),
-    )
+    try:
+        surface = Surface(
+            workspace_root=decoded.as_str(
+                document.get("workspace_root"), "cargo metadata's workspace_root"
+            ),
+            target_directory=decoded.as_str(
+                document.get("target_directory"), "cargo metadata's target_directory"
+            ),
+        )
+    except decoded.UndecodableError as err:
+        finding(str(err))
+        raise RedError from err
     majors: set[int] = set()
     for crate in crates:
         if crate.kind != "pgrx":

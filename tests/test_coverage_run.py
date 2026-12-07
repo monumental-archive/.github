@@ -151,7 +151,7 @@ case "$1 ${2:-}" in
     [ -n "${STUB_METADATA_FAILS:-}" ] && exit 101
     [ -n "${STUB_METADATA_ARRAY:-}" ] && echo '[]' && exit 0
     if [ -n "${STUB_NO_TARGET:-}" ]; then
-      echo '{}'
+      echo '{"target_directory": ""}'
     else
       echo '{"target_directory": "/t/target"}'
     fi
@@ -263,14 +263,26 @@ def test_a_metadata_that_is_no_object_is_named(
 
 
 @pytest.mark.parametrize(
-    "target", ['{"target_directory": 7}', '{"target_directory": ""}']
+    ("target", "said"),
+    [
+        (
+            '{"target_directory": 7}',
+            "cargo metadata's target_directory is not a string",
+        ),
+        ("{}", "cargo metadata's target_directory is not a string"),
+        (
+            '{"target_directory": ""}',
+            "cargo metadata named no target_directory — nowhere to measure Rust into",
+        ),
+    ],
 )
 def test_a_target_directory_that_is_no_path_is_refused(
     target: str,
+    said: str,
     stubs: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Not a string, or empty: nowhere to measure into."""
+    """Not a string, by the reader's reason (#1676), or empty: refused."""
     cargo = stubs / "cargo"
     cargo.write_text(
         cargo.read_text().replace(
@@ -278,7 +290,7 @@ def test_a_target_directory_that_is_no_path_is_refused(
         )
     )
     assert coverage_run.main(["rust-env", TASK]) == 1
-    assert "named no target_directory" in capsys.readouterr().err
+    assert capsys.readouterr() == ("", f"{TASK}: {said}\n")
 
 
 def test_no_cargo_is_named(

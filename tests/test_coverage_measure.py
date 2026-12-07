@@ -24,6 +24,7 @@ from belt import (
     coverage_floor,
     coverage_measure,
     coverage_run,
+    decoded,
     gate_cache_key,
     gate_surface,
     pgrx_test,
@@ -42,6 +43,8 @@ LABEL = "coverage:test"
 READS_NOTHING = "  measurement that reads nothing must not become a floor\n"
 # The loader's refusal of a report that holds `not json`.
 NOT_JSON = "Expecting value: line 1 column 1 (char 0)"
+# cargo metadata's roots, and no member.
+WORKSPACE = '{"workspace_root": "/w", "target_directory": "/w/target"}'
 NOTHING: list[str] = []
 
 
@@ -1134,7 +1137,7 @@ def test_the_environment_names_the_label(row: Row) -> None:
     row.monkeypatch.setattr(
         coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
     )
-    row.stub("cargo", "echo '{}'\n")
+    row.stub("cargo", """echo '{"target_directory": ""}'\n""")
     status, out, err = row.main()
     assert (status, out) == (1, "")
     assert err == (
@@ -1181,10 +1184,10 @@ def test_llvm_tools_on_the_stable_pin_is_not_the_nightlys(row: Row) -> None:
 def test_the_surface_reads_cargos_account(
     row: Row, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cargo's own account, locked, derived whole, none held; no roots, none."""
+    """Cargo's own account, locked, derived whole, none held."""
     row.tracks("Cargo.toml")
     log = row.tmp / "cargo.log"
-    row.stub("cargo", f"echo \"$*\" > {log}\necho '{{}}'\n")
+    row.stub("cargo", f"echo \"$*\" > {log}\necho '{WORKSPACE}'\n")
     seen: list[tuple[object, set[str]]] = []
 
     def surfaced(document: object, held: set[str]) -> list[gate_surface.Crate]:
@@ -1194,8 +1197,26 @@ def test_the_surface_reads_cargos_account(
     monkeypatch.setattr(gate_surface, "surface", surfaced)
     surface = coverage_measure.pgrx_surface()
     assert log.read_text() == "metadata --no-deps --format-version 1 --locked\n"
-    assert seen == [({}, set())]
-    assert (surface.workspace_root, surface.target_directory) == ("", "")
+    assert seen == [(decoded.load_json(WORKSPACE.encode()), set())]
+    assert (surface.workspace_root, surface.target_directory) == ("/w", "/w/target")
+
+
+@pytest.mark.parametrize(
+    ("document", "named"),
+    [
+        ('{"target_directory": "/w/target"}', "workspace_root"),
+        ('{"workspace_root": "/w", "target_directory": 7}', "target_directory"),
+    ],
+)
+def test_a_root_that_is_no_string_is_refused_by_the_reader(
+    row: Row, document: str, named: str
+) -> None:
+    """Missing or not a string: the reader's refusal, never a root of "" (#1676)."""
+    row.tracks("Cargo.toml")
+    row.stub("cargo", f"echo '{document}'\n")
+    status, out, err = row.main("pgrx-majors")
+    assert (status, out) == (1, "")
+    assert err == f"{LABEL}: cargo metadata's {named} is not a string\n"
 
 
 def test_a_document_that_names_no_workspace_is_red(row: Row) -> None:
@@ -1212,7 +1233,7 @@ def test_a_document_that_names_no_workspace_is_red(row: Row) -> None:
 def test_a_workspace_with_no_crates_has_no_extensions(row: Row) -> None:
     """No member: no extension, no major."""
     row.tracks("Cargo.toml")
-    row.stub("cargo", 'echo \'{"workspace_root": "/w"}\'\n')
+    row.stub("cargo", f"echo '{WORKSPACE}'\n")
     surface = coverage_measure.pgrx_surface()
     assert (surface.names, surface.majors, surface.dirs) == ([], [], [])
 
