@@ -154,7 +154,12 @@ def test_a_document_decodes() -> None:
 
 @pytest.mark.parametrize(
     ("load", "source"),
-    [(decoded.load_json, "{}"), (decoded.load_toml, ""), (decoded.load_text, "")],
+    [
+        (decoded.load_json, "{}"),
+        (decoded.load_toml, ""),
+        (decoded.load_text, ""),
+        (decoded.load_xml, "<a/>"),
+    ],
 )
 def test_the_loaders_take_bytes_alone(
     load: Callable[[str], object], source: str
@@ -382,6 +387,8 @@ def test_each_raising_reader_names_where() -> None:
         ("as_str", decoded.as_str, 1, "the doc is not a string"),
         ("as_int", decoded.as_int, "1", "the doc is not an integer"),
         ("as_int", decoded.as_int, True, "the doc is not an integer"),
+        ("as_number", decoded.as_number, "1", "the doc is not a number"),
+        ("as_number", decoded.as_number, True, "the doc is not a number"),
     ]
     for _name, reader, value, message in rows:
         with pytest.raises(decoded.UndecodableError) as caught:
@@ -397,6 +404,48 @@ def test_each_raising_reader_returns_its_kind() -> None:
     assert items == decoded.as_array(items, "w")
     assert decoded.as_str("a", "w") == "a"
     assert decoded.as_int(AN_INT, "w") == AN_INT
+    for number in (AN_INT, 0.5):
+        got = decoded.as_number(number, "w")
+        assert isinstance(got, float)
+        assert got == pytest.approx(number, abs=0)
+
+
+# XML: each element's name and attributes, and no document type (#2664).
+def test_load_xml_reads_each_element_in_order() -> None:
+    """Nested and sibling elements, attributes as written, text ignored."""
+    source = b'<?xml version="1.0"?><s n="1"><c a="x" b="&amp;"/>text<c/></s>'
+    assert decoded.load_xml(source) == [
+        ("s", {"n": "1"}),
+        ("c", {"a": "x", "b": "&"}),
+        ("c", {}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        pytest.param(
+            b"<!DOCTYPE s><s/>", "a document type declaration is refused", id="doctype"
+        ),
+        pytest.param(
+            b'<!DOCTYPE s [<!ENTITY e "x">]><s>&e;</s>',
+            "a document type declaration is refused",
+            id="an-entity",
+        ),
+        pytest.param(
+            b'<!DOCTYPE s SYSTEM "http://example.invalid/s.dtd"><s/>',
+            "a document type declaration is refused",
+            id="an-external-dtd",
+        ),
+        pytest.param(b"<s>", "no element found: line 1, column 3", id="unclosed"),
+        pytest.param(b"\xff<s/>", "not UTF-8: byte 0 cannot be decoded", id="utf8"),
+    ],
+)
+def test_load_xml_refuses_by_name(source: bytes, message: str) -> None:
+    """A document type, a malformed document or bytes that are not UTF-8."""
+    with pytest.raises(decoded.UndecodableError) as caught:
+        decoded.load_xml(source)
+    assert str(caught.value) == message
 
 
 # Only decoded.py parses, and no file is excused.

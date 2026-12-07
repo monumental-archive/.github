@@ -193,7 +193,7 @@ def test_a_whole_union_names_every_sharded_task(
     for task in ("a", "b"):
         for k, ran in ((1, ["a", "c"]), (2, ["b", "d"])):
             report = doc(k, 2, ran) | {"task": task}
-            (tmp_path / f"{task}.{k}.json").write_text(json.dumps(report))
+            (tmp_path / f"{task}.{k}.ran.json").write_text(json.dumps(report))
     assert shard.main(["union", str(tmp_path), "a=2", "b=2", "c=1"]) == 0
     want = "shard: every shard's share is its whole population: a, b\n"
     assert capfd.readouterr() == (want, "")
@@ -211,7 +211,7 @@ def test_no_report_names_none_sharded(
 def test_a_report_that_is_no_object_is_refused_by_name(tmp_path: Path) -> None:
     """The reader names the file whose document is not an object."""
     (tmp_path / "sub").mkdir()
-    path = tmp_path / "sub" / "r.json"
+    path = tmp_path / "sub" / "r.ran.json"
     path.write_text("[]")
     with pytest.raises(decoded.UndecodableError) as caught:
         shard.load(tmp_path)
@@ -340,7 +340,12 @@ class Reported:
         """Stand in an empty directory with no report variable set."""
         self.root = tmp_path
         self.monkeypatch = monkeypatch
-        for name in ("ORG_SHARD", "ORG_SHARD_REPORTS", "ORG_SHARD_TASK"):
+        for name in (
+            "ORG_SHARD",
+            "ORG_SHARD_REPORTS",
+            "ORG_SHARD_TASK",
+            "ORG_SHARD_TIMES",
+        ):
             monkeypatch.delenv(name, raising=False)
         monkeypatch.chdir(tmp_path)
 
@@ -380,7 +385,7 @@ def test_a_report_is_written_where_the_row_names(reported: Reported) -> None:
         ORG_SHARD="1/2", ORG_SHARD_REPORTS="out/deep", ORG_SHARD_TASK="Test:Py"
     )
     shard.report("go test", "./...", ["b", "a"], ["b"])
-    name = f"out/deep/Test_Py.1-of-2.go_test.{os.getpid()}.json"
+    name = f"out/deep/Test_Py.1-of-2.go_test.{os.getpid()}.ran.json"
     assert reported.written() == [name]
     assert decoded.load_json((reported.root / name).read_bytes()) == {
         "task": "Test:Py",
@@ -397,7 +402,7 @@ def test_a_report_with_no_task_named_is_still_written(reported: Reported) -> Non
     """No ORG_SHARD_TASK: the task is empty, and the file name keeps a `_`."""
     reported.set(ORG_SHARD="2/2", ORG_SHARD_REPORTS="out")
     shard.report("pytest", "", [], [])
-    name = f"out/_.2-of-2.pytest.{os.getpid()}.json"
+    name = f"out/_.2-of-2.pytest.{os.getpid()}.ran.json"
     assert reported.written() == [name]
     assert decoded.load_json((reported.root / name).read_bytes()) == {
         "task": "",
@@ -408,6 +413,138 @@ def test_a_report_with_no_task_named_is_still_written(reported: Reported) -> Non
         "population": [],
         "ran": [],
     }
+
+
+def test_only_a_shards_report_is_read_as_one(tmp_path: Path) -> None:
+    """A runner's own report beside it is not a shard's (#2664)."""
+    (tmp_path / "t.1-of-2.pytest.9.ran.json").write_text(json.dumps(doc(1, 2, ["a"])))
+    (tmp_path / "t.1-of-2.vitest.9.vitest.json").write_text("{}")
+    (tmp_path / "lint-1-of-2.json").write_text("{}")
+    assert shard.load(tmp_path) == [doc(1, 2, ["a"])]
+
+
+def test_a_runners_record_sits_beside_its_report(reported: Reported) -> None:
+    """The report's stem, the runner's suffix, the directory made."""
+    reported.set(ORG_SHARD="2/3", ORG_SHARD_REPORTS="out/deep", ORG_SHARD_TASK="t:a")
+    got = shard.recording("go test", ".go.json")
+    want = reported.root / f"out/deep/t_a.2-of-3.go_test.{os.getpid()}.go.json"
+    assert got is not None
+    assert got.absolute() == want
+    assert want.parent.is_dir()
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param({"ORG_SHARD": "1/2"}, id="no-directory"),
+        pytest.param({"ORG_SHARD": "1/1", "ORG_SHARD_REPORTS": "out"}, id="one-of-one"),
+    ],
+)
+def test_nothing_is_recorded_without_a_directory_and_a_shard(
+    values: dict[str, str], reported: Reported
+) -> None:
+    """No file named, and no directory made."""
+    reported.set(**values)
+    assert shard.recording("pytest", ".pytest.xml") is None
+    none: list[str] = []
+    assert none == reported.written()
+
+
+# The deal (#2664): longest first, to the least-loaded shard.
+def test_the_longest_go_to_the_least_loaded() -> None:
+    """Each unit to the shard with the least dealt, the longest first."""
+    measured = {"a": 9.0, "b": 5.0, "c": 4.0, "d": 3.0, "e": 1.0}
+    want: list[list[str]] = [["a"], ["b", "e"], ["c", "d"]]
+    assert want == shard.deal(sorted(measured), 3, measured)
+
+
+def test_ties_go_by_name_then_shard_number() -> None:
+    """Equal times in name order; equal loads to the lower shard."""
+    measured = dict.fromkeys(["d", "b", "c", "a"], 2.0)
+    want: list[list[str]] = [["a", "c"], ["b", "d"]]
+    assert want == shard.deal(["d", "b", "c", "a"], 2, measured)
+
+
+def test_a_unit_with_no_time_costs_the_mean() -> None:
+    """`new` weighs (6 + 2) / 2 = 4: above `b`, so it is dealt second.
+
+    The mean is of the population's times: `gone`, kept but no longer
+    there, does not move it.
+    """
+    measured = {"a": 6.0, "b": 2.0, "gone": 100.0}
+    want: list[list[str]] = [["a"], ["b", "new"]]
+    assert want == shard.deal(["a", "b", "new"], 2, measured)
+    assert shard.deal(["a", "new", "b"], 2, measured) == [["a"], ["b", "new"]]
+
+
+def test_no_times_is_a_count_deal() -> None:
+    """Every unit costs 1: dealt in name order, round the shards."""
+    want: list[list[str]] = [["a", "d"], ["b", "e"], ["c"]]
+    assert want == shard.deal(["e", "d", "c", "b", "a"], 3, {})
+
+
+def test_more_shards_than_units() -> None:
+    """A shard dealt nothing is empty, never an error."""
+    want: list[list[str]] = [["a"], []]
+    assert want == shard.deal(["a"], 2, {})
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 5, 8])
+def test_every_shards_deal_is_one_partition(n: int) -> None:
+    """Each shard's own deal of the same times: the union is the population."""
+    units = [f"u{i:02}" for i in range(23)]
+    measured = {u: float(i % 7) for i, u in enumerate(units) if i % 3}
+    hands = [shard.deal(units, n, measured)[k] for k in range(n)]
+    dealt = [u for hand in hands for u in hand]
+    assert sorted(dealt) == units
+    assert len(dealt) == len(set(dealt))
+    assert hands == shard.deal(list(reversed(units)), n, measured)
+
+
+def test_a_row_deals_its_tasks_stored_times(reported: Reported, tmp_path: Path) -> None:
+    """ORG_SHARD_TASK's table of the file ORG_SHARD_TIMES names."""
+    times = tmp_path / "shard-times.json"
+    kept: dict[str, dict[str, float]] = {"t:a": {"x": 5, "y": 1.5}, "t:b": {"z": 9.0}}
+    times.write_text(json.dumps(kept))
+    reported.set(ORG_SHARD_TIMES=str(times), ORG_SHARD_TASK="t:a")
+    assert shard.times("t:a") == {"x": 5.0, "y": 1.5}
+    assert shard.times("t:c") == {}
+    assert shard.dealt(["w", "x", "y"], 1, 2) == ["x"]
+    assert shard.dealt(["w", "x", "y"], 2, 2) == ["w", "y"]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param({}, id="unset"),
+        pytest.param({"ORG_SHARD_TIMES": ""}, id="empty"),
+        pytest.param({"ORG_SHARD_TIMES": "none.json"}, id="no-file"),
+    ],
+)
+def test_no_stored_times_is_no_time(values: dict[str, str], reported: Reported) -> None:
+    """The default branch kept none yet: every unit costs alike."""
+    reported.set(**values)
+    assert shard.times("t") == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        pytest.param("[]", "{path} is not an object", id="document"),
+        pytest.param('{"t": 1}', "{path}: t is not an object", id="task"),
+        pytest.param('{"t": {"u": "1"}}', "{path}: t: u is not a number", id="time"),
+        pytest.param('{"t": {"u": true}}', "{path}: t: u is not a number", id="bool"),
+    ],
+)
+def test_stored_times_off_their_shape_are_refused_by_name(
+    text: str, message: str, tmp_path: Path
+) -> None:
+    """Each level of `{task: {unit: seconds}}`, read by name."""
+    path = tmp_path / "shard-times.json"
+    path.write_text(text)
+    with pytest.raises(decoded.UndecodableError) as caught:
+        shard.stored(path)
+    assert str(caught.value) == message.format(path=path)
 
 
 @pytest.mark.parametrize(

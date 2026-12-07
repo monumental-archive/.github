@@ -59,12 +59,13 @@ The plan can fail a gate, never pass one: the first row of a split leg
 re-reads the closure from mise itself and reds when it differs from the
 one the plan read.
 
-THE LINT DEAL is longest first: the costliest lint goes to the shard
-with the least dealt, then the next. A lint's cost is its row in
-mise/gate-shards.toml where its `when` names a tracked file, and the
-table's default otherwise. Ties go by name, then by shard number: every
-shard computes the whole deal from the same tree and gets the same
-answer.
+THE LINT DEAL is belt/shard.py's `deal`, longest first by the times the
+default branch kept (#2664): each lint shard's one `mise run` writes its
+`--report-file` into the row's reports directory, the default branch's
+push keeps every lint's duration (`belt shard-times merge`), and every
+lint shard reads the same times from ORG_SHARD_TIMES, so every shard
+computes the same deal. A lint with no time costs the mean of the known
+ones; with none known the deal is a count deal.
 
 stdlib only.
 """
@@ -91,9 +92,9 @@ from belt import (
     findings,
     mise_tasks,
     shard,
+    shard_times,
     typescript_properties,
 )
-from belt.gate_tools import matches
 from belt.tracked import has, tracked
 from belt.tree import MISE
 
@@ -139,12 +140,10 @@ ADAPTED = {
 
 @dataclass(frozen=True)
 class Costs:
-    """mise/gate-shards.toml as decoded: the canon's defaults and costs."""
+    """mise/gate-shards.toml as decoded: the canon's defaults."""
 
     lint_shards: int
     ceiling: int
-    default: int
-    rows: dict[str, tuple[int, tuple[str, ...] | None]]
     languages: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
@@ -167,10 +166,10 @@ class PlanError(ValueError):
 
 
 def load(path: Path = TABLE) -> Costs:
-    """Read the cost table.
+    """Read the canon's defaults.
 
     Returns:
-        Its shard defaults, ceiling, default cost and rows.
+        Its shard defaults and ceiling.
 
     Raises:
         ValueError: a field is missing, or not the type it must be.
@@ -189,20 +188,6 @@ def load(path: Path = TABLE) -> Costs:
         if set(table) - set(names):
             msg = f"shards.{leg}: unknown {sorted(set(table) - set(names))}"
             raise ValueError(msg)
-    lint = decoded.as_object(doc.get("lint"), "lint")
-    default = decoded.as_int(lint.get("default"), "lint.default")
-    rows: dict[str, tuple[int, tuple[str, ...] | None]] = {}
-    for name, value in decoded.as_object(lint.get("cost", {}), "lint.cost").items():
-        row = decoded.as_object(value, f"lint.cost.{name}")
-        seconds = decoded.as_int(row.get("seconds"), f"lint.cost.{name}.seconds")
-        when: tuple[str, ...] | None = None
-        if "when" in row:
-            raw = row["when"]
-            if not decoded.is_strings(raw) or not raw:
-                msg = f"lint.cost.{name}.when: a non-empty list of pathspecs"
-                raise ValueError(msg)
-            when = tuple(raw)
-        rows[name] = (seconds, when)
     counts = [lint_shards, *(n for t in languages.values() for n in t.values())]
     if min(counts) < 1 or max(counts) > ceiling or ceiling > MATRIX_LIMIT:
         msg = (
@@ -210,7 +195,7 @@ def load(path: Path = TABLE) -> Costs:
             f" most {MATRIX_LIMIT}"
         )
         raise ValueError(msg)
-    return Costs(lint_shards, ceiling, default, rows, languages)
+    return Costs(lint_shards, ceiling, languages)
 
 
 def count(value: object, where: str, ceiling: int, red: list[str]) -> int | None:
@@ -682,42 +667,6 @@ def plan_languages(
     return costs.languages[leg] | counts.languages.get(leg, {})
 
 
-def cost(name: str, costs: Costs, files: list[str]) -> int:
-    """Weigh one lint in this tree.
-
-    Returns:
-        Its row's seconds where its `when` names a tracked file (or it
-        has none), else the default.
-
-    """
-    row = costs.rows.get(name)
-    if row is None:
-        return costs.default
-    seconds, when = row
-    if when is None or any(matches(p, f) for p in when for f in files):
-        return seconds
-    return costs.default
-
-
-def deal(names: list[str], of: int, weigh: dict[str, int]) -> list[list[str]]:
-    """Deal the lints across `of` shards, costliest first.
-
-    Returns:
-        Each shard's lints, shard 1 first, each list sorted by name.
-
-    """
-
-    def weight(hand: list[str]) -> int:
-        return sum(weigh[n] for n in hand)
-
-    hands: list[list[str]] = [[] for _ in range(of)]
-    # Costliest first; a stable sort keeps equal costs in name order.
-    for name in sorted(sorted(names), key=weigh.__getitem__, reverse=True):
-        # `min` keeps the first of equal loads: the lowest shard number.
-        min(hands, key=weight).append(name)
-    return [sorted(h) for h in hands]
-
-
 def lint_tasks() -> list[str]:
     """List the tasks `ci:lint`'s `lint:*` collects, as mise lists them.
 
@@ -729,16 +678,14 @@ def lint_tasks() -> list[str]:
     return sorted(n for n in every if fnmatch.fnmatchcase(n, LINTS))
 
 
-def hands(of: int, costs: Costs) -> list[list[str]]:
-    """Deal this tree's lints over `of` shards.
+def hands(of: int) -> list[list[str]]:
+    """Deal this tree's lints over `of` shards, by their stored times.
 
     Returns:
         Each shard's lints.
 
     """
-    names = lint_tasks()
-    files = tracked()
-    return deal(names, of, {n: cost(n, costs, files) for n in names})
+    return shard.deal(lint_tasks(), of, shard.times(shard_times.LINTS))
 
 
 def held(leg: str, every: dict[str, Task]) -> list[str]:
@@ -770,28 +717,33 @@ def held(leg: str, every: dict[str, Task]) -> list[str]:
     return [line]
 
 
-def run_args(tasks: list[list[str]]) -> list[str]:
-    """Spell tasks as one `mise run`, side by side.
+def run_args(tasks: list[list[str]], *flags: str) -> list[str]:
+    """Spell tasks as one `mise run`, side by side, with `mise run`'s flags.
 
     Returns:
         The argument vector.
 
     """
-    args = ["mise", "run"]
+    args = ["mise", "run", *flags]
     for at, words in enumerate(tasks):
         args += [*([":::"] if at else []), *words]
     return args
 
 
-def run_tasks(tasks: list[list[str]], env: dict[str, str]) -> int:
+def run_tasks(
+    tasks: list[list[str]], env: dict[str, str], report: Path | None = None
+) -> int:
     """Run tasks side by side, as one `mise run`.
+
+    `report` is where mise writes each task's status and duration.
 
     Returns:
         mise's exit status.
 
     """
     sys.stdout.flush()
-    return subprocess.run(run_args(tasks), env=os.environ | env).returncode
+    flags = [] if report is None else ["--report-file", str(report)]
+    return subprocess.run(run_args(tasks, *flags), env=os.environ | env).returncode
 
 
 def run_row(leg: str, task: str, at: int, of: int) -> int:
@@ -899,9 +851,11 @@ def run(leg: str, task: str, at: int, of: int) -> int:
     if task == f"ci:{leg}" and of == 1:
         return run_tasks([[task]], {})
     if leg == "lint":
-        hand = hands(of, load())[at - 1]
+        hand = hands(of)[at - 1]
         print(f"gate_shard: lint {at}/{of}: {len(hand)} lints: {' '.join(hand)}")
-        return run_tasks([[n] for n in hand], {}) if hand else 0
+        where = os.environ.get(shard.REPORTS)
+        report = shard_times.lint_report(where, at, of) if where else None
+        return run_tasks([[n] for n in hand], {}, report) if hand else 0
     return run_row(leg, task, at, of)
 
 
@@ -1037,7 +991,7 @@ def main(argv: list[str]) -> int:
     try:
         if args.mode == "run":
             return run(args.leg, args.task, args.at, args.of)
-        dealt = hands(args.of, load())
+        dealt = hands(args.of)
     except mise_tasks.MiseUnanswerableError as err:
         findings.finding("", str(err))
         return 1

@@ -374,19 +374,22 @@ def test_it_starts_from_an_sh_line(row: Measured) -> None:
 
 # A shard first (#2160): the runner is handed its share.
 def test_a_shard_hands_the_runner_its_share(row: Measured) -> None:
-    """ORG_SHARD other than 1/1: the command is shard_runner's share."""
+    """ORG_SHARD other than 1/1: the command and environment are the share's."""
     row.plant(floor=False)
     row.monkeypatch.setenv("ORG_SHARD", "2/3")
     shares: list[tuple[list[str], int, int]] = []
 
-    def share(command: list[str], k: int, n: int) -> list[str]:
+    def share(command: list[str], k: int, n: int) -> shard_runner.Handed:
         shares.append((list(command), k, n))
-        return ["vitest", "run", "--shard=2/3"]
+        return shard_runner.Handed(
+            ["vitest", "run", "--shard=2/3"], {"ORG_SHARD_SHARE": "share.json"}
+        )
 
     row.monkeypatch.setattr(shard_runner, "share", share)
     seen = reached(["vitest", "run"])
     assert shares == [(["vitest", "run"], 2, 3)]
     assert seen.argv == ["vitest", "run", "--shard=2/3"]
+    assert seen.env == os.environ | {"ORG_SHARD_SHARE": "share.json"}
 
 
 def test_a_sharded_pytest_run_is_listed_on_the_environment(row: Measured) -> None:
@@ -396,9 +399,9 @@ def test_a_sharded_pytest_run_is_listed_on_the_environment(row: Measured) -> Non
     row.monkeypatch.setenv("ORG_SHARD", "2/3")
     shares: list[list[str]] = []
 
-    def share(command: list[str], _k: int, _n: int) -> list[str]:
+    def share(command: list[str], _k: int, _n: int) -> shard_runner.Handed:
         shares.append(list(command))
-        return [*command[:3], "tests/test_b.py"]
+        return shard_runner.Handed([*command[:3], "tests/test_b.py"])
 
     row.monkeypatch.setattr(shard_runner, "share", share)
     seen = reached(["pytest", "-q", "tests"])
@@ -413,7 +416,7 @@ def test_a_share_that_cannot_be_listed_runs_nothing(
     row.plant(floor=False)
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
 
-    def share(_command: list[str], _k: int, _n: int) -> list[str]:
+    def share(_command: list[str], _k: int, _n: int) -> shard_runner.Handed:
         msg = "`vitest list` failed (exit 1), so the share cannot be listed"
         raise shard_runner.NoAdapterError(msg)
 
@@ -1394,3 +1397,93 @@ def test_the_vitest_tree_is_read_from_the_root(
     monkeypatch.chdir(vitest_tree.tree / "pkg")
     assert "--coverage.enabled=true" in reached(VITEST_RUN).argv
     assert Path.cwd() == vitest_tree.tree / "pkg"
+
+
+# A SHARDED `go test`'s READER (#2664): `measured` starts it beside go and
+# becomes go; go's output passes through it to `measured`'s own standard
+# output. A stand-in `go` lists two packages and prints the output a real
+# `go test` printed (tests/testdata/SOURCE.md), then, where STUB_WAIT is
+# set, its pid, and waits to be signalled.
+GO_OUTPUT = support.CANON / "tests" / "testdata" / "shard-times" / "go-1.27.4-test.txt"
+GO = f"""#!{sys.executable}
+import os, sys, time
+args = sys.argv[1:]
+if args[0] == "list":
+    print("ex/a\\nex/b")
+elif args[0] == "test":
+    with open({str(GO_OUTPUT)!r}, "rb") as recorded:
+        sys.stdout.buffer.write(recorded.read())
+    sys.stdout.flush()
+    if os.environ.get("STUB_WAIT"):
+        print(f"pid {{os.getpid()}}", flush=True)
+        time.sleep(60)
+"""
+
+
+def sharded_go(row: Measured) -> dict[str, str]:
+    """Plant a tree and a stand-in `go`, as shard 1/2 of a recording row.
+
+    Returns:
+        The environment the launcher runs under.
+
+    """
+    row.plant(floor=False)
+    stubs = row.tmp / "bin"
+    stubs.mkdir()
+    (stubs / "go").write_text(GO)
+    (stubs / "go").chmod(0o755)
+    return {
+        "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+        "ORG_SHARD": "1/2",
+        "ORG_SHARD_TASK": "test:go",
+        "ORG_SHARD_REPORTS": str(row.tmp / "reports"),
+    }
+
+
+def go_times(row: Measured) -> object:
+    """Read the reader's file, beside the shard's report.
+
+    Returns:
+        Its document.
+
+    """
+    (path,) = (row.tmp / "reports").glob("*.go.json")
+    return decoded.load_json(path.read_bytes())
+
+
+def test_a_sharded_go_tests_output_is_gos_byte_for_byte(row: Measured) -> None:
+    """Through the reader, unchanged; its file names each summary line."""
+    env = sharded_go(row)
+    done = subprocess.run(
+        [*LAUNCHER, "go", "test", "./..."],
+        cwd=row.tree,
+        env=support.environment(**env),
+        capture_output=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == GO_OUTPUT.read_bytes()
+    assert go_times(row) == {"ex/a": None, "ex/b": 0.552}
+
+
+def test_a_signal_reaches_go_test_not_the_reader(row: Measured) -> None:
+    """SIGTERM to `measured`'s process: go dies of it; the reader reads on."""
+    env = sharded_go(row) | {"STUB_WAIT": "1"}
+    with subprocess.Popen(
+        [*LAUNCHER, "go", "test", "./..."],
+        cwd=row.tree,
+        env=support.environment(**env),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as call:
+        assert call.stdout is not None
+        said = b""
+        while not said.endswith(f"pid {call.pid}\n".encode()):
+            line = call.stdout.readline()
+            assert line, said
+            said += line
+        call.send_signal(signal.SIGTERM)
+        assert call.wait(timeout=60) == -signal.SIGTERM
+        assert call.stdout.read() == b""
+    assert said == GO_OUTPUT.read_bytes() + f"pid {call.pid}\n".encode()
+    assert go_times(row) == {"ex/a": None, "ex/b": 0.552}

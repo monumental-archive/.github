@@ -1,0 +1,2 @@
+ok  	ex/a	(cached)
+ok  	ex/b	0.552s

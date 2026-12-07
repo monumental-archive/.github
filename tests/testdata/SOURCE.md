@@ -1,5 +1,39 @@
 # Where these files come from
 
+- `shard-times/`, 2026-12-08 (#2664): each runner's own report of
+  each unit's time, as `tests/test_shard_times.py` reads it, captured
+  on macOS arm64 and unedited beyond the whitespace biome formats JSON
+  to (each document decodes identically).
+  - `mise-2026.12.2-lints.json`: `mise run --report-file <file>
+    lint:toml ::: lint:task-shell ::: lint:go` in this repository,
+    mise 2026.12.2; three tasks `passed`.
+  - `mise-2026.12.2-skipped.json`: the same flag over a scratch
+    `mise.toml` whose `lint:fresh` has `sources = ["in.txt"]` and
+    `outputs = ["out.txt"]`, run once, `out.txt` touched, then run
+    again with `lint:plain` (`run = "true"`): `lint:fresh` is
+    `skipped`, with a `duration_ms` of 1.
+  - `pytest-9.2.0-xunit1.xml`: `belt measured pytest
+    tests/test_findings.py tests/test_arguments.py --junitxml <file>
+    -o junit_family=xunit1` in this repository, pytest 9.2.0; 81
+    testcases.
+  - `nextest-0.9.152-junit.xml`: cargo-nextest 0.9.152 over a scratch
+    workspace of two crates, `alpha` (tests `tests::t_one`,
+    `tests::t_two`) and `beta` (`tests::t_one`, and the integration
+    test `tests/it.rs`, `t_three` and `t_four`), run `cargo nextest run
+    --workspace --tool-config-file org:<config> --profile org` with a
+    config of `[profile.org.junit]` `path = <file>`; rust 1.97.1.
+  - `vitest-5.1.2-durations.json`: the belt's plugin
+    (`mise/vitest-shards.mjs`) in a scratch project of four test files
+    (`t/a`, `t/b`, `t/merge`, `t/x/t/merge`, each `.test.js`, each one
+    test that waits 20 ms), vitest 5.1.2 on node 26.14.0, run `vitest
+    run --shard=1/2` with ORG_SHARD_SHARE naming `["t/merge.test.js",
+    "t/b.test.js"]` and ORG_SHARD_DURATIONS this file.
+  - `go-1.27.4-test.txt` and `go-1.27.4-reader.json`: `go test ./...`
+    over a scratch module `ex` of two packages, `ex/a` (an empty test,
+    cached from an earlier run) and `ex/b` (a test that sleeps 202 ms,
+    changed since), go 1.27.4, its output piped through `belt
+    shard-times go <file>`: the output as the reader copied it, and
+    what it wrote.
 - `stryker-10.1.1-report.json`, 2026-12-07 (#2638, section E):
   StrykerJS 10.1.1's JSON report, unedited beyond the whitespace biome
   formats JSON to (the document decodes identically). The project:

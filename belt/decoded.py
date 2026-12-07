@@ -20,6 +20,13 @@ parsed from the decoded bytes with their line breaks untouched: each
 parser judges its own, so the lone CR TOML refuses stays refused, and
 a refusal's position counts the document's own characters.
 
+XML is read for its elements alone (#2664): each element's name and
+attributes, in document order, which is all a test runner's JUnit
+report carries that the belt reads. A document type declaration is
+refused, and with it every entity a document could declare, so no
+entity expands and none is fetched: the attacks a DTD carries cannot be
+written in a document this reads.
+
 A decoded value is `object`, never `Any`: a caller narrows it with the
 readers here (`is_object`, `as_object`, ...) into its own dataclass, so
 a wrong shape is refused where it is read, by name. There is no reader
@@ -34,6 +41,7 @@ import json
 import math
 import tomllib
 from typing import TYPE_CHECKING, TypeIs
+from xml.parsers import expat
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -215,6 +223,46 @@ def load_toml(source: bytes) -> dict[str, object]:
     )
 
 
+type Element = tuple[str, dict[str, str]]
+
+
+def _no_doctype(*_: object) -> None:
+    """Refuse a document type declaration, and the entities it could declare.
+
+    Raises:
+        UndecodableError: always.
+
+    """
+    msg = "a document type declaration is refused"
+    raise UndecodableError(msg)
+
+
+def load_xml(source: bytes) -> list[Element]:
+    """Decode one XML document into its elements.
+
+    Returns:
+        Each element's name and attributes, in document order.
+
+    Raises:
+        UndecodableError: the bytes are not UTF-8, the document is not
+            well-formed, or it declares a document type.
+
+    """
+    _utf8(source)
+    elements: list[Element] = []
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = _no_doctype
+    parser.StartElementHandler = lambda name, attributes: elements.append((
+        name,
+        attributes,
+    ))
+    try:
+        parser.ParseFile(io.BytesIO(source))
+    except expat.ExpatError as exc:
+        raise UndecodableError(str(exc)) from None
+    return elements
+
+
 def is_object(value: object) -> TypeIs[dict[str, object]]:
     """Say whether a decoded value is an object keyed by strings.
 
@@ -307,3 +355,19 @@ def as_int(value: object, where: str) -> int:
         msg = f"{where} is not an integer"
         raise UndecodableError(msg)
     return value
+
+
+def as_number(value: object, where: str) -> float:
+    """Narrow a decoded value to a number; a bool is not one.
+
+    Returns:
+        The number, as a float.
+
+    Raises:
+        UndecodableError: it is not one, naming `where`.
+
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        msg = f"{where} is not a number"
+        raise UndecodableError(msg)
+    return float(value)

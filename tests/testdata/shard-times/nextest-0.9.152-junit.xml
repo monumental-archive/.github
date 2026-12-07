@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="5" skipped="0" failures="0" errors="0" uuid="60ef208a-c5b0-47aa-b299-ea160df396e4" timestamp="2026-12-08T01:00:44.651+02:00" time="0.017">
+    <testsuite name="alpha" tests="2" skipped="0" errors="0" failures="0">
+        <testcase name="tests::t_one" classname="alpha" timestamp="2026-12-08T01:00:44.653+02:00" time="0.013"/>
+        <testcase name="tests::t_two" classname="alpha" timestamp="2026-12-08T01:00:44.653+02:00" time="0.013"/>
+    </testsuite>
+    <testsuite name="beta::it" tests="2" skipped="0" errors="0" failures="0">
+        <testcase name="t_four" classname="beta::it" timestamp="2026-12-08T01:00:44.653+02:00" time="0.014"/>
+        <testcase name="t_three" classname="beta::it" timestamp="2026-12-08T01:00:44.653+02:00" time="0.014"/>
+    </testsuite>
+    <testsuite name="beta" tests="1" skipped="0" errors="0" failures="0">
+        <testcase name="tests::t_one" classname="beta" timestamp="2026-12-08T01:00:44.653+02:00" time="0.015"/>
+    </testsuite>
+</testsuites>
