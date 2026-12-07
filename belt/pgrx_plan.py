@@ -59,13 +59,12 @@ def main(argv: list[str]) -> int:
     if not tracked.has("Cargo.toml"):
         print("[]")
         return 0
-    cargo = shutil.which("cargo")
-    if cargo is None:
+    if shutil.which("cargo") is None:
         writer.finding(
             "", "cargo is not on this runner, so the fan-out cannot be planned"
         )
         return 1
-    majors = planned(cargo_workspace.workspace(cargo))
+    majors = planned(cargo_workspace.workspace())
     print(
         json.dumps(
             majors,

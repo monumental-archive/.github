@@ -205,9 +205,8 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
     red = 0
     # The properties run inside the repository's own `test` task: with
     # none, nothing runs them, and a green audit would say nothing.
-    mise = shutil.which("mise")
     try:
-        defined = mise is not None and "test" in mise_tasks.tasks(mise)
+        defined = shutil.which("mise") is not None and "test" in mise_tasks.tasks()
     except mise_tasks.MiseUnanswerableError as err:
         findings.finding("", str(err))
         red = 1
@@ -232,7 +231,7 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
             "", f"ORG_PROPERTY_SEED must be an integer from 0 to 2^64-1, got '{given}'"
         )
         red = EXIT_USAGE
-    if red or mise is None or chosen is None:
+    if red or chosen is None:
         return red
     print(f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})", flush=True)
     status = subprocess.run(

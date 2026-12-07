@@ -193,7 +193,7 @@ def held() -> set[str]:
     return set(os.environ.get("CLIPPY_EXCLUDE", "").split())
 
 
-def surface(cargo: str, where: Sequence[str] = ()) -> list[Crate]:
+def surface(where: Sequence[str] = ()) -> list[Crate]:
     """Derive the workspace's compile surface, the belt's one derivation (#813).
 
     gate_surface.py reads cargo's own account — `workspace_members`, not
@@ -208,4 +208,4 @@ def surface(cargo: str, where: Sequence[str] = ()) -> list[Crate]:
         The crates.
 
     """
-    return gate_surface.surface(cargo_workspace.workspace(cargo, where), held())
+    return gate_surface.surface(cargo_workspace.workspace(where), held())

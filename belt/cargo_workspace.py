@@ -47,7 +47,6 @@ class WorkspaceError(Exception):
 
 
 def workspace(
-    cargo: str,
     where: Sequence[str] = (),
     *,
     cwd: str | Path | None = None,
@@ -70,7 +69,7 @@ def workspace(
 
     """
     done = subprocess.run(
-        [cargo, "metadata", "--no-deps", "--format-version", "1", "--locked", *where],
+        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked", *where],
         cwd=cwd,
         env=env,
         stdout=subprocess.PIPE,

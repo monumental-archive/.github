@@ -500,11 +500,10 @@ def account(env: Mapping[str, str]) -> dict[str, object]:
             what names no workspace (named).
 
     """
-    cargo = shutil.which("cargo", path=env.get("PATH"))
-    if cargo is None:
+    if shutil.which("cargo", path=env.get("PATH")) is None:
         raise RefusedError
     try:
-        return cargo_workspace.workspace(cargo, env=env)
+        return cargo_workspace.workspace(env=env)
     except cargo_workspace.WorkspaceError as failed:
         raise RefusedError from failed
 

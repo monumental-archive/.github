@@ -405,9 +405,7 @@ def test_the_manifest_path_reaches_every_cargo_command(
     ).items():
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(planted_state.tree)
-    status = pg_clippy.workspace(
-        str(planted_state.bins / "cargo"), "crates/Cargo.toml"
-    ).status
+    status = pg_clippy.workspace("crates/Cargo.toml").status
     _out, err = capfd.readouterr()
     assert status == 0, err
     tail = "--manifest-path crates/Cargo.toml"

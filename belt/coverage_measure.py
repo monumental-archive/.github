@@ -253,12 +253,11 @@ def test_task() -> bool:
         RedError: mise is missing or could not list the tree's tasks.
 
     """
-    mise = shutil.which("mise")
-    if mise is None:
+    if shutil.which("mise") is None:
         finding("mise is not on PATH — nothing can say whether a test task exists")
         raise RedError
     try:
-        return "test" in mise_tasks.tasks(mise)
+        return "test" in mise_tasks.tasks()
     except mise_tasks.MiseUnanswerableError as err:
         finding(str(err))
         raise RedError from err
@@ -438,11 +437,10 @@ def pgrx_surface() -> Surface:
             target_directory is not a string, named by the reader (#1676).
 
     """
-    cargo = shutil.which("cargo")
-    if cargo is None:
+    if shutil.which("cargo") is None:
         finding(rust_task.NO_CARGO)
         raise RedError
-    document = cargo_workspace.workspace(cargo)
+    document = cargo_workspace.workspace()
     crates = gate_surface.surface(document, set())
     try:
         surface = Surface(

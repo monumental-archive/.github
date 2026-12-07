@@ -723,7 +723,7 @@ def lint_tasks() -> list[str]:
         The task names, sorted.
 
     """
-    every = mise_tasks.tasks("mise")
+    every = mise_tasks.tasks()
     return sorted(n for n in every if fnmatch.fnmatchcase(n, LINTS))
 
 
@@ -805,7 +805,7 @@ def run_row(leg: str, task: str, at: int, of: int) -> int:
     """
     others: list[list[str]] = []
     if at == 1 and task == first_task(leg):
-        every = mise_tasks.tasks("mise")
+        every = mise_tasks.tasks()
         red = held(leg, every)
         for line in red:
             findings.finding("", line)

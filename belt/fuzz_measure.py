@@ -165,9 +165,7 @@ def build_dir(tools: Toolchain) -> Path | None:
 
     """
     try:
-        document = cargo_workspace.workspace(
-            "cargo", ("--manifest-path", "fuzz/Cargo.toml")
-        )
+        document = cargo_workspace.workspace(("--manifest-path", "fuzz/Cargo.toml"))
         named = decoded.as_str(
             document.get("target_directory"),
             "cargo metadata's target_directory for fuzz/",

@@ -144,7 +144,7 @@ def listed(majors: tuple[int, ...] | list[int]) -> str:
     return ",".join(str(m) for m in sorted(set(majors)))
 
 
-def derive(cargo: str) -> Plan:
+def derive() -> Plan:
     """Derive the extensions and their majors from cargo's own account.
 
     Each step is its own: a failed derivation must never read as a
@@ -159,7 +159,7 @@ def derive(cargo: str) -> Plan:
             ends the command at the launcher (#2444).
 
     """
-    document = cargo_workspace.workspace(cargo)
+    document = cargo_workspace.workspace()
     crates: list[gate_surface.Crate] = []
     for crate in gate_surface.surface(document, rust_task.held()):
         if crate.excluded or crate.kind != "pgrx":
@@ -584,7 +584,6 @@ def reports_dir(stack: contextlib.ExitStack, env: Mapping[str, str]) -> Path:
 class Owed:
     """What this invocation owes: its suites, and whether they are measured."""
 
-    cargo: str
     plan: Plan
     runs: tuple[Run, ...]
     majors: tuple[int, ...]
@@ -604,11 +603,10 @@ def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
         RefusedError: a step refused, named.
 
     """
-    cargo = shutil.which("cargo")
-    if cargo is None:
+    if shutil.which("cargo") is None:
         writer.finding("", NO_CARGO)
         raise RefusedError
-    plan = derive(cargo)
+    plan = derive()
     declared = listed(plan.declared)
     if not measure and FANNED in env and fanned(env[FANNED], declared):
         return None
@@ -625,7 +623,6 @@ def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
         raise RefusedError
     majors = (int(only),) if only else plan.declared
     return Owed(
-        cargo=cargo,
         plan=plan,
         runs=tuple(runs_of(plan.crates, majors)),
         majors=majors,
@@ -645,7 +642,7 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
         RefusedError: the fetch, the check or a pin refused; its status.
 
     """
-    fetched = subprocess.run([job.cargo, "fetch", "--locked"], env=env)
+    fetched = subprocess.run(["cargo", "fetch", "--locked"], env=env)
     if fetched.returncode != 0:
         raise RefusedError(fetched.returncode)
     # The SDK, every major's ICU headers (#1774) and every major's

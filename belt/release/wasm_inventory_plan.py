@@ -43,7 +43,7 @@ def packages(crate_dir: str) -> list[str]:
 
     """
     manifest = Path(crate_dir) / "Cargo.toml"
-    document = cargo_workspace.workspace("cargo", ("--manifest-path", str(manifest)))
+    document = cargo_workspace.workspace(("--manifest-path", str(manifest)))
     want = str(manifest.resolve())
     try:
         found = [

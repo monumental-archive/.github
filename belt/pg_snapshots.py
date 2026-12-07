@@ -69,14 +69,13 @@ def derive() -> tuple[int, list[Snapshot]]:
     """
     if not selections.selected("cargo-manifests"):
         return 0, []
-    cargo = shutil.which("cargo")
-    if cargo is None:
+    if shutil.which("cargo") is None:
         findings.finding("", NO_CARGO)
         return EXIT_RED, []
     # A failed read ends the command at the launcher (#2444), never an
     # empty document read as a workspace with no extension.
     owned: list[Snapshot] = []
-    for crate in rust_task.surface(cargo):
+    for crate in rust_task.surface():
         if crate.kind != "pgrx":
             continue
         if not crate.dir:

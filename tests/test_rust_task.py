@@ -264,7 +264,7 @@ def test_the_surface_is_gate_surfaces_reading_of_cargos_metadata(
     """Cargo's one read, its crates typed, CLIPPY_EXCLUDE's held out."""
     os.environ["CLIPPY_EXCLUDE"] = "held"
     os.environ["PLANT_CARGO_OUT"] = MEMBERS
-    crates = rust_task.surface(str(planted.tmp / "bin" / "cargo"))
+    crates = rust_task.surface()
     assert [(c.spec, c.kind, c.majors, c.dir, c.excluded) for c in crates] == [
         ("a@1.0.0", "plain", (), "a", False),
         ("ext@2.0.0", "pgrx", (16, 17), "ext", False),
@@ -274,23 +274,33 @@ def test_the_surface_is_gate_surfaces_reading_of_cargos_metadata(
     assert want == planted.logged()
 
 
-def test_a_failed_cargo_is_raised_with_its_status(planted: Planted) -> None:
+@pytest.mark.usefixtures("planted")
+def test_a_failed_cargo_is_raised_with_its_status() -> None:
     """Cargo's own status rides the read's error to the launcher (#2444)."""
     os.environ["PLANT_CARGO_STATUS"] = str(FAILED)
     with pytest.raises(cargo_workspace.WorkspaceError) as failed:
-        rust_task.surface(str(planted.tmp / "bin" / "cargo"))
+        rust_task.surface()
     assert failed.value.status == FAILED
 
 
+@pytest.mark.usefixtures("planted")
 def test_a_document_that_names_no_workspace_is_raised(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Not an object: the read's finding and 1, never an empty workspace."""
     os.environ["PLANT_CARGO_OUT"] = "[]"
     with pytest.raises(cargo_workspace.WorkspaceError) as failed:
-        rust_task.surface(str(planted.tmp / "bin" / "cargo"))
+        rust_task.surface()
     assert failed.value.status == 1
     assert capfd.readouterr().err.endswith(": cargo metadata is not a JSON object\n")
+
+
+def test_a_cargo_absent_from_path_is_not_started(planted: Planted) -> None:
+    """No cargo on PATH: the start fails naming it, and nothing ran."""
+    os.environ["PATH"] = str(planted.tmp / "belt")
+    with pytest.raises(FileNotFoundError, match=r": 'cargo'$"):
+        rust_task.surface()
+    assert planted.logged() == []
 
 
 def crate(spec: str, majors: tuple[int, ...], *, excluded: bool) -> gate_surface.Crate:
