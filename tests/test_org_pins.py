@@ -107,7 +107,7 @@ class Forge:
         """
         self.calls.append((list(argv), dict(env)))
         if argv[:2] == ["git", "ls-remote"]:
-            return canon_lag.Done(self.tags_status, self.tags)
+            return canon_lag.Done(self.tags_status, self.tags.encode())
         if argv[:2] == ["git", "clone"]:
             return self.clone(argv[-2], Path(argv[-1]))
         endpoint = argv[2]
@@ -115,12 +115,12 @@ class Forge:
             page: list[object] = [{"name": name} for name in self.repos]
             pages: list[object] = [page]
             return canon_lag.Done(
-                self.listing_status, self.listing or json.dumps(pages)
+                self.listing_status, (self.listing or json.dumps(pages)).encode()
             )
         tag = endpoint.removeprefix(f"repos/{CANON}/commits/")
         if tag in self.commits:
-            return canon_lag.Done(0, self.commits[tag])
-        return canon_lag.Done(1, "")
+            return canon_lag.Done(0, self.commits[tag].encode())
+        return canon_lag.Done(1, b"")
 
     def clone(self, url: str, dest: Path) -> canon_lag.Done:
         """Make `dest` a git tree of the repository's files.
@@ -132,7 +132,7 @@ class Forge:
         name = url.removeprefix(f"https://github.com/{OWNER}/").removesuffix(".git")
         files = self.repos[name]
         if files is None:
-            return canon_lag.Done(128, "")
+            return canon_lag.Done(128, b"")
         for rel, text in files.items():
             (dest / rel).parent.mkdir(parents=True, exist_ok=True)
             (dest / rel).write_text(text)
@@ -143,7 +143,7 @@ class Forge:
                 capture_output=True,
                 check=True,
             )
-        return canon_lag.Done(0, "")
+        return canon_lag.Done(0, b"")
 
     def dated(self, tag: str, seconds_ago: int) -> None:
         """Commit `tag` `seconds_ago` before now."""
@@ -591,19 +591,29 @@ def test_one_version_past_the_grace_reds_the_rest(org: Org) -> None:
 
 
 @pytest.mark.parametrize(
-    "commit",
+    ("commit", "reason"),
     [
-        pytest.param(None, id="lookup-fails"),
-        pytest.param("not json", id="not-json"),
-        pytest.param('{"commit": {}}', id="no-committer"),
+        pytest.param(None, "", id="lookup-fails"),
         pytest.param(
-            '{"commit": {"committer": {"date": "yesterday"}}}', id="not-a-date"
+            "not json", ": Expecting value: line 1 column 1 (char 0)", id="not-json"
         ),
-        pytest.param(commit(stamp(-DAY)), id="future"),
+        pytest.param(
+            '{"commit": {}}', ": commit.committer is not an object", id="no-committer"
+        ),
+        pytest.param(
+            '{"commit": {"committer": {"date": "yesterday"}}}',
+            ": commit.committer.date: time data 'yesterday' does not match"
+            " format '%Y-%m-%dT%H:%M:%SZ'",
+            id="not-a-date",
+        ),
+        pytest.param(commit(stamp(-DAY)), "", id="future"),
     ],
 )
-def test_an_unknown_age_fails_closed(commit: str | None, org: Org) -> None:
-    """Unknown staleness is not fresh, and is never said as over 24h (#2321)."""
+def test_an_unknown_age_fails_closed(commit: str | None, reason: str, org: Org) -> None:
+    """Unknown staleness is not fresh, and is never said as over 24h (#2321).
+
+    An answer that does not read carries the reader's reason (#1676).
+    """
     org.repo("alpha", references("v1.1.0"))
     if commit is not None:
         org.forge.commits[LATEST] = commit
@@ -611,7 +621,7 @@ def test_an_unknown_age_fails_closed(commit: str | None, org: Org) -> None:
     assert (status, out) == (1, "")
     assert err == red(
         "staleness not measured for: v1.1.0(age lookup failed:"
-        f" repos/{CANON}/commits/{LATEST})",
+        f" repos/{CANON}/commits/{LATEST}{reason})",
         *UNMEASURED,
     )
     assert "over 24h" not in err

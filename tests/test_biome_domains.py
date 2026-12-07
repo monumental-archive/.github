@@ -107,7 +107,7 @@ class Planted:
         self.write(NURSERY, NURSERY_TABLE)
         self.name(["noA", "noB"])
         biome = stubs / "biome"
-        biome.write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
+        biome.write_text(f"#!{sys.executable}\n{STUB}")
         biome.chmod(0o755)
         self.answer()
 
@@ -115,7 +115,7 @@ class Planted:
         """Write one file of the tree."""
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
 
     def name(self, rules: list[str]) -> None:
         """Write the org config, naming these nursery rules."""
@@ -126,7 +126,7 @@ class Planted:
         """Write what the stub biome answers."""
         said = {"version": self.version, "status": self.status}
         said["explain"] = self.answers
-        (self.stubs / "answers.json").write_text(json.dumps(said), encoding="utf-8")
+        (self.stubs / "answers.json").write_text(json.dumps(said))
 
 
 @fixture
@@ -266,7 +266,7 @@ def test_every_disagreeing_row_is_named(
 def test_no_nursery_table_counts_the_domains(capfd: pytest.CaptureFixture[str]) -> None:
     """No tracked nursery table, though a file stands there: the domains only."""
     subprocess.run(
-        [support.tool("git"), "rm", "-q", "--cached", NURSERY],
+        ["git", "rm", "-q", "--cached", NURSERY],
         env=support.environment(),
         check=True,
     )
@@ -425,7 +425,7 @@ def test_the_task_skips_with_no_domain_table(
 ) -> None:
     """No tracked domain table: the task's file says it skipped."""
     subprocess.run(
-        [support.tool("git"), "rm", "-q", "--cached", DOMAINS],
+        ["git", "rm", "-q", "--cached", DOMAINS],
         env=support.environment(),
         check=True,
     )
@@ -436,7 +436,6 @@ def test_the_task_skips_with_no_domain_table(
         cwd=planted.root,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout.splitlines() == [
@@ -455,7 +454,6 @@ def test_the_task_starts_the_belt(
         cwd=planted.root,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout.splitlines() == [
@@ -551,7 +549,7 @@ def test_the_count_is_flushed_as_it_is_printed(
     """Either pass line is out before the task goes on."""
     if not table:
         subprocess.run(
-            [support.tool("git"), "rm", "-q", "--cached", NURSERY],
+            ["git", "rm", "-q", "--cached", NURSERY],
             env=support.environment(),
             check=True,
         )
@@ -651,7 +649,7 @@ def test_a_malformed_nursery_row_is_refused_by_name(
 def test_a_field_is_everything_between_tabs(tmp_path: Path) -> None:
     """A space inside a field does not split it; `#` starts a comment."""
     table = tmp_path / "table.tsv"
-    table.write_text("a b\tc # note\n  # only a note\n", encoding="utf-8")
+    table.write_text("a b\tc # note\n  # only a note\n")
     rows = [biome_domains.Nursery("a b", "c")]
     assert biome_domains.nursery(table) == rows
 
@@ -659,9 +657,7 @@ def test_a_field_is_everything_between_tabs(tmp_path: Path) -> None:
 def test_an_identity_row_reads_every_trigger(tmp_path: Path) -> None:
     """The fourth column splits on commas; an org row has no triggers."""
     table = tmp_path / "table.tsv"
-    table.write_text(
-        "vue\tidentity\tuseVue\tvue,nuxt\nt\torg\tuseT\n", encoding="utf-8"
-    )
+    table.write_text("vue\tidentity\tuseVue\tvue,nuxt\nt\torg\tuseT\n")
     rows = [
         biome_domains.Domain("vue", "identity", "useVue", ("vue", "nuxt")),
         biome_domains.Domain("t", "org", "useT", ()),
@@ -695,21 +691,25 @@ def test_a_version_that_is_not_one_is_refused(
     planted.status = status
     planted.answer()
     with pytest.raises(biome_domains.VersionError) as raised:
-        biome_domains.version(str(planted.stubs / "biome"))
+        biome_domains.version()
     assert str(raised.value) == said
 
 
-def test_a_missing_biome_has_no_version(tmp_path: Path) -> None:
-    """No biome at the path: VersionError, the reason named."""
+def test_a_missing_biome_has_no_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No biome on PATH: VersionError, the reason named."""
+    monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(biome_domains.VersionError) as raised:
-        biome_domains.version(str(tmp_path / "biome"))
+        biome_domains.version()
     said = "biome --version cannot start: No such file or directory"
     assert str(raised.value) == said
 
 
-def test_the_version_is_read(planted: Planted) -> None:
+@pytest.mark.usefixtures("planted")
+def test_the_version_is_read() -> None:
     """`Version: 2.5.7` is the version 2.5.7."""
-    assert biome_domains.version(str(planted.stubs / "biome")) == VERSION
+    assert biome_domains.version() == VERSION
 
 
 @pytest.mark.parametrize(

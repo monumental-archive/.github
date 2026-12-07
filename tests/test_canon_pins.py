@@ -44,7 +44,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 BELT = support.MISE
 CANON_DIR = BELT.parent
-GIT = support.tool("git")
 CANON = "monumental-archive/.github"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 PIN = f"      - uses: {CANON}/.github/actions/canon@{SHA} # v1.2.3\n"
@@ -135,7 +134,7 @@ class Planted:
             ORG_CANON_DIR=str(CANON_DIR),
             ORG_PYTHON=sys.executable,
         )
-        subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)
 
     def plant(self, rel: str, text: str | bytes, *, track: bool = True) -> str:
         """Write one file, tracked unless asked otherwise.
@@ -152,7 +151,7 @@ class Planted:
             path.write_text(text)
         if track:
             subprocess.run(
-                [GIT, "add", "--", rel], cwd=self.tree, env=self.env, check=True
+                ["git", "add", "--", rel], cwd=self.tree, env=self.env, check=True
             )
         return rel
 

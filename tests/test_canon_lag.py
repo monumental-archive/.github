@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_lag
+from belt import canon_lag, decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -34,7 +34,7 @@ DAY = 24 * HOUR
 ENV = {"PATH": "/nowhere"}
 
 
-def commit_at(date: str) -> str:
+def commit_at(date: str) -> bytes:
     """Write the commit object GitHub answers, committed at `date`.
 
     Returns:
@@ -44,10 +44,10 @@ def commit_at(date: str) -> str:
     committer: dict[str, object] = {"date": date}
     inner: dict[str, object] = {"committer": committer}
     body: dict[str, object] = {"commit": inner}
-    return json.dumps(body)
+    return json.dumps(body).encode()
 
 
-def commit(seconds_ago: int) -> str:
+def commit(seconds_ago: int) -> bytes:
     """Write the commit object GitHub answers, committed `seconds_ago` before now.
 
     Returns:
@@ -63,9 +63,9 @@ class Forge:
 
     def __init__(self) -> None:
         """Start with the canon's three tags and no commit readable."""
-        self.tags = "".join(f"{SHA}\trefs/tags/{t}\n" for t in TAGS)
+        self.tags = "".join(f"{SHA}\trefs/tags/{t}\n" for t in TAGS).encode()
         self.tags_status = 0
-        self.commits: dict[str, str] = {}
+        self.commits: dict[str, bytes] = {}
         self.calls: list[tuple[list[str], Mapping[str, str] | None]] = []
 
     def __call__(
@@ -83,7 +83,7 @@ class Forge:
         tag = argv[2].removeprefix(f"repos/{CANON}/commits/")
         if tag in self.commits:
             return canon_lag.Done(0, self.commits[tag])
-        return canon_lag.Done(1, "")
+        return canon_lag.Done(1, b"")
 
     def dated(self, tag: str, seconds_ago: int) -> None:
         """Commit `tag` `seconds_ago` before now."""
@@ -122,7 +122,7 @@ def test_tags_sort_as_versions(forge: Forge) -> None:
     forge.tags = (
         f"{SHA}\trefs/tags/v1.10.0\n{SHA}\trefs/tags/v1.10.0^{{}}\n"
         f"{SHA}\trefs/tags/v1.9.0\n{SHA}\trefs/tags/release\n"
-    )
+    ).encode()
     assert canon_lag.canon_tags(CANON) == ["v1.9.0", "v1.10.0"]
 
 
@@ -133,7 +133,7 @@ def test_versions_order_by_number_not_text() -> None:
 
 def test_no_tags_is_an_empty_list(forge: Forge) -> None:
     """A canon that has never released lists nothing."""
-    forge.tags = ""
+    forge.tags = b""
     assert canon_lag.canon_tags(CANON) == []
 
 
@@ -312,23 +312,49 @@ def test_a_commit_this_second_is_zero_old(
     "answer",
     [
         pytest.param(None, id="the read fails"),
-        pytest.param("not json", id="not JSON"),
-        pytest.param("[]", id="not an object"),
-        pytest.param('{"commit": {}}', id="no committer"),
-        pytest.param(
-            '{"commit": {"committer": {"date": 0}}}', id="a date not a string"
-        ),
-        pytest.param(
-            '{"commit": {"committer": {"date": "yesterday"}}}', id="no ISO date"
-        ),
         pytest.param(commit(-HOUR), id="a date in the future"),
     ],
 )
-def test_an_unreadable_age_is_none(forge: Forge, answer: str | None) -> None:
-    """An answer that gives no age is no age."""
+def test_no_age_is_none(forge: Forge, answer: bytes | None) -> None:
+    """A read that fails, or a date ahead of the clock, is no age."""
     if answer is not None:
         forge.commits["v1.2.0"] = answer
     assert canon_lag.age(CANON, "v1.2.0") is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        pytest.param(
+            b"not json", "Expecting value: line 1 column 1 (char 0)", id="not JSON"
+        ),
+        pytest.param(b"\xff{}", "not UTF-8: byte 0 cannot be decoded", id="not UTF-8"),
+        pytest.param(b"[]", "the commit is not an object", id="not an object"),
+        pytest.param(b"{}", "commit is not an object", id="no commit"),
+        pytest.param(
+            b'{"commit": {}}', "commit.committer is not an object", id="no committer"
+        ),
+        pytest.param(
+            b'{"commit": {"committer": {"date": 0}}}',
+            "commit.committer.date is not a string",
+            id="a date not a string",
+        ),
+        pytest.param(
+            b'{"commit": {"committer": {"date": "yesterday"}}}',
+            "commit.committer.date: time data 'yesterday' does not match"
+            " format '%Y-%m-%dT%H:%M:%SZ'",
+            id="no ISO date",
+        ),
+    ],
+)
+def test_an_unreadable_age_is_refused_by_name(
+    forge: Forge, answer: bytes, reason: str
+) -> None:
+    """An answer that does not read is refused with the reader's reason (#1676)."""
+    forge.commits["v1.2.0"] = answer
+    with pytest.raises(decoded.UndecodableError) as refused:
+        canon_lag.age(CANON, "v1.2.0")
+    assert str(refused.value) == reason
 
 
 # The grace.
@@ -381,6 +407,22 @@ def test_a_failed_age_is_unmeasured_never_past(forge: Forge) -> None:
         [f"v1.1.0(age lookup failed: repos/{CANON}/commits/v1.2.0)"],
     )
     assert len(forge.calls) == 1
+
+
+def test_an_unreadable_age_is_unmeasured_with_its_reason(forge: Forge) -> None:
+    """The reader's reason is said with the version, never dropped (#1676)."""
+    forge.commits["v1.2.0"] = b"[]"
+    measured = canon_lag.measure(CANON, TAGS, {"v1.1.0"})
+    assert (measured.oldest, measured.past, measured.unmeasured) == (
+        0,
+        False,
+        [
+            (
+                f"v1.1.0(age lookup failed: repos/{CANON}/commits/v1.2.0:"
+                " the commit is not an object)"
+            )
+        ],
+    )
 
 
 def test_a_version_with_no_successor_is_unmeasured(forge: Forge) -> None:
@@ -442,7 +484,7 @@ def test_run_gives_the_status_and_output(tmp_path: Path) -> None:
     tool.write_text('#!/bin/sh\necho "$1 $X"\necho said >&2\nexit 3\n')
     tool.chmod(0o755)
     env = support.environment(PATH=str(tmp_path), X="from-env")
-    assert canon_lag.run(["tool", "arg"], env) == canon_lag.Done(3, "arg from-env\n")
+    assert canon_lag.run(["tool", "arg"], env) == canon_lag.Done(3, b"arg from-env\n")
 
 
 def test_run_without_env_is_the_process_s(
@@ -454,7 +496,7 @@ def test_run_without_env_is_the_process_s(
     tool.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{support.environment()['PATH']}")
     monkeypatch.setenv("X", "from-process")
-    assert canon_lag.run(["tool"]) == canon_lag.Done(0, "from-process\n")
+    assert canon_lag.run(["tool"]) == canon_lag.Done(0, b"from-process\n")
 
 
 def test_run_finds_the_tool_on_env_s_path_not_the_process_s(
@@ -470,4 +512,4 @@ def test_run_finds_the_tool_on_env_s_path_not_the_process_s(
         "PATH", f"{tmp_path / 'process'}:{support.environment()['PATH']}"
     )
     env = support.environment(PATH=str(tmp_path / "env"))
-    assert canon_lag.run(["tool"], env) == canon_lag.Done(0, "env\n")
+    assert canon_lag.run(["tool"], env) == canon_lag.Done(0, b"env\n")

@@ -11,7 +11,8 @@ clones (#310 finding 1). A library, not a command:
   tracked Renovate config, the `#vX.Y.Z` of a `github><canon>#` preset;
 - `measure`: each distinct stale version aged by the EARLIEST tag newer
   than it, past the grace once that tag is 24 hours old. An age that
-  cannot be read is unmeasured, said with why, never an age.
+  cannot be read is unmeasured, said with why, never an age: an answer
+  that does not read carries the reader's reason (#1676).
 
 Every `git` and `gh` call goes through `run`, the one place a row
 replaces with its stand-in for GitHub.
@@ -65,7 +66,7 @@ class Done:
     """What one `git` or `gh` call gave: its status and standard output."""
 
     status: int
-    out: str
+    out: bytes
 
 
 def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> Done:
@@ -80,7 +81,7 @@ def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> Done:
     sys.stdout.flush()
     sys.stderr.flush()
     done = subprocess.run(
-        argv, stdout=subprocess.PIPE, text=True, env=None if env is None else dict(env)
+        argv, stdout=subprocess.PIPE, env=None if env is None else dict(env)
     )
     return Done(done.returncode, done.stdout)
 
@@ -97,7 +98,8 @@ def canon_tags(canon: str, env: Mapping[str, str] | None = None) -> list[str] | 
     )
     if done.status:
         return None
-    found = [m.group(1) for line in done.out.splitlines() if (m := TAG.search(line))]
+    listed = done.out.decode().splitlines()
+    found = [m.group(1) for line in listed if (m := TAG.search(line))]
     return sorted(found, key=key)
 
 
@@ -139,20 +141,26 @@ def age(canon: str, tag: str, env: Mapping[str, str] | None = None) -> int | Non
     """Ask how long ago the commit `tag` names was committed.
 
     Returns:
-        Whole seconds, or None when the read, its date or its sign fails.
+        Whole seconds, or None when the read fails or the date is ahead
+        of the clock.
+
+    Raises:
+        UndecodableError: the answer, or its date, does not read, with
+        the reader's reason (#1676).
 
     """
     done = run(["gh", "api", f"repos/{canon}/commits/{tag}"], env)
     if done.status:
         return None
+    doc = decoded.as_object(decoded.load_json(done.out), "the commit")
+    commit = decoded.as_object(doc.get("commit"), "commit")
+    committer = decoded.as_object(commit.get("committer"), "commit.committer")
+    date = decoded.as_str(committer.get("date"), "commit.committer.date")
     try:
-        match decoded.load_json(done.out):
-            case {"commit": {"committer": {"date": str(date)}}}:
-                stamp = datetime.strptime(date, STAMP).replace(tzinfo=UTC)
-            case _:
-                return None
-    except decoded.UndecodableError, ValueError:
-        return None
+        stamp = datetime.strptime(date, STAMP).replace(tzinfo=UTC)
+    except ValueError as err:
+        msg = f"commit.committer.date: {err}"
+        raise decoded.UndecodableError(msg) from None
     seconds = int(time.time() - stamp.timestamp())
     return seconds if seconds >= 0 else None
 
@@ -189,11 +197,14 @@ def measure(
         if not newer:
             measured.unmeasured.append(f"{v}(no successor tag resolved)")
             continue
-        seconds = age(canon, newer[0], env)
+        lookup = f"age lookup failed: repos/{canon}/commits/{newer[0]}"
+        try:
+            seconds = age(canon, newer[0], env)
+        except decoded.UndecodableError as err:
+            measured.unmeasured.append(f"{v}({lookup}: {err})")
+            continue
         if seconds is None:
-            measured.unmeasured.append(
-                f"{v}(age lookup failed: repos/{canon}/commits/{newer[0]})"
-            )
+            measured.unmeasured.append(f"{v}({lookup})")
             continue
         measured.past = measured.past or seconds >= GRACE
         measured.oldest = max(measured.oldest, seconds)

@@ -39,8 +39,6 @@ if TYPE_CHECKING:
 
 CANON = support.CANON
 BELT = CANON / "mise"
-BASH = support.tool("bash")
-GIT = support.tool("git")
 
 NIGHTLY = "nightly-2026-07-20"
 
@@ -178,7 +176,7 @@ def run_task(
     tree.mkdir()
     stubs.mkdir()
     for name, text in (("cargo", CARGO), ("rustup", RUSTUP)):
-        (stubs / name).write_text(text, encoding="utf-8")
+        (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     rustc(stubs)
     log = tmp / "llvm-cov.log"
@@ -187,22 +185,22 @@ def run_task(
 
     tracked = []
     if facts["cargo_toml"]:
-        (tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        (tree / "Cargo.toml").write_text("[workspace]\n")
         tracked.append("Cargo.toml")
         # What the test task's measured `cargo test` left (#1653): this
         # run's marker and one profile.
         (tmp / "run" / "rust").mkdir(parents=True)
         profiles = tree / "target" / f"llvm-cov-target-{STABLE}"
         profiles.mkdir(parents=True)
-        (profiles / "tree-1-1.profraw").write_text("", encoding="utf-8")
+        (profiles / "tree-1-1.profraw").write_text("")
     if facts["plant_old"]:
         # Another compiler's directories, full (#1877): cargo-llvm-cov's
         # own default and one named for the digest `plant_old`.
         for name in ("llvm-cov-target", f"llvm-cov-target-{facts['plant_old']}"):
             (tree / "target" / name).mkdir(parents=True)
-            (tree / "target" / name / "old-compiler-test").write_text("", "utf-8")
+            (tree / "target" / name / "old-compiler-test").write_text("")
     if facts["floor"] is not None:
-        (tree / ".coverage-floor").write_text(facts["floor"], encoding="utf-8")
+        (tree / ".coverage-floor").write_text(facts["floor"])
         tracked.append(".coverage-floor")
 
     # The stubs stand in for the Rust toolchain, so rustup's own selection
@@ -223,9 +221,9 @@ def run_task(
     }
     if facts["toolchain"] is not None:
         environ["FUZZ_TOOLCHAIN"] = facts["toolchain"]
-    subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
     if tracked:
-        subprocess.run([GIT, "add", *tracked], cwd=tree, env=environ, check=True)
+        subprocess.run(["git", "add", *tracked], cwd=tree, env=environ, check=True)
     as_mise = task_run(measuring_step(task))
     done = subprocess.run(
         as_mise.argv,
@@ -233,7 +231,6 @@ def run_task(
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     return done, tmp
 
@@ -300,7 +297,7 @@ def branch_case_run_task(
 
     """
     done, tmp = run_task(task, **plant, env=env, rustc=rustc, task_run=task_run)
-    log = (tmp / "llvm-cov.log").read_text(encoding="utf-8")
+    log = (tmp / "llvm-cov.log").read_text()
     calls = log.replace(str(tmp / "reports"), "<reports>").splitlines()
     return done, tmp / "tree", calls
 
@@ -491,7 +488,7 @@ def test_adopt_with_the_nightly_writes_a_derived_line(
         "coverage-floor: adopted .coverage-floor: rust 88.0 (measured 90.0),"
         " rust-branches 71.4 (measured 73.4)\n"
     ) in done.stdout
-    parsed, problems = cf.parse((tree / ".coverage-floor").read_text(encoding="utf-8"))
+    parsed, problems = cf.parse((tree / ".coverage-floor").read_text())
     assert problems == EMPTY
     if parsed is None:
         pytest.fail("the adopted .coverage-floor did not parse")
@@ -520,7 +517,7 @@ def test_adopt_without_the_nightly_writes_no_line(
         "coverage:adopt: no FUZZ_TOOLCHAIN declared, so no rust-branches line"
         " (branch coverage needs the dated nightly)\n"
     ) in done.stdout
-    text = (tree / ".coverage-floor").read_text(encoding="utf-8")
+    text = (tree / ".coverage-floor").read_text()
     assert "rust-branches" not in text
     assert calls == LINE_ONLY
 
@@ -538,7 +535,7 @@ def test_adopt_cannot_lower_the_branch_line(
         "coverage:adopt:write: rust-branches: measured 69.9% is below its floor 70.0%."
         in done.stderr
     )
-    assert (tree / ".coverage-floor").read_text(encoding="utf-8") == MAIN + BRANCH
+    assert (tree / ".coverage-floor").read_text() == MAIN + BRANCH
 
 
 def targets(tree: Path) -> list[str]:
@@ -549,7 +546,7 @@ def targets(tree: Path) -> list[str]:
 
     """
     log = tree.parent / "llvm-cov.log.target"
-    return log.read_text(encoding="utf-8").splitlines()
+    return log.read_text().splitlines()
 
 
 @pytest.mark.usefixtures("branch_case")
@@ -629,7 +626,7 @@ class Measured:
             The status, and each measurement's argv.
 
         """
-        Path(".coverage-floor").write_text(floor, encoding="utf-8")
+        Path(".coverage-floor").write_text(floor)
         self.out = out
         return coverage_branches.main([]), self.calls
 

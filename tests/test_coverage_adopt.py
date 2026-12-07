@@ -48,7 +48,7 @@ def measure(label: str, selector: str = "all") -> list[str]:
 
     """
     named = label if selector == "all" else f"{label} {selector}"
-    with Path(os.environ["STUB_LOG"]).open("a", encoding="utf-8") as log:
+    with Path(os.environ["STUB_LOG"]).open("a") as log:
         log.write(
             f"coverage-measure {named}"
             f" discover={os.environ.get('ORG_COVERAGE_DISCOVER', '')}"
@@ -69,7 +69,7 @@ def go_branches() -> str | None:
         names go-branches in STUB_FAIL.
 
     """
-    with Path(os.environ["STUB_LOG"]).open("a", encoding="utf-8") as log:
+    with Path(os.environ["STUB_LOG"]).open("a") as log:
         log.write(f"measured task={os.environ.get('MISE_TASK_NAME', '')}\n")
     if os.environ.get("STUB_FAIL") == "go-branches":
         return None
@@ -114,7 +114,7 @@ class Planted:
         monkeypatch.setattr(coverage_go_branches, "measured", go_branches)
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
-        (bin_dir / "mise").write_text(MISE, encoding="utf-8")
+        (bin_dir / "mise").write_text(MISE)
         (bin_dir / "mise").chmod(0o755)
         monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("ORG_BELT_DIR", str(belt_dir))
@@ -129,7 +129,7 @@ class Planted:
     def files(self, *names: str) -> None:
         """Plant and track `names` in the tree."""
         for name in names:
-            (self.tree / name).write_text("planted\n", encoding="utf-8")
+            (self.tree / name).write_text("planted\n")
         self.track(self.tree)
 
     def calls(self) -> list[str]:
@@ -141,7 +141,7 @@ class Planted:
         """
         if not self.log.exists():
             return []
-        return self.log.read_text(encoding="utf-8").splitlines()
+        return self.log.read_text().splitlines()
 
     def floor(self) -> str | None:
         """Read the tree's floor file.
@@ -151,7 +151,7 @@ class Planted:
 
         """
         path = self.tree / ".coverage-floor"
-        return path.read_text(encoding="utf-8") if path.exists() else None
+        return path.read_text() if path.exists() else None
 
 
 @fixture
@@ -260,7 +260,7 @@ def test_start_keeps_a_floor_the_tree_has(
 ) -> None:
     """An existing floor is left as it stands; `write` re-derives it."""
     monkeypatch.setenv("STUB_TEST", "1")
-    (planted.tree / ".coverage-floor").write_text("kept\n", encoding="utf-8")
+    (planted.tree / ".coverage-floor").write_text("kept\n")
     assert (said(capfd, "start"), planted.floor()) == ((0, "", ""), "kept\n")
 
 

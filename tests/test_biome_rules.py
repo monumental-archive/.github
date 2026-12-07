@@ -122,17 +122,18 @@ class Planted:
         monkeypatch: pytest.MonkeyPatch,
         request: pytest.FixtureRequest,
     ) -> None:
-        """Plant a config naming `useA`, no table, and a biome of VERSION."""
+        """Plant a config naming `useA`, no table, and a biome alone on PATH."""
         self.root = tmp_path
         self.config = tmp_path / "biome-org.json"
         self.table = tmp_path / "biome-domains.tsv"
         self.schemas = tmp_path / "schemas"
-        self.biome = tmp_path / "biome"
+        self.biome = tmp_path / "bin" / "biome"
+        self.biome.parent.mkdir()
         self.carries: dict[str, list[str]] = {}
         self.version = (f"Version: {VERSION}\n", 0)
         self.name(["useA"])
         self.write()
-        monkeypatch.setattr(biome_rules, "BIOME", str(self.biome))
+        monkeypatch.setenv("PATH", str(self.biome.parent))
         self.schemas.mkdir()
         handler = functools.partial(Quiet, directory=str(self.schemas))
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -148,7 +149,7 @@ class Planted:
         """Write the config, naming these nursery rules."""
         nursery = dict.fromkeys(rules, "error")
         doc = {"linter": {"rules": {"nursery": nursery}}}
-        self.config.write_text(json.dumps(doc), encoding="utf-8")
+        self.config.write_text(json.dumps(doc))
 
     def says(self, output: str, status: int) -> None:
         """Make the stub's `--version` print this and exit with this."""
@@ -183,7 +184,7 @@ class Planted:
             "    sys.exit(0)\n"
             "sys.exit(1)\n"
         )
-        self.biome.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+        self.biome.write_text(f"#!{sys.executable}\n{body}")
         self.biome.chmod(0o755)
 
     def publish(self, doc: object | str) -> None:
@@ -191,7 +192,7 @@ class Planted:
         path = self.schemas / VERSION / "schema.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         text = doc if isinstance(doc, str) else json.dumps(doc)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
 
     def argv(self) -> list[str]:
         """Name the config and the table.
@@ -244,7 +245,6 @@ def test_the_task_skips_with_no_config(
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(done.returncode, 0, done.stderr)
     same(done.stdout.splitlines(), [f"{TASK}: no belt biome config, skipped"])
@@ -335,7 +335,7 @@ def test_an_unnamed_domain_table_is_red(
 ) -> None:
     """A schema with no rule groups to read domains from: red, why named."""
     planted.publish({"$defs": {"Nursery": {"properties": {"useA": {}}}}})
-    planted.table.write_text(TABLE, encoding="utf-8")
+    planted.table.write_text(TABLE)
     said = f"{TASK}: biome {VERSION}: Rules is not an object\n"
     same(run(planted, capfd), (1, "", said))
 
@@ -347,7 +347,7 @@ def test_an_unnamed_rule_is_red(
     planted.publish(schema(["useC", "useA", "useB"]))
     for rule in ("useA", "useB", "useC"):
         planted.carry(rule, [])
-    planted.table.write_text(TABLE, encoding="utf-8")
+    planted.table.write_text(TABLE)
     expected = [
         f"{TASK}: biome {VERSION} has nursery rules the org config does not name:",
         "  useB",
@@ -369,7 +369,7 @@ def test_an_unnamed_domain_is_red(
     planted.publish(schema(["useA"], ["useS"]))
     planted.carry("useA", ["vue", "react"])
     planted.carry("useS", ["project", "next"])
-    planted.table.write_text(TABLE, encoding="utf-8")
+    planted.table.write_text(TABLE)
     expected = [
         f"{TASK}: biome {VERSION} has rule domains the org table does not name:",
         "  next",
@@ -391,7 +391,7 @@ def test_a_rule_biome_cannot_explain_is_red(
     """The schema and the binary disagree on a rule: red, each listed, sorted."""
     planted.publish(schema(["useA"], ["useT", "useS"]))
     planted.carry("useA", ["react"])
-    planted.table.write_text(TABLE, encoding="utf-8")
+    planted.table.write_text(TABLE)
     expected = [
         f"{TASK}: biome {VERSION} cannot explain rules its own schema names:",
         "  useS",
@@ -417,7 +417,7 @@ def test_an_unnamed_rule_does_not_hide_an_unnamed_domain(
     planted.publish(schema(["useA", "useB"]))
     planted.carry("useA", ["vue"])
     planted.carry("useB", [])
-    planted.table.write_text(TABLE, encoding="utf-8")
+    planted.table.write_text(TABLE)
     expected = [
         f"{TASK}: biome {VERSION} has nursery rules the org config does not name:",
         "  useB",
@@ -435,7 +435,7 @@ def test_an_unexplained_rule_does_not_hide_an_unnamed_domain(
     """A rule biome cannot explain and an unnamed domain: both said (#2500)."""
     planted.publish(schema(["useA"], ["useS"]))
     planted.carry("useA", ["vue"])
-    planted.table.write_text(TABLE, encoding="utf-8")
+    planted.table.write_text(TABLE)
     expected = [
         f"{TASK}: biome {VERSION} cannot explain rules its own schema names:",
         "  useS",
@@ -450,10 +450,10 @@ def test_an_unread_config_does_not_hide_an_unnamed_domain(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A config this does not read and an unnamed domain: both said (#2500)."""
-    planted.config.write_text("[]", encoding="utf-8")
+    planted.config.write_text("[]")
     planted.publish(schema(["useA"]))
     planted.carry("useA", ["vue"])
-    planted.table.write_text(TABLE, encoding="utf-8")
+    planted.table.write_text(TABLE)
     expected = [f"{TASK}: biome {VERSION}: the config is not an object", *UNNAMED_VUE]
     status, out, err = run(planted, capfd)
     same((status, out), (1, ""))
@@ -474,7 +474,7 @@ def test_everything_named_passes(
     planted.carry("useB", [])
     planted.carry("useS", ["project"])
     if table:
-        planted.table.write_text(f"{TABLE}vue\tidentity\tx\tvue\n", encoding="utf-8")
+        planted.table.write_text(f"{TABLE}vue\tidentity\tx\tvue\n")
     said = f"{TASK}: all 2 nursery rules of {VERSION} are named\n"
     same(run(planted, capfd), (0, said, ""))
 
@@ -492,7 +492,7 @@ def test_a_config_with_no_nursery_names_nothing(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A config with no nursery block: every shipped rule is unnamed."""
-    planted.config.write_text("{}", encoding="utf-8")
+    planted.config.write_text("{}")
     planted.publish(schema(["useA"]))
     status, out, err = run(planted, capfd)
     same((status, out), (1, ""))
@@ -563,7 +563,7 @@ def test_each_part_of_the_schema_is_named(
 ) -> None:
     """The part of the schema that is not biome's shape is named."""
     planted.publish(doc)
-    planted.table.write_text(TABLE, encoding="utf-8")
+    planted.table.write_text(TABLE)
     same(run(planted, capfd), (1, "", f"{TASK}: biome {VERSION}: {error}\n"))
 
 
@@ -586,7 +586,7 @@ def test_each_part_of_the_config_is_named(
     config: str, error: str, planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The part of the org config that is not an object is named."""
-    planted.config.write_text(config, encoding="utf-8")
+    planted.config.write_text(config)
     planted.publish(schema(["useA"], []))
     same(run(planted, capfd), (1, "", f"{TASK}: biome {VERSION}: {error}\n"))
 
@@ -598,7 +598,7 @@ def test_a_malformed_table_row_is_red_by_name(
     planted.publish(schema(["useA"], ["react"]))
     planted.carry("useA", [])
     planted.carry("react", [])
-    planted.table.write_text("# a note\n\nreact\tidentity\n", encoding="utf-8")
+    planted.table.write_text("# a note\n\nreact\tidentity\n")
     said = (
         f"{TASK}: {planted.table}:3: an identity row has four columns:"
         " react\tidentity\n"

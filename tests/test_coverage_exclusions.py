@@ -40,8 +40,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 _HERE = support.MISE
-GIT = support.tool("git")
-BASH = support.tool("bash")
 # No user or system git config reaches a fixture repository.
 GIT_CONFIG = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
@@ -196,7 +194,7 @@ class Task:
             (root / name).write_text(body)
         for args in (["init", "-q"], ["add", "."]):
             subprocess.run(
-                [GIT, *args], cwd=root, env=self.make_env(**GIT_CONFIG), check=True
+                ["git", *args], cwd=root, env=self.make_env(**GIT_CONFIG), check=True
             )
         return root
 

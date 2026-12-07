@@ -35,7 +35,6 @@ if TYPE_CHECKING:
 
 BELT = support.MISE
 CI = BELT.parent / ".github" / "workflows" / "ci.yml"
-GIT = support.tool("git")
 STELE = support.optional_tool("stele")
 LABEL = "break:check"
 DECLARED = f"{LABEL}: declared breaking, nothing to hold\n"
@@ -158,7 +157,7 @@ class Planted:
             "cargo-semver-checks": SEMVER_STUB,
         }.items():
             stub = bins / name
-            stub.write_text(text, encoding="utf-8")
+            stub.write_text(text)
             stub.chmod(0o755)
         self.exits = self.tmp / "exits"
         self.exits.mkdir()
@@ -179,7 +178,7 @@ class Planted:
     def git(self, *args: str) -> None:
         """Run git in the planted tree, scrubbed of the caller's git state."""
         subprocess.run(
-            [GIT, "-c", "commit.gpgsign=false", *args],
+            ["git", "-c", "commit.gpgsign=false", *args],
             cwd=self.tree,
             env=self.make_env(self.home),
             check=True,
@@ -194,7 +193,7 @@ class Planted:
                 self.git("rm", "-q", name)
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
             self.git("add", name)
         self.git("commit", "-q", "--allow-empty", "-m", subject)
 
@@ -224,7 +223,7 @@ class Planted:
 
     def red(self, crate: str, status: int) -> None:
         """Plant the stub's exit status for one crate."""
-        (self.exits / crate).write_text(str(status), encoding="utf-8")
+        (self.exits / crate).write_text(str(status))
 
     def run_check(
         self, title: str | None = "feat: x", body: str | None = ""
@@ -251,7 +250,7 @@ class Planted:
         status = break_check.main([])
         out, err = self.capfd.readouterr()
         done = subprocess.CompletedProcess([], status, out, err)
-        return done, self.log.read_text(encoding="utf-8").splitlines()
+        return done, self.log.read_text().splitlines()
 
 
 @fixture
@@ -393,7 +392,7 @@ def test_the_call_and_its_target_directory(planted: Planted) -> None:
     """Against HEAD^1 at minor, building outside the checkout."""
     planted.crates([package("core")], [package("core")])
     planted.run_check()
-    targets = Path(f"{planted.log}.target").read_text(encoding="utf-8").split()
+    targets = Path(f"{planted.log}.target").read_text().split()
     assert len(targets) == 1
     target = Path(targets[0]).resolve()
     assert target.is_absolute()
@@ -570,7 +569,7 @@ def test_no_cargo_toml_is_skipped_by_the_task(
     The selection is the belt's (`belt selections`, #2295), so the belt
     starts; the command it guards never does.
     """
-    subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env())
     as_mise = task_run(LABEL)
     overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": str(support.tool("python3"))}
     done = subprocess.run(
@@ -579,7 +578,6 @@ def test_no_cargo_toml_is_skipped_by_the_task(
         env=env() | overrides | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert (done.returncode, done.stdout) == (
         0,
@@ -600,7 +598,9 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     """A tracked Cargo.toml and no cargo on PATH: the pin to add."""
     planted.crates([package("core")], [package("core")])
     (planted.tmp / "bin" / "cargo").unlink()
-    planted.env["PATH"] = f"{planted.tmp / 'bin'}{os.pathsep}{Path(GIT).parent}"
+    planted.env["PATH"] = (
+        f"{planted.tmp / 'bin'}{os.pathsep}{Path(support.tool('git')).parent}"
+    )
     done, log = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
     assert done.stderr == (
@@ -614,7 +614,9 @@ def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
     planted.commit({"Cargo.toml": "[workspace]\n", "metadata.json": metadata()}, "x")
     planted.commit({"README.md": "y\n"}, "y")
     (planted.tmp / "bin" / "cargo").unlink()
-    planted.env["PATH"] = f"{planted.tmp / 'bin'}{os.pathsep}{Path(GIT).parent}"
+    planted.env["PATH"] = (
+        f"{planted.tmp / 'bin'}{os.pathsep}{Path(support.tool('git')).parent}"
+    )
     done, log = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
     assert done.stderr == (
@@ -635,7 +637,7 @@ def test_a_head_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
         planted.run_check()
     assert failed.value.status == 1
     assert not planted.capfd.readouterr().out
-    assert_lines(measurements(planted.log.read_text("utf-8").splitlines()), [])
+    assert_lines(measurements(planted.log.read_text().splitlines()), [])
 
 
 def test_a_base_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
@@ -647,11 +649,11 @@ def test_a_base_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
         planted.run_check()
     assert failed.value.status == 1
     assert not planted.capfd.readouterr().out
-    assert_lines(measurements(planted.log.read_text("utf-8").splitlines()), [])
+    assert_lines(measurements(planted.log.read_text().splitlines()), [])
 
 
 def test_an_unset_body_declares_nothing(planted: Planted) -> None:
-    """No PR_BODY at all reads as an empty body: measured, not declared."""
+    """No PR_BODY at all is no body: measured, not declared."""
     planted.crates([package("core")], [package("core")])
     done, _ = planted.run_check("feat: x", None)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -926,7 +928,7 @@ class TheReaderAgrees:
     def git(self, *args: str) -> None:
         """Run git in the scratch repository."""
         subprocess.run(
-            [GIT, "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+            ["git", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
             cwd=self.repo,
             env=self.env,
             capture_output=True,
@@ -943,7 +945,7 @@ class TheReaderAgrees:
         """
         message = self.tmp / "message"
         text = f"{title}\n\n{body}\n" if body else f"{title}\n"
-        message.write_text(text, encoding="utf-8")
+        message.write_text(text)
         self.git(
             "commit", "-q", "--allow-empty", "--cleanup=verbatim", "-F", str(message)
         )
