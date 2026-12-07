@@ -173,7 +173,8 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
             "",
             f"workflows read {PIN_FILE} (on a non-comment line) but the file is"
             " deleted (#316 finding 2) — derive from the sign.yml uses: pin"
-            f" instead:{'\n'.join(reading)}",
+            " instead:",
+            reading,
         )
         red = True
     pinned = refs(texts, signer)

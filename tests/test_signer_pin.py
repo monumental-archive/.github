@@ -403,7 +403,7 @@ def test_readers_are_red_and_named(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Readers on non-comment lines named; a comment is not a reader."""
+    """Readers on non-comment lines named, one a line; a comment is not a reader."""
     one = branches.plant("a.yml", workflow("      - run: cat security/signer.pin\n"))
     prose = branches.plant("b.yml", workflow("# security/signer.pin is gone\n"))
     two = branches.plant("c.yml", "x: security/signer.pin\n")
@@ -415,8 +415,10 @@ def test_readers_are_red_and_named(
         (
             "lint:signer-pin: workflows read security/signer.pin (on a"
             " non-comment line) but the file is deleted (#316 finding 2) —"
-            f" derive from the sign.yml uses: pin instead:{one}\\n{two}"
+            " derive from the sign.yml uses: pin instead:"
         ),
+        f"  {one}",
+        f"  {two}",
     ]
     assert want == err.splitlines()
 
@@ -454,8 +456,9 @@ def test_every_finding_is_said_in_one_red_run(
         (
             "lint:signer-pin: workflows read security/signer.pin (on a"
             " non-comment line) but the file is deleted (#316 finding 2) —"
-            f" derive from the sign.yml uses: pin instead:{two}"
+            " derive from the sign.yml uses: pin instead:"
         ),
+        f"  {two}",
         (
             "lint:signer-pin: sign.yml pinned at more than one digest — a tree"
             " states the trusted signer once:"
