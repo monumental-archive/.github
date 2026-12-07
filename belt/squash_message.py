@@ -15,7 +15,8 @@ the branch commits answer to: `mise run commits:check`, reading it from
 
 INPUTS. From the environment, as the step sets them: `PR_TITLE`,
 `PR_BODY` and `PR_NUMBER` (values via env, never interpolated: the body
-is attacker-controlled on a fork pull request), and `RUNNER_TEMP`.
+is attacker-controlled on a fork pull request). The message is handed to
+the canon in a temporary file, removed when the check ends.
 
 stdlib only.
 """
@@ -28,8 +29,9 @@ import pathlib
 import re
 import string
 import subprocess
+import tempfile
 
-from belt import findings, typed_std
+from belt import findings
 
 # What bash's [[:space:]] matches: a body of only these is empty.
 SPACE = frozenset(string.whitespace)
@@ -136,20 +138,17 @@ def breaking_footer(body: str) -> None:
     if span is None:
         return
     start, end = span
-    blank = False
-    for index in range(start, end):
-        line = lines[index]
-        if not line.strip():
-            blank = True
-        elif blank:
-            msg = (
-                f"PR body line {index + 1} follows a blank line inside the BREAKING"
-                f" CHANGE footer: {line!r} — everything from a `BREAKING CHANGE:`"
-                " footer to the next footer is the break's description in the"
-                " release notes — move that text above the footer, so the footer"
-                " and any footers after it end the body"
-            )
-            raise StepError(msg)
+    blank = next((at for at in range(start, end) if not lines[at].strip()), end)
+    after = next((at for at in range(blank, end) if lines[at].strip()), None)
+    if after is not None:
+        msg = (
+            f"PR body line {after + 1} follows a blank line inside the BREAKING"
+            f" CHANGE footer: {lines[after]!r} — everything from a `BREAKING CHANGE:`"
+            " footer to the next footer is the break's description in the"
+            " release notes — move that text above the footer, so the footer"
+            " and any footers after it end the body"
+        )
+        raise StepError(msg)
 
 
 def compose(title: str, body: str, number: str) -> str:
@@ -202,9 +201,8 @@ def check(path: pathlib.Path, number: str) -> None:
 
     """
     done = subprocess.run(
-        [typed_std.on_path("mise"), "run", "commits:check"],
+        ["mise", "run", "commits:check"],
         env={**os.environ, "ORG_COMMIT_MSG_FILE": str(path)},
-        check=False,
     )
     if done.returncode != 0:
         msg = (
@@ -230,9 +228,10 @@ def main(argv: list[str]) -> int:
     number = env["PR_NUMBER"]
     try:
         message = compose(env["PR_TITLE"], env.get("PR_BODY", ""), number)
-        path = pathlib.Path(env["RUNNER_TEMP"]) / "squash-message"
-        path.write_text(message, encoding="utf-8")
-        check(path, number)
+        with tempfile.NamedTemporaryFile("w") as handle:
+            handle.write(message)
+            handle.flush()
+            check(pathlib.Path(handle.name), number)
     except StepError as err:
         findings.finding("", str(err), annotate=True)
         return 1

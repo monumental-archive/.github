@@ -37,6 +37,7 @@ Exit 0 when everything agrees; exit 1 on any finding or any CANNOT_JUDGE.
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -45,8 +46,6 @@ from pathlib import Path
 from typing import Protocol
 
 from belt import decoded, findings, identity, typed_std
-
-GH = shutil.which("gh") or "gh"
 
 TAG = "audit:security-config"
 
@@ -75,7 +74,7 @@ HTTP_NO_CONTENT = 204
 class Fetch(Protocol):
     """Read one endpoint: (status, body)."""
 
-    def __call__(self, endpoint: str, *, paginate: bool = False) -> tuple[int, object]:
+    def __call__(self, endpoint: str, *, paginate: bool) -> tuple[int, object]:
         """Read it."""
 
 
@@ -166,7 +165,7 @@ def pages(endpoint: str, body: object) -> list[object]:
     return out
 
 
-def gh_fetch(endpoint: str, *, paginate: bool = False) -> tuple[int, object]:
+def gh_fetch(endpoint: str, *, paginate: bool) -> tuple[int, object]:
     """Read one endpoint through `gh api`.
 
     Returns:
@@ -180,12 +179,12 @@ def gh_fetch(endpoint: str, *, paginate: bool = False) -> tuple[int, object]:
             paginated read is not a list; the text names the endpoint.
 
     """
-    args = [GH, "api", endpoint]
+    args = ["gh", "api", endpoint]
     if paginate:
         args += ["--paginate", "--slurp"]
-    result = subprocess.run(args, capture_output=True, text=True, check=False)
+    result = subprocess.run(args, capture_output=True)
     if result.returncode != 0:
-        match = re.search(r"\(HTTP (\d{3})\)", result.stderr)
+        match = re.search(r"\(HTTP (\d{3})\)", os.fsdecode(result.stderr))
         return (int(typed_std.required(match, 1)) if match else 0, None)
     if not result.stdout.strip():
         return (HTTP_NO_CONTENT, None)
@@ -305,19 +304,20 @@ class Audit:
             Repository name -> private, or None when the read was blind.
 
         Raises:
-            UndecodableError: a listed repository is wrongly shaped.
+            UndecodableError: the listing or a repository in it is
+                wrongly shaped.
 
         """
         endpoint = f"orgs/{self.owner}/repos?per_page=100"
         status, listing = self.fetch(endpoint, paginate=True)
-        if status != HTTP_OK or not decoded.is_array(listing):
+        if status != HTTP_OK:
             self.verdict.cannot(endpoint, status, LISTING_GRANT)
             return None
         out: dict[str, bool] = {}
-        for i, raw in enumerate(listing):
+        for i, raw in enumerate(decoded.as_array(listing, endpoint)):
             where = f"{endpoint}: [{i}]"
             row = decoded.as_object(raw, where)
-            private = row.get("private", False)
+            private = row.get("private")
             if not isinstance(private, bool):
                 msg = f"{where}.private is not a boolean"
                 raise decoded.UndecodableError(msg)
@@ -332,11 +332,14 @@ class Audit:
 
         """
         endpoint = f"orgs/{self.owner}/code-security/configurations/defaults"
-        status, body = self.fetch(endpoint)
-        if status != HTTP_OK or not decoded.is_array(body):
+        status, body = self.fetch(endpoint, paginate=False)
+        if status != HTTP_OK:
             self.verdict.cannot(endpoint, status, ORG_GRANT)
             return None
-        rows = [decoded.as_object(d, f"{endpoint}: [{i}]") for i, d in enumerate(body)]
+        rows = [
+            decoded.as_object(d, f"{endpoint}: [{i}]")
+            for i, d in enumerate(decoded.as_array(body, endpoint))
+        ]
         for row in rows:
             if row.get("default_for_new_repos") == "all":
                 config = row.get("configuration")
@@ -360,16 +363,16 @@ class Audit:
             "/repositories?per_page=100"
         )
         status, rows = self.fetch(endpoint, paginate=True)
-        if status != HTTP_OK or not decoded.is_array(rows):
+        if status != HTTP_OK:
             self.verdict.cannot(endpoint, status, ORG_GRANT)
             return None
         attached: dict[str, str] = {}
-        for i, raw in enumerate(rows):
+        for i, raw in enumerate(decoded.as_array(rows, endpoint)):
             where = f"{endpoint}: [{i}]"
             row = decoded.as_object(raw, where)
             repo = decoded.as_object(row.get("repository"), f"{where}.repository")
             name = decoded.as_str(repo.get("name"), f"{where}.repository.name")
-            attached[name] = decoded.as_str(row.get("status", "?"), f"{where}.status")
+            attached[name] = decoded.as_str(row.get("status"), f"{where}.status")
         return attached
 
     def judge_configuration(self, shape: Shape, rows: list[dict[str, object]]) -> None:
@@ -503,7 +506,7 @@ def main(argv: list[str], fetch: Fetch | None = None) -> int:
         prog="belt security-config", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
-    if fetch is None and shutil.which(GH) is not None:
+    if fetch is None and shutil.which("gh") is not None:
         fetch = gh_fetch
     if fetch is None:
         findings.finding("", "gh missing")

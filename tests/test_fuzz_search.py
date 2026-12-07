@@ -117,6 +117,7 @@ case "$1 ${2:-}" in
     case "${STUB_METADATA:-}" in
       fail) exit 1 ;;
       none) echo '{}' ;;
+      empty) echo '{"target_directory": ""}' ;;
       list) echo '[]' ;;
       *) printf '{"target_directory": "%s/fuzz/target"}\\n' "${PWD}" ;;
     esac
@@ -1960,6 +1961,10 @@ def test_a_toolchain_with_no_llvm_cov_is_refused(measure: Measure) -> None:
         ("fail", ""),
         (
             "none",
+            "audit:fuzz: cargo metadata's target_directory for fuzz/ is not a string\n",
+        ),
+        (
+            "empty",
             (
                 "audit:fuzz: cargo metadata named no target_directory for fuzz/ —"
                 " nowhere to build into\n"
@@ -1990,12 +1995,59 @@ def test_an_export_that_counts_no_line_is_refused(measure: Measure) -> None:
 
 
 def test_an_export_that_is_not_json_is_refused(measure: Measure) -> None:
-    """An export llvm-cov did not write as JSON counts as absent."""
+    """An export llvm-cov did not write as JSON: the loader's reason (#1676)."""
     measure.rust()
     (measure.tools / "llvm-cov").write_text("#!/bin/sh\necho no\n")
-    figure, err = measure.rust_figure()
-    assert figure is None
-    assert "llvm-cov counted no tracked line (count 'absent')" in err
+    assert measure.rust_figure() == (
+        None,
+        (
+            "audit:fuzz: fuzz-x: llvm-cov's export could not be read:"
+            " Expecting value: line 1 column 1 (char 0)\n"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("export", "why"),
+    [
+        pytest.param("[]", "the export is not an object", id="a-list"),
+        pytest.param("{}", "data is not a list", id="no-data"),
+        pytest.param('{"data": []}', "data is empty", id="empty-data"),
+        pytest.param('{"data": [1]}', "data[0] is not an object", id="data-0"),
+        pytest.param(
+            '{"data": [{}]}', "data[0].totals is not an object", id="no-totals"
+        ),
+        pytest.param(
+            '{"data": [{"totals": {}}]}',
+            "data[0].totals.lines is not an object",
+            id="no-lines",
+        ),
+        pytest.param(
+            '{"data": [{"totals": {"lines": {"count": true, "covered": 1}}}]}',
+            "data[0].totals.lines.count is not an integer",
+            id="a-bool-count",
+        ),
+    ],
+)
+def test_an_export_of_another_shape_is_refused_by_its_reader(
+    measure: Measure, export: str, why: str
+) -> None:
+    """Each field the totals are read from is named when it is wrong (#1676)."""
+    measure.rust()
+    (measure.tools / "llvm-cov").write_text(f"#!/bin/sh\necho '{export}'\n")
+    assert measure.rust_figure() == (
+        None,
+        f"audit:fuzz: fuzz-x: llvm-cov's export could not be read: {why}\n",
+    )
+
+
+def test_a_failed_export_passes_llvm_cov_s_words_through(measure: Measure) -> None:
+    """llvm-cov fails: its own errors, and no figure read from nothing."""
+    measure.rust()
+    (measure.tools / "llvm-cov").write_text(
+        "#!/bin/sh\necho 'error: planted' >&2\nexit 1\n"
+    )
+    assert measure.rust_figure() == (None, "error: planted\n")
 
 
 def test_a_go_figure_is_the_profile_total(measure: Measure) -> None:
@@ -2138,8 +2190,8 @@ def test_a_compiler_that_names_no_host_has_no_llvm_cov(measure: Measure) -> None
             (
                 None,
                 (
-                    "audit:fuzz: fuzz-x: llvm-cov counted no tracked line (count '100')"
-                    f" — a\n{READS_NOTHING}\n"
+                    "audit:fuzz: fuzz-x: llvm-cov's export could not be read:"
+                    " data[0].totals.lines.covered is not an integer\n"
                 ),
             ),
             id="no-covered",
@@ -2203,8 +2255,8 @@ def test_logged_keeps_a_passing_tool_s_words_in_its_log(tmp_path: Path) -> None:
     log = tmp_path / "step.log"
     ran = fuzz_measure.logged(
         log,
-        str(tmp_path),
         ["bash", "-c", 'echo "out $PLANTED"; echo "err $PWD" >&2'],
+        cwd=str(tmp_path),
         env={"PLANTED": "given"},
     )
     assert ran
@@ -2217,7 +2269,7 @@ def test_logged_prints_a_failing_tool_s_tail_as_text(
     """A byte that is not UTF-8 is printed replaced; the tail goes to stderr."""
     log = tmp_path / "step.log"
     script = "printf 'one\\nbad \\377 byte\\n' >&2; exit 3"
-    assert not fuzz_measure.logged(log, ".", ["bash", "-c", script])
+    assert not fuzz_measure.logged(log, ["bash", "-c", script])
     assert capfd.readouterr() == ("", "one\nbad \ufffd byte\n")
 
 

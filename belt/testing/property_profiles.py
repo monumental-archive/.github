@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from hypothesis import HealthCheck, settings
+from hypothesis import HealthCheck, is_hypothesis_test, settings
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -59,17 +59,6 @@ settings.register_profile(
     deadline=None,
     suppress_health_check=SUPPRESSED,
 )
-
-
-def is_property(func: object) -> bool:
-    """Say whether a test function is a Hypothesis test.
-
-    Returns:
-        True for a function `@given` wrapped.
-
-    """
-    flag: object = getattr(func, "is_hypothesis_test", False)
-    return bool(flag)
 
 
 def bounds(chosen: settings) -> dict[str, object]:
@@ -113,36 +102,29 @@ def refusals(items: Sequence[tuple[str, str, object]], profile: settings) -> lis
         sets its own bounds.
 
     """
-    out: list[str] = []
-    seen: dict[str, bool] = {}
-    for path, _, func in items:
-        seen[path] = seen.get(path, False) or is_property(func)
-    out += [
+    held = {path for path, _, func in items if is_hypothesis_test(func)}
+    files = {path: path in held for path, _, _ in items}
+    bare = [
         f"{path}: holds no Hypothesis test (no @given)"
-        for path, has in seen.items()
+        for path, has in files.items()
         if not has
     ]
-    for _, nodeid, func in items:
-        own = own_bounds(func, profile)
-        if own:
-            out.append(
-                f"{nodeid} sets its own bounds ({', '.join(own)});"
-                " the belt's profile owns them"
-            )
-    return out
+    bounded = [
+        f"{nodeid} sets its own bounds ({', '.join(own)}); the belt's profile owns them"
+        for _, nodeid, func in items
+        if (own := own_bounds(func, profile))
+    ]
+    return [*bare, *bounded]
 
 
 # What the last collection in this process refused, read by `run`.
 REFUSED: list[str] = []
 
 
-def pytest_collection_modifyitems(
-    session: pytest.Session, config: pytest.Config, items: list[pytest.Item]
-) -> None:
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Record each property file with no property, and each test's own bounds."""
-    del session
-    name: object = config.getoption("hypothesis_profile", None)
-    profile = settings.get_profile(name if isinstance(name, str) else "default")
+    # Hypothesis's own plugin has loaded the run's profile by now.
+    profile = settings.get_profile(settings.get_current_profile_name())
     found: list[tuple[str, str, object]] = []
     for item in items:
         func: object = getattr(item, "obj", None)

@@ -61,7 +61,7 @@ class Main:
         """Plant a scratch tree holding `files` and step into it."""
         tmp = tempfile.mkdtemp(dir=self.tmp)
         for name, text in files.items():
-            (Path(tmp) / name).write_text(text, encoding="utf-8")
+            (Path(tmp) / name).write_text(text)
         monkeypatch.chdir(tmp)
 
 
@@ -243,7 +243,7 @@ class MeasuredRun:
         planted = {"package.json": "{}", "pnpm-lock.yaml": lock} | (files or {})
         tmp = tempfile.mkdtemp(dir=self.tmp)
         for name, text in planted.items():
-            (Path(tmp) / name).write_text(text, encoding="utf-8")
+            (Path(tmp) / name).write_text(text)
         monkeypatch.chdir(tmp)
         return [
             "measured-run",

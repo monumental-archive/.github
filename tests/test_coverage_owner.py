@@ -28,7 +28,6 @@ if TYPE_CHECKING:
 # The status the stub cargo-llvm-cov's `failed` mode exits with.
 LLVM_COV_FAILED = 3
 
-SH = support.tool("sh")
 # What cargo 1.97.1 wrote into a target directory it created, read off
 # a real build (#2070); the claim must leave the same bytes.
 CARGO_TAG = (
@@ -66,7 +65,7 @@ def dead_pid() -> int:
 
     """
     done = subprocess.run(
-        [SH, "-c", "echo $$"], capture_output=True, text=True, check=True
+        ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
     )
     return int(done.stdout)
 

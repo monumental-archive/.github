@@ -105,7 +105,7 @@ def refused() -> list[str]:
 
     """
     plugin = sys.modules.get(PLUGIN)
-    lines: object = getattr(plugin, "REFUSED", [])
+    lines: object = getattr(plugin, "REFUSED", None)
     return [str(line) for line in lines] if isinstance(lines, list) else []
 
 
@@ -117,8 +117,8 @@ def workers(environ: dict[str, str]) -> int:
         at most eight.
 
     """
-    named = environ.get(WORKERS, "")
-    if named.isdecimal() and int(named) > 0:
+    named = environ.get(WORKERS)
+    if named is not None and named.isdecimal() and int(named) > 0:
         return int(named)
     return min(os.cpu_count() or 1, MAX_WORKERS)
 
@@ -161,9 +161,11 @@ def run(
     label = LABELS[profile]
     seed = None
     if profile == "audit":
-        given = environ.get(SEED, "")
+        given = environ.get(SEED)
         seed = (
-            int(given) if given.isdecimal() else random.SystemRandom().getrandbits(64)
+            int(given)
+            if given is not None and given.isdecimal()
+            else random.getrandbits(64)
         )
         print(f"{label}: seed {seed} (reproduce: {SEED}={seed})", flush=True)
     # Hypothesis's pytest plugin writes a patch of every failing example
@@ -225,7 +227,10 @@ def main(argv: list[str]) -> int:
         modes.add_parser(mode, help=f"as {label}").add_argument(
             "files", nargs="+", metavar="FILE"
         )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
     label = LABELS[args.mode]
     files = [Path(a) for a in args.files]
     try:

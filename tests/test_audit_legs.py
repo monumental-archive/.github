@@ -57,7 +57,6 @@ from tests import test_gate_tools as reading
 
 CANON = support.CANON
 WORKFLOWS = CANON / ".github" / "workflows"
-GIT = support.tool("git")
 
 # The jobs that are the shape, not a subject: the decision itself, and
 # the red-check report every scheduled workflow ends with (#1887).
@@ -658,8 +657,8 @@ def git_tree(files: dict[str, str], *, env: support.Env) -> Path:
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(text)
     environ = env()
-    subprocess.run([GIT, "-C", str(root), "init", "-q"], check=True, env=environ)
-    subprocess.run([GIT, "-C", str(root), "add", "-A"], check=True, env=environ)
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True, env=environ)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, env=environ)
     return root
 
 
@@ -991,7 +990,7 @@ def test_two_bins_and_one_go_target_emit_three_entries(
             "module": ".",
         },
     ]
-    entries = decoded.as_array(decoded.load_json(got["fuzz-targets"]), "list")
+    entries = decoded.as_array(decoded.load_json(got["fuzz-targets"].encode()), "list")
     got_entries: list[dict[str, object]] = [
         decoded.as_object(e, "entry") for e in entries
     ]

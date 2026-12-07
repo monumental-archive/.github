@@ -57,7 +57,7 @@ class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
     needs: list[str]
-    advice: list[str]
+    advice: list[str] | None
     target: str
     rest: list[str]
 
@@ -85,7 +85,6 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--advice",
         action="append",
-        default=NONE,  # pragma: no mutate -- advice is read only when not empty; None is as empty
         metavar="LINE",
         help="a line of the finding a red adds, naming the fix; repeat for each",
     )

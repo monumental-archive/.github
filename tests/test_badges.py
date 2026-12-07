@@ -16,6 +16,7 @@ reason (#650).
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
+import copy
 import json
 import subprocess
 import sys
@@ -32,7 +33,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-GIT = support.tool("git")
 CANON = support.CANON
 FIX = "fix:badges"
 LINT = "lint:badges"
@@ -40,7 +40,7 @@ DB = "monumental-archive-db"
 ORG = "https://github.com/monumental-archive"
 
 POLICY = decoded.as_object(
-    decoded.load_json((CANON / "slsa" / "assert-policy.json").read_text()),
+    decoded.load_json((CANON / "slsa" / "assert-policy.json").read_bytes()),
     "assert-policy.json",
 )
 CONTINUOUS = decoded.as_object(
@@ -144,7 +144,7 @@ class Planted:
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
         subprocess.run(
-            [GIT, *args], cwd=self.tree, env=self.env, capture_output=True, check=True
+            ["git", *args], cwd=self.tree, env=self.env, capture_output=True, check=True
         )
 
     def write(self, rel: str, text: str, *, track: bool = True) -> None:
@@ -273,7 +273,7 @@ def test_the_task_files_start_the_belt(
     """Each half's file runs the command."""
     as_mise = task_run(task)
     subprocess.run(
-        [GIT, "init", "-q"], cwd=tmp_path, env=env(), capture_output=True, check=True
+        ["git", "init", "-q"], cwd=tmp_path, env=env(), capture_output=True, check=True
     )
     done = subprocess.run(
         as_mise.argv,
@@ -972,7 +972,7 @@ def policy_without(*keys: str) -> dict[str, object]:
         The copy.
 
     """
-    policy = decoded.as_object(decoded.load_json(json.dumps(POLICY)), "the copy")
+    policy = copy.deepcopy(POLICY)
     node = decoded.as_object(policy["evidence"], "evidence")
     for key in keys[:-1]:
         node = decoded.as_object(node[key], key)
@@ -1387,7 +1387,7 @@ def test_tracked_is_asked_of_the_working_tree(
     """A GIT_DIR naming another repository does not hide the tree's files."""
     other = tmp_path / "other"
     other.mkdir()
-    subprocess.run([GIT, "init", "-q"], cwd=other, env=planted.env, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=other, env=planted.env, check=True)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     assert badges.has("REUSE.toml")
 
@@ -1498,7 +1498,7 @@ def test_the_workflows_are_listed_from_the_working_tree(
     """A GIT_DIR naming another repository does not hide the level stub."""
     other = tmp_path / "other"
     other.mkdir()
-    subprocess.run([GIT, "init", "-q"], cwd=other, env=planted.env, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=other, env=planted.env, check=True)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     stub = "jobs:\n  l:\n    uses: x/workflows/level.yml@v1\n      tracks: build\n"
     block = clean(render({".github/workflows/l.yml": stub}))

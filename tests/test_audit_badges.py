@@ -33,21 +33,22 @@ from typing import TYPE_CHECKING
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
     from pathlib import Path
 
 import pytest
 
-from belt import audit_badges, tracked, typed_std
+from belt import audit_badges, decoded, tracked
 from tests import support
 
 # The two legs that ask: the project's JSON, then its shield.
 ASKS = 2
 
-GIT = support.tool("git")
 OWNER = "monumental-archive"
 PROJECT = f"https://api.scorecard.dev/projects/github.com/{OWNER}"
 UA = f"User-Agent: {OWNER}/.github audit:badges"
+UNREAD = "the issuer's answer could not be read: "
+NOT_OBJECT = "the answer is not an object"
 
 # The org's repository list and each README: the two markers around one
 # shield, as fix:badges renders it, or the row's planted `readme.md`.
@@ -184,24 +185,29 @@ class Planted:
         )
         tracked = ["security/identity.toml", "security/scorecard-floors.txt"]
         for argv in (["init", "-q"], ["add", *tracked]):
-            subprocess.run([GIT, *argv], cwd=self.tree, env=self.env, check=True)
+            subprocess.run(["git", *argv], cwd=self.tree, env=self.env, check=True)
         self.stubs = tmp / "stubs"
         bindir = tmp / "bin"
         for where in (self.stubs, bindir):
             where.mkdir()
         for name, text in (("gh", GH_STUB), ("curl", CURL_STUB)):
-            (bindir / name).write_text(text, encoding="utf-8")
+            (bindir / name).write_text(text)
             (bindir / name).chmod(0o755)
         self.env["PATH"] = f"{bindir}:{self.env['PATH']}"
 
     def org(
         self, alpha: tuple[int, str], beta: tuple[int, str], suffix: str = ""
     ) -> None:
-        """Plant what the issuer answers about each repository."""
+        """Plant what the issuer answers about each repository.
+
+        A lone surrogate in a body is the byte it escapes.
+        """
         for name, (code, text) in (("alpha", alpha), ("beta", beta)):
             stub = self.stubs / f"{name}{suffix}"
-            stub.with_name(f"{stub.name}.code").write_text(str(code), encoding="utf-8")
-            stub.with_name(f"{stub.name}.body").write_text(text, encoding="utf-8")
+            stub.with_name(f"{stub.name}.code").write_text(str(code))
+            stub.with_name(f"{stub.name}.body").write_text(
+                text, errors="surrogateescape"
+            )
 
     def run_audit(self) -> Done:
         """Run the walk in process, in the planted tree, as the task names it.
@@ -242,7 +248,6 @@ class Planted:
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     def calls(self, tool: str) -> list[list[str]]:
@@ -252,13 +257,13 @@ class Planted:
             One argument list per call, in order.
 
         """
-        text = (self.stubs / f"{tool}.argv").read_text(encoding="utf-8")
+        text = (self.stubs / f"{tool}.argv").read_text()
         return [call.split("\x1f")[:-1] for call in text.split("\x1e")[:-1]]
 
     def headers(self, name: str, *lines: str) -> None:
         """Plant the response headers the issuer sends about one name."""
         text = "".join(f"{line}\r\n" for line in lines)
-        (self.stubs / f"{name}.headers").write_text(text, encoding="utf-8")
+        (self.stubs / f"{name}.headers").write_text(text)
 
     def verdict(
         self, code: int, stdout: list[str], first_red: str = "", asks: int = 2
@@ -272,7 +277,7 @@ class Planted:
             assert done.stderr.splitlines()[0] == first_red
         # Asked through `ask`: each issuer was asked, and by the
         # identified client, never a bare curl.
-        log = (self.stubs / "curl.log").read_text(encoding="utf-8").splitlines()
+        log = (self.stubs / "curl.log").read_text().splitlines()
         assert len(log) == asks
         for line in log:
             assert UA in line
@@ -297,7 +302,7 @@ class ScorecardRead(Planted):
 
     def asked_identified(self) -> None:
         """Assert every Scorecard request carried the identifying client."""
-        log = (self.stubs / "curl.log").read_text(encoding="utf-8").splitlines()
+        log = (self.stubs / "curl.log").read_text().splitlines()
         got = [line.split(" ", 1)[0] for line in log]
         expected = [f"{PROJECT}/alpha", f"{PROJECT}/beta"]
         assert got == expected
@@ -468,7 +473,7 @@ def test_the_entry_is_asked_past_the_shared_cache(
     (best_practices_read.stubs / "curl.log").unlink(missing_ok=True)
     best_practices_read.org(best_practices_read.ok, best_practices_read.ok, ".json")
     best_practices_read.run_audit()
-    log = (best_practices_read.stubs / "curl.log").read_text(encoding="utf-8")
+    log = (best_practices_read.stubs / "curl.log").read_text()
     asked = [line.split(" ", 1)[0] for line in log.splitlines()]
     assert len(asked) == ASKS
     for url in asked:
@@ -723,8 +728,8 @@ class StaleAnswer(Planted):
         self.org((200, body("alpha")), (200, body("beta")), suffix)
         for name in ("alpha", "beta"):
             self.headers(f"{name}{suffix}", *headers)
-        (self.stubs / "main.code").write_text("200", encoding="utf-8")
-        (self.stubs / "main.body").write_text(COVERED, encoding="utf-8")
+        (self.stubs / "main.code").write_text("200")
+        (self.stubs / "main.body").write_text(COVERED)
         self.headers("main", *headers)
 
 
@@ -871,7 +876,7 @@ def test_codecov_stale_empty_branch_is_unanswered(stale_answer: StaleAnswer) -> 
     """No coverage in a stale branch answer is an absence: unanswered."""
     stale_answer.env["SHIELD"] = CODECOV
     stale_answer.plant("", lambda _r: "", ())
-    (stale_answer.stubs / "main.body").write_text('{"name": "main"}', encoding="utf-8")
+    (stale_answer.stubs / "main.body").write_text('{"name": "main"}')
     stale_answer.headers("main", *STALE)
     said = (
         "(codecov: Codecov, about alpha's main, did not answer"
@@ -909,8 +914,8 @@ class CodecovRead(Planted):
 
     def branch(self, code: int, text: str) -> None:
         """Plant what Codecov's branch route answers for `main`."""
-        (self.stubs / "main.code").write_text(str(code), encoding="utf-8")
-        (self.stubs / "main.body").write_text(text, encoding="utf-8")
+        (self.stubs / "main.code").write_text(str(code))
+        (self.stubs / "main.body").write_text(text)
 
     def asked(self) -> list[str]:
         """Read the URLs the audit asked, in order.
@@ -919,7 +924,7 @@ class CodecovRead(Planted):
             One URL per request.
 
         """
-        log = (self.stubs / "curl.log").read_text(encoding="utf-8").splitlines()
+        log = (self.stubs / "curl.log").read_text().splitlines()
         return [line.split(" ", 1)[0] for line in log]
 
 
@@ -953,6 +958,16 @@ def test_the_detail_route_is_never_asked(codecov_read: CodecovRead) -> None:
     api = f"https://api.codecov.io/api/v2/github/{OWNER}/repos"
     expected = [f"{api}/alpha/branches/main", f"{api}/beta/branches/main"]
     assert codecov_read.asked() == expected
+
+
+def test_a_branch_answer_the_loader_refuses_is_red_by_its_reason(
+    codecov_read: CodecovRead,
+) -> None:
+    """A 200 that is no JSON names the loader's reason (#1676)."""
+    codecov_read.branch(200, "not json")
+    codecov_read.verdict(
+        1, [], both(f"(codecov: {UNREAD}Expecting value: line 1 column 1 (char 0))")
+    )
 
 
 def test_branch_route_404_is_no_record(codecov_read: CodecovRead) -> None:
@@ -1027,15 +1042,24 @@ class GhRead(Planted):
     def answer(self, *lines: tuple[str, int, str]) -> None:
         """Plant what gh answers, first match wins, as path glob, status, output."""
         text = "".join(f"{path}\t{rc}\t{out}\n" for path, rc, out in lines)
-        (self.stubs / "gh.answers").write_text(text, encoding="utf-8")
+        (self.stubs / "gh.answers").write_text(text)
 
     def readme(self, text: str) -> None:
         """Plant each repository's README, @REPO@ standing for its name."""
-        (self.stubs / "readme.md").write_text(text, encoding="utf-8")
+        (self.stubs / "readme.md").write_text(text)
 
     def wear(self, shield: str) -> None:
         """Wear one shield, linked to `x`, in the rendered block."""
         self.env["SHIELD"] = shield
+
+    def without_curl(self) -> None:
+        """Put the walk on a PATH with no curl: the stub gh and what it runs."""
+        bindir = self.stubs.parent / "no-curl"
+        bindir.mkdir()
+        (bindir / "gh").symlink_to(self.stubs.parent / "bin" / "gh")
+        for name in ("bash", "sed", "base64", "tr", "date"):
+            (bindir / name).symlink_to(support.tool(name))
+        self.env["PATH"] = str(bindir)
 
     def judged(self, code: int, out: list[str], red: str = "") -> Done:
         """Run the walk; assert its status, its notes and its first red line.
@@ -1277,8 +1301,8 @@ def test_a_static_link_drops_its_fragment_and_dot(gh_read: GhRead) -> None:
 def test_codecov_reads_the_branch_the_badge_names(gh_read: GhRead) -> None:
     """A badge naming a branch is asked about that branch, not the default."""
     gh_read.wear(f"https://codecov.io/gh/{OWNER}/@REPO@/branch/dev/graph/badge.svg")
-    (gh_read.stubs / "dev.code").write_text("200", encoding="utf-8")
-    (gh_read.stubs / "dev.body").write_text(COVERED, encoding="utf-8")
+    (gh_read.stubs / "dev.code").write_text("200")
+    (gh_read.stubs / "dev.body").write_text(COVERED)
     gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at abc1234"])
 
 
@@ -1301,8 +1325,8 @@ def test_codecov_needs_the_forges_branch_and_head(
     """What GitHub cannot say is named, never judged."""
     gh_read.wear(CODECOV)
     gh_read.answer(*answers)
-    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
-    (gh_read.stubs / "main.body").write_text(COVERED, encoding="utf-8")
+    (gh_read.stubs / "main.code").write_text("200")
+    (gh_read.stubs / "main.body").write_text(COVERED)
     gh_read.judged(1, [], both(said))
 
 
@@ -1423,9 +1447,7 @@ def test_a_scorecard_shield_with_no_floor_is_unwatched(
     gh_read: GhRead, floors: str, score: str, said: str
 ) -> None:
     """Only alpha is unfloored."""
-    (gh_read.tree / "security/scorecard-floors.txt").write_text(
-        floors, encoding="utf-8"
-    )
+    (gh_read.tree / "security/scorecard-floors.txt").write_text(floors)
     gh_read.org((200, f'{{"score": {score}}}'), (200, f'{{"score": {score}}}'))
     gh_read.judged(1, [], f"{DEFECTS}alpha{said}")
 
@@ -1595,6 +1617,43 @@ def test_an_issuer_saying_no_is_red_by_leg(
     gh_read.judged(1, [], both(said))
 
 
+LEVEL = "https://img.shields.io/endpoint?url=https%3A%2F%2Fpages.example%2F@REPO@.json"
+NOT_JSON = "Expecting value: line 1 column 1 (char 0)"
+
+
+@pytest.mark.parametrize(
+    ("shield", "body", "said"),
+    [
+        (f"{PROJECT}/@REPO@/badge", "not json", f"scorecard: {UNREAD}{NOT_JSON}"),
+        (f"{PROJECT}/@REPO@/badge", "[]", f"scorecard: {UNREAD}{NOT_OBJECT}"),
+        (
+            "https://api.reuse.software/badge/@REPO@",
+            "not json",
+            f"reuse: {UNREAD}{NOT_JSON}",
+        ),
+        (LEVEL, "not json", f"level-shield: {UNREAD}{NOT_JSON}"),
+        (LEVEL, "\udcff", f"level-shield: {UNREAD}not UTF-8: byte 0 cannot be decoded"),
+    ],
+    ids=["scorecard", "scorecard list", "reuse", "level", "level not utf-8"],
+)
+def test_an_answer_the_loader_refuses_is_red_by_its_reason(
+    gh_read: GhRead, shield: str, body: str, said: str
+) -> None:
+    """A 200 whose body is no JSON object names the loader's reason (#1676)."""
+    suffix = ".json" if "pages.example" in shield else ""
+    gh_read.wear(shield)
+    gh_read.org((200, body), (200, body), suffix)
+    gh_read.judged(1, [], both(f"({said})"))
+
+
+def test_an_error_page_is_judged_by_its_status(gh_read: GhRead) -> None:
+    """A 404 with an HTML body is an absence, never an unread answer."""
+    gh_read.org((404, "<html>gone</html>"), (404, "<html>gone</html>"))
+    gh_read.judged(
+        1, [], both("(scorecard: issuer returned no score — a shield over nothing)")
+    )
+
+
 def test_the_task_runs_the_command_in_the_canon(gh_read: GhRead) -> None:
     """The task's file: guard passed, the command's own verdict."""
     gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
@@ -1608,7 +1667,7 @@ def test_the_task_runs_the_command_in_the_canon(gh_read: GhRead) -> None:
 def test_the_task_skips_a_tree_that_is_not_the_canon(gh_read: GhRead) -> None:
     """No tracked identity declaration: skipped by name."""
     subprocess.run(
-        [GIT, "rm", "-q", "--cached", "security/identity.toml"],
+        ["git", "rm", "-q", "--cached", "security/identity.toml"],
         cwd=gh_read.tree,
         env=gh_read.env,
         check=True,
@@ -1623,7 +1682,7 @@ def test_the_task_skips_a_tree_that_is_not_the_canon(gh_read: GhRead) -> None:
 def test_untracked_floors_are_red_on_the_canon(gh_read: GhRead) -> None:
     """A canon-only audit reds on a missing input, never skips (#738)."""
     subprocess.run(
-        [GIT, "rm", "-q", "--cached", "security/scorecard-floors.txt"],
+        ["git", "rm", "-q", "--cached", "security/scorecard-floors.txt"],
         cwd=gh_read.tree,
         env=gh_read.env,
         check=True,
@@ -1661,7 +1720,7 @@ def test_every_missing_input_is_said(
 ) -> None:
     """None of the walk's three inputs needs another, so all three are said."""
     subprocess.run(
-        [GIT, "rm", "-q", "--cached", "security/scorecard-floors.txt"],
+        ["git", "rm", "-q", "--cached", "security/scorecard-floors.txt"],
         cwd=gh_read.tree,
         env=gh_read.env,
         check=True,
@@ -1688,7 +1747,7 @@ def test_an_undeclared_shield_endpoint_is_refused(gh_read: GhRead) -> None:
     """The shield prefixes are identity; one missing ends the walk by name."""
     declaration = gh_read.tree / "security/identity.toml"
     declaration.unlink()
-    declaration.write_text('owner = "o"\n', encoding="utf-8")
+    declaration.write_text('owner = "o"\n')
     gh_read.judged(
         1,
         [],
@@ -1697,17 +1756,9 @@ def test_an_undeclared_shield_endpoint_is_refused(gh_read: GhRead) -> None:
     )
 
 
-def test_a_curl_that_cannot_start_is_a_question_unanswered(
-    gh_read: GhRead, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_curl_that_cannot_start_is_a_question_unanswered(gh_read: GhRead) -> None:
     """No curl answers nothing: HTTP none, never an absence."""
-    found = typed_std.on_path
-    absent = str(gh_read.tree / "no-curl")
-
-    def no_curl(name: str, env: Mapping[str, str] | None = None) -> str:
-        return absent if name == "curl" else found(name, env)
-
-    monkeypatch.setattr(typed_std, "on_path", no_curl)
+    gh_read.without_curl()
     gh_read.judged(
         1,
         [],
@@ -1724,7 +1775,7 @@ def test_each_note_reaches_the_step_summary(gh_read: GhRead, tmp_path: Path) -> 
     gh_read.env["GITHUB_STEP_SUMMARY"] = str(summary)
     gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
     gh_read.judged(0, [])
-    assert summary.read_text(encoding="utf-8") == (
+    assert summary.read_text() == (
         "- alpha: scorecard 5.0 (floor 5.0)\n- beta: scorecard 5.0 (floor 5.0)\n"
     )
 
@@ -1871,8 +1922,8 @@ def test_the_codecov_leg_asks_for_the_default_branch_then_its_head(
 ) -> None:
     """Both questions to GitHub, each with its own `--jq`."""
     gh_read.wear(CODECOV)
-    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
-    (gh_read.stubs / "main.body").write_text(COVERED, encoding="utf-8")
+    (gh_read.stubs / "main.code").write_text("200")
+    (gh_read.stubs / "main.body").write_text(COVERED)
     gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at abc1234"])
     assert asked_about(gh_read, "alpha") == [
         ["api", f"repos/{OWNER}/alpha", "--jq", ".default_branch // empty"],
@@ -1989,8 +2040,8 @@ def test_codecov_reads_the_first_branch_the_badge_names(
 ) -> None:
     """`/branch/` twice: the first names the branch."""
     gh_read.wear(shield)
-    (gh_read.stubs / f"{branch}.code").write_text("200", encoding="utf-8")
-    (gh_read.stubs / f"{branch}.body").write_text(COVERED, encoding="utf-8")
+    (gh_read.stubs / f"{branch}.code").write_text("200")
+    (gh_read.stubs / f"{branch}.body").write_text(COVERED)
     gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at abc1234"])
 
 
@@ -2013,10 +2064,8 @@ def test_a_stale_codecov_head_is_named_by_short_shas(
     """Seven characters of each sha, and GitHub's head read field by field."""
     gh_read.wear(CODECOV)
     gh_read.answer(("repos/*/commits/*", 0, head))
-    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
-    (gh_read.stubs / "main.body").write_text(
-        COVERED.replace("abc1234", commit), encoding="utf-8"
-    )
+    (gh_read.stubs / "main.code").write_text("200")
+    (gh_read.stubs / "main.body").write_text(COVERED.replace("abc1234", commit))
     gh_read.judged(1, [], said)
 
 
@@ -2034,10 +2083,8 @@ def test_a_current_codecov_head_is_named_by_its_short_sha(
     """The note names seven characters of the commit Codecov holds."""
     gh_read.wear(CODECOV)
     gh_read.answer(("repos/*/commits/*", 0, head))
-    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
-    (gh_read.stubs / "main.body").write_text(
-        COVERED.replace("abc1234", commit), encoding="utf-8"
-    )
+    (gh_read.stubs / "main.code").write_text("200")
+    (gh_read.stubs / "main.body").write_text(COVERED.replace("abc1234", commit))
     gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at abc1234"])
 
 
@@ -2056,10 +2103,8 @@ def test_a_head_exactly_an_hour_old_is_still_in_flight(
     monkeypatch.setattr(audit_badges, "time", Clock)
     gh_read.wear(CODECOV)
     gh_read.env["HEAD_AT"] = "2000000000"
-    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
-    (gh_read.stubs / "main.body").write_text(
-        COVERED.replace("abc1234", "0ld0000"), encoding="utf-8"
-    )
+    (gh_read.stubs / "main.code").write_text("200")
+    (gh_read.stubs / "main.body").write_text(COVERED.replace("abc1234", "0ld0000"))
     gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at 0ld0000"])
 
 
@@ -2140,8 +2185,8 @@ def test_the_cache_age_is_read_from_the_last_block(
 @pytest.mark.parametrize(
     "answer",
     [
-        audit_badges.Answer(code="404", body="", stale=5),
-        audit_badges.Answer(code="200", body="x", old=700000),
+        audit_badges.Answer(code="404", body=b"", stale=5),
+        audit_badges.Answer(code="200", body=b"x", old=700000),
     ],
 )
 def test_a_stale_absence_or_an_old_answer_is_unanswered(
@@ -2151,9 +2196,11 @@ def test_a_stale_absence_or_an_old_answer_is_unanswered(
     assert answer.heard(answer.body) == "unanswered"
 
 
-def test_a_body_that_is_not_an_object_reads_as_empty() -> None:
-    """A JSON list is no document."""
-    assert audit_badges.Answer(code="200", body="[1]").json() == {}
+def test_a_body_that_is_not_an_object_is_refused_by_name() -> None:
+    """A JSON list is no document, and the refusal says so."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        audit_badges.Answer(code="200", body=b"[1]").json()
+    assert str(refused.value) == "the answer is not an object"
 
 
 @pytest.mark.parametrize(
@@ -2257,7 +2304,7 @@ class Asking:
             Each argument, in order.
 
         """
-        return self.asked.read_text(encoding="utf-8").split("\x1f")[:-1]
+        return self.asked.read_text().split("\x1f")[:-1]
 
 
 @fixture
@@ -2270,7 +2317,7 @@ def asking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asking:
     """
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    (bindir / "curl").write_text(ASK_CURL, encoding="utf-8")
+    (bindir / "curl").write_text(ASK_CURL)
     (bindir / "curl").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
     monkeypatch.setenv("ASKED", str(tmp_path / "asked"))
@@ -2281,7 +2328,7 @@ def test_ask_identifies_retries_and_keeps_status_and_headers(asking: Asking) -> 
     """One curl call; the code is the last line, the body all before it."""
     asking.answer("a\\xff\\nb\\n200", "HTTP/2 200\\r\\nx-junk: \\xff\\r\\n")
     answer = audit_badges.ask("agent", "-I", "https://x")
-    assert answer == audit_badges.Answer(code="200", body="a�\nb")
+    assert answer == audit_badges.Answer(code="200", body=b"a\xff\nb")
     args = asking.args()
     dump = args[11]
     assert dump.endswith(".headers")
@@ -2309,7 +2356,7 @@ def test_a_curl_that_fails_is_still_an_answer(asking: Asking) -> None:
     """A curl that fails answers its own `000`, never an exception."""
     asking.answer("\\n000", status=28)
     assert audit_badges.ask("agent", "https://x") == audit_badges.Answer(
-        code="000", body=""
+        code="000", body=b""
     )
 
 
@@ -2326,21 +2373,16 @@ def test_no_curl_is_an_empty_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Nothing came: no code and no body."""
-    absent = str(tmp_path / "no-curl")
-
-    def no_curl(_name: str, _env: Mapping[str, str] | None = None) -> str:
-        return absent
-
-    monkeypatch.setattr(typed_std, "on_path", no_curl)
+    monkeypatch.setenv("PATH", str(tmp_path))
     assert audit_badges.ask("agent", "https://x") == audit_badges.Answer(
-        code="", body=""
+        code="", body=b""
     )
 
 
 def test_what_gh_prints_is_decoded_with_replacement(asking: Asking) -> None:
     """An undecodable byte from gh is replaced, never an error."""
     gh = asking.asked.parent / "bin" / "gh"
-    gh.write_text("#!/usr/bin/env bash\nprintf 'a\\xff'\n", encoding="utf-8")
+    gh.write_text("#!/usr/bin/env bash\nprintf 'a\\xff'\n")
     gh.chmod(0o755)
     assert audit_badges.gh("api", "x") == "a�"
 
@@ -2360,10 +2402,8 @@ def test_the_heads_time_is_its_last_field(
     monkeypatch.setattr(audit_badges, "time", Clock)
     gh_read.wear(CODECOV)
     gh_read.answer(("repos/*/commits/*", 0, "abc1234\tx\t2000000000"))
-    (gh_read.stubs / "main.code").write_text("200", encoding="utf-8")
-    (gh_read.stubs / "main.body").write_text(
-        COVERED.replace("abc1234", "0ld0000"), encoding="utf-8"
-    )
+    (gh_read.stubs / "main.code").write_text("200")
+    (gh_read.stubs / "main.body").write_text(COVERED.replace("abc1234", "0ld0000"))
     gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at 0ld0000"])
 
 

@@ -129,7 +129,7 @@ class Tree:
         self._dir = TemporaryDirectory()
         self.path = Path(self._dir.name) / ".coverage-floor"
         if text is not None:
-            self.path.write_text(text, encoding="utf-8")
+            self.path.write_text(text)
 
     def __enter__(self) -> Self:
         """Enter the context.
@@ -153,7 +153,7 @@ class Tree:
         """
         if not self.path.exists():
             return None
-        return self.path.read_text(encoding="utf-8")
+        return self.path.read_text()
 
     def written(self) -> str:
         """Read back a file the row expects to exist.
@@ -1885,7 +1885,6 @@ def test_the_command_line_reaches_both_checks(
 
 # The canon tree this suite belongs to: its `mise/` and its workflows.
 CANON = support.CANON
-BASH = support.tool("bash")
 # The `plan` job's step, exactly as ci.yml runs it.
 PLAN_STEP = re.compile(r"^ {8}id: plan\n {8}run: \|\n((?: {10}.*\n)*)", re.MULTILINE)
 # A cargo that answers `metadata` with the planted workspace, and nothing else.
@@ -1926,7 +1925,7 @@ def plan_step() -> str:
         LookupError: the step is gone.
 
     """
-    text = (CANON / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    text = (CANON / ".github" / "workflows" / "ci.yml").read_text()
     found = PLAN_STEP.search(text)
     if found is None:
         msg = "no `id: plan` step with a `run: |` block in ci.yml"
@@ -1952,11 +1951,11 @@ class ThePlanFeedsTheHelper:
         self.tmp = Path(str(tmp_path)).resolve()
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
-        (self.tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        (self.tree / "Cargo.toml").write_text("[workspace]\n")
         self.canon = self.plant_canon(self.tree / ".org-canon")
         bins = self.tmp / "bin"
         bins.mkdir()
-        (bins / "cargo").write_text(CARGO_STUB, encoding="utf-8")
+        (bins / "cargo").write_text(CARGO_STUB)
         (bins / "cargo").chmod(0o755)
         root = self.tree / "crates" / "ext"
         ext: dict[str, object] = {
@@ -1980,7 +1979,7 @@ class ThePlanFeedsTheHelper:
             "workspace_root": str(self.tree),
             "target_directory": str(self.tree / "target"),
         }
-        metadata.write_text(json.dumps(document), encoding="utf-8")
+        metadata.write_text(json.dumps(document))
         self.output = self.tmp / "github-output"
         self.output.touch()
         self.env = self.make_env() | {
@@ -1990,9 +1989,8 @@ class ThePlanFeedsTheHelper:
             "GITHUB_OUTPUT": str(self.output),
         }
         # `belt pgrx-plan` plans a tracked workspace only (#2013).
-        git = support.tool("git")
         for step in (["init", "-q"], ["add", "Cargo.toml"]):
-            subprocess.run([git, *step], cwd=self.tree, env=self.env, check=True)
+            subprocess.run(["git", *step], cwd=self.tree, env=self.env, check=True)
 
     def run_in_tree(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
         """Run a command in the planted tree.
@@ -2007,12 +2005,11 @@ class ThePlanFeedsTheHelper:
             env=self.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     def floor(self, legs: str) -> None:
         """Commit a floor recording `legs` to the planted tree."""
-        (self.tree / ".coverage-floor").write_text(owned_record(legs), encoding="utf-8")
+        (self.tree / ".coverage-floor").write_text(owned_record(legs))
 
 
 @fixture
@@ -2076,7 +2073,7 @@ def test_the_plan_step_hands_the_producer_to_the_helper(
 ) -> None:
     """ci.yml's own `plan` step, producer to helper, in the planted tree."""
     the_plan_feeds_the_helper.floor(legs)
-    done = the_plan_feeds_the_helper.run_in_tree([BASH, "-c", plan_step()])
+    done = the_plan_feeds_the_helper.run_in_tree(["bash", "-c", plan_step()])
     assert status == done.returncode, done.stderr
     assert err == done.stderr
 

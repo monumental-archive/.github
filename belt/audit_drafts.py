@@ -88,7 +88,26 @@ it went red saying so. Nothing was tagged and nothing was published.
 
 
 class BlindError(RuntimeError):
-    """The walk cannot trust what it would read: its finding is written."""
+    """The walk cannot trust what it would read.
+
+    The message names what was read. `reason` is the reader's refusal,
+    which the caller's finding carries; None when the forge refused the
+    read, or the finding is already written.
+    """
+
+    def __init__(self, subject: str, reason: str | None = None) -> None:
+        """Name what was read, and why a reader refused it."""
+        super().__init__(subject)
+        self.reason = reason
+
+    def said(self) -> list[str]:
+        """Give the reader's refusal as a finding's lines.
+
+        Returns:
+            The reason, or nothing when there is none.
+
+        """
+        return [] if self.reason is None else [self.reason]
 
 
 @dataclass(frozen=True)
@@ -125,8 +144,8 @@ def listed(endpoint: str) -> list[dict[str, object]]:
             for page in pages
             for item in decoded.as_array(page, endpoint)
         ]
-    except decoded.UndecodableError:
-        raise BlindError(endpoint) from None
+    except decoded.UndecodableError as err:
+        raise BlindError(endpoint, str(err)) from None
 
 
 def releases(repo: str) -> list[Release]:
@@ -158,8 +177,8 @@ def releases(repo: str) -> list[Release]:
                     and MARKER in decoded.as_str(body, endpoint),
                 )
             )
-        except decoded.UndecodableError, ValueError:
-            raise BlindError(endpoint) from None
+        except (decoded.UndecodableError, ValueError) as err:
+            raise BlindError(endpoint, str(err)) from None
     return found
 
 
@@ -274,6 +293,27 @@ def probe(repo: str, stamp: str) -> None:
         raise BlindError(repo)
 
 
+def walked(repos: list[dict[str, object]], owner: str) -> list[str]:
+    """Name the repositories of an org listing the walk covers.
+
+    Returns:
+        The names, not archived and not forks, in the listing's order.
+
+    Raises:
+        BlindError: an entry has no name, the reader's refusal its
+            reason.
+
+    """
+    try:
+        return [
+            decoded.as_str(r.get("name"), owner)
+            for r in repos
+            if r.get("archived") is not True and r.get("fork") is not True
+        ]
+    except decoded.UndecodableError as err:
+        raise BlindError(owner, str(err)) from None
+
+
 def population(owner: str) -> list[str]:
     """Name the org's repositories the walk covers: not archived, not forks.
 
@@ -285,15 +325,12 @@ def population(owner: str) -> list[str]:
 
     """
     try:
-        repos = listed(f"orgs/{owner}/repos")
-        names = [
-            decoded.as_str(r.get("name"), owner)
-            for r in repos
-            if r.get("archived") is not True and r.get("fork") is not True
-        ]
-    except BlindError, decoded.UndecodableError:
+        names = walked(listed(f"orgs/{owner}/repos"), owner)
+    except BlindError as err:
         findings.finding(
-            "", "could not enumerate the org's repositories — no population, no audit"
+            "",
+            "could not enumerate the org's repositories — no population, no audit",
+            err.said(),
         )
         raise BlindError(owner) from None
     if not names:
@@ -328,9 +365,11 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
     for name in names:
         try:
             found = releases(f"{owner}/{name}")
-        except BlindError:
+        except BlindError as err:
             findings.finding(
-                "", f"could not list {name}'s releases — unreadable is never clean"
+                "",
+                f"could not list {name}'s releases — unreadable is never clean",
+                err.said(),
             )
             unread.append(name)
             continue

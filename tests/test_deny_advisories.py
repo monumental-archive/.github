@@ -42,7 +42,6 @@ if TYPE_CHECKING:
 
 BELT = support.MISE
 BASH = support.tool("bash")
-GIT = support.tool("git")
 TASK = "audit:deny"
 ADVISORY = "RUSTSEC-2021-0127"
 
@@ -246,7 +245,7 @@ def test_each_finding_is_recorded(
         monkeypatch.chdir(tmp)
         status = da.refused("deny.toml")
         _out, _err = capfd.readouterr()
-        lines = records.read_text().splitlines()
+        lines = records.read_bytes().splitlines()
     assert status == 1
     detail = [line.strip() for line in refused(ADVISORY).splitlines()[1:]]
     want: list[object] = [
@@ -363,7 +362,7 @@ class AuditDeny:
 
     def git(self, *args: str) -> None:
         """Run git in the planted checkout."""
-        subprocess.run([GIT, *args], cwd=self.root, env=self.make_env(), check=True)
+        subprocess.run(["git", *args], cwd=self.root, env=self.make_env(), check=True)
 
     def plant(self) -> None:
         """Track a Cargo.toml, a Cargo.lock and a deny.toml."""
@@ -506,7 +505,7 @@ def test_no_lock_prints_the_skip_line(
     The locks are the belt's selection (`belt selections cargo-locks`,
     #2295), so the belt starts; the audit it guards never does.
     """
-    subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env())
     as_mise = task_run(TASK)
     overrides = {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": str(support.tool("python3"))}
     done = subprocess.run(

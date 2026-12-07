@@ -32,7 +32,6 @@ import shutil
 from belt import findings, stele_findings
 
 EXIT_RED = 1
-# The canon and at least one workflow.
 
 
 def assertion(canon: str) -> list[str]:

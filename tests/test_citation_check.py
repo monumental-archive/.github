@@ -46,7 +46,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 BELT = support.MISE
 CANON = BELT.parent
-GIT = support.tool("git")
 MINT = "jobs:\n  r:\n    with:\n      mint-doi: true\n"
 SKIPPED = ["lint:citation: no CITATION.cff and no mint-doi request, skipped"]
 
@@ -85,7 +84,7 @@ class Citation:
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
-        subprocess.run([GIT, *args], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", *args], cwd=self.tree, env=self.env, check=True)
 
     def plant(self, name: str, text: str | bytes) -> str:
         """Write one file into the tree.
@@ -126,9 +125,9 @@ class Citation:
             The finished process.
 
         """
-        subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)
         if tracked:
-            add = [GIT, "add", "--", *tracked]
+            add = ["git", "add", "--", *tracked]
             subprocess.run(add, cwd=self.tree, env=self.env, check=True)
         as_mise = self.task_run(TASK)
         return subprocess.run(
@@ -394,7 +393,7 @@ def test_a_git_dir_naming_another_repository_moves_nothing(
     """A hook's GIT_DIR naming another repository moves nothing (#2013)."""
     citation_state.sources(source("CITATION.cff"))
     other = tmp_path_factory.mktemp("other")
-    init = [GIT, "init", "-q"]
+    init = ["git", "init", "-q"]
     subprocess.run(init, cwd=other, env=citation_state.env, check=True)
     citation_state.enter(monkeypatch)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))

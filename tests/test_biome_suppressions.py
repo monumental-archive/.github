@@ -33,7 +33,6 @@ if TYPE_CHECKING:
 TASK = "lint:biome"
 BELT = support.MISE
 SCAFFOLD = BELT.parent / "scaffold"
-GIT = support.tool("git")
 # biome colours its report whatever NO_COLOR says; the rows read words.
 STYLE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -501,14 +500,14 @@ def lint_biome(
     (tree / "package.json").write_text(PACKAGE)
     (tree / "src" / "plant.ts").write_text(source)
     environ = env()
-    for argv in ([GIT, "init", "-q"], [GIT, "add", "-A"]):
+    for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
         subprocess.run(argv, cwd=tree, env=environ, check=True)
     config = base / "config"
     config.mkdir()
     scratch = base / "tmp"
     scratch.mkdir()
     done = subprocess.run(
-        [support.tool("mise"), "run", TASK],
+        ["mise", "run", TASK],
         cwd=tree,
         env=env(
             MISE_CONFIG_DIR=str(config),

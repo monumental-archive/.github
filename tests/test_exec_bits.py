@@ -7,19 +7,19 @@ command's `main`; each branch's message is asserted whole.
 """
 
 import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import exec_bits
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
-GIT = support.tool("git")
+    from tests import support
+
 TASK = "lint:exec-bits"
 MISSING = "lint:exec-bits: tracked scripts missing the executable bit:"
 DETAIL = (
@@ -39,14 +39,14 @@ class Tree:
     def git(self, *args: str) -> None:
         """Run git in the tree."""
         subprocess.run(
-            [GIT, *args], cwd=self.dir, env=self.env, capture_output=True, check=True
+            ["git", *args], cwd=self.dir, env=self.env, capture_output=True, check=True
         )
 
     def track(self, name: str, *, mode: int = 0o755) -> None:
         """Write a script with this mode and stage it."""
         path = self.dir / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+        path.write_text("#!/usr/bin/env bash\n")
         path.chmod(mode)
         self.git("add", "--", name)
 
@@ -64,7 +64,7 @@ def tree(
         The tree.
 
     """
-    root = Path(str(tmp_path)) / "repo"
+    root = tmp_path / "repo"
     root.mkdir()
     planted = Tree(root, env=env)
     for name, value in planted.env.items():

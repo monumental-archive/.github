@@ -108,21 +108,14 @@ def row_of(where: str, value: object) -> Row:
         msg = f"{where}.when is not a list of strings"
         raise decoded.UndecodableError(msg)
     floor = row.get("floor")
-    if floor is not None and floor not in coverage_floor.SEPARATE:
+    leg = next((leg for leg in coverage_floor.SEPARATE if leg == floor), None)
+    if floor is not None and leg is None:
         legs = " or ".join(coverage_floor.SEPARATE)
         msg = (
             f"{where}.floor is not a leg read off the gate in .coverage-floor ({legs})"
         )
         raise decoded.UndecodableError(msg)
-    return Row(
-        when=None if when is None else tuple(when),
-        floor=None
-        if floor is None
-        else decoded.as_str(
-            floor,
-            f"{where}.floor",  # pragma: no mutate -- floor passed SEPARATE above: a str, so as_str never says where
-        ),
-    )
+    return Row(when=None if when is None else tuple(when), floor=leg)
 
 
 def load_table(path: Path = TABLE) -> dict[str, dict[str, Row]]:

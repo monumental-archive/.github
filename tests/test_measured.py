@@ -801,7 +801,7 @@ def test_a_quote_in_the_program_is_refused(
 # metadata` with the planted tree's target directory, and `llvm-cov
 # show-env` as cargo-llvm-cov 0.9.1 does: the profile path is under the
 # CARGO_TARGET_DIR it is given, or under `target/` without one (probed on
-# release-lab). STUB_NO_TARGET answers a metadata with no target
+# release-lab). STUB_NO_TARGET answers a metadata with an empty target
 # directory; STUB_CLEAN_SECONDS makes `llvm-cov clean` take that long and
 # log its end.
 CARGO = """#!/usr/bin/env bash
@@ -809,7 +809,7 @@ echo "$* | CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-}" >> "${STUB_LOG}"
 case "$1 ${2:-}" in
   "metadata --no-deps")
     if [[ -n ${STUB_NO_TARGET:-} ]]; then
-      echo '{"packages": []}'
+      echo '{"packages": [], "target_directory": ""}'
     else
       printf '{"target_directory": "%s/target"}\\n' "${PWD}"
     fi

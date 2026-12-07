@@ -61,7 +61,9 @@ from belt import findings
 # Each vitest task's report in a row's run directory (#2407).
 TS_REPORTS = "typescript/*/lcov.info"
 
-type Lcov = dict[str, tuple[dict[int, int], dict[tuple[str, str, str], int]]]
+# One source file's hits per line, and per branch (line, block, branch).
+type Hits = tuple[dict[int, int], dict[tuple[str, str, str], int]]
+type Lcov = dict[str, Hits]
 
 
 def read_lcov(text: str) -> Lcov:
@@ -73,24 +75,26 @@ def read_lcov(text: str) -> Lcov:
 
     """
     out: Lcov = {}
-    source = ""  # pragma: no mutate -- None is as false: no file is open
+    # The records of the file open, from its SF to its end_of_record.
+    current: Hits | None = None
     for raw in text.splitlines():
         record, _, value = raw.partition(":")
         if record == "SF":
-            source = value
-            out.setdefault(source, ({}, {}))
-        elif record == "DA" and source:
-            lines = out[source][0]
+            current = out.setdefault(value, ({}, {}))
+        elif current is None:
+            continue
+        elif record == "DA":
+            lines = current[0]
             number, hits = value.split(",")[:2]
             lines[int(number)] = lines.get(int(number), 0) + int(float(hits))
-        elif record == "BRDA" and source:
-            branches = out[source][1]
+        elif record == "BRDA":
+            branches = current[1]
             line, block, branch, taken = value.split(",")[:4]
             count = 0 if taken == "-" else int(float(taken))
             key = (line, block, branch)
             branches[key] = branches.get(key, 0) + count
         elif record == "end_of_record":
-            source = ""  # pragma: no mutate -- None is as false: no file is open
+            current = None
     return out
 
 

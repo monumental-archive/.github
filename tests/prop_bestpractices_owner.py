@@ -7,7 +7,7 @@ over generated repository URLs and issuer answers:
   the comparison ignores (case, surrounding whitespace, one trailing
   slash, one trailing `.git`) belongs to it; an entry naming another
   owner or another repository does not.
-- Refusal (R): whatever text the issuer answers, `verdict` answers
+- Refusal (R): whatever bytes the issuer answers, `verdict` answers
   with its own verdict (None or a message) and never raises.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
@@ -51,14 +51,14 @@ def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
 JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=12)
 
 
-def dumped(value: object) -> str:
+def dumped(value: object) -> bytes:
     """Serialise a value as JSON.
 
     Returns:
         The document.
 
     """
-    return json.dumps(value)
+    return json.dumps(value).encode()
 
 
 def url(owner: str, repo: str) -> str:
@@ -130,10 +130,10 @@ def test_another_repository_does_not(drawn: tuple[str, str]) -> None:
 
 
 # Any answer from the issuer is judged, never a traceback.
-@given(st.one_of(JSON.map(dumped), st.text(max_size=80)), PART)
-@example('{"repo_url": 5}', "x")
-@example("[]", "x")
-def test_verdict_answers_any_text(text: str, repo: str) -> None:
+@given(st.one_of(JSON.map(dumped), st.binary(max_size=80)), PART)
+@example(b'{"repo_url": 5}', "x")
+@example(b"[]", "x")
+def test_verdict_answers_any_answer(answer: bytes, repo: str) -> None:
     """None, or its own non-empty message."""
-    said = bo.verdict(text, url("o", repo))
+    said = bo.verdict(answer, url("o", repo))
     assert said is None or said.strip()

@@ -141,13 +141,13 @@ class StepHarness:
     """Run the helper as the step does, with a stub `mise`."""
 
     def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Give each row its own runner temp and stub `mise`."""
+        """Give each row its own stub `mise` and the directory it writes."""
         self.make_env = env
         self.tmp = tmp_path
         bindir = self.tmp / "bin"
         bindir.mkdir()
         stub = bindir / "mise"
-        stub.write_text(STUB_MISE, encoding="utf-8")
+        stub.write_text(STUB_MISE)
         stub.chmod(0o755)
         self.bindir = bindir
 
@@ -163,7 +163,6 @@ class StepHarness:
             HOME=str(self.tmp),
             STUB_DIR=str(self.tmp),
             STUB_EXIT=str(verdict),
-            RUNNER_TEMP=str(self.tmp),
             PR_TITLE=title,
             PR_NUMBER="812",
         )
@@ -193,7 +192,7 @@ class StepHarness:
         """
         # Bytes, not read_text: universal newlines would turn a CRLF the
         # helper failed to strip into the LF this test expects (#880).
-        return (self.tmp / "checked-message").read_bytes().decode("utf-8")
+        return (self.tmp / "checked-message").read_bytes().decode()
 
 
 @fixture
@@ -236,9 +235,7 @@ def test_title_ending_in_the_issue_reference_is_the_convention(
         step_harness.checked()
         == "fix(ci): hold the title (#800) (#812)\n\nCloses #800\n"
     )
-    assert (step_harness.tmp / "mise-args").read_text(
-        encoding="utf-8"
-    ) == "run commits:check\n"
+    assert (step_harness.tmp / "mise-args").read_text() == "run commits:check\n"
 
 
 def test_body_with_carriage_returns(
@@ -357,6 +354,27 @@ def test_failing_commit_check(
     assert status == 1, out + err
     assert err == FAILS_CANON
     assert step_harness.checked() == "Fix: Capitalised (#812)\n\nBody.\n"
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", [STEP])
+    with pytest.raises(SystemExit) as ended:
+        squash_message.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out == (
+        "usage: belt squash-message [-h]\n"
+        "\n"
+        "Compose the squash message and hold it to the commit canon\n"
+        "\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n"
+    )
 
 
 class BreakingFooter(StepHarness):
@@ -577,7 +595,6 @@ class TheReaderAgrees:
         self.make_env = env
         if not STELE or not GIT:
             pytest.skip("stele is the belt's release engine and renders the notes")
-        self.stele, self.git_tool = STELE, GIT
         self.tmp = tmp_path
         self.repo = self.tmp / "repo"
         self.repo.mkdir()
@@ -595,7 +612,7 @@ class TheReaderAgrees:
         """
         return subprocess.run(
             [
-                self.git_tool,
+                "git",
                 *("-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"),
                 *args,
             ],
@@ -615,12 +632,12 @@ class TheReaderAgrees:
 
         """
         message = self.tmp / "message"
-        message.write_text(f"feat: a row\n\n{body}\n", encoding="utf-8")
+        message.write_text(f"feat: a row\n\n{body}\n")
         self.git(
             "commit", "-q", "--allow-empty", "--cleanup=verbatim", "-F", str(message)
         )
         done = subprocess.run(
-            [self.stele, *NOTES],
+            ["stele", *NOTES],
             cwd=self.repo,
             env=self.env,
             capture_output=True,

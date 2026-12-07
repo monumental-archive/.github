@@ -96,8 +96,8 @@ ORG_SHARD.
 import argparse
 import json
 import os
+import random
 import re
-import secrets
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -155,6 +155,15 @@ TEST_CALL = re.compile(r"(?<![\w$.])(?:test|it)((?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s
 CURRIED = ("prop", "each", "for")
 # vitest's third argument: a test's timeout, or its options.
 TEST_ARGS_TIMEOUT = 2
+
+# What `masked` blanks, each read from its opening character: a line
+# comment to its newline, a block comment through `*/` (or the end), a
+# quoted string's body to its closing quote (unclosed at a newline or
+# the end, a backslash escaping the next character), and a template's
+# text up to its closing backtick or a `${`.
+COMMENT = re.compile(r"//[^\n]*|/\*.*?(?:\*/|\Z)", re.DOTALL)
+STRING = re.compile(r"""(["'])((?:\\.?|(?!\1)[^\\\n])*)\1?""", re.DOTALL)
+TEMPLATE_TEXT = re.compile(r"(?:\\.?|\$(?!\{)|[^`\\$])+", re.DOTALL)
 
 # vitest's own default exclude (vitest 4: node_modules and .git only).
 DEFAULT_EXCLUDE = ["**/node_modules/**", "**/.git/**"]
@@ -304,75 +313,42 @@ PROFILES = {
 }
 
 
-def _quoted_end(text: str, i: int) -> int:
-    """Find where the string literal opening at `i` ends.
+def _template_step(text: str, i: int, stack: list[bool]) -> tuple[int, int, int]:
+    """Take one step inside a template literal.
 
     Returns:
-        The offset of its closing quote, or of the newline or end of
-        text that leaves it unclosed.
+        The next offset, and the span to blank: the template's text, or
+        none at a `${` or the closing backtick.
 
     """
-    j = i + 1
-    while j < len(text) and text[j] not in {text[i], "\n"}:
-        j += 2 if text[j] == "\\" else 1
-    return min(j, len(text))
-
-
-def _comment_end(text: str, i: int) -> int:
-    """Find where the comment opening at `i` ends, or -1 for none there.
-
-    Returns:
-        The offset just past it: its newline kept, `*/` consumed.
-
-    """
-    if text.startswith("//", i):
-        end = text.find("\n", i)
-        return len(text) if end < 0 else end
-    if text.startswith("/*", i):
-        end = text.find("*/", i + 2)
-        return len(text) if end < 0 else end + 2
-    return -1
-
-
-def _template_step(text: str, i: int, stack: list[str]) -> tuple[int, bool]:
-    """Take one step inside a template literal's text.
-
-    Returns:
-        The next offset, and whether the characters stepped over are
-        the template's text, to blank.
-
-    """
-    if text[i] == "\\":
-        return i + 2, True
-    if text[i] == "`":
-        stack.pop()
-        return i + 1, False
+    if part := TEMPLATE_TEXT.match(text, i):
+        return part.end(), *part.span()
     if text.startswith("${", i):
-        stack.append("{")
-        return i + 2, False
-    return i + 1, True
+        stack.append(False)
+        return i + 2, i, i
+    stack.pop()  # the closing backtick
+    return i + 1, i, i
 
 
-def _code_step(text: str, i: int, stack: list[str]) -> tuple[int, int]:
+def _code_step(text: str, i: int, stack: list[bool]) -> tuple[int, int, int]:
     """Take one step in code: a comment, a string, or one character.
 
     Returns:
-        The next offset, and where the span to blank starts (the next
-        offset when there is none).
+        The next offset, and the span to blank: the comment whole, the
+        string's body, or none.
 
     """
-    comment = _comment_end(text, i)
-    if comment >= 0:
-        return comment, i
-    c = text[i]
-    if c in {'"', "'"}:
-        end = _quoted_end(text, i)
-        return end + 1, i + 1
-    if c in {"`", "{"} and (c == "`" or stack):
-        stack.append(c)
-    elif c == "}" and stack:
+    if comment := COMMENT.match(text, i):
+        return comment.end(), *comment.span()
+    if string := STRING.match(text, i):
+        return string.end(), *string.span(2)
+    if text[i] == "`":
+        stack.append(True)
+    elif text[i] == "{" and stack:
+        stack.append(False)
+    elif text[i] == "}" and stack:
         stack.pop()
-    return i + 1, i + 1
+    return i + 1, i, i
 
 
 def masked(text: str) -> str:
@@ -387,21 +363,16 @@ def masked(text: str) -> str:
 
     """
     out = list(text)
-    stack: list[str] = []  # "`" in a template, "{" in code inside one
+    # One entry per open level: True a template's text, False the code
+    # of a `${` (or a brace within it). Empty is plain code.
+    stack: list[bool] = []
     i = 0
     while i < len(text):
-        if stack and stack[-1] == "`":
-            nxt, text_part = _template_step(text, i, stack)
-            blank_from = i if text_part else nxt
-            blank_to = nxt
-        else:
-            nxt, blank_from = _code_step(text, i, stack)
-            # A string's closing quote stays; a comment goes whole.
-            blank_to = nxt - 1 if blank_from == i + 1 and nxt > i + 1 else nxt
-        for k in range(blank_from, min(blank_to, len(text))):
+        step = _template_step if stack and stack[-1] else _code_step
+        i, start, end = step(text, i, stack)
+        for k in range(start, end):
             if out[k] != "\n":
                 out[k] = " "
-        i = nxt
     return "".join(out)
 
 
@@ -414,9 +385,8 @@ def arguments_of(code: str, start: int) -> tuple[list[tuple[int, int]], int]:
 
     """
     args: list[tuple[int, int]] = []
-    depth, begin, i = 0, start + 1, start
-    while i < len(code):
-        c = code[i]
+    depth, begin = 0, start + 1
+    for i, c in enumerate(code[start:], start):
         if c in "([{":
             depth += 1
         elif c in ")]}":
@@ -427,9 +397,8 @@ def arguments_of(code: str, start: int) -> tuple[list[tuple[int, int]], int]:
         elif c == "," and depth == 1:
             args.append((begin, i))
             begin = i + 1
-        i += 1
-    args.append((begin, i))
-    return args, i
+    args.append((begin, len(code)))
+    return args, len(code)
 
 
 def test_calls(code: str) -> list[list[tuple[int, int]]]:
@@ -441,7 +410,7 @@ def test_calls(code: str) -> list[list[tuple[int, int]]]:
     """
     calls = []
     for match in TEST_CALL.finditer(code):
-        chain: list[str] = re.findall(r"[A-Za-z_$][\w$]*", typed_std.required(match, 1))
+        chain: list[str] = re.findall(r"[\w$]+", typed_std.required(match, 1))
         at = match.end() - 1
         args, after = arguments_of(code, at)
         for _ in range(sum(member in CURRIED for member in chain)):
@@ -468,26 +437,28 @@ def time_bounds(name: str, text: str) -> list[str]:
     code = masked(text)
 
     def line(offset: int) -> int:
-        return text.count("\n", 0, offset) + 1
+        return text[:offset].count("\n") + 1
 
     found: list[tuple[int, str]] = []
     options: list[tuple[int, int]] = []
     for args in test_calls(code):
-        for start, end in args[1:]:
-            if code[start:end].strip().startswith("{"):
-                options.append((start, end))
+        objects = [
+            (start, end)
+            for start, end in args[1:]
+            if code[start:end].lstrip().startswith("{")
+        ]
+        options += objects
         # `test(name, fn, timeout)`; in `test(name, options, fn)` the
         # third is the body, and the options' `timeout` is TIMEOUT's.
-        second = code[args[1][0] : args[1][1]].strip() if len(args) > 1 else ""
-        if len(args) > TEST_ARGS_TIMEOUT and not second.startswith("{"):
+        if len(args) > TEST_ARGS_TIMEOUT and args[1] not in objects:
             start, end = args[TEST_ARGS_TIMEOUT]
             third = code[start:end]
-            if third.strip() and not third.strip().startswith("{"):
+            if third.strip() and args[TEST_ARGS_TIMEOUT] not in objects:
                 at = start + len(third) - len(third.lstrip())
                 found.append((at, "a per-test timeout (test()'s third argument)"))
     for match in TIMEOUT.finditer(text):
         at = match.start()
-        vitest = any(start <= at < end for start, end in options)
+        vitest = any(at in range(start, end) for start, end in options)
         what = "vitest's timeout option" if vitest else "fast-check's timeout"
         found.append((at, what))
     return [
@@ -504,11 +475,11 @@ def carried(lockfiles: list[str]) -> set[str]:
         `fast-check` and/or `vitest`, for what any lockfile pins.
 
     """
-    text = "\n".join(Path(f).read_text(encoding="utf-8") for f in lockfiles)
+    texts = [Path(f).read_text() for f in lockfiles]
     return {
         name
         for name, pattern in (("fast-check", FAST_CHECK), ("vitest", VITEST))
-        if pattern.search(text)
+        if any(pattern.search(text) for text in texts)
     }
 
 
@@ -522,7 +493,7 @@ def lint_findings(files: list[str]) -> list[str]:
     findings = []
     for name in files:
         try:
-            text = Path(name).read_text(encoding="utf-8")
+            text = Path(name).read_text()
         except (OSError, UnicodeDecodeError) as err:
             findings.append(f"{name}: cannot be read ({err.__class__.__name__})")
             continue
@@ -539,9 +510,9 @@ def lint_findings(files: list[str]) -> list[str]:
         # masked code only gives time_bounds the structure of a call.
         for number, line in enumerate(text.splitlines(), 1):
             for match in RESTATED.finditer(line):
-                bound = typed_std.group(match, 1)
-                call = re.sub(r"\s+", "", typed_std.group(match, 2) or "")
-                what = bound or f"{call}()"
+                what = typed_std.group(match, 1) or (
+                    re.sub(r"\s+", "", typed_std.required(match, 2)) + "()"
+                )
                 findings.append(
                     f"{name}:{number}: restates {what}; the belt's seed, run"
                     " count and time bound own every property"
@@ -558,7 +529,7 @@ def stage(scratch: Path, config: str | None, files: list[str]) -> Path:
 
     """
     setup = scratch / "org-property-setup.mts"
-    setup.write_text(SETUP, encoding="utf-8")
+    setup.write_text(SETUP)
     if config:
         target = json.dumps(str(Path(config).resolve()))
         import_line = f"import * as repo from {target};"
@@ -574,8 +545,7 @@ def stage(scratch: Path, config: str | None, files: list[str]) -> Path:
             files=json.dumps(files),
             exclude=json.dumps(DEFAULT_EXCLUDE),
             setup=json.dumps(str(setup)),
-        ),
-        encoding="utf-8",
+        )
     )
     return wrapper
 
@@ -584,8 +554,9 @@ def report_runs(data: object) -> dict[str, int]:
     """Read vitest's JSON report: how many tests each file ran.
 
     A missing or empty `testResults`, `name` or `assertionResults`
-    reads as none, as vitest leaves them out; a field of another shape
-    is refused by name, through `decoded`'s readers.
+    reads as none, as vitest leaves them out: an entry with no name is
+    no file's. A field of another shape is refused by name, through
+    `decoded`'s readers.
 
     Returns:
         Each test file's resolved path, and its test count.
@@ -598,12 +569,14 @@ def report_runs(data: object) -> dict[str, int]:
     ):
         where = f"testResults[{index}]"
         result = decoded.as_object(item, where)
-        name = decoded.as_str(result.get("name", ""), f"{where}.name")
+        name = result.get("name")
+        if not name:
+            continue
         tests = result.get("assertionResults")
         count = (
             len(decoded.as_array(tests, f"{where}.assertionResults")) if tests else 0
         )
-        out[str(Path(name).resolve())] = count
+        out[str(Path(decoded.as_str(name, f"{where}.name")).resolve())] = count
     return out
 
 
@@ -641,7 +614,7 @@ def unproven(report: Path, seeded: Path, files: list[str]) -> list[str]:
     except decoded.UndecodableError as err:
         return [f"no vitest JSON report at {report} ({err})"]
     try:
-        lines = seeded.read_text(encoding="utf-8").splitlines()
+        lines = seeded.read_text().splitlines()
     except (OSError, UnicodeDecodeError) as err:
         return [f"no seeded list at {seeded} ({err.__class__.__name__})"]
     under_seed = {str(Path(line).resolve()) for line in lines if line}
@@ -680,7 +653,7 @@ def seed_of(profile: Profile) -> str:
     """
     if profile.seed is not None:
         return profile.seed
-    return os.environ.get("ORG_PROPERTY_SEED") or str(secrets.randbelow(SEED_BOUND))
+    return os.environ.get("ORG_PROPERTY_SEED") or str(random.randrange(SEED_BOUND))
 
 
 def lint(label: str) -> int:
@@ -731,7 +704,9 @@ def runner(pins: set[str]) -> Path | None:
     return vitest
 
 
-def collects_none(vitest: Path, scratch: Path, files: list[str], config: str) -> bool:
+def collects_none(
+    vitest: Path, scratch: Path, files: list[str], config: str | None
+) -> bool:
     """Ask vitest whether the repository's own run collects a property file.
 
     Returns:
@@ -745,7 +720,6 @@ def collects_none(vitest: Path, scratch: Path, files: list[str], config: str) ->
         stderr=subprocess.STDOUT,
         text=True,
         errors="replace",
-        check=False,
     )
     if listed.returncode != 0:
         writer.finding(
@@ -817,7 +791,7 @@ class Ran:
     label: str
     seed: str
     runs: int
-    config: str
+    config: str | None
     vitest: Path
     wrapper: Path
     scratch: Path
@@ -869,7 +843,7 @@ def properties(name: str, seed: str, pins: set[str], files: list[str]) -> int:
     vitest = runner(pins)
     if vitest is None:
         return 1
-    config = next((c for c in CONFIGS if tracked.has(c)), "")
+    config = next((c for c in CONFIGS if tracked.has(c)), None)
     with tempfile.TemporaryDirectory() as named:
         scratch = Path(named)
         wrapper = stage(scratch, config, files)
@@ -904,7 +878,9 @@ def held(ran: Ran, *, audit: bool) -> int:
     report = ran.scratch / "report.json"
     # Each property file's setup appends its path here; `unproven` reds
     # a file that ran and is not in it (#2104).
-    seeded = ran.scratch / "seeded"
+    seeded = ran.scratch.joinpath(
+        "seeded",  # pragma: no mutate -- a scratch file's name; vitest's setup reads the path from ORG_PROPERTY_SEEDED
+    )
     seeded.touch()
     status = subprocess.run(
         [ran.vitest, "run", "--root", Path.cwd(), "-c", ran.wrapper, *ran.files],
@@ -915,8 +891,10 @@ def held(ran: Ran, *, audit: bool) -> int:
             "ORG_PROPERTY_REPORT": str(report),
             "ORG_PROPERTY_SEEDED": str(seeded),
         },
-        check=False,
     ).returncode
+    # A vitest killed by a signal reads as a shell reads it.
+    if status < 0:
+        status = SIGNALLED - status
     if status != 0:
         if audit:
             writer.finding(
@@ -924,8 +902,7 @@ def held(ran: Ran, *, audit: bool) -> int:
                 f"seed {ran.seed} — commit each counterexample above as a fixed",
                 ["example of its property, with its fix, and the gate replays it"],
             )
-        # A vitest killed by a signal reads as a shell reads it.
-        return SIGNALLED - status if status < 0 else status
+        return status
     found = unproven(report, seeded, ran.files)
     if found:
         writer.finding("", "not every property file ran:", found)
@@ -951,4 +928,8 @@ def main(argv: list[str]) -> int:
         prog="belt typescript-properties", description=__doc__.splitlines()[0]
     )
     parser.add_argument("profile", choices=("audit", "gate", "lint"))
-    return run(parser.parse_args(argv, namespace=Args()).profile)
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
+    return run(args.profile)

@@ -44,8 +44,6 @@ GO_CALLS = 2
 CANON = support.CANON
 BELT = CANON / "mise"
 USAGE = 2  # argparse's status for a command line it refuses
-BASH = support.tool("bash")
-GIT = support.tool("git")
 
 # What a row expects of the call log (or of the parse's problems),
 # named so the expected list carries its element type.
@@ -286,9 +284,9 @@ def planted(tmp: Path, path: str, **options: Unpack[Plant]) -> dict[str, str]:
         "ORG_COVERAGE_REPORTS": str(tmp / "reports"),
     }
     git = support.environment()
-    subprocess.run([GIT, "init", "-q"], cwd=tree, env=git, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tree, env=git, check=True)
     if tracked:
-        subprocess.run([GIT, "add", *tracked], cwd=tree, env=git, check=True)
+        subprocess.run(["git", "add", *tracked], cwd=tree, env=git, check=True)
     return added
 
 
@@ -576,9 +574,7 @@ def run(
     return ran
 
 
-def test_one_gobco_call_per_package_under_the_real_go(
-    run: Run,
-) -> None:
+def test_one_gobco_call_per_package_under_the_real_go(run: Run) -> None:
     """42 of 50 is 84; each package its own gobco call, real go first."""
     done = run()
     go = done["tmp"] / "goroot" / "bin" / "go"
@@ -586,9 +582,7 @@ def test_one_gobco_call_per_package_under_the_real_go(
     assert (done["status"], done["out"], done["calls"]) == (0, "go-branches 84\n", both)
 
 
-def test_a_fraction_is_printed_as_awk_printed_it(
-    run: Run,
-) -> None:
+def test_a_fraction_is_printed_as_awk_printed_it(run: Run) -> None:
     """1 of 3 is printed to 16 significant digits, as `%.16g` did."""
     done = run(counts="a=1/3", pkgs="a")
     assert (done["status"], done["out"]) == (0, "go-branches 33.33333333333334\n")
@@ -630,9 +624,7 @@ def test_go_missing_is_refused(run: Run) -> None:
     assert (done["status"], done["out"], done["err"]) == (1, "", want)
 
 
-def test_a_go_other_than_the_toolchains_is_refused(
-    run: Run,
-) -> None:
+def test_a_go_other_than_the_toolchains_is_refused(run: Run) -> None:
     """GOROOT's bin holds no go, so PATH's would run: red, naming both."""
     done = run(go="path")
     tmp = done["tmp"]
@@ -640,9 +632,7 @@ def test_a_go_other_than_the_toolchains_is_refused(
     assert (done["status"], done["err"], done["calls"]) == (1, want, EMPTY)
 
 
-def test_gobco_missing_reds_with_the_install_line(
-    run: Run,
-) -> None:
+def test_gobco_missing_reds_with_the_install_line(run: Run) -> None:
     """The belt pins it lazy; a missing gobco is named, never skipped."""
     done = run(gobco="missing")
     want = (
@@ -748,7 +738,7 @@ def test_the_tree_is_left_untouched(run: Run) -> None:
     """The leg writes nothing into the tree it measures."""
     done = run()
     status = subprocess.run(
-        [GIT, "ls-files", "--others", "--modified", "--exclude-standard"],
+        ["git", "ls-files", "--others", "--modified", "--exclude-standard"],
         cwd=done["tmp"] / "tree",
         capture_output=True,
         text=True,

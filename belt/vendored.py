@@ -59,7 +59,7 @@ import argparse
 import hashlib
 import posixpath
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from belt import decoded, findings, tracked
 
@@ -74,17 +74,12 @@ COMMIT = re.compile(r"[0-9a-f]{40}", re.ASCII)
 def vendor_root(path: str) -> str:
     """Name the outermost vendor/ directory a path sits under.
 
-    A covering manifest is looked for up to and including it, never
-    above it.
-
     Returns:
-        `vendor`, or the text before the path's first `/vendor/` and
-        then `/vendor`.
+        The path up to and including its first `vendor` component.
 
     """
-    if path.startswith("vendor/"):
-        return "vendor"
-    return path.split("/vendor/", 1)[0] + "/vendor"
+    parts = PurePosixPath(path).parts
+    return "/".join(parts[: parts.index("vendor") + 1])
 
 
 def text(table: dict[str, object], key: str) -> str | None:
@@ -114,23 +109,21 @@ class Lint:
     def covering(self, path: str, manifests: set[str]) -> str | None:
         """Find the manifest that covers a vendored file.
 
+        The manifests are the tracked ones under a vendor/ directory, so
+        none is above the file's vendor root.
+
         Returns:
             The directory of the nearest PINNED.toml at or above the
-            file's own, no higher than its vendor root; None, reported,
-            when there is none.
+            file's own; None, reported, when there is none.
 
         """
-        root = vendor_root(path)
-        directory = posixpath.dirname(path)
-        while True:
+        for directory in map(str, PurePosixPath(path).parents):
             if f"{directory}/{MANIFEST}" in manifests:
                 return directory
-            if directory == root:
-                break
-            directory = posixpath.dirname(directory)
         self.red(
             f"{path} has no PINNED.toml in its directory or any ancestor under "
-            f"{root}/ — vendored text must be pinned to an upstream commit"
+            f"{vendor_root(path)}/ — vendored text must be pinned to an upstream"
+            " commit"
         )
         return None
 
@@ -221,7 +214,7 @@ def main(argv: list[str]) -> int:
     task = findings.task_name()
     files = tracked.tracked(VENDORED)
     if not files:
-        print(f"{task}: no tracked file under a vendor/ directory, skipped", flush=True)
+        print(f"{task}: no tracked file under a vendor/ directory, skipped")
         return 0
     manifests = [f for f in files if posixpath.basename(f) == MANIFEST]
     known = set(manifests)
@@ -248,5 +241,5 @@ def main(argv: list[str]) -> int:
             ],
         )
         return EXIT_RED
-    print(f"{task}: {counted}", flush=True)
+    print(f"{task}: {counted}")
     return 0

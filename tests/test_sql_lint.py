@@ -29,6 +29,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -43,7 +44,6 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-GIT = support.tool("git")
 BELT = support.MISE
 SNAPSHOT = "crates/ext/schema.snapshot.sql"
 # A file size past what one read of the file takes, so a skip that read
@@ -137,7 +137,7 @@ class Planted:
         )
         for name, text in (("cargo", CARGO_SHIM), ("sqlfluff", SQLFLUFF_SHIM)):
             shim = self.shims / name
-            shim.write_text(text, encoding="utf-8")
+            shim.write_text(text)
             shim.chmod(0o755)
         self.log = self.shims / "sqlfluff.log"
         self.argv = self.shims / "sqlfluff.argv"
@@ -156,7 +156,7 @@ class Planted:
     def git(self, *args: str) -> None:
         """Run git in the planted repository."""
         subprocess.run(
-            [GIT, *args], cwd=self.root, env=self.env, capture_output=True, check=True
+            ["git", *args], cwd=self.root, env=self.env, capture_output=True, check=True
         )
 
     def member(self, where: str, *, pgrx: bool, manifest: str | None = None) -> None:
@@ -167,7 +167,7 @@ class Planted:
         """
         crate = self.root / where
         crate.mkdir(parents=True, exist_ok=True)
-        (crate / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+        (crate / "Cargo.toml").write_text("[package]\n")
         self.git("add", str(Path(where) / "Cargo.toml"))
         name = Path(where).name if where != "." else "rootext"
         features: dict[str, list[str]] = (
@@ -185,7 +185,7 @@ class Planted:
     def sql(self, path: str, text: str) -> None:
         """Plant and track one SQL file."""
         (self.root / path).parent.mkdir(parents=True, exist_ok=True)
-        (self.root / path).write_text(text, encoding="utf-8")
+        (self.root / path).write_text(text)
         self.git("add", path)
 
     def document(self) -> None:
@@ -196,7 +196,7 @@ class Planted:
             "packages": self.packages,
         }
         if self.packages:
-            self.metadata.write_text(json.dumps(doc), encoding="utf-8")
+            self.metadata.write_text(json.dumps(doc))
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, task: str) -> None:
         """Stand in the planted repository as the task's `main` meets it."""
@@ -217,7 +217,7 @@ class Planted:
         """
         if not self.log.exists():
             return []
-        return sorted(self.log.read_text(encoding="utf-8").splitlines())
+        return sorted(self.log.read_text().splitlines())
 
     def task(self, task: str) -> subprocess.CompletedProcess[str]:
         """Run one task's own file in the planted repository.
@@ -234,7 +234,6 @@ class Planted:
             env=self.env | {"ORG_FINDINGS": ""} | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -280,12 +279,11 @@ def run(
 def test_the_planted_snapshot_is_one_sqlfluff_reds(planted: Planted) -> None:
     """Precondition: without the skip, the snapshot row would be red."""
     path = planted.root / "snapshot.sql"
-    path.write_text(LAB_SNAPSHOT, encoding="utf-8")
+    path.write_text(LAB_SNAPSHOT)
     done = subprocess.run(
         [real_sqlfluff(), "lint", "--config", str(BELT / "sqlfluff.cfg"), str(path)],
         capture_output=True,
         text=True,
-        check=False,
     )
     same(done.returncode, 1)
     assert "LT05" in done.stdout
@@ -313,10 +311,8 @@ def test_the_fix_task_leaves_the_snapshot_byte_for_byte(planted: Planted) -> Non
     done = planted.task("fix:sql")
     same(done.returncode, 0, done.stderr)
     same(planted.handed(), ["crates/plain/schema.snapshot.sql"])
-    same((planted.root / SNAPSHOT).read_text(encoding="utf-8"), LAB_SNAPSHOT)
-    fixed = (planted.root / "crates/plain/schema.snapshot.sql").read_text(
-        encoding="utf-8"
-    )
+    same((planted.root / SNAPSHOT).read_text(), LAB_SNAPSHOT)
+    fixed = (planted.root / "crates/plain/schema.snapshot.sql").read_text()
     assert fixed != LAB_SNAPSHOT
 
 
@@ -325,7 +321,7 @@ def test_no_sql_is_a_skip(mode: str, planted: Planted) -> None:
     """The task's guard: no SQL tracked (vendor/ is not the repository's)."""
     planted.member("crates/ext", pgrx=True)
     planted.sql("vendor/dep/up.sql", CLEAN_SQL)
-    (planted.root / "untracked.sql").write_text(CLEAN_SQL, encoding="utf-8")
+    (planted.root / "untracked.sql").write_text(CLEAN_SQL)
     done = planted.task(f"{mode}:sql")
     same(
         (done.returncode, done.stdout, done.stderr),
@@ -456,7 +452,7 @@ def test_a_violation_left_by_fix_is_status_0(planted: Planted, run: Run) -> None
     status, _, err = run("fix")
     same(status, 0)
     same(planted.handed(), ["db/up.sql"])
-    same((planted.root / "db/up.sql").read_text(encoding="utf-8"), "SELECT * FROM a;\n")
+    same((planted.root / "db/up.sql").read_text(), "SELECT * FROM a;\n")
     assert "findings above" not in err, err
 
 
@@ -464,9 +460,7 @@ def test_a_config_sqlfluff_refuses_is_its_status(planted: Planted, run: Run) -> 
     """A config naming no dialect is sqlfluff's 2, never read as a finding (#2496)."""
     belt = planted.shims / "belt"
     belt.mkdir()
-    (belt / "sqlfluff.cfg").write_text(
-        "[sqlfluff]\ntemplater = raw\n", encoding="utf-8"
-    )
+    (belt / "sqlfluff.cfg").write_text("[sqlfluff]\ntemplater = raw\n")
     planted.env["ORG_BELT_DIR"] = str(belt)
     planted.sql("db/up.sql", "SELECT 1 FROM a;\n")
     status, _, _ = run("fix")
@@ -486,7 +480,7 @@ def test_sqlfluff_is_handed_the_mode_the_config_and_the_files(
     status, _, err = run(mode)
     same((status, err), (0, ""))
     same(
-        planted.argv.read_text(encoding="utf-8").splitlines(),
+        planted.argv.read_text().splitlines(),
         [
             mode,
             "--config",
@@ -555,7 +549,7 @@ def test_the_input_names_the_keyword_columns(
     same(err.splitlines(), [FINDINGS_ABOVE])
     same(RF04 in out, reads_year, out)
     assert ZONE in out, out
-    config = planted.argv.read_text(encoding="utf-8").splitlines()[2]
+    config = planted.argv.read_text().splitlines()[2]
     same(config == str(BELT / "sqlfluff.cfg"), reads_year, config)
     assert not config.startswith(str(planted.root)), config
 
@@ -629,6 +623,35 @@ def test_wrong_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
         err.splitlines()[-1],
         "belt sql-lint: error: argument mode: invalid choice: 'check'"
         " (choose from 'fix', 'lint')",
+    )
+
+
+def test_usage_names_the_command(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        sql_lint.main(["--help"])
+    same(ended.value.code, 0)
+    same(
+        capfd.readouterr(),
+        (
+            (
+                "usage: belt sql-lint [-h] {fix,lint}\n"
+                "\n"
+                "sqlfluff over the repository's own SQL\n"
+                "\n"
+                "positional arguments:\n"
+                "  {fix,lint}\n"
+                "\n"
+                "options:\n"
+                "  -h, --help  show this help message and exit\n"
+            ),
+            "",
+        ),
     )
 
 

@@ -36,7 +36,6 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -67,14 +66,11 @@ class Reads(Protocol):
         ...
 
 
-@dataclass(frozen=True)
 class Network:
     """The live reads, one method each, so a row can stand them in."""
 
-    gh: str
-    git: str = "git"
-
-    def org_repos(self, owner: str) -> list[str] | None:
+    @staticmethod
+    def org_repos(owner: str) -> list[str] | None:
         """List the org's repositories through gh.
 
         Returns:
@@ -82,7 +78,7 @@ class Network:
 
         """
         done = subprocess.run(
-            [self.gh, "api", f"orgs/{owner}/repos", "--paginate", "--jq", ".[].name"],
+            ["gh", "api", f"orgs/{owner}/repos", "--paginate", "--jq", ".[].name"],
             capture_output=True,
             text=True,
         )
@@ -90,7 +86,8 @@ class Network:
             return None
         return [line for line in done.stdout.splitlines() if line]
 
-    def repo_tags(self, owner: str, repo: str) -> set[str]:
+    @staticmethod
+    def repo_tags(owner: str, repo: str) -> set[str]:
         """List one repository's release tags; a failed listing is none.
 
         Returns:
@@ -99,14 +96,15 @@ class Network:
         """
         url = f"https://github.com/{owner}/{repo}"
         done = subprocess.run(
-            [self.git, "ls-remote", "--tags", url, "v[0-9]*"],
+            ["git", "ls-remote", "--tags", url, "v[0-9]*"],
             capture_output=True,
             text=True,
         )
         found = (TAG_REF.search(line) for line in done.stdout.splitlines())
         return {m.group(1) for m in found if m is not None}
 
-    def run_resolves(self, owner: str, repo: str, run_id: str) -> bool:
+    @staticmethod
+    def run_resolves(owner: str, repo: str, run_id: str) -> bool:
         """Ask the API for one Actions run.
 
         Returns:
@@ -115,7 +113,7 @@ class Network:
         """
         endpoint = f"repos/{owner}/{repo}/actions/runs/{run_id}"
         done = subprocess.run(
-            [self.gh, "api", endpoint, "--jq", ".id"], capture_output=True
+            ["gh", "api", endpoint, "--jq", ".id"], capture_output=True
         )
         return done.returncode == 0
 
@@ -231,11 +229,10 @@ def connect(net: Reads | None) -> tuple[Reads, str] | None:
 
     """
     if net is None:
-        gh = shutil.which("gh")
-        if gh is None:
+        if shutil.which("gh") is None:
             findings.finding("", "gh missing")
         else:
-            net = Network(gh)
+            net = Network()
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
     if not owner:
         findings.finding("", OWNER_UNSET)

@@ -185,9 +185,15 @@ LAUNCHERS = (
 # the suite's run, and `measured` leaves it as it is. An argument that
 # is none of them is a file filter or an option, which `vitest run`
 # takes as it is.
-SUBCOMMANDS = frozenset(
-    {"watch", "dev", "bench", "init", "list", "related", "typecheck"},
-)
+SUBCOMMANDS = frozenset({
+    "watch",
+    "dev",
+    "bench",
+    "init",
+    "list",
+    "related",
+    "typecheck",
+})
 
 
 class RefusedError(Exception):
@@ -282,12 +288,8 @@ def runner(tracked: Sequence[str]) -> str | None:
         return None
     manifest = read_manifest(decoded.load_json(Path("package.json").read_bytes()))
     lockfile = next((name for name in LOCKFILES if name in tracked), None)
-    lock = (
-        Path(lockfile).read_text()
-        if lockfile
-        else ""  # pragma: no mutate -- no vitest in any other text either
-    )
-    if RUNNER.search(lock):
+    lock = Path(lockfile).read_text() if lockfile is not None else None
+    if lock is not None and RUNNER.search(lock):
         found = providers(lock)
         provider = found.pop() if len(found) == 1 else ("both" if found else "none")
         return f"vitest {provider}"

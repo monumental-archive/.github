@@ -68,7 +68,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
-from belt import bestpractices_owner, decoded, findings, identity, tracked, typed_std
+from belt import bestpractices_owner, decoded, findings, identity, tracked
 from belt.typed_std import required
 
 if TYPE_CHECKING:
@@ -98,12 +98,7 @@ def say(line: str) -> None:
     print(f"{TASK}: {line}", flush=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
-        with (
-            Path(summary).open(
-                "a",
-                encoding="utf-8",  # pragma: no mutate -- encoding="utf-8" is the lint-required spelling of the default: in Python 3.15's UTF-8 mode (PEP 686) an absent or None encoding reads UTF-8, and codec names ignore case
-            ) as out
-        ):
+        with Path(summary).open("a") as out:
             out.write(f"- {line}\n")
 
 
@@ -114,11 +109,7 @@ def gh(*args: str) -> str | None:
         What gh printed, or None when it failed.
 
     """
-    done = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
-        [typed_std.on_path("gh"), *args],
-        capture_output=True,
-        check=False,
-    )
+    done = subprocess.run(["gh", *args], capture_output=True)
     if done.returncode != 0:
         return None
     return done.stdout.decode(errors="replace")
@@ -185,11 +176,11 @@ class Answer:
     """One issuer's answer: its status, its body and its cache age."""
 
     code: str
-    body: str
+    body: bytes
     stale: int | None = None
     old: int | None = None
 
-    def heard(self, read: str) -> str:
+    def heard(self, read: str | bytes) -> str:
         """Read the answer under the cache rule.
 
         `read` is what the leg read from the answer; a leg whose
@@ -213,14 +204,11 @@ class Answer:
         """Decode the body as a JSON object.
 
         Returns:
-            The object, or an empty one when the body is not one.
+            The object. A body that is no JSON object propagates the
+            loader's UndecodableError, which says why.
 
         """
-        try:
-            value = decoded.load_json(self.body)
-        except decoded.UndecodableError:
-            return {}
-        return value if decoded.is_object(value) else {}
+        return decoded.as_object(decoded.load_json(self.body), "the answer")
 
 
 def ask(agent: str, *args: str) -> Answer:
@@ -235,7 +223,7 @@ def ask(agent: str, *args: str) -> Answer:
 
     """
     command = [
-        typed_std.on_path("curl"),
+        "curl",
         "-s",
         "--retry",
         "3",
@@ -249,19 +237,17 @@ def ask(agent: str, *args: str) -> Answer:
     ]
     with tempfile.NamedTemporaryFile(suffix=".headers") as dump:
         try:
-            done = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
+            done = subprocess.run(
                 [*command, "-D", dump.name, "-w", "\n%{http_code}", *args],
                 capture_output=True,
-                check=False,
             )
         except OSError:
-            return Answer(code="", body="")
+            return Answer(code="", body=b"")
         headers = Path(dump.name).read_bytes().decode(errors="replace")
-    out = done.stdout.decode(errors="replace")
-    body, _, code = out.rpartition("\n")
+    body, _, code = done.stdout.rpartition(b"\n")
     stale, age = cache_age(headers)
     old = age if age is not None and age > AUDIT_WEEK else None
-    return Answer(code=code, body=body, stale=stale, old=old)
+    return Answer(code=code.decode(errors="replace"), body=body, stale=stale, old=old)
 
 
 def scalar(value: object) -> str:
@@ -469,6 +455,26 @@ class Walk:
             " question unanswered, not an absence",
         )
 
+    def document(self, repo: str, leg: str, answer: Answer) -> dict[str, object] | None:
+        """Read an issuer's JSON object, or say why the issuer's answer is none.
+
+        An answer that is no JSON object is the issuer's only when it
+        heard 200 with a body: an error page or an expired cache says
+        nothing to read, and the leg judges it by its status.
+
+        Returns:
+            The object; empty when the answer is not the issuer's; None
+            after a finding naming the loader's reason.
+
+        """
+        try:
+            return answer.json()
+        except decoded.UndecodableError as err:
+            if answer.heard(answer.body) != "200":
+                return {}
+            self.fail(repo, f"{leg}: the issuer's answer could not be read: {err}")
+            return None
+
     def ask(self, *args: str) -> Answer:
         """Ask an issuer as this walk's identified client.
 
@@ -485,13 +491,7 @@ class Walk:
             The floor as the file writes it, empty when it has none.
 
         """
-        for line in (
-            Path(self.floors)
-            .read_text(
-                encoding="utf-8",  # pragma: no mutate -- encoding="utf-8" is the lint-required spelling of the default: in Python 3.15's UTF-8 mode (PEP 686) an absent or None encoding reads UTF-8, and codec names ignore case
-            )
-            .splitlines()
-        ):
+        for line in Path(self.floors).read_text().splitlines():
             fields = line.split()
             if fields and fields[0] == repo:
                 return fields[1] if len(fields) > 1 else ""
@@ -626,7 +626,9 @@ class Walk:
         The shield is the project's own API path with `/badge` added.
         """
         answer = self.ask(url.removesuffix("/badge"))
-        document = answer.json()
+        document = self.document(repo, "scorecard", answer)
+        if document is None:
+            return
         score = scalar(document.get("score"))
         # The result dates itself; printed, never judged here (#1649).
         dated = scalar(document.get("date")).partition("T")[0]
@@ -692,6 +694,7 @@ class Walk:
         if owned is not None:
             self.fail(repo, f"{leg}: {owned}")
             return None
+        # The verdict read the body as a project object: it decodes.
         return ident, answer.json()
 
     def _best_practices(
@@ -738,7 +741,10 @@ class Walk:
         """Judge a REUSE shield by the project's registered status."""
         project = url.removeprefix("https://api.reuse.software/badge/")
         answer = self.ask(f"https://api.reuse.software/status/{project}")
-        status = scalar(answer.json().get("status"))
+        document = self.document(repo, "reuse", answer)
+        if document is None:
+            return
+        status = scalar(document.get("status"))
         heard = answer.heard(answer.code)
         if heard == "200":
             if status != "compliant":
@@ -763,7 +769,9 @@ class Walk:
         doc = doc.replace("%3A", ":").replace("%2F", "/")
         answer = self.ask(doc)
         heard = answer.heard(answer.body)
-        document = answer.json()
+        document = self.document(repo, "level-shield", answer)
+        if document is None:
+            return
         if heard == "absent":
             self.fail(
                 repo,
@@ -962,7 +970,9 @@ class Walk:
         at = head.rpartition("\t")[2]
         now = int(time.time())
         answer = self.ask(f"{self.codecov_api}/{name}/branches/{branch}")
-        document = answer.json()
+        document = self.document(repo, "codecov", answer)
+        if document is None:
+            return
         covered = scalar(path_of(document, "head_commit", "totals", "coverage"))
         commit = scalar(path_of(document, "head_commit", "commitid"))
         heard = answer.heard(covered)
@@ -1105,17 +1115,9 @@ def walk(owner: str) -> int:
         agent=f"{owner}/.github {TASK} (https://github.com/{owner}/.github)",
         fresh=f"fresh={int(time.time())}",
     )
-    listing = subprocess.run(  # pragma: no mutate -- check=False, two lines down, is the lint-required spelling of the default: an absent or None check never raises
-        [
-            typed_std.on_path("gh"),
-            "api",
-            f"orgs/{owner}/repos",
-            "--paginate",
-            "--jq",
-            ".[].name",
-        ],
+    listing = subprocess.run(
+        ["gh", "api", f"orgs/{owner}/repos", "--paginate", "--jq", ".[].name"],
         stdout=subprocess.PIPE,
-        check=False,
     )
     if listing.returncode != 0:
         return listing.returncode

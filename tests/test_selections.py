@@ -15,6 +15,7 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
 import os
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -55,7 +56,7 @@ def plant(tree: Path, files: dict[str, str], track: support.Track) -> None:
     for name, text in files.items():
         path = tree / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
     track(tree)
 
 
@@ -169,6 +170,24 @@ def test_a_usage_error_exits_2(
         selections.main(argv)
     assert exited.value.code == USAGE
     assert f"belt selections: error: {error}" in capfd.readouterr().err
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as exited:
+        selections.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (exited.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt selections [-h] SELECTION [SELECTION ...]",
+        "",
+        "Print the tracked files each selection names, NUL-separated",
+    ]
 
 
 # Each kind's files on one tree: the paths a kind selects, and beside

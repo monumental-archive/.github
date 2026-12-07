@@ -33,8 +33,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 BELT = support.MISE
-BASH = support.tool("bash")
-GIT = support.tool("git")
 # The belt's audit tasks the planted config names, both the real belt's.
 BELT_AUDITS = ("audit:fuzz", "audit:mutants")
 CANON = "monumental-archive/.github/.github/workflows"
@@ -72,7 +70,7 @@ class Scheduled:
     def workflow(self, name: str, task: str) -> None:
         """Plant a workflow whose one step runs one audit task."""
         (self.tree / ".github" / "workflows" / name).write_text(
-            f"jobs:\n  a:\n    steps:\n      - run: mise run audit:{task}\n",
+            f"jobs:\n  a:\n    steps:\n      - run: mise run audit:{task}\n"
         )
 
     def run_lint(
@@ -86,7 +84,7 @@ class Scheduled:
         """
         self.track_tree(self.tree)
         if untracked:
-            rm = [GIT, "rm", "-q", "--cached", "--", *untracked]
+            rm = ["git", "rm", "-q", "--cached", "--", *untracked]
             subprocess.run(rm, cwd=self.tree, env=self.env, check=True)
         as_mise = self.task_run("lint:audit-scheduled")
         return subprocess.run(
@@ -190,12 +188,12 @@ class OwnTasks:
             ORG_PYTHON=sys.executable,
         )
         self.env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
-        subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)
 
     def caller(self, name: str, callee: str) -> None:
         """Plant a stub whose one job calls a canon workflow by pin."""
         (self.tree / ".github" / "workflows" / name).write_text(
-            f"jobs:\n  a:\n    uses: {CANON}/{callee}@{PIN}\n",
+            f"jobs:\n  a:\n    uses: {CANON}/{callee}@{PIN}\n"
         )
 
     def run_lint(

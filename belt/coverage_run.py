@@ -60,7 +60,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from belt import cargo_workspace, coverage_owner, findings, gate_cache_key
+from belt import cargo_workspace, coverage_owner, decoded, findings, gate_cache_key
 
 # What the Rust environment asks cargo, after its workspace.
 SHOW_ENV = ("cargo", "llvm-cov", "show-env", "--sh")
@@ -102,6 +102,19 @@ def exports(text: str) -> dict[str, str]:
     return found
 
 
+def refused(label: str, message: str) -> None:
+    """Say a finding as the task named `label`, whatever task is running."""
+    named = os.environ.get("MISE_TASK_NAME")
+    os.environ["MISE_TASK_NAME"] = label
+    try:
+        findings.finding("", message)
+    finally:
+        if named is None:
+            del os.environ["MISE_TASK_NAME"]
+        else:
+            os.environ["MISE_TASK_NAME"] = named
+
+
 def rust_env(label: str) -> dict[str, str]:
     """Derive the Rust measurement's environment, in the order it needs.
 
@@ -117,22 +130,18 @@ def rust_env(label: str) -> dict[str, str]:
     except OSError as err:
         sys.stderr.write(f"cargo: {err}\n")
         raise RustEnvError from err
-    found = document.get("target_directory")
-    target = found if isinstance(found, str) else ""
+    try:
+        target = decoded.as_str(
+            document.get("target_directory"), "cargo metadata's target_directory"
+        )
+    except decoded.UndecodableError as err:
+        refused(label, str(err))
+        raise RustEnvError from err
     if not target:
-        named = os.environ.get("MISE_TASK_NAME")
-        os.environ["MISE_TASK_NAME"] = label
-        try:
-            findings.finding(
-                "",
-                "cargo metadata named no target_directory — nowhere to measure"
-                " Rust into",
-            )
-        finally:
-            if named is None:
-                del os.environ["MISE_TASK_NAME"]
-            else:
-                os.environ["MISE_TASK_NAME"] = named
+        refused(
+            label,
+            "cargo metadata named no target_directory — nowhere to measure Rust into",
+        )
         raise RustEnvError
     try:
         compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())

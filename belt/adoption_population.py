@@ -185,7 +185,7 @@ def reconciled(doc: dict[str, object], key: str) -> list[str]:
     return names
 
 
-def load(text: str) -> Population:
+def load(document: bytes) -> Population:
     """Read stele's population document.
 
     A roster the listing disagrees with prints no members and names
@@ -202,7 +202,7 @@ def load(text: str) -> Population:
 
     """
     try:
-        doc = decoded.load_json(text)
+        doc = decoded.load_json(document)
     except decoded.UndecodableError as exc:
         msg = f"population document is not JSON — {exc}"
         raise RefusalError(msg) from exc

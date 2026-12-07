@@ -448,7 +448,7 @@ def check(path: Path, *, fmt: bool, lint: bool, source_path: Path) -> list[str]:
             out += unfollowed(path, run, src)
             out += [
                 f"{path}:{place(run, line - 1)}: {DISABLE}"
-                for line in disables(src, "run.bash")
+                for line in disables(src.encode(), "run.bash")
             ]
         if fmt:
             finding = unformatted(path, run)
@@ -1110,7 +1110,7 @@ def scan(source: str) -> Scanned:
     """
     out: list[str] = []
     comments: list[int] = []
-    quote = ""  # pragma: no mutate -- None is falsy too; compared once set
+    quote: str | None = None
     comment = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     chars = enumerate(source)
     for index, char in chars:
@@ -1119,13 +1119,13 @@ def scan(source: str) -> Scanned:
             out.append(char)
         elif comment:
             out.append(" ")
-        elif quote:
+        elif quote is not None:
             # A backslash escapes inside "…" and is literal inside '…'.
             if quote == '"' and char == "\\" and index + 1 < len(source):
                 out.append(" ")
                 next(chars)
             elif char == quote:
-                quote = ""  # pragma: no mutate -- None is falsy too; compared once set
+                quote = None
             out.append(" ")
         elif char in {"'", '"'}:
             quote = char

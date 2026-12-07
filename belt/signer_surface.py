@@ -37,14 +37,12 @@ SURFACE = "security/signing-surface.toml"
 # of its line, closed by the case statement's `)`.
 ARM = re.compile(r"^\s+(https://[^)]+)\)", re.MULTILINE)
 
-GH = shutil.which("gh")
-
 
 class SurfaceError(Exception):
     """An input cannot be read; the text says which and why."""
 
 
-def gh_raw(gh: str, workflow: str) -> str:
+def gh_raw(workflow: str) -> str:
     """Read the signer's workflow file, raw, through `gh api`.
 
     Returns:
@@ -54,10 +52,12 @@ def gh_raw(gh: str, workflow: str) -> str:
         SurfaceError: gh could not read it.
 
     """
-    repo, _, path = workflow.partition("/.github/")
+    # The last `/.github/` is the workflow's: a repository named `.github`
+    # holds its workflows at `<owner>/.github/.github/workflows/`.
+    repo, _, path = workflow.rpartition("/.github/")
     result = subprocess.run(
         [
-            gh,
+            "gh",
             "api",
             f"repos/{repo}/contents/.github/{path}",
             "-H",
@@ -65,7 +65,6 @@ def gh_raw(gh: str, workflow: str) -> str:
         ],
         capture_output=True,
         text=True,
-        check=False,
     )
     if result.returncode != 0:
         msg = "could not read the signer's sign.yml — no comparison was made"
@@ -120,7 +119,7 @@ def disagreements(live: set[str], rows: list[tuple[str, str]]) -> list[str]:
     for t, caller in rows:
         if not tracked.has(caller):
             fail.append(f"declared caller does not exist: {caller} (for {t})")
-        elif f"predicate-type: {t}" not in Path(caller).read_text(encoding="utf-8"):
+        elif f"predicate-type: {t}" not in Path(caller).read_text():
             fail.append(
                 f"declared caller {caller} does not request {t} — dead capability"
             )
@@ -159,7 +158,8 @@ def judge() -> int:
             rows = declared(Path(SURFACE).read_bytes())
         except decoded.UndecodableError as err:
             findings.finding("", str(err))
-    if GH is None:
+    gh = shutil.which("gh")
+    if gh is None:
         findings.finding("", "gh missing")
     live: set[str] | None = None
     try:
@@ -167,9 +167,9 @@ def judge() -> int:
     except identity.IdentityError as err:
         findings.finding("", str(err))
     else:
-        if GH is not None:
+        if gh is not None:
             try:
-                live = allowlist(gh_raw(GH, workflow))
+                live = allowlist(gh_raw(workflow))
             except SurfaceError as err:
                 findings.finding("", str(err))
     if rows is None or live is None:

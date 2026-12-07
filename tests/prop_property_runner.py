@@ -1,15 +1,13 @@
-"""belt.testing.property_runner and its plugin, as properties (#1696, #2177).
+"""belt.testing.property_runner, as properties (#1696, #2177).
 
-The example rows over the runner, its stand-in pytest and the real
-plugin are `test_python_properties.py`'s; these are the properties.
+The example rows over the runner and its stand-in pytest are
+`test_property_runner.py`'s; these are the properties.
 
 - Refusal (R): any argument list that names no profile and a file is
   a usage error, exit 2, never a traceback.
 - Invariance (V): for any n, the shards 1/n to n/n partition the files:
   every file in exactly one, whatever order the files were listed in
   (#1631); a named shard runs in one process.
-- Invariance (V): the plugin refuses exactly the files that hold no
-  Hypothesis test, and exactly the tests that restate a bound.
 """
 
 from __future__ import annotations
@@ -21,11 +19,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from hypothesis import example, settings
+from hypothesis import example
 from hypothesis import strategies as st
 
 from belt import findings
-from belt.testing import property_profiles, property_runner
+from belt.testing import property_runner
 from belt.testing.typed_hypothesis import given
 from tests import support
 
@@ -34,24 +32,6 @@ if TYPE_CHECKING:
 
 GATE = "test:python-properties"
 AUDIT = "audit:python-properties"
-
-
-# The three tests a property file can hold, as the plugin is handed them.
-@given(st.integers())
-def holds(n: int) -> None:
-    """Hold for any integer, as a property file's Hypothesis test does."""
-    assert 2 * n % 2 == 0
-
-
-def plain() -> None:
-    """Draw nothing: the test that is no Hypothesis test."""
-
-
-@settings(max_examples=3)
-@given(st.integers())
-def bounded(n: int) -> None:
-    """Restate one of the profile's bounds, as a file may not."""
-    assert isinstance(n, int)
 
 
 def said(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -225,58 +205,3 @@ def test_a_malformed_shard_is_refused_by_name(spec: str) -> None:
         assert lines == [f"ORG_SHARD={spec!r} is not a shard (k/n, 1 <= k <= n)"]
     else:
         assert (status, lines) == (0, [])
-
-
-SHAPES = {"holds": holds, "plain": plain, "bounded": bounded}
-
-
-# The plugin's judgment of what was collected.
-@given(
-    st.lists(
-        st.tuples(
-            st.sampled_from(["a.py", "b.py", "c.py"]),
-            st.sampled_from(sorted(SHAPES)),
-        ),
-        max_size=8,
-    )
-)
-def test_exactly_the_files_and_tests_that_break_the_rules(
-    collected: list[tuple[str, str]],
-) -> None:
-    """V: each file with no property, then each test restating a bound."""
-    items = [
-        (path, f"{path}::{shape}{i}", SHAPES[shape])
-        for i, (path, shape) in enumerate(collected)
-    ]
-    # The profile the shapes were decorated under, as a property
-    # file's tests are under the profile its run loaded first.
-    got = property_profiles.refusals(items, settings())
-    bare = []
-    for path, _, _ in items:
-        if path not in bare and not any(
-            p == path and s != "plain" for p, s in collected
-        ):
-            bare.append(path)
-    want = [f"{path}: holds no Hypothesis test (no @given)" for path in bare] + [
-        f"{nodeid} sets its own bounds (max_examples=3); the belt's profile owns them"
-        for nodeid, (_, shape) in zip((i[1] for i in items), collected, strict=True)
-        if shape == "bounded"
-    ]
-    assert got == want
-
-
-def test_the_profiles_hold_the_four_bounds() -> None:
-    """Gate derandomised and bounded, audit larger; no database or deadline."""
-    gate, audit = settings.get_profile("gate"), settings.get_profile("audit")
-    assert property_profiles.bounds(gate) == {
-        "max_examples": property_profiles.GATE_EXAMPLES,
-        "derandomize": True,
-        "database": None,
-        "deadline": None,
-    }
-    assert property_profiles.bounds(audit) == {
-        "max_examples": property_profiles.AUDIT_EXAMPLES,
-        "derandomize": False,
-        "database": None,
-        "deadline": None,
-    }

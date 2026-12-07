@@ -312,7 +312,6 @@ class PreviousRelease:
         bindir = self.root / "bin"
         bindir.mkdir()
         stub(bindir, "gh", GH_STUB)
-        self.gh = bindir / "gh"
         self.sql = self.root / self.CRATE / "sql"
         self.sql.mkdir(parents=True)
         self.log = self.root / "gh.log"
@@ -339,12 +338,9 @@ class PreviousRelease:
     def enter(self, monkeypatch: pytest.MonkeyPatch, **stubs: str) -> None:
         """Stand in the row's directory as a step meets the helper.
 
-        The helper resolves `gh` on PATH once, at import, so the step is
-        given the stub it would have found first on its PATH. `stubs`
-        set what the stub answers, beside the row's own.
+        `stubs` set what the stub answers, beside the row's own.
 
         """
-        monkeypatch.setattr(previous_release, "GH", str(self.gh))
         answers = {f"STUB_{k.upper()}": v for k, v in stubs.items()}
         for name, value in self.make_env(**(self.env | answers)).items():
             monkeypatch.setenv(name, value)
@@ -633,7 +629,7 @@ def test_a_corrupt_tarball_is_red(
 
 
 class OnePredecessor(PreviousRelease):
-    """The function and the two build sites, from edtf's captures."""
+    """The guard and the fetch, over edtf's captures."""
 
     CRATE = "crates/edtf-postgres"
 
@@ -643,17 +639,6 @@ class OnePredecessor(PreviousRelease):
         self.env["STUB_LATEST"] = latest
         names = (TESTDATA / f"edtf-sql-{sql_at}.txt").read_text().split()
         self.graph(*names, *extra)
-
-    def predecessor(self, version: str) -> list[str]:
-        """Ask for edtf_postgres's predecessor of `version`.
-
-        Returns:
-            The helper's arguments.
-
-        """
-        control = f"{self.CRATE}/edtf_postgres.control"
-        args = ["predecessor", "--repo", "acme/demo", "--version", version]
-        return [*args, "--control", control]
 
 
 @fixture
@@ -665,63 +650,6 @@ def one_predecessor(tmp_path: Path, env: support.Env) -> OnePredecessor:
 
     """
     return OnePredecessor(tmp_path, env=env)
-
-
-def test_an_imported_tag_scheme_yields_the_published_predecessor(
-    one_predecessor: OnePredecessor,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """At import, 1.2.3 sits on `edtf-postgres-v1.2.3` (main: none)."""
-    one_predecessor.edtf("edtf-releases.json", "v1.2.3", "edtf-postgres-v1.2.3")
-    one_predecessor.enter(monkeypatch)
-    status = previous_release.main(one_predecessor.predecessor("1.3.0"))
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out == "1.2.3\tedtf-postgres-v1.2.3\n"
-
-
-def test_a_burned_head_yields_the_next_installable_version(
-    one_predecessor: OnePredecessor,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """At v1.3.1 the graph's next head, 1.3.0, burned: 1.2.3 it is."""
-    one_predecessor.edtf("edtf-releases.json", "v1.3.1", "edtf-postgres-v1.2.3")
-    one_predecessor.enter(monkeypatch)
-    status = previous_release.main(one_predecessor.predecessor("1.3.1"))
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out == "1.2.3\tedtf-postgres-v1.2.3\n"
-
-
-def test_an_older_release_marked_latest_yields_the_newest(
-    one_predecessor: OnePredecessor,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A maintenance release v1.3.4 published last: 1.3.5 is still newest."""
-    one_predecessor.edtf("edtf-releases-v1.3.5.json", "v1.3.5", "v1.3.4")
-    one_predecessor.enter(monkeypatch)
-    status = previous_release.main(one_predecessor.predecessor("1.3.6"))
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert out == "1.3.5\tv1.3.5\n"
-
-
-def test_an_empty_graph_yields_nothing(
-    one_predecessor: OnePredecessor,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """No upgrade script at all: first publish, whatever is published."""
-    one_predecessor.env["STUB_LISTING"] = str(TESTDATA / "edtf-releases-v1.3.5.json")
-    one_predecessor.graph("README.md")
-    one_predecessor.enter(monkeypatch)
-    status = previous_release.main(one_predecessor.predecessor("1.3.6"))
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert not out
 
 
 def test_the_guard_refuses_from_the_imported_predecessor(
@@ -823,17 +751,6 @@ class OlderLine(PreviousRelease):
         )
         self.graph("demo_ext--1.2.3--1.2.4.sql", "demo_ext--1.2.4--1.3.0.sql")
 
-    def predecessor(self, version: str) -> list[str]:
-        """Ask for demo_ext's predecessor of `version`.
-
-        Returns:
-            The helper's arguments.
-
-        """
-        control = f"{self.CRATE}/demo_ext.control"
-        args = ["predecessor", "--repo", "acme/demo", "--version", version]
-        return [*args, "--control", control]
-
 
 @fixture
 def older_line(tmp_path: Path, env: support.Env) -> OlderLine:
@@ -844,28 +761,6 @@ def older_line(tmp_path: Path, env: support.Env) -> OlderLine:
 
     """
     return OlderLine(tmp_path, env=env)
-
-
-@pytest.mark.parametrize(
-    ("version", "want"),
-    [
-        ("1.2.5", "1.2.4\tv1.2.4\n"),
-        ("1.3.1", "1.3.0\tv1.3.0\n"),
-    ],
-)
-def test_each_line_yields_its_own_predecessor(
-    older_line: OlderLine,
-    version: str,
-    want: str,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """1.2.5 comes from 1.2.4 on v1.2.4; 1.3.1 from 1.3.0 on v1.3.0."""
-    older_line.enter(monkeypatch)
-    status = previous_release.main(older_line.predecessor(version))
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert want == out
 
 
 def test_the_record_names_what_the_forge_carries(

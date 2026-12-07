@@ -17,15 +17,12 @@ from pathlib import Path
 
 from belt import bestpractices_owner as owner
 from belt import decoded
-from tests import support
-
-HERE = support.MISE
 
 DB = decoded.as_object(
     decoded.load_json(
         (
             Path(__file__).resolve().parent / "testdata" / "bestpractices-13998.json"
-        ).read_text()
+        ).read_bytes()
     ),
     "project 13998's entry",
 )
@@ -33,7 +30,7 @@ CANON = decoded.as_object(
     decoded.load_json(
         (
             Path(__file__).resolve().parent / "testdata" / "bestpractices-14058.json"
-        ).read_text()
+        ).read_bytes()
     ),
     "project 14058's entry",
 )
@@ -53,13 +50,13 @@ def entry(repo_url: str) -> dict[str, object]:
 
 
 def judged(doc: object, wearer: str) -> str | None:
-    """Judge one answer, as JSON text, as the leg hands it over.
+    """Judge one answer, as JSON bytes, as the leg hands it over.
 
     Returns:
         The verdict.
 
     """
-    return owner.verdict(json.dumps(doc), wearer)
+    return owner.verdict(json.dumps(doc).encode(), wearer)
 
 
 # The two entries as the issuer serves them.
@@ -128,8 +125,8 @@ def test_a_non_object_answer_is_red() -> None:
 
 
 def test_an_answer_that_is_not_json_is_red() -> None:
-    """Text that does not decode is named, never a traceback."""
-    said = owner.verdict("{", CANON_WEARER)
+    """An answer that does not decode is named, never a traceback."""
+    said = owner.verdict(b"{", CANON_WEARER)
     assert said is not None
     assert said.startswith("the issuer's answer is not JSON: ")
 
