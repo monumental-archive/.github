@@ -2,10 +2,11 @@
 
 The properties of `test_decoded.py`'s rows:
 
-- Totality (T): `load_json` and `load_toml` of any bytes and any text
-  return a value or raise `UndecodableError`, and nothing else.
-- Round trip (R): `load_json(json.dumps(v))` is `v` for any finite JSON
-  value with unique keys, which is everything the canon writes.
+- Totality (T): `load_json` and `load_toml` of any bytes return a
+  value or raise `UndecodableError`, and nothing else.
+- Round trip (R): `load_json(json.dumps(v).encode())` is `v` for any
+  finite JSON value with unique keys, which is everything the canon
+  writes.
 - Depth (D): nesting up to MAX_DEPTH decodes and deeper is refused by
   the bound, whatever the interpreter's stack, arrays and objects alike.
 
@@ -52,11 +53,11 @@ VALUE: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=20)
 SAMPLE: dict[str, object] = {"a": [1, 2.5, None, "x"], "b": {"": True}}
 
 # The loaders, each judged the same way.
-Loader = Callable[[str | bytes], object]
+Loader = Callable[[bytes], object]
 LOADERS: tuple[Loader, ...] = (decoded.load_json, decoded.load_toml)
 
 
-def answers(load: Loader, source: str | bytes) -> bool:
+def answers(load: Loader, source: bytes) -> bool:
     """Load source; a value or the one refusal is an answer.
 
     Returns:
@@ -77,17 +78,10 @@ def answers(load: Loader, source: str | bytes) -> bool:
 @example(b"[NaN]")
 @example(b"[1e999]")
 @example(b"[" * 100_000)
+@example(b"a = " + b"[" * 10_000 + b"]" * 10_000)
+@example(b"1" * 5_000)
 def test_any_bytes(source: bytes) -> None:
     """Both loaders answer any bytes."""
-    for load in LOADERS:
-        assert answers(load, source)
-
-
-@given(st.text())
-@example("a = " + "[" * 10_000 + "]" * 10_000)
-@example("1" * 5_000)
-def test_any_text(source: str) -> None:
-    """Both loaders answer any text."""
     for load in LOADERS:
         assert answers(load, source)
 
@@ -97,7 +91,6 @@ def test_any_text(source: str) -> None:
 @example(SAMPLE)
 def test_dumps_then_load(value: object) -> None:
     """Every finite value with unique keys survives the trip."""
-    assert value == decoded.load_json(json.dumps(value))
     assert value == decoded.load_json(json.dumps(value).encode())
 
 

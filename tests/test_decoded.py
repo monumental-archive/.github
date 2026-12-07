@@ -145,11 +145,22 @@ def refused(source: bytes) -> str:
 
 
 def test_a_document_decodes() -> None:
-    """Strict JSON in, the same value out, from text or bytes."""
-    text = '{"a": [1, 2.5, "x", true, null], "b": {}}'
+    """Strict JSON in, the same value out."""
+    source = b'{"a": [1, 2.5, "x", true, null], "b": {}}'
     want = {"a": [1, 2.5, "x", True, None], "b": {}}
-    assert want == decoded.load_json(text)
-    assert want == decoded.load_json(text.encode())
+    assert want == decoded.load_json(source)
+
+
+@pytest.mark.parametrize(
+    ("load", "source"), [(decoded.load_json, "{}"), (decoded.load_toml, "")]
+)
+def test_the_loaders_take_bytes_alone(
+    load: Callable[[str], object], source: str
+) -> None:
+    """Text is refused: the loader alone turns bytes into text (#1676)."""
+    with pytest.raises(AttributeError, match="decode"):
+        load(source)
+    assert decoded.load_json(b"{}") == {}
 
 
 def test_a_duplicate_key_is_refused() -> None:
