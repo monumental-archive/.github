@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, deny_audit, rust_workspaces, stele_findings
+from belt import decoded, deny_audit, rust_workspaces
 from belt import deny_advisories as da
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -384,7 +384,6 @@ class AuditDeny:
         for name, value in env.items():
             self.monkeypatch.setenv(name, value)
         self.monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bin / "cargo"))
-        self.monkeypatch.setattr(stele_findings, "STELE", str(self.bin / "stele"))
         self.capfd.readouterr()
         status = deny_audit.main([])
         out, err = self.capfd.readouterr()

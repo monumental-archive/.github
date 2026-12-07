@@ -146,74 +146,81 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
 from belt import cargo_workspace, decoded, findings, workflow_command
-
-
-class ToolFailedError(Exception):
-    """A tool run failed; its own output already said why."""
-
-    def __init__(self, status: int) -> None:
-        """Keep the tool's exit status, which the step exits with."""
-        super().__init__(status)
-        self.status = status
 
 
 class RefusedError(Exception):
     """A refusal; the message is the finding."""
 
 
-def run(argv: list[str]) -> str:
-    """Run a tool, its stderr to the step's log.
+class Package(NamedTuple):
+    """A workspace member, and the bin targets it ships."""
+
+    name: str
+    bins: list[str]
+
+
+class Inventory(NamedTuple):
+    """The inventory plan a caller asked for."""
+
+    klass: str
+    prefix: str
+    suffix: str | None
+
+
+def member(value: object, where: str) -> Package:
+    """Read one package of cargo's metadata, `where` naming it.
+
+    A package or field that is not the shape cargo prints is the
+    reader's refusal, naming it.
 
     Returns:
-        Its stdout.
-
-    Raises:
-        ToolFailedError: it exited non-zero.
+        Its name, and each target whose kinds include `bin`.
 
     """
-    done = subprocess.run(
-        argv,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    if done.returncode != 0:
-        raise ToolFailedError(done.returncode)
-    return done.stdout
+    package = decoded.as_object(value, where)
+    bins = []
+    for i, t in enumerate(decoded.as_array(package.get("targets"), f"{where}.targets")):
+        target = decoded.as_object(t, f"{where}.targets[{i}]")
+        if "bin" in decoded.as_array(target.get("kind"), f"{where}.targets[{i}].kind"):
+            bins.append(
+                decoded.as_str(target.get("name"), f"{where}.targets[{i}].name")
+            )
+    return Package(decoded.as_str(package.get("name"), f"{where}.name"), bins)
 
 
-def build(argv: list[str], env: dict[str, str]) -> None:
-    """Run a build tool, its output straight to the step's log.
-
-    Raises:
-        ToolFailedError: it exited non-zero.
-
-    """
-    done = subprocess.run(argv, env=env)
-    if done.returncode != 0:
-        raise ToolFailedError(done.returncode)
-
-
-def packages() -> list[dict[str, object]]:
+def packages() -> list[Package]:
     """Read the workspace's packages from cargo's metadata.
 
-    A read that fails ends the step at the launcher (#2444).
+    A cargo that fails, or prints what is not a JSON object, ends the
+    step at the launcher (#2444).
 
     Returns:
-        Each package's object, as cargo lists them.
+        Each package, as cargo lists them.
+
+    Raises:
+        RefusedError: the metadata is not the shape cargo prints, by
+            the reader's reason (#1676).
 
     """
-    document = decoded.as_object(cargo_workspace.workspace("cargo"), "cargo metadata")
-    return [
-        decoded.as_object(p, f"packages[{i}]")
-        for i, p in enumerate(decoded.as_array(document.get("packages"), "packages"))
-    ]
+    document = cargo_workspace.workspace("cargo")
+    try:
+        return [
+            member(p, f"packages[{i}]")
+            for i, p in enumerate(
+                decoded.as_array(document.get("packages"), "packages")
+            )
+        ]
+    except decoded.UndecodableError as err:
+        msg = f"cargo metadata: {err}"
+        raise RefusedError(msg) from err
 
 
 def scope(
-    every: list[dict[str, object]], package: str, exclude: str
-) -> tuple[list[str], list[dict[str, object]]]:
+    every: list[Package], package: str | None, exclude: str
+) -> tuple[list[str], list[Package]]:
     """Name the build's scope as cargo flags and as the packages it covers.
 
     Returns:
@@ -221,30 +228,15 @@ def scope(
 
     """
     if package:
-        return ["--package", package], [p for p in every if p.get("name") == package]
+        return ["--package", package], [p for p in every if p.name == package]
     flags = ["--workspace"]
     members = [m for m in exclude.replace(" ", "").split(",") if m]
     for m in members:
         flags += ["--exclude", m]
-    return flags, [p for p in every if p.get("name") not in members]
+    return flags, [p for p in every if p.name not in members]
 
 
-def bins(package: dict[str, object]) -> list[str]:
-    """Name a package's bin targets.
-
-    Returns:
-        Each target whose kinds include `bin`.
-
-    """
-    named = []
-    for i, t in enumerate(decoded.as_array(package.get("targets"), "targets")):
-        target = decoded.as_object(t, f"targets[{i}]")
-        if "bin" in decoded.as_array(target.get("kind"), "kind"):
-            named.append(decoded.as_str(target.get("name"), "name"))
-    return named
-
-
-def stage(covered: list[dict[str, object]], target: str, stage_dir: Path) -> int:
+def stage(covered: list[Package], target: str, stage_dir: Path) -> int:
     """Copy every bin in scope into the stage, mode 0755.
 
     Returns:
@@ -254,7 +246,7 @@ def stage(covered: list[dict[str, object]], target: str, stage_dir: Path) -> int
         RefusedError: nothing to ship, or a binary was not produced.
 
     """
-    names = sorted({b for p in covered for b in bins(p)})
+    names = sorted({b for p in covered for b in p.bins})
     if not names:
         msg = "no bin targets in scope — nothing to ship"
         raise RefusedError(msg)
@@ -269,8 +261,29 @@ def stage(covered: list[dict[str, object]], target: str, stage_dir: Path) -> int
     return len(names)
 
 
+def inventory(environ: dict[str, str]) -> Inventory | None:
+    """Read the inventory plan the caller asked for.
+
+    Returns:
+        The plan's class and document naming; None when PLAN_CLASS is
+        empty, as on the repro legs, which prove bytes.
+
+    Raises:
+        RefusedError: a class with no document prefix.
+
+    """
+    klass = environ.get("PLAN_CLASS")
+    if not klass:
+        return None
+    prefix = environ.get("PLAN_DOC_PREFIX")
+    if not prefix:
+        msg = "PLAN_CLASS is set but PLAN_DOC_PREFIX is not — a plan names a document"
+        raise RefusedError(msg)
+    return Inventory(klass, prefix, environ.get("PLAN_ARTIFACT_SUFFIX"))
+
+
 def plan(
-    covered: list[dict[str, object]], klass: str, prefix: str, suffix: str
+    covered: list[Package], asked: Inventory
 ) -> tuple[list[dict[str, object]], list[str]]:
     """Map each package in scope that ships a bin to its inventory document.
 
@@ -279,21 +292,18 @@ def plan(
         line for each.
 
     """
-    shipping = sorted({
-        decoded.as_str(p.get("name"), "name") for p in covered if bins(p)
-    })
     entries: list[dict[str, object]] = []
     notices = []
-    for name in shipping:
+    for name in sorted({p.name for p in covered if p.bins}):
         entry: dict[str, object] = {
-            "class": klass,
-            "doc": prefix + name,
+            "class": asked.klass,
+            "doc": asked.prefix + name,
             "params": {"cargoPackage": name},
         }
-        if suffix:
-            entry["artifact"] = name + suffix
+        if asked.suffix:
+            entry["artifact"] = name + asked.suffix
         entries.append(entry)
-        notices.append(f"plans inventory {prefix}{name} for package {name}")
+        notices.append(f"plans inventory {asked.prefix}{name} for package {name}")
     return entries, notices
 
 
@@ -304,29 +314,32 @@ def compile_and_stage(environ: dict[str, str]) -> None:
         RefusedError: an input is missing, or the build shipped nothing.
 
     """
-    target = environ.get("TARGET", "")
-    stage_dir = environ.get("STAGE_DIR", "")
-    klass = environ.get("PLAN_CLASS", "")
-    prefix = environ.get("PLAN_DOC_PREFIX", "")
+    target = environ.get("TARGET")
     if not target:
         msg = "TARGET is unset"
         raise RefusedError(msg)
+    stage_dir = environ.get("STAGE_DIR")
     if not stage_dir:
         msg = "STAGE_DIR is unset"
         raise RefusedError(msg)
-    if klass and not prefix:
-        msg = "PLAN_CLASS is set but PLAN_DOC_PREFIX is not — a plan names a document"
-        raise RefusedError(msg)
+    asked = inventory(environ)
     flags, covered = scope(
-        packages(), environ.get("PACKAGE", ""), environ.get("EXCLUDE", "")
+        packages(), environ.get("PACKAGE"), environ.get("EXCLUDE", "")
     )
-    run(["rustup", "target", "add", target])
+    subprocess.run(["rustup", "target", "add", target], check=True)
     if target.endswith("-linux-musl"):
-        run(["sudo", "apt-get", "update", "-qq"])
-        run(["sudo", "apt-get", "install", "-y", "-qq", "musl-tools"])
+        subprocess.run(["sudo", "apt-get", "update", "-qq"], check=True)
+        subprocess.run(
+            ["sudo", "apt-get", "install", "-y", "-qq", "musl-tools"], check=True
+        )
     epoch = (
         environ.get("SOURCE_DATE_EPOCH")
-        or run(["git", "log", "-1", "--pretty=%ct"]).strip()
+        or subprocess.run(
+            ["git", "log", "-1", "--pretty=%ct"],
+            check=True,
+            stdout=subprocess.PIPE,
+            text=True,
+        ).stdout.strip()
     )
     workspace = environ.get("GITHUB_WORKSPACE") or str(Path.cwd())
     # Set outright rather than appended: this command owns the flag set,
@@ -340,7 +353,7 @@ def compile_and_stage(environ: dict[str, str]) -> None:
     }
     # cargo-auditable run as cargo would run it, its subcommand first:
     # the binary the caller pinned, by name.
-    build(
+    subprocess.run(
         [
             "cargo-auditable",
             "auditable",
@@ -351,16 +364,15 @@ def compile_and_stage(environ: dict[str, str]) -> None:
             target,
             *flags,
         ],
-        build_env,
+        check=True,
+        env=build_env,
     )
     staged = stage(covered, target, Path(stage_dir))
     workflow_command.notice(
         f"rust-build: staged {staged} binary(ies) for {target} in {stage_dir}"
     )
-    if klass:
-        entries, notices = plan(
-            covered, klass, prefix, environ.get("PLAN_ARTIFACT_SUFFIX", "")
-        )
+    if asked is not None:
+        entries, notices = plan(covered, asked)
         plan_dir = Path(environ.get("PLAN_DIR") or "plan")
         plan_dir.mkdir(parents=True, exist_ok=True)
         (plan_dir / "plan.json").write_text(json.dumps(entries, indent=2) + "\n")
@@ -381,8 +393,8 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     try:
         compile_and_stage(dict(os.environ))
-    except ToolFailedError as e:
-        return e.status
+    except subprocess.CalledProcessError as failed:
+        return failed.returncode
     except RefusedError as e:
         findings.finding("", str(e), annotate=True)
         return 1

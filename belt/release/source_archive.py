@@ -31,41 +31,21 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
-from belt import findings, typed_std, workflow_command
+from belt import findings, workflow_command
 
 
 class RefusedError(Exception):
     """The archive is refused; the message says why."""
 
 
-class GitFailedError(Exception):
-    """git failed; its own output already said why."""
-
-    def __init__(self, status: int) -> None:
-        """Keep git's exit status, which the step exits with."""
-        super().__init__(status)
-        self.status = status
-
-
-def git(*args: str) -> str:
-    """Run git in the checkout.
+def git(*args: str) -> bytes:
+    """Run git in the checkout; a failing git ends the step with its status.
 
     Returns:
         Its standard output.
 
-    Raises:
-        GitFailedError: git exited non-zero.
-
     """
-    done = subprocess.run(
-        [typed_std.on_path("git"), *args],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if done.returncode != 0:
-        raise GitFailedError(done.returncode)
-    return done.stdout
+    return subprocess.run(["git", *args], stdout=subprocess.PIPE, check=True).stdout
 
 
 def archive(base: str, version: str, out: Path) -> str:
@@ -92,10 +72,10 @@ def build(env: Mapping[str, str]) -> str:
 
     """
     version = env["VERSION"]
-    name = env["GITHUB_REPOSITORY"].partition("/")[2].removeprefix(".")
-    base = f"{name}-{version}"
+    _, repository = env["GITHUB_REPOSITORY"].split("/")
+    base = f"{repository.removeprefix('.')}-{version}"
     dist = Path("dist")
-    dist.mkdir(parents=True, exist_ok=True)
+    dist.mkdir(exist_ok=True)
     shipped = dist / f"{base}.tar.gz"
     a = archive(base, version, shipped)
     with TemporaryDirectory() as tmp:
@@ -103,16 +83,16 @@ def build(env: Mapping[str, str]) -> str:
     if a != b:
         msg = f"source archive is not deterministic ({a} vs {b})"
         raise RefusedError(msg)
-    with tarfile.open(shipped, "r:gz") as tar:
+    with tarfile.open(shipped) as tar:
         count = len(tar.getmembers())
     tracked = len(git("ls-files").splitlines())
-    if count <= tracked // 2:
+    if 2 * count <= tracked:
         msg = f"archive lists {count} entries for {tracked} tracked files"
         raise RefusedError(msg)
     return f"{base}.tar.gz: {count} entries, digest {a}"
 
 
-def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
+def main(argv: list[str]) -> int:
     """Run the step.
 
     Returns:
@@ -122,12 +102,11 @@ def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
     argparse.ArgumentParser(
         prog="belt source-archive", description="Run the step"
     ).parse_args(argv)
-    env = os.environ if env is None else env
     try:
-        workflow_command.notice(build(env))
+        workflow_command.notice(build(os.environ))
     except RefusedError as e:
         findings.finding("", str(e), annotate=True)
         return 1
-    except GitFailedError as e:
-        return e.status
+    except subprocess.CalledProcessError as e:
+        return e.returncode
     return 0

@@ -34,10 +34,10 @@ CANON = "monumental-archive/.github"
 SHA = "8dbf48380cd738d173b6f2aa99565b2bcb5a08ee"
 TEMPLATES = support.CANON / "workflow-templates"
 FLOWS = support.CANON / ".github" / "workflows"
-STUB_RELEASE = (TEMPLATES / "release.yml").read_text(encoding="utf-8")
-STUB_PUBLISH = (TEMPLATES / "publish.yml").read_text(encoding="utf-8")
-CANON_RELEASE = (FLOWS / "release.yml").read_text(encoding="utf-8")
-CANON_PUBLISH = (FLOWS / "publish.yml").read_text(encoding="utf-8")
+STUB_RELEASE = (TEMPLATES / "release.yml").read_text()
+STUB_PUBLISH = (TEMPLATES / "publish.yml").read_text()
+CANON_RELEASE = (FLOWS / "release.yml").read_text()
+CANON_PUBLISH = (FLOWS / "publish.yml").read_text()
 OK = ["lint:release-stub: ok"]
 STUBS_REMEDY = (
     f"  copy scaffold/ from {CANON}; the publish.yml filename is load-bearing"
@@ -109,7 +109,7 @@ class Tree:
         """Write one file, untracked until `judged` or `task` tracks the tree."""
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
 
     def versioned(self) -> None:
         """Plant the archetype as a repository copies it: both stubs, a changelog."""
@@ -126,6 +126,17 @@ class Tree:
         """
         self.track(self.root)
         return self.run_task(self.root)
+
+    def stubs(self) -> tuple[list[str], list[str]]:
+        """Track the tree, then judge its two stubs alone.
+
+        Returns:
+            What `broken` names: the broken stubs, then yq's refusals.
+
+        """
+        self.track(self.root)
+        self.monkeypatch.chdir(self.root)
+        return release_stub.broken(CANON)
 
     def judged(
         self, argv: list[str] | None = None, *, tracked: bool = True
@@ -164,7 +175,6 @@ def run_task(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     return run
@@ -309,6 +319,21 @@ def test_both_broken_stubs_are_named_in_order(tree: Tree) -> None:
     same(err, broken(f"{RELEASE}(no pinned org uses)", f"{PUBLISH}(missing)"))
 
 
+def test_a_missing_release_stub_does_not_end_the_judging(tree: Tree) -> None:
+    """With release.yml missing, publish.yml is still judged after it."""
+    tree.plant(PUBLISH, caller(f"{CANON}/.github/workflows/publish.yml@main"))
+    same(
+        tree.stubs(),
+        ([f"{RELEASE}(missing)", f"{PUBLISH}(no pinned org uses)"], []),
+    )
+
+
+def test_an_orchestrator_release_stub_does_not_end_the_judging(tree: Tree) -> None:
+    """The canon's own release.yml is not judged; publish.yml after it is."""
+    tree.plant(RELEASE, CANON_RELEASE)
+    same(tree.stubs(), ([f"{PUBLISH}(missing)"], []))
+
+
 def test_an_untracked_stub_is_missing(tree: Tree) -> None:
     """A publish.yml on disk that git does not track is no stub."""
     tree.plant(RELEASE, STUB_RELEASE)
@@ -399,4 +424,27 @@ def test_an_argument_is_a_usage_error(tree: Tree) -> None:
     same(
         err.splitlines()[-1],
         "belt release-stub: error: unrecognized arguments: extra",
+    )
+
+
+def test_the_help_says_what_the_command_judges(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the docstring's first line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as exited:
+        tree.judged(["--help"], tracked=False)
+    out, err = tree.capfd.readouterr()
+    same((exited.value.code, err), (0, ""))
+    same(
+        out.splitlines()[:3],
+        [
+            "usage: belt release-stub [-h]",
+            "",
+            (
+                "lint:release-stub: a versioned repo carries its release stubs"
+                " and changelog."
+            ),
+        ],
     )

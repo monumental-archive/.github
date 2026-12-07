@@ -50,15 +50,18 @@ genuine resume passes.
 """
 
 import hashlib
+import http.server
 import itertools
 import json
 import os
 import shutil
 import sys
+import threading
+import time
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, override
 
 import pytest
 
@@ -68,7 +71,7 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
 CANON = support.CANON
 TESTDATA = Path(__file__).resolve().parent / "testdata"
@@ -77,6 +80,8 @@ CRATE = TESTDATA / "edtf-core-1.3.3.crate"
 METADATA = TESTDATA / "edtf-cargo-metadata.json"
 
 
+HTTP_OK = 200
+HTTP_NOT_FOUND = 404
 CORE_CKSUM = "7001e4071709b45e67be9351b209b4465672b0ba633a143528b50f81805d428b"
 USER_AGENT = (
     "monumental-archive-publish (https://github.com/monumental-archive/.github)"
@@ -89,8 +94,8 @@ CARGO_STUB = """#!/usr/bin/env bash
 # Stub `cargo`: logs every invocation; `metadata` answers the captured
 # edtf metadata with the target directory moved into the fixture;
 # `package -p <name>...` copies STUB_CRATES/<name>-*.crate where cargo
-# would write it; `publish` records the token it was handed and exits
-# STUB_PUBLISH_RC (0 when unset).
+# would write it and exits STUB_PACKAGE_RC; `publish` records the token
+# it was handed and exits STUB_PUBLISH_RC (each 0 when unset).
 set -euo pipefail
 printf '%s\\n' "$*" >> "${STUB_LOG}/cargo"
 case $1 in
@@ -103,6 +108,7 @@ case $1 in
       fi
       shift
     done
+    exit "${STUB_PACKAGE_RC:-0}"
     ;;
   publish)
     printf 'token=%s\\n' "${CARGO_REGISTRY_TOKEN:-}" >> "${STUB_LOG}/cargo-env"
@@ -135,28 +141,27 @@ class Fetch:
 
     The index answers from a served directory, and the OIDC endpoint and
     the token exchange from canned answers. A served path's
-    `<path>.status` file answers that status with no body.
+    `<path>.status` file answers that status with no body. Every request
+    is kept whole in `sent`, and as the old curl stub logged it in
+    `requests`.
     """
 
     served: Path
     oidc: int = 200
     exchange: int = 200
     requests: list[tuple[str, str]] = field(default_factory=list)
+    sent: list[tuple[str, dict[str, str], bytes | None]] = field(default_factory=list)
 
     def __call__(
-        self,
-        method: str,
-        url: str,
-        headers: Mapping[str, str],
-        data: bytes | None = None,
+        self, url: str, headers: Mapping[str, str], data: bytes | None = None
     ) -> publish_crates.Response:
-        """Answer one request and record it as the old curl stub logged it.
+        """Answer one request and record it.
 
         Returns:
             The canned or served answer.
 
         """
-        del method, data
+        self.sent.append((url, dict(headers), data))
         self.requests.append((url, headers.get("User-Agent", "")))
         if url.startswith(OIDC_URL):
             return publish_crates.Response(self.oidc, b'{"value":"stub-oidc"}')
@@ -259,8 +264,8 @@ def publish(
                 the real uploaded crate when None.
             unpublished: members whose manifest says `publish = false`,
                 written into the captured metadata as cargo reports it.
-            answers: `oidc=` and `exchange=` statuses, and `publish_rc=`, the
-                stub cargo publish's exit.
+            answers: `oidc=` and `exchange=` statuses, and `package_rc=` and
+                `publish_rc=`, the stub cargo package's and publish's exits.
 
         Returns:
             The job, its fakes serving.
@@ -280,7 +285,7 @@ def publish(
             else:
                 shutil.copy(INDEX / answer, dest)
         metadata = tmp / "metadata.json"
-        document = decoded.load_json(METADATA.read_text())
+        document = decoded.load_json(METADATA.read_bytes())
         captured = decoded.as_object(document, "metadata")
         for listed in decoded.as_array(captured["packages"], "packages"):
             package = decoded.as_object(listed, "a package")
@@ -300,6 +305,7 @@ def publish(
             STUB_CRATES=str(crates),
             STUB_TARGET=str(tmp / "target"),
             STUB_METADATA=str(metadata),
+            STUB_PACKAGE_RC=str(answers.get("package_rc", 0)),
             STUB_PUBLISH_RC=str(answers.get("publish_rc", 0)),
         )
         fetch = Fetch(
@@ -323,7 +329,7 @@ def index_lines(rel: str) -> list[dict[str, object]]:
     """
     return [
         decoded.as_object(decoded.load_json(x), f"a line of {rel}")
-        for x in (INDEX / rel).read_text().splitlines()
+        for x in (INDEX / rel).read_bytes().splitlines()
     ]
 
 
@@ -409,7 +415,7 @@ def test_a_checksum_mismatch_fails_naming_both(
     publishing = publish(CORE | WASM, crate=planted)
     status = publish_crates.main([])
     run = publishing.ran(status, capfd.readouterr())
-    assert run.returncode != 0
+    assert run.returncode == 1
     assert (
         f"::error::publish-crates: edtf-core 1.3.3 is on crates.io with"
         f" checksum {CORE_CKSUM},"
@@ -453,18 +459,26 @@ def test_every_index_read_names_the_org_and_the_layout(
 #
 # Each died with a traceback before (AttributeError, UnicodeDecodeError,
 # KeyError), never naming the crate or the index.
-@pytest.mark.parametrize("body", [b"0", b"\x80", b'{"vers": "1.3.3"}\n'])
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"0",
+        b"\x80",
+        b'{"vers": "1.3.3"}\n',
+        b'{"vers": "1.3.3", "cksum": ""}\n',
+        b'{"vers": "1.3.3", "cksum": 1}\n',
+    ],
+)
 def test_each_shape_refuses_by_name(body: bytes) -> None:
-    """Not an object, not UTF-8, our record with no cksum."""
+    """Not an object, not UTF-8; our record with no cksum, an empty or a number."""
 
     def fetch(
-        method: str,
         url: str,
         headers: Mapping[str, str],
         data: bytes | None = None,
         body: bytes = body,
     ) -> publish_crates.Response:
-        del method, url, headers, data
+        del url, headers, data
         return publish_crates.Response(200, body)
 
     with pytest.raises(publish_crates.RefusalError) as refused:
@@ -475,6 +489,31 @@ def test_each_shape_refuses_by_name(body: bytes) -> None:
         " record per line with a cksum; an unread index is not"
         ' "not published"'
     )
+
+
+def test_records_are_read_by_line_past_blank_ones() -> None:
+    """A record with spaces in it, after a blank line, is read whole."""
+
+    def fetch(
+        url: str, headers: Mapping[str, str], data: bytes | None = None
+    ) -> publish_crates.Response:
+        del url, headers, data
+        return publish_crates.Response(
+            200,
+            b'{"vers": "1.3.2", "cksum": "ab"}\n\n{"vers": "1.3.3", "cksum": "cd"}\n',
+        )
+
+    assert publish_crates.published_checksum("edtf-core", "1.3.3", "ua", fetch) == "cd"
+
+
+def test_a_skipped_crate_is_said_before_cargo_runs(
+    flushed: Callable[[], support.Flushed], publish: Publish
+) -> None:
+    """The skip reaches the job log before cargo publish's own lines."""
+    publish(CORE | WASM)
+    out = flushed()
+    publish_crates.main([])
+    assert out.at[0] == "edtf-core: already on crates.io at 1.3.3, skipped\n"
 
 
 # Cargo's `publish` key decides, never the build's exclusion (#1273).
@@ -522,11 +561,19 @@ def test_the_token_is_masked_and_handed_to_cargo(
     assert "::add-mask::stub\n" in run.stdout
     tokens: list[str] = ["token=stub"]
     assert tokens == run.tokens
-    want: list[tuple[str, str]] = [
-        (f"{OIDC_URL}&audience=crates.io", ""),
-        ("https://crates.io/api/v1/trusted_publishing/tokens", USER_AGENT),
+    want: list[tuple[str, dict[str, str], bytes | None]] = [
+        (
+            f"{OIDC_URL}&audience=crates.io",
+            {"Authorization": f"bearer {support.FAKE_CREDENTIAL}"},
+            None,
+        ),
+        (
+            "https://crates.io/api/v1/trusted_publishing/tokens",
+            {"content-type": "application/json", "User-Agent": USER_AGENT},
+            b'{"jwt": "stub-oidc"}',
+        ),
     ]
-    others = [r for r in run.curl if not r[0].startswith("https://index.")]
+    others = [r for r in publishing.fetch.sent if not r[0].startswith("https://index.")]
     assert want == others
 
 
@@ -572,13 +619,12 @@ def test_an_oidc_answer_with_no_token_is_refused() -> None:
     for body, said in rows:
 
         def fetch(
-            method: str,
             url: str,
             headers: Mapping[str, str],
             data: bytes | None = None,
             body: bytes = body,
         ) -> publish_crates.Response:
-            del method, url, headers, data
+            del url, headers, data
             return publish_crates.Response(200, body)
 
         env = {
@@ -591,22 +637,77 @@ def test_an_oidc_answer_with_no_token_is_refused() -> None:
         assert str(refused.value).startswith(said), refused.value
 
 
+EXCHANGE_ENV = {
+    "ACTIONS_ID_TOKEN_REQUEST_URL": OIDC_URL,
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "t",
+    "ORG_USER_AGENT": USER_AGENT,
+}
+
+
+def answering(
+    oidc: publish_crates.Response, exchanged: publish_crates.Response
+) -> publish_crates.Fetch:
+    """Make a fetch that answers the OIDC endpoint and the exchange.
+
+    Returns:
+        The fetch.
+
+    """
+
+    def fetch(
+        url: str, headers: Mapping[str, str], data: bytes | None = None
+    ) -> publish_crates.Response:
+        del headers, data
+        return exchanged if url == publish_crates.EXCHANGE else oidc
+
+    return fetch
+
+
 def test_an_exchange_answer_with_no_token_is_refused() -> None:
     """The exchange's answer must hold its token as a string (#1682)."""
+    fetch = answering(
+        publish_crates.Response(200, b'{"value": "jwt"}'),
+        publish_crates.Response(200, b'{"token": null}'),
+    )
     with pytest.raises(publish_crates.RefusalError) as refused:
-        publish_crates.answer_field(
-            b'{"token": null}', "token", "the crates.io token exchange's answer"
-        )
+        publish_crates.exchange_token(EXCHANGE_ENV, fetch)
     assert (
         str(refused.value)
         == "the crates.io token exchange's answer's token is not a string"
     )
 
 
-def test_cargo_metadata_with_no_target_directory_is_refused() -> None:
-    """The metadata must name its target directory as a string (#1682)."""
+@pytest.mark.parametrize(
+    ("oidc", "exchanged", "said"),
+    [
+        (None, 200, "the runner's OIDC token endpoint answered nothing"),
+        (200, None, "the crates.io token exchange answered nothing"),
+    ],
+    ids=["oidc", "exchange"],
+)
+def test_a_host_that_never_answered_is_named_as_nothing(
+    oidc: int | None, exchanged: int | None, said: str
+) -> None:
+    """No answer at either request is "nothing", never a status."""
+    fetch = answering(
+        publish_crates.Response(oidc, b'{"value": "jwt"}'),
+        publish_crates.Response(exchanged, b'{"token": "t"}'),
+    )
     with pytest.raises(publish_crates.RefusalError) as refused:
-        publish_crates.answer_field("{}", "target_directory", "cargo metadata")
+        publish_crates.exchange_token(EXCHANGE_ENV, fetch)
+    assert str(refused.value).startswith(said), refused.value
+
+
+def test_cargo_metadata_with_no_target_directory_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The metadata must name its target directory as a string (#1682)."""
+    cargo = tmp_path / "cargo"
+    cargo.write_text("""#!/usr/bin/env bash\necho '{"target_directory": 1}'\n""")
+    cargo.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(publish_crates.RefusalError) as refused:
+        publish_crates.workspace()
     assert str(refused.value) == "cargo metadata's target_directory is not a string"
 
 
@@ -617,7 +718,7 @@ def test_an_answer_that_is_not_a_response_is_refused(
     url = "https://index.crates.io/ed/tf/edtf-core"
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", support.answers_none)
     with pytest.raises(publish_crates.RefusalError) as caught:
-        publish_crates.http("GET", url, {})
+        publish_crates.http(url, {})
     assert f"{url} answered NoneType, not an HTTP response" == str(caught.value)
 
 
@@ -672,17 +773,19 @@ def test_a_refusal_is_printed_and_exits_1(
     assert (status, capfd.readouterr().err) == (1, "::error::publish-crates: stop\n")
 
 
-def test_a_failed_command_names_itself_and_its_status(
-    capfd: pytest.CaptureFixture[str], failing: Callable[[BaseException], None]
+def test_a_failed_package_names_itself_and_its_status(
+    capfd: pytest.CaptureFixture[str], publish: Publish
 ) -> None:
-    """A failed cargo or member helper is named, with its exit."""
-    failed = publish_crates.CommandError(["cargo", "package", "-p", "x"], 101)
-    failing(failed)
+    """A failed `cargo package` is named, and its exit is the run's."""
+    publishing = publish(CORE | WASM, package_rc=support.CARGO_FAILED)
     status = publish_crates.main([])
-    assert (status, capfd.readouterr().err) == (
-        101,
-        "::error::publish-crates: cargo package -p x exited 101\n",
+    run = publishing.ran(status, capfd.readouterr())
+    assert run.returncode == support.CARGO_FAILED
+    assert run.stderr == (
+        "::error::publish-crates: cargo package --locked --no-verify -p edtf-core"
+        f" exited {support.CARGO_FAILED}\n"
     )
+    assert list[str]() == run.publishes()
 
 
 def test_success_is_run_s_exit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -701,9 +804,7 @@ def test_metadata_not_cargo_s_shape_is_refused_by_field(
 ) -> None:
     """An unread member set is never "nothing to publish"."""
     publishing = publish(CORE | WASM)
-    Path(os.environ["STUB_METADATA"]).write_text(
-        '{"workspace_members": []}', encoding="utf-8"
-    )
+    Path(os.environ["STUB_METADATA"]).write_text('{"workspace_members": []}')
     status = publish_crates.main([])
     run = publishing.ran(status, capfd.readouterr())
     assert run.returncode == 1
@@ -711,3 +812,131 @@ def test_metadata_not_cargo_s_shape_is_refused_by_field(
         "::error::publish-crates: cargo metadata's packages is not a list\n"
     )
     assert run.cargo == ["metadata --no-deps --format-version 1 --locked"]
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, with the command's line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        publish_crates.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr().out == (
+        "usage: belt publish-crates [-h]\n\n"
+        "Run against the job's environment and working directory\n\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n"
+    )
+
+
+# The one HTTP function, against a host on this machine.
+class Echo(http.server.BaseHTTPRequestHandler):
+    """Answer with the request: its method, its headers and its body.
+
+    `/missing` answers 404 with a body; `/stall` never answers.
+    """
+
+    def answer(self) -> None:
+        """Write the request back as JSON, or the path's own answer."""
+        if self.path == "/stall":
+            time.sleep(2)
+            return
+        sent = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        echoed: dict[str, str | None] = {
+            "method": self.command,
+            "agent": self.headers.get("User-Agent"),
+            "type": self.headers.get("Content-Type"),
+            "body": sent.decode(),
+        }
+        said = json.dumps(echoed).encode()
+        self.send_response(404 if self.path == "/missing" else 200)
+        self.send_header("Content-Length", str(len(said)))
+        self.end_headers()
+        self.wfile.write(said)
+
+    def do_GET(self) -> None:
+        """Answer a GET."""
+        self.answer()
+
+    def do_POST(self) -> None:
+        """Answer a POST."""
+        self.answer()
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        """Log nothing: the row reads the answer."""
+        del format, args
+
+
+@fixture
+def host() -> Iterator[str]:
+    """Serve `Echo` on this machine for the row.
+
+    Yields:
+        The host's URL, with no path.
+
+    """
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Echo) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_address[1]}"
+        finally:
+            server.shutdown()
+
+
+def test_a_request_with_data_is_posted_with_its_headers(host: str) -> None:
+    """The data, the headers and the method reach the host as given."""
+    answer = publish_crates.http(
+        f"{host}/exchange",
+        {"User-Agent": USER_AGENT, "content-type": "application/json"},
+        b'{"jwt": "j"}',
+    )
+    assert answer.status == HTTP_OK
+    assert decoded.load_json(answer.body) == {
+        "method": "POST",
+        "agent": USER_AGENT,
+        "type": "application/json",
+        "body": '{"jwt": "j"}',
+    }
+
+
+def test_a_request_without_data_is_a_get(host: str) -> None:
+    """The index read: no body, a GET."""
+    answer = publish_crates.http(f"{host}/ed/tf/edtf-core", {"User-Agent": "ua"})
+    assert answer.status == HTTP_OK
+    assert decoded.load_json(answer.body) == {
+        "method": "GET",
+        "agent": "ua",
+        "type": None,
+        "body": "",
+    }
+
+
+def test_an_error_status_is_an_answer_with_its_body(host: str) -> None:
+    """A 404 is read like any status, its body kept."""
+    answer = publish_crates.http(f"{host}/missing", {})
+    assert answer.status == HTTP_NOT_FOUND
+    assert decoded.as_object(decoded.load_json(answer.body), "the echo")["method"] == (
+        "GET"
+    )
+
+
+def test_a_host_that_refuses_the_connection_answered_nothing() -> None:
+    """Nothing listening is a None status and no body."""
+    with http.server.HTTPServer(("127.0.0.1", 0), Echo) as closed:
+        port = closed.server_address[1]
+    answer = publish_crates.http(f"http://127.0.0.1:{port}/", {})
+    assert answer == publish_crates.Response(None, b"")
+
+
+def test_a_host_that_stalls_answered_nothing(
+    host: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host that never answers within the timeout is a None status."""
+    monkeypatch.setattr(publish_crates, "TIMEOUT", 0.2)
+    assert publish_crates.http(f"{host}/stall", {}) == publish_crates.Response(
+        None, b""
+    )

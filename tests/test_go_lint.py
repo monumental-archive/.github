@@ -11,6 +11,8 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import go_lint
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -18,9 +20,6 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    import pytest
-
-GIT = support.tool("git")
 SH = support.tool("sh")
 TASK = "lint:go"
 RED = (
@@ -60,14 +59,14 @@ class Tree:
         for name in names:
             path = self.dir / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("", encoding="utf-8")
-        add = [GIT, "add", "--", *names]
+            path.write_text("")
+        add = ["git", "add", "--", *names]
         subprocess.run(add, cwd=self.dir, env=self.env, check=True)
 
     def tool(self, name: str, text: str) -> None:
         """Plant an executable on the row's PATH."""
         path = self.bin / name
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         path.chmod(0o755)
 
     def runs(self) -> list[str]:
@@ -80,7 +79,7 @@ class Tree:
         if not self.log.exists():
             return []
         top = str(self.dir.resolve())
-        text = self.log.read_text(encoding="utf-8")
+        text = self.log.read_text()
         return text.replace(top, ".").splitlines()
 
 
@@ -103,6 +102,7 @@ def tree(
     bin_dir = base / "bin"
     bin_dir.mkdir()
     planted = Tree(root, bin_dir, env=env)
+    (bin_dir / "git").symlink_to(support.tool("git"))
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", str(bin_dir))
@@ -110,7 +110,7 @@ def tree(
     monkeypatch.delenv("RED_IN", raising=False)
     monkeypatch.chdir(root)
     as_task(TASK)
-    subprocess.run([GIT, "init", "-q"], cwd=root, env=planted.env, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
     planted.tool("go", f"#!{SH}\n")
     planted.tool("golangci-lint", LINTER.format(sh=SH, log=planted.log))
     planted.track(".golangci.yml")
@@ -176,7 +176,7 @@ def test_no_config_is_red_before_any_run(
 ) -> None:
     """Without .golangci.yml the linter runs five linters, so it never runs."""
     subprocess.run(
-        [GIT, "rm", "-q", "--cached", ".golangci.yml"],
+        ["git", "rm", "-q", "--cached", ".golangci.yml"],
         cwd=tree.dir,
         env=tree.env,
         check=True,
@@ -199,7 +199,7 @@ def test_no_linter_and_no_config_are_both_said(
     """Two missing inputs are each said, then red once, and nothing runs."""
     (tree.bin / "golangci-lint").unlink()
     subprocess.run(
-        [GIT, "rm", "-q", "--cached", ".golangci.yml"],
+        ["git", "rm", "-q", "--cached", ".golangci.yml"],
         cwd=tree.dir,
         env=tree.env,
         check=True,
@@ -239,3 +239,34 @@ def test_fix_stops_at_the_first_failure_with_its_status(
     monkeypatch.setenv("RED_IN", "a")
     assert judged(capfd, "--fix") == (3, "", "")
     assert tree.runs() == [f"./a|{cache(tree)}|run --fix --issues-exit-code 0"]
+
+
+def test_a_git_that_cannot_name_its_dir_ends_the_run(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No git dir to pin the cache in: git's failure, and no module runs (#572)."""
+    tree.track("go.mod")
+    real = (tree.bin / "git").readlink()
+    (tree.bin / "git").unlink()
+    refuses = f'[ "$1" != rev-parse ] || exit {support.GIT_FATAL}'
+    tree.tool("git", f'#!{SH}\n{refuses}\nexec {real} "$@"\n')
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        go_lint.main([])
+    assert failed.value.returncode == support.GIT_FATAL
+    assert tree.runs() == []
+    capfd.readouterr()
+
+
+def test_help_says_what_it_runs(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the docstring's first line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        go_lint.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0] == "usage: belt go-lint [-h] [--fix]", said[0]
+    assert "lint:go and fix:go: golangci-lint over every tracked Go module." in said

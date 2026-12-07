@@ -36,12 +36,15 @@ TEMPLATE = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
 NOTHING: list[str] = []
 
 GO_STUB = """#!/usr/bin/env bash
-# Stub `go`: `list` prints STUB_MAINS; `build -o OUT PKG` writes OUT,
-# or fails when PKG is STUB_BROKEN.
+# Stub `go`: `list` prints STUB_MAINS, or fails where STUB_LIST_FAILS
+# is set; `build -o OUT PKG` writes OUT, or fails when PKG is STUB_BROKEN.
 set -euo pipefail
 printf '%s\\n' "$*" >> "${STUB_LOG}"
 case $1 in
-  list) printf '%s' "${STUB_MAINS}" ;;
+  list)
+    [[ -z ${STUB_LIST_FAILS-} ]] || { echo "go: no go.mod" >&2; exit 1; }
+    printf '%s' "${STUB_MAINS}"
+    ;;
   build)
     if [[ $4 == "${STUB_BROKEN}" ]]; then echo "$4: undefined: x" >&2; exit 1; fi
     echo "binary of $4" > "$3"
@@ -246,4 +249,51 @@ def test_a_failing_build_fails_the_step_with_its_status(
     assert run.returncode == 1
     assert run.stderr == "example.com/m/cmd/a: undefined: x\n"
     assert not run.stdout
+    assert run.staged == NOTHING
+
+
+def test_a_staged_directory_already_there_is_built_into(
+    capfd: pytest.CaptureFixture[str], build: Build
+) -> None:
+    """An empty staged/ left by an earlier step takes the binaries."""
+    building = build("example.com/m/cmd/stele\n")
+    building.staged.mkdir()
+    status = build_go_commands.main([])
+    run = building.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    staged: list[str] = ["stele"]
+    assert staged == run.staged
+
+
+def test_the_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and what it does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        build_go_commands.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt build-go-commands [-h]\n\n"
+            "Run the step\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )
+
+
+def test_a_failing_list_fails_the_step_with_its_status(
+    capfd: pytest.CaptureFixture[str], build: Build, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No package graph is no refusal of the class: go's own failure."""
+    building = build("example.com/m/cmd/stele\n")
+    monkeypatch.setenv("STUB_LIST_FAILS", "1")
+    status = build_go_commands.main([])
+    run = building.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert run.stderr == "go: no go.mod\n"
     assert run.staged == NOTHING

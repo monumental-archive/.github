@@ -44,12 +44,8 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from belt import findings, typed_std, workflow_command
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 NEED = "11.5.1"
 LOG_TAIL = 300
@@ -74,22 +70,17 @@ def version_key(version: str) -> tuple[int, ...]:
     return tuple(int(typed_std.required(m)) for m in re.finditer(r"\d+", version))
 
 
-def npm(
-    env: Mapping[str, str], cwd: Path, *args: str
-) -> subprocess.CompletedProcess[str]:
-    """Run the caller's pinned npm, capturing nothing but its exit.
+def npm(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run the caller's pinned npm in the job's environment and directory.
 
     Returns:
-        The finished process; its stdout when captured by the caller.
+        The finished process, its output captured for the three reads.
 
     """
     return subprocess.run(
-        [typed_std.on_path("npm", env), *args],
-        env=dict(env),
-        cwd=cwd,
+        ["npm", *args],
         capture_output=args[0] in {"--version", "view", "config"},
         text=True,
-        check=False,
     )
 
 
@@ -108,34 +99,32 @@ def masked(log: str) -> list[str]:
     return kept[-LOG_TAIL:]
 
 
-def show_debug_log(env: Mapping[str, str], cwd: Path) -> None:
+def show_debug_log() -> None:
     """Print npm's latest debug log, masked, or say there is none."""
-    asked = npm(env, cwd, "config", "get", "logs-dir").stdout.strip()
+    asked = npm("config", "get", "logs-dir").stdout.strip()
     logdir = Path(asked) if asked else None
     if logdir is None or not logdir.is_dir():
-        logdir = Path(env.get("HOME", "~")) / ".npm" / "_logs"
-    logs = (
-        sorted(str(p) for p in logdir.rglob("*-debug-0.log") if p.is_file())
-        if logdir.is_dir()
-        else []
-    )
+        logdir = Path.home() / ".npm" / "_logs"
+    logs = sorted(str(p) for p in logdir.rglob("*-debug-0.log") if p.is_file())
     if not logs:
         workflow_command.warning(f"npm left no debug log under {logdir}")
         return
     workflow_command.group(f"npm debug log (masked) — {logs[-1]}")
-    for line in masked(Path(logs[-1]).read_text(encoding="utf-8", errors="replace")):
+    for line in masked(Path(logs[-1]).read_text(errors="replace")):
         say(line)
     workflow_command.endgroup()
 
 
-def run(package: str, env: Mapping[str, str], cwd: Path) -> int:
+def run(package: str) -> int:
     """Publish the one tarball under dist/ unless the version is already out.
+
+    npm runs in the job's own environment and working directory.
 
     Returns:
         The exit code: npm publish's own, 0 when already published, 1 on a refusal.
 
     """
-    have = npm(env, cwd, "--version").stdout.strip()
+    have = npm("--version").stdout.strip()
     if version_key(have) < version_key(NEED):
         findings.finding(
             "",
@@ -144,7 +133,7 @@ def run(package: str, env: Mapping[str, str], cwd: Path) -> int:
             annotate=True,
         )
         return 1
-    if not env.get("ACTIONS_ID_TOKEN_REQUEST_URL") or not env.get(
+    if not os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL") or not os.environ.get(
         "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
     ):
         findings.finding(
@@ -157,7 +146,7 @@ def run(package: str, env: Mapping[str, str], cwd: Path) -> int:
         return 1
     say(f"trusted publishing: npm {have}, OIDC endpoint present")
 
-    if npm(env, cwd, "view", package, "version").returncode == 0:
+    if npm("view", package, "version").returncode == 0:
         workflow_command.notice(
             f"{package} already on the registry; publish is complete"
         )
@@ -165,9 +154,7 @@ def run(package: str, env: Mapping[str, str], cwd: Path) -> int:
 
     # The shell's `dist/*.tgz`: hidden names are not matched.
     tarballs = sorted(
-        str(p.relative_to(cwd))
-        for p in (cwd / "dist").glob("*.tgz")
-        if not p.name.startswith(".")
+        str(p) for p in Path("dist").glob("*.tgz") if not p.name.startswith(".")
     )
     if len(tarballs) != 1:
         findings.finding(
@@ -176,10 +163,10 @@ def run(package: str, env: Mapping[str, str], cwd: Path) -> int:
         return 1
 
     rc = npm(
-        env, cwd, "publish", f"./{tarballs[0]}", "--provenance", "--access", "public"
+        "publish", f"./{tarballs[0]}", "--provenance", "--access", "public"
     ).returncode
     if rc != 0:
-        show_debug_log(env, cwd)
+        show_debug_log()
     return rc
 
 
@@ -201,5 +188,8 @@ def main(argv: list[str]) -> int:
         description="Publish argv's one package from the job's environment",
     )
     parser.add_argument("spec", metavar="NAME@VERSION")
-    args = parser.parse_args(argv, namespace=Args())
-    return run(args.spec, os.environ, Path.cwd())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
+    return run(args.spec)

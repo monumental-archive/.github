@@ -19,6 +19,8 @@ import os
 import sys
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt.release import repro_issue
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -26,11 +28,11 @@ from tests import support
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
-
 
 # `gh issue create --repo <repo> --title <title> --body <body>`.
 CREATE_ARGS = 8
+# The status the stub `gh` fails with, when a row sets GH_STATUS.
+GH_FAILED = 3
 
 COMMAND = "repro-issue"
 RUN_URL = "https://github.com/monumental-archive/lab/actions/runs/42044978939"
@@ -60,6 +62,7 @@ VERDICT_BODY = (
 BANNED = ("differs", "did not rebuild", "pinning")
 STUB_GH = """#!/usr/bin/env bash
 for arg in "$@"; do printf '%s\\0' "${arg}"; done > "${GH_ARGS}"
+exit "${GH_STATUS:-0}"
 """
 
 
@@ -73,7 +76,7 @@ class FileAnIssue:
         bindir = self.tmp / "bin"
         bindir.mkdir()
         gh = bindir / "gh"
-        gh.write_text(STUB_GH, encoding="utf-8")
+        gh.write_text(STUB_GH)
         gh.chmod(0o755)
         self.bindir = bindir
 
@@ -112,7 +115,7 @@ class FileAnIssue:
         args_file = self.tmp / "gh-args"
         out, err = said
         assert status == 0, out + err
-        args = args_file.read_text(encoding="utf-8").split("\0")[:-1]
+        args = args_file.read_text().split("\0")[:-1]
         create: list[str] = ["issue", "create", "--repo", "monumental-archive/lab"]
         assert args[:4] == create
         assert args[4] == "--title"
@@ -188,6 +191,37 @@ def test_untyped_release_names_the_unscoped_population(
         "every build subject v0.28.1 published — it carries no per-class"
         " typing, so this pgrx-extension rebuild could not be scoped to its"
         " own class",
+    )
+
+
+def test_the_status_is_gh_issue_create_s(
+    file_an_issue: FileAnIssue,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An issue gh could not file fails the step with gh's own status."""
+    file_an_issue.enter(monkeypatch, "failure")
+    monkeypatch.setenv("GH_STATUS", str(GH_FAILED))
+    assert repro_issue.main([]) == GH_FAILED
+    assert capfd.readouterr() == ("", "")
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        repro_issue.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt repro-issue [-h]\n\nFile the issue\n\n"
+            "options:\n  -h, --help  show this help message and exit\n"
+        ),
+        "",
     )
 
 

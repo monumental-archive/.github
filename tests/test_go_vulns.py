@@ -18,27 +18,26 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import go_vulns, stele_findings
+import pytest
+
+from belt import decoded, go_vulns
 from belt.testing.typed_pytest import fixture
 from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    import pytest
-
-GIT = support.tool("git")
 TASK = "audit:go-vulns"
 CLEAN = f"{TASK}: stele: PASS\n"
 LOG = """\
 import json, os, sys
 here = os.path.relpath(os.getcwd(), os.environ["TOP"])
-with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+with open(os.environ["STUB_LOG"], "a") as log:
     log.write("|".join([os.path.basename(sys.argv[0]), here, *sys.argv[1:]]) + "\\n")
 """
 GO = """\
 module = ""
-for line in open("go.mod", encoding="utf-8"):
+for line in open("go.mod"):
     if line.startswith("module "):
         module = line.split()[1]
 print(json.dumps({"Module": {"Path": module}, "Go": "1.22"}))
@@ -76,17 +75,17 @@ class Tree:
     def tool(self, name: str, body: str) -> None:
         """Plant one logging stub on the row's PATH."""
         path = self.bin / name
-        path.write_text(f"#!{sys.executable}\n{LOG}{body}", encoding="utf-8")
+        path.write_text(f"#!{sys.executable}\n{LOG}{body}")
         path.chmod(0o755)
 
     def module(self, where: str, path: str, *, status: int = 0) -> None:
         """Plant and track a go.mod declaring `path`, and its scan's status."""
         root = self.dir / where
         root.mkdir(parents=True, exist_ok=True)
-        (root / "go.mod").write_text(f"module {path}\n\ngo 1.22\n", encoding="utf-8")
+        (root / "go.mod").write_text(f"module {path}\n\ngo 1.22\n")
         if status:
-            (root / "rc").write_text(str(status), encoding="utf-8")
-        add = [GIT, "add", "--", f"{where}/go.mod"]
+            (root / "rc").write_text(str(status))
+        add = ["git", "add", "--", f"{where}/go.mod"]
         subprocess.run(add, cwd=self.dir, env=self.env, check=True)
 
     def calls(self) -> list[list[str]]:
@@ -98,7 +97,7 @@ class Tree:
         """
         if not self.log.exists():
             return []
-        lines = self.log.read_text(encoding="utf-8").splitlines()
+        lines = self.log.read_text().splitlines()
         return [line.split("|") for line in lines]
 
 
@@ -121,6 +120,7 @@ def tree(
     bin_dir = base / "bin"
     bin_dir.mkdir()
     planted = Tree(root, bin_dir, env=env)
+    (bin_dir / "git").symlink_to(support.tool("git"))
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", str(bin_dir))
@@ -130,11 +130,9 @@ def tree(
     monkeypatch.delenv("RED_SUBJECT", raising=False)
     monkeypatch.chdir(root)
     as_task(TASK)
-    subprocess.run([GIT, "init", "-q"], cwd=root, env=planted.env, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
     for name, body in (("go", GO), ("govulncheck", GOVULNCHECK), ("stele", STELE)):
         planted.tool(name, body)
-    # stele as stele_findings resolved it at import, before PATH had the stub.
-    monkeypatch.setattr(stele_findings, "STELE", str(bin_dir / "stele"))
     return planted
 
 
@@ -306,7 +304,7 @@ def test_no_module_prints_the_skip_line(
 
     The selection is the belt's (`belt selections go-modules`, #2295).
     """
-    subprocess.run([GIT, "init", "-q", str(tmp_path)], check=True, env=env())
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env())
     as_mise = task_run(TASK)
     done = subprocess.run(
         as_mise.argv,
@@ -314,9 +312,57 @@ def test_no_module_prints_the_skip_line(
         env=env() | {"ORG_PYTHON": str(support.tool("python3"))} | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert (done.returncode, done.stdout) == (
         0,
         f"{TASK}: no go.mod tracked, skipped\n",
     ), done.stderr
+
+
+@pytest.mark.parametrize(
+    ("printed", "refused"),
+    [
+        pytest.param("[]", "go mod edit -json is not an object", id="no object"),
+        pytest.param('{"Go": "1.22"}', "Module is not an object", id="no Module"),
+        pytest.param(
+            '{"Module": {"Path": 1}}', "Module.Path is not a string", id="no Path"
+        ),
+    ],
+)
+def test_a_module_go_cannot_name_is_refused_by_where(
+    tree: Tree, printed: str, refused: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The go.mod as go reads it is decoded, and refused naming what is missing."""
+    tree.module(".", "example.com/one")
+    tree.tool("go", f"print({printed!r})\n")
+    with pytest.raises(decoded.UndecodableError) as caught:
+        go_vulns.main([])
+    assert str(caught.value) == refused
+    capfd.readouterr()
+
+
+def test_a_go_that_cannot_read_the_go_mod_ends_the_run(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A failing go ends the run: no empty account is decoded as one."""
+    tree.module(".", "example.com/one")
+    tree.tool("go", "sys.exit(1)\n")
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        go_vulns.main([])
+    assert failed.value.returncode == 1
+    capfd.readouterr()
+
+
+def test_help_says_what_it_judges(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then what it judges."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        go_vulns.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0] == "usage: belt go-vulns [-h]", said[0]
+    assert "Judge each Go module's advisories against the canon's VEX" in said

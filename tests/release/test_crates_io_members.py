@@ -10,8 +10,8 @@ module must not name, and each field that is not cargo metadata's
 shape, refused by name.
 
 WHAT RUNS. `members`, in process, over a document shaped like cargo
-metadata's. The callers' rows (test_build_rust_crate.py,
-test_publish_rust_crate.py) run it under a stub `cargo`.
+metadata's. The callers' rows (test_package_crates.py,
+test_publish_crates.py) run it under a stub `cargo`.
 """
 
 import pytest
@@ -66,15 +66,15 @@ def test_the_key_decides(key: list[str] | None, *, ships: bool) -> None:
     assert shipped == ([("fx", "0.1.0")] if ships else [])
 
 
-# Every shape at once, plus a package outside the workspace.
+# Every shape at once, after a package outside the workspace.
 def test_members_that_publish_to_crates_io_in_metadata_order() -> None:
     """Only workspace members, only crates.io's, in cargo's order."""
     packages: dict[str, list[str] | None] = {
+        "fx-outside": None,
         "fx-unset": None,
         "fx-false": [],
         "fx-crates-io": ["crates-io"],
         "fx-elsewhere": ["x"],
-        "fx-outside": None,
     }
     shipped = crates_io_members.members(
         metadata(packages, ("fx-unset", "fx-false", "fx-crates-io", "fx-elsewhere"))
@@ -130,7 +130,7 @@ REFUSED: list[tuple[str, str]] = [
 def test_a_document_not_cargo_s_shape_is_refused(document: str, said: str) -> None:
     """Never read as an empty member set."""
     with pytest.raises(decoded.UndecodableError) as refused:
-        crates_io_members.members(decoded.load_json(document))
+        crates_io_members.members(decoded.load_json(document.encode()))
     assert str(refused.value) == said
 
 
@@ -140,4 +140,4 @@ def test_a_package_outside_the_workspace_is_not_read() -> None:
         '{"workspace_members": [], "packages":'
         ' [{"name": null, "version": 1, "id": "fx-id", "publish": "x"}]}'
     )
-    assert crates_io_members.members(decoded.load_json(document)) == []
+    assert crates_io_members.members(decoded.load_json(document.encode())) == []

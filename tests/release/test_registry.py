@@ -86,7 +86,6 @@ def dumps(value: object) -> str:
     return json.dumps(value)
 
 
-HERE = support.RELEASE
 TESTDATA = Path(__file__).resolve().parent / "testdata"
 VERSION = TESTDATA / "registry-buildx-version.txt"
 DRY_RUN = TESTDATA / "registry-index-dry-run.out"
@@ -117,12 +116,15 @@ if args[:2] == ["buildx", "version"]:
 elif args[:1] == ["login"]:
     sys.exit(int(env.get("STUB_LOGIN_RC", "0")))
 elif args[:2] == ["buildx", "build"]:
+    sys.stdout.write("stub build log\n")
     meta = args[args.index("--metadata-file") + 1]
     if "STUB_META" in env:
         open(meta, "w").write(env["STUB_META"])
     sys.exit(int(env.get("STUB_BUILD_RC", "0")))
 elif args[:4] == ["buildx", "imagetools", "create", "--dry-run"]:
     sys.stdout.buffer.write(open(env["STUB_DRY_RUN"], "rb").read())
+elif args[:3] == ["buildx", "imagetools", "inspect"] and "STUB_INSPECT_OUT" in env:
+    sys.stdout.write(env["STUB_INSPECT_OUT"])
 elif args[:3] == ["buildx", "imagetools", "inspect"]:
     ref = args[3].removeprefix("ghcr.io/")
     name, sep, reference = ref.rpartition("@") if "@" in ref else ref.rpartition(":")
@@ -130,10 +132,7 @@ elif args[:3] == ["buildx", "imagetools", "inspect"]:
     req = urllib.request.Request(url, headers={{"X-Stub": "inspect"}})
     body = urllib.request.urlopen(req).read()
     shape = json.loads(open(env["STUB_INSPECT"]).read())
-    if "STUB_NO_DIGEST" not in env:
-        shape["digest"] = "sha256:" + hashlib.sha256(body).hexdigest()
-    else:
-        shape.pop("digest")
+    shape["digest"] = "sha256:" + hashlib.sha256(body).hexdigest()
     sys.stdout.write(json.dumps(shape, indent=2))
 else:
     sys.stderr.write("stub docker: unexpected " + " ".join(args) + "\n")
@@ -163,6 +162,7 @@ class Fake(BaseHTTPRequestHandler):
     manifests: ClassVar[dict[tuple[str, str], tuple[bytes, str]]] = {}
     log: ClassVar[list[Logged]] = []
     token_body: ClassVar[bytes] = dumps({"token": REGISTRY_CREDENTIAL}).encode()
+    token_status: ClassVar[int] = 200
     rewrite: ClassVar[bool] = False
 
     @override
@@ -214,7 +214,7 @@ class Fake(BaseHTTPRequestHandler):
                 "headers": dict(self.headers.items()),
             })
         if self.path.startswith("/token?"):
-            self.answer(200, Fake.token_body, "application/json")
+            self.answer(Fake.token_status, Fake.token_body, "application/json")
             return
         route = self.route()
         if route is None:
@@ -265,6 +265,7 @@ class Harness:
         Fake.manifests = {}
         Fake.log = []
         Fake.token_body = dumps({"token": REGISTRY_CREDENTIAL}).encode()
+        Fake.token_status = 200
         Fake.rewrite = False
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
         self.origin = f"http://127.0.0.1:{self.server.server_port}"
@@ -278,10 +279,10 @@ class Harness:
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
         stub = bin_dir / "docker"
-        stub.write_text(DOCKER_STUB.format(python=sys.executable), "utf-8")
+        stub.write_text(DOCKER_STUB.format(python=sys.executable))
         stub.chmod(0o755)
         self.output = self.tmp / "github-output"
-        self.output.write_text("", "utf-8")
+        self.output.write_text("")
         self.env = {
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             # The stub docker's own variable: the test writes the stub.
@@ -308,7 +309,7 @@ class Harness:
         if not log.exists():
             return []
         calls: list[Call] = []
-        for ln in log.read_text("utf-8").splitlines():
+        for ln in log.read_bytes().splitlines():
             call = decoded.as_object(decoded.load_json(ln), "a docker call")
             argv = decoded.as_array(call["argv"], "argv")
             stdin = call["stdin"]
@@ -330,7 +331,7 @@ class Harness:
     def version(self, text: str) -> None:
         """Make the stub's `buildx version` print `text`."""
         path = self.tmp / "version.txt"
-        path.write_text(text, "utf-8")
+        path.write_text(text)
         self.env["STUB_VERSION"] = str(path)
 
     def dry_run(self, data: bytes) -> None:
@@ -355,7 +356,7 @@ def harness(request: pytest.FixtureRequest, tmp_path: Path) -> Harness:
 def test_the_captured_version_passes() -> None:
     """Buildx v0.36.1-desktop.1, as captured, is above the floor."""
     try:
-        registry.buildx_floor(VERSION.read_text("utf-8"))
+        registry.buildx_floor(VERSION.read_text())
     except registry.RefusedError as e:
         pytest.fail(f"refused: {e}")
 
@@ -377,6 +378,8 @@ def test_refusals() -> None:
         ("github.com/docker/buildx v0.9.1 abc\n", "buildx 0.9"),
         ("github.com/docker/buildx dev abc\n", "buildx unknown"),
         ("", "buildx unknown"),
+        # The release is read from the first line alone.
+        ("github.com/docker/buildx dev abc\nv0.13.0\n", "buildx unknown"),
     ]
     for text, shown in rows:
         with pytest.raises(registry.RefusedError) as cm:
@@ -437,7 +440,8 @@ def test_pairs_keep_the_map_order() -> None:
         "--annotation",
         "index:org.opencontainers.image.revision=0123456789abcdef",
     ]
-    assert registry.fact_flags(FACTS, labels=True, index=True) == want
+    pairs = registry.facts_pairs(FACTS)
+    assert [*registry.label_flags(pairs), *registry.annotation_flags(pairs)] == want
 
 
 @pytest.mark.usefixtures("harness")
@@ -448,12 +452,20 @@ def test_non_string_values_render_as_compact_json() -> None:
 
 
 @pytest.mark.usefixtures("harness")
-@pytest.mark.parametrize("facts", ["[]", "not json", '"x"', "[" * 100_000])
-def test_facts_that_are_not_an_object_refuse(facts: str) -> None:
-    """Jq died on these; the helper names what it was given."""
+@pytest.mark.parametrize(
+    ("facts", "why"),
+    [
+        ("[]", "the map is not an object"),
+        ('"x"', "the map is not an object"),
+        ("not json", "Expecting value: line 1 column 1 (char 0)"),
+        ("[" * 100_000, "nested deeper than 512 levels"),
+    ],
+)
+def test_facts_that_are_not_an_object_refuse(facts: str, why: str) -> None:
+    """Jq died on these; the helper names what it was given, and why."""
     with pytest.raises(registry.RefusedError) as cm:
         registry.facts_pairs(facts)
-    assert str(cm.value) == "facts is not a JSON object"
+    assert str(cm.value) == f"FACTS could not be read: {why}"
 
 
 def oci_push(tmp: Path) -> list[str]:
@@ -547,8 +559,9 @@ def test_a_per_architecture_push(
     ]
     assert calls[1]["argv"] == build
     assert len(calls) == BUILD_CALLS
-    assert (harness.tmp / "digests" / "amd64").read_text("utf-8") == AMD
-    assert out == f"::notice::amd64 pushed as {AMD}\n"
+    assert (harness.tmp / "digests" / "amd64").read_text() == AMD
+    # The build's own stdout is the step's log, ahead of the notice.
+    assert out == f"stub build log\n::notice::amd64 pushed as {AMD}\n"
 
 
 def test_no_metadata_file_is_a_private_one_of_the_run(
@@ -569,7 +582,7 @@ def test_no_metadata_file_is_a_private_one_of_the_run(
         "registry-",
     )
     assert meta.parent.parent == Path(tempfile.gettempdir())
-    assert (harness.tmp / "digests" / "amd64").read_text("utf-8") == AMD
+    assert (harness.tmp / "digests" / "amd64").read_text() == AMD
 
 
 def test_a_pgrx_index_push(harness: Harness, capfd: pytest.CaptureFixture[str]) -> None:
@@ -606,42 +619,68 @@ def test_a_pgrx_index_push(harness: Harness, capfd: pytest.CaptureFixture[str]) 
         ".",
     ]
     assert argv[2] == build
-    written = (harness.tmp / "digests" / "pg17.json").read_text("utf-8")
-    record = decoded.as_object(decoded.load_json(written), "the record")
-    want: dict[str, object] = {
-        "pg": "17",
-        "image": "ghcr.io/some-owner/lab_pg",
-        "tag": "1.2.3-pg17-artifact",
-        "digest": AMD,
-    }
-    assert record == want
-    assert out == f"::notice::pg17 index {AMD}\n"
+    written = (harness.tmp / "digests" / "pg17.json").read_text()
+    assert written == (
+        "{\n"
+        '  "pg": "17",\n'
+        '  "image": "ghcr.io/some-owner/lab_pg",\n'
+        '  "tag": "1.2.3-pg17-artifact",\n'
+        f'  "digest": "{AMD}"\n'
+        "}\n"
+    )
+    assert out == f"stub build log\n::notice::pg17 index {AMD}\n"
+
+
+def test_a_pgrx_push_names_its_tag(
+    harness: Harness,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The record carries the tag, so `--pg` without `--tag` is a usage error."""
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    argv = pgrx_push(harness.tmp)[:-2]
+    with pytest.raises(SystemExit) as stopped:
+        registry.main(argv, harness.env, origin=harness.origin)
+    assert stopped.value.code == support.USAGE
+    assert capfd.readouterr().err == (
+        "usage: belt registry [-h] {push,assemble,tag} ...\n"
+        "belt registry: error: push --pg needs --tag\n"
+    )
+    assert harness.argvs() == list[list[str]]()
 
 
 def test_no_digest_from_the_push(
     harness: Harness, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Absent, malformed or missing metadata: each message, no record."""
+    """Absent, malformed or missing metadata: each message and why, no record."""
+    meta_file = harness.tmp / "meta.json"
     rows = [
-        dumps({"containerimage.digest": "sha256:abc"}),
-        dumps({"containerimage.digest": AMD.upper()}),
-        dumps({"image.name": "x"}),
-        "not json",
-        None,
+        (
+            dumps({"containerimage.digest": "sha256:abc"}),
+            "sha256:abc is not sha256:<64 lowercase hex>",
+        ),
+        (
+            dumps({"containerimage.digest": AMD.upper()}),
+            f"{AMD.upper()} is not sha256:<64 lowercase hex>",
+        ),
+        (dumps({"image.name": "x"}), "containerimage.digest is not a string"),
+        (dumps([AMD]), "the metadata is not an object"),
+        ("not json", "Expecting value: line 1 column 1 (char 0)"),
+        (None, f"[Errno 2] No such file or directory: '{meta_file}'"),
     ]
-    for meta in rows:
+    for meta, why in rows:
         for argv, message in [
             (oci_push(harness.tmp), "no digest from the push"),
             (pgrx_push(harness.tmp), "no index digest from the push"),
         ]:
-            (harness.tmp / "meta.json").unlink(missing_ok=True)
+            meta_file.unlink(missing_ok=True)
             harness.env.pop("STUB_META", None)
             if meta is not None:
                 harness.env["STUB_META"] = meta
             code = registry.main([*argv], harness.env, origin=harness.origin)
             out = "".join(capfd.readouterr())
             assert code == 1, out
-            assert f"::error::registry: {message}\n" in out
+            assert f"::error::registry: {message}: {why}\n" in out
             assert not (harness.tmp / "digests" / "amd64").exists()
             assert not (harness.tmp / "digests" / "pg17.json").exists()
 
@@ -667,8 +706,8 @@ class Assemble(Harness):
         super().__init__(request, tmp_path)
         self.digests = self.tmp / "digests"
         self.digests.mkdir()
-        (self.digests / "amd64").write_text(AMD, "utf-8")
-        (self.digests / "arm64").write_text(ARM, "utf-8")
+        (self.digests / "amd64").write_text(AMD)
+        (self.digests / "arm64").write_text(ARM)
 
 
 @fixture
@@ -712,6 +751,15 @@ def test_the_captured_index_goes_up_under_its_own_digest(
         f"ghcr.io/some-owner/some-image@{ARM}",
     ]
     assert argv[2] == create
+    inspect: list[str] = [
+        "buildx",
+        "imagetools",
+        "inspect",
+        f"ghcr.io/some-owner/some-image@{index}",
+        "--format",
+        "{{json .Manifest}}",
+    ]
+    assert argv[3:] == [inspect]
     token, put = Fake.log
     assert (
         token["path"]
@@ -724,13 +772,28 @@ def test_the_captured_index_goes_up_under_its_own_digest(
     assert put["headers"]["Content-Type"] == OCI_INDEX
     image = "ghcr.io/some-owner/some-image"
     images = [{"image": image, "tag": "1.2.3", "digest": index}]
-    assert assemble_state.output.read_text("utf-8") == (
+    assert assemble_state.output.read_text() == (
         f"image={image}\n"
         f"digest={index}\n"
         f"registry-subjects=image {index.removeprefix('sha256:')}  {image}\n"
         f"images={json.dumps(images, separators=(',', ':'))}\n"
     )
     assert out == f"::notice::index {index}\n"
+
+
+def test_the_images_output_keeps_a_tag_as_written(
+    assemble_state: Assemble, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The `images` output is UTF-8 JSON, a tag's text unescaped, as jq wrote it."""
+    code = registry.main(
+        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3-größe"],
+        assemble_state.env,
+        origin=assemble_state.origin,
+    )
+    out = "".join(capfd.readouterr())
+    assert code == 0, out
+    images = assemble_state.output.read_text().splitlines()[-1]
+    assert '"tag":"1.2.3-größe"' in images
 
 
 def test_a_missing_per_architecture_digest(
@@ -745,14 +808,17 @@ def test_a_missing_per_architecture_digest(
         ("arm64", "sha256:" + "b" * 63),
         ("arm64", "sha256:" + "B" * 64),
         ("arm64", ARM + "\nextra"),
+        # Only newlines are dropped, as `$(cat f)` dropped them.
+        ("arm64", ARM + " "),
+        ("arm64", ARM + "X"),
     ]
     for arch, content in rows:
-        (assemble_state.digests / "amd64").write_text(AMD, "utf-8")
-        (assemble_state.digests / "arm64").write_text(ARM, "utf-8")
+        (assemble_state.digests / "amd64").write_text(AMD)
+        (assemble_state.digests / "arm64").write_text(ARM)
         if content is None:
             (assemble_state.digests / arch).unlink()
         else:
-            (assemble_state.digests / arch).write_text(content, "utf-8")
+            (assemble_state.digests / arch).write_text(content)
         Path(assemble_state.env["STUB_LOG"]).unlink(missing_ok=True)
         code = registry.main(
             ["assemble", "--digests", str(assemble_state.digests), "--tag", "1"],
@@ -771,7 +837,7 @@ def test_a_trailing_newline_on_the_digest_file_is_read_as_cat_read_it(
     assemble_state: Assemble, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`$(cat f)` dropped trailing newlines; so does the helper."""
-    (assemble_state.digests / "arm64").write_text(ARM + "\n", "utf-8")
+    (assemble_state.digests / "arm64").write_text(ARM + "\n")
     code = registry.main(
         ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
         assemble_state.env,
@@ -807,12 +873,17 @@ def test_a_media_type_that_is_not_an_oci_index(
 ) -> None:
     """A Docker list has no annotations field: refused, nothing PUT."""
     captured = DRY_RUN.read_bytes()
+    not_oci = "the assembled index is not an OCI image index"
     rows = [
-        (captured.replace(OCI_INDEX.encode(), DOCKER_LIST.encode()), DOCKER_LIST),
-        (b'{"schemaVersion": 2}\n', "no media type"),
-        (b"not json\n", "no media type"),
+        (
+            captured.replace(OCI_INDEX.encode(), DOCKER_LIST.encode()),
+            f"the assembled index is '{DOCKER_LIST}', not an OCI image index",
+        ),
+        (b'{"schemaVersion": 2}\n', f"{not_oci}: its mediaType is not a string"),
+        (b"[]\n", f"{not_oci}: the index is not an object"),
+        (b"not json\n", f"{not_oci}: Expecting value: line 1 column 1 (char 0)"),
     ]
-    for data, shown in rows:
+    for data, message in rows:
         assemble_state.dry_run(data)
         code = registry.main(
             ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
@@ -821,10 +892,7 @@ def test_a_media_type_that_is_not_an_oci_index(
         )
         out = "".join(capfd.readouterr())
         assert code == 1, out
-        assert (
-            f"::error::registry: the assembled index is '{shown}',"
-            " not an OCI image index\n"
-        ) in out
+        assert f"::error::registry: {message}\n" in out
         assert Fake.log == list[Logged]()
 
 
@@ -849,14 +917,26 @@ def test_a_registry_answering_another_digest_for_the_index(
         f"::error::registry: the registry answered {answered}"
         f" for the index pushed as {index}\n"
     ) in out
-    assert not assemble_state.output.read_text("utf-8")
+    assert not assemble_state.output.read_text()
 
 
+@pytest.mark.parametrize(
+    ("inspected", "why"),
+    [
+        ('{"mediaType": "x"}', "its digest is not a string"),
+        ('{"digest": 1}', "its digest is not a string"),
+        ("[]", "the manifest is not an object"),
+        ("", "Expecting value: line 1 column 1 (char 0)"),
+    ],
+)
 def test_a_registry_answering_no_digest(
-    assemble_state: Assemble, capfd: pytest.CaptureFixture[str]
+    assemble_state: Assemble,
+    inspected: str,
+    why: str,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """An inspect that names no digest reads as `no digest`."""
-    assemble_state.env["STUB_NO_DIGEST"] = "1"
+    """An inspect that names no digest is refused with the reason."""
+    assemble_state.env["STUB_INSPECT_OUT"] = inspected
     index = "sha256:" + hashlib.sha256(DRY_RUN.read_bytes()[:-1]).hexdigest()
     code = registry.main(
         ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
@@ -866,10 +946,10 @@ def test_a_registry_answering_no_digest(
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert (
-        "::error::registry: the registry answered no digest"
-        f" for the index pushed as {index}\n"
+        "::error::registry: buildx read no digest for"
+        f" ghcr.io/some-owner/some-image@{index}: {why}\n"
     ) in out
-    assert not assemble_state.output.read_text("utf-8")
+    assert not assemble_state.output.read_text()
 
 
 def test_a_failed_put_names_the_request(
@@ -891,12 +971,19 @@ def test_a_failed_put_names_the_request(
     )
 
 
-@pytest.mark.parametrize("body", [b"{}", b'{"token": ""}', b"[]", b"html"])
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [
+        (b"{}", ": its token is not a string"),
+        (b'{"token": 1}', ": its token is not a string"),
+        (b"[]", ": the answer is not an object"),
+        (b"html", ": Expecting value: line 1 column 1 (char 0)"),
+    ],
+)
 def test_no_token_from_the_endpoint(
-    assemble_state: Assemble, body: bytes, capfd: pytest.CaptureFixture[str]
+    assemble_state: Assemble, body: bytes, why: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A token endpoint answering no token refuses before the PUT."""
-    Fake.log = []
+    """A token endpoint answering no token refuses before the PUT, with why."""
     Fake.token_body = body
     code = registry.main(
         ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
@@ -906,15 +993,55 @@ def test_no_token_from_the_endpoint(
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert (
-        "::error::registry: "
-        f"{'the token endpoint answered no token for some-owner/some-image'}\n"
+        "::error::registry: the token endpoint answered no token"
+        f" for some-owner/some-image{why}\n"
     ) in out
     methods = [e["method"] for e in Fake.log]
     want: list[str] = ["GET"]
     assert methods == want
 
 
-def gated(tag: str = "1.2.3", digest: str | None = None) -> str:
+def test_an_empty_token_from_the_endpoint(
+    assemble_state: Assemble, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An empty token is no credential: refused before the PUT."""
+    Fake.token_body = b'{"token": ""}'
+    code = registry.main(
+        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
+        assemble_state.env,
+        origin=assemble_state.origin,
+    )
+    out = "".join(capfd.readouterr())
+    assert code == 1, out
+    assert (
+        "::error::registry: the token endpoint answered an empty token"
+        " for some-owner/some-image\n"
+    ) in out
+    methods = [e["method"] for e in Fake.log]
+    want: list[str] = ["GET"]
+    assert methods == want
+
+
+def test_a_token_endpoint_that_refuses_names_the_request(
+    assemble_state: Assemble, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A 401 from the token endpoint is refused with its GET and URL."""
+    Fake.token_status = 401
+    code = registry.main(
+        ["assemble", "--digests", str(assemble_state.digests), "--tag", "1.2.3"],
+        assemble_state.env,
+        origin=assemble_state.origin,
+    )
+    out = "".join(capfd.readouterr())
+    assert code == 1, out
+    assert (
+        f"::error::registry: GET {assemble_state.origin}/token"
+        "?scope=repository:some-owner/some-image:pull,push&service=ghcr.io"
+        " answered 401\n"
+    ) in out
+
+
+def gated(tag: str = "1.2.3", digest: str | None = None, ctype: str = OCI_INDEX) -> str:
     """Put one manifest in the fake and name it the way attach hands it on.
 
     Returns:
@@ -923,7 +1050,7 @@ def gated(tag: str = "1.2.3", digest: str | None = None) -> str:
     """
     body = DRY_RUN.read_bytes()[:-1]
     real = "sha256:" + hashlib.sha256(body).hexdigest()
-    Fake.manifests["some-owner/some-image", real] = (body, OCI_INDEX)
+    Fake.manifests["some-owner/some-image", real] = (body, ctype)
     return dumps([
         {
             "image": "ghcr.io/some-owner/some-image",
@@ -941,7 +1068,7 @@ def gated_entry(images: str) -> dict[str, object]:
         Its object, as tag-images.yml's input carries it.
 
     """
-    entries = decoded.as_array(decoded.load_json(images), "images")
+    entries = decoded.as_array(decoded.load_json(images.encode()), "images")
     return decoded.as_object(entries[0], "an image")
 
 
@@ -980,31 +1107,55 @@ def test_the_gated_bytes_go_up_under_the_tag(
     assert out == f"::notice::ghcr.io/some-owner/some-image:1.2.3 -> {digest}\n"
 
 
+def test_a_manifest_served_with_no_type_goes_up_with_none(
+    tag_state: Tag, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The type round-trips as it came: absent on the GET, empty on the PUT."""
+    tag_state.env["UNTRUSTED_IMAGES"] = gated(ctype="")
+    code = registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    out = "".join(capfd.readouterr())
+    assert code == 0, out
+    _token, get, put = Fake.log
+    assert "Content-Type" not in get["headers"]
+    assert not put["headers"]["Content-Type"]
+
+
 def test_input_that_is_not_an_array_of_triples(
     tag_state: Tag, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The whole input is refused before any request."""
-    message = "images is not a JSON array of {image, tag, digest}"
+    """The whole input is refused before any request, with the reason."""
     entry = {"image": "ghcr.io/a/b", "tag": "1", "digest": AMD}
     rows = [
-        "not json",
-        "{}",
-        "[]",
-        dumps(entry),
-        dumps([entry, 1]),
-        dumps([{**entry, "digest": None}]),
-        dumps([{"image": "ghcr.io/a/b", "tag": "1"}]),
-        dumps([{**entry, "tag": 1}]),
+        ("not json", "Expecting value: line 1 column 1 (char 0)"),
+        ("{}", "the input is not a list"),
+        (dumps(entry), "the input is not a list"),
+        (dumps([entry, 1]), "an entry is not an object"),
+        (dumps([{**entry, "image": 1}]), "its image is not a string"),
+        (dumps([{**entry, "digest": None}]), "its digest is not a string"),
+        (dumps([{"image": "ghcr.io/a/b", "tag": "1"}]), "its digest is not a string"),
+        (dumps([{**entry, "tag": 1}]), "its tag is not a string"),
         # #1556: nested past the parser's depth, a RecursionError before.
-        "[" * 100_000,
+        ("[" * 100_000, "nested deeper than 512 levels"),
     ]
-    for images in rows:
+    for images, why in rows:
         tag_state.env["UNTRUSTED_IMAGES"] = images
         code = registry.main(["tag"], tag_state.env, origin=tag_state.origin)
         out = "".join(capfd.readouterr())
         assert code == 1, out
-        assert f"::error::registry: {message}\n" in out
+        assert f"::error::registry: UNTRUSTED_IMAGES could not be read: {why}\n" in out
         assert Fake.log == list[Logged]()
+
+
+def test_input_that_names_no_image(
+    tag_state: Tag, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An empty array tags nothing, and is refused for it."""
+    tag_state.env["UNTRUSTED_IMAGES"] = "[]"
+    code = registry.main(["tag"], tag_state.env, origin=tag_state.origin)
+    out = "".join(capfd.readouterr())
+    assert code == 1, out
+    assert "::error::registry: UNTRUSTED_IMAGES names no image\n" in out
+    assert Fake.log == list[Logged]()
 
 
 def test_field_whitelists(tag_state: Tag, capfd: pytest.CaptureFixture[str]) -> None:
@@ -1097,33 +1248,39 @@ def test_registry_url_in_the_environment_changes_nothing(
 ) -> None:
     """A GITHUB_ENV write cannot send the token elsewhere (#1382 review).
 
-    The production entry (no `origin`) is run with `REGISTRY_URL` set
-    to another host; `urlopen` is replaced, so nothing leaves the
-    machine, and the one request it is asked for goes to ghcr.io.
+    The production entry (no `origin`, no `env`: the process's own) is
+    run with `REGISTRY_URL` set to another host; `urlopen` is replaced,
+    so nothing leaves the machine, and the one request it is asked for
+    goes to ghcr.io, waiting at most a minute for its answer.
     """
-    harness.env["REGISTRY_URL"] = "https://attacker.example"
-    harness.env["UNTRUSTED_IMAGES"] = dumps([
-        {"image": "ghcr.io/a/b", "tag": "1.2.3", "digest": AMD}
-    ])
-    opened: list[str] = []
+    for name, value in harness.env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("REGISTRY_URL", "https://attacker.example")
+    monkeypatch.setenv(
+        "UNTRUSTED_IMAGES",
+        dumps([{"image": "ghcr.io/a/b", "tag": "1.2.3", "digest": AMD}]),
+    )
+    opened: list[tuple[str, float]] = []
 
     def refuse(
-        opener: urllib.request.OpenerDirector, req: urllib.request.Request, **_: object
+        opener: urllib.request.OpenerDirector,
+        req: urllib.request.Request,
+        *,
+        timeout: float,
     ) -> None:
         del opener
-        opened.append(req.full_url)
+        opened.append((req.full_url, timeout))
         reason = "no network in this row"
         raise urllib.error.URLError(reason)
 
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", refuse)
-    code = registry.main(["tag"], harness.env)
-    out, _err = capfd.readouterr()
-    assert code == 1
-    want: list[str] = [
-        "https://ghcr.io/token?scope=repository:a/b:pull,push&service=ghcr.io"
-    ]
+    code = registry.main(["tag"])
+    out = "".join(capfd.readouterr())
+    assert code == 1, out
+    url = "https://ghcr.io/token?scope=repository:a/b:pull,push&service=ghcr.io"
+    want: list[tuple[str, float]] = [(url, 60)]
     assert opened == want
-    assert "attacker" not in out
+    assert out == f"::error::registry: GET {url}: no network in this row\n"
 
 
 @pytest.mark.usefixtures("harness")
@@ -1146,3 +1303,101 @@ def test_an_unset_input_is_named(
     out = "".join(capfd.readouterr())
     assert code == 1, out
     assert f"::error::registry: {'UNTRUSTED_IMAGES is not set'}\n" in out
+
+
+HELP = {
+    "": (
+        "usage: belt registry [-h] {push,assemble,tag} ...\n"
+        "\n"
+        "Push, assemble and tag release images on the registry, by digest.\n"
+        "\n"
+        "positional arguments:\n"
+        "  {push,assemble,tag}\n"
+        "    push               build and push by digest, untagged\n"
+        "    assemble           assemble and push the index by digest\n"
+        "    tag                tag each gated digest (UNTRUSTED_IMAGES)\n"
+        "\n"
+        "options:\n"
+        "  -h, --help           show this help message and exit\n"
+    ),
+    "push": (
+        "usage: belt registry push [-h] --image IMAGE --file FILE"
+        " --context CONTEXT --digests DIGESTS"
+        " [--metadata-file METADATA_FILE] (--arch ARCH | --pg PG)"
+        " [--platform PLATFORM] [--tag TAG]\n"
+        "\n"
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  --image IMAGE         fully-qualified, lowercase\n"
+        "  --file FILE           the Dockerfile\n"
+        "  --context CONTEXT     the build context\n"
+        "  --digests DIGESTS     directory for the record\n"
+        "  --metadata-file METADATA_FILE\n"
+        "                        where buildx writes its metadata; by default"
+        " a private temporary directory's, made for the run\n"
+        "  --arch ARCH           one native per-architecture image\n"
+        "  --pg PG               a pgrx artifact index for this major\n"
+        "  --platform PLATFORM   buildx platforms (with --pg)\n"
+        "  --tag TAG             the tag name the record carries (with --pg)\n"
+    ),
+    "assemble": (
+        "usage: belt registry assemble [-h] --digests DIGESTS --tag TAG\n"
+        "\n"
+        "options:\n"
+        "  -h, --help         show this help message and exit\n"
+        "  --digests DIGESTS  per-architecture digests\n"
+        "  --tag TAG          the version the index is for\n"
+    ),
+    "tag": (
+        "usage: belt registry tag [-h]\n"
+        "\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("command", list(HELP))
+def test_the_help_names_each_operation_and_its_flags(
+    command: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`--help` says what each operation does and which flags it needs."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as stopped:
+        registry.main([command, "--help"] if command else ["--help"], {})
+    assert stopped.value.code == 0
+    assert capsys.readouterr().out == HELP[command]
+
+
+def test_an_operation_is_required(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No operation named: a usage error, nothing run."""
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as stopped:
+        registry.main([], {})
+    assert stopped.value.code == support.USAGE
+    assert capsys.readouterr().err == (
+        "usage: belt registry [-h] {push,assemble,tag} ...\n"
+        "belt registry: error: the following arguments are required: command\n"
+    )
+
+
+def test_the_record_directory_is_made_in_a_parent_that_exists(
+    harness: Harness,
+) -> None:
+    """Both callers name `/tmp/digests`: one level, in a parent that exists.
+
+    A missing parent is no caller's shape, so mkdir's own refusal stands
+    and no digest is recorded.
+    """
+    harness.env["STUB_META"] = dumps({"containerimage.digest": AMD})
+    argv = oci_push(harness.tmp)
+    at = argv.index("--digests")
+    argv[at + 1] = str(harness.tmp / "absent" / "digests")
+    with pytest.raises(FileNotFoundError):
+        registry.main(argv, harness.env, origin=harness.origin)
+    assert not (harness.tmp / "absent").exists()

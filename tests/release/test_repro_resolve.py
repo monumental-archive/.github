@@ -2,10 +2,9 @@
 
 `repro-check.yml`'s "Read the latest release" step is now one call to
 the helper. These rows call its `main` in this process (#1698), with a
-stub `gh` first on PATH answering from the row's fixtures, and read
-back what it wrote to `GITHUB_OUTPUT`. Every refusal row asserts the
-step's message. One row starts the helper as the step does instead:
-the script contract (it starts, and exits with gh's message).
+stub `gh` first on PATH answering from the row's fixtures and logging
+what it was asked, and read back what it wrote to `GITHUB_OUTPUT`.
+Every refusal row asserts the step's message.
 """
 
 from __future__ import annotations
@@ -54,6 +53,7 @@ def dumps(value: object) -> str:
 
 COMMAND = "repro-resolve"
 STUB_GH = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${STUB_LOG}"
 case "$1 $2" in
   "release view") echo "${STUB_TAG}" ;;
   "release download")
@@ -78,6 +78,21 @@ esac
 """
 CHECKSUMS = "aaaa  tool-1.2.3-linux.tar.gz\n"
 TYPED = {"schema": 5, "entries": [{"name": "tool-1.2.3-linux.tar.gz"}]}
+REPO = "example/project"
+# The status a failing stub gh exits with, apart from any other.
+GH_FAILED = 4
+# What the step asks gh, in order, for a latest release v1.2.3.
+CALLS = [
+    f"release view --repo {REPO} --json tagName --jq .tagName",
+    (
+        f"release download v1.2.3 --repo {REPO} --pattern checksums.txt"
+        " --output checksums.txt"
+    ),
+    (
+        f"release download v1.2.3 --repo {REPO} --pattern evidence-manifest.json"
+        " --output evidence-manifest.json"
+    ),
+]
 
 
 class ReadTheLatestRelease:
@@ -90,7 +105,7 @@ class ReadTheLatestRelease:
         self.bindir = self.tmp / "bin"
         self.bindir.mkdir()
         gh = self.bindir / "gh"
-        gh.write_text(STUB_GH, encoding="utf-8")
+        gh.write_text(STUB_GH)
         gh.chmod(0o755)
         self.fixtures = self.tmp / "published"
         self.fixtures.mkdir()
@@ -107,19 +122,18 @@ class ReadTheLatestRelease:
     ) -> None:
         """Set the step's world against a latest release in the given state."""
         if checksums is not None:
-            (self.fixtures / "checksums.txt").write_text(checksums, encoding="utf-8")
+            (self.fixtures / "checksums.txt").write_text(checksums)
         if manifest is not None:
-            (self.fixtures / "evidence-manifest.json").write_text(
-                manifest, encoding="utf-8"
-            )
+            (self.fixtures / "evidence-manifest.json").write_text(manifest)
         output = self.tmp / "github-output"
-        output.write_text("", encoding="utf-8")
+        output.write_text("")
         env = self.make_env(
             PATH=f"{self.bindir}{os.pathsep}{os.environ['PATH']}",
             HOME=str(self.tmp),
             STUB_TAG=tag,
             STUB_FIXTURES=str(self.fixtures),
-            GITHUB_REPOSITORY="example/project",
+            STUB_LOG=str(self.tmp / "gh-calls"),
+            GITHUB_REPOSITORY=REPO,
             GITHUB_OUTPUT=str(output),
         )
         for name, value in env.items():
@@ -134,7 +148,16 @@ class ReadTheLatestRelease:
             The appended lines, as one text.
 
         """
-        return (self.tmp / "github-output").read_text(encoding="utf-8")
+        return (self.tmp / "github-output").read_text()
+
+    def calls(self) -> list[str]:
+        """Read what the run asked gh, one call a line.
+
+        Returns:
+            Each call's arguments.
+
+        """
+        return (self.tmp / "gh-calls").read_text().splitlines()
 
 
 @fixture
@@ -153,16 +176,21 @@ def test_typed_release_hands_its_manifest_on(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """stele#185: a typed manifest scopes the population."""
-    manifest = json.dumps(TYPED, indent=2) + "\n\n"
+    """stele#185: a typed manifest scopes the population.
+
+    It is handed on as `$(cat ...)` read it: trailing newlines dropped,
+    any other trailing blank kept.
+    """
+    manifest = json.dumps(TYPED, indent=2) + " \n\n"
     read_the_latest_release.enter(monkeypatch, manifest=manifest)
     status = repro_resolve.main([])
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 0, out + err
+    assert read_the_latest_release.calls() == CALLS
     assert written == (
         f"checksums<<CHECKSUMS_EOF\n{CHECKSUMS}CHECKSUMS_EOF\n"
-        f"manifest<<MANIFEST_EOF\n{json.dumps(TYPED, indent=2)}\nMANIFEST_EOF\n"
+        f"manifest<<MANIFEST_EOF\n{json.dumps(TYPED, indent=2)} \nMANIFEST_EOF\n"
         "tag=v1.2.3\nversion=1.2.3\n"
     )
     assert out == (
@@ -189,20 +217,39 @@ def test_schema_one_manifest_is_not_handed_on(
     ) in out
 
 
-def test_entries_with_no_name_are_not_typing(
+# What the step's jq, `.entries[0].name // empty`, printed something for.
+@pytest.mark.parametrize(
+    ("entries", "typed"),
+    [
+        pytest.param([{"type": "x"}], False, id="no name"),
+        pytest.param([{"name": None}], False, id="null"),
+        pytest.param([{"name": False}], False, id="false"),
+        pytest.param([{"name": ""}], False, id="empty"),
+        pytest.param([], False, id="no entries"),
+        pytest.param(None, False, id="null entries"),
+        pytest.param(["tool"], False, id="not an object"),
+        pytest.param([{"name": True}], True, id="true"),
+        pytest.param([{"name": 0}], True, id="zero"),
+        pytest.param([{"name": "a"}, {"type": "x"}], True, id="first decides"),
+    ],
+)
+def test_the_first_entry_s_name_is_the_typing(
+    *,
     read_the_latest_release: ReadTheLatestRelease,
+    entries: object,
+    typed: bool,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A first entry with no name answers nothing either."""
-    read_the_latest_release.enter(
-        monkeypatch, manifest=dumps({"entries": [{"type": "x"}]})
-    )
+    """A name jq printed as nothing types nothing; any other does."""
+    manifest = dumps({"entries": entries})
+    read_the_latest_release.enter(monkeypatch, manifest=manifest)
     status = repro_resolve.main([])
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 0, out + err
-    assert "manifest<<MANIFEST_EOF\n\nMANIFEST_EOF\n" in written
+    handed = manifest if typed else ""
+    assert f"manifest<<MANIFEST_EOF\n{handed}\nMANIFEST_EOF\n" in written
 
 
 def test_no_manifest_judges_the_whole_release(
@@ -210,14 +257,19 @@ def test_no_manifest_judges_the_whole_release(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A release older than the manifest keeps the whole-set comparison."""
+    """A release older than the manifest keeps the whole-set comparison.
+
+    The manifest's download is best-effort: gh's complaint is dropped.
+    """
     read_the_latest_release.enter(monkeypatch)
     status = repro_resolve.main([])
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 0, out + err
+    assert read_the_latest_release.calls() == CALLS
     assert "manifest<<MANIFEST_EOF\n\nMANIFEST_EOF\n" in written
     assert "carries no per-class typing" in out
+    assert not err
 
 
 def test_latest_release_that_is_not_a_v_release(
@@ -262,10 +314,27 @@ def test_absent_checksums_fails_with_gh(
 ) -> None:
     """A release with no checksums asset fails the download, as gh does."""
     read_the_latest_release.enter(monkeypatch, checksums=None)
-    with pytest.raises(SystemExit) as stopped:
-        repro_resolve.main([])
-    assert stopped.value.code == 1
-    assert "release asset not found" in capfd.readouterr().err
+    status = repro_resolve.main([])
+    assert status == 1
+    assert capfd.readouterr().err == "release asset not found\n"
+    assert read_the_latest_release.calls() == CALLS[:2]
+    assert not read_the_latest_release.written()
+
+
+def test_a_failed_view_ends_with_gh_s_status(
+    read_the_latest_release: ReadTheLatestRelease,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed `gh` said why; its status is the step's, and nothing follows."""
+    read_the_latest_release.enter(monkeypatch)
+    (read_the_latest_release.bindir / "gh").write_text(
+        STUB_GH.replace("case", f'echo "HTTP 404" >&2; exit {GH_FAILED}\ncase', 1)
+    )
+    status = repro_resolve.main([])
+    assert status == GH_FAILED
+    assert capfd.readouterr() == ("", "HTTP 404\n")
+    assert read_the_latest_release.calls() == CALLS[:1]
     assert not read_the_latest_release.written()
 
 
@@ -284,6 +353,22 @@ def test_manifest_that_is_not_json(
         "::error::repro-resolve: evidence-manifest.json is not JSON:"
     ), err
     assert not written
+
+
+def test_manifest_that_is_not_an_object(
+    read_the_latest_release: ReadTheLatestRelease,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A manifest that is JSON but not an object is refused by name."""
+    read_the_latest_release.enter(monkeypatch, manifest=dumps([TYPED]))
+    status = repro_resolve.main([])
+    out, err = capfd.readouterr()
+    assert status == 1, out + err
+    assert err == (
+        "::error::repro-resolve: evidence-manifest.json is not a JSON object\n"
+    )
+    assert not read_the_latest_release.written()
 
 
 @pytest.mark.parametrize("entries", [True, {"": None}, "abc"])
@@ -309,3 +394,24 @@ def test_manifest_whose_entries_are_not_a_list(
         " its entries are not a list\n"
     )
     assert not written
+
+
+def test_the_help_is_argparses(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--help` names the command and what it does, and takes no other."""
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        repro_resolve.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt repro-resolve [-h]\n\n"
+            "Resolve the release and hand its facts to the next jobs\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )

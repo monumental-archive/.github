@@ -35,24 +35,24 @@ def commit_input(request: Path) -> dict[str, object]:
         The mutation's `variables.input` object.
 
     """
-    text = request.read_text(encoding="utf-8")
-    sent = decoded.as_object(decoded.load_json(text), "the request")
+    sent = decoded.as_object(decoded.load_json(request.read_bytes()), "the request")
     variables = decoded.as_object(sent["variables"], "variables")
     return decoded.as_object(variables["input"], "variables.input")
 
 
 # `gh` for the Release-PR rows: a forge that answers every call
-# `belt release-pr` makes and records each one,
-# one normalised line per call, so a row can assert exactly what was
-# written and in what order. A ref read answers "absent" unless its path
-# is listed in ${STATE}/exists, so a run that proceeds creates both refs;
-# the open pull requests are a state file, a close keeps the comment it
-# was given, and a create or edit keeps the body. A call listed in
-# ${STATE}/queued is refused the way the forge refuses to move the branch
-# of a pull request in the merge queue (#1472).
+# `belt release-pr` makes and records each one's argv, NUL-separated,
+# in ${STATE}/call-<n>, so a row asserts exactly what was asked of the
+# forge and in what order. A ref read answers "absent" unless its path
+# is listed in ${STATE}/exists, so a run that proceeds creates both
+# refs; the open pull requests are a state file. A call listed in
+# ${STATE}/queued is refused the way the forge refuses to move the
+# branch of a pull request in the merge queue (#1472).
 RELEASE_FORGE_STUB = """#!/usr/bin/env bash
 set -uo pipefail
-log() { printf '%s\\n' "$*" >> "${STATE}/calls"; }
+n=$(($(cat "${STATE}/count" 2> /dev/null || echo 0) + 1))
+printf '%s' "${n}" > "${STATE}/count"
+printf '%s\\0' "$@" > "${STATE}/call-$(printf '%03d' "${n}")"
 # A call made with --include gets what the real gh prints first: the
 # status line and headers, CRLF-terminated, then a blank line. A call
 # named in ${STATE}/refuse is refused the way the forge refused #633.
@@ -79,27 +79,38 @@ queued() {
   printf '%s\n' " to a merge queue. (HTTP 422)" >&2
   exit 1
 }
-keep_body() {
-  while [[ $# -gt 0 ]]; do
-    if [[ $1 == --body ]]; then printf '%s' "$2" > "${STATE}/body"; fi
-    shift
-  done
+# A call listed in ${STATE}/unprocessable gets a 422 of another cause.
+unprocessable() {
+  [[ -f ${STATE}/unprocessable ]] && grep -qxF "$1" "${STATE}/unprocessable" || return 1
+  status="422 Unprocessable Entity" headers "${@:2}"
+  echo '{"message":"Reference update failed","status":"422"}'
+  echo "gh: Reference update failed (HTTP 422)" >&2
+  exit 1
 }
 if [[ ${1:-} == api && ${2:-} == graphql ]]; then
-  # The dequeue (#1504): accepted, it takes the branch out of the queue so
-  # the next move succeeds. ${STATE}/dequeue says how the forge answers
-  # otherwise: "forbidden" as GraphQL refuses an integration (HTTP 200,
-  # errors[].type FORBIDDEN), "fails" as a 502.
+  # The dequeue (#1504): accepted, it takes the branch out of the queue
+  # so the next move succeeds, and a call listed in
+  # ${STATE}/refuse-after-dequeue is refused from then on.
+  # ${STATE}/dequeue says how the forge answers otherwise, each refusal
+  # carrying one mark of a permission refusal: "forbidden" as GraphQL
+  # types it (HTTP 200, errors[].type FORBIDDEN), "403" as a status,
+  # "inaccessible" as the integration's message, and "fails" as a 502.
   if [[ "$*" == *dequeuePullRequest* ]]; then
-    log graphql dequeuePullRequest
-    printf '%s' "$*" > "${STATE}/dequeue-request"
     case "$(cat "${STATE}/dequeue" 2> /dev/null)" in
       forbidden)
         headers "$@"
-        printf '%s' '{"data":{"dequeuePullRequest":null},"errors":[{"type":'
-        printf '%s' '"FORBIDDEN","message":"Resource not accessible'
+        echo '{"errors":[{"type":"FORBIDDEN","message":"denied"}]}'
+        exit 1
+        ;;
+      403)
+        status="403 Forbidden" headers "$@"
+        echo '{"message":"denied"}'
+        exit 1
+        ;;
+      inaccessible)
+        headers "$@"
+        printf '%s' '{"errors":[{"message":"Resource not accessible'
         printf '%s\n' ' by integration"}]}'
-        echo "gh: Resource not accessible by integration" >&2
         exit 1
         ;;
       fails)
@@ -109,19 +120,20 @@ if [[ ${1:-} == api && ${2:-} == graphql ]]; then
         ;;
     esac
     rm -f "${STATE}/queued"
+    if [[ -f ${STATE}/refuse-after-dequeue ]]; then
+      mv "${STATE}/refuse-after-dequeue" "${STATE}/refuse"
+    fi
     headers "$@"
     echo '{"data":{"dequeuePullRequest":{"mergeQueueEntry":{"id":"MQE_1"}}}}'
     exit 0
   fi
   if [[ "$*" == *defaultBranchRef* ]]; then
-    log graphql head
     [[ -f ${STATE}/head ]] || { echo "gh: HTTP 502" >&2; exit 1; }
     cat "${STATE}/head"
     exit 0
   fi
   request=$(cat)
   if grep -q createCommitOnBranch <<< "${request}"; then
-    log graphql createCommitOnBranch
     printf '%s' "${request}" > "${STATE}/commit-request"
     refused "graphql createCommitOnBranch" "$@"
     headers "$@"
@@ -137,15 +149,9 @@ if [[ ${1:-} == api ]]; then
     if [[ $1 == --method ]]; then method=$2; fi
     shift
   done
-  log "${method} ${path}"
   refused "${method} ${path}" "${args[@]}"
   queued "${method} ${path}" "${args[@]}"
-  # An App installation token has no user context: the forge answers
-  # `user` with this 403 (#58, measured in the release lab).
-  if [[ ${path} == user ]]; then
-    echo "gh: Resource not accessible by integration (HTTP 403)" >&2
-    exit 1
-  fi
+  unprocessable "${method} ${path}" "${args[@]}"
   [[ ${method} == GET && ${path} == */git/ref/heads/* ]] || headers "${args[@]}"
   case "${method} ${path}" in
     "GET users/"*) echo 4242 ;;
@@ -162,42 +168,16 @@ fi
 if [[ ${1:-} == pr ]]; then
   case "${2:-}" in
     list)
-      log pr list
       [[ ! -f ${STATE}/list-fails ]] || { echo "gh: HTTP 502" >&2; exit 1; }
       [[ ! -f ${STATE}/open ]] || cat "${STATE}/open"
       ;;
-    create)
-      log pr create
-      keep_body "$@"
-      ;;
-    edit)
-      log pr edit "$3"
-      keep_body "$@"
-      ;;
     close)
-      log pr close "$3"
       [[ ! -f ${STATE}/close-fails ]] || { echo "gh: HTTP 502" >&2; exit 1; }
-      number=$3
-      while [[ $# -gt 0 ]]; do
-        if [[ $1 == --comment ]]; then
-          printf '%s' "$2" > "${STATE}/comment-${number}"
-        fi
-        shift
-      done
       ;;
     view)
-      log pr view "$3"
       [[ ! -f ${STATE}/view-fails ]] || { echo "gh: HTTP 502" >&2; exit 1; }
       cat "${STATE}/view"
       ;;
-    comment)
-      log pr comment "$3"
-      while [[ $# -gt 0 ]]; do
-        if [[ $1 == --body ]]; then printf '%s' "$2" > "${STATE}/pr-comment"; fi
-        shift
-      done
-      ;;
-    *) log pr "$2" "$3" ;;
   esac
   exit 0
 fi
@@ -206,28 +186,194 @@ exit 1
 """
 
 
-FORGE_REPO = "monumental-archive/under-test"
-
-REPO = FORGE_REPO
+REPO = "monumental-archive/under-test"
 PLANNED = "a" * 40
 MOVED = "b" * 40
 BRANCH = "release/next"
+STAGING = "release-staging/next"
+TITLE = "chore: release v1.0.0"
 OID = "c" * 40
 OLD_PLAN = "d" * 40
 OPEN_INPUTS = ("PLAN", "GH_TOKEN", "GITHUB_REPOSITORY", "GITHUB_SHA", "APP_SLUG")
 CLOSE_INPUTS = ("RELEASE_BRANCH", "GH_TOKEN", "GITHUB_REPOSITORY", "GITHUB_SHA")
-PROCEEDED: tuple[str, ...] = (
-    "graphql head",
-    f"GET repos/{FORGE_REPO}/git/ref/heads/release-staging/next",
-    f"POST repos/{FORGE_REPO}/git/refs",
-    "GET users/org-tag-mint%5Bbot%5D",
-    "graphql createCommitOnBranch",
-    f"GET repos/{FORGE_REPO}/commits/{OID}",
-    f"GET repos/{FORGE_REPO}/git/ref/heads/release/next",
-    f"POST repos/{FORGE_REPO}/git/refs",
-    "pr list",
-    "pr create",
-    f"DELETE repos/{FORGE_REPO}/git/refs/heads/release-staging/next",
+
+# One forge call: the argv `gh` was given.
+Call = tuple[str, ...]
+
+
+def exists(ref: str) -> Call:
+    """Ask whether a branch exists.
+
+    Returns:
+        The call.
+
+    """
+    return ("api", f"repos/{REPO}/git/ref/heads/{ref}")
+
+
+def create(ref: str, sha: str) -> Call:
+    """Create a branch at a commit.
+
+    Returns:
+        The call.
+
+    """
+    return (
+        "api",
+        f"repos/{REPO}/git/refs",
+        "--method",
+        "POST",
+        "-f",
+        f"ref=refs/heads/{ref}",
+        "-f",
+        f"sha={sha}",
+        "--include",
+    )
+
+
+def move(ref: str, sha: str) -> Call:
+    """Move a branch to a commit, by force.
+
+    Returns:
+        The call.
+
+    """
+    return (
+        "api",
+        f"repos/{REPO}/git/refs/heads/{ref}",
+        "--method",
+        "PATCH",
+        "-f",
+        f"sha={sha}",
+        "-F",
+        "force=true",
+        "--include",
+    )
+
+
+def edit(number: str) -> Call:
+    """Update an open Release PR's title and body.
+
+    Returns:
+        The call.
+
+    """
+    return ("pr", "edit", number, "--title", TITLE, "--body", BODY)
+
+
+def close(number: str) -> Call:
+    """Close a stale Release PR, saying why.
+
+    Returns:
+        The call.
+
+    """
+    why = f"main holds nothing to release at {PLANNED}"
+    return (
+        "pr",
+        "close",
+        number,
+        "--repo",
+        REPO,
+        "--comment",
+        f"{why}; closed by the release workflow",
+    )
+
+
+BODY = release_pr.body("1.0.0", PLANNED)
+HEAD: Call = (
+    "api",
+    "graphql",
+    "-f",
+    (
+        'query={ repository(owner: "monumental-archive", name: "under-test")'
+        " { defaultBranchRef { target { oid } } } }"
+    ),
+    "--jq",
+    ".data.repository.defaultBranchRef.target.oid",
+)
+DROP: Call = ("api", f"repos/{REPO}/git/refs/heads/{STAGING}", "--method", "DELETE")
+LIST: Call = (
+    "pr",
+    "list",
+    "--head",
+    BRANCH,
+    "--state",
+    "open",
+    "--json",
+    "number",
+    "--jq",
+    ".[0].number // empty",
+)
+PROCEEDED: tuple[Call, ...] = (
+    HEAD,
+    exists(STAGING),
+    create(STAGING, PLANNED),
+    ("api", "users/org-tag-mint%5Bbot%5D", "--jq", ".id", "--include"),
+    (
+        "api",
+        "graphql",
+        "--input",
+        "-",
+        "--jq",
+        ".data.createCommitOnBranch.commit.oid",
+        "--include",
+    ),
+    (
+        "api",
+        f"repos/{REPO}/commits/{OID}",
+        "--jq",
+        ".commit.verification.verified",
+        "--include",
+    ),
+    exists(BRANCH),
+    create(BRANCH, OID),
+    LIST,
+    (
+        "pr",
+        "create",
+        "--head",
+        BRANCH,
+        "--base",
+        "main",
+        "--title",
+        TITLE,
+        "--body",
+        BODY,
+    ),
+    DROP,
+)
+VIEW: Call = ("pr", "view", BRANCH, "--json", "number,id,body")
+COMPARE: Call = (
+    "api",
+    f"repos/{REPO}/compare/{OLD_PLAN}...{PLANNED}",
+    "--jq",
+    ".ahead_by",
+    "--include",
+)
+DEQUEUE: Call = (
+    "api",
+    "graphql",
+    "-f",
+    (
+        'query=mutation { dequeuePullRequest(input: {id: "PR_kwDOqueued"})'
+        " { mergeQueueEntry { id } } }"
+    ),
+    "--include",
+)
+CLOSE_LIST: Call = (
+    "pr",
+    "list",
+    "--repo",
+    REPO,
+    "--head",
+    BRANCH,
+    "--state",
+    "open",
+    "--json",
+    "number",
+    "--jq",
+    ".[].number",
 )
 
 
@@ -235,7 +381,7 @@ class ReleaseForge:
     """A fixture directory with the stubbed forge first on PATH."""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Lay out a fixture with a stub on PATH and an empty call log."""
+        """Lay out a fixture with a stub on PATH and no call made."""
         self.monkeypatch = monkeypatch
         self.root = tmp_path
         self.state = self.root / "state"
@@ -263,6 +409,8 @@ class ReleaseForge:
             "OID": OID,
             "PLAN": str(self.plan),
             "APP_SLUG": "org-tag-mint",
+            # As the step sets it when no step derived a file.
+            "EXTRA_FILES": " ",
             "RELEASE_BRANCH": BRANCH,
             "ORG_FINDINGS": "",
         }
@@ -277,15 +425,17 @@ class ReleaseForge:
         else:
             marker.write_text(head + "\n")
 
-    def calls(self) -> list[str]:
+    def calls(self) -> list[Call]:
         """Read back the forge calls the run made, in order.
 
         Returns:
-            One normalised line per call; empty when it made none.
+            Each call's argv; empty when it made none.
 
         """
-        log = self.state / "calls"
-        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return [
+            tuple(call.read_text().split("\0")[:-1])
+            for call in sorted(self.state.glob("call-*"))
+        ]
 
     def run(
         self, leg: str, capfd: pytest.CaptureFixture[str], *unset: str, **env: str
@@ -296,7 +446,8 @@ class ReleaseForge:
             The status, and what it printed to stdout and stderr.
 
         """
-        (self.state / "calls").unlink(missing_ok=True)
+        for call in [*self.state.glob("call-*"), self.state / "count"]:
+            call.unlink(missing_ok=True)
         capfd.readouterr()
         for name, value in (self.inputs | env).items():
             if name in unset:
@@ -307,45 +458,29 @@ class ReleaseForge:
         out, err = capfd.readouterr()
         return status, out, err
 
-    def queue_release_branch(self) -> str:
-        """Make release/next exist, so the run moves it rather than creating it.
+    def exist(self, *refs: str) -> None:
+        """Make branches exist, so the run moves them rather than creating them."""
+        (self.state / "exists").write_text(
+            "".join(f"repos/{REPO}/git/ref/heads/{ref}\n" for ref in refs)
+        )
+
+    def queue_release_pr(
+        self, body: str = f"Notes.\n\nPlanned-At: {OLD_PLAN}\n"
+    ) -> list[Call]:
+        """Queue the open Release PR #77, its body `body`.
 
         Returns:
-            The forge call that moves it.
+            The calls a run makes up to and including the move the
+            queue refuses.
 
         """
-        ref = f"repos/{FORGE_REPO}/git/ref/heads/release/next"
-        (self.state / "exists").write_text(ref + "\n")
-        return f"PATCH repos/{FORGE_REPO}/git/refs/heads/release/next"
-
-    def queue_release_pr(self) -> tuple[str, list[str]]:
-        """Queue the open Release PR #77, planned at OLD_PLAN.
-
-        Returns:
-            The forge call that moves the branch, and the calls a run
-            makes up to and including the move the queue refuses.
-
-        """
-        move = self.queue_release_branch()
-        (self.state / "queued").write_text(move + "\n")
+        self.exist(BRANCH)
+        refused = f"PATCH repos/{REPO}/git/refs/heads/{BRANCH}"
+        (self.state / "queued").write_text(refused + "\n")
         (self.state / "open").write_text("77\n")
-        view: dict[str, object] = {
-            "number": 77,
-            "id": "PR_kwDOqueued",
-            "body": f"Notes.\n\nPlanned-At: {OLD_PLAN}\n",
-        }
+        view: dict[str, object] = {"number": 77, "id": "PR_kwDOqueued", "body": body}
         (self.state / "view").write_text(json.dumps(view))
-        return move, [*PROCEEDED[:7], move]
-
-    def comment(self, number: int) -> str:
-        """Read back the comment a close carried.
-
-        Returns:
-            The comment text, or the empty string when none was closed.
-
-        """
-        path = self.state / f"comment-{number}"
-        return path.read_text(encoding="utf-8") if path.exists() else ""
+        return [*PROCEEDED[:7], move(BRANCH, OID)]
 
 
 @fixture
@@ -370,7 +505,7 @@ def test_each_required_input_is_named_when_it_is_missing(
     why = dict(release_pr.OPEN_INPUTS)[missing]
     said = f"{missing} must be set" + (f" ({why})" if why else "")
     assert (status, out, err) == (1, "", f"{COMMAND}: {said}\n")
-    assert list[str]() == forge.calls()
+    assert list[Call]() == forge.calls()
 
 
 @pytest.mark.parametrize("field", ["version", "title", "branch", "staging"])
@@ -382,7 +517,7 @@ def test_a_plan_that_states_no_field_is_refused_by_field(
     A plan missing any of them is not a plan this command may
     improvise around: it names the field and stops, before any call.
     """
-    plan = decoded.as_object(decoded.load_json(forge.plan.read_text()), "plan")
+    plan = decoded.as_object(decoded.load_json(forge.plan.read_bytes()), "plan")
     where = {
         "version": plan,
         "title": decoded.as_object(plan["commit"], "commit"),
@@ -395,7 +530,52 @@ def test_a_plan_that_states_no_field_is_refused_by_field(
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert (status, out, err) == (1, "", f"{COMMAND}: the plan states no {field}\n")
-    assert list[str]() == forge.calls()
+    assert list[Call]() == forge.calls()
+
+
+@pytest.mark.parametrize(
+    ("plan", "refused"),
+    [
+        ("[]", "the plan is not an object"),
+        ('{"version": 1}', "the plan's version is not a string"),
+        ('{"branch": "release/next"}', "the plan's branch is not an object"),
+        ('{"branch": {"name": 1}}', "the plan's branch's name is not a string"),
+        ('{"branch": {"staging": 1}}', "the plan's branch's staging is not a string"),
+        ('{"commit": {"subject": 1}}', "the plan's commit's subject is not a string"),
+    ],
+)
+def test_a_plan_field_that_does_not_decode_is_refused_by_name(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str], plan: str, refused: str
+) -> None:
+    """A field of the wrong type is named, never read as one left out (#1676)."""
+    forge.plan.write_text(plan)
+    forge.forge(PLANNED)
+    with pytest.raises(decoded.UndecodableError) as raised:
+        forge.run("open", capfd)
+    assert str(raised.value) == refused
+    assert list[Call]() == forge.calls()
+
+
+@pytest.mark.parametrize(
+    ("paths", "refused"),
+    [
+        ("gone.sql", "the plan's commit's deletions is not a list"),
+        ([1], "a path in the plan's commit's deletions is not a string"),
+    ],
+)
+def test_a_planned_path_that_does_not_decode_is_refused_by_name(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str], paths: object, refused: str
+) -> None:
+    """The commit's paths are strings; anything else is named, and no commit."""
+    plan = decoded.as_object(decoded.load_json(forge.plan.read_bytes()), "plan")
+    commit = decoded.as_object(plan["commit"], "commit")
+    commit["deletions"] = paths
+    forge.plan.write_text(json.dumps(plan))
+    forge.forge(PLANNED)
+    with pytest.raises(decoded.UndecodableError) as raised:
+        forge.run("open", capfd)
+    assert str(raised.value) == refused
+    assert [*PROCEEDED[:4], DROP] == forge.calls()
 
 
 def test_head_at_the_planned_commit_proceeds_as_today(
@@ -422,27 +602,26 @@ def test_a_refused_call_names_itself_and_what_the_forge_said(
     one call and asserts the run still fails, names that call, and
     stops exactly there.
     """
-    staging = f"DELETE repos/{FORGE_REPO}/git/refs/heads/release-staging/next"
     rows = (
         (
-            f"POST repos/{FORGE_REPO}/git/refs",
+            f"POST repos/{REPO}/git/refs",
             "create the staging ref release-staging/next at " + PLANNED,
             list(PROCEEDED[:3]),
         ),
         (
             "GET users/org-tag-mint%5Bbot%5D",
             "read the bot user of org-tag-mint",
-            [*PROCEEDED[:4], staging],
+            [*PROCEEDED[:4], DROP],
         ),
         (
             "graphql createCommitOnBranch",
             "create the release commit on release-staging/next",
-            [*PROCEEDED[:5], staging],
+            [*PROCEEDED[:5], DROP],
         ),
         (
-            f"GET repos/{FORGE_REPO}/commits/{OID}",
+            f"GET repos/{REPO}/commits/{OID}",
             "read back the release commit " + OID,
-            [*PROCEEDED[:6], staging],
+            [*PROCEEDED[:6], DROP],
         ),
     )
     for refuse, what, calls in rows:
@@ -469,7 +648,7 @@ def test_a_commit_the_api_does_not_return_is_red(
     status, out, err = forge.run("open", capfd, OID="")
     assert (status, out) == (1, "")
     assert err == f"{COMMAND}: the API returned no commit\n"
-    assert [*PROCEEDED[:5], PROCEEDED[-1]] == forge.calls()
+    assert [*PROCEEDED[:5], DROP] == forge.calls()
 
 
 def test_an_unsigned_commit_is_red(
@@ -483,24 +662,45 @@ def test_an_unsigned_commit_is_red(
     assert err == (
         f"{COMMAND}: release commit {OID} is unsigned; the PR would be unmergeable\n"
     )
-    assert [*PROCEEDED[:6], PROCEEDED[-1]] == forge.calls()
+    assert [*PROCEEDED[:6], DROP] == forge.calls()
 
 
 def test_the_staging_ref_is_moved_when_it_exists(
     forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A staging ref left by an earlier run is moved, not created again."""
-    ref = f"repos/{FORGE_REPO}/git/ref/heads/release-staging/next"
-    (forge.state / "exists").write_text(ref + "\n")
-    move = f"PATCH repos/{FORGE_REPO}/git/refs/heads/release-staging/next"
-    (forge.state / "refuse").write_text(move + "\n")
+    forge.exist(STAGING)
+    (forge.state / "refuse").write_text(
+        f"PATCH repos/{REPO}/git/refs/heads/{STAGING}\n"
+    )
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert (status, out) == (1, "")
     assert (
         f"{COMMAND}: could not move the staging ref release-staging/next to {PLANNED}\n"
     ) in err
-    assert [*PROCEEDED[:2], move] == forge.calls()
+    assert [*PROCEEDED[:2], move(STAGING, PLANNED)] == forge.calls()
+
+
+def test_a_release_branch_the_forge_will_not_create_is_red(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The release branch's create is named by the commit it was for."""
+    forge.exist(STAGING)
+    (forge.state / "refuse").write_text(f"POST repos/{REPO}/git/refs\n")
+    forge.forge(PLANNED)
+    status, out, err = forge.run("open", capfd)
+    assert (status, out) == (1, "")
+    assert (
+        f"{COMMAND}: could not create release/next at the release commit {OID}\n"
+    ) in err
+    assert [
+        HEAD,
+        exists(STAGING),
+        move(STAGING, PLANNED),
+        *PROCEEDED[3:8],
+        DROP,
+    ] == forge.calls()
 
 
 def test_the_sign_off_names_the_app_bot_without_the_user_endpoint(
@@ -531,7 +731,6 @@ def test_the_sign_off_names_the_app_bot_without_the_user_endpoint(
         "repositoryNameWithOwner": REPO,
         "branchName": "release-staging/next",
     }
-    assert "GET user" not in forge.calls()
 
 
 def test_the_old_half_of_a_rename_rides_the_commit_as_a_deletion(
@@ -547,7 +746,7 @@ def test_the_old_half_of_a_rename_rides_the_commit_as_a_deletion(
     """
     old = "sql/demo--1.0.0--next.sql"
     new = "sql/demo--1.0.0--1.1.0.sql"
-    plan = decoded.as_object(decoded.load_json(forge.plan.read_text()), "plan")
+    plan = decoded.as_object(decoded.load_json(forge.plan.read_bytes()), "plan")
     commit = decoded.as_object(plan["commit"], "commit")
     commit["additions"] = [old, new]
     commit["deletions"] = ["gone.sql"]
@@ -580,7 +779,7 @@ def test_head_moved_writes_nothing_and_says_why(
         f"main moved to {MOVED} while this run was planning;"
         " the run for that commit maintains the Release PR\n"
     ) == out
-    assert forge.calls() == ["graphql head"]
+    assert forge.calls() == [HEAD]
 
 
 def test_the_body_says_where_the_release_was_planned(
@@ -594,7 +793,7 @@ def test_the_body_says_where_the_release_was_planned(
     forge.forge(PLANNED)
     status, _, err = forge.run("open", capfd)
     assert status == 0, err
-    body = (forge.state / "body").read_text(encoding="utf-8")
+    body = forge.calls()[-2][-1]
     assert f"Planned-At: {PLANNED}" == body.splitlines()[-1]
     assert body.count("Planned-At:") == 1
     assert body.startswith(
@@ -606,7 +805,7 @@ def test_an_open_release_pr_is_updated_not_opened_again(
     forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One Release PR: an open one is edited in place, branch moved."""
-    move = forge.queue_release_branch()
+    forge.exist(BRANCH)
     (forge.state / "open").write_text("76\n")
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
@@ -616,10 +815,10 @@ def test_an_open_release_pr_is_updated_not_opened_again(
     )
     assert [
         *PROCEEDED[:7],
-        move,
-        "pr list",
-        "pr edit 76",
-        PROCEEDED[-1],
+        move(BRANCH, OID),
+        LIST,
+        edit("76"),
+        DROP,
     ] == forge.calls()
 
 
@@ -634,7 +833,7 @@ def test_a_queued_release_pr_is_dequeued_and_regenerated(
     run that met this 422 exited without moving it and no later push
     came.
     """
-    move, before = forge.queue_release_pr()
+    before = forge.queue_release_pr()
     (forge.state / "ahead").write_text(ahead + "\n")
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
@@ -643,34 +842,28 @@ def test_a_queued_release_pr_is_dequeued_and_regenerated(
         f"taken out of the merge queue: {landed} landed after this release"
         f" was planned; regenerated at {PLANNED}; queue it again"
     )
-    assert out.endswith(f"updated PR #77\n#77 {said}\n")
-    assert said == (forge.state / "pr-comment").read_text()
-    assert (
-        'dequeuePullRequest(input: {id: "PR_kwDOqueued"})'
-        in (forge.state / "dequeue-request").read_text()
+    assert out == (
+        f"committed {OID} to release/next, signature verified\n"
+        f"updated PR #77\n#77 {said}\n"
     )
     assert [
         *before,
-        "pr view release/next",
-        f"GET repos/{FORGE_REPO}/compare/{OLD_PLAN}...{PLANNED}",
-        "graphql dequeuePullRequest",
-        move,
-        "pr list",
-        "pr edit 77",
-        "pr comment 77",
-        f"DELETE repos/{FORGE_REPO}/git/refs/heads/release-staging/next",
+        VIEW,
+        COMPARE,
+        DEQUEUE,
+        move(BRANCH, OID),
+        LIST,
+        edit("77"),
+        ("pr", "comment", "77", "--body", said),
+        DROP,
     ] == forge.calls()
-    body = (forge.state / "body").read_text(encoding="utf-8")
-    assert f"Planned-At: {PLANNED}" == body.splitlines()[-1]
 
 
 def test_a_queued_pr_planned_nowhere_is_dequeued_without_a_count(
     forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A body with no Planned-At line: no compare, and no count said."""
-    move, before = forge.queue_release_pr()
-    view: dict[str, object] = {"number": 77, "id": "PR_kwDOqueued", "body": "Notes."}
-    (forge.state / "view").write_text(json.dumps(view))
+    before = forge.queue_release_pr(body="Notes.")
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert status == 0, err
@@ -678,35 +871,46 @@ def test_a_queued_pr_planned_nowhere_is_dequeued_without_a_count(
         "#77 taken out of the merge queue: commits landed after this release"
         f" was planned; regenerated at {PLANNED}; queue it again\n"
     )
-    assert [
-        *before,
-        "pr view release/next",
-        "graphql dequeuePullRequest",
-        move,
-    ] == forge.calls()[: len(before) + 3]
+    assert [*before, VIEW, DEQUEUE, move(BRANCH, OID)] == forge.calls()[
+        : len(before) + 3
+    ]
 
 
+@pytest.mark.parametrize("answer", ["forbidden", "403", "inaccessible"])
+@pytest.mark.parametrize(
+    "queued",
+    [
+        pytest.param(
+            (f"Planned-At: {OLD_PLAN}", OLD_PLAN, [VIEW, COMPARE, DEQUEUE]),
+            id="planned",
+        ),
+        pytest.param(("Notes.", "an older commit", [VIEW, DEQUEUE]), id="unplanned"),
+    ],
+)
 def test_a_refused_dequeue_takes_the_permitted_response(
-    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+    forge: ReleaseForge,
+    capfd: pytest.CaptureFixture[str],
+    answer: str,
+    queued: tuple[str, str, list[Call]],
 ) -> None:
-    """The forge refusing the App the dequeue: exit 0, by name (#1504)."""
-    _, before = forge.queue_release_pr()
-    (forge.state / "dequeue").write_text("forbidden")
+    """The forge refusing the App the dequeue: exit 0, by name (#1504).
+
+    Each answer carries one mark of a refusal for want of permission,
+    and each is enough. The pull request's body says where it stays
+    planned, as far as it says.
+    """
+    body, planned, calls = queued
+    before = forge.queue_release_pr(body)
+    (forge.state / "dequeue").write_text(answer)
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert status == 0, err
     assert (
         "the forge refused to take #77 out of the merge queue; it stays"
-        f" planned at {OLD_PLAN}; the next push to the default branch"
+        f" planned at {planned}; the next push to the default branch"
         " regenerates it\n"
     ) == out
-    assert [
-        *before,
-        "pr view release/next",
-        f"GET repos/{FORGE_REPO}/compare/{OLD_PLAN}...{PLANNED}",
-        "graphql dequeuePullRequest",
-        f"DELETE repos/{FORGE_REPO}/git/refs/heads/release-staging/next",
-    ] == forge.calls()
+    assert [*before, *calls, DROP] == forge.calls()
 
 
 def test_a_queued_pr_that_cannot_be_read_is_red(
@@ -721,6 +925,52 @@ def test_a_queued_pr_that_cannot_be_read_is_red(
     assert err.endswith(
         f"{COMMAND}: could not read the queued pull request for release/next\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("view", "refused"),
+    [
+        ("[]", "the pull request is not an object"),
+        (
+            '{"number": "77", "id": "PR_kwDOqueued", "body": ""}',
+            "the pull request's number is not an integer",
+        ),
+        (
+            '{"number": 77, "id": 77, "body": ""}',
+            "the pull request's id is not a string",
+        ),
+        (
+            '{"number": 77, "id": "PR_kwDOqueued"}',
+            "the pull request's body is not a string",
+        ),
+    ],
+)
+def test_a_queued_pr_that_does_not_decode_is_refused_by_name(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str], view: str, refused: str
+) -> None:
+    """The pull request gh describes is read by name, never guessed at."""
+    before = forge.queue_release_pr()
+    (forge.state / "view").write_text(view)
+    forge.forge(PLANNED)
+    with pytest.raises(decoded.UndecodableError) as raised:
+        forge.run("open", capfd)
+    assert str(raised.value) == refused
+    assert [*before, VIEW, DROP] == forge.calls()
+
+
+def test_a_compare_that_fails_is_red(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The count of commits landed is read or the run fails by name."""
+    before = forge.queue_release_pr()
+    (forge.state / "refuse").write_text(
+        f"GET repos/{REPO}/compare/{OLD_PLAN}...{PLANNED}\n"
+    )
+    forge.forge(PLANNED)
+    status, out, err = forge.run("open", capfd)
+    assert (status, out) == (1, "")
+    assert f"{COMMAND}: could not compare {OLD_PLAN} with {PLANNED}\n" in err
+    assert [*before, VIEW, COMPARE, DROP] == forge.calls()
 
 
 def test_a_dequeue_that_fails_otherwise_is_red(
@@ -739,12 +989,30 @@ def test_a_dequeue_that_fails_otherwise_is_red(
     ) in err
 
 
+def test_a_move_refused_after_the_dequeue_is_red(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Dequeued, the move is made once more, and a refusal of it is red."""
+    before = forge.queue_release_pr()
+    (forge.state / "refuse-after-dequeue").write_text(
+        f"PATCH repos/{REPO}/git/refs/heads/{BRANCH}\n"
+    )
+    forge.forge(PLANNED)
+    status, out, err = forge.run("open", capfd)
+    assert (status, out) == (1, "")
+    assert (
+        f"{COMMAND}: could not move release/next to the release commit {OID}\n"
+        "  HTTP/2.0 403 Forbidden\n"
+    ) in err
+    assert [*before, VIEW, COMPARE, DEQUEUE, move(BRANCH, OID), DROP] == forge.calls()
+
+
 def test_any_other_refusal_to_move_the_branch_still_fails(
     forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Only the queue's 422 is let through; a 403 on the move is red."""
-    move = forge.queue_release_branch()
-    (forge.state / "refuse").write_text(move + "\n")
+    forge.exist(BRANCH)
+    (forge.state / "refuse").write_text(f"PATCH repos/{REPO}/git/refs/heads/{BRANCH}\n")
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert status == 1, out
@@ -753,6 +1021,24 @@ def test_any_other_refusal_to_move_the_branch_still_fails(
         f"{COMMAND}: could not move release/next to the release commit {OID}\n"
         "  HTTP/2.0 403 Forbidden\n"
     ) in err
+
+
+def test_a_422_the_queue_did_not_cause_still_fails(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Only a 422 that says the branch is queued is a dequeue's to answer."""
+    forge.exist(BRANCH)
+    (forge.state / "unprocessable").write_text(
+        f"PATCH repos/{REPO}/git/refs/heads/{BRANCH}\n"
+    )
+    forge.forge(PLANNED)
+    status, out, err = forge.run("open", capfd)
+    assert (status, out) == (1, "")
+    assert (
+        f"{COMMAND}: could not move release/next to the release commit {OID}\n"
+        "  HTTP/2.0 422 Unprocessable Entity\n"
+    ) in err
+    assert [*PROCEEDED[:7], move(BRANCH, OID), DROP] == forge.calls()
 
 
 def test_a_pr_list_that_fails_is_red(
@@ -765,7 +1051,7 @@ def test_a_pr_list_that_fails_is_red(
     assert status == 1
     assert out == f"committed {OID} to release/next, signature verified\n"
     assert err == "gh: HTTP 502\n"
-    assert [*PROCEEDED[:9], PROCEEDED[-1]] == forge.calls()
+    assert [*PROCEEDED[:9], DROP] == forge.calls()
 
 
 @pytest.mark.parametrize(
@@ -787,8 +1073,7 @@ def test_a_head_read_that_fails_is_never_read_as_unchanged(
     assert err.endswith(
         f"{COMMAND}: could not read the default branch head of {REPO}\n"
     )
-    assert forge.calls() == ["graphql head"]
-    assert not forge.comment(247)
+    assert forge.calls() == [HEAD]
 
 
 def test_a_release_refresh_compares_the_checked_out_commit(
@@ -800,7 +1085,7 @@ def test_a_release_refresh_compares_the_checked_out_commit(
 
     def git(*args: str) -> str:
         return subprocess.run(
-            [support.tool("git"), *args],
+            ["git", *args],
             cwd=repo,
             env=env(forge.root / ".home"),
             check=True,
@@ -816,9 +1101,14 @@ def test_a_release_refresh_compares_the_checked_out_commit(
     tagged = PLANNED
     assert tagged != checked_out
     forge.monkeypatch.chdir(repo)
+    body = release_pr.body("1.0.0", checked_out)
     cases = (
-        (checked_out, "opened the release PR", list(PROCEEDED)),
-        (tagged, f"main moved to {tagged}", ["graphql head"]),
+        (
+            checked_out,
+            "opened the release PR",
+            [*PROCEEDED[:9], (*PROCEEDED[9][:-1], body), DROP],
+        ),
+        (tagged, f"main moved to {tagged}", [HEAD]),
     )
     for head, said, calls in cases:
         forge.forge(head)
@@ -841,14 +1131,8 @@ def test_an_open_release_pr_is_closed_with_the_comment(
     (forge.state / "open").write_text("245\n248\n")
     status, out, err = forge.run("close", capfd)
     assert status == 0, err
-    assert (forge.calls()) == [
-        "graphql head",
-        "pr list",
-        "pr close 245",
-        "pr close 248",
-    ]
+    assert forge.calls() == [HEAD, CLOSE_LIST, close("245"), close("248")]
     why = f"main holds nothing to release at {PLANNED}"
-    assert f"{why}; closed by the release workflow" == forge.comment(245)
     assert out == f"closed PR #245: {why}\nclosed PR #248: {why}\n"
 
 
@@ -860,7 +1144,7 @@ def test_no_open_release_pr_writes_nothing(
     status, out, err = forge.run("close", capfd)
     assert status == 0, err
     assert f"no open Release PR on {BRANCH}; nothing to close\n" == out
-    assert forge.calls() == ["graphql head", "pr list"]
+    assert forge.calls() == [HEAD, CLOSE_LIST]
 
 
 def test_head_moved_closes_nothing(
@@ -875,8 +1159,7 @@ def test_head_moved_closes_nothing(
         f"main moved to {MOVED} while this run was planning;"
         " the run for that commit maintains the Release PR\n"
     ) == out
-    assert forge.calls() == ["graphql head"]
-    assert not forge.comment(246)
+    assert forge.calls() == [HEAD]
 
 
 def test_a_list_that_fails_is_never_read_as_none_open(
@@ -890,7 +1173,7 @@ def test_a_list_that_fails_is_never_read_as_none_open(
     assert err.endswith(
         f"{COMMAND}: could not list the open pull requests on {BRANCH}\n"
     )
-    assert forge.calls() == ["graphql head", "pr list"]
+    assert forge.calls() == [HEAD, CLOSE_LIST]
 
 
 def test_a_close_that_fails_stops_the_run(
@@ -902,7 +1185,7 @@ def test_a_close_that_fails_stops_the_run(
     (forge.state / "close-fails").write_text("")
     status, out, err = forge.run("close", capfd)
     assert (status, out, err) == (1, "", "gh: HTTP 502\n")
-    assert forge.calls() == ["graphql head", "pr list", "pr close 245"]
+    assert forge.calls() == [HEAD, CLOSE_LIST, close("245")]
 
 
 @pytest.mark.parametrize("missing", CLOSE_INPUTS)
@@ -915,4 +1198,45 @@ def test_close_each_required_input_is_named_when_it_is_missing(
     why = dict(release_pr.CLOSE_INPUTS)[missing]
     said = f"{missing} must be set" + (f" ({why})" if why else "")
     assert (status, out, err) == (1, "", f"{COMMAND}: {said}\n")
-    assert list[str]() == forge.calls()
+    assert list[Call]() == forge.calls()
+
+
+def test_a_leg_must_be_named(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no leg there is nothing to do: a usage error, not the close leg."""
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        release_pr.main([])
+    assert ended.value.code == support.USAGE
+    assert capfd.readouterr() == (
+        "",
+        (
+            "usage: belt release-pr [-h] {open,close} ...\n"
+            "belt release-pr: error: the following arguments are required: leg\n"
+        ),
+    )
+
+
+def test_help_names_the_command_and_its_legs(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help says what the command and each leg is for."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        release_pr.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt release-pr [-h] {open,close} ...\n\n"
+            "Keep exactly one Release PR, or none\n\n"
+            "positional arguments:\n"
+            "  {open,close}\n"
+            "    open        execute the release plan and open its PR\n"
+            "    close       close a Release PR left with nothing to release\n\n"
+            "options:\n"
+            "  -h, --help    show this help message and exit\n"
+        ),
+        "",
+    )

@@ -24,52 +24,11 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from belt import findings, go_toolchain, typed_std
+from belt import findings, go_toolchain
 
 
 class RefusedError(Exception):
     """A binary is refused; the message says why."""
-
-
-class ToolFailedError(Exception):
-    """go or git failed; its own output already said why."""
-
-    def __init__(self, status: int) -> None:
-        """Keep the tool's exit status, which the step exits with."""
-        super().__init__(status)
-        self.status = status
-
-
-def finished(done: subprocess.CompletedProcess[str]) -> str:
-    """Pass a tool's output on, or its failure.
-
-    Returns:
-        Its standard output.
-
-    Raises:
-        ToolFailedError: the tool exited non-zero.
-
-    """
-    if done.returncode != 0:
-        raise ToolFailedError(done.returncode)
-    return done.stdout
-
-
-def git(*args: str) -> str:
-    """Run the runner's git.
-
-    Returns:
-        Its standard output.
-
-    """
-    return finished(
-        subprocess.run(
-            [typed_std.on_path("git"), *args],
-            stdout=subprocess.PIPE,
-            text=True,
-            check=False,
-        )
-    )
 
 
 def check(binary: Path, head: str) -> None:
@@ -78,19 +37,19 @@ def check(binary: Path, head: str) -> None:
     Raises:
         RefusedError: no build information, another revision or none, a
             modified tree, or no module stamp.
-        ToolFailedError: go could not read the binary.
+        NoBuildInfoError: go could not read the binary, with its status.
 
     """
     name = binary.name
     try:
-        info = go_toolchain.build_info(typed_std.on_path("go"), str(binary))
+        info = go_toolchain.build_info(str(binary))
     except go_toolchain.NoBuildInfoError as e:
         if e.status:
-            raise ToolFailedError(e.status) from None
+            raise
         msg = f"{name}: carries no Go build information"
         raise RefusedError(msg) from None
-    rev = info.settings.get("vcs.revision", "")
-    modified = info.settings.get("vcs.modified", "")
+    rev = info.settings.get("vcs.revision")
+    modified = info.settings.get("vcs.modified")
     if rev != head:
         stamped = rev or "<none>"
         msg = f"{name}: stamped revision {stamped} is not the released commit {head}"
@@ -111,7 +70,9 @@ def check_staged() -> None:
         RefusedError: nothing staged, or a binary refused.
 
     """
-    head = git("rev-parse", "HEAD").strip()
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], check=True, stdout=subprocess.PIPE, text=True
+    ).stdout.strip()
     binaries = sorted(p for p in Path("staged").glob("*") if p.is_file())
     if not binaries:
         msg = "staged/ holds no binary — nothing was built to check"
@@ -135,6 +96,8 @@ def main(argv: list[str]) -> int:
     except RefusedError as e:
         findings.finding("", str(e), annotate=True)
         return 1
-    except ToolFailedError as e:
+    except subprocess.CalledProcessError as e:
+        return e.returncode
+    except go_toolchain.NoBuildInfoError as e:
         return e.status
     return 0

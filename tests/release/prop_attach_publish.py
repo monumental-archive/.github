@@ -76,7 +76,7 @@ def written(text: str) -> Path:
     fd, name = tempfile.mkstemp(suffix=".txt")
     os.close(fd)
     path = Path(name)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text)
     return path
 
 
@@ -88,7 +88,7 @@ def test_every_name_reads_back(records: list[tuple[str, str]], probe: str) -> No
     path = written("".join(f"{d}  {n}\n" for d, n in records))
     try:
         for name in {n for _, n in records} | {probe}:
-            want = "\n".join(d for d, n in records if n == name)
+            want = [d for d, n in records if n == name]
             assert attach.digests(path, name) == want, name
     finally:
         path.unlink()
@@ -100,7 +100,7 @@ def test_digests_answers_on_any_text(text: str, name: str) -> None:
     """Any list, any name: an answer, never a raise."""
     path = written(text)
     try:
-        assert isinstance(attach.digests(path, name), str)
+        assert isinstance(attach.digests(path, name), list)
     finally:
         path.unlink()
 

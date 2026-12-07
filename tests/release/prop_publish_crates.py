@@ -1,6 +1,6 @@
 """publish_crates.py's index reading, on any sparse-index answer.
 
-The properties of `test_publish_rust_crate.py`'s fixed rows (#1556),
+The properties of `test_publish_crates.py`'s fixed rows (#1556),
 over generated index files. The fetch is replaced in-process by the
 row's answer:
 
@@ -54,9 +54,9 @@ def answer(status: int | None, body: bytes) -> publish.Fetch:
     """
 
     def fetch(
-        method: str, url: str, headers: Mapping[str, str], data: bytes | None = None
+        url: str, headers: Mapping[str, str], data: bytes | None = None
     ) -> publish.Response:
-        del method, url, headers, data
+        del url, headers, data
         return publish.Response(status, body)
 
     return fetch
