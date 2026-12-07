@@ -42,7 +42,7 @@ NO_ROSTER = (
     "  without it an unseen repository cannot be told from a clean one.\n"
 )
 UNREADABLE = (
-    "probe: assert-policy.json has no readable .population.repositories[].repo\n"
+    "probe: assert-policy.json has no readable .population.repositories[].repo: {}\n"
 )
 
 
@@ -79,7 +79,7 @@ def planted(tree: Path, track: support.Track, text: str = policy(ROSTER)) -> Pat
         The tree.
 
     """
-    (tree / PATH).write_text(text, encoding="utf-8")
+    (tree / PATH).write_text(text)
     track(tree)
     return tree
 
@@ -159,13 +159,31 @@ def test_the_listing_is_reconciled_by_name(
 @pytest.mark.parametrize(
     ("text", "want"),
     [
-        pytest.param("not json", UNREADABLE, id="not-json"),
-        pytest.param("[]", UNREADABLE, id="not-an-object"),
-        pytest.param("{}", UNREADABLE, id="no-population"),
-        pytest.param('{"population": {}}', UNREADABLE, id="no-repositories"),
-        pytest.param(policy([1]), UNREADABLE, id="repo-not-a-string"),
         pytest.param(
-            '{"population": {"repositories": [1]}}', UNREADABLE, id="member-not-object"
+            "not json",
+            UNREADABLE.format("Expecting value: line 1 column 1 (char 0)"),
+            id="not-json",
+        ),
+        pytest.param(
+            "[]", UNREADABLE.format("the policy is not an object"), id="not-an-object"
+        ),
+        pytest.param(
+            "{}", UNREADABLE.format("population is not an object"), id="no-population"
+        ),
+        pytest.param(
+            '{"population": {}}',
+            UNREADABLE.format("repositories is not a list"),
+            id="no-repositories",
+        ),
+        pytest.param(
+            policy([1]),
+            UNREADABLE.format("repo is not a string"),
+            id="repo-not-a-string",
+        ),
+        pytest.param(
+            '{"population": {"repositories": [1]}}',
+            UNREADABLE.format("a member is not an object"),
+            id="member-not-object",
         ),
         pytest.param(
             policy([]),
@@ -196,16 +214,17 @@ def test_an_untracked_roster_is_no_roster(
     tree: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The roster is the file git tracks, not one lying in the tree (#2013)."""
-    (tree / PATH).write_text(policy(ROSTER), encoding="utf-8")
+    (tree / PATH).write_text(policy(ROSTER))
     assert reconciled(tree, ROSTER, capfd) == (roster.REFUSED, NO_ROSTER)
 
 
 def test_a_tracked_roster_gone_from_disk_is_unreadable(
     tree: Path, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Tracked but deleted: the read fails, and the refusal says so."""
+    """Tracked but deleted: the read fails, and the refusal says why."""
     planted(tree, track).joinpath(PATH).unlink()
-    assert reconciled(tree, ROSTER, capfd) == (roster.REFUSED, UNREADABLE)
+    gone = f"[Errno 2] No such file or directory: '{tree / PATH}'"
+    assert reconciled(tree, ROSTER, capfd) == (roster.REFUSED, UNREADABLE.format(gone))
 
 
 def test_the_canon_roster_is_the_default(capfd: pytest.CaptureFixture[str]) -> None:

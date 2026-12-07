@@ -43,7 +43,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 BELT = support.MISE
-GIT = support.tool("git")
 OK = [
     ("lint:runner-pin: every runs-on pinned or matrix-indirected, no floating labels")
 ]
@@ -96,7 +95,7 @@ class Planted:
             ORG_BELT_DIR=str(BELT),
             ORG_PYTHON=sys.executable,
         )
-        subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)
 
     def plant(self, rel: str, text: str | bytes, *, track: bool = True) -> str:
         """Write one file, tracked unless asked otherwise.
@@ -110,10 +109,10 @@ class Planted:
         if isinstance(text, bytes):
             path.write_bytes(text)
         else:
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         if track:
             subprocess.run(
-                [GIT, "add", "--", rel], cwd=self.tree, env=self.env, check=True
+                ["git", "add", "--", rel], cwd=self.tree, env=self.env, check=True
             )
         return rel
 
@@ -155,7 +154,6 @@ class Planted:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -245,6 +243,7 @@ def test_pinned_values_are_clean(
         ("ubuntu-24.04 extra", "ubuntu-24.04 extra"),
         ("${{ inputs.runner }}", "${{ inputs.runner }}"),
         ("${{ matrix }}", "${{ matrix }}"),
+        ("${{ matrix.os }} extra", "${{ matrix.os }} extra"),
         ("[ubuntu-24.04]", "[ubuntu-24.04]"),
         ("", ""),
         ("# just a comment", ""),
@@ -357,6 +356,41 @@ def test_nothing_given_is_clean(
     out, err = capfd.readouterr()
     same(status, 0, err)
     same(out.splitlines(), OK)
+
+
+def test_no_option_is_nothing_given(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither option: each list is empty, and nothing is named."""
+    planted.enter(monkeypatch)
+    status = runner_pin.main([])
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same(out.splitlines(), OK)
+
+
+def test_help_names_the_command_and_its_lists(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        runner_pin.main(["--help"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, err), (0, ""))
+    same(
+        out.splitlines()[:3],
+        [
+            (
+                "usage: belt runner-pin [-h] [--workflows [WORKFLOW ...]]"
+                " [--templates [TEMPLATE ...]]"
+            ),
+            "",
+            "Check every runs-on in the workflows and the templates",
+        ],
+    )
 
 
 def test_not_utf8_is_an_error(
