@@ -537,7 +537,7 @@ FETCHER = """\
 import json, os, sys
 with open(os.environ["STUB_LOG"], "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
-sys.stdout.write(os.environ["STUB_OUT"])
+sys.stdout.buffer.write(os.fsencode(os.environ["STUB_OUT"]))
 sys.exit(int(os.environ["STUB_RC"]))
 """
 
@@ -744,6 +744,7 @@ def test_help_names_the_command_and_its_arguments(
     [
         pytest.param('{"a":\n"b"}\n200', 0, ("200", b'{"a":\n"b"}'), id="a body"),
         pytest.param("\n000", 7, ("000", b""), id="curl failed"),
+        pytest.param("x\n\udcff", 0, ("\ufffd", b"x"), id="a status not UTF-8"),
     ],
 )
 def test_the_fetch_splits_the_status_from_the_last_line(

@@ -24,8 +24,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import badges, decoded, identity, workflow_yaml
-from belt.project_licence import RefusedError
+from belt import badges, decoded, workflow_yaml
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -74,7 +73,6 @@ FAIR_NONE = (
 )
 # What a tree holding nothing but REUSE.toml renders.
 BARE = [BP_PENDING, REUSE_PENDING, LICENCE, FAIR_NONE]
-NO_BELT = f"{FIX}: {identity.NO_BELT}"
 
 
 def reuse_with(*expressions: str, repo: str = DB) -> str:
@@ -131,7 +129,7 @@ class Planted:
     def __init__(self, tree: Path, env: support.Env) -> None:
         """Plant a repository holding a REUSE.toml and a marked README."""
         self.tree = tree
-        self.env = env(ORG_CANON_DIR=str(CANON), ORG_PYTHON=sys.executable)
+        self.env = env(ORG_PYTHON=sys.executable)
         self.git("init", "-q")
         self.write("REUSE.toml", reuse_with("0BSD"))
         self.write("README.md", README)
@@ -181,7 +179,6 @@ def planted(
     as_task(FIX)
     for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("ORG_CANON_DIR", str(CANON))
     tree = tmp_path / "tree"
     tree.mkdir()
     monkeypatch.chdir(tree)
@@ -993,7 +990,7 @@ def test_a_policy_without_the_predicate_refuses(
 ) -> None:
     """Half a predicate is no predicate, said by name."""
     canon = fake_canon(tmp_path, policy, identity_toml=True)
-    monkeypatch.setenv("ORG_CANON_DIR", str(canon))
+    monkeypatch.setattr(badges, "ROOT", canon)
     refused(
         render({}),
         f"{FIX}: {canon}/slsa/assert-policy.json declares no evidence.continuous"
@@ -1006,7 +1003,7 @@ def test_a_policy_that_does_not_parse_refuses(
 ) -> None:
     """A policy that is not JSON is refused, never read as empty."""
     canon = fake_canon(tmp_path, "{", identity_toml=True)
-    monkeypatch.setenv("ORG_CANON_DIR", str(canon))
+    monkeypatch.setattr(badges, "ROOT", canon)
     done = render({})
     assert (done.status, done.err) == (0, "")
     assert done.out.startswith(
@@ -1014,18 +1011,12 @@ def test_a_policy_that_does_not_parse_refuses(
     ), done.out
 
 
-def test_no_canon_dir_refuses(render: Render, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No ORG_CANON_DIR means no belt, said by name."""
-    monkeypatch.delenv("ORG_CANON_DIR")
-    refused(render({}), NO_BELT)
-
-
 def test_an_image_with_no_identity_refuses(
     render: Render, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The ghcr shield spells the org from the identity, or refuses (#579)."""
     canon = fake_canon(tmp_path, POLICY, identity_toml=False)
-    monkeypatch.setenv("ORG_CANON_DIR", str(canon))
+    monkeypatch.setattr(badges, "ROOT", canon)
     refused(
         render({PUBLISH: publish("oci-image")}),
         f"{FIX}: {canon}/security/identity.toml missing — a tree carrying the"
@@ -1104,6 +1095,14 @@ NO_ENFORCER = (
             },
             [NO_CLAIM, NO_ENFORCER],
             id="two statics",
+        ),
+        pytest.param(
+            {
+                "docs/size.md": "x\n",
+                ".badge-states": "static docs/gone.md size=1 B\nstatic docs/size.md\n",
+            },
+            [NO_ENFORCER, NO_CLAIM],
+            id="a static after one with no enforcer",
         ),
         pytest.param(
             {PUBLISH: publish("rust-crate wasm-npm")},
@@ -1431,28 +1430,32 @@ def test_a_crate_image_is_read_from_either_stub(planted: Planted) -> None:
     assert badges.crate_images() == ["edtf-pg"]
 
 
-@pytest.mark.usefixtures("planted")
-def test_the_org_is_read_from_the_canon_named(
-    monkeypatch: pytest.MonkeyPatch,
+def test_the_variable_is_not_read(
+    render: Render, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The canon handed in is the one read, ORG_CANON_DIR or not."""
-    monkeypatch.delenv("ORG_CANON_DIR")
-    want = badges.Org(
-        identity.field("owner", CANON), identity.field("shield-ghcr", CANON)
+    """The policy and the identity are the package's tree's, whatever is set.
+
+    Both variables name an empty directory; the planted tree's identity
+    spells the image's org.
+    """
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    for name in ("ORG_BELT_DIR", "ORG_CANON_DIR"):
+        monkeypatch.setenv(name, str(empty))
+    canon = fake_canon(tmp_path, POLICY, identity_toml=True)
+    (canon / "security" / "identity.toml").write_text(
+        'owner = "elsewhere"\n'
+        'shield-ghcr = "https://img.shields.io/badge/ghcr.io-elsewhere%2F"\n'
     )
-    assert badges.Org.load(CANON) == want
-
-
-def test_the_registries_read_the_canon_named(
-    planted: Planted, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An image's org comes from the canon handed in, ORG_CANON_DIR or not."""
-    planted.write(PUBLISH, publish("oci-image"))
-    monkeypatch.delenv("ORG_CANON_DIR")
-    tree = badges.Tree(f"monumental-archive/{DB}", badges.States(()), [])
-    refused: list[RefusedError] = []
-    assert badges.registries(tree, CANON, refused) == [ghcr(DB)]
-    assert refused == list[RefusedError]()
+    monkeypatch.setattr(badges, "ROOT", canon)
+    block = clean(render({PUBLISH: publish("oci-image")}))
+    assert ghcr_lines(block) == [
+        (
+            f"[![ghcr {DB}](https://img.shields.io/badge/ghcr.io-elsewhere%2F"
+            f"{DB.replace('-', '--')}-blue)]"
+            f"(https://github.com/orgs/elsewhere/packages/container/package/{DB})"
+        )
+    ]
 
 
 def test_a_ghcr_state_with_no_image_class_renders_nothing(render: Render) -> None:
@@ -1508,6 +1511,24 @@ def test_fix_flushes_each_line_as_it_is_printed(
     rendered = f"{FIX}: rendered 2 line(s) into README.md\n"
     assert out.at[-1:] == [f"{skipped}{rendered}"]
     assert out.getvalue() == f"{skipped}{rendered}"
+
+
+def test_fix_flushes_what_it_says_and_leaves(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """No end marker, then a refusal: each said line reaches the log at once."""
+    out = flushed()
+    planted.write("README.md", f"# x\n{badges.BEGIN}\n")
+    assert badges.main(["fix"]) == 0
+    no_end = (
+        f"{FIX}: README.md carries badges:begin and no badges:end — add it where"
+        " the block ends; nothing written\n"
+    )
+    assert out.at[-1:] == [no_end]
+    planted.write("README.md", README)
+    planted.write("REUSE.toml", reuse_with())
+    assert badges.main(["fix"]) == 0
+    assert out.at[-1:] == [f"{no_end}{FIX}: {NO_EXPRESSION}\n"]
 
 
 def test_lint_flushes_each_line_as_it_is_printed(

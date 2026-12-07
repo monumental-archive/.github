@@ -475,6 +475,23 @@ def test_a_version_after_a_failed_age_is_measured(forge: Forge) -> None:
     )
 
 
+def test_a_version_after_an_unreadable_age_is_measured(forge: Forge) -> None:
+    """An age that does not read does not end the measuring (#1676)."""
+    forge.commits["v1.1.0"] = b"[]"
+    forge.dated("v1.2.0", 2 * DAY)
+    measured = canon_lag.measure(CANON, TAGS, {"v1.0.0", "v1.1.0"})
+    assert (measured.oldest // HOUR, measured.past, measured.unmeasured) == (
+        48,
+        True,
+        [
+            (
+                f"v1.0.0(age lookup failed: repos/{CANON}/commits/v1.1.0:"
+                " the commit is not an object)"
+            )
+        ],
+    )
+
+
 # The one start.
 
 

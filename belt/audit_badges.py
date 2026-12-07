@@ -491,7 +491,8 @@ class Walk:
             The floor as the file writes it, empty when it has none.
 
         """
-        for line in Path(self.floors).read_text().splitlines():
+        text = decoded.load_text(Path(self.floors).read_bytes())
+        for line in text.splitlines():
             fields = line.split()
             if fields and fields[0] == repo:
                 return fields[1] if len(fields) > 1 else ""
@@ -548,7 +549,7 @@ class Walk:
                     say(f"{repo}: {name} pending a human step (declared)")
                 case [name, "exemplary"]:
                     say(f"{repo}: {name} exemplary, no data by construction (declared)")
-                case _:
+                case _:  # pragma: no mutate -- mypy's exhaustive-match needs the arm; a line no case fits is passed over either way
                     pass
 
     def _shield(self, repo: str, url: str, urls: list[str], readme: str) -> None:
@@ -1164,28 +1165,26 @@ def main(argv: list[str]) -> int:
     parser.parse_args(argv)
     # The walk needs all three of its inputs, and none needs another,
     # so every one missing is said before the walk is refused (#2500).
-    red = False
     # The ratcheted floors are this leg's own data, and the task's guard
     # no longer stands in for them (#738).
-    if not tracked.has(FLOORS):
+    floors = tracked.has(FLOORS)
+    if not floors:
         findings.finding(
             "",
             f"on the canon, and the input this leg reads is missing: {FLOORS}",
             ["a canon-only audit reds on a missing input, never skips (#738)."],
         )
-        red = True
-    if shutil.which("gh") is None:
+    gh_found = shutil.which("gh") is not None
+    if not gh_found:
         findings.finding("", "gh missing")
-        red = True
-    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
     if not owner:
         findings.finding(
             "",
             "GITHUB_REPOSITORY_OWNER: audit:badges walks an org the environment"
             " names (#579) — Actions sets it; a local run exports it",
         )
-        red = True
-    if red:
+    if not (floors and gh_found and owner):
         return 1
     try:
         return walk(owner)

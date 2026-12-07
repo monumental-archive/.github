@@ -252,7 +252,11 @@ def audit(path: str, repo: str, readme: str) -> int:
         The process exit status.
 
     """
-    ident, problem = project(Path(readme).read_text()) if readme else (None, None)
+    ident, problem = (
+        project(decoded.load_text(Path(readme).read_bytes()))
+        if readme
+        else (None, None)
+    )
     if problem is not None:
         findings.finding(repo, "cannot tell which entry to compare", [problem])
         return 1
