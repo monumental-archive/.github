@@ -34,7 +34,6 @@ def bounded(n: int) -> None:
     assert isinstance(n, int)
 
 
-
 SHAPES = {"holds": holds, "plain": plain, "bounded": bounded}
 
 
