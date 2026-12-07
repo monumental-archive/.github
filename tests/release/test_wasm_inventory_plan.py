@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import cargo_workspace, decoded, workflow_yaml
+from belt import cargo_workspace, workflow_yaml
 from belt.release import wasm_inventory_plan
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -67,13 +67,13 @@ def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
         crate = work / "crates" / "edtf-wasm"
         crate.mkdir(parents=True)
         stubs.mkdir()
-        (crate / "Cargo.toml").write_text("[package]\n", "utf-8")
+        (crate / "Cargo.toml").write_text("[package]\n")
         mine = str((crate / "Cargo.toml").resolve())
         meta = tmp_path / "meta.json"
         meta_doc: dict[str, object] = {"packages": packages}
         text = json.dumps(meta_doc).replace("CRATE_MANIFEST", mine)
-        meta.write_text(text, "utf-8")
-        (stubs / "cargo").write_text(CARGO, "utf-8")
+        meta.write_text(text)
+        (stubs / "cargo").write_text(CARGO)
         (stubs / "cargo").chmod(0o755)
         monkeypatch.setenv("PATH", f"{stubs}:/usr/bin:/bin")
         monkeypatch.setenv("STUB_LOG", str(tmp_path / "cargo.log"))
@@ -124,14 +124,13 @@ def test_the_plan_and_its_notice(capfd: pytest.CaptureFixture[str], lay: Lay) ->
             "params": {"cargoPackage": "edtf-wasm"},
         }
     ]
-    written = (work / "plan" / "plan.json").read_text("utf-8")
-    assert decoded.load_json(written) == plan
+    written = (work / "plan" / "plan.json").read_text()
     assert written == json.dumps(plan, indent=2) + "\n"
     assert capfd.readouterr() == (
         "::notice::plans inventory sbom-npm-edtf-wasm for package edtf-wasm\n",
         "",
     )
-    log = (work.parent / "cargo.log").read_text("utf-8")
+    log = (work.parent / "cargo.log").read_text()
     assert log == (
         "metadata --no-deps --format-version 1 --locked"
         " --manifest-path crates/edtf-wasm/Cargo.toml\n"
@@ -148,6 +147,32 @@ def test_a_newline_stays_inside_its_notice(
         "::notice::plans inventory sbom-npm-a%0Ab for package a%0Ab\n",
         "",
     )
+
+
+def test_a_name_outside_ascii_is_written_as_itself(
+    capfd: pytest.CaptureFixture[str], lay: Lay
+) -> None:
+    """The plan holds the package's name as UTF-8, not escaped."""
+    work = lay([package("édtf")])
+    assert wasm_inventory_plan.main([]) == 0
+    written = (work / "plan" / "plan.json").read_text()
+    assert '"cargoPackage": "édtf"' in written
+    assert capfd.readouterr() == (
+        "::notice::plans inventory sbom-npm-édtf for package édtf\n",
+        "",
+    )
+
+
+def test_a_plan_directory_already_there_is_written_into(
+    capfd: pytest.CaptureFixture[str], lay: Lay
+) -> None:
+    """A checkout that already holds plan/ keeps its files beside the plan."""
+    work = lay([package("edtf-wasm")])
+    (work / "plan").mkdir()
+    (work / "plan" / "kept").write_text("x")
+    assert wasm_inventory_plan.main([]) == 0
+    assert sorted(p.name for p in (work / "plan").iterdir()) == ["kept", "plan.json"]
+    assert not capfd.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -180,7 +205,7 @@ def test_a_crate_dir_that_is_not_one_package_is_refused(
         (["x"], "cargo metadata .packages[] is not an object"),
         (
             [{"name": 1, "manifest_path": "CRATE_MANIFEST"}],
-            ".packages[].name is not a string",
+            "cargo metadata .packages[].name is not a string",
         ),
     ],
 )
@@ -190,10 +215,7 @@ def test_metadata_out_of_shape_is_refused(
     """The shape cargo documents, or a refusal naming where it broke."""
     work = lay(packages)
     assert wasm_inventory_plan.main([]) == 1
-    out, err = capfd.readouterr()
-    assert not out
-    assert err.startswith("wasm-inventory-plan: ")
-    assert err.endswith(f"{message}\n")
+    assert capfd.readouterr() == ("", f"wasm-inventory-plan: {message}\n")
     assert not (work / "plan").exists()
 
 
@@ -232,3 +254,24 @@ def test_an_unset_prefix_is_refused(
     )
     assert not (work / "plan").exists()
     assert not (work.parent / "cargo.log").exists()
+
+
+def test_the_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and what it does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        wasm_inventory_plan.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt wasm-inventory-plan [-h]\n\n"
+            "Emit the wasm-npm inventory plan\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )

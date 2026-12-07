@@ -49,7 +49,7 @@ def archive(work: Path, leg: str) -> None:
     """Pack one leg's archive holding a `tool` command."""
     src = work.parent / "src" / leg
     src.mkdir(parents=True)
-    (src / "tool").write_text(leg, "utf-8")
+    (src / "tool").write_text(leg)
     (work / "shipped-archives").mkdir(exist_ok=True)
     with tarfile.open(work / "shipped-archives" / f"{leg}.tar.gz", "w:gz") as packed:
         packed.add(src / "tool", arcname="tool")
@@ -65,7 +65,7 @@ def test_each_leg_gets_its_own_directory(
     out, err = capfd.readouterr()
     assert (out, err) == (f"BINARIES_DIR={work.resolve()}/shipped\n", "")
     for leg in LEGS:
-        assert (work / "shipped" / leg / "tool").read_text("utf-8") == leg
+        assert (work / "shipped" / leg / "tool").read_text() == leg
 
 
 def test_only_archives_are_unpacked(
@@ -73,10 +73,23 @@ def test_only_archives_are_unpacked(
 ) -> None:
     """A file that is not a `.tar.gz` is not a leg."""
     archive(work, LEGS[0])
-    (work / "shipped-archives" / "checksums.txt").write_text("x", "utf-8")
+    (work / "shipped-archives" / "checksums.txt").write_text("x")
     assert unpack_go_legs.main([]) == 0
     assert not capfd.readouterr().err
     assert sorted(p.name for p in (work / "shipped").iterdir()) == [LEGS[0]]
+
+
+def test_a_leg_directory_already_there_is_unpacked_into(
+    work: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A workspace that already holds a leg's directory keeps its files."""
+    archive(work, LEGS[0])
+    (work / "shipped" / LEGS[0]).mkdir(parents=True)
+    (work / "shipped" / LEGS[0] / "kept").write_text("x")
+    assert unpack_go_legs.main([]) == 0
+    assert capfd.readouterr() == (f"BINARIES_DIR={work.resolve()}/shipped\n", "")
+    leg = work / "shipped" / LEGS[0]
+    assert sorted(p.name for p in leg.iterdir()) == ["kept", "tool"]
 
 
 @pytest.mark.parametrize("made", [True, False], ids=["empty", "absent"])
@@ -86,7 +99,7 @@ def test_no_archive_is_refused_by_name(
     """An artifact with no archive: one finding, no BINARIES_DIR."""
     if made:
         (work / "shipped-archives").mkdir()
-        (work / "shipped-archives" / "notes.txt").write_text("x", "utf-8")
+        (work / "shipped-archives" / "notes.txt").write_text("x")
     assert unpack_go_legs.main([]) == 1
     assert capfd.readouterr() == ("", NO_ARCHIVES)
     assert not (work / "shipped").exists()
@@ -102,3 +115,23 @@ def test_an_argument_is_a_usage_error(
     assert (stopped.value.code, out) == (USAGE, "")
     assert err.endswith("belt unpack-go-legs: error: unrecognized arguments: extra\n")
     assert not (work / "shipped").exists()
+
+
+def test_the_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and what it does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        unpack_go_legs.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt unpack-go-legs [-h]\n\n"
+            "Unpack the go-binary legs the release SBOM describes\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )

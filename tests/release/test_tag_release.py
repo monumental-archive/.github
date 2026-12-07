@@ -13,6 +13,7 @@ tag (testdata/edtf-*), through belt/release/pgrx/previous_release.py
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -21,7 +22,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import decoded
 from belt.release import tag_release
+from belt.release.notes import GROUPS, ORDER
 from belt.release.pgrx import previous_release
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -37,9 +40,11 @@ JQ = support.optional_tool("jq")
 
 # A stand-in for gitsign: git's x509 signing contract is the signature on
 # stdout and a SIG_CREATED line on the status fd. Nothing here verifies
-# the signature; the rows are about what happens after it is made.
+# the signature; the rows are about what happens after it is made. It
+# signs only in the offline Rekor mode the mint asks for (stele#167).
 GITSIGN_STUB = """#!/usr/bin/env bash
 cat > /dev/null
+[[ $(git config --get gitsign.rekorMode) == offline ]] || exit 1
 printf '\\n[GNUPG:] SIG_CREATED ' >&2
 printf -- '-----BEGIN SIGNED MESSAGE-----\\nAA==\\n-----END SIGNED MESSAGE-----\\n'
 """
@@ -48,6 +53,7 @@ printf -- '-----BEGIN SIGNED MESSAGE-----\\nAA==\\n-----END SIGNED MESSAGE-----\
 # release, whose arguments and notes are kept in ${STUB_DRAFT} (an empty
 # STUB_DRAFT refuses it, as an empty STUB_LISTING refuses the listing).
 MINT_FORGE_STUB = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${STUB_GH_LOG}"
 if [[ $1 == release && $2 == create ]]; then
   [[ -n ${STUB_DRAFT:-} ]] || { echo "HTTP 502" >&2; exit 1; }
   { printf '%s ' "$@" | sed 's/ $//'; echo; cat; } > "${STUB_DRAFT}"
@@ -63,9 +69,11 @@ jq -r "${expr}" "${STUB_LISTING}"
 """
 
 
-# A stand-in for stele, for the rows about what a plan says: it writes
-# ${STUB_PLAN} to --out, or refuses as stele does when that is unset.
+# A stand-in for stele, for the rows about what a plan says: it keeps its
+# arguments, NUL-separated, in ${STUB_STELE_LOG}, and writes ${STUB_PLAN}
+# to --out, or refuses as stele does when that is unset.
 STELE_STUB = """#!/usr/bin/env bash
+printf '%s\\0' "$@" > "${STUB_STELE_LOG}"
 out=""
 while (($#)); do
   if [[ $1 == --out ]]; then out=$2; fi
@@ -85,6 +93,18 @@ WORKFLOW_REFUSAL = (
     "- refusing to allow a GitHub App to create or update workflow"
     " `.github/workflows/audit.yml` without `workflows` permission\n"
 )
+
+# A plan stele accepts, as the stand-in writes it for the rows that read
+# what the command hands stele and gh.
+PLAN_DOCUMENT: dict[str, object] = {
+    "version": "1.1.0",
+    "tag": "v1.1.0",
+    "commit": {"subject": "chore: release v1.1.0"},
+    "notes": "## v1.1.0\n\n- a change",
+}
+PLAN = json.dumps(PLAN_DOCUMENT)
+
+URL = "https://github.com/monumental-archive/under-test"
 
 TAG_REFUSED = (
     f"::error::{COMMAND}: the push of v1.1.0 was refused: a workflow-changing"
@@ -137,6 +157,8 @@ class Mint:
         monkeypatch.setenv("PATH", f"{self.stubs}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("GITHUB_REPOSITORY", "monumental-archive/under-test")
         monkeypatch.setenv("STUB_DRAFT", str(self.draft))
+        monkeypatch.setenv("STUB_GH_LOG", str(tmp_path / "gh.log"))
+        monkeypatch.setenv("STUB_STELE_LOG", str(tmp_path / "stele.log"))
         monkeypatch.setenv("ORG_FINDINGS", "")
         monkeypatch.setattr(previous_release, "GH", str(self.stubs / "gh"))
         monkeypatch.setattr(sys, "argv", [COMMAND])
@@ -155,7 +177,7 @@ class Mint:
 
         """
         return subprocess.run(
-            [support.tool("git"), *args],
+            ["git", *args],
             cwd=cwd,
             env=self.env,
             check=True,
@@ -259,6 +281,19 @@ def test_a_commit_already_tagged_is_a_resume_not_a_failure(mint: Mint) -> None:
     assert (status, out, err) == (0, "already minted, nothing to do: v1.10.0\n", "")
 
 
+def test_a_tag_that_names_no_release_is_not_a_resume(mint: Mint) -> None:
+    """Only a `v<digit>` tag on HEAD is a minted release; the guard still runs."""
+    mint.history("feat: an ordinary change")
+    mint.git(mint.repo, "tag", "-a", "latest", "-m", "latest")
+    status, out, err = mint.run()
+    assert (status, out) == (1, "")
+    assert err.endswith(
+        f"{COMMAND}: HEAD is not the release commit for v1.1.0\n"
+        "  expected: chore: release v1.1.0\n"
+        "  subject:  feat: an ordinary change\n"
+    )
+
+
 def test_a_refused_plan_is_reported_as_one(mint: Mint) -> None:
     """Stele's refusal is followed by this command's: nothing spent (#864)."""
     mint.stub("stele", STELE_STUB)
@@ -281,6 +316,7 @@ def test_a_refused_plan_is_reported_as_one(mint: Mint) -> None:
     [
         pytest.param('{"release": false}', id="no-tag"),
         pytest.param('{"version": "1.1.0"}', id="no-tag-with-version"),
+        pytest.param('{"tag": 1, "version": "1.1.0"}', id="tag-not-a-string"),
     ],
 )
 def test_a_plan_that_names_no_tag_mints_nothing(
@@ -293,6 +329,98 @@ def test_a_plan_that_names_no_tag_mints_nothing(
     status, out, err = mint.run()
     assert (status, out) == (1, "")
     assert err == f"{COMMAND}: the plan names no tag to mint\n"
+    assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        pytest.param('{"version": "1.1.0", "tag": "v1.1.0"}', id="no-commit"),
+        pytest.param(
+            '{"version": "1.1.0", "tag": "v1.1.0", "commit": "x"}',
+            id="commit-not-an-object",
+        ),
+    ],
+)
+def test_a_plan_that_names_no_release_commit_mints_nothing(
+    mint: Mint, monkeypatch: pytest.MonkeyPatch, plan: str
+) -> None:
+    """With no subject to compare, any commit would pass: refused by name."""
+    mint.stub("stele", STELE_STUB)
+    monkeypatch.setenv("STUB_PLAN", plan)
+    mint.history("feat: an ordinary change")
+    status, out, err = mint.run()
+    assert (status, out) == (1, "")
+    assert err == f"{COMMAND}: the plan names no release commit for v1.1.0\n"
+    assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
+
+
+def test_a_plan_that_is_not_an_object_ends_the_step(
+    mint: Mint, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plan is read by the loader, and its refusal names the plan."""
+    mint.stub("stele", STELE_STUB)
+    monkeypatch.setenv("STUB_PLAN", "[]")
+    mint.history("chore: release v1.1.0")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        tag_release.main([])
+    assert str(refused.value) == "the release plan is not an object"
+    assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
+
+
+def test_stele_and_gh_are_handed_the_repository_and_the_plan(
+    mint: Mint, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The URLs stele is handed name the repository; the notes are the plan's."""
+    mint.stub("stele", STELE_STUB)
+    monkeypatch.setenv("STUB_PLAN", PLAN)
+    mint.history("chore: release v1.1.0")
+    status, out, err = mint.run()
+    assert (status, out) == (
+        0,
+        "pushed v1.1.0 (signed)\ncreated draft release v1.1.0\n",
+    ), err
+    argv = (mint.tmp / "stele.log").read_text().split("\0")[:-1]
+    assert argv[:-1] == [
+        "derive",
+        "release-plan",
+        "--git-dir",
+        ".",
+        "--groups",
+        GROUPS,
+        "--group-order",
+        ORDER,
+        "--breaking-group",
+        "Breaking",
+        "--compare-url",
+        f"{URL}/compare/",
+        "--release-url",
+        f"{URL}/releases/tag/",
+        "--pull-url",
+        f"{URL}/pull/",
+        "--out",
+    ]
+    assert mint.draft.read_text() == (
+        "release create v1.1.0 --draft --title v1.1.0 --notes-file -\n"
+        "## v1.1.0\n\n- a change\n"
+    )
+
+
+def test_no_gitsign_on_path_mints_nothing(
+    mint: Mint, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The signer is named before git is asked to sign (#349 S4)."""
+    mint.stub("stele", STELE_STUB)
+    (mint.stubs / "gitsign").unlink()
+    monkeypatch.setenv("STUB_PLAN", PLAN)
+    mint.history("chore: release v1.1.0")
+    monkeypatch.setenv("PATH", f"{mint.stubs}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    status, out, err = mint.run()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{COMMAND}: gitsign is not on PATH, so v1.1.0 cannot be signed;"
+        " nothing was minted\n"
+    )
     assert (mint.tags(mint.repo), mint.tags(mint.remote)) == ("", "")
 
 
@@ -430,6 +558,26 @@ def test_an_imported_predecessor_without_a_path_refuses_the_mint(
         "  release commit.\n"
     )
     assert not pushed
+    (listed,) = (upgrade_path.mint.tmp / "gh.log").read_text().splitlines()
+    assert listed.startswith("api repos/monumental-archive/edtf/releases --paginate ")
+
+
+def test_an_extension_with_no_predecessor_does_not_end_the_check(
+    upgrade_path: UpgradePath,
+) -> None:
+    """A first publish listed before edtf's missing path: still refused."""
+    first = upgrade_path.mint.repo / "crates" / "aaa"
+    first.mkdir(parents=True)
+    (first / "aaa.control").write_text("default_version = ''\n")
+    status, _, err, pushed = upgrade_path.run(
+        "edtf-releases.json", "v1.2.3", "chore: release v1.3.0"
+    )
+    assert status == 1
+    assert err.startswith(
+        f"{COMMAND}: refusing to mint v1.3.0 — no upgrade path"
+        " crates/edtf-postgres/sql/edtf_postgres--1.2.3--1.3.0.sql from"
+    )
+    assert not pushed
 
 
 def test_the_path_from_the_newest_mints_past_an_older_latest(
@@ -499,3 +647,24 @@ def test_a_digit_int_refuses_is_no_number_in_a_tag() -> None:
         "v1.²",
         "v1.0",
     ]
+
+
+def test_the_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command and what it does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        tag_release.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt tag-release [-h]\n\n"
+            "Tag the merged Release PR and cut its draft release\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )
