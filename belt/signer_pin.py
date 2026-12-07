@@ -31,7 +31,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings, tracked
+from belt import decoded, findings, tracked
 from belt.arguments import repository
 
 EXIT_RED = 1
@@ -42,23 +42,6 @@ PIN_FILE = "security/signer.pin"
 SPACE = r"[ \t\r\f\v]"
 LITERAL = re.compile(rf"--signer-digest{SPACE}+[0-9a-f]{{40}}")
 READER = re.compile(r"^[^#]*security/signer\.pin")
-
-
-def read(path: Path) -> str:
-    """Read a workflow as UTF-8, strictly.
-
-    Returns:
-        Its text.
-
-    Raises:
-        ValueError: the file cannot be read or is not UTF-8.
-
-    """
-    try:
-        return path.read_bytes().decode()
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"{path}: cannot be read as UTF-8: {err}"
-        raise ValueError(msg) from err
 
 
 def lines_of(text: str) -> list[str]:
@@ -130,7 +113,7 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
         0 when they agree or there are none, EXIT_RED otherwise.
 
     """
-    red = False
+    red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     found = literals(texts)
     if found:
         findings.finding(
@@ -234,12 +217,12 @@ def main(argv: list[str]) -> int:
     if not args.signer:
         parser.error("the signer workflow is empty")
     texts: dict[str, list[str]] = {}
-    unreadable = False
+    unreadable = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     for name in args.workflows:
         try:
-            texts[name] = lines_of(read(Path(name)))
-        except ValueError as err:
-            findings.finding("", str(err))
+            texts[name] = lines_of(decoded.load_text(Path(name).read_bytes()))
+        except (OSError, decoded.UndecodableError) as err:
+            findings.finding("", f"{name}: {err}")
             unreadable = True
     # The digests agree across every workflow, so one unread leaves
     # nothing whole to judge.

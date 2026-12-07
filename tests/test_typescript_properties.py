@@ -910,7 +910,6 @@ def test_strings_and_comments_blank_with_offsets_kept() -> None:
     rows = (
         ('a("x\\"y", 1)', 'a("    ", 1)'),
         ("a('it''s')", "a('  '' ')"),
-        ("a(`t\\`${b({ c: 1 })}u`)", "a(`   ${b({ c: 1 })} `)"),
         ("a(/* x */ 1) // y\nb()", "a(        1)     \nb()"),
         ("a(1) /* open", "a(1)        "),
         ('a("open\nb()', 'a("    \nb()'),
@@ -923,11 +922,35 @@ def test_strings_and_comments_blank_with_offsets_kept() -> None:
         ("// x\ny\nz", "    \ny\nz"),
         ("a(1) // open", "a(1)        "),
         ("/*/ x */ y", "         y"),
-        ("`a${'x'}b`", "` ${' '} `"),
         ("`a`'b'", "` `' '"),
     )
     for text, want in rows:
         assert tp.masked(text) == want
+
+
+def test_a_template_s_code_is_code_and_its_close_closes_it() -> None:
+    """Text blanks, `${...}` stays code, and code follows the closing backtick.
+
+    The first row ends in code, so a scanner that loses its place at a
+    `${` fails here rather than running on.
+    """
+    rows = (
+        ("`ab${c}` + x", "`  ${c}` + x"),
+        ("a(`t\\`${b({ c: 1 })}u`)", "a(`   ${b({ c: 1 })} `)"),
+        ("`a${'x'}b`", "` ${' '} `"),
+    )
+    for text, want in rows:
+        assert tp.masked(text) == want
+
+
+def test_a_timeout_is_vitest_s_only_inside_a_test_s_options() -> None:
+    """Before a test's options object it is fast-check's; inside it, vitest's."""
+    text = 'fc.assert(p, { timeout: 1 });\nit("x", { timeout: 2 }, () => {});\n'
+    tail = "; the belt's seed, run count and time bound own every property"
+    assert tp.time_bounds("a.prop.test.ts", text) == [
+        f"a.prop.test.ts:1: restates fast-check's timeout{tail}",
+        f"a.prop.test.ts:2: restates vitest's timeout option{tail}",
+    ]
 
 
 def test_an_unclosed_call_and_a_bare_chain_still_read() -> None:
@@ -944,6 +967,19 @@ def test_a_missing_seeded_list_is_red(tmp_path: Path) -> None:
     gone = tmp_path / "seeded"
     got = tp.unproven(report, gone, ["a.prop.test.ts"])
     want: list[str] = [f"no seeded list at {gone} (FileNotFoundError)"]
+    assert want == got
+
+
+def test_a_seeded_list_that_is_not_utf8_is_red(tmp_path: Path) -> None:
+    """A seeded list the loader refuses: red, named with the loader's words."""
+    report = tmp_path / "report.json"
+    report.write_text('{"testResults": []}')
+    seeded = tmp_path / "seeded"
+    seeded.write_bytes(b"\xff")
+    got = tp.unproven(report, seeded, ["a.prop.test.ts"])
+    want: list[str] = [
+        f"no seeded list at {seeded} (not UTF-8: byte 0 cannot be decoded)"
+    ]
     assert want == got
 
 
@@ -1147,7 +1183,10 @@ def test_the_lockfiles_name_what_they_carry(
 
 @pytest.mark.parametrize(
     ("planted", "reason"),
-    [(None, "FileNotFoundError"), (b"\xff\xfe", "UnicodeDecodeError")],
+    [
+        (None, "[Errno 2] No such file or directory: 'a.ts'"),
+        (b"\xff\xfe", "not UTF-8: byte 0 cannot be decoded"),
+    ],
     ids=["missing", "not UTF-8"],
 )
 def test_a_file_the_lint_cannot_read_is_named(
@@ -1160,7 +1199,7 @@ def test_a_file_the_lint_cannot_read_is_named(
     monkeypatch.chdir(tmp_path)
     if planted is not None:
         (tmp_path / "a.ts").write_bytes(planted)
-    want: list[str] = [f"a.ts: cannot be read ({reason})"]
+    want: list[str] = [f"a.ts: {reason}"]
     assert want == tp.lint_findings(["a.ts"])
 
 
@@ -1171,7 +1210,7 @@ def test_the_lint_goes_on_past_a_file_it_cannot_read(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "b.prop.test.ts").write_text("vi . setConfig({});\n")
     want: list[str] = [
-        "a.ts: cannot be read (FileNotFoundError)",
+        "a.ts: [Errno 2] No such file or directory: 'a.ts'",
         (
             "b.prop.test.ts:1: restates vi.setConfig(); the belt's seed, run count"
             " and time bound own every property"

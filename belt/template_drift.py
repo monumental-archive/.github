@@ -188,7 +188,7 @@ def main(argv: list[str], now: int | None = None) -> int:
         namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
     )
     texts: list[str] = []
-    unread = False
+    unread = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     for name in args.templates:
         try:
             texts.append(read(Path(name)))
