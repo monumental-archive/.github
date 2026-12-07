@@ -405,7 +405,7 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
         status = bsup.main([])
         _out, err = capfd.readouterr()
     assert status == 1
-    assert err == "lint:biome: a.ts: not UTF-8\n"
+    assert err == "lint:biome: a.ts: not UTF-8: byte 0 cannot be decoded\n"
 
 
 def test_a_file_that_is_not_utf8_does_not_hide_the_next(
@@ -420,7 +420,7 @@ def test_a_file_that_is_not_utf8_does_not_hide_the_next(
         status = bsup.main([])
         err = capfd.readouterr().err
     assert status == 1
-    assert "lint:biome: a.ts: not UTF-8\n" in err
+    assert "lint:biome: a.ts: not UTF-8: byte 0 cannot be decoded\n" in err
     assert "  b.ts:1: biome-ignore-all\n" in err
 
 
