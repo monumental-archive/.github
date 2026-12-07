@@ -147,14 +147,18 @@ def recorded(root: Path, tracked: list[str], leg: str) -> str | None:
     """Say whether a floor leg holds a job back.
 
     Returns:
-        None when the tracked .coverage-floor records the leg, or will
-        not parse (the job's task names the defect); else the reason the
-        job does not apply.
+        None when the tracked .coverage-floor records the leg, is not
+        UTF-8 or will not parse (the job's task names the defect);
+        else the reason the job does not apply.
 
     """
     if FLOOR not in tracked:
         return f"no {FLOOR} is tracked"
-    record, _ = coverage_floor.parse((root / FLOOR).read_text())
+    try:
+        text = decoded.load_text((root / FLOOR).read_bytes())
+    except decoded.UndecodableError:
+        return None
+    record, _ = coverage_floor.parse(text)
     if record is None or leg in record.floors:
         return None
     return f"no {leg} line in {FLOOR}"
@@ -215,8 +219,9 @@ def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
         One entry per target.
 
     Raises:
-        UndecodableError: fuzz/Cargo.toml is not TOML, or a `[[bin]]`
-            has no string name; the text names the file.
+        UndecodableError: fuzz/Cargo.toml is not TOML, a `[[bin]]`
+            has no string name, or a `_test.go` is not UTF-8; the text
+            names the file.
 
     """
     found: list[Target] = []
@@ -241,7 +246,11 @@ def fuzz_targets(root: Path, tracked: list[str]) -> list[Target]:
         module = owner(package, modules)
         if module is None:
             continue
-        text = (root / path).read_text()
+        try:
+            text = decoded.load_text((root / path).read_bytes())
+        except decoded.UndecodableError as err:
+            msg = f"{path}: {err}"
+            raise decoded.UndecodableError(msg) from None
         for match in GO_FUZZ.finditer(text):
             name = str(match.group(1))
             short = name.removeprefix("Fuzz")

@@ -865,6 +865,25 @@ def test_a_floor_leg_must_be_recorded(env: support.Env) -> None:
         assert want == reasons["coverage-go-branches"]
 
 
+def test_a_floor_not_utf8_applies_the_job(env: support.Env) -> None:
+    """A floor that is not UTF-8 will not parse: the job applies, its task names it."""
+    root = git_tree(GO, env=env)
+    (root / ".coverage-floor").write_bytes(b"go-branches \xff\n")
+    rows = audit_legs.load_table()["repo-deep-tests"]
+    reasons = audit_legs.applies(rows, root, git_tracked(root=root))
+    assert reasons["coverage-go-branches"] == "applies: go.mod is tracked"
+
+
+def test_a_go_test_not_utf8_is_refused_by_name(env: support.Env) -> None:
+    """A `_test.go` that is not UTF-8 is refused naming the file, as the manifest is."""
+    root = git_tree(GO, env=env)
+    (root / "internal" / "policy" / "x_test.go").write_bytes(b"package policy\n\xff\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        audit_legs.fuzz_targets(root, git_tracked(root=root))
+    want = "internal/policy/x_test.go: not UTF-8: byte 15 cannot be decoded"
+    assert str(refused.value) == want
+
+
 PROPTEST_LOCK = 'version = 4\n\n[[package]]\nname = "proptest"\nversion = "1.12.0"\n'
 RAND_LOCK = 'version = 4\n\n[[package]]\nname = "rand"\nversion = "0.9.0"\n'
 
