@@ -12,7 +12,6 @@ gate-tools row. Two rows run the task's own file, as mise does.
 """
 
 import os
-import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -20,7 +19,13 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
-from belt import decoded, python_roots, python_types, python_types_seams
+from belt import (
+    decoded,
+    pytest_env,
+    python_roots,
+    python_types,
+    python_types_seams,
+)
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -109,7 +114,8 @@ def real_mypy() -> bool:
 
 # Each looked up once, at import, as the skip decorators they replace did.
 MYPY = real_mypy()
-HYPOTHESIS = support.optional_tool("pytest")
+# What a refused stand-in environment prints.
+REFUSED = "the pytest environment cannot be built from its lock:"
 
 
 @dataclass(frozen=True)
@@ -127,7 +133,7 @@ class Running(TypedDict, total=False):
 
     missing: tuple[str, ...]
     stub: dict[str, str] | None
-    stale_venv: bool
+    refused: bool
     bare: bool
 
 
@@ -162,10 +168,7 @@ def plant(
     `files` are written and tracked. The belt is the whole one, less
     the files `missing` names. With `bare`, PATH is one empty directory.
     With `stub`, a stub mypy leads PATH and
-    `stub` is its environment; without, PATH is the suite's. With
-    `stale_venv` (and `stub`), a `pytest` entry point with no
-    interpreter beside it leads PATH too: a venv left on a removed
-    Python.
+    `stub` is its environment; without, PATH is the suite's.
 
     Returns:
         The tree, the belt, the stub's log, and the overrides a run's
@@ -193,9 +196,6 @@ def plant(
         bindir.mkdir()
         (bindir / "mypy").write_text(STUB)
         (bindir / "mypy").chmod(0o755)
-        if options.get("stale_venv"):
-            (bindir / "pytest").write_text("#!/bin/sh\n")
-            (bindir / "pytest").chmod(0o755)
         overrides["PATH"] = f"{bindir}{os.pathsep}{environ['PATH']}"
         overrides |= {
             "STUB_LOG": str(log),
@@ -239,12 +239,22 @@ def typed(
 ) -> Typed:
     """Give a row the command, called in process from a planted tree.
 
+    The pytest environment is the suite's own interpreter, which runs in
+    it; with `refused`, it is refused, its words printed.
+
     Returns:
         The runner: `typed(files, stub={...})`.
 
     """
 
     def call(files: dict[str, str], **options: Unpack[Running]) -> Run:
+        def python(label: str) -> str | None:
+            if options.get("refused"):
+                sys.stderr.write(f"{label}: {REFUSED}\n")
+                return None
+            return sys.executable
+
+        monkeypatch.setattr(pytest_env, "python", python)
         planted = plant(tmp_path, files, belt=belt, env=env, **options)
         for name, value in planted.overrides.items():
             monkeypatch.setenv(name, value)
@@ -356,16 +366,11 @@ def test_no_mypy_is_red(typed: Typed) -> None:
     )
 
 
-def test_a_pytest_venv_with_no_interpreter_is_red(typed: Typed) -> None:
-    """The tool venv mypy would read has no python: refused (#1788)."""
-    done = typed(CLEAN, stub={}, stale_venv=True)
-    assert done.returncode == 1
-    assert re.search(
-        rf"\A{LABEL}: pytest runs on 'no interpreter' but the suite's"
-        r" python3 is '3\.[^']+' — the tool venv must be built on the"
-        r" belt's python pin \(reinstall: mise install -f pipx:pytest\)\n\Z",
-        done.stderr,
-    )
+def test_a_refused_pytest_environment_is_red(typed: Typed) -> None:
+    """The environment mypy would read cannot be built: red, no mypy run."""
+    done = typed(CLEAN, stub={}, refused=True)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr == f"{LABEL}: {REFUSED}\n"
     assert list[list[str]]() == done.runs
 
 
@@ -457,14 +462,6 @@ def test_mypy_s_output_is_out_before_the_findings(
 
 
 # The two populations (#2229): each its own mypy, on its own interpreter.
-@fixture
-def _pytest_venv() -> None:
-    """Skip the row where the belt's pytest venv is absent."""
-    if not HYPOTHESIS:
-        pytest.skip("the belt's pytest venv is not installed here")
-
-
-@pytest.mark.usefixtures("_pytest_venv")
 def test_each_population_is_its_own_run(typed: Typed) -> None:
     """A command on `python3`, then a test on the venv's interpreter."""
     files = {**CLEAN, "test_a.py": "X: int = 1\n"}
@@ -478,7 +475,6 @@ def test_each_population_is_its_own_run(typed: Typed) -> None:
     assert f"{LABEL}: 2 file(s) clean under mypy {pinned()}\n" in done.stdout
 
 
-@pytest.mark.usefixtures("_pytest_venv")
 @pytest.mark.parametrize("name", ["a.py", "test_a.py"], ids=["python3", "venv"])
 def test_one_population_is_one_run(name: str, typed: Typed) -> None:
     """A tree whose files are all one population's runs mypy once."""
@@ -488,7 +484,6 @@ def test_one_population_is_one_run(name: str, typed: Typed) -> None:
     assert args[4:] == [name]
 
 
-@pytest.mark.usefixtures("_pytest_venv")
 def test_either_run_red_is_red(typed: Typed) -> None:
     """Both runs' findings print, and a red second run reds the task."""
     out = 'a.py:1: error: Expression has type "Any"  [misc]'
@@ -757,15 +752,13 @@ class Holds:
 
 # The belt's `given` under the unmodified config (#1604).
 @fixture
-def _set_up_test_the_typed_given() -> None:
-    """Skip the row where the pinned mypy or the belt's Hypothesis is absent."""
+def _real_mypy() -> None:
+    """Skip the row where the pinned mypy is absent."""
     if not MYPY:
         pytest.skip("the belt's pinned mypy is not installed here")
-    if not HYPOTHESIS:
-        pytest.skip("the belt's pytest venv is not installed here")
 
 
-@pytest.mark.usefixtures("_set_up_test_the_typed_given")
+@pytest.mark.usefixtures("_real_mypy")
 def test_a_property_is_clean(typed: Typed) -> None:
     """No finding on the decorator or the decorated test."""
     done = typed({"prop_a.py": PROPERTY})
@@ -773,7 +766,7 @@ def test_a_property_is_clean(typed: Typed) -> None:
     assert f"{LABEL}: 1 file(s) clean under mypy" in done.stdout
 
 
-@pytest.mark.usefixtures("_set_up_test_the_typed_given")
+@pytest.mark.usefixtures("_real_mypy")
 def test_the_body_is_still_checked(typed: Typed) -> None:
     """An `int` parameter used as a `str` is red."""
     text = PROPERTY.replace("% 2 == 0\n", "% 2 == 0\n        n.upper()\n")
@@ -783,7 +776,7 @@ def test_the_body_is_still_checked(typed: Typed) -> None:
     assert 'error: "int" has no attribute "upper"  [attr-defined]' in done.stdout
 
 
-@pytest.mark.usefixtures("_set_up_test_the_typed_given")
+@pytest.mark.usefixtures("_real_mypy")
 def test_a_strategy_that_does_not_match_its_parameter_is_red(typed: Typed) -> None:
     """An `int` strategy feeding a `str` parameter names the argument."""
     text = PROPERTY.replace("n: int,", "n: str,")
@@ -794,15 +787,6 @@ def test_a_strategy_that_does_not_match_its_parameter_is_red(typed: Typed) -> No
         ' "Callable[[Holds, str, DataObject], None]";'
         ' expected "Callable[[Holds, int, DataObject], None]"  [arg-type]'
     ) in done.stdout
-
-
-@fixture
-def _real_mypy() -> None:
-    """Skip the row where the pinned mypy or the belt's pytest venv is absent."""
-    if not MYPY:
-        pytest.skip("the belt's pinned mypy is not installed here")
-    if not HYPOTHESIS:
-        pytest.skip("the belt's pytest venv is not installed here")
 
 
 PYTEST_IMPORT = "import pytest\n"

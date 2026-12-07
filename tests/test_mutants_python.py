@@ -249,7 +249,6 @@ def leg(as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch) -> Ente
 
     """
     as_task(TASK)
-    support.tool("pytest")
 
     def enter(root: Path, shard: str = "") -> None:
         if shard:
@@ -417,8 +416,8 @@ def test_a_refusal_and_a_missing_pytest_are_both_said(
     assert status == RED
     assert err == (
         "audit:mutants: python: mutants/ is tracked; mutmut writes its copy there\n"
-        "audit:mutants: python: pytest missing — the belt pins pipx:pytest;"
-        " run: mise install\n"
+        "audit:mutants: python: python3 missing — the pytest environment is"
+        " built on the belt's python pin; run: mise install\n"
     )
 
 
@@ -823,8 +822,8 @@ def test_an_adopted_tree_with_no_pytest_is_red_by_name(
     out, err = capfd.readouterr()
     assert (status, out) == (RED, "")
     assert err == (
-        "audit:mutants: python: pytest missing — the belt pins pipx:pytest;"
-        " run: mise install\n"
+        "audit:mutants: python: python3 missing — the pytest environment is"
+        " built on the belt's python pin; run: mise install\n"
     )
 
 

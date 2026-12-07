@@ -211,17 +211,31 @@ tasks = []
 when = []
 
 [tools."aqua:astral-sh/uv"]
-# No gate task runs it; mise installs every pipx: tool through it.
-for = [
-  "pipx:mypy",
-  "pipx:pytest",
-  "pipx:reuse",
-  "pipx:sqlfluff",
-  "pipx:yamllint",
-]
+# mise installs every pipx: tool through it, and it builds the belt's
+# pytest environment (#2177, #2498, belt/pytest_env.py):
+# coverage:check's python leg reads coverage from it (#1331), with the
+# same guard as cargo-llvm-cov's row, so the same wider half;
+# test:python-properties runs its pytest and Hypothesis (#1332), its
+# guard a tracked prop_*.py, and git's default pathspec lets `*` cross
+# a slash; lint:python-types (#1604) types a property file against it,
+# so its guard, any tracked .py or .pyi, installs it too.
+for = ["pipx:mypy", "pipx:reuse", "pipx:sqlfluff", "pipx:yamllint"]
 run = ["uv", "uvx"]
-tasks = []
-when = []
+tasks = [
+  "coverage:check",
+  "lint:python-types",
+  "lint:scaffold-assembly",
+  "test:python-properties",
+]
+when = [
+  "*.py",
+  "*.pyi",
+  "*prop_*.py",
+  "Cargo.toml",
+  "go.mod",
+  "package.json",
+  "scaffold/",
+]
 
 [tools.python]
 # Every belt helper; lint:test-adoption runs one with no guard.
@@ -373,30 +387,6 @@ tasks = ["lint:editorconfig", "lint:scaffold-assembly"]
 [tools."pipx:yamllint"]
 tasks = ["lint:scaffold-assembly", "lint:yaml"]
 when = ["*.yaml", "*.yml", "scaffold/"]
-
-[tools."pipx:pytest"]
-# The pytest venv (#2177): coverage:check's python leg reads coverage
-# from it (#1331), with the same guard as cargo-llvm-cov's row, so the
-# same wider half; test:python-properties runs its pytest and
-# Hypothesis (#1332), its guard a tracked prop_*.py, and git's default
-# pathspec lets `*` cross a slash; lint:python-types (#1604) types a
-# property file against this venv, so its guard, any tracked .py or
-# .pyi, installs it too.
-tasks = [
-  "coverage:check",
-  "lint:python-types",
-  "lint:scaffold-assembly",
-  "test:python-properties",
-]
-when = [
-  "*.py",
-  "*.pyi",
-  "*prop_*.py",
-  "Cargo.toml",
-  "go.mod",
-  "package.json",
-  "scaffold/",
-]
 
 [tools."pipx:mypy"]
 # lint:python-types (#1604): its guard is a tracked .py or .pyi.

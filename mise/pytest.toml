@@ -27,8 +27,9 @@
 #   minversion, required_plugins
 #                              pytest 9.2.0 at least and both plugins
 #                              present, or exit 4; their versions are
-#                              pinned once, in the tool venv's uvx_args,
-#                              which Renovate moves
+#                              pinned once, in the belt's pytest
+#                              environment (pytest/pyproject.toml,
+#                              #2498), which Renovate moves
 #   collect_imported_tests     a test imported into another module is
 #                              not collected a second time
 #

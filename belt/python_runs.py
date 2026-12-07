@@ -18,10 +18,8 @@ say so, and only those shapes are read.
   (`[*SHFMT, "-"]`); a list a wrapper runs (`rust_task.run([cargo,
   ...])`). It is also called when its command is a literal tool lookup
   (`shutil.which("x")`, `support.tool("x")`, or a module function that
-  hands its parameter to `shutil.which`), or the literal COMMAND handed
-  to the belt's venv check (`tool_python.check(label, "x")`, which finds
-  x on PATH and runs the venv beside it, #1788, #2191). A module name
-  bound to a string constant reads as that string. A list headed
+  hands its parameter to `shutil.which`). A module name bound to a
+  string constant reads as that string. A list headed
   `cargo` whose second element is a literal word also calls
   `cargo-<word>`: `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov
   plugin, as gate_tools.py reads `cargo llvm-cov` in shell.
@@ -55,11 +53,6 @@ LOOKUPS = frozenset({
     "tests.support.tool",
     "tests.support.optional_tool",
 })
-
-# The belt's venv check: its second argument is the COMMAND it finds on
-# PATH (belt/tool_python.py).
-VENV_CHECK = "belt.tool_python.check"
-VENV_CHECK_COMMAND = 1
 
 # The command whose literal second word names a plugin it runs, and
 # the shape of that word.
@@ -183,8 +176,6 @@ def calls(tree: ast.Module) -> set[str]:
         elif isinstance(node, ast.Call) and node.args:
             called = qualify(node.func)
             head = literal(node.args[0], names) if called in found else None
-            if called == VENV_CHECK and len(node.args) > VENV_CHECK_COMMAND:
-                head = literal(node.args[VENV_CHECK_COMMAND], names)
             if called in SUBPROCESS and head is None:
                 words = (literal(node.args[0], {}) or "").split()
                 head = words[0] if words else None

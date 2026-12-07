@@ -401,8 +401,9 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # The bare install builds the pytest tool venv, mutmut in it, on
-      # the belt's pinned Python (#2177).
+      # The bare install puts uv and the belt's pinned Python in place;
+      # the leg builds the pytest environment, mutmut in it, from its
+      # lock (#2177, #2498).
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:

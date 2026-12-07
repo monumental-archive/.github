@@ -2,7 +2,8 @@
 
 The belt's Python runs in two environments: a command on the belt's
 bare interpreter, which has nothing installed (#1543), and a test or a
-property on the pytest tool venv, where pytest and Hypothesis resolve.
+property on the belt's pytest environment, where pytest and Hypothesis
+resolve.
 A mypy run has one interpreter, so belt python-types runs mypy once per
 environment, and a file's environment is read from its path:
 

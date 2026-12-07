@@ -1272,7 +1272,7 @@ def run_leg(
         (stubs / "coverage").write_text(COVERAGE)
         (stubs / "coverage").chmod(0o755)
         (stubs / "python3").symlink_to(sys.executable)
-        test_coverage_tasks.plant_pytest_venv(stubs)
+        test_coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
         tree = tmp / "tree"
         tree.mkdir()
         for name, text in files.items():
@@ -1292,6 +1292,7 @@ def run_leg(
             stubs,
             answers,
             STUB_TASK=str(task),
+            ORG_BELT_DIR=str(tmp / "belt"),
             STUB_PYTHON=sys.executable,
             STUB_PY="90.0",
             STUB_BR="85.0",
@@ -1579,7 +1580,7 @@ def run_measure(
             (stubs / name).write_text(text)
             (stubs / name).chmod(0o755)
         (stubs / "python3").symlink_to(sys.executable)
-        test_coverage_tasks.plant_pytest_venv(stubs)
+        test_coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
         tree = tmp / "tree"
         tree.mkdir()
         defs = tmp / "tasks"
@@ -1596,6 +1597,7 @@ def run_measure(
             answers,
             STUB_TASKS=str(defs),
             ORG_COVERAGE_DISCOVER="1",
+            ORG_BELT_DIR=str(tmp / "belt"),
             STUB_PYTHON=sys.executable,
             STUB_PY="90.0",
             STUB_BR="85.0",

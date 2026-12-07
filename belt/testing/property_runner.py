@@ -2,7 +2,7 @@
 
 The runner of `test:python-properties` (the gate) and
 `audit:python-properties` (the Monday audit), started by
-`belt python-properties` on the pytest tool venv's interpreter (#1332,
+`belt python-properties` on the pytest environment's interpreter (#1332,
 #2177, #2191). The two profiles live here and nowhere else, so no repository
 sets its own bounds:
 

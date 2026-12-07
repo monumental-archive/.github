@@ -15,13 +15,13 @@ that may. That a property takes the belt's typed `given`, not
 Hypothesis's own, is `lint:python-types`'s: the belt's mypy reds
 Hypothesis's `given` on every property it decorates (#1604).
 
-THE INTERPRETER IS THE PYTEST TOOL VENV'S, asserted to be the belt's
-pin and to import Hypothesis (belt/tool_python.py, #1788). The
-properties import the repository's own helpers, which the gate's
-`test` runs on `python3`; a venv uv built on an interpreter of its own
+THE INTERPRETER IS THE BELT'S PYTEST ENVIRONMENT'S, built from its
+lock on the belt's pin, Hypothesis in it (belt/pytest_env.py, #2498).
+The properties import the repository's own helpers, which the gate's
+`test` runs on `python3`; an environment on an interpreter of its own
 would test them on a different Python, silently. The runner,
 belt/testing/property_runner.py, imports pytest and Hypothesis, which
-this interpreter does not have: it is started on the venv's, with the
+this interpreter does not have: it is started on the environment's, with the
 files, and its status is this command's. ORG_SHARD=k/n reaches it in
 the environment (#1631, #2160).
 
@@ -37,7 +37,7 @@ import os
 import subprocess
 from pathlib import PurePosixPath
 
-from belt import findings, hypothesis_imports, selections, tool_python, tracked
+from belt import findings, hypothesis_imports, pytest_env, selections, tracked
 from belt.tree import PACKAGE
 
 LABELS = {"gate": "test:python-properties", "audit": "audit:python-properties"}
@@ -127,8 +127,8 @@ def main(argv: list[str]) -> int:
                 [*leaked, REMEDY],
             )
             return 1
-    venv = tool_python.check(label, "pytest")
-    if venv is None or tool_python.check(label, "pytest", "hypothesis") is None:
+    venv = pytest_env.python(label)
+    if venv is None:
         return 1
     runner = [venv, "-I", str(BELT), RUNNER, args.profile, *files]
     return subprocess.run(runner).returncode

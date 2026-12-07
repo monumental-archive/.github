@@ -58,7 +58,7 @@ honestly blocked on.
 | cargo-machete (`github:` backend, upstream sha256s) | Unused Rust dependencies in the gate (`lint:machete`, static) — proven first in a consumer |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's test leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
-| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one `pipx:pytest` venv, every package pinned exact) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771) |
+| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771) |
 | StrykerJS (the repository's own, from its lockfile; the belt pins nothing) | TypeScript mutation testing (`audit:mutants`' TypeScript leg — its own jobs in `repo-mutants.yml`, never the gate or the audit): no unexplained surviving mutant; adoption is a tracked root `stryker.config.json`, each exclusion a `// Stryker disable next-line <Mutator>: <reason>` at its site; run `--inPlace` (#1358) — proven first on monumental-archive |
 | `lint:test-adoption` (the belt's own rule, `belt/testing_adoption.py`; no tool) | Adoption is required, not opt-in (#1910): the four mutation legs and `coverage:check` skip clean where their file is absent, so the gate requires the file — a repository that ships Rust (a `Cargo.toml` outside `vendor/` and `fuzz/`), Go (a root `go.mod`), Python (a `*.py` that is not `test_*.py`, `prop_*.py` or `conftest.py`) or TypeScript (a source that is not a declaration, test or spec) tracks that language's mutation file above and a `.coverage-floor`, red by name otherwise; file names only, nothing opened; what each file holds stays its leg's business |
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
@@ -3301,13 +3301,14 @@ the repository's tracked belt under `ORG_PYTHON`, unseen by coverage
 and mutation, and that command's code is tested in process too
 (#2199).
 
-- **The venv.** pytest 9.2.0, pytest-xdist 3.8.0, coverage 7.17.4,
-  Hypothesis 6.170.17 and mutmut 3.8.1, one `pipx:pytest` tool, every
+- **The environment.** pytest 9.2.0, pytest-xdist 3.8.0, coverage
+  7.17.4, Hypothesis 6.170.17 and mutmut 3.8.1, one environment, every
   package exact: mutmut and the properties run pytest in their own
-  process, and pytest imports Hypothesis.
+  process, and pytest imports Hypothesis. A uv project in the belt
+  since #2498 (the amendment below).
 - **Coverage.** `measured` rewrites a `pytest …` or `<python> -m pytest
-  …` command to run under coverage from that venv; any other command
-  measures no Python. The start-up hook that carried coverage into
+  …` command to run under coverage from that environment; any other
+  command measures no Python. The start-up hook that carried coverage into
   children is gone with the children.
 - **Arguments.** Every pytest run the belt makes carries one list
   (`belt/pytest_run.py`, #2401): `-c` the belt's `pytest.toml`,
@@ -3342,6 +3343,40 @@ test runs in).
 
 *Reopen:* a test that needs belt Python in a child to observe what it
 tests, or a mutation tool that follows children.
+
+**Amended 2026-12-07 (#2498): the environment is a uv project
+Renovate reads.** It was a `pipx:` tool, pytest's, with the four
+other packages bolted on through a raw installer argument, a form
+made for one command-line app: Renovate's mise manager reads the tool key and
+`version` alone, so it moved pytest and none of the four, and the
+environment's dependencies were unhashed. It is now `mise/pytest/`,
+a `pyproject.toml` pinning the five exact and a `uv.lock` (25
+packages, every one hashed) written by `uv lock --project
+mise/pytest` with the belt's uv, both delivered like every belt
+config. Renovate's pep621 manager reads the pins and re-locks with no
+configuration; the canon's `renovate.json` gives its updates `fix`
+beside the mise manager's (#668), since they are shipped bytes. The
+project states the belt's seven-day floor as `exclude-newer`, because
+the lock records it and a lock made where only one side has it is
+refused by the other. `belt/pytest_env.py` runs `uv sync --locked
+--python <python3 on PATH>` and names the venv's interpreter, which
+every caller (`measured`, `coverage:check`, `audit:mutants`,
+`test:python-properties`, `lint:python-types`) runs as `python -m`:
+`--locked` refuses a lock that does not match the pins and
+`--python` rebuilds a venv on another interpreter, so the wrong state
+the belt's venv check caught after the fact cannot exist, and the
+check is gone.
+`measured` runs every pytest run on that interpreter, floor or none.
+The owner's word.
+
+Rejected: companions unpinned in mise's `with` (a new major lands on
+the next fresh runner with no pull request); unpinned with a major
+cap (nothing announces the next major); exact pins in the option
+string moved by a regex manager (hosted Renovate re-locks only for
+its mise manager, so every bump arrives red); mise's uv dependency
+sidecars (Renovate's mise step writes none); `uv run --project …
+--locked` at each call site (mypy needs the interpreter as a path,
+so one helper returning it is the one way).
 
 **StrykerJS as `audit:mutants`' TypeScript leg** (#1358, under the
 testing standard of #1336; the shape is the other legs'). The measure
@@ -3749,9 +3784,10 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   shipped past `lint:licence`, which proves only that a licence was
   chosen. Adopted at 6.2.0: PyPI-only (no aqua package), so the `pipx:`
   backend rides aqua-backed uv — the second documented exception to
-  aqua-first after `cargo:` — with the `charset-normalizer` extra
-  pinned via `uvx_args`/`pipx_args` (macOS has no `file` bindings; the
-  bare install crashes on import). Runs in the gate over a scratch tree
+  aqua-first after `cargo:` — with its own `charset-normalizer` extra,
+  `extras = "charset-normalizer"` (macOS has no `file` bindings; the
+  bare install crashes on import; a raw installer argument until
+  #2498). Runs in the gate over a scratch tree
   of tracked files, deterministic and offline. Per-file SPDX headers
   are refused as a matter of design, not tooling: a file inherits the
   repo's `REUSE.toml` declaration, and a hardcoded header both

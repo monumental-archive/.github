@@ -24,13 +24,13 @@ import sys
 import tempfile
 from decimal import Decimal
 from pathlib import Path
-from typing import NamedTuple, TypedDict, Unpack
+from typing import TYPE_CHECKING, NamedTuple, TypedDict, Unpack
 
-import pytest
-
-from belt import coverage_floor, coverage_measure, decoded, workflow_yaml
-from belt.testing.typed_pytest import fixture
+from belt import coverage_floor, coverage_measure, decoded, pytest_env, workflow_yaml
 from tests import support
+
+if TYPE_CHECKING:
+    import pytest
 
 CANON = support.CANON
 BELT = CANON / "mise"
@@ -115,9 +115,9 @@ case "${cmd}" in
 esac
 """
 
-# The pytest tool venv's interpreter, as the python leg finds it beside
-# `pytest` on PATH (tool_python.py): `-m coverage` is the coverage stub,
-# anything else the suite's own python3, so the version check agrees.
+# The belt's pytest environment's interpreter, where the python leg
+# finds it in the belt (pytest_env.py): `-m coverage` is the coverage
+# stub, anything else the suite's own python3.
 VENV_PYTHON = """\
 #!/usr/bin/env bash
 if [[ ${1:-} == -m && ${2:-} == coverage ]]; then
@@ -126,19 +126,17 @@ if [[ ${1:-} == -m && ${2:-} == coverage ]]; then
 fi
 exec "${STUB_PYTHON}" "$@"
 """
+# uv finding the environment built: the sync has nothing to do.
+UV = "#!/usr/bin/env bash\nexit 0\n"
 
 
-def plant_pytest_venv(stubs: Path) -> None:
-    """Plant a pytest tool venv in `stubs`, its `pytest` on PATH there."""
-    venv = stubs / "pytest-venv" / "bin"
-    venv.mkdir(parents=True)
-    for name, text in (
-        ("pytest", "#!/usr/bin/env bash\nexit 0\n"),
-        ("python", VENV_PYTHON),
-    ):
-        (venv / name).write_text(text)
-        (venv / name).chmod(0o755)
-    (stubs / "pytest").symlink_to(venv / "pytest")
+def plant_pytest_environment(belt: Path, stubs: Path) -> None:
+    """Plant the pytest environment in `belt`, and a `uv` in `stubs` that syncs it."""
+    python = belt.joinpath(pytest_env.PROJECT, *pytest_env.INTERPRETER)
+    python.parent.mkdir(parents=True)
+    for path, text in ((python, VENV_PYTHON), (stubs / "uv", UV)):
+        path.write_text(text)
+        path.chmod(0o755)
 
 
 GO = """\
@@ -429,7 +427,7 @@ def run_task(
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     (stubs / "python3").symlink_to(sys.executable)
-    plant_pytest_venv(stubs)
+    plant_pytest_environment(tmp / "belt", stubs)
     task_json = tmp / "task.json"
     if test_run is None and facts["typescript"] is not None:
         # A vitest tree's test task runs vitest through `measured` (#2105);
@@ -446,7 +444,7 @@ def run_task(
 
     environ = env()
     environ |= {
-        "ORG_BELT_DIR": str(BELT),
+        "ORG_BELT_DIR": str(tmp / "belt"),
         "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
         "STUB_PYTHON": sys.executable,
         "STUB_PY": facts["py"],
@@ -1095,22 +1093,11 @@ def run_python_leg(
 # Under `relative_files` a child records its files relative to its own
 # directory, so a child started in `sub/` records `helper.py`, and the
 # report cannot find it. The gate renders coverage.xml on every run
-# since #1528, where it rendered only the JSON before.
+# since #1528, where it rendered only the JSON before. These rows run
+# the leg with the real coverage.py, from the belt's pytest environment,
+# not a stub: what they hold is coverage's own reading of the child.
 
 
-@fixture
-def _pytest_tool() -> None:
-    """Assert the tool first, as the belt's tasks assert theirs.
-
-    The rows run the python leg with the real coverage.py the belt
-    pins, from the pytest tool venv, not a stub: what they hold is
-    coverage's own reading of a child started from another
-    directory (#1528).
-    """
-    support.tool("pytest")
-
-
-@pytest.mark.usefixtures("_pytest_tool")
 def test_a_child_run_from_a_subdirectory_is_red_by_name(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
@@ -1124,7 +1111,6 @@ def test_a_child_run_from_a_subdirectory_is_red_by_name(
     assert not wrote
 
 
-@pytest.mark.usefixtures("_pytest_tool")
 def test_the_same_child_from_the_root_renders_the_report(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,

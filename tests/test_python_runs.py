@@ -31,10 +31,9 @@ def calls(helper: str) -> set[str]:
             id="two words",
         ),
         pytest.param(
-            'from belt import tool_python\nPYTEST = "pytest"\n'
-            'tool_python.check("t", PYTEST)\n',
+            'PYTEST = "pytest"\nX = [PYTEST, "-q"]\n',
             {"pytest"},
-            id="a venv check by a constant",
+            id="a list headed by a constant",
         ),
         pytest.param(
             "import shutil\nX = 1\n\n\ndef which(name):\n"
