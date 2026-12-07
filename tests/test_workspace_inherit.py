@@ -202,7 +202,9 @@ def test_publish_is_reported_unjudged_rather_than_guessed() -> None:
     report: list[str] = []
     members = [member("a", publish=[])]
     assert wi.judge({"publish": False}, members, ROOT, report) == NO_FINDINGS
-    assert any("publish" in line for line in report)
+    assert report == [
+        "publish: an inherited and an own `publish` are the same in cargo's account"
+    ]
 
 
 def test_a_key_cargo_does_not_report_is_named_not_skipped() -> None:
@@ -210,14 +212,14 @@ def test_a_key_cargo_does_not_report_is_named_not_skipped() -> None:
     report: list[str] = []
     members = [member("a")]
     assert wi.judge({"exclude": ["x"]}, members, ROOT, report) == NO_FINDINGS
-    assert any("exclude" in line for line in report)
+    assert report == ["exclude: cargo reports no per-package value"]
 
 
 def test_an_unknown_key_is_named_not_skipped() -> None:
     """A key this task cannot model is stated, never passed quietly."""
     report: list[str] = []
     assert wi.judge({"invented": 1}, [member("a")], ROOT, report) == NO_FINDINGS
-    assert any("invented" in line for line in report)
+    assert report == ["invented: not a key cargo reports per package"]
 
 
 def test_an_undecidable_key_is_not_red() -> None:
@@ -225,7 +227,62 @@ def test_an_undecidable_key_is_not_red() -> None:
     report: list[str] = []
     members = [member("a", readme=None)]
     assert wi.judge({"readme": False}, members, ROOT, report) == NO_FINDINGS
-    assert report
+    assert report == ["readme: its declared value is not decidable per member"]
+
+
+def test_a_key_that_names_no_path_is_never_rebased() -> None:
+    """Only a path key is compared as a path.
+
+    A description that reads like a path, reported as the rebased
+    spelling of it, is another value, not the declaration.
+    """
+    other = member("other", description="../../README.md")
+    assert wi.inherits("description", "README.md", other, ROOT) is False
+
+
+def test_every_key_is_judged_past_the_ones_before_it() -> None:
+    """Unjudged, unknown, undecidable and taken keys each let the next be read."""
+    members = [member("a", publish=[], readme=None, rust_version="1.82")]
+    table: dict[str, object] = {
+        "publish": False,
+        "invented": 1,
+        "readme": NO_README,
+        "rust-version": "1.82",
+        "edition": "2021",
+    }
+    found = wi.judge(table, members, ROOT, [])
+    assert found == [wi.Finding("edition", "2021", ["a"])]
+
+
+def test_the_remedy_names_each_key_and_why() -> None:
+    """Every line the red path prints after its headline."""
+    findings = [wi.Finding("edition", "2021", ["a", "b"])]
+    assert wi.explain(findings, ROOT) == [
+        "",
+        "edition = '2021' is declared and inherited by no member",
+        "      could take it: a, b",
+        "      add `edition.workspace = true`",
+        "",
+        "Declared in /ws/Cargo.toml under [workspace.package].",
+        "Inheritance is opt-in per member AND per key, so a key nobody takes",
+        "reaches no consumer and no tool — release-lab's `rust-version` left",
+        "clippy's incompatible_msrv with nothing to check against (#863).",
+        "A key only SOME members want is fine and is not reported here; this",
+        "is the one nobody wants.",
+    ]
+
+
+def test_only_the_workspace_members_are_read() -> None:
+    """A package cargo lists that is no member is not one; none listed is none."""
+    taker = raw_member("taker")
+    document: dict[str, object] = {
+        "workspace_root": "/ws",
+        "workspace_members": [taker["id"]],
+        "packages": [raw_member("dependency"), taker],
+    }
+    root, members = wi.metadata(document)
+    assert (root, [m.name for m in members]) == (ROOT, ["taker"])
+    assert wi.metadata({"workspace_root": "/ws"}) == (ROOT, [])
 
 
 # Reading the declaration, which is the one thing read as TEXT.
@@ -237,10 +294,7 @@ def test_reads_the_declared_table() -> None:
     """The table arrives as written."""
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / "Cargo.toml").write_text(
-            '[workspace.package]\nrust-version = "1.82"\n',
-            encoding="utf-8",
-        )
+        (root / "Cargo.toml").write_text('[workspace.package]\nrust-version = "1.82"\n')
         want: dict[str, object] = {"rust-version": "1.82"}
         assert wi.workspace_package(root) == want
 
@@ -249,12 +303,28 @@ def test_a_workspace_without_the_table_reads_empty() -> None:
     """The skip-clean branch's input."""
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / "Cargo.toml").write_text(
-            '[workspace]\nmembers = ["crates/*"]\n',
-            encoding="utf-8",
-        )
+        (root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n')
         none: dict[str, object] = {}
         assert wi.workspace_package(root) == none
+
+
+def test_a_manifest_with_no_workspace_reads_empty(tmp_path: Path) -> None:
+    """A package manifest declares nothing for members to take."""
+    (tmp_path / "Cargo.toml").write_text("[package]\nname = 'a'\n")
+    none: dict[str, object] = {}
+    assert wi.workspace_package(tmp_path) == none
+
+
+def test_a_package_table_of_the_wrong_shape_is_a_finding(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`[workspace] package = 1` is named, never a crash."""
+    (tmp_path / "Cargo.toml").write_text("[workspace]\npackage = 1\n")
+    assert wi.workspace_package(tmp_path) is None
+    assert capfd.readouterr().err == (
+        f"{TASK}: {tmp_path}/Cargo.toml is unreadable"
+        " (workspace.package is not an object)\n"
+    )
 
 
 def test_an_unreadable_manifest_is_a_finding(
@@ -287,6 +357,14 @@ WRONG_SHAPES: tuple[tuple[object, str], ...] = (
         },
         "packages[0].name is not a string",
     ),
+    (
+        {
+            "workspace_root": "/ws",
+            "workspace_members": ["a"],
+            "packages": [{"id": "a", "name": "a", "manifest_path": 1}],
+        },
+        "packages[0].manifest_path is not a string",
+    ),
 )
 
 
@@ -300,7 +378,7 @@ def account(
         The metadata document, decoded.
 
     """
-    (root / "Cargo.toml").write_text(manifest, encoding="utf-8")
+    (root / "Cargo.toml").write_text(manifest)
     for package in packages:
         crate = root / "crates" / decoded.as_str(package["name"], "name")
         package["manifest_path"] = str(crate / "Cargo.toml")
@@ -369,7 +447,31 @@ def test_a_declared_table_with_no_member_fails(
     status = wi.check(document, "Cargo.toml")
     err = capfd.readouterr().err
     assert status == 1
-    assert "names no workspace member" in err
+    assert err == (
+        f"{TASK}: Cargo.toml: [workspace.package] is declared and cargo"
+        " metadata names no workspace member to inherit it\n"
+    )
+
+
+def test_a_green_account_counts_its_keys_and_says_what_it_left(
+    capfd: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """A rebased readme is taken, publish unjudged, two keys counted."""
+    document = account(
+        tmp_path,
+        '[workspace.package]\nreadme = "README.md"\npublish = false\n',
+        [raw_member("a", readme="../../README.md", publish=[])],
+    )
+    assert wi.check(document, "Cargo.toml") == 0
+    out, err = capfd.readouterr()
+    assert out == (
+        f"{TASK}: Cargo.toml: 2 [workspace.package] keys, every one inherited"
+        " by a member of 1\n"
+    )
+    assert err == (
+        f"{TASK}: Cargo.toml: unjudged — publish: an inherited and an own"
+        " `publish` are the same in cargo's account\n"
+    )
 
 
 @pytest.mark.parametrize(("document", "where"), WRONG_SHAPES)
@@ -387,7 +489,7 @@ def test_a_manifest_of_the_wrong_shape_is_a_finding(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`[workspace]` that is not a table is named, never a crash."""
-    (tmp_path / "Cargo.toml").write_text("workspace = 1\n", encoding="utf-8")
+    (tmp_path / "Cargo.toml").write_text("workspace = 1\n")
     assert wi.workspace_package(tmp_path) is None
     err = capfd.readouterr().err
     assert (
@@ -398,8 +500,8 @@ def test_a_manifest_of_the_wrong_shape_is_a_finding(
 
 # cargo for the two-root rows (#2004): locate-project names the fuzz
 # crate its own root and every other manifest the top's, unless
-# STUB_LOCATE_FAILS names the manifest; fetch passes
-# unless STUB_FETCH_FAILS names the manifest; metadata prints the
+# STUB_LOCATE_FAILS names the manifest; fetch, asked as the check asks
+# it, passes unless STUB_FETCH_FAILS names the manifest; metadata prints the
 # planted account of the root it is asked about, unless
 # STUB_METADATA_FAILS names the manifest.
 CARGO = """\
@@ -416,6 +518,10 @@ case "$1" in
     esac
     ;;
   fetch)
+    if [[ "$2 $3" != "--locked --manifest-path" ]]; then
+      echo "error: planted: not asked as the check asks: $*" >&2
+      exit 1
+    fi
     if [[ $4 == "${STUB_FETCH_FAILS:-}" ]]; then
       echo "error: planted: failed to fetch for $4" >&2
       exit 101
@@ -484,6 +590,7 @@ class TwoRoots:
         scratch: Path,
         failing: tuple[str, str] = ("", ""),
         *,
+        fuzz_edition: str = "2021",
         env: support.Env,
         task_run: support.TaskRunner,
     ) -> None:
@@ -491,6 +598,8 @@ class TwoRoots:
 
         `failing` names the cargo step that fails (FETCH, LOCATE or
         METADATA) and the manifest it fails for; empty, none does.
+        `fuzz_edition` is the edition the fuzz crate reports: its
+        workspace declares 2024.
         """
         self.task_run = task_run
         self.make_env = env
@@ -501,17 +610,19 @@ class TwoRoots:
         bindir = base / "bin"
         bindir.mkdir()
         self.cargo = bindir / "cargo"
-        self.cargo.write_text(CARGO, encoding="utf-8")
+        self.cargo.write_text(CARGO)
         self.cargo.chmod(0o755)
         for name, text in TWO_ROOTS.items():
             (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.tree / name).write_text(text, encoding="utf-8")
+            (self.tree / name).write_text(text)
         planted = {
             "Cargo.toml": account_of(self.tree, "a", rust_version="1.82"),
-            "fuzz_Cargo.toml": account_of(self.tree / "fuzz", "a-fuzz", edition="2021"),
+            "fuzz_Cargo.toml": account_of(
+                self.tree / "fuzz", "a-fuzz", edition=fuzz_edition
+            ),
         }
         for name, document in planted.items():
-            (accounts / f"{name}.json").write_text(json.dumps(document), "utf-8")
+            (accounts / f"{name}.json").write_text(json.dumps(document))
         self.env = self.make_env(
             base / "home",
             MISE_TASK_NAME=TASK,
@@ -527,7 +638,6 @@ class TwoRoots:
     def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Stand in the tracked tree as the task does, the stub cargo answering."""
         self.track()
-        monkeypatch.setattr(wi, "CARGO", str(self.cargo))
         monkeypatch.setattr(rust_workspaces, "CARGO", str(self.cargo))
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
@@ -535,10 +645,9 @@ class TwoRoots:
 
     def track(self) -> None:
         """Track both roots, as the derivation reads them."""
-        git = support.tool("git")
-        subprocess.run([git, "init", "-q"], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)
         subprocess.run(
-            [git, "add", "--", *TWO_ROOTS], cwd=self.tree, env=self.env, check=True
+            ["git", "add", "--", *TWO_ROOTS], cwd=self.tree, env=self.env, check=True
         )
 
     def task(self) -> subprocess.CompletedProcess[str]:
@@ -558,7 +667,6 @@ class TwoRoots:
             | {"ORG_BELT_DIR": str(BELT), "ORG_PYTHON": sys.executable},
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -611,7 +719,7 @@ def test_an_unreadable_top_manifest_is_red_and_the_rest_judged(
 ) -> None:
     """The top root's manifest will not decode: said; fuzz still judged."""
     planted = TwoRoots(tmp_path, env=env, task_run=task_run)
-    (planted.tree / "Cargo.toml").write_text("workspace = 1\n", encoding="utf-8")
+    (planted.tree / "Cargo.toml").write_text("workspace = 1\n")
     planted.enter(monkeypatch)
     status = wi.main([])
     out, err = capfd.readouterr()
@@ -687,3 +795,41 @@ def test_the_task_stops_when_the_derivation_fails(
     ) in done.stderr
     assert "usage:" not in done.stderr
     assert "[workspace.package]" not in done.stderr
+
+
+def test_every_root_green_is_green(
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    task_run: support.TaskRunner,
+) -> None:
+    """The fuzz crate takes its workspace's edition: both roots green, 0."""
+    TwoRoots(tmp_path, fuzz_edition="2024", env=env, task_run=task_run).enter(
+        monkeypatch
+    )
+    status = wi.main([])
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out == TOP_GREEN + (
+        f"{TASK}: fuzz/Cargo.toml: 1 [workspace.package] key, every one inherited"
+        " by a member of 1\n"
+    )
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        wi.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out == (
+        "usage: belt workspace-inherit [-h]\n\n"
+        "Run the check once per workspace root, past a red one\n\n"
+        "options:\n  -h, --help  show this help message and exit\n"
+    )

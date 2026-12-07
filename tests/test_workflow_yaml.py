@@ -7,16 +7,23 @@ comment (#1837), a flow mapping, a quoted `"run"` key, a folded block,
 an anchored block and its alias, a step list at its key's own indent,
 a reusable-workflow caller with no steps, and `defaults: run:`, which
 holds a mapping and is no command. Each row reads one of them; the
-refusals are asserted by message.
-test`, with the belt's yq on PATH.
+refusals are asserted by message. A document of the wrong shape is
+refused naming where, whether a file holds it or, where yq cannot
+print it, a yq on PATH that prints it.
+
+Run through the gate as `mise run test`, with the belt's yq on PATH.
 """
 
-from pathlib import Path
+import json
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, workflow_yaml
 from belt.testing.typed_pytest import fixture
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 FIXTURE = """\
 name: every shape
@@ -86,11 +93,11 @@ class Fixture:
 
     def __init__(self, tmp_path: Path) -> None:
         """Write the fixture and the action to a scratch directory."""
-        self.dir = Path(str(tmp_path))
+        self.dir = tmp_path
         self.workflow = self.dir / "workflow.yml"
-        self.workflow.write_text(FIXTURE, encoding="utf-8")
+        self.workflow.write_text(FIXTURE)
         self.action = self.dir / "action.yml"
-        self.action.write_text(ACTION, encoding="utf-8")
+        self.action.write_text(ACTION)
 
     def first(self) -> list[dict[str, object]]:
         """Read the first job's steps.
@@ -225,7 +232,7 @@ class Headers(Fixture):
 
         """
         path = self.dir / "headers.yml"
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text)
         (job,) = workflow_yaml.jobs(workflow_yaml.document(path)).values()
         return workflow_yaml.steps(job)
 
@@ -300,7 +307,7 @@ def test_a_file_yq_cannot_parse_is_refused_with_its_message(
 ) -> None:
     """Never an empty document: yq's own message, by file."""
     broken = fixture_state.dir / "broken.yml"
-    broken.write_text("jobs: [\n", encoding="utf-8")
+    broken.write_text("jobs: [\n")
     with pytest.raises(ValueError, match=r"broken\.yml: .*did not find"):
         workflow_yaml.document(broken)
 
@@ -314,7 +321,7 @@ def test_a_missing_file_is_refused(fixture_state: Fixture) -> None:
 def test_a_document_that_is_no_mapping_is_refused(fixture_state: Fixture) -> None:
     """A list at the top is not a workflow."""
     listed = fixture_state.dir / "list.yml"
-    listed.write_text("- one\n- two\n", encoding="utf-8")
+    listed.write_text("- one\n- two\n")
     with pytest.raises(ValueError, match=r"list\.yml"):
         workflow_yaml.document(listed)
 
@@ -330,7 +337,7 @@ class Runs(Fixture):
 
         """
         path = self.dir / "steps.yml"
-        path.write_text(f"jobs:\n  j:\n    steps:\n{steps}", encoding="utf-8")
+        path.write_text(f"jobs:\n  j:\n    steps:\n{steps}")
         return [(r.text, r.alias) for r in workflow_yaml.runs(path)]
 
 
@@ -410,8 +417,7 @@ def test_an_input_named_run_is_no_command(runs_state: Runs) -> None:
     inputs.write_text(
         "jobs:\n  j:\n    steps:\n      - uses: a/b@c\n        with:\n"
         "          run: echo $x\n      - {uses: a/b@c, with: {run: echo $y}}\n"
-        "      - run: echo step\n",
-        encoding="utf-8",
+        "      - run: echo step\n"
     )
     texts = [r.text for r in workflow_yaml.runs(inputs)]
     want: list[str] = ["echo step"]
@@ -468,6 +474,115 @@ def test_an_action_run_is_placed(runs_state: Runs) -> None:
 def test_a_file_yq_cannot_parse_is_refused(runs_state: Runs) -> None:
     """runs() refuses as document() does."""
     broken = runs_state.dir / "broken.yml"
-    broken.write_text("jobs: [\n", encoding="utf-8")
+    broken.write_text("jobs: [\n")
     with pytest.raises(ValueError, match=r"broken\.yml: "):
         workflow_yaml.runs(broken)
+
+
+def test_each_job_ids_comments_are_its_lines(tmp_path: Path) -> None:
+    """The lines above a job, those below the last, and none as none."""
+    path = tmp_path / "comments.yml"
+    path.write_text(
+        "jobs:\n  # one\n  # two\n  a:\n    runs-on: x\n"
+        "  b:\n    runs-on: y\n  # after\n"
+    )
+    want = [
+        workflow_yaml.Comments("a", ["one", "two"], []),
+        workflow_yaml.Comments("b", [], ["after"]),
+    ]
+    assert want == workflow_yaml.comments(path)
+
+
+def test_a_job_id_that_is_no_string_is_refused(tmp_path: Path) -> None:
+    """YAML reads `1:` as a number, which is no job id."""
+    path = tmp_path / "number.yml"
+    path.write_text("jobs:\n  1:\n    runs-on: x\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.comments(path)
+    assert str(refused.value) == "id is not a string"
+
+
+# yq's answer to COMMENTS in each shape yq never prints, and the refusal.
+WRONG_COMMENTS: tuple[tuple[object, str], ...] = (
+    ({}, "comments is not a list"),
+    ([1], "comments[0] is not an object"),
+    ([{"id": "a", "head": 1, "foot": ""}], "head is not a string"),
+    ([{"id": "a", "head": "", "foot": 1}], "foot is not a string"),
+)
+
+
+@pytest.mark.parametrize(("answer", "where"), WRONG_COMMENTS)
+def test_comments_of_the_wrong_shape_are_refused_by_where(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: object, where: str
+) -> None:
+    """A yq on PATH prints the answer; the refusal names where."""
+    stub = tmp_path / "yq"
+    stub.write_text(f"#!/bin/sh\necho '{json.dumps(answer)}'\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.comments(tmp_path / "any.yml")
+    assert str(refused.value) == where
+
+
+# A document or a job of the wrong shape, and where its refusal says.
+WRONG_JOBS: tuple[tuple[dict[str, object], str], ...] = (
+    ({"jobs": []}, "jobs is not an object"),
+    ({"jobs": {"a": []}}, "jobs.a is not an object"),
+)
+WRONG_STEPS: tuple[tuple[dict[str, object], str], ...] = (
+    ({"steps": {}}, "steps is not a list"),
+    ({"steps": [{}, 1]}, "steps[1] is not an object"),
+)
+
+
+@pytest.mark.parametrize(("document", "where"), WRONG_JOBS)
+def test_jobs_of_the_wrong_shape_are_refused_by_where(
+    document: dict[str, object], where: str
+) -> None:
+    """`jobs` and each job are mappings."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.jobs(document)
+    assert str(refused.value) == where
+
+
+@pytest.mark.parametrize(("job", "where"), WRONG_STEPS)
+def test_steps_of_the_wrong_shape_are_refused_by_where(
+    job: dict[str, object], where: str
+) -> None:
+    """`steps` is a list, and each step a mapping."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.steps(job)
+    assert str(refused.value) == where
+
+
+# One record of RUNS's shape, and each field of the wrong type.
+RECORD: dict[str, object] = {
+    "line": 1,
+    "style": "",
+    "kind": "scalar",
+    "shell": None,
+    "name": None,
+    "path": "jobs/j/steps/0",
+    "run": "echo",
+}
+WRONG_RECORDS: tuple[tuple[object, str], ...] = (
+    ({}, "runs is not a list"),
+    ([RECORD, 1], "runs[1] is not an object"),
+    ([RECORD | {"line": "1"}], "line is not an integer"),
+    ([RECORD | {"style": 1}], "style is not a string"),
+    ([RECORD | {"run": 1}], "run is not a string"),
+    ([RECORD | {"name": 1}], "name is not a string"),
+    ([RECORD | {"shell": 1}], "shell is not a string"),
+    ([RECORD | {"path": 1}], "path is not a string"),
+)
+
+
+@pytest.mark.parametrize(("answer", "where"), WRONG_RECORDS)
+def test_records_of_the_wrong_shape_are_refused_by_where(
+    answer: object, where: str
+) -> None:
+    """An answer not of RUNS's shape names the field it fails on."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.records(answer)
+    assert str(refused.value) == where
