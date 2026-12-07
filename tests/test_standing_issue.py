@@ -482,7 +482,36 @@ def test_unfinished_sibling_changes_nothing(
     out, err = capfd.readouterr()
     same(status, 0, err)
     same(stubbed.gh_calls(), [JOBS])
-    assert "neither red nor green yet" in out
+    same(
+        out,
+        "red-check: neither red nor green yet, nothing changed: citations"
+        " (in_progress), Report red jobs (in_progress)\n",
+    )
+
+
+def test_every_unfinished_job_is_named(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every unfinished job is named, wherever the report job is listed."""
+    stubbed.env["STUB_JOBS"] = "\n".join(
+        json.dumps(j)
+        for j in [
+            job(1, "links", "success"),
+            SELF,
+            job(3, "citations", None, "in_progress"),
+            job(4, "deep", None, "queued"),
+        ]
+    )
+    argv = stubbed.enter(monkeypatch)
+    status = standing.main(argv)
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same(stubbed.gh_calls(), [JOBS])
+    same(
+        out,
+        "red-check: neither red nor green yet, nothing changed: Report red jobs"
+        " (in_progress), citations (in_progress), deep (queued)\n",
+    )
 
 
 def test_unfinished_sibling_keeps_red_and_closes_nothing(

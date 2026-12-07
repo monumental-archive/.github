@@ -1209,7 +1209,7 @@ def report(repo: str, args: Args, run_url: str) -> str:
     unfinished = [j for j in every if j.status != "completed"]
     settled = len(unfinished) <= 1
     if not (red or settled):
-        names = ", ".join(f"{j.name} ({j.status})" for j in unfinished[1:])
+        names = ", ".join(f"{j.name} ({j.status})" for j in unfinished)
         return f"neither red nor green yet, nothing changed: {names}"
     listed = every_open(repo)
     run = Run(repo, args.workflow, args.ref.removeprefix("refs/heads/"), run_url)
