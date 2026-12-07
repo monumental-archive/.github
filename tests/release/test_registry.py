@@ -1384,3 +1384,20 @@ def test_an_operation_is_required(
         "usage: belt registry [-h] {push,assemble,tag} ...\n"
         "belt registry: error: the following arguments are required: command\n"
     )
+
+
+def test_the_record_directory_is_made_in_a_parent_that_exists(
+    harness: Harness,
+) -> None:
+    """Both callers name `/tmp/digests`: one level, in a parent that exists.
+
+    A missing parent is no caller's shape, so mkdir's own refusal stands
+    and no digest is recorded.
+    """
+    harness.env["STUB_META"] = dumps({"containerimage.digest": AMD})
+    argv = oci_push(harness.tmp)
+    at = argv.index("--digests")
+    argv[at + 1] = str(harness.tmp / "absent" / "digests")
+    with pytest.raises(FileNotFoundError):
+        registry.main(argv, harness.env, origin=harness.origin)
+    assert not (harness.tmp / "absent").exists()

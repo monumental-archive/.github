@@ -447,7 +447,7 @@ def push(reg: Registry, args: Args) -> int:
         args.context,
     )
     digests = Path(args.digests)
-    digests.mkdir(parents=True, exist_ok=True)
+    digests.mkdir(exist_ok=True)
     if index:
         digest = read_metadata_digest(meta, "no index digest from the push")
         record = {"pg": args.pg, "image": args.image, "tag": args.tag, "digest": digest}
