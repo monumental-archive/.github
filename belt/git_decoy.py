@@ -30,7 +30,7 @@ import pathlib
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings
+from belt import decoded, findings
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -120,7 +120,7 @@ def state(decoy: pathlib.Path) -> State:
     """
     gitdir = decoy / ".git"
     return State(
-        head=(gitdir / "HEAD").read_text().strip(),
+        head=decoded.load_text((gitdir / "HEAD").read_bytes()).strip(),
         commit=git(decoy, "rev-parse", "HEAD").strip(),
         refs=frozenset(
             git(decoy, "for-each-ref", "--format=%(objectname) %(refname)").splitlines()
@@ -144,9 +144,11 @@ def changes(decoy: pathlib.Path, before: State, after: State) -> Iterator[str]:
         subjects = git(decoy, "log", "--format=%s", f"{before.commit}..{after.commit}")
         yield from (f"new commit: {s}" for s in subjects.splitlines())
     for ref in sorted(after.refs - before.refs):
-        yield f"new or moved ref: {ref.partition(' ')[2]}"
+        _, name = ref.split(" ")
+        yield f"new or moved ref: {name}"
     for ref in sorted(before.refs - after.refs):
-        yield f"lost ref: {ref.partition(' ')[2]}"
+        _, name = ref.split(" ")
+        yield f"lost ref: {name}"
     if after.config != before.config:
         yield "config rewritten"
     if after.index_file != before.index_file or after.status:

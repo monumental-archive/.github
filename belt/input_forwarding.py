@@ -230,13 +230,11 @@ def main(argv: list[str]) -> int:
         print(f"{TASK}: no workflows, skipped")
         return 0
     texts: dict[str, str] = {}
-    unread: list[str] = []
     for name in args.workflows:
         try:
             texts[name] = Path(name).read_bytes().decode(errors="surrogateescape")
         except OSError as err:
             findings.finding("", f"{name}: cannot be read: {err.strerror}")
-            unread.append(name)
     called = any(f"uses: {LOCAL}" in text for text in texts.values())
     walk = Walk()
     for name, text in texts.items():
@@ -244,7 +242,7 @@ def main(argv: list[str]) -> int:
     found = judge(walk)
     for subject, message in found:
         findings.finding(subject, message)
-    if unread or found:
+    if found or set(args.workflows) - texts.keys():
         return EXIT_RED
     if not called:
         print(f"{TASK}: no local reusable-workflow callers, skipped")

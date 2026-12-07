@@ -2085,6 +2085,14 @@ def test_a_nested_module_s_package_is_measured_in_it(measure: Measure) -> None:
             ),
         ),
         (
+            "STUB_GO_FAIL",
+            "tool cover",
+            (
+                "go: tool cover failed\naudit:go-fuzz: fuzz-x: could not read a"
+                f" total from the Go profile — a\n{READS_NOTHING}\n"
+            ),
+        ),
+        (
             "STUB_NO_TOTAL",
             "1",
             (

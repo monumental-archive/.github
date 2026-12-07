@@ -253,7 +253,7 @@ def toolchain(name: str, pin: str, needed: str) -> Toolchain:
     tool = binary(found, name)
     goroot = run_tool([first, "env", "GOROOT"]).stdout.strip()
     go = f"{goroot}/bin/go"
-    path = f"{goroot}/bin{os.pathsep}{os.environ.get('PATH', '')}"
+    path = f"{goroot}/bin{os.pathsep}{os.environ.get('PATH', '')}"  # pragma: no mutate -- the default is read only when PATH is unset and go was found on CS_PATH, which no test can plant, and {goroot}/bin stays first whatever follows
     env = os.environ | {"PATH": path}
     resolved = shutil.which("go", path=path)
     if resolved != go:
