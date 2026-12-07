@@ -43,6 +43,7 @@ import base64
 import binascii
 import difflib
 import enum
+import functools
 import json
 import os
 import subprocess
@@ -51,7 +52,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, roster, typed_std
+from belt import decoded, findings, roster
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -86,31 +87,24 @@ class Answer:
     """What one `gh` call gave: its status, its output, its first complaint."""
 
     status: int
-    body: str
+    body: bytes
     said: str
 
 
 def gh(
-    args: Sequence[str], *, stdin: str | None = None, token: str | None = None
+    args: Sequence[str], *, stdin: bytes | None = None, token: str | None = None
 ) -> Answer:
     """Run one `gh` call, the token replaced when `token` is given.
 
     Returns:
-        Its status, its standard output, and the first line of its
-        standard error.
+        Its status, its standard output as gh wrote it, and the first
+        line of its standard error.
 
     """
     env = None if token is None else {**os.environ, "GH_TOKEN": token}
     sys.stdout.flush()
-    done = subprocess.run(
-        [typed_std.on_path("gh", env), *args],
-        input=stdin,
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
-    )
-    complaint = done.stderr.splitlines()
+    done = subprocess.run(["gh", *args], input=stdin, capture_output=True, env=env)
+    complaint = done.stderr.decode().splitlines()
     return Answer(done.returncode, done.stdout, complaint[0] if complaint else "")
 
 
@@ -143,7 +137,10 @@ def raw(value: object) -> str:
     """
     if isinstance(value, str):
         return value
-    return json.dumps(value, ensure_ascii=False)
+    return json.dumps(
+        value,
+        ensure_ascii=False,  # pragma: no mutate -- None is as false
+    )
 
 
 def pretty(value: object) -> list[str]:
@@ -153,7 +150,12 @@ def pretty(value: object) -> list[str]:
         Its lines: keys sorted, two-space indent.
 
     """
-    return json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False).splitlines()
+    return json.dumps(
+        value,
+        sort_keys=True,
+        indent=2,
+        ensure_ascii=False,  # pragma: no mutate -- None is as false
+    ).splitlines()
 
 
 def differences(want: list[str], have: list[str]) -> list[str]:
@@ -165,7 +167,11 @@ def differences(want: list[str], have: list[str]) -> list[str]:
 
     """
     lines: list[str] = []
-    matcher = difflib.SequenceMatcher(a=want, b=have, autojunk=False)
+    matcher = difflib.SequenceMatcher(
+        a=want,
+        b=have,
+        autojunk=False,  # pragma: no mutate -- None is as false
+    )
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             continue
@@ -212,7 +218,7 @@ def unshaped(what: str, endpoint: str, err: decoded.UndecodableError) -> None:
     findings.finding("", f"cannot read {what}", [f"endpoint: {endpoint}", str(err)])
 
 
-def write(what: str, grant: str, *args: str, stdin: str | None = None) -> None:
+def write(what: str, grant: str, *args: str, stdin: bytes | None = None) -> None:
     """Make one write `apply` performs.
 
     Raises:
@@ -227,16 +233,16 @@ def write(what: str, grant: str, *args: str, stdin: str | None = None) -> None:
         f"failed: {what}",
         [f"needs:   {grant}", f"gh said: {answer.said}"],
     )
-    raise WriteRefusedError(what)
+    raise WriteRefusedError
 
 
 def probe(
-    what: str, grant: str, absent: str, endpoint: str, *args: str
+    what: str, grant: str, endpoint: str, *args: str, absent: str | None = None
 ) -> tuple[Read, object]:
     """Read one endpoint, saying by name why it could not be read.
 
-    Pass an empty `absent` when no failure is expected: nothing
-    matches it, so every failure reports.
+    `absent` is the words gh says when the object is not there; with
+    none, no failure is expected and every failure reports.
 
     Returns:
         How the read went, and the decoded body when it was found.
@@ -244,7 +250,7 @@ def probe(
     """
     answer = gh(["api", endpoint, *args])
     if answer.status != 0:
-        if absent and absent in answer.said:
+        if absent is not None and absent in answer.said:
             return Read.ABSENT, None
         findings.finding(
             "",
@@ -264,19 +270,28 @@ def probe(
 
 
 def shaped[T](
-    what: str, endpoint: str, body: object, shape: Callable[[object], T]
-) -> T | None:
-    """Narrow a found body to the shape its reader needs.
+    what: str,
+    grant: str,
+    endpoint: str,
+    shape: Callable[[object], T],
+    *args: str,
+    absent: str | None = None,
+) -> tuple[Read, T | None]:
+    """Read one endpoint as `probe` does, its body narrowed by `shape`.
 
     Returns:
-        The narrowed body, or None when it is not that shape (said).
+        How the read went, and the narrowed body when it was found. A
+        body that is not the shape `shape` needs is UNREAD (said).
 
     """
+    read, body = probe(what, grant, endpoint, *args, absent=absent)
+    if read is not Read.FOUND:
+        return read, None
     try:
-        return shape(body)
+        return read, shape(body)
     except decoded.UndecodableError as err:
         unshaped(what, endpoint, err)
-        return None
+        return Read.UNREAD, None
 
 
 def listing() -> list[str] | None:
@@ -292,28 +307,27 @@ def listing() -> list[str] | None:
         The names, or None when they could not be read (said).
 
     """
-    what = "the org's repository listing"
-    endpoint = f"orgs/{ORG}/repos?per_page=100"
-    read, body = probe(
-        what,
-        "an org owner's token — a fine-grained PAT scoped to SELECTED"
-        " repositories is refused here",
-        "",
-        endpoint,
-        "--paginate",
-        "--slurp",
-    )
-    if read is not Read.FOUND:
-        return None
 
     def names(pages: object) -> list[str]:
         return [
             decoded.as_str(decoded.as_object(repo, "a repository").get("name"), "name")
-            for page in decoded.as_array(pages, "the pages")
+            for page in decoded.as_array(
+                pages,
+                "the pages",  # pragma: no mutate -- gh --slurp prints an array
+            )
             for repo in decoded.as_array(page, "a page")
         ]
 
-    return shaped(what, endpoint, body, names)
+    _, listed = shaped(
+        "the org's repository listing",
+        "an org owner's token — a fine-grained PAT scoped to SELECTED"
+        " repositories is refused here",
+        f"orgs/{ORG}/repos?per_page=100",
+        names,
+        "--paginate",
+        "--slurp",
+    )
+    return listed
 
 
 def publish_entry(repo: str) -> Read:
@@ -334,19 +348,21 @@ def publish_entry(repo: str) -> Read:
 
     """
     what = f"{repo}'s publish.yml"
-    endpoint = f"repos/{ORG}/{repo}/contents/.github/workflows/publish.yml"
-    read, body = probe(what, "Contents: read", "Not Found", endpoint)
-    if read is not Read.FOUND:
-        return read
 
     def content(found: object) -> str:
         return decoded.as_str(
             decoded.as_object(found, "the file").get("content"), "content"
         )
 
-    encoded = shaped(what, endpoint, body, content)
+    read, encoded = shaped(
+        what,
+        "Contents: read",
+        f"repos/{ORG}/{repo}/contents/.github/workflows/publish.yml",
+        content,
+        absent="Not Found",
+    )
     if encoded is None:
-        return Read.UNREAD
+        return read
     try:
         text = base64.b64decode("".join(encoded.split()), validate=True)
     except binascii.Error as err:
@@ -369,11 +385,6 @@ def own_rulesets(repo: str) -> list[dict[str, object]] | None:
         Each ruleset's listing row, or None when unreadable (said).
 
     """
-    what = f"{repo}'s own rulesets"
-    endpoint = f"repos/{ORG}/{repo}/rulesets?includes_parents=false"
-    read, body = probe(what, "Administration: read", "", endpoint)
-    if read is not Read.FOUND:
-        return None
 
     def rows(found: object) -> list[dict[str, object]]:
         return [
@@ -381,7 +392,34 @@ def own_rulesets(repo: str) -> list[dict[str, object]] | None:
             for row in decoded.as_array(found, "the rulesets")
         ]
 
-    return shaped(what, endpoint, body, rows)
+    _, listed = shaped(
+        f"{repo}'s own rulesets",
+        "Administration: read",
+        f"repos/{ORG}/{repo}/rulesets?includes_parents=false",
+        rows,
+    )
+    return listed
+
+
+def plan_name(org: object) -> str:
+    """Read the plan's name from the org's body.
+
+    A body with no `.plan` (GitHub serves it to owners only) is
+    unreadable, never "team".
+
+    Returns:
+        The name.
+
+    Raises:
+        UndecodableError: the body names no plan.
+
+    """
+    plan = org.get("plan") if decoded.is_object(org) else None
+    name = plan.get("name") if decoded.is_object(plan) else None
+    if isinstance(name, str) and name:
+        return name
+    msg = "the body carries no .plan — GitHub serves it to owners only"
+    raise decoded.UndecodableError(msg)
 
 
 def load(path: Path) -> dict[str, object]:
@@ -421,38 +459,22 @@ class Baseline:
         ]
         self.queue = load(QUEUE)
         self.queue_name = decoded.as_str(self.queue["name"], "merge-queue.json: name")
-        self.plan: str | None = None
-        self.plan_read = False
 
-    def read_plan(self) -> None:
+    @functools.cached_property
+    def plan(self) -> str | None:
         """Read the org's plan, once.
 
-        A body with no `.plan` (GitHub serves it to owners only) is
-        unreadable, never "team".
+        Returns:
+            Its name, or None when it could not be read (said).
+
         """
-        self.plan_read = True
-        endpoint = f"orgs/{ORG}"
-        read, body = probe(
+        _, name = shaped(
             "the org's plan",
             "an org owner's token — GitHub serves .plan to owners only",
-            "",
-            endpoint,
+            f"orgs/{ORG}",
+            plan_name,
         )
-        if read is not Read.FOUND:
-            return
-        plan = body.get("plan") if decoded.is_object(body) else None
-        name = plan.get("name") if decoded.is_object(plan) else None
-        if isinstance(name, str) and name:
-            self.plan = name
-            return
-        findings.finding(
-            "",
-            "cannot read the org's plan",
-            [
-                f"endpoint: {endpoint}",
-                "the body carries no .plan — GitHub serves it to owners only",
-            ],
-        )
+        return name
 
     def queue_offered(self, visibility: str) -> Offer:
         """Tell whether GitHub offers a repository of `visibility` the queue.
@@ -471,8 +493,6 @@ class Baseline:
         """
         if visibility == "public":
             return Offer.OFFERED
-        if not self.plan_read:
-            self.read_plan()
         if self.plan is None:
             return Offer.UNKNOWN
         return Offer.OFFERED if self.plan == "enterprise" else Offer.NOT_OFFERED
@@ -494,7 +514,7 @@ class Apply(Baseline):
             f"repos/{ORG}/{repo}",
             "--input",
             "-",
-            stdin=json.dumps(self.settings, separators=(",", ":"), ensure_ascii=False),
+            stdin=json.dumps(self.settings).encode(),
         )
         self.apply_labels(repo)
         # Immutable OIDC subject claims: the sub claim carries the
@@ -547,9 +567,9 @@ class Apply(Baseline):
         for label in self.labels:
             name = raw(label.get("name"))
             endpoint = f"repos/{ORG}/{repo}/labels/{name}"
-            body = json.dumps(label, separators=(",", ":"), ensure_ascii=False)
+            body = json.dumps(label).encode()
             read, _ = probe(
-                f"{repo}'s {name} label", "Issues: read", "Not Found", endpoint
+                f"{repo}'s {name} label", "Issues: read", endpoint, absent="Not Found"
             )
             if read is Read.FOUND:
                 write(
@@ -584,14 +604,13 @@ class Apply(Baseline):
             The line that says what was applied.
 
         """
-        endpoint = f"repos/{ORG}/{repo}"
-        what = f"{repo}'s visibility"
-        read, body = probe(what, "Metadata: read", "", endpoint)
 
         def visibility(found: object) -> str:
             return raw(decoded.as_object(found, "the repository").get("visibility"))
 
-        seen = shaped(what, endpoint, body, visibility) if read is Read.FOUND else None
+        _, seen = shaped(
+            f"{repo}'s visibility", "Metadata: read", f"repos/{ORG}/{repo}", visibility
+        )
         if seen is None:
             return f"applied: {repo} (settings only — {UNTOUCHED % 'visibility'})"
         offered = self.queue_offered(seen)
@@ -639,7 +658,7 @@ class Check(Baseline):
     def __init__(self) -> None:
         """Start with nothing drifted."""
         super().__init__()
-        self.drift = False
+        self.drift = False  # pragma: no mutate -- None is as false
 
     def red(self, message: str, detail: Sequence[str] = ()) -> None:
         """Report one drift."""
@@ -648,15 +667,15 @@ class Check(Baseline):
 
     def check(self, repo: str) -> None:
         """Compare one repository with the baseline, reporting each drift."""
-        endpoint = f"repos/{ORG}/{repo}"
-        what = f"{repo}'s settings"
-        read, body = probe(what, "Administration: read", "", endpoint)
 
         def repository(found: object) -> dict[str, object]:
             return decoded.as_object(found, "the repository")
 
-        actual = (
-            shaped(what, endpoint, body, repository) if read is Read.FOUND else None
+        _, actual = shaped(
+            f"{repo}'s settings",
+            "Administration: read",
+            f"repos/{ORG}/{repo}",
+            repository,
         )
         # Every check below reads this body, so an unreadable repository
         # skips to the next one: counted as drift, never passed over.
@@ -687,20 +706,21 @@ class Check(Baseline):
         The description is what tells a maintainer what applying the
         label stops, so it is compared too.
         """
+
+        def stated(found: object) -> dict[str, object]:
+            live = decoded.as_object(found, "the label")
+            return {k: live.get(k) for k in ("name", "color", "description")}
+
         for label in self.labels:
             name = raw(label.get("name"))
             endpoint = f"repos/{ORG}/{repo}/labels/{name}"
             what = f"{repo}'s {name} label"
-            read, body = probe(what, "Issues: read", "Not Found", endpoint)
+            read, have = shaped(
+                what, "Issues: read", endpoint, stated, absent="Not Found"
+            )
             if read is Read.ABSENT:
                 self.red(f"{repo} has no {name} label — {APPLY}")
                 continue
-
-            def stated(found: object) -> dict[str, object]:
-                live = decoded.as_object(found, "the label")
-                return {k: live.get(k) for k in ("name", "color", "description")}
-
-            have = shaped(what, endpoint, body, stated) if read is Read.FOUND else None
             if have is None:
                 self.drift = True
                 continue
@@ -711,15 +731,15 @@ class Check(Baseline):
 
     def check_oidc(self, repo: str) -> None:
         """Hold the OIDC sub claim to immutable."""
-        endpoint = f"repos/{ORG}/{repo}/actions/oidc/customization/sub"
-        what = f"{repo}'s OIDC subject customisation"
-        read, body = probe(what, "Administration: read", "", endpoint)
 
         def customisation(found: object) -> dict[str, object]:
             return decoded.as_object(found, "the customisation")
 
-        sub = (
-            shaped(what, endpoint, body, customisation) if read is Read.FOUND else None
+        _, sub = shaped(
+            f"{repo}'s OIDC subject customisation",
+            "Administration: read",
+            f"repos/{ORG}/{repo}/actions/oidc/customization/sub",
+            customisation,
         )
         if sub is None:
             self.drift = True
@@ -744,8 +764,8 @@ class Check(Baseline):
         read, _ = probe(
             f"{repo}'s publish environment",
             "Administration: read",
-            "Not Found",
             f"repos/{ORG}/{repo}/environments/publish",
+            absent="Not Found",
         )
         if read is Read.ABSENT:
             self.red(f"{repo} has publish.yml but no publish environment")
@@ -768,13 +788,6 @@ class Check(Baseline):
         with them or contradicting them, and the remedy is the settings
         page.
         """
-        endpoint = f"repos/{ORG}/{repo}/branches/{branch}/protection"
-        what = f"{repo}'s classic branch protection"
-        read, body = probe(
-            what, "Administration: read", "Branch not protected", endpoint
-        )
-        if read is Read.ABSENT:
-            return
 
         def contexts(found: object) -> str:
             # Both shapes: `contexts` is the legacy list and `checks` the
@@ -793,7 +806,15 @@ class Check(Baseline):
             ]
             return ", ".join(sorted(set(named)))
 
-        listed = shaped(what, endpoint, body, contexts) if read is Read.FOUND else None
+        read, listed = shaped(
+            f"{repo}'s classic branch protection",
+            "Administration: read",
+            f"repos/{ORG}/{repo}/branches/{branch}/protection",
+            contexts,
+            absent="Branch not protected",
+        )
+        if read is Read.ABSENT:
+            return
         if listed is None:
             self.drift = True
             return
@@ -828,7 +849,6 @@ class Check(Baseline):
         if rows is None:
             self.drift = True
             return
-        queue_seen = False
         for row in rows:
             name = raw(row.get("name"))
             if row.get("name") is None or not name:
@@ -859,9 +879,9 @@ class Check(Baseline):
                     ],
                 )
             elif offered is Offer.OFFERED:
-                queue_seen = True
                 self.check_queue(repo, raw(row.get("id")))
-        if offered is Offer.OFFERED and not queue_seen:
+        held = any(row.get("name") == self.queue_name for row in rows)
+        if offered is Offer.OFFERED and not held:
             self.red(
                 f"{repo} has no {self.queue_name} ruleset, so its pull requests",
                 [f"still need a rebase to merge — {APPLY}"],
@@ -877,14 +897,16 @@ class Check(Baseline):
 
         The listing carries no rules, so the ruleset is read whole.
         """
-        endpoint = f"repos/{ORG}/{repo}/rulesets/{ruleset}"
-        what = f"{repo}'s {self.queue_name} ruleset"
-        read, body = probe(what, "Administration: read", "", endpoint)
 
         def shape(found: object) -> dict[str, object]:
             return queue_shape(decoded.as_object(found, "the ruleset"), "the ruleset")
 
-        have = shaped(what, endpoint, body, shape) if read is Read.FOUND else None
+        _, have = shaped(
+            f"{repo}'s {self.queue_name} ruleset",
+            "Administration: read",
+            f"repos/{ORG}/{repo}/rulesets/{ruleset}",
+            shape,
+        )
         if have is None:
             self.drift = True
             return
@@ -914,11 +936,6 @@ class Check(Baseline):
         installed" lines nothing measured would be a check that invents
         findings.
         """
-        endpoint = f"orgs/{ORG}/installations?per_page=100"
-        what = "the org's App installations"
-        read, body = probe(
-            what, "an org owner's token (check AUDIT_TOKEN)", "", endpoint
-        )
 
         def selections(found: object) -> dict[str, str]:
             listed = decoded.as_object(found, "the installations").get("installations")
@@ -931,8 +948,11 @@ class Check(Baseline):
                 for i in reversed(installs)
             }
 
-        selected = (
-            shaped(what, endpoint, body, selections) if read is Read.FOUND else None
+        _, selected = shaped(
+            "the org's App installations",
+            "an org owner's token (check AUDIT_TOKEN)",
+            f"orgs/{ORG}/installations?per_page=100",
+            selections,
         )
         if selected is None:
             self.drift = True
@@ -981,10 +1001,12 @@ class Check(Baseline):
             )
             return
 
-        def packages(text: object) -> list[tuple[str, str, object]]:
+        def packages(body: object) -> list[tuple[str, str, object]]:
             found: list[tuple[str, str, object]] = []
-            body = decoded.load_json(decoded.as_str(text, "the body"))
-            for page in decoded.as_array(body, "the pages"):
+            for page in decoded.as_array(
+                body,
+                "the pages",  # pragma: no mutate -- gh --slurp prints an array
+            ):
                 for raw_package in decoded.as_array(page, "a page"):
                     package = decoded.as_object(raw_package, "a package")
                     repository = package.get("repository")
@@ -1000,8 +1022,10 @@ class Check(Baseline):
                     ))
             return found
 
-        listed = shaped("org packages", endpoint, answer.body, packages)
-        if listed is None:
+        try:
+            listed = packages(decoded.load_json(answer.body))
+        except decoded.UndecodableError as err:
+            unshaped("org packages", endpoint, err)
             self.drift = True
             return
         for name, visibility, private in listed:
@@ -1066,7 +1090,10 @@ def main(argv: list[str]) -> int:
         description="Apply or drift-check the repository settings baseline",
     )
     parser.add_argument("mode", choices=("check", "apply"))
-    mode = parser.parse_args(argv, namespace=Args()).mode
+    mode = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    ).mode
     baseline = Apply() if mode == "apply" else Check()
     names = listing()
     if names is None:

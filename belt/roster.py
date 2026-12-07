@@ -40,9 +40,8 @@ class RosterError(Exception):
     """The roster cannot be read; the message and detail say why."""
 
     def __init__(self, message: str, *detail: str) -> None:
-        """Keep the finding's message and its detail lines."""
+        """Keep the finding's message, and its detail lines beside it."""
         super().__init__(message)
-        self.message = message
         self.detail = detail
 
 
@@ -71,8 +70,8 @@ def members(root: Path, roster: str = ROSTER) -> set[str]:
             decoded.as_str(decoded.as_object(member, "a member").get("repo"), "repo")
             for member in listed
         }
-    except OSError, decoded.UndecodableError:
-        msg = f"{roster} has no readable .population.repositories[].repo"
+    except (OSError, decoded.UndecodableError) as err:
+        msg = f"{roster} has no readable .population.repositories[].repo: {err}"
         raise RosterError(msg) from None
     if not names:
         msg = f"{roster} names no repositories — an empty roster"
@@ -93,7 +92,7 @@ def reconcile(listing: Iterable[str], root: Path, roster: str = ROSTER) -> int:
     try:
         named = members(root, roster)
     except RosterError as err:
-        findings.finding("", err.message, err.detail)
+        findings.finding("", str(err), err.detail)
         return REFUSED
     seen = {name for name in listing if name.strip()}
     for repo in sorted(seen - named):

@@ -17,7 +17,7 @@ given (workflows, then templates), the first floating line of a file
 by its line number. Lines are split on "\n" alone, as grep's.
 
 Usage:
-  belt runner-pin WORKFLOW... -- TEMPLATE...
+  belt runner-pin --workflows WORKFLOW... --templates TEMPLATE...
 
 Each file is read as UTF-8, strictly. Exit 0 with one summary line, 1
 with every offender named, 2 on a usage or read error. Stdlib only.
@@ -59,7 +59,7 @@ def read(path: Path) -> str:
 
     """
     try:
-        return path.read_bytes().decode("utf-8")
+        return path.read_bytes().decode()
     except (OSError, UnicodeDecodeError) as err:
         msg = f"{path}: cannot be read as UTF-8: {err}"
         raise ValueError(msg) from err
@@ -91,7 +91,7 @@ def offences(name: str, text: str) -> list[str]:
     for line in lines:
         if not RUNS_ON.match(line):
             continue
-        value = COMMENT.sub("", PREFIX.sub("", line, count=1), count=1)
+        value = COMMENT.sub("", PREFIX.sub("", line))
         value = value.replace('"', "").replace("'", "")
         if not indirect(value) and not PINNED.fullmatch(value):
             found.append(f"{name}(runs-on: {value})")
@@ -127,7 +127,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--templates", nargs="*", default=list[str](), metavar="TEMPLATE"
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
+    )
     names = [*args.workflows, *args.templates]
     bad: list[str] = []
     for name in names:
