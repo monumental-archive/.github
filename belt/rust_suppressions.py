@@ -39,26 +39,40 @@ attribute. An inner `#![expect(…)]` stays legal everywhere.
 import argparse
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import findings as writer
 from belt.decoded import UndecodableError, is_object, load_text, load_toml
 from belt.tracked import stdin_paths
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 ALLOW = re.compile(r"\ballow\s*\(")
-INNER = re.compile(r"#\s*!\s*\[")
-# Rust's identifiers are Unicode (`let é = 1;` compiles), so a word is
-# what `\w` matches: a character str.isalnum() accepts, or `_`.
-IDENT = re.compile(r"\w+")
 COMMENT_MARK = re.compile(r"/\*|\*/")
-# What else is not code, from its first character. A string that is not
-# closed runs to the end of the text, as an unclosed comment does; a
-# quote that opens no char literal is a lifetime's, its name a word.
-LITERAL = re.compile(
+# One token of Rust source, named by its group: a block comment's
+# opener (the comment itself is nested, so `_skip_block_comment` finds
+# its close), a literal, an inner attribute's opener, a bracket, a word,
+# or one character of punctuation (no group). A literal is what is not
+# code: a line comment, or a string or char. A string that is not closed
+# runs to the end of the text, as an unclosed comment does; a quote that
+# opens no char literal is a lifetime's, its name a word. Rust's
+# identifiers are Unicode (`let é = 1;` compiles), so a word is what
+# `\w` matches: a character str.isalnum() accepts, or `_`.
+TOKEN = re.compile(
     r"""
-      //[^\n]*                                       # a line comment
-    | [bc]?r(?P<hashes>\#*)".*?(?:"(?P=hashes)|\Z)  # a raw string
-    | "(?:[^"\\]|\\.)*"?                             # a string, escapes honoured
-    | '(?:\\.[^']*'|[^\\]')                           # a char literal
+      (?P<comment>/\*)
+    | (?P<literal>
+        //[^\n]*                                       # a line comment
+      | [bc]?r(?P<hashes>\#*)".*?(?:"(?P=hashes)|\Z)  # a raw string
+      | "(?:[^"\\]|\\.)*"?                             # a string, escapes honoured
+      | '(?:\\.[^']*'|[^\\]')                           # a char literal
+      )
+    | (?P<inner>\#\s*!\s*\[)
+    | (?P<open>\[)
+    | (?P<close>\])
+    | (?P<word>\w+)
+    | .
     """,
     re.VERBOSE | re.DOTALL,
 )
@@ -105,48 +119,44 @@ def _skip_block_comment(text: str, i: int) -> int:
     return len(text)
 
 
-def _skip(text: str, i: int) -> tuple[int, str] | None:
-    """Skip whatever at `i` is not code punctuation.
+def _tokens(text: str) -> Iterator[tuple[str | None, int, int]]:
+    """Read the text token by token, from its start to its end.
 
-    Returns:
-        The index after it, and the code it leaves: a word's own text,
-        nothing for a comment or a literal; None when `i` starts code
-        punctuation.
+    Yields:
+        (kind, start, end) for each token: its group's name in TOKEN,
+        None for punctuation.
 
     """
-    if text.startswith("/*", i):
-        return _skip_block_comment(text, i), ""
-    literal = LITERAL.match(text, i)
-    if literal:
-        return literal.end(), ""
-    word = IDENT.match(text, i)
-    return None if word is None else (word.end(), word.group())
+    i = 0
+    while (token := TOKEN.match(text, i)) is not None:
+        kind = token.lastgroup
+        end = _skip_block_comment(text, i) if kind == "comment" else token.end()
+        yield kind, i, end
+        i = end
 
 
-def _attribute(text: str, i: int) -> tuple[int, str]:
-    """Read the inner attribute whose `[` is just before `i`.
+def _attribute(
+    text: str, tokens: Iterator[tuple[str | None, int, int]]
+) -> tuple[int, str]:
+    """Read the inner attribute whose `[` the tokens have just passed.
 
     Returns:
         The index after its closing `]`, and its code with every
-        comment and literal removed, so `allow(` inside a reason or a
+        comment and literal a space, so `allow(` inside a reason or a
         doc string is never read as the attribute's own.
 
     """
     depth = 1
     code: list[str] = []
-    while i < len(text) and depth:
-        skipped = _skip(text, i)
-        if skipped is not None:
-            i, kept = skipped
-            code.append(f"{kept} ")
-            continue
-        if text[i] == "[":
+    for kind, start, end in tokens:
+        if kind in {"open", "inner"}:
             depth += 1
-        elif text[i] == "]":
+        elif kind == "close":
             depth -= 1
-        code.append(text[i])
-        i += 1
-    return i, "".join(code)
+        code.append(" " if kind in {"comment", "literal"} else text[start:end])
+        if depth == 0:
+            return end, "".join(code)
+    return len(text), "".join(code)
 
 
 def inner_allows(text: str) -> list[tuple[int, str]]:
@@ -158,18 +168,14 @@ def inner_allows(text: str) -> list[tuple[int, str]]:
 
     """
     found: list[tuple[int, str]] = []
-    i = 0
-    while i < len(text):
-        opened = INNER.match(text, i)
-        if opened:
-            end, code = _attribute(text, opened.end())
-            if ALLOW.search(code):
-                line = text[:i].count("\n") + 1
-                found.append((line, " ".join(text[i:end].split())))
-            i = end
+    tokens = _tokens(text)
+    for kind, start, _ in tokens:
+        if kind != "inner":
             continue
-        skipped = _skip(text, i)
-        i = i + 1 if skipped is None else skipped[0]
+        end, code = _attribute(text, tokens)
+        if ALLOW.search(code):
+            line = text[:start].count("\n") + 1
+            found.append((line, " ".join(text[start:end].split())))
     return found
 
 

@@ -125,6 +125,17 @@ def test_brackets_inside_an_attribute_are_its_own() -> None:
     assert want == allows(text)
 
 
+def test_an_inner_opener_inside_an_attribute_opens_its_own_bracket() -> None:
+    """`#![` in an attribute's tokens is a `[` of the attribute's own.
+
+    Its `]` does not close the attribute, and the `allow(` after it is
+    the attribute's.
+    """
+    text = "#![attr(#![x], allow(y))]\n"
+    want: Found = [(1, "#![attr(#![x], allow(y))]")]
+    assert want == allows(text)
+
+
 def test_allow_inside_an_attributes_own_literal_is_not_an_allow() -> None:
     """`allow(` in a reason or a doc string is not the attribute's."""
     text = (
