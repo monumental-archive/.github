@@ -4,13 +4,13 @@ The leg is called in process (`belt mutants-python`); it runs the real
 mutmut, the belt's pin, on a planted repository: a package, its tests
 and mutmut's own `[mutmut]` section. Each row asserts the leg's exact
 words: a survivor red by its module and function, a mutant no test
-reaches red by name, a timeout red, a pragma with no reason or a region
-form red. The shard rows give it the names repo-mutants.yml gives
-(MUTANTS_SHARD=k/n, 1 <= k <= n). One fixture repository names its
-tree as the canon's suite does, by asking git, and reaches its package
-in process, in a child, as source and through `git ls-files`: the leg
-judges it, and named from the test file's place instead it is red
-(#2199).
+reaches red by name, a timeout green and counted killed, a pragma with
+no reason or a region form red. The shard rows give it the names
+repo-mutants.yml gives (MUTANTS_SHARD=k/n, 1 <= k <= n). One fixture
+repository names its tree as the canon's suite does, by asking git, and
+reaches its package in process, in a child, as source and through
+`git ls-files`: the leg judges it, and named from the test file's place
+instead it is red (#2199).
 """
 
 from __future__ import annotations
@@ -72,6 +72,7 @@ SPIN_TESTS = """from pkg import spin
 
 
 def test_spin() -> None:
+    assert spin.spin(0) == 0
     assert spin.spin(3) == 3
 """
 
@@ -281,22 +282,20 @@ def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
     assert out.endswith("audit:mutants: python: 5 mutant(s), 1 killed, shard 1/1\n")
 
 
-def test_a_timeout_is_red(
+def test_a_timeout_is_green_and_counted_killed(
     tmp_path: Path,
     leg: Enter,
     track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """`i += 1` made `i -= 1` or `i = 1` never ends: red, as a timeout, by name."""
-    leg(plant(tmp_path, "spin", SPIN, SPIN_TESTS, track=track))
+    """`i += 1` made `i -= 1` or `i = 1` never ends: the suite noticed, killed."""
+    leg(plant(tmp_path / "repo", "spin", SPIN, SPIN_TESTS, track=track), "1/1")
     status = mutants_python.main([])
-    err = capfd.readouterr().err
-    assert status == RED
-    assert (
-        "audit:mutants: 2 mutant(s) timeout: their tests ran past the time limit\n"
-        "  pkg.spin.x_spin__mutmut_4\n"
-        "  pkg.spin.x_spin__mutmut_5\n"
-    ) in err
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out.endswith("audit:mutants: python: 6 mutant(s), 6 killed, shard 1/1\n")
+    tsv = (tmp_path / "summary" / "python.tsv").read_text()
+    assert tsv == "1/1\t6\t6\t0\t0\tshard\n"
 
 
 @pytest.mark.parametrize(
