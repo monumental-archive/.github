@@ -2666,14 +2666,14 @@ def test_a_recovered_publish_is_verified_by_its_record(
             },
             mint_doi.Latest("d", "c", "7", "1"),
         ),
-        ({"id": "7"}, mint_doi.Latest("", "unrecorded", "7", "unversioned")),
+        ({"id": "7"}, mint_doi.Latest(None, "unrecorded", "7", "unversioned")),
         (
             {"doi": 5, "conceptdoi": "", "id": 7, "metadata": "x"},
-            mint_doi.Latest("", "unrecorded", "7", "unversioned"),
+            mint_doi.Latest(5, "unrecorded", "7", "unversioned"),
         ),
         (
             {"metadata": {"version": 3}},
-            mint_doi.Latest("", "unrecorded", "null", "unversioned"),
+            mint_doi.Latest(None, "unrecorded", "null", "unversioned"),
         ),
         ([], None),
     ],
@@ -2905,3 +2905,81 @@ def test_a_concept_doi_with_no_dot_and_no_number_refuses() -> None:
         functools.partial(mint_doi.Mint.concept_record, "abc"),
         "CITATION.cff concept DOI 'abc' does not end in a Zenodo record id",
     )
+
+
+# A published version the step converges on names its DOI, or is red.
+@pytest.mark.parametrize(
+    ("doi", "why"),
+    [(None, "is not a string"), ("", "is empty"), (5, "is not a string")],
+)
+def test_a_converged_record_with_no_doi_is_refused(
+    capfd: pytest.CaptureFixture[str], mint: Mint, doi: object, why: str
+) -> None:
+    """The canon's v1.68.4 without its DOI: red by the reader, no summary."""
+    z = canon_zenodo()
+    latest = z.latest[CANON_CONCEPT]
+    if doi is None:
+        del latest["doi"]
+    else:
+        latest["doi"] = doi
+    minting = canon_mint(mint, z, version="1.68.4")
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr.endswith(
+        f"::error::mint-doi: the latest published record {CANON_PREV}'s doi {why}\n"
+    )
+    assert not run.summary
+    assert run.writes() == NOTHING
+
+
+def test_a_recovered_record_with_no_doi_is_refused(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """The publish landed, its record names no DOI: red, never an empty one."""
+    z = canon_zenodo(publish="drop", appear_after=1)
+    landed = z.published_record
+    assert landed is not None
+    del landed["doi"]
+    minting = canon_mint(mint, z)
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr.endswith(
+        f"::error::mint-doi: the latest published record {CANON_DRAFT}'s doi"
+        " is not a string\n"
+    )
+    assert not run.summary
+
+
+def test_a_link_http_cannot_send_is_no_answer(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """http.client refuses the URL: retried, then red naming the request."""
+    bad = "http://bad host/x"
+    minting = canon_mint(
+        mint, canon_zenodo(newversion_body={"links": {"latest_draft": bad}})
+    )
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr.endswith(
+        f"::error::mint-doi: HttpError: GET {bad}: URL can't contain control"
+        " characters. 'bad host' (found at least ' ')\n"
+    )
+    assert run.pauses == BACKOFF
+
+
+def test_a_repository_name_with_no_owner_is_red(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """GITHUB_REPOSITORY is owner/name; anything else ends the step by name."""
+    minting = mint("0BSD", repo="edtf")
+    status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1, run.stdout
+    assert run.stderr.endswith(
+        "::error::mint-doi: ValueError: not enough values to unpack"
+        " (expected 2, got 1)\n"
+    )
+    assert run.made("PUT", "/api/files/") == NOTHING

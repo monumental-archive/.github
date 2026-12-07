@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
+import http.client
 import itertools
 import json
 import os
@@ -265,7 +266,8 @@ def rights_ids(value: object, where: str) -> str:
 class Latest(NamedTuple):
     """The state oracle's answer: the concept's latest published version."""
 
-    doi: str
+    # The record's `doi` as it said it, read where the step reports it.
+    doi: object
     concept: str
     recid: str
     version: str
@@ -467,7 +469,7 @@ class Zenodo:
                 return e.code, e.read()
         except urllib.error.URLError as e:
             raise HttpError(ask.method, ask.url, str(e.reason)) from e
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             raise HttpError(ask.method, ask.url, str(e)) from e
 
     def _retrying(self, ask: Ask, *, transient_only: bool = False) -> tuple[int, bytes]:
@@ -635,11 +637,33 @@ class Mint:
         meta = rec.get("metadata")
         version = meta.get("version") if decoded.is_object(meta) else None
         return Latest(
-            doi=nonempty(rec.get("doi")) or "",
+            doi=rec.get("doi"),
             concept=nonempty(rec.get("conceptdoi")) or "unrecorded",
             recid=rendered(rec.get("id")),
             version=nonempty(version) or "unversioned",
         )
+
+    def converged(self, latest: Latest, extra: str) -> int:
+        """Finish green on a version already published: verify it, report it.
+
+        The record's DOI is what the summary names, so a record that
+        carries none is refused, as `publish` refuses an answer without
+        one, never reported empty.
+
+        Returns:
+            0, the green exit.
+
+        Raises:
+            RefusedError: the record's `doi` is not a string, or is empty.
+
+        """
+        where = f"the latest published record {latest.recid}'s doi"
+        doi = a_string(latest.doi, where)
+        if not doi:
+            msg = f"{where} is empty"
+            raise RefusedError(msg)
+        self.verify_published(latest.recid, doi)
+        return self.done(doi, latest.concept, extra)
 
     def done(self, doi: str, concept: str, extra: str | None) -> int:
         """Write the summary and the notice.
@@ -1026,8 +1050,7 @@ class Mint:
                 time.sleep(RECOVERY_SPACING)
             now = self.oracle(concept_recid)
             if now is not None and now.version == self.version:
-                self.verify_published(now.recid, now.doi)
-                return self.done(now.doi, now.concept, RECOVERED)
+                return self.converged(now, RECOVERED)
         return None
 
     def run(self, pipeline: str) -> int:
@@ -1063,8 +1086,7 @@ class Mint:
                 )
                 raise RefusedError(msg)
             if latest.version == self.version:
-                self.verify_published(latest.recid, latest.doi)
-                return self.done(latest.doi, latest.concept, ALREADY)
+                return self.converged(latest, ALREADY)
             dep = self.new_version(concept_recid, latest.recid)
         else:
             concept_recid = None
@@ -1128,6 +1150,6 @@ def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
         return mint.run(args.pipeline)
     except RefusedError as e:
         findings.finding("", str(e), e.detail, annotate=True)
-    except (HttpError, ValueError, KeyError, TypeError) as e:
+    except (HttpError, ValueError) as e:
         findings.finding("", f"{type(e).__name__}: {e}", annotate=True)
     return 1
