@@ -310,8 +310,10 @@ red on any identifier a `REUSE.toml` names without its
      TypeScript: `// Stryker disable next-line <Mutator>: <reason>`,
      [#1358]), never a line and column in a separate file.
      This is the last resort, for a site already in its best form,
-     and its reason says why no input can tell the two apart. There
-     are no org-level exclusions. Where a formatter would rewrap a
+     and its reason says why no input can tell the two apart. A
+     mutant that only makes a loop never end is killed in every leg,
+     as a timeout, so it takes no pragma. There are no org-level
+     exclusions. Where a formatter would rewrap a
      Python statement and move the pragma off the mutant's line, the
      mutated argument goes on its own line with a trailing comma; no
      `# fmt: skip` and no other hand layout.
