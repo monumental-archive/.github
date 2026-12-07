@@ -30,7 +30,8 @@ is lint:biome's to report) and no summary is biome's status. `lint`
 runs `biome ci` with the JSON reporter, and reads
 the summary's counts: every severity fails, info included. The
 reporter is experimental and may move in a PATCH release, so a summary
-not of the shape read here is a finding rather than a zero. On a red
+not of the shape read here is a finding rather than a zero, and a
+report that is no JSON document is a finding naming why. On a red
 the human report is printed by a second `biome ci`.
 
 Usage: belt biome {lint,fix} --org F --domains F --nursery F
@@ -110,12 +111,13 @@ def counts(report: Path) -> list[int] | None:
 
     Returns:
         Errors, warnings and infos; None when the report is missing or
-        is not the shape read here.
+        is not the shape read here. A report that is no JSON document
+        propagates the loader's UndecodableError, which says why.
 
     """
     try:
         document = load_json(report.read_bytes())
-    except OSError, UndecodableError:
+    except OSError:
         return None
     summary = document.get("summary") if is_object(document) else None
     if not is_object(summary):
@@ -149,7 +151,11 @@ def lint(paths: list[str]) -> int:
             ],
             stdout=subprocess.DEVNULL,
         )
-        found = counts(report)
+        try:
+            found = counts(report)
+        except UndecodableError as err:
+            findings.finding("", f"biome's JSON report could not be read: {err}")
+            return 1
     if found is None:
         findings.finding(
             "",
@@ -201,7 +207,11 @@ def fix(paths: list[str]) -> int:
             *paths,
         ]
         status = subprocess.run(command).returncode
-        summarised = counts(report) is not None
+        try:
+            summarised = counts(report) is not None
+        except UndecodableError:
+            # What biome left unreadable is lint:biome's to report (#2496).
+            summarised = False
     return 0 if summarised else status
 
 

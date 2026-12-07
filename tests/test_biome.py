@@ -7,7 +7,8 @@ the generated config is gone after the run: the skip, the nested config
 and the tracked generated config refused, a file-wide suppression,
 every refusal said in one run, a tsconfig tsc refuses and tsc missing
 (both ending the generator), a generator finding, the clean and red
-lint, the summary shape refused, the fix written, a finding the fix
+lint, the summary shape refused, a report the loader refuses named by
+its reason, the fix written, a finding the fix
 leaves at 0, and the fix's status when biome writes no summary (#2496).
 
 The generator's own rows are tests/test_biome_config.py's; the task end
@@ -37,13 +38,14 @@ NOT_FORMATTED = "export const a: number   =   1\n"
 # A lint finding biome cannot fix: a `debugger` statement.
 DEBUGGER = "export function f(): void {\n  debugger;\n}\n"
 GENERATED = biome.GENERATED
-# A stand-in biome: writes the row's report and exits with the row's status.
+# A stand-in biome: writes the row's report, its bytes as the environment
+# holds them, and exits with the row's status.
 STUB = """\
 import os, sys
 for arg in sys.argv[1:]:
-    if arg.startswith("--reporter-file=") and os.environ["STUB_REPORT"]:
-        with open(arg.split("=", 1)[1], "w") as out:
-            out.write(os.environ["STUB_REPORT"])
+    if arg.startswith("--reporter-file=") and os.environb[b"STUB_REPORT"]:
+        with open(arg.split("=", 1)[1], "wb") as out:
+            out.write(os.environb[b"STUB_REPORT"])
 print("stub biome:", *(a.split("=")[0] for a in sys.argv[1:] if a[:2] == "--"))
 sys.exit(int(os.environ["STUB_RC"]))
 """
@@ -368,7 +370,6 @@ def test_a_warning_or_an_info_alone_fails(
     "report",
     [
         pytest.param("", id="no report written"),
-        pytest.param("{", id="not JSON"),
         pytest.param("[]", id="not an object"),
         pytest.param('{"summary": []}', id="a summary not an object"),
         pytest.param('{"summary": {"errors": 0, "warnings": 0}}', id="a count missing"),
@@ -397,6 +398,43 @@ def test_a_summary_not_of_the_shape_read_fails_rather_than_counting_zero(
     assert status == 1
     assert "clean across" not in out
     assert err.splitlines() == [f"lint:biome: {SHAPE[0]}", *SHAPE[1:]]
+
+
+@pytest.mark.parametrize(
+    ("report", "reason"),
+    [
+        pytest.param(
+            "{",
+            "Expecting property name enclosed in double quotes: line 1"
+            " column 2 (char 1)",
+            id="not JSON",
+        ),
+        pytest.param("\udcff", "not UTF-8: byte 0 cannot be decoded", id="not UTF-8"),
+    ],
+)
+def test_a_report_the_loader_refuses_is_red_by_its_reason(
+    report: str, reason: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The loader's reason is the finding, never a shape said in its place."""
+    tree.plant({"a.ts": SOURCE})
+    tree.stub(report, 0)
+    status = tree.run("lint")
+    out, err = capfd.readouterr()
+    assert (status, err.splitlines()) == (
+        1,
+        [f"lint:biome: biome's JSON report could not be read: {reason}"],
+    )
+    assert "clean across" not in out
+
+
+def test_a_report_the_loader_refuses_leaves_fix_biome_s_status(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No summary was read, so the fixer's status is biome's (#2496)."""
+    tree.plant({"a.ts": SOURCE})
+    tree.stub("{", REFUSED)
+    assert tree.run("fix") == REFUSED
+    assert not capfd.readouterr().err
 
 
 def test_a_zero_summary_is_clean(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:

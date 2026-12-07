@@ -204,14 +204,11 @@ class Answer:
         """Decode the body as a JSON object.
 
         Returns:
-            The object, or an empty one when the body is not one.
+            The object. A body that is no JSON object propagates the
+            loader's UndecodableError, which says why.
 
         """
-        try:
-            value = decoded.load_json(self.body)
-        except decoded.UndecodableError:
-            return {}
-        return value if decoded.is_object(value) else {}
+        return decoded.as_object(decoded.load_json(self.body), "the answer")
 
 
 def ask(agent: str, *args: str) -> Answer:
@@ -458,6 +455,26 @@ class Walk:
             " question unanswered, not an absence",
         )
 
+    def document(self, repo: str, leg: str, answer: Answer) -> dict[str, object] | None:
+        """Read an issuer's JSON object, or say why the issuer's answer is none.
+
+        An answer that is no JSON object is the issuer's only when it
+        heard 200 with a body: an error page or an expired cache says
+        nothing to read, and the leg judges it by its status.
+
+        Returns:
+            The object; empty when the answer is not the issuer's; None
+            after a finding naming the loader's reason.
+
+        """
+        try:
+            return answer.json()
+        except decoded.UndecodableError as err:
+            if answer.heard(answer.body) != "200":
+                return {}
+            self.fail(repo, f"{leg}: the issuer's answer could not be read: {err}")
+            return None
+
     def ask(self, *args: str) -> Answer:
         """Ask an issuer as this walk's identified client.
 
@@ -609,7 +626,9 @@ class Walk:
         The shield is the project's own API path with `/badge` added.
         """
         answer = self.ask(url.removesuffix("/badge"))
-        document = answer.json()
+        document = self.document(repo, "scorecard", answer)
+        if document is None:
+            return
         score = scalar(document.get("score"))
         # The result dates itself; printed, never judged here (#1649).
         dated = scalar(document.get("date")).partition("T")[0]
@@ -675,6 +694,7 @@ class Walk:
         if owned is not None:
             self.fail(repo, f"{leg}: {owned}")
             return None
+        # The verdict read the body as a project object: it decodes.
         return ident, answer.json()
 
     def _best_practices(
@@ -721,7 +741,10 @@ class Walk:
         """Judge a REUSE shield by the project's registered status."""
         project = url.removeprefix("https://api.reuse.software/badge/")
         answer = self.ask(f"https://api.reuse.software/status/{project}")
-        status = scalar(answer.json().get("status"))
+        document = self.document(repo, "reuse", answer)
+        if document is None:
+            return
+        status = scalar(document.get("status"))
         heard = answer.heard(answer.code)
         if heard == "200":
             if status != "compliant":
@@ -746,7 +769,9 @@ class Walk:
         doc = doc.replace("%3A", ":").replace("%2F", "/")
         answer = self.ask(doc)
         heard = answer.heard(answer.body)
-        document = answer.json()
+        document = self.document(repo, "level-shield", answer)
+        if document is None:
+            return
         if heard == "absent":
             self.fail(
                 repo,
@@ -945,7 +970,9 @@ class Walk:
         at = head.rpartition("\t")[2]
         now = int(time.time())
         answer = self.ask(f"{self.codecov_api}/{name}/branches/{branch}")
-        document = answer.json()
+        document = self.document(repo, "codecov", answer)
+        if document is None:
+            return
         covered = scalar(path_of(document, "head_commit", "totals", "coverage"))
         commit = scalar(path_of(document, "head_commit", "commitid"))
         heard = answer.heard(covered)

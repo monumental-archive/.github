@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 import pytest
 
-from belt import audit_badges, tracked
+from belt import audit_badges, decoded, tracked
 from tests import support
 
 # The two legs that ask: the project's JSON, then its shield.
@@ -47,6 +47,8 @@ ASKS = 2
 OWNER = "monumental-archive"
 PROJECT = f"https://api.scorecard.dev/projects/github.com/{OWNER}"
 UA = f"User-Agent: {OWNER}/.github audit:badges"
+UNREAD = "the issuer's answer could not be read: "
+NOT_OBJECT = "the answer is not an object"
 
 # The org's repository list and each README: the two markers around one
 # shield, as fix:badges renders it, or the row's planted `readme.md`.
@@ -196,11 +198,16 @@ class Planted:
     def org(
         self, alpha: tuple[int, str], beta: tuple[int, str], suffix: str = ""
     ) -> None:
-        """Plant what the issuer answers about each repository."""
+        """Plant what the issuer answers about each repository.
+
+        A lone surrogate in a body is the byte it escapes.
+        """
         for name, (code, text) in (("alpha", alpha), ("beta", beta)):
             stub = self.stubs / f"{name}{suffix}"
             stub.with_name(f"{stub.name}.code").write_text(str(code))
-            stub.with_name(f"{stub.name}.body").write_text(text)
+            stub.with_name(f"{stub.name}.body").write_text(
+                text, errors="surrogateescape"
+            )
 
     def run_audit(self) -> Done:
         """Run the walk in process, in the planted tree, as the task names it.
@@ -953,6 +960,16 @@ def test_the_detail_route_is_never_asked(codecov_read: CodecovRead) -> None:
     assert codecov_read.asked() == expected
 
 
+def test_a_branch_answer_the_loader_refuses_is_red_by_its_reason(
+    codecov_read: CodecovRead,
+) -> None:
+    """A 200 that is no JSON names the loader's reason (#1676)."""
+    codecov_read.branch(200, "not json")
+    codecov_read.verdict(
+        1, [], both(f"(codecov: {UNREAD}Expecting value: line 1 column 1 (char 0))")
+    )
+
+
 def test_branch_route_404_is_no_record(codecov_read: CodecovRead) -> None:
     """Codecov knows neither the repository nor the branch."""
     codecov_read.branch(404, '{"detail": "Not found."}')
@@ -1600,6 +1617,43 @@ def test_an_issuer_saying_no_is_red_by_leg(
     gh_read.judged(1, [], both(said))
 
 
+LEVEL = "https://img.shields.io/endpoint?url=https%3A%2F%2Fpages.example%2F@REPO@.json"
+NOT_JSON = "Expecting value: line 1 column 1 (char 0)"
+
+
+@pytest.mark.parametrize(
+    ("shield", "body", "said"),
+    [
+        (f"{PROJECT}/@REPO@/badge", "not json", f"scorecard: {UNREAD}{NOT_JSON}"),
+        (f"{PROJECT}/@REPO@/badge", "[]", f"scorecard: {UNREAD}{NOT_OBJECT}"),
+        (
+            "https://api.reuse.software/badge/@REPO@",
+            "not json",
+            f"reuse: {UNREAD}{NOT_JSON}",
+        ),
+        (LEVEL, "not json", f"level-shield: {UNREAD}{NOT_JSON}"),
+        (LEVEL, "\udcff", f"level-shield: {UNREAD}not UTF-8: byte 0 cannot be decoded"),
+    ],
+    ids=["scorecard", "scorecard list", "reuse", "level", "level not utf-8"],
+)
+def test_an_answer_the_loader_refuses_is_red_by_its_reason(
+    gh_read: GhRead, shield: str, body: str, said: str
+) -> None:
+    """A 200 whose body is no JSON object names the loader's reason (#1676)."""
+    suffix = ".json" if "pages.example" in shield else ""
+    gh_read.wear(shield)
+    gh_read.org((200, body), (200, body), suffix)
+    gh_read.judged(1, [], both(f"({said})"))
+
+
+def test_an_error_page_is_judged_by_its_status(gh_read: GhRead) -> None:
+    """A 404 with an HTML body is an absence, never an unread answer."""
+    gh_read.org((404, "<html>gone</html>"), (404, "<html>gone</html>"))
+    gh_read.judged(
+        1, [], both("(scorecard: issuer returned no score — a shield over nothing)")
+    )
+
+
 def test_the_task_runs_the_command_in_the_canon(gh_read: GhRead) -> None:
     """The task's file: guard passed, the command's own verdict."""
     gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
@@ -2142,9 +2196,11 @@ def test_a_stale_absence_or_an_old_answer_is_unanswered(
     assert answer.heard(answer.body) == "unanswered"
 
 
-def test_a_body_that_is_not_an_object_reads_as_empty() -> None:
-    """A JSON list is no document."""
-    assert audit_badges.Answer(code="200", body=b"[1]").json() == {}
+def test_a_body_that_is_not_an_object_is_refused_by_name() -> None:
+    """A JSON list is no document, and the refusal says so."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        audit_badges.Answer(code="200", body=b"[1]").json()
+    assert str(refused.value) == "the answer is not an object"
 
 
 @pytest.mark.parametrize(

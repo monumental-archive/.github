@@ -377,13 +377,17 @@ def test_an_unreadable_repository_does_not_hide_the_others(walk: Walk) -> None:
 
 
 def test_a_release_the_walk_cannot_read_is_never_clean(walk: Walk) -> None:
-    """A listing entry with no creation time is unreadable, not young."""
+    """A listing entry with no creation time is unreadable, not young.
+
+    The finding carries the reader's reason (#1676).
+    """
     walk.org([{"name": "canon"}, {"name": "edtf"}])
     walk.releases("edtf", [{"tag_name": "v1.0.0", "draft": True}])
     status, _, err = walk.run()
     assert status == 1
     assert err.endswith(
         f"{TASK}: could not list edtf's releases — unreadable is never clean\n"
+        f"  repos/{OWNER}/edtf/releases is not a string\n"
     )
 
 
@@ -509,13 +513,11 @@ def test_a_listing_is_read_whole_every_page(monkeypatch: pytest.MonkeyPatch) -> 
 def test_an_unreadable_listing_is_blind_naming_it(
     monkeypatch: pytest.MonkeyPatch, status: int, stdout: bytes, cause: str | None
 ) -> None:
-    """Every refusal names the endpoint, and the decoder's own words name it."""
+    """Every refusal names the endpoint; a reader's carries its own words."""
     answer(monkeypatch, status, stdout)
     with pytest.raises(audit_drafts.BlindError) as blind:
         audit_drafts.listed(ENDPOINT)
-    assert str(blind.value) == ENDPOINT
-    context = blind.value.__context__
-    assert (None if context is None else str(context)) == cause
+    assert (str(blind.value), blind.value.reason) == (ENDPOINT, cause)
 
 
 @pytest.mark.parametrize(
@@ -534,7 +536,7 @@ def test_an_unreadable_listing_is_blind_naming_it(
 def test_a_release_of_the_wrong_shape_is_blind_naming_the_endpoint(
     monkeypatch: pytest.MonkeyPatch, item: dict[str, object]
 ) -> None:
-    """The refusal and the decoder's words both name the listing."""
+    """The refusal and the reader's reason both name the listing."""
 
     def listed(_endpoint: str) -> list[dict[str, object]]:
         return [item]
@@ -542,8 +544,10 @@ def test_a_release_of_the_wrong_shape_is_blind_naming_the_endpoint(
     monkeypatch.setattr(audit_drafts, "listed", listed)
     with pytest.raises(audit_drafts.BlindError) as blind:
         audit_drafts.releases("example/canon")
-    assert str(blind.value) == ENDPOINT
-    assert str(blind.value.__context__) == f"{ENDPOINT} is not a string"
+    assert (str(blind.value), blind.value.reason) == (
+        ENDPOINT,
+        f"{ENDPOINT} is not a string",
+    )
 
 
 def test_the_probe_asks_for_a_marked_draft_by_name(
@@ -667,25 +671,42 @@ def test_a_blind_listing_is_asked_three_times_two_pauses_between(
     assert pauses == [0.5, 0.5]
 
 
+ENUMERATE = (
+    f"{TASK}: could not enumerate the org's repositories — no population, no audit"
+)
+
+
 @pytest.mark.parametrize(
-    ("repos", "cause"),
+    ("repos", "said"),
     [
-        pytest.param(None, None, id="unreadable"),
-        pytest.param([], None, id="empty"),
-        pytest.param([{"fork": False}], f"{OWNER} is not a string", id="unnamed"),
+        pytest.param(None, [ENUMERATE], id="unreadable"),
+        pytest.param(
+            [],
+            [
+                (
+                    f"{TASK}: the org listing named zero repositories — the walk"
+                    " is broken, not the org"
+                )
+            ],
+            id="empty",
+        ),
+        pytest.param(
+            [{"fork": False}],
+            [ENUMERATE, f"  {OWNER} is not a string"],
+            id="unnamed",
+        ),
     ],
 )
 def test_a_population_it_cannot_take_names_the_org(
-    walk: Walk, repos: list[dict[str, object]] | None, cause: str | None
+    walk: Walk, repos: list[dict[str, object]] | None, said: list[str]
 ) -> None:
-    """Each refusal of the org listing raises naming the org."""
+    """Each refusal of the org listing raises naming the org; its finding says why."""
     walk.org(repos)
     with pytest.raises(audit_drafts.BlindError) as blind:
         audit_drafts.population(OWNER)
-    assert str(blind.value) == OWNER
-    context = blind.value.__context__
-    decoder = None if isinstance(context, audit_drafts.BlindError) else context
-    assert (None if decoder is None else str(decoder)) == cause
+    assert (str(blind.value), blind.value.reason) == (OWNER, None)
+    _out, err = walk.capfd.readouterr()
+    assert err.splitlines()[-len(said) :] == said
 
 
 MOMENT = dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
