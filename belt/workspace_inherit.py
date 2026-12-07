@@ -34,7 +34,6 @@ its `[workspace.package]` unread.
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -51,8 +50,6 @@ from belt.decoded import (
     is_strings,
     load_toml,
 )
-
-CARGO = shutil.which("cargo") or "cargo"
 
 # The [workspace.package] keys cargo reports per package, and the field
 # each is reported under.
@@ -138,16 +135,14 @@ class Member:
     reported: dict[str, object]
 
 
-def read_member(package: object, where: str) -> Member:
+def read_member(raw: dict[str, object], where: str) -> Member:
     """Decode one package of cargo metadata into a member.
 
     Returns:
-        The member. A package that is not an object, or whose name or
-        manifest_path is not a string, is refused by `decoded`'s
-        readers, naming where.
+        The member. A package whose name or manifest_path is not a
+        string is refused by `decoded`'s readers, naming where.
 
     """
-    raw = as_object(package, where)
     return Member(
         name=as_str(raw.get("name"), f"{where}.name"),
         manifest_path=as_str(raw.get("manifest_path"), f"{where}.manifest_path"),
@@ -173,7 +168,7 @@ def workspace_package(root: Path) -> dict[str, object] | None:
     """
     manifest = root / "Cargo.toml"
     try:
-        doc = load_toml(manifest.read_text(encoding="utf-8"))
+        doc = load_toml(manifest.read_bytes())
         workspace = as_object(doc.get("workspace", {}), "workspace")
         return as_object(workspace.get("package", {}), "workspace.package")
     except (OSError, UndecodableError) as exc:
@@ -263,15 +258,16 @@ def explain(findings: list[Finding], root: Path) -> list[str]:
             f"      could take it: {', '.join(takers)}",
             f"      add `{key}.workspace = true`",
         ]
-    remedy = (
-        f"\n  Declared in {root}/Cargo.toml under [workspace.package].\n"
-        "  Inheritance is opt-in per member AND per key, so a key nobody takes\n"
-        "  reaches no consumer and no tool — release-lab's `rust-version` left\n"
-        "  clippy's incompatible_msrv with nothing to check against (#863).\n"
-        "  A key only SOME members want is fine and is not reported here; this\n"
-        "  is the one nobody wants."
-    )
-    return lines + [line.removeprefix("  ") for line in remedy.splitlines()]
+    return [
+        *lines,
+        "",
+        f"Declared in {root}/Cargo.toml under [workspace.package].",
+        "Inheritance is opt-in per member AND per key, so a key nobody takes",
+        "reaches no consumer and no tool — release-lab's `rust-version` left",
+        "clippy's incompatible_msrv with nothing to check against (#863).",
+        "A key only SOME members want is fine and is not reported here; this",
+        "is the one nobody wants.",
+    ]
 
 
 def metadata(document: object) -> tuple[Path, list[Member]]:
@@ -295,9 +291,10 @@ def metadata(document: object) -> tuple[Path, list[Member]]:
     packages = as_array(data.get("packages", []), "packages")
     for index, package in enumerate(packages):
         where = f"packages[{index}]"
-        package_id = as_object(package, where).get("id")
+        raw = as_object(package, where)
+        package_id = raw.get("id")
         if isinstance(package_id, str) and package_id in ids:
-            members.append(read_member(package, where))
+            members.append(read_member(raw, where))
     return root, members
 
 
@@ -368,14 +365,14 @@ def account(manifest: str) -> tuple[int, object]:
     """
     path = ["--manifest-path", manifest]
     done = subprocess.run(
-        [CARGO, "fetch", "--locked", *path], capture_output=True, text=True
+        ["cargo", "fetch", "--locked", *path], capture_output=True, text=True
     )
     if done.returncode != 0:
         said = done.stderr.strip().splitlines()
         writer.finding(manifest, "cargo fetch failed", said)
         return 1, None
     try:
-        return 0, cargo_workspace.workspace(CARGO, path)
+        return 0, cargo_workspace.workspace("cargo", path)
     except cargo_workspace.WorkspaceError:
         writer.finding(manifest, "cargo metadata failed")
         return 1, None
