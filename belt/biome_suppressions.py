@@ -157,10 +157,7 @@ def script_comments(text: str) -> list[Comment]:
     stack: list[int] = []
     regex_next = True
     i = 0
-    while token := _scanner(stack, regex_next=regex_next).match(
-        text,
-        i,  # pragma: no mutate -- matching from the start again only loops
-    ):
+    while token := _scanner(stack, regex_next=regex_next).match(text, i):
         i = token.end()
         match token.lastgroup:
             case "line" | "block" as body:
