@@ -135,6 +135,7 @@ class Forge:
 
     answers: dict[tuple[str, str], bytes] = field(default_factory=dict)
     refusals: dict[tuple[str, str], str] = field(default_factory=dict)
+    printed: dict[tuple[str, str], bytes] = field(default_factory=dict)
     calls: list[Call] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -190,6 +191,8 @@ class Forge:
         key = (call.method, call.endpoint)
         if key in self.refusals:
             return rb.Answer(1, b"", self.refusals[key])
+        if key in self.printed:
+            return rb.Answer(0, self.printed[key], "")
         if key in self.answers:
             body = self.answers[key]
             if "--slurp" in args:
@@ -207,6 +210,13 @@ class Forge:
         """Serve `body` as gh prints it for a call of `endpoint`."""
         self.refusals.pop((method, endpoint), None)
         self.answers[method, endpoint] = body
+
+    def print_whole(self, endpoint: str, body: bytes) -> None:
+        """Print `body` as gh's whole output for a GET of `endpoint`, pages and all.
+
+        A body `serve` holds is one page, which `--slurp` wraps in a list.
+        """
+        self.printed["GET", endpoint] = body
 
     def refuse(self, endpoint: str, said: str, method: str = "GET") -> None:
         """Fail a call of `endpoint` with gh's one line `said`."""
@@ -517,6 +527,17 @@ def test_a_listing_page_that_is_not_repositories_is_unreadable(
     assert done.status == 1
     assert done.err == (
         cannot_read("the org's repository listing", LISTING, reason)
+        + f"{TASK}: nothing was checked — the population is unreadable.\n"
+    )
+
+
+def test_a_listing_that_is_not_pages_is_unreadable(org: Org) -> None:
+    """Output that is not the list of pages `--slurp` prints is refused by name."""
+    org.forge.print_whole(LISTING, b"{}")
+    done = org.check()
+    assert done.status == 1
+    assert done.err == (
+        cannot_read("the org's repository listing", LISTING, "the pages is not a list")
         + f"{TASK}: nothing was checked — the population is unreadable.\n"
     )
 
@@ -1317,6 +1338,14 @@ def test_an_unparsable_packages_body_is_not_clean(
     """The org's packages served in a shape GitHub does not serve."""
     org.forge.answer(PACKAGES, body)
     drifted(org.check(), cannot_read("org packages", PACKAGES, reason))
+
+
+def test_packages_that_are_not_pages_are_not_clean(org: Org) -> None:
+    """Output that is not the list of pages `--slurp` prints is refused by name."""
+    org.forge.print_whole(PACKAGES, b"{}")
+    drifted(
+        org.check(), cannot_read("org packages", PACKAGES, "the pages is not a list")
+    )
 
 
 def test_packages_are_read_every_page_at_once(org: Org) -> None:

@@ -311,10 +311,7 @@ def listing() -> list[str] | None:
     def names(pages: object) -> list[str]:
         return [
             decoded.as_str(decoded.as_object(repo, "a repository").get("name"), "name")
-            for page in decoded.as_array(
-                pages,
-                "the pages",  # pragma: no mutate -- gh --slurp prints an array
-            )
+            for page in decoded.as_array(pages, "the pages")
             for repo in decoded.as_array(page, "a page")
         ]
 
@@ -1003,10 +1000,7 @@ class Check(Baseline):
 
         def packages(body: object) -> list[tuple[str, str, object]]:
             found: list[tuple[str, str, object]] = []
-            for page in decoded.as_array(
-                body,
-                "the pages",  # pragma: no mutate -- gh --slurp prints an array
-            ):
+            for page in decoded.as_array(body, "the pages"):
                 for raw_package in decoded.as_array(page, "a page"):
                     package = decoded.as_object(raw_package, "a package")
                     repository = package.get("repository")
