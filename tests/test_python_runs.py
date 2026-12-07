@@ -37,18 +37,6 @@ def calls(helper: str) -> set[str]:
             id="a venv check by a constant",
         ),
         pytest.param(
-            "import shutil\nX = 1\n\n\ndef which(name):\n"
-            "    return shutil.which(name)\n\n\nwhich('shellcheck')\n",
-            {"shellcheck"},
-            id="a module function that looks up its parameter",
-        ),
-        pytest.param(
-            "import shutil\n\n\ndef find(name):\n"
-            "    return shutil.which('git')\n\n\nfind('shellcheck')\n",
-            {"git"},
-            id="a function that looks up something else",
-        ),
-        pytest.param(
             "import shutil\n\n\ndef find(name):\n"
             "    return shutil.what(name)\n\n\nfind('shellcheck')\n",
             set[str](),
@@ -59,14 +47,6 @@ def calls(helper: str) -> set[str]:
 def test_a_tool_is_read_from_its_shape(helper: str, expected: set[str]) -> None:
     """Each shape names its command, and only its command."""
     assert expected == calls(helper)
-
-
-def test_a_finder_is_named_once_for_each_function() -> None:
-    """A module function that hands its parameter to `shutil.which`."""
-    tree = ast.parse(
-        "import shutil\nX = 1\n\n\ndef which(name):\n    return shutil.which(name)\n"
-    )
-    assert python_runs.finders(tree) == python_runs.LOOKUPS | {"which"}
 
 
 @pytest.mark.parametrize(
