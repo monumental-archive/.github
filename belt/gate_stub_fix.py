@@ -38,6 +38,8 @@ GROUP = "${{ github.workflow }}-${{ " + KEY + " }}"
 CANCEL = "${{ github.event_name == 'pull_request' }}"
 
 WANT_CANCEL = f"cancel-in-progress: {CANCEL}"
+# The concurrency keys a caller's block holds, in the order written.
+KEYS = ("group", "cancel-in-progress")
 
 # grep's [[:space:]] within one line, as the lint has always read it.
 BLANKS = " \t\r\f\v"
@@ -72,7 +74,7 @@ def bare(line: str) -> str:
         The line as compared.
 
     """
-    return re.sub(rf"{SPACE}+#.*", "", line.lstrip(BLANKS)).rstrip(BLANKS)
+    return re.sub(rf"{SPACE}+#.*", "", line.lstrip()).rstrip(BLANKS)
 
 
 def right(key: str, line: str) -> bool:
@@ -109,11 +111,14 @@ def fix(text: str) -> str | None:
     start = next((i for i, line in enumerate(lines) if BLOCK.match(line)), None)
     if start is None:
         return None
-    end = start + 1
-    while end < len(lines) and (
-        lines[end][:1] in {" ", "\t"} or not lines[end].strip()
-    ):
-        end += 1
+    end = next(
+        (
+            i
+            for i in range(start + 1, len(lines))
+            if lines[i][:1] not in {" ", "\t"} and lines[i].strip()
+        ),
+        len(lines),
+    )
     # The block's own line is not blank, so this stops there at the latest.
     while not lines[end - 1].strip():
         end -= 1
@@ -129,11 +134,7 @@ def fix(text: str) -> str | None:
         if not right(key, lines[i].removesuffix("\n")):
             comment = match["comment"] or ""
             lines[i] = f"{indent}{key}: {wanted(key)}{comment}\n"
-    missing = [
-        f"{indent}{key}: {wanted(key)}\n"
-        for key in ("group", "cancel-in-progress")
-        if key not in seen
-    ]
+    missing = [f"{indent}{key}: {wanted(key)}\n" for key in KEYS if key not in seen]
     if missing and not lines[end - 1].endswith("\n"):
         lines[end - 1] += "\n"
     lines[end:end] = missing

@@ -31,7 +31,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import audit_legs, findings, fuzz_corpus, fuzz_measure, fuzz_search, tracked
+from belt import (
+    audit_legs,
+    decoded,
+    findings,
+    fuzz_corpus,
+    fuzz_measure,
+    fuzz_search,
+    tracked,
+)
 
 TASK = "audit:fuzz"
 CRASH = re.compile(r"(crash|timeout|oom)-")
@@ -177,7 +185,7 @@ class Search:
         self.work = work
         self.secs = fuzz_search.budget()
         self.failed: list[str] = []
-        self.crashed: list[str] = []
+        self.crashed = 0
         self.env = os.environ | {"RUSTUP_TOOLCHAIN": nightly}
 
     def scratch(self, target: str, name: str) -> Path:
@@ -223,19 +231,19 @@ class Search:
         # A failed search that staged no crash is named by the closing finding.
         if status != 0 and not crashes:
             self.failed.append(target)
-        self.keep(target, len(crashes))
+        self.keep(target, crashes)
 
-    def crashes(self, target: str, artifacts: Path, before: list[str]) -> list[str]:
+    def crashes(self, target: str, artifacts: Path, before: list[str]) -> int:
         """Stage every crash libFuzzer wrote this run, each a finding (#2120).
 
         So the gate's replay is red on the pull request until it is fixed.
 
         Returns:
-            Each staged path.
+            How many were staged.
 
         """
-        staged: list[str] = []
-        log = self.scratch(target, "log").read_text()
+        staged = 0
+        log = decoded.load_text(self.scratch(target, "log").read_bytes())
         for name in listed(artifacts):
             if not CRASH.match(name) or name in before:
                 continue
@@ -243,7 +251,7 @@ class Search:
             if not fuzz_search.stage(artifacts / name, self.stage, path):
                 self.failed.append(f"{target}(stage)")
                 continue
-            staged.append(path)
+            staged += 1
             fuzz_search.crash(
                 fuzz_search.failure_lines_rust(log),
                 LACKING,
@@ -297,7 +305,7 @@ class Search:
             self.failed.append(f"{target}(measure)")
             return
         start, end, n = kept
-        last = fuzz_search.last_new_rust(log.read_text())
+        last = fuzz_search.last_new_rust(decoded.load_text(log.read_bytes()))
         fuzz_search.summary(
             f"- `{target}` ({leg}): corpus {start}% to {end}%, {n} input(s) kept,"
             f" {crashes} crash(es); {fuzz_search.timing(last, self.secs)}"

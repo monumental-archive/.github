@@ -293,6 +293,11 @@ def test_a_cancel_line_compares_without_its_comment(
             "  cancel-in-progress: true\n",
             id="another cancel",
         ),
+        pytest.param(
+            f"  cancel-in-progress: {gate_stub_fix.CANCEL}\n",
+            f"  cancel-in-progress: {gate_stub_fix.CANCEL}\N{NO-BREAK SPACE}\n",
+            id="a cancel ending in a no-break space, which is not a blank",
+        ),
     ],
 )
 def test_each_concurrency_line_is_held_alone(
@@ -335,7 +340,7 @@ def test_not_utf8_is_an_error(
     status = gate_stub.main([CANON, rel])
     _out, err = capfd.readouterr()
     assert status == gate_stub.EXIT_ERROR
-    assert err.startswith(f"lint:gate-stub: {rel}: cannot be read as UTF-8:"), err
+    assert err == f"lint:gate-stub: {rel}: not UTF-8: byte 4 cannot be decoded\n"
 
 
 def test_missing_file_is_an_error(
@@ -347,7 +352,9 @@ def test_missing_file_is_an_error(
     status = gate_stub.main([CANON, rel])
     _out, err = capfd.readouterr()
     assert status == gate_stub.EXIT_ERROR
-    assert err.startswith(f"lint:gate-stub: {rel}: cannot be read as UTF-8:"), err
+    assert err == (
+        f"lint:gate-stub: {rel}: [Errno 2] No such file or directory: '{rel}'\n"
+    )
 
 
 @pytest.mark.parametrize(
