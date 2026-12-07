@@ -150,17 +150,17 @@ def at_major(
     return run(argv, env)
 
 
-def installed_components(toolchain: str = "") -> list[str]:
+def installed_components(toolchain: str | None = None) -> list[str]:
     """List the rustup components a toolchain installed.
 
-    Empty: the repository's own pin; else the toolchain named (the
+    None: the repository's own pin; else the toolchain named (the
     declared nightly, say).
 
     Returns:
         One line per component; none when rustup is absent or fails.
 
     """
-    named: list[str] = ["--toolchain", toolchain] if toolchain else []
+    named = [] if toolchain is None else ["--toolchain", toolchain]
     try:
         done = subprocess.run(
             ["rustup", "component", "list", "--installed", *named],
