@@ -33,7 +33,8 @@ from belt import decoded, findings
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# grep's [[:space:]] within one line: lines split on "\n" alone, as grep's.
+# grep's [[:space:]] within one line. load_text reads a CRLF or a lone CR
+# as a newline, so a line holds no CR.
 SPACE = r"[ \t\r\f\v]"
 CALLED = re.compile(rf"^{SPACE}*workflow_call:")
 GRANT = re.compile(rf"^[^#]*id-token:{SPACE}*write")

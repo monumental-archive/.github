@@ -54,7 +54,7 @@ def read(path: Path) -> list[str] | None:
     """Read a file as UTF-8, strictly.
 
     Returns:
-        Its lines, split on the newline alone; None after the finding
+        Its lines, a CRLF or a lone CR read as a newline; None after the finding
         when it cannot be read or is not UTF-8.
 
     """

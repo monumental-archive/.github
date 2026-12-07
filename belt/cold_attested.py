@@ -42,7 +42,8 @@ from belt import decoded, findings
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# awk's [[:space:]] within one line: lines split on "\n" alone, as awk's.
+# awk's [[:space:]] within one line. load_text reads a CRLF or a lone CR
+# as a newline, so a line holds no CR.
 SPACE = r"[ \t\r\f\v]"
 BLANK = re.compile(rf"{SPACE}*")
 COMMENT = re.compile(rf"{SPACE}*#")
