@@ -227,6 +227,7 @@ def test_unterminated_input_ends_the_scan(text: str, want: object) -> None:
         pytest.param("return /'/; // c", [(1, " c")], id="a keyword takes a regex"),
         pytest.param("X = 1; // c", [(1, " c")], id="a capital is a word"),
         pytest.param("}", [], id="a lone close brace"),
+        pytest.param("{/'/; // c", [(1, " c")], id="a brace takes a regex"),
         pytest.param("'\\", [], id="an escape ends the text in a string"),
         pytest.param("/\\", [], id="an escape ends the text in a regex"),
         pytest.param("*/x//", [], id="a regex after a stray close"),

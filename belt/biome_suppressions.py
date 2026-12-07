@@ -42,7 +42,6 @@ from belt import findings as writer
 from belt.tracked import stdin_paths
 
 FORM = re.compile(r"biome-ignore-(?:all|start|end)(?![\w-])")
-WORD = re.compile(r"[\w$]+")
 SCRIPT = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"})
 JSON = frozenset({".json", ".jsonc"})
 CSS = frozenset({".css"})
@@ -84,10 +83,20 @@ _LINE = r"//(?P<line>[^\n]*)"
 _BLOCK = r"/\*(?P<block>[\s\S]*?)(?:\*/|\Z)"
 _DOUBLE = r'"(?:\\[\s\S]?|[^"\\\n])*"?'
 _SINGLE = r"'(?:\\[\s\S]?|[^'\\\n])*'?"
-LINE = re.compile(_LINE)
-BLOCK = re.compile(_BLOCK)
-STRING = re.compile(f"{_SINGLE}|{_DOUBLE}")
-REGEX = re.compile(r"/(?:\\[\s\S]?|\[(?:\\[\s\S]?|[^\]\\\n])*\]?|[^/\\\[\n])*/?")
+_REGEX = r"/(?:\\[\s\S]?|\[(?:\\[\s\S]?|[^\]\\\n])*\]?|[^/\\\[\n])*/?"
+# JavaScript is read one token at a time, by the scanner of the state
+# the lexer is in: a template literal's text, or code, where a `/`
+# opens a regex after an operator and divides after an operand (a
+# word that is not a keyword, a literal, `)`, `]` or `}`).
+_CODE_HEAD = (
+    rf"{_LINE}|{_BLOCK}|(?P<space>\s+)|(?P<string>{_SINGLE}|{_DOUBLE})|(?P<tick>`)"
+)
+_CODE_TAIL = r"(?P<word>[\w$]+)|(?P<brace>[{}])|(?P<closer>[)\]])|[\s\S]"
+AFTER_OPERATOR = re.compile(f"{_CODE_HEAD}|(?P<regex>{_REGEX})|{_CODE_TAIL}")
+AFTER_OPERAND = re.compile(f"{_CODE_HEAD}|{_CODE_TAIL}")
+TEMPLATE_TEXT = re.compile(
+    r"(?P<close>`)|(?P<open>\$\{)|(?P<text>(?:\\[\s\S]?|\$(?!\{)|[^`\\$])+)"
+)
 # JSON, CSS and GraphQL hold no state, so each is one scan, left to
 # right; a GraphQL block string is passed over whole.
 _HASH = r"#(?P<line>[^\n]*)"
@@ -109,25 +118,6 @@ def _line_at(text: str, i: int) -> int:
     return text.count("\n", 0, i) + 1  # pragma: no mutate -- None starts at 0 too
 
 
-def _template_text(text: str, i: int, stack: list[int]) -> int:
-    """Read one step of a template literal's text at `i`.
-
-    Returns:
-        The index after the step: an escape, the closing backtick
-        (popping the template), `${` (pushing its code), or one char.
-
-    """
-    if text[i] == "\\":
-        return i + 2  # pragma: no mutate -- going back only loops
-    if text[i] == "`":
-        stack.pop()
-        return i + 1
-    if text.startswith("${", i):
-        stack.append(0)
-        return i + 2
-    return i + 1
-
-
 def _brace(char: str, stack: list[int]) -> None:
     """Count a brace against the innermost `${…}`, if any is open."""
     if not stack:
@@ -140,30 +130,24 @@ def _brace(char: str, stack: list[int]) -> None:
         stack[-1] -= 1
 
 
-def _code(text: str, i: int, stack: list[int], *, regex_next: bool) -> tuple[int, bool]:
-    """Read the code token at `i`: a literal, a word or punctuation.
+def _scanner(stack: list[int], *, regex_next: bool) -> re.Pattern[str]:
+    """Choose the scanner of the state the lexer is in.
 
     Returns:
-        The index after it, and whether a `/` after it opens a regex.
+        TEMPLATE_TEXT inside a template literal's text, else the code
+        scanner for what a `/` does next.
 
     """
-    char = text[i]
-    if string := STRING.match(text, i):
-        return string.end(), False
-    if char == "`":
-        stack.append(TEMPLATE)
-        return i + 1, False
-    if regex_next and (literal := REGEX.match(text, i)):
-        return literal.end(), False
-    if word := WORD.match(text, i):
-        return word.end(), word.group(0) in OPERAND_BEFORE
-    if char in "{}":  # pragma: no mutate -- X is a word, read above
-        _brace(char, stack)
-    return i + 1, char not in ")]}"  # pragma: no mutate -- X is a word, read above
+    if stack and stack[-1] == TEMPLATE:
+        return TEMPLATE_TEXT
+    return AFTER_OPERATOR if regex_next else AFTER_OPERAND
 
 
 def script_comments(text: str) -> list[Comment]:
     """Find every comment in JavaScript or TypeScript source.
+
+    Every scanner's tokens are at least one character long, so the
+    scan ends where the text does.
 
     Returns:
         (line, text) for each comment, markers removed, in order.
@@ -173,16 +157,32 @@ def script_comments(text: str) -> list[Comment]:
     stack: list[int] = []
     regex_next = True
     i = 0
-    while i < len(text):
-        if stack and stack[-1] == TEMPLATE:
-            i = _template_text(text, i, stack)
-        elif comment := LINE.match(text, i) or BLOCK.match(text, i):
-            found.append((_line_at(text, i), comment[1]))
-            i = comment.end()
-        elif text[i].isspace():
-            i += 1
-        else:
-            i, regex_next = _code(text, i, stack, regex_next=regex_next)
+    while token := _scanner(stack, regex_next=regex_next).match(
+        text,
+        i,  # pragma: no mutate -- matching from the start again only loops
+    ):
+        i = token.end()
+        match token.lastgroup:
+            case "line" | "block" as body:
+                found.append((_line_at(text, token.start()), token[body]))
+            case "close":
+                stack.pop()
+            case "open":
+                stack.append(0)
+            case "tick":
+                stack.append(TEMPLATE)
+                regex_next = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
+            case "string" | "regex" | "closer":
+                regex_next = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
+            case "word":
+                regex_next = token[0] in OPERAND_BEFORE
+            case "brace":
+                _brace(token[0], stack)
+                regex_next = token[0] == "{"
+            case "space" | "text":
+                pass
+            case _:
+                regex_next = True
     return found
 
 
