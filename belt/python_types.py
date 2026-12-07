@@ -71,19 +71,18 @@ def pinned(belt: Path) -> str:
     return decoded.as_str(tools.get("pipx:mypy"), '[tools] "pipx:mypy"')
 
 
-def running() -> str:
+def running() -> str | None:
     """Ask the mypy on PATH for its version.
 
     Returns:
-        The version `mypy --version` names, or "" when it names none.
+        The version `mypy --version` names; None when it names none.
 
     """
     done = subprocess.run(["mypy", "--version"], capture_output=True, text=True)
     match done.stdout.split():
         case [_, version, *_] if done.returncode == 0:
             return version
-        case _:
-            return ""
+    return None
 
 
 def seams(files: list[str]) -> bool:
@@ -120,21 +119,19 @@ def check(cfg: Path, exe: str, files: list[str], roots: str) -> bool:
     out = done.stdout.rstrip("\n")
     if out:
         print(out, flush=True)
-    red = False
-    if f"{cfg}:" in out:
+    unloaded = f"{cfg}:" in out
+    if unloaded:
         findings.finding(
             "",
             f"mypy did not load {cfg} cleanly (above) — its defaults would be in force",
         )
-        red = True
     if done.returncode != 0:
         findings.finding(
             "",
             f"mypy exited {done.returncode}; findings above, fixed in the"
             " code, never by lowering a level",
         )
-        red = True
-    return red
+    return unloaded or done.returncode != 0
 
 
 def pinned_mypy(belt: Path) -> str | None:
@@ -159,7 +156,7 @@ def pinned_mypy(belt: Path) -> str | None:
             ["reinstall: mise install -f pipx:mypy"],
         )
         return None
-    return version
+    return pin
 
 
 def interpreters(task: str, files: list[str]) -> list[tuple[str, list[str]]] | None:
@@ -215,20 +212,19 @@ def main(argv: list[str]) -> int:
     # Every tracked Python source and stub, less a vendored tree: the
     # task file's guard lists the same, and skips clean when it is empty.
     files = selections.selected("python")
-    belt = Path(os.environ.get("ORG_BELT_DIR") or MISE)
-    version = pinned_mypy(belt)
+    version = pinned_mypy(MISE)
     if version is None:
         return 1
     runs = interpreters(task, files)
     if runs is None:
         return 1
     red = seams(files)
-    roots = import_roots(files, belt)
+    roots = import_roots(files, MISE)
     if roots is None:
         return 1
     for exe, population in runs:
         if population:
-            red = check(belt / "mypy.ini", exe, population, roots) or red
+            red = check(MISE / "mypy.ini", exe, population, roots) or red
     if red:
         return 1
     print(f"{task}: {len(files)} file(s) clean under mypy {version}")

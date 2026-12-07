@@ -28,6 +28,7 @@ code and as data is the table here and nothing else.
 
 import argparse
 import dataclasses
+import itertools
 import os
 import pathlib
 import re
@@ -209,7 +210,6 @@ def git(repo: pathlib.Path, *args: str) -> str:
     proc = subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
-        text=True,
         errors="replace",
     )
     if proc.returncode != 0:
@@ -282,17 +282,22 @@ def normalise_pin_line(line: str) -> str:
 def is_pin_only(patch: str) -> bool:
     """Decide whether a patch's lines differ only in pins.
 
+    The patch is read by position, as git prints it: everything before
+    the first `@@` is the header, and after it a line is a hunk header
+    (`@@`), removed text (`-`), added text (`+`) or neither. A removed
+    or added line that itself starts `--` or `++` (an SQL, Lua or
+    Haskell comment) is text, never a header (#2582).
+
     Returns:
         True when the removed and added lines are the same multiset
         once hashes, dates and versions are blanked; False for a patch
-        that only adds or only removes.
+        that only adds or only removes, or that has no hunk.
 
     """
     removed: list[str] = []
     added: list[str] = []
-    for line in patch.splitlines():
-        if line.startswith(("---", "+++")):
-            continue
+    lines = patch.splitlines()
+    for line in itertools.dropwhile(lambda line: not line.startswith("@@"), lines):
         if line.startswith("-"):
             removed.append(normalise_pin_line(line[1:]))
         elif line.startswith("+"):

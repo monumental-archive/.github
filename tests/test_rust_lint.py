@@ -184,7 +184,7 @@ def lint(
             (bindir / name).write_text(text)
             (bindir / name).chmod(0o755)
         log = tmp_path / "clippy.log"
-        environ = env(tmp_path / "home", ORG_BELT_DIR=str(BELT))
+        environ = env(tmp_path / "home")
         subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
         subprocess.run(["git", "add", "."], cwd=tree, env=environ, check=True)
         environ["PATH"] = f"{bindir}{os.pathsep}{environ['PATH']}"
@@ -671,7 +671,8 @@ class Planted:
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, **stub: str) -> None:
         """Stand in the tree from the planted belt, the row's stubs set."""
-        for name, value in (self.env | {"ORG_BELT_DIR": str(self.belt)} | stub).items():
+        monkeypatch.setattr(rust_lint, "MISE", self.belt)
+        for name, value in (self.env | stub).items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)
 
@@ -1889,6 +1890,66 @@ def test_every_clippy_call_reads_the_belts_clippy_toml(
     calls = planted_state.conf()
     assert calls
     assert calls == [str(planted_state.belt)] * len(calls)
+
+
+@pytest.mark.parametrize("mode", ["lint", "fix"])
+def test_the_variable_is_not_read(
+    mode: str,
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The belt is the package's own tree, whatever ORG_BELT_DIR names (#2650).
+
+    Both variables name an empty directory; clippy and rustfmt are
+    handed the belt the row planted.
+    """
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    planted_state.enter(monkeypatch, ORG_BELT_DIR=str(empty), ORG_CANON_DIR=str(empty))
+    status = rust_lint.main([mode])
+    assert status == 0, capfd.readouterr().err
+    assert set(planted_state.conf()) == {str(planted_state.belt)}
+    fmt = [line for line in planted_state.logged() if line.startswith("cargo fmt ")]
+    assert fmt
+    assert all(f"--config-path {planted_state.belt}/rustfmt.toml" in f for f in fmt)
+
+
+# Each step's own status, where the task's status cannot tell it: a
+# step after it reds the task for the same cause.
+def test_preflight_is_red_for_a_missing_clippy_alone(
+    planted_state: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With cargo and no clippy, 1, though lint_root reds the task as well."""
+    planted_state.enter(monkeypatch)
+    assert rust_lint.preflight(["rustfmt-host"]) == 1
+
+
+def test_checks_before_clippy_pass_clean_as_zero(
+    planted_state: Planted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every check passes: the status is 0."""
+    planted_state.enter(monkeypatch)
+    installed = ["clippy-host", "rustfmt-host"]
+    assert rust_lint.checks_before_clippy(installed, ["Cargo.toml"]) == 0
+
+
+def test_a_root_with_no_rustfmt_is_not_red_for_its_format(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No rustfmt: the format is not checked, and the clean root is 0.
+
+    The missing component is checks_before_clippy's finding, not the
+    root's.
+    """
+    planted_state.enter(monkeypatch)
+    rooted = rust_lint.lint_root("Cargo.toml", ["-D", "warnings"], ["clippy-host"])
+    assert rooted == (0, [])
+    assert "cargo fmt" not in "\n".join(planted_state.logged())
+    assert "formatting clean" not in capfd.readouterr().out
 
 
 def test_only_rust_sources_are_read_as_rust(

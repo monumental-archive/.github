@@ -369,20 +369,21 @@ def test_empty_commit_is_listed(repo_case: RepoCase) -> None:
 
 
 def test_unknown_path_is_listed(repo_case: RepoCase) -> None:
-    """A path no rule places, and nothing else, is unclassifiable."""
+    """Paths no rule places, and nothing else, are unclassifiable, each named."""
     repo_case.repo.commit(
-        "fix: the mystery", {"bin/frobnicate": "?\n", "NOTES.md": "n\n"}
+        "fix: the mystery",
+        {"bin/frobnicate": "?\n", "bin/twiddle": "?\n", "NOTES.md": "n\n"},
     )
     assert repo_case.repo.verdicts()["fix: the mystery"] == (
         rc.UNCLASSIFIABLE,
-        "no rule places bin/frobnicate",
+        "no rule places bin/frobnicate, bin/twiddle",
     )
 
 
 def test_unknown_beside_code_is_no_test(repo_case: RepoCase) -> None:
-    """Code is enough to say "no test"; the unknown path does not hide it."""
-    repo_case.repo.commit("fix: both", {"bin/frobnicate": "?\n", "a.py": "x = 1\n"})
-    repo_case.assert_class("fix: both", rc.NO_TEST)
+    """Code is enough to say "no test"; an unknown path ahead of it hides nothing."""
+    repo_case.repo.commit("fix: both", {"bin/frobnicate": "?\n", "src/a.py": "x = 1\n"})
+    assert repo_case.repo.verdicts()["fix: both"] == (rc.NO_TEST, "src/a.py")
 
 
 @pytest.mark.usefixtures("repo_case")
@@ -531,8 +532,78 @@ def test_a_name_or_suffix_places_a_path(
 @pytest.mark.usefixtures("repo_case")
 def test_a_changed_first_character_is_not_a_pin() -> None:
     """Only the diff marker is cut from a line; the line is compared whole."""
-    assert not rc.is_pin_only("-xa = 1\n+a = 1\n")
-    assert not rc.is_pin_only("-a = 1\n+xa = 1\n")
+    assert not rc.is_pin_only("@@ -1 +1 @@\n-xa = 1\n+a = 1\n")
+    assert not rc.is_pin_only("@@ -1 +1 @@\n-a = 1\n+xa = 1\n")
+
+
+# A patch is read by position (#2582): its headers come once, before the
+# first `@@`, and every line after it is a hunk's.
+PATCH_HEADER = "diff --git a/a.sql b/a.sql\n--- a/a.sql\n+++ b/a.sql\n"
+
+
+@pytest.mark.usefixtures("repo_case")
+def test_a_pin_moved_in_a_dash_comment_is_pin_only() -> None:
+    """A removed `-- pinned` line reads `---` in the patch, and is text.
+
+    Before #2582 both lines were dropped as headers, and the patch was
+    neither pin-only nor anything.
+    """
+    hunk = (
+        "@@ -1,2 +1,2 @@\n"
+        " select 1;\n"
+        "--- pinned postgres 16.1\n"
+        "+-- pinned postgres 16.2\n"
+    )
+    assert rc.is_pin_only(PATCH_HEADER + hunk)
+
+
+@pytest.mark.usefixtures("repo_case")
+def test_a_pin_moved_in_a_plus_line_is_pin_only() -> None:
+    """The `++` twin: removed and added text that starts `++`."""
+    hunk = "@@ -1 +1 @@\n-++ pinned 1.2.3\n+++ pinned 1.2.4\n"
+    assert rc.is_pin_only(PATCH_HEADER + hunk)
+
+
+@pytest.mark.usefixtures("repo_case")
+def test_a_patch_with_no_hunk_is_not_pin_only() -> None:
+    """Headers alone: nothing removed or added."""
+    assert not rc.is_pin_only(PATCH_HEADER)
+
+
+def test_a_pin_in_a_dash_comment_is_not_a_code_fix(repo_case: RepoCase) -> None:
+    """The probe #2582 ran: an SQL file whose pin moves inside `--`."""
+    repo_case.repo.commit(
+        "feat: sql", {"a.sql": "select 1;\n-- pinned postgres 16.1\n"}
+    )
+    repo_case.repo.commit(
+        "fix: move the pin", {"a.sql": "select 1;\n-- pinned postgres 16.2\n"}
+    )
+    assert repo_case.repo.verdicts()["fix: move the pin"] == (
+        rc.NOT_CODE,
+        "docs, lockfiles, data or pins only",
+    )
+
+
+def test_a_merge_is_judged_on_its_diff_against_the_first_parent(
+    repo_case: RepoCase,
+) -> None:
+    """A fix-typed merge that only moves a pin is not code.
+
+    git prints no patch for a merge diffed against nothing, so the base
+    is named.
+    """
+    repo_case.repo.commit("ci: add", {"wf.yml": "a: v1.0.0\n"})
+    repo_case.repo.git("switch", "--quiet", "-c", "topic")
+    repo_case.repo.commit("ci: bump", {"wf.yml": "a: v1.1.0\n"})
+    repo_case.repo.git("switch", "--quiet", "main")
+    repo_case.repo.commit("chore: elsewhere", {"other.md": "o\n"})
+    repo_case.repo.git(
+        "merge", "--quiet", "--no-ff", "-m", "fix: merge the bump", "topic"
+    )
+    assert repo_case.repo.verdicts()["fix: merge the bump"] == (
+        rc.NOT_CODE,
+        "docs, lockfiles, data or pins only",
+    )
 
 
 def test_a_pin_bump_is_judged_on_its_own_diff(repo_case: RepoCase) -> None:

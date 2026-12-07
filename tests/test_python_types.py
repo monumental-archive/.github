@@ -1,14 +1,15 @@
 """lint:python-types runs mypy on the belt's terms (#1604).
 
 Each row plants a git tree and a belt directory (the canon's `mise/`
-and `belt/`, linked), then calls `belt python-types` in this process
-from the tree. The STUB rows put a `mypy` on PATH that records its
-arguments and prints and exits as the row says: they hold the
-command's wiring, which mypy cannot see. The REAL rows run the belt's
-pinned mypy over planted files, for what the delivered config makes
-mypy refuse; they run where that mypy is installed and skip where the
-gate disables it: a tree with no tracked `.py` or `.pyi`, by its
-gate-tools row. Two rows run the task's own file, as mise does.
+and `belt/`, linked), names it the command's `MISE`, then calls `belt
+python-types` in this process from the tree. The STUB rows put a
+`mypy` on PATH that records its arguments and prints and exits as the
+row says: they hold the command's wiring, which mypy cannot see. The
+REAL rows run the belt's pinned mypy over planted files, for what the
+delivered config makes mypy refuse; they run where that mypy is
+installed and skip where the gate disables it: a tree with no tracked
+`.py` or `.pyi`, by its gate-tools row. Two rows run the task's own
+file, as mise does, on the tracked belt.
 """
 
 import os
@@ -147,7 +148,7 @@ class Typed(Protocol):
 
 @dataclass(frozen=True)
 class Planted:
-    """A planted tree, its belt, and what a run's environment adds."""
+    """A planted tree, the belt a run reads, and what its environment adds."""
 
     tree: Path
     belt: Path
@@ -159,16 +160,15 @@ def plant(
     root: Path,
     files: dict[str, str],
     *,
-    belt: support.Belt,
+    belt: Path,
     env: support.Env,
     **options: Unpack[Running],
 ) -> Planted:
-    """Plant a tracked tree and a belt under `root`.
+    """Plant a tracked tree under `root`, for a run that reads `belt`.
 
-    `files` are written and tracked. The belt is the whole one, less
-    the files `missing` names. With `bare`, PATH is one empty directory.
-    With `stub`, a stub mypy leads PATH and
-    `stub` is its environment; without, PATH is the suite's.
+    `files` are written and tracked. With `bare`, PATH is one empty
+    directory. With `stub`, a stub mypy leads PATH and `stub` is its
+    environment; without, PATH is the suite's.
 
     Returns:
         The tree, the belt, the stub's log, and the overrides a run's
@@ -180,10 +180,7 @@ def plant(
     for name, text in files.items():
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(text)
-    belt_dir = belt(root / "belt")
-    for name in options.get("missing", ()):
-        (belt_dir / name).unlink()
-    overrides = {"ORG_BELT_DIR": str(belt_dir), "ORG_PYTHON": sys.executable}
+    overrides = {"ORG_PYTHON": sys.executable}
     environ = env(**overrides)
     subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
     subprocess.run(["git", "add", "-A"], cwd=tree, env=environ, check=True)
@@ -203,7 +200,7 @@ def plant(
             "RUN_END": RUN_END,
             **stub,
         }
-    return Planted(tree, belt_dir, log, overrides)
+    return Planted(tree, belt, log, overrides)
 
 
 def ran(planted: Planted, returncode: int, stdout: str, stderr: str) -> Run:
@@ -239,8 +236,10 @@ def typed(
 ) -> Typed:
     """Give a row the command, called in process from a planted tree.
 
-    The pytest environment is the suite's own interpreter, which runs in
-    it; with `refused`, it is refused, its words printed.
+    The belt the command reads is a planted one, the whole belt less
+    the files `missing` names. The pytest environment is the suite's
+    own interpreter, which runs in it; with `refused`, it is refused,
+    its words printed.
 
     Returns:
         The runner: `typed(files, stub={...})`.
@@ -255,7 +254,11 @@ def typed(
             return sys.executable
 
         monkeypatch.setattr(pytest_env, "python", python)
-        planted = plant(tmp_path, files, belt=belt, env=env, **options)
+        belt_dir = belt(tmp_path / "belt")
+        for name in options.get("missing", ()):
+            (belt_dir / name).unlink()
+        monkeypatch.setattr(python_types, "MISE", belt_dir)
+        planted = plant(tmp_path, files, belt=belt_dir, env=env, **options)
         for name, value in planted.overrides.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(planted.tree)
@@ -269,24 +272,23 @@ def typed(
 def run_task(
     files: dict[str, str],
     *,
-    belt: support.Belt,
     env: support.Env,
     task_run: support.TaskRunner,
     tmp_path: Path,
     **options: Unpack[Running],
 ) -> Run:
-    """Run the task's own file in a planted tree, as mise does.
+    """Run the task's own file in a planted tree, as mise does, on the tracked belt.
 
     Returns:
         The run's exit status, output and the stub's arguments.
 
     """
-    planted = plant(tmp_path, files, belt=belt, env=env, **options)
+    planted = plant(tmp_path, files, belt=BELT, env=env, **options)
     as_mise = task_run(TASK)
     done = subprocess.run(
         as_mise.argv,
         cwd=planted.tree,
-        env=env(**planted.overrides) | as_mise.env,
+        env=env(**planted.overrides, ORG_BELT_DIR=str(BELT)) | as_mise.env,
         capture_output=True,
         text=True,
     )
@@ -298,7 +300,6 @@ CLEAN = {"a.py": "X: int = 1\n"}
 
 # The task's own file, as mise runs it: the one belt start.
 def test_the_task_file_skips_no_python_clean(
-    belt: support.Belt,
     env: support.Env,
     task_run: support.TaskRunner,
     tmp_path: Path,
@@ -307,7 +308,6 @@ def test_the_task_file_skips_no_python_clean(
     done = run_task(
         {"README.md": "x\n"},
         stub={},
-        belt=belt,
         env=env,
         task_run=task_run,
         tmp_path=tmp_path,
@@ -318,7 +318,6 @@ def test_the_task_file_skips_no_python_clean(
 
 
 def test_the_task_file_passes_the_belt_config(
-    belt: support.Belt,
     env: support.Env,
     task_run: support.TaskRunner,
     tmp_path: Path,
@@ -327,7 +326,6 @@ def test_the_task_file_passes_the_belt_config(
     done = run_task(
         {**CLEAN, "mypy.ini": "[mypy]\nignore_errors = True\n"},
         stub={},
-        belt=belt,
         env=env,
         task_run=task_run,
         tmp_path=tmp_path,
@@ -432,6 +430,24 @@ def test_the_belt_config_is_the_one_passed(typed: Typed) -> None:
     assert args[:2] == ["--config-file", "<belt>/mypy.ini"]
     assert args[4:] == ["a.py"]
     assert f"{LABEL}: 1 file(s) clean under mypy {pinned()}\n" == done.stdout
+
+
+def test_the_variable_is_not_read(
+    typed: Typed, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The belt is the package's own tree, whatever ORG_BELT_DIR names (#2650).
+
+    Both variables name an empty directory; the command reads the belt
+    the row planted, its pin and its mypy.ini.
+    """
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
+    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
+    done = typed(CLEAN, stub={})
+    assert (done.returncode, done.stderr) == (0, "")
+    [args] = done.runs
+    assert args[:2] == ["--config-file", "<belt>/mypy.ini"]
 
 
 def test_a_finding_is_red(typed: Typed) -> None:

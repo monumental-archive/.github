@@ -884,6 +884,41 @@ def test_the_token_reaches_origin_beside_the_callers_config(
     assert set(Origin.seen) == {(authorization, "kept")}
 
 
+def test_the_step_fetches_with_the_job_s_token(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The step hands ORG_QUEUE_TOKEN to the fetch, as ci.yml sets it.
+
+    A checkout holding the group, and an origin that holds nothing: the
+    fetch is refused, and what origin was sent is the answer.
+    """
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    git(checkout, "init", "-q", env=env)
+    git(checkout, "commit", "-q", "--allow-empty", "-m", "base", env=env)
+    base = git(checkout, "rev-parse", "HEAD", env=env)
+    Origin.seen.clear()
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin) as origin:
+        threading.Thread(target=origin.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{origin.server_port}/repo.git"
+        git(checkout, "remote", "add", "origin", url, env=env)
+        as_the_step(
+            monkeypatch,
+            checkout,
+            Queued(queue_ref(NUMBER, base), base, base),
+            env=env,
+        )
+        status = queue_head.main([])
+        origin.shutdown()
+    assert status == 1, capfd.readouterr().err
+    basic = base64.b64encode(b"x-access-token:not-a-real-token").decode()
+    assert Origin.seen
+    assert {authorization for authorization, _ in Origin.seen} == {f"basic {basic}"}
+
+
 def test_help_names_the_command_and_what_it_does(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
