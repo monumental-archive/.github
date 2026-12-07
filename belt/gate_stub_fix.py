@@ -21,7 +21,7 @@ The wanted text, and the reading of a line (which workflow is a caller,
 which concurrency line is already right), are this module's, and
 lint:gate-stub imports them: the fixer sees each line exactly as its
 lint does, so what it leaves is what the lint reports (#2496). The rows
-in tests/test_gate_stub.py run this helper and then the lint on its
+in tests/test_gate_stub_fix.py run this helper and then the lint on its
 output.
 """
 
@@ -29,6 +29,7 @@ import argparse
 import re
 from pathlib import Path
 
+from belt import decoded
 from belt.arguments import repository
 
 NAME = "fix:gate-stub"
@@ -167,7 +168,7 @@ def main(argv: list[str]) -> int:
     )
     refused = []
     for path in map(Path, args.files):
-        text = path.read_text()
+        text = decoded.load_text(path.read_bytes())
         if not caller(text.split("\n"), args.canon):
             continue
         new = fix(text)
