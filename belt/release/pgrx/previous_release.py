@@ -47,13 +47,11 @@ directory's file names and the version (`parse_listing`, `graph_of`,
         predecessor or it shipped no tarball of this cell: the
         fresh-install smokes are then the whole story.
 
-    belt previous-release predecessor --repo R --version V --control FILE
-        Print the predecessor of the extension FILE declares as
-        `VERSION<TAB>TAG`, or nothing on a first publish.
-
 The derivation calls `graph_targets` and `write_record` in process: the
 union of the extensions' graph targets, and its one forge walk, which
 writes the installability record (#825) and answers each predecessor.
+The mint guard calls `listing`, `control_parts`, `upgrade_graph` and
+`predecessor` in process.
 
 The repository is always the workflow's own `GITHUB_REPOSITORY`, passed
 in; nothing here names one.
@@ -62,7 +60,6 @@ in; nothing here names one.
 import argparse
 import datetime as dt
 import re
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -73,9 +70,6 @@ from belt import archives, findings, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
-
-# The runner's own, resolved on PATH once.
-GH = shutil.which("gh") or "gh"
 
 # One listing of every non-draft release's assets, a line per asset. The
 # filter only maps, never aggregates: `--paginate` runs it over each page
@@ -135,7 +129,7 @@ def version_key(version: str) -> tuple[int, ...]:
         1.3.0 is not lower than it and 1.2.x is.
 
     """
-    core = version.split("+", 1)[0].split("-", 1)[0]
+    core = re.sub(r"[-+].*", "", version)
     return tuple(int(part) for part in core.split("."))
 
 
@@ -226,11 +220,9 @@ def listing(repo: str) -> tuple[int, list[tuple[str, str]]]:
 
     """
     result = subprocess.run(
-        [GH, "api", f"repos/{repo}/releases", "--paginate", "--jq", LISTING_JQ],
-        stdin=subprocess.DEVNULL,
+        ["gh", "api", f"repos/{repo}/releases", "--paginate", "--jq", LISTING_JQ],
         stdout=subprocess.PIPE,
         text=True,
-        check=False,
     )
     return result.returncode, parse_listing(result.stdout)
 
@@ -239,16 +231,12 @@ def parse_listing(text: str) -> list[tuple[str, str]]:
     """Read the listing's lines, `TAG<TAB>ASSET` each.
 
     Returns:
-        `(tag, asset)` per line that has a tab; any other line is not an
-        asset and is passed over.
+        `(tag, asset)` per line that has a tab, split at its first; any
+        other line is not an asset and is passed over.
 
     """
-    rows = []
-    for line in text.splitlines():
-        tag, sep, asset = line.partition("\t")
-        if sep:
-            rows.append((tag, asset))
-    return rows
+    lines = (line.partition("\t") for line in text.splitlines())
+    return [(tag, asset) for tag, sep, asset in lines if sep]
 
 
 def extension_name(crate_dir: str) -> str:
@@ -258,7 +246,7 @@ def extension_name(crate_dir: str) -> str:
         What `basename DIR | tr - _` printed.
 
     """
-    return crate_dir.rstrip("/").rsplit("/", 1)[-1].replace("-", "_")
+    return Path(crate_dir).name.replace("-", "_")
 
 
 class Verdict(NamedTuple):
@@ -336,7 +324,6 @@ class Args(argparse.Namespace):
     arch: str
     tarball: str
     dest: str
-    control: str
 
 
 def wanted(
@@ -385,7 +372,7 @@ def fetch(args: Args) -> int:
     prev, asset = cell
     download = subprocess.run(
         [
-            GH,
+            "gh",
             "release",
             "download",
             prev.tag,
@@ -397,7 +384,6 @@ def fetch(args: Args) -> int:
             args.tarball,
         ],
         stderr=subprocess.DEVNULL,
-        check=False,
     )
     if download.returncode != 0:
         workflow_command.notice(
@@ -405,7 +391,6 @@ def fetch(args: Args) -> int:
             stream=sys.stderr,
         )
         return 0
-    Path(args.dest).mkdir(parents=True, exist_ok=True)
     try:
         archives.extract(Path(args.tarball), Path(args.dest))
     except tarfile.TarError as error:
@@ -424,23 +409,6 @@ def control_parts(control: str) -> tuple[Path, str]:
     """
     path = Path(control)
     return path.parent / "sql", path.name.removesuffix(".control")
-
-
-def answer(args: Args) -> int:
-    """Print the predecessor of the extension a control file declares.
-
-    Returns:
-        0, or `gh`'s status where the listing failed.
-
-    """
-    status, rows = listing(args.repo)
-    if status != 0:
-        return status
-    sql_dir, name = control_parts(args.control)
-    prev = predecessor(rows, upgrade_graph(sql_dir, name), name, args.version)
-    if prev is not None:
-        print(f"{prev.version}\t{prev.tag}")
-    return 0
 
 
 def write_record(
@@ -470,7 +438,7 @@ def write_record(
         provenance=f"v{version}",
     )
     body = "\n".join(lines[name] for name in sorted(lines)) + "\n"
-    Path(out).write_text(header + body, encoding="utf-8")
+    Path(out).write_text(header + body)
     return answers
 
 
@@ -503,19 +471,16 @@ def main(argv: list[str]) -> int:
     """
     parser = argparse.ArgumentParser(prog="belt previous-release")
     sub = parser.add_subparsers(dest="mode", required=True)
-    for mode in ("guard", "fetch", "predecessor"):
-        p = sub.add_parser(mode)
-        p.add_argument("--repo", required=True)
-        p.add_argument("--version", required=True)
-        if mode in {"guard", "fetch"}:
-            p.add_argument("--crate-dir", required=True)
-        if mode == "fetch":
-            for flag in ("--pg", "--arch", "--tarball", "--dest"):
-                p.add_argument(flag, required=True)
-        if mode == "predecessor":
-            p.add_argument("--control", required=True)
-    args = parser.parse_args(argv, namespace=Args())
-    modes = {"fetch": fetch, "predecessor": answer}
+    fetching = sub.add_parser("fetch")
+    for mode in (sub.add_parser("guard"), fetching):
+        for flag in ("--repo", "--version", "--crate-dir"):
+            mode.add_argument(flag, required=True)
+    for flag in ("--pg", "--arch", "--tarball", "--dest"):
+        fetching.add_argument(flag, required=True)
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     if args.mode == "guard":
         return guard(args.repo, args.version, args.crate_dir)
-    return modes[args.mode](args)
+    return fetch(args)
