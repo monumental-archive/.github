@@ -13,6 +13,7 @@ scored on exit alone can pass for the wrong reason.
 """
 
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -37,8 +38,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 BELT = support.MISE
-BASH = support.tool("bash")
-GIT = support.tool("git")
 TASK = "lint:vex-one-per-merge"
 SENTENCE = vex_one_per_merge.SENTENCE
 A = "security/vex/RUSTSEC-0000-0001.openvex.json"
@@ -66,7 +65,7 @@ class Tree:
 
         """
         return subprocess.run(
-            [GIT, *args],
+            ["git", *args],
             cwd=self.dir,
             env=self.env,
             capture_output=True,
@@ -79,8 +78,8 @@ class Tree:
         for name in names:
             path = self.dir / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            old = path.read_text(encoding="utf-8") if path.exists() else ""
-            path.write_text(old + "x\n", encoding="utf-8")
+            old = path.read_text() if path.exists() else ""
+            path.write_text(old + "x\n")
         self.git("add", "-A", "--", *names)
         if remove:
             self.git("rm", "-q", "--", *remove)
@@ -222,6 +221,25 @@ def test_a_merge_commit_reads_its_second_parent(
     assert f"  {C}\n" in err
 
 
+def test_a_merge_onto_a_newer_main_judges_the_branch_alone(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The merge's first parent is past origin/main: its decision is not counted.
+
+    Read from HEAD, the range would hold main's new decision and the
+    branch's, two, and red a branch that changed one.
+    """
+    tree.commit(B)
+    tree.git("switch", "-q", "--detach", "origin/main")
+    tree.commit(C)
+    tree.git("merge", "-q", "--no-ff", "-m", "merge", "feature")
+    tree.enter(monkeypatch, tree.task_env(""))
+    status = vex_one_per_merge.main([])
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out == f"{TASK}: 1 VEX decision(s) changed ahead of origin/main\n"
+
+
 def test_the_default_branch_itself_skips_by_name(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -275,8 +293,35 @@ def test_no_origin_main_skips_by_name(
     tree.enter(monkeypatch, tree.task_env(""))
     status = vex_one_per_merge.main([])
     out, err = capfd.readouterr()
-    assert status == 0, err
-    assert f"{TASK}: no origin/main, skipped" in out
+    assert (status, err) == (0, "")
+    assert out == f"{TASK}: no origin/main, skipped\n"
+
+
+def test_a_git_that_fails_ends_the_task(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A range git cannot read raises; it is never read as no decisions."""
+    tree.enter(monkeypatch, tree.task_env(""))
+    with pytest.raises(subprocess.CalledProcessError):
+        vex_one_per_merge.changed("origin/main...no-such-branch")
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        vex_one_per_merge.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt vex-one-per-merge [-h]",
+        "",
+        "Refuse a pull request that changes more than one VEX decision (#1603).",
+    ]
 
 
 # A tree that keeps no decisions has nothing to judge.

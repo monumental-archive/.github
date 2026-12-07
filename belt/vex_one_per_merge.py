@@ -36,12 +36,10 @@ Exits 0 at most one changed, 1 more than one.
 
 import argparse
 import os
-import shutil
 import subprocess
 
 from belt import findings, tracked
 
-GIT = shutil.which("git") or "git"
 DECISIONS = "security/vex/*.openvex.json"
 BASE = "origin/main"
 NAME = "lint:vex-one-per-merge"
@@ -62,8 +60,22 @@ def git(*args: str) -> str:
 
     """
     return subprocess.run(
-        [GIT, *args], capture_output=True, text=True, check=True
+        ["git", *args], capture_output=True, text=True, check=True
     ).stdout
+
+
+def is_commit(revision: str) -> bool:
+    """Say whether the revision names a commit in this repository.
+
+    Returns:
+        True for a commit git holds; False for any other name, the
+        empty one included.
+
+    """
+    found = subprocess.run(
+        ["git", "cat-file", "-e", f"{revision}^{{commit}}"], capture_output=True
+    )
+    return found.returncode == 0
 
 
 def changed(revisions: str) -> list[str]:
@@ -82,7 +94,7 @@ def changed(revisions: str) -> list[str]:
         "--no-renames",
         "--diff-filter=AM",
         revisions,
-        "--",
+        "--",  # pragma: no mutate -- git reads an argument holding a glob as a pathspec, so DECISIONS is one with or without the separator
         DECISIONS,
     ).split()
 
@@ -114,12 +126,7 @@ def count() -> int:
             " holds the entries queued ahead of it, skipped"
         )
         return 0
-    known = subprocess.run(
-        [GIT, "rev-parse", "--verify", "-q", f"{BASE}^{{commit}}"],
-        capture_output=True,
-        check=False,
-    )
-    if known.returncode != 0:
+    if not is_commit(BASE):
         print(f"{NAME}: no {BASE}, skipped")
         return 0
     head = tip()

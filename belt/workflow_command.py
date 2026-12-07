@@ -19,7 +19,6 @@ Every belt module reaches it the one way, `from belt import
 workflow_command` (#2177).
 """
 
-import sys
 from typing import TextIO
 
 # The runner's own escapes, in the order it reverses them: `%` first,
@@ -77,7 +76,7 @@ def render(
 
 def _emit(text: str, stream: TextIO | None) -> None:
     """Print one rendered command, flushed, to the stream (stdout by default)."""
-    print(text, file=sys.stdout if stream is None else stream, flush=True)
+    print(text, file=stream, flush=True)
 
 
 def error(

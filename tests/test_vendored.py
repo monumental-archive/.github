@@ -125,7 +125,7 @@ class Tree:
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             if isinstance(body, str):
-                path.write_text(body, encoding="utf-8")
+                path.write_text(body)
             else:
                 path.write_bytes(body)
         self.track(self.root)
@@ -186,7 +186,7 @@ def test_an_untracked_vendor_tree_skips_clean(
     """Tracked files only: a vendor/ git does not hold is not ours to ask."""
     tree.plant({"README.md": "ours\n"})
     (tree.root / "vendor").mkdir()
-    (tree.root / "vendor" / "stray.md").write_text("untracked\n", encoding="utf-8")
+    (tree.root / "vendor" / "stray.md").write_text("untracked\n")
     same(lint(capfd), (0, SKIPPED, []))
 
 
@@ -483,6 +483,38 @@ def test_a_nested_vendor_directory_is_bounded_by_its_own_root(
     )
 
 
+def test_a_vendor_directory_inside_one_is_covered_from_the_outer_root(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The first vendor/ is the root: its manifest reaches a vendor/ below it."""
+    tree.plant({
+        "vendor/PINNED.toml": manifest({"lib/vendor/x.md": SKILL}),
+        "vendor/lib/vendor/x.md": SKILL,
+    })
+    same(lint(capfd), (0, [f"{TASK}: 1 files verified against 1 manifests"], []))
+
+
+def test_help_names_the_command_and_what_it_checks(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        vendored.main(["--help"])
+    out, err = capfd.readouterr()
+    same((ended.value.code, err), (0, ""))
+    same(
+        out.splitlines()[:3],
+        [
+            "usage: belt vendored [-h]",
+            "",
+            "Every tracked file under vendor/ matches its PINNED.toml",
+        ],
+    )
+
+
 def test_vendored_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> None:
     """An argument: argparse's usage error."""
     with pytest.raises(SystemExit) as raised:
@@ -529,7 +561,6 @@ def test_the_task_file_runs_the_lint(
         env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(done.returncode, status, done.stderr)
     same((done.stdout.splitlines(), done.stderr.splitlines()), (out, err))

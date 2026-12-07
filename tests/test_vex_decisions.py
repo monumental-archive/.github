@@ -11,6 +11,7 @@ Each row asserts the message, not just the exit status.
 """
 
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,7 +24,6 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-GIT = support.tool("git")
 A = "security/vex/RUSTSEC-0000-0001.openvex.json"
 B = "security/vex/RUSTSEC-0000-0002.openvex.json"
 C = "security/vex/RUSTSEC-0000-0003.openvex.json"
@@ -53,7 +53,7 @@ class Tree:
 
         """
         return subprocess.run(
-            [GIT, *args],
+            ["git", *args],
             cwd=self.dir,
             env=self.env,
             capture_output=True,
@@ -72,8 +72,8 @@ class Tree:
         for name in names:
             path = self.dir / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            old = path.read_text(encoding="utf-8") if path.exists() else ""
-            path.write_text(old + "x\n", encoding="utf-8")
+            old = path.read_text() if path.exists() else ""
+            path.write_text(old + "x\n")
         if names:
             self.git("add", "-A", "--", *names)
         if remove:
@@ -90,11 +90,10 @@ class Tree:
         """
         return (
             subprocess.run(
-                [GIT, "rev-parse", "-q", "--verify", "HEAD"],
+                ["git", "rev-parse", "-q", "--verify", "HEAD"],
                 cwd=self.dir,
                 env=self.env,
                 capture_output=True,
-                check=False,
             ).returncode
             == 0
         )
@@ -165,7 +164,7 @@ def test_a_state_with_no_decisions_is_a_notice_and_no_arguments(
     """Only a README under security/vex/: the notice, OUT empty, exit 0."""
     planted = Tree(Path(str(tmp_path)), env=env)
     planted.commit(README)
-    planted.out.write_text("stale\0", "utf-8")
+    planted.out.write_text("stale\0")
     status = planted.decisions(monkeypatch)
     out, err = capfd.readouterr()
     assert (status, out) == (0, NO_STATE), err
@@ -242,17 +241,51 @@ def test_a_pure_rename_is_signed(
     assert tree.args() == [f"--decision={C}"]
 
 
-def test_no_store_is_a_usage_error(
+def test_the_before_sha_and_the_store_are_required(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The store is required: argparse's usage error, nothing written."""
+    """Neither given: a usage error naming both, and nothing written.
+
+    The workflow always passes the push's before-sha, empty on a
+    dispatch, and the store.
+    """
+    monkeypatch.setenv("PYTHON_COLORS", "0")
     monkeypatch.chdir(tree.dir)
     with pytest.raises(SystemExit) as stopped:
         vex_decisions.main([str(tree.out)])
-    _, err = capfd.readouterr()
-    assert stopped.value.code == support.USAGE
-    assert "the following arguments are required: --store" in err
+    out, err = capfd.readouterr()
+    assert (stopped.value.code, out) == (support.USAGE, "")
+    assert err.splitlines()[-1] == (
+        "belt vex-decisions: error: the following arguments are required:"
+        " --before, --store"
+    )
     assert not tree.out.exists()
+
+
+def test_help_names_the_command_and_its_arguments(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        vex_decisions.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out == (
+        "usage: belt vex-decisions [-h] --before BEFORE --store STORE out\n"
+        "\n"
+        "The VEX decisions vex-attest signs this run, as stele's arguments.\n"
+        "\n"
+        "positional arguments:\n"
+        "  out              the file stele's arguments go to\n"
+        "\n"
+        "options:\n"
+        "  -h, --help       show this help message and exit\n"
+        "  --before BEFORE  the push's before-sha\n"
+        "  --store STORE    the attestation store\n"
+    )
 
 
 def test_the_count_and_the_signing_list_agree(
@@ -281,9 +314,7 @@ def test_the_count_and_the_signing_list_agree(
 # diff of its own, so the gate's count and the signing list are one.
 def test_the_step_starts_the_command_and_holds_no_git_diff() -> None:
     """The collect step starts `belt vex-decisions`; `git diff` is gone."""
-    workflow = (support.CANON / ".github/workflows/vex-attest.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = (support.CANON / ".github/workflows/vex-attest.yml").read_text()
     start = workflow.index("        id: collect\n")
     step = workflow[start : workflow.index("\n  sign-vex:", start)]
     assert '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" vex-decisions --before' in step
