@@ -84,23 +84,30 @@ def _output(argv: list[str], cwd: str | None = None) -> bytes | None:
     return done.stdout if done.returncode == 0 else None
 
 
-def _lines(exported: bytes) -> tuple[object, object]:
+def _lines(exported: bytes) -> tuple[int, int]:
     """Read llvm-cov's line totals out of its export.
 
     Returns:
-        The count and the covered, as llvm-cov wrote them; None for
-        either it did not write.
+        The count and the covered.
+
+    Raises:
+        decoded.UndecodableError: the export is not JSON, or a field
+            the totals are read from is missing or of another kind,
+            naming which (#1676).
 
     """
-    try:
-        export = decoded.load_json(exported)
-    except decoded.UndecodableError:
-        return None, None
-    match export:
-        case {"data": [{"totals": {"lines": dict() as lines}}, *_]}:
-            return lines.get("count"), lines.get("covered")
-        case _:
-            return None, None
+    export = decoded.as_object(decoded.load_json(exported), "the export")
+    data = decoded.as_array(export.get("data"), "data")
+    if not data:
+        msg = "data is empty"
+        raise decoded.UndecodableError(msg)
+    first = decoded.as_object(data[0], "data[0]")
+    totals = decoded.as_object(first.get("totals"), "data[0].totals")
+    lines = decoded.as_object(totals.get("lines"), "data[0].totals.lines")
+    return (
+        decoded.as_int(lines.get("count"), "data[0].totals.lines.count"),
+        decoded.as_int(lines.get("covered"), "data[0].totals.lines.covered"),
+    )
 
 
 @dataclass(frozen=True)
@@ -152,31 +159,38 @@ def build_dir(tools: Toolchain) -> Path | None:
     empty directory, never an old compiler's binary read as this one's.
 
     Returns:
-        The directory; None after a finding when cargo names none.
+        The directory; None when cargo fails, and after a finding when
+        its target_directory is not a string, named by the reader
+        (#1676), or is empty.
 
     """
     try:
         document = cargo_workspace.workspace(
             "cargo", ("--manifest-path", "fuzz/Cargo.toml")
         )
+        named = decoded.as_str(
+            document.get("target_directory"),
+            "cargo metadata's target_directory for fuzz/",
+        )
     except cargo_workspace.WorkspaceError:
         return None
-    match document:
-        case {"target_directory": str(named)} if named:
-            digest = gate_cache_key.directory_digest(tools.verbose)
-            return Path(named) / f"coverage-{digest}"
-        case _:
-            findings.finding(
-                "",
-                "cargo metadata named no target_directory for fuzz/ — nowhere to"
-                " build into",
-            )
-            return None
+    except decoded.UndecodableError as err:
+        findings.finding("", str(err))
+        return None
+    if not named:
+        findings.finding(
+            "",
+            "cargo metadata named no target_directory for fuzz/ — nowhere to"
+            " build into",
+        )
+        return None
+    digest = gate_cache_key.directory_digest(tools.verbose)
+    return Path(named) / f"coverage-{digest}"
 
 
 def replayed(
     leg: str, target: str, corpus: Path, log: Path, tools: Toolchain
-) -> tuple[object, object] | None:
+) -> tuple[int, int] | None:
     """Replay `corpus` once and read llvm-cov's line totals.
 
     cargo fuzz coverage writes its profiles under fuzz/coverage/<target>/
@@ -189,8 +203,9 @@ def replayed(
     the repository (registry, toolchain, generated code) is named.
 
     Returns:
-        The count and the covered, as llvm-cov wrote them; None after a
-        finding when the replay fails or cargo names no build directory.
+        The count and the covered; None after a finding when the replay
+        fails, cargo names no build directory or the export cannot be
+        read, and with llvm-cov's own errors when it fails.
 
     """
     build = build_dir(tools)
@@ -218,7 +233,12 @@ def replayed(
             str(build / tools.host / "release" / target),
             *sources,
         ])
-        return (None, None) if exported is None else _lines(exported)
+        if exported is None:
+            return None
+        return _lines(exported)
+    except decoded.UndecodableError as err:
+        findings.finding("", f"{leg}: llvm-cov's export could not be read: {err}")
+        return None
     finally:
         if made:
             shutil.rmtree(coverage, ignore_errors=True)
@@ -243,11 +263,10 @@ def rust(leg: str, target: str, corpus: Path, log: Path) -> str | None:
     if totals is None:
         return None
     count, covered = totals
-    if not isinstance(count, int) or not isinstance(covered, int) or count <= 0:
-        shown = "absent" if count is None else count
+    if count <= 0:
         findings.finding(
             "",
-            f"{leg}: llvm-cov counted no tracked line (count '{shown}') — a",
+            f"{leg}: llvm-cov counted no tracked line (count '{count}') — a",
             [READS_NOTHING],
         )
         return None
