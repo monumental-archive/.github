@@ -28,14 +28,12 @@ stdlib only.
 from __future__ import annotations
 
 import argparse
-import contextlib
-import json
 import os
 import pathlib
 import re
 import subprocess
 
-from belt import decoded, findings, typed_std, workflow_command
+from belt import decoded, findings, workflow_command
 
 CHECKSUMS = pathlib.Path("checksums.txt")
 MANIFEST = pathlib.Path("evidence-manifest.json")
@@ -46,71 +44,47 @@ class StepError(Exception):
     """A refusal: the message is printed as the step's error."""
 
 
-def gh(*args: str, capture: bool = False, quiet: bool = False) -> str:
-    """Run `gh`, exiting with its status when it fails.
+def types_its_entries(manifest: bytes) -> bool:
+    """Say whether a manifest names its first entry, the typing the step reads.
 
-    Args:
-        *args: The `gh` arguments.
-        capture: Return stdout rather than letting it through.
-        quiet: Discard stderr (a best-effort download).
+    The step's jq read `.entries[0].name // empty`: a name that is
+    null, false or empty printed nothing, so it types nothing.
 
     Returns:
-        Stdout, when captured; otherwise empty.
-
-    Raises:
-        SystemExit: `gh` failed, with its exit status.
-
-    """
-    done = subprocess.run(
-        [typed_std.on_path("gh"), *args],
-        check=False,
-        stdout=subprocess.PIPE if capture else None,
-        stderr=subprocess.DEVNULL if quiet else None,
-        text=True,
-    )
-    if done.returncode != 0:
-        raise SystemExit(done.returncode)
-    return done.stdout or ""
-
-
-def first_entry_name(path: pathlib.Path) -> str:
-    """Read the first manifest entry's name, as `jq -r` would print it.
-
-    Returns:
-        The name; empty for an absent or empty manifest, one with no
-        entries, or a first entry with no name.
+        True when the first entry is an object with such a name.
 
     Raises:
         StepError: The manifest is not a JSON object, or its entries
             are not a list.
 
     """
-    if not path.is_file() or path.stat().st_size == 0:
-        return ""
     try:
-        doc = decoded.load_json(path.read_bytes())
+        doc = decoded.load_json(manifest)
     except decoded.UndecodableError as err:
-        msg = f"{path} is not JSON: {err}"
+        msg = f"{MANIFEST} is not JSON: {err}"
         raise StepError(msg) from err
     if not decoded.is_object(doc):
-        msg = f"{path} is not a JSON object"
+        msg = f"{MANIFEST} is not a JSON object"
         raise StepError(msg)
     entries = doc.get("entries") or []
     # Entries that are not a list type nothing; `{"entries": true}` and
     # `{"entries": {"": null}}` died here as a TypeError and a KeyError
     # (#1556).
     if not decoded.is_array(entries):
-        msg = f"{path} is not an evidence manifest: its entries are not a list"
+        msg = f"{MANIFEST} is not an evidence manifest: its entries are not a list"
         raise StepError(msg)
     first = entries[0] if entries else None
     name = first.get("name") if decoded.is_object(first) else None
-    if name is None or name is False:
-        return ""
-    return name if isinstance(name, str) else json.dumps(name)
+    if isinstance(name, str):
+        return bool(name)
+    return name is not None and name is not False
 
 
 def resolve(repo: str) -> tuple[str, str]:
     """Download the latest release's checksums and typed manifest.
+
+    A `gh` that fails ends the step with its status; the manifest's
+    download is best-effort, its failure unread and its stderr dropped.
 
     Returns:
         The tag, and the lines to append to `GITHUB_OUTPUT`.
@@ -120,36 +94,46 @@ def resolve(repo: str) -> tuple[str, str]:
             checksums to prove against.
 
     """
-    tag = gh(
-        "release",
-        "view",
-        "--repo",
-        repo,
-        "--json",
-        "tagName",
-        "--jq",
-        ".tagName",
-        capture=True,
-    ).strip()
+    tag = subprocess.run(
+        [
+            "gh",
+            "release",
+            "view",
+            "--repo",
+            repo,
+            "--json",
+            "tagName",
+            "--jq",
+            ".tagName",
+        ],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    ).stdout.strip()
     if not RELEASE_TAG.match(tag):
         msg = f"latest release tag {tag} is not a v* release"
         raise StepError(msg)
-    gh(
-        "release",
-        "download",
-        tag,
-        "--repo",
-        repo,
-        "--pattern",
-        "checksums.txt",
-        "--output",
-        str(CHECKSUMS),
+    subprocess.run(
+        [
+            "gh",
+            "release",
+            "download",
+            tag,
+            "--repo",
+            repo,
+            "--pattern",
+            "checksums.txt",
+            "--output",
+            str(CHECKSUMS),
+        ],
+        check=True,
     )
     if not CHECKSUMS.is_file() or CHECKSUMS.stat().st_size == 0:
         msg = f"release {tag} has no checksums.txt — nothing to prove against"
         raise StepError(msg)
-    with contextlib.suppress(SystemExit):
-        gh(
+    subprocess.run(
+        [
+            "gh",
             "release",
             "download",
             tag,
@@ -159,23 +143,25 @@ def resolve(repo: str) -> tuple[str, str]:
             "evidence-manifest.json",
             "--output",
             str(MANIFEST),
-            quiet=True,
-        )
-    manifest = ""
-    if first_entry_name(MANIFEST):
-        manifest = MANIFEST.read_text(encoding="utf-8").rstrip("\n")
+        ],
+        stderr=subprocess.DEVNULL,
+    )
+    manifest = MANIFEST.read_bytes() if MANIFEST.is_file() else b""
+    if manifest and types_its_entries(manifest):
+        handed = manifest.decode().rstrip("\n")
         workflow_command.notice(
             f"{tag} types its entries — the rebuilt class scopes the population"
         )
     else:
+        handed = ""
         workflow_command.notice(
             f"{tag} carries no per-class typing — judging every build subject"
             " it published"
         )
-    checksums = CHECKSUMS.read_text(encoding="utf-8")
+    checksums = CHECKSUMS.read_text()
     return tag, (
         f"checksums<<CHECKSUMS_EOF\n{checksums}CHECKSUMS_EOF\n"
-        f"manifest<<MANIFEST_EOF\n{manifest}\nMANIFEST_EOF\n"
+        f"manifest<<MANIFEST_EOF\n{handed}\nMANIFEST_EOF\n"
         f"tag={tag}\n"
         f"version={tag.removeprefix('v')}\n"
     )
@@ -185,7 +171,7 @@ def main(argv: list[str]) -> int:
     """Resolve the release and hand its facts to the next jobs.
 
     Returns:
-        The step's exit status.
+        The step's exit status: 0 resolved, 1 refused, else `gh`'s.
 
     """
     argparse.ArgumentParser(
@@ -194,10 +180,12 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     try:
         tag, outputs = resolve(os.environ["GITHUB_REPOSITORY"])
+    except subprocess.CalledProcessError as failed:
+        return failed.returncode
     except StepError as err:
         findings.finding("", str(err), annotate=True)
         return 1
-    with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+    with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
         out.write(outputs)
     workflow_command.notice(f"proving {tag} reproduces")
     return 0
