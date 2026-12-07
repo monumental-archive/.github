@@ -38,11 +38,12 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from belt import findings
+from belt import decoded, findings
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# awk's [[:space:]] within one line: lines split on "\n" alone, as awk's.
+# awk's [[:space:]] within one line. load_text reads a CRLF or a lone CR
+# as a newline, so a line holds no CR.
 SPACE = r"[ \t\r\f\v]"
 BLANK = re.compile(rf"{SPACE}*")
 COMMENT = re.compile(rf"{SPACE}*#")
@@ -75,22 +76,60 @@ def indent(line: str) -> int:
 
 
 @dataclass
+class Step:
+    """The open step: where it starts, its marker, and what it declares."""
+
+    where: str
+    indent: int
+    auth: bool
+    has_cache: bool = False
+    # The action that caches by default, when the step uses one.
+    dflt: str | None = None
+    has_false: bool = False
+
+    def note(self, text: str) -> None:
+        """Note what one line of the step declares."""
+        if CACHE.match(text):
+            self.has_cache = True
+        if MISE.match(text):
+            self.dflt = "mise-action"
+        if SETUP.match(text):
+            self.dflt = "actions/setup-*"
+        if CACHE_FALSE.match(text):
+            self.has_false = True
+
+    def verdict(self) -> list[str]:
+        """Judge the step once it has ended.
+
+        Returns:
+            Its findings' messages.
+
+        """
+        default = None if self.has_false else self.dflt
+        said = []
+        if self.auth and not self.has_cache and default is None:
+            said.append(NO_CACHE)
+        if default is not None and not self.auth:
+            said.append(DEFAULT.format(default))
+        return said
+
+
+@dataclass
+class Block:
+    """The open comment block: its first line, indent, and whether it marks."""
+
+    start: int
+    indent: int
+    mark: bool
+
+
+@dataclass
 class Reader:
     """The awk program's state, carried across every file it reads."""
 
     out: list[tuple[str, str]] = field(default_factory=list)
-    instep: bool = False
-    stepind: int = -1
-    stepline: int = 0
-    stepfile: str = ""
-    auth: bool = False
-    has_cache: bool = False
-    has_dflt: bool = False
-    has_false: bool = False
-    dfltkind: str = ""
-    blkstart: int = 0
-    blkmark: bool = False
-    blkind: int = -1
+    step: Step | None = None
+    block: Block | None = None
 
     def say(self, where: str, message: str) -> None:
         """Record one finding."""
@@ -98,91 +137,60 @@ class Reader:
 
     def endstep(self) -> None:
         """Judge the open step, then forget it."""
-        default = self.has_dflt and not self.has_false
-        declares = self.has_cache or default
-        where = f"{self.stepfile}:{self.stepline}"
-        if self.instep and self.auth and not declares:
-            self.say(where, NO_CACHE)
-        if self.instep and default and not self.auth:
-            self.say(where, DEFAULT.format(self.dfltkind))
-        self.instep = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
-        self.has_dflt = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
-        self.has_false = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
-        self.has_cache = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
-        self.auth = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+        if self.step is not None:
+            for message in self.step.verdict():
+                self.say(self.step.where, message)
+        self.step = None
 
     def start(self) -> None:
         """Begin a file: close the last file's step, forget its block."""
         self.endstep()
-        self.blkstart = 0  # pragma: no mutate -- None and 0 are both falsy here
-        self.blkmark = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+        self.block = None
+
+    def endblock(self, name: str, *, introduces: bool) -> None:
+        """Close the open comment block; a marker that introduces no step is red."""
+        if self.block is not None and self.block.mark and not introduces:
+            self.say(f"{name}:{self.block.start}", NO_STEP)
+        self.block = None
 
     def line(self, name: str, number: int, text: str) -> None:
         """Read one line of the file `name`."""
         ind = indent(text)
         if BLANK.fullmatch(text):
-            if self.blkmark:
-                self.say(f"{name}:{self.blkstart}", NO_STEP)
-            self.blkstart = 0  # pragma: no mutate -- None is falsy as 0 is; every read is a truth test
-            self.blkmark = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+            self.endblock(name, introduces=False)
             return
         if COMMENT.match(text):
-            if not self.blkstart:
-                self.blkstart = number
-                self.blkind = ind
-                self.blkmark = MARKER.match(text) is not None
+            if self.block is None:
+                self.block = Block(number, ind, MARKER.match(text) is not None)
             return
         isstep = STEP.match(text) is not None and (
-            not self.instep or ind <= self.stepind
+            self.step is None or ind <= self.step.indent
         )
-        newauth = self.blkmark and isstep and ind == self.blkind
-        if self.blkmark and not newauth:
-            self.say(f"{name}:{self.blkstart}", NO_STEP)
-        self.blkstart = 0  # pragma: no mutate -- None and 0 are both falsy here
-        self.blkmark = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
+        block = self.block
+        auth = block is not None and block.mark and isstep and ind == block.indent
+        self.endblock(name, introduces=auth)
         if isstep:
             self.endstep()
-            self.instep = True
-            self.stepind = ind
-            self.stepline = number
-            self.stepfile = name
-            self.auth = newauth
-        elif self.instep and ind <= self.stepind:
+            self.step = Step(f"{name}:{number}", ind, auth)
+        elif self.step is not None and ind <= self.step.indent:
             self.endstep()
-        self.uses(name, number, text)
-
-    def uses(self, name: str, number: int, text: str) -> None:
-        """Note what one line of a step declares."""
-        if CACHE.match(text):
-            self.has_cache = True
-            if not self.auth:
-                self.say(f"{name}:{number}", NO_MARKER)
-        if MISE.match(text):
-            self.has_dflt = True
-            self.dfltkind = "mise-action"
-        if SETUP.match(text):
-            self.has_dflt = True
-            self.dfltkind = "actions/setup-*"
-        if CACHE_FALSE.match(text):
-            self.has_false = True
+        if CACHE.match(text) and not (self.step is not None and self.step.auth):
+            self.say(f"{name}:{number}", NO_MARKER)
+        if self.step is not None:
+            self.step.note(text)
 
 
 def lines(path: Path) -> list[str]:
     """Read a workflow as UTF-8, its records split on newline, as awk's.
 
+    A file that cannot be read raises OSError, and one that is not
+    UTF-8 decoded's UndecodableError.
+
     Returns:
         Its lines; no final empty record.
 
-    Raises:
-        ValueError: the file cannot be read or is not UTF-8.
-
     """
-    try:
-        text = path.read_bytes().decode()
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"{path}: cannot be read as UTF-8: {err}"
-        raise ValueError(msg) from err
-    records = text.split("\n")
+    records = decoded.load_text(path.read_bytes()).split("\n")
     if not records[-1]:
         records.pop()
     return records
@@ -212,10 +220,11 @@ def main(argv: list[str]) -> int:
     )
     reader = Reader()
     for name in args.workflows:
+        path = Path(name)
         try:
-            records = lines(Path(name))
-        except ValueError as err:
-            findings.finding("", str(err))
+            records = lines(path)
+        except (OSError, decoded.UndecodableError) as err:
+            findings.finding("", f"{path}: {err}")
             return EXIT_ERROR
         for number, text in enumerate(records, start=1):
             if number == 1:

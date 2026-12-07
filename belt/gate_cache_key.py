@@ -151,7 +151,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, selections, tracked, typed_std
+from belt import decoded, findings, selections, tracked, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -588,11 +588,14 @@ def main(argv: list[str], now: float | None = None) -> int:
         return cargo(env, args.canon_ref)
     if args.cache == "digest":
         return digest()
+    workflow = args.canon / ".github" / "workflows" / "ci.yml"
     try:
-        workflow = args.canon / ".github" / "workflows" / "ci.yml"
-        version = mise_version(workflow.read_text())
+        version = mise_version(decoded.load_text(workflow.read_bytes()))
         belt = belt_hash((args.canon / "mise" / "mise.lock").read_bytes())
         plat = target(platform.system(), platform.machine())
+    except decoded.UndecodableError as err:
+        findings.finding("", f"{workflow}: {err}")
+        return 1
     except (OSError, ValueError) as err:
         findings.finding("", str(err))
         return 1

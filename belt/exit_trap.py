@@ -51,6 +51,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from belt import decoded
 from belt import findings as writer
 
 if TYPE_CHECKING:
@@ -175,7 +176,7 @@ def main(argv: list[str]) -> int:
 
     found: list[str] = []
     for name in args.files:
-        source = Path(name).read_text()
+        source = decoded.load_text(Path(name).read_bytes())
         bash = bool(BASH_SHEBANG_RE.match(source.partition("\n")[0]))
         found.extend(findings(name, source, bash=bash))
     if found:

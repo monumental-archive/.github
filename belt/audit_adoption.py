@@ -30,7 +30,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from belt import adoption_population, findings, identity, tracked
+from belt import adoption_population, decoded, findings, identity, tracked
 
 TASK = "audit:adoption"
 ROSTER = "slsa/assert-policy.json"
@@ -277,7 +277,7 @@ def main(argv: list[str]) -> int:
     except identity.IdentityError as err:
         findings.finding("", str(err))
         return 1
-    rows = Path(OPTOUT).read_text().splitlines() if optout else []
+    rows = decoded.load_text(Path(OPTOUT).read_bytes()).splitlines() if optout else []
     walk = Walk()
     seen: dict[str, set[str]] = {}
     for member in pop.members:

@@ -35,7 +35,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings, identity, own_audits, tracked
+from belt import decoded, findings, identity, own_audits, tracked
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -50,21 +50,19 @@ class Args(argparse.Namespace):
     workflows: list[str]
 
 
-def read(path: Path) -> list[str]:
+def read(path: Path) -> list[str] | None:
     """Read a file as UTF-8, strictly.
 
     Returns:
-        Its lines, split on the newline alone.
-
-    Raises:
-        ValueError: the file cannot be read or is not UTF-8.
+        Its lines, a CRLF or a lone CR read as a newline; None after the finding
+        when it cannot be read or is not UTF-8.
 
     """
     try:
-        return path.read_bytes().decode().split("\n")
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"{path}: cannot be read as UTF-8: {err}"
-        raise ValueError(msg) from err
+        return decoded.load_text(path.read_bytes()).split("\n")
+    except (OSError, decoded.UndecodableError) as err:
+        findings.finding("", f"{path}: {err}")
+        return None
 
 
 def runs(lines: list[str], task: str) -> bool:
@@ -78,14 +76,14 @@ def runs(lines: list[str], task: str) -> bool:
     return any(run.search(line) for line in lines)
 
 
-def belt_half(lines: list[str]) -> int:
-    """Hold the belt's audit tasks to a scheduling workflow.
+def belt_half(config: list[str], lines: list[str]) -> int:
+    """Hold the belt's audit tasks, `config`'s lines, to a scheduling workflow.
 
     Returns:
         0 when every one is run, EXIT_RED otherwise.
 
     """
-    audits = [match.group(1) for line in read(CONFIG) if (match := AUDIT.match(line))]
+    audits = [match.group(1) for line in config if (match := AUDIT.match(line))]
     if not audits:
         findings.finding("", "zero belt audit tasks enumerated — the grep is broken")
         return EXIT_RED
@@ -203,14 +201,19 @@ def main(argv: list[str]) -> int:
         canon = canon_of()
         if canon is None:
             return EXIT_RED
-    try:
-        lines = [line for name in args.workflows for line in read(Path(name))]
-        # The belt half applies where git tracks a belt config (#2013).
-        belt = tracked.has(str(CONFIG), root=Path.cwd())
-        status = belt_half(lines) if belt else 0
-    except ValueError as err:
-        findings.finding("", str(err))
-        return EXIT_ERROR
+    lines: list[str] = []
+    for name in args.workflows:
+        workflow = read(Path(name))
+        if workflow is None:
+            return EXIT_ERROR
+        lines += workflow
+    status = 0
+    # The belt half applies where git tracks a belt config (#2013).
+    if tracked.has(str(CONFIG), root=Path.cwd()):
+        config = read(CONFIG)
+        if config is None:
+            return EXIT_ERROR
+        status = belt_half(config, lines)
     if not own:
         print(f"{NAME}: this repository defines no audit:* of its own", flush=True)
         return status

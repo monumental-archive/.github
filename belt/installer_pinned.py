@@ -22,31 +22,15 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings
+from belt import decoded, findings
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# grep's [[:space:]] within one line: lines split on "\n" alone, as grep's.
+# grep's [[:space:]] within one line. load_text reads a CRLF or a lone CR
+# as a newline, so a line holds no CR.
 SPACE = r"[ \t\r\f\v]"
 STEP = re.compile(rf"^[^#]*uses:{SPACE}*jdx/mise-action@")
 PIN = re.compile(rf"^[^#]*version:{SPACE}*[0-9]{{4}}\.[0-9]+\.[0-9]+")
-
-
-def read(path: Path) -> str:
-    """Read a workflow as UTF-8, strictly.
-
-    Returns:
-        Its text.
-
-    Raises:
-        ValueError: the file cannot be read or is not UTF-8.
-
-    """
-    try:
-        return path.read_bytes().decode()
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"{path}: cannot be read as UTF-8: {err}"
-        raise ValueError(msg) from err
 
 
 def shortfall(text: str) -> tuple[int, int] | None:
@@ -89,10 +73,11 @@ def main(argv: list[str]) -> int:
     )
     bad = ""
     for name in args.workflows:
+        path = Path(name)
         try:
-            text = read(Path(name))
-        except ValueError as err:
-            findings.finding("", str(err))
+            text = decoded.load_text(path.read_bytes())
+        except (OSError, decoded.UndecodableError) as err:
+            findings.finding("", f"{path}: {err}")
             return EXIT_ERROR
         short = shortfall(text)
         if short is not None:

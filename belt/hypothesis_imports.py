@@ -16,6 +16,8 @@ cannot be cleared.
 import ast
 from pathlib import Path
 
+from belt import decoded
+
 
 def imports_hypothesis(tree: ast.AST) -> bool:
     """Say whether a module imports Hypothesis anywhere.
@@ -48,8 +50,8 @@ def importers(names: list[str]) -> list[str]:
     named = []
     for name in names:
         try:
-            tree = ast.parse(Path(name).read_text(), filename=name)
-        except (OSError, SyntaxError, ValueError) as err:
+            tree = ast.parse(decoded.load_text(Path(name).read_bytes()), filename=name)
+        except (OSError, SyntaxError, decoded.UndecodableError) as err:
             named.append(f"{name} (could not be read: {err})")
             continue
         if imports_hypothesis(tree):

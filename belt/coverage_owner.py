@@ -59,7 +59,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import decoded, findings
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -129,7 +129,7 @@ def claim(target: Path, run: str) -> str | None:
     owner = target / OWNER
     with (target / LOCK).open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        held = owner.read_text().strip() if owner.exists() else None
+        held = decoded.load_text(owner.read_bytes()).strip() if owner.exists() else None
         if held is not None and held != run and live(held):
             return held
         tag(target)

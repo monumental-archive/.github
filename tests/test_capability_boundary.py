@@ -198,18 +198,33 @@ def test_breaches_are_red_and_named(
     assert out == ""
 
 
-def test_a_line_is_split_on_newline_alone(
+def test_a_lone_carriage_return_ends_the_line(
     boundary: Boundary,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A carriage return or form feed inside a line does not end it."""
+    """A lone CR is a line break, as YAML reads it: the grant after it is one."""
     text = "on:\n  workflow_call:\nx: '#'\rid-token: write\n"
     rel = boundary.plant("cr.yml", text)
     boundary.enter(monkeypatch)
     status = capability_boundary.main([rel])
     out, err = capfd.readouterr()
-    assert status == 0, err
+    assert (status, out) == (capability_boundary.EXIT_RED, "")
+    assert err == "".join(f"{line}\n" for line in red(rel))
+
+
+def test_a_form_feed_does_not_end_the_line(
+    boundary: Boundary,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A form feed inside a line does not end it: the grant stays behind a `#`."""
+    text = "on:\n  workflow_call:\nx: '#'\fid-token: write\n"
+    rel = boundary.plant("ff.yml", text)
+    boundary.enter(monkeypatch)
+    status = capability_boundary.main([rel])
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
     assert out.splitlines() == OK
 
 
@@ -224,9 +239,9 @@ def test_not_utf8_is_an_error(
     status = capability_boundary.main([rel])
     _out, err = capfd.readouterr()
     assert status == capability_boundary.EXIT_ERROR
-    assert err.startswith(
-        f"lint:capability-boundary: {rel}: cannot be read as UTF-8:"
-    ), err
+    assert err == (
+        f"lint:capability-boundary: {rel}: not UTF-8: byte 4 cannot be decoded\n"
+    )
 
 
 def test_missing_file_is_an_error(
@@ -239,9 +254,11 @@ def test_missing_file_is_an_error(
     status = capability_boundary.main([".github/workflows/gone.yml"])
     _out, err = capfd.readouterr()
     assert status == capability_boundary.EXIT_ERROR
-    assert err.startswith(
-        "lint:capability-boundary: .github/workflows/gone.yml: cannot be read as UTF-8:"
-    ), err
+    gone = ".github/workflows/gone.yml"
+    assert err == (
+        f"lint:capability-boundary: {gone}: [Errno 2] No such file or directory:"
+        f" '{gone}'\n"
+    )
 
 
 @pytest.mark.parametrize(

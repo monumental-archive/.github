@@ -80,6 +80,15 @@ def test_an_unreadable_file_is_named_with_its_reason(tmp_path: Path) -> None:
     )
 
 
+def test_a_file_not_utf8_is_named_with_the_refusal(tmp_path: Path) -> None:
+    """Bytes that are not UTF-8 are named with decoded's refusal."""
+    path = tmp_path / "bad.py"
+    path.write_bytes(b"x = 1\n\xff\n")
+    assert judged(tmp_path, str(path)) == [
+        "bad.py (could not be read: not UTF-8: byte 6 cannot be decoded)"
+    ]
+
+
 def test_no_file_names_nothing(tmp_path: Path) -> None:
     """No file given is no importer."""
     assert judged(tmp_path) == []

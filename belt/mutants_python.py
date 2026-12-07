@@ -95,6 +95,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from belt import (
+    decoded,
     findings,
     mutation_pragmas,
     pytest_env,
@@ -162,7 +163,7 @@ def configuration() -> tuple[str, dict[str, str]] | None:
         return None
     parser = configparser.ConfigParser()
     try:
-        parser.read_string(Path(SETUP).read_text())
+        parser.read_string(decoded.load_text(Path(SETUP).read_bytes()))
     except (OSError, configparser.Error) as bad:
         msg = f"{SETUP} does not parse: {bad}"
         raise AdoptionError(msg) from bad

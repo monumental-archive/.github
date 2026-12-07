@@ -204,7 +204,7 @@ def test_not_utf8_is_an_error(
     status = installer_pinned.main([rel])
     _out, err = capfd.readouterr()
     assert status == installer_pinned.EXIT_ERROR
-    assert err.startswith(f"{TASK}: {rel}: cannot be read as UTF-8:"), err
+    assert err == f"{TASK}: {rel}: not UTF-8: byte 4 cannot be decoded\n"
 
 
 def test_no_workflows_is_a_usage_error(
