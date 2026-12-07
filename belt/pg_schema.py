@@ -246,7 +246,7 @@ def generated(
     out = Path(os.environ.get("CARGO_TARGET_DIR") or "target") / "pg-schema"
     out.mkdir(parents=True, exist_ok=True)
     judged = check if mode == "check" else write
-    reds: list[int] = []
+    red: int | None = None
     done = ""
     for each in owned:
         status = generate(each, out, prepared)
@@ -254,10 +254,10 @@ def generated(
             status = judged(str(out / f"{each.name}.raw.sql"), each.path)
         if status == 0:
             done += f" {each.name}(pg{each.major})"
-        else:
-            reds.append(status)
-    if reds:
-        return reds[0]
+        elif red is None:
+            red = status
+    if red is not None:
+        return red
     if mode == "check":
         print(f"{LINT}: SQL surface matches the snapshot:{done}")
     else:
