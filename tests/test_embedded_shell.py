@@ -2922,3 +2922,17 @@ def test_a_read_configs_entry_is_judged_past_an_unread_one(
     assert (
         f"{tasks_state.debt}:1: task 'lint:gone' in {second} names no task body"
     ) in capfd.readouterr().err
+
+
+def test_a_task_file_that_does_not_read_is_not_its_configs_refusal(
+    tasks_state: Tasks,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The body's own refusal ends the command; the config is not refused."""
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=3), write=False)
+    (tasks_state.root / "mise-tasks" / "lint" / "a").write_bytes(
+        OPENING.encode() + b"\xff\n"
+    )
+    with pytest.raises(decoded.UndecodableError) as refused:
+        es.task_files([str(tasks_state.cfg)])
+    assert str(refused.value) == f"not UTF-8: byte {len(OPENING)} cannot be decoded"

@@ -849,6 +849,14 @@ NESTED_MARKER_RE = re.compile(r"#.*\bnested-mise:\s*\S")
 COMMENT_OPENERS = frozenset(" \t\n;&|(")
 
 
+class TaskFile(NamedTuple):
+    """One task's file: its key in the debt file, and the file it is."""
+
+    config: str  # the declaring config, or the task file for an undeclared one
+    name: str
+    file: Path
+
+
 class TaskBody(NamedTuple):
     """One task's shell: its key in the debt file, and the file it is."""
 
@@ -858,15 +866,15 @@ class TaskBody(NamedTuple):
     source: str
 
 
-def task_body(config: str, name: str, file: Path) -> TaskBody:
+def task_body(task: TaskFile) -> TaskBody:
     """Read one task's shell from its file.
 
     Returns:
         The body, keyed by its config and task name.
 
     """
-    source = decoded.load_text(file.read_bytes())
-    return TaskBody(config, name, file, source)
+    source = decoded.load_text(task.file.read_bytes())
+    return TaskBody(task.config, task.name, task.file, source)
 
 
 def task_weight(source: str) -> int:
@@ -984,11 +992,11 @@ def own_belt(data: dict[str, object], path: Path) -> dict[str, str]:
     return {}
 
 
-def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
-    """Read the task shell one mise config declares.
+def config_tasks(f: str) -> tuple[list[TaskFile], list[str]]:
+    """Read the task files one mise config declares.
 
     Returns:
-        Each body its stanzas name with `file`, and one finding per
+        Each file its stanzas name with `file`, and one finding per
         `run` that holds shell and per `file` that names nothing.
 
     Raises:
@@ -1006,7 +1014,7 @@ def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
     if not decoded.is_object(tasks):
         msg = f"{path}: tasks is not a table"
         raise decoded.UndecodableError(msg)
-    bodies: list[TaskBody] = []
+    declared: list[TaskFile] = []
     findings: list[str] = []
     given = own_belt(data, path)
     for name, task in tasks.items():
@@ -1026,8 +1034,8 @@ def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
             why = target if isinstance(target, str) else f"{target} is not a file"
             findings.append(f"{path}: task '{name}': {why}")
             continue
-        bodies.append(task_body(f, name, target))
-    return bodies, findings
+        declared.append(TaskFile(f, name, target))
+    return declared, findings
 
 
 def task_files(
@@ -1039,14 +1047,15 @@ def task_files(
     stanza names is a task of its own, by its path in mise's task
     directory. A config that cannot be decoded stops only its own
     reading (#2500); with one unread, no task file is known to be
-    undeclared, so none is read as a task of its own.
+    undeclared, so none is read as a task of its own. A body that does
+    not read is not a config's refusal: it ends the command.
 
     Returns:
         Each body with its key, the configs' findings, and the refusal
         of each config that could not be decoded, by config.
 
     """
-    bodies: list[TaskBody] = []
+    tasks: list[TaskFile] = []
     findings: list[str] = []
     refused: dict[str, str] = {}
     for f in (x for x in files if x.endswith(".toml")):
@@ -1055,18 +1064,19 @@ def task_files(
         except decoded.UndecodableError as err:
             refused[f] = str(err)
             continue
-        bodies += declared
+        tasks += declared
         findings += found
-    if refused:
-        return bodies, findings, refused
-    claimed = {b.file.resolve() for b in bodies}
-    for f in (x for x in files if not x.endswith(".toml")):
-        name = task_name(f)
-        target = Path(f)
-        if name is None or target.resolve() in claimed or not target.is_file():
-            continue
-        bodies.append(task_body(f, name, target))
-    return bodies, findings, refused
+    if not refused:
+        claimed = {t.file.resolve() for t in tasks}
+        for f in (x for x in files if not x.endswith(".toml")):
+            name = task_name(f)
+            target = Path(f)
+            if name is None or target.resolve() in claimed or not target.is_file():
+                continue
+            tasks.append(TaskFile(f, name, target))
+    # The bodies are read after the configs, out of the handler's reach:
+    # a task file that does not read is no refusal of its config's.
+    return [task_body(t) for t in tasks], findings, refused
 
 
 class Scanned(NamedTuple):
@@ -1194,6 +1204,8 @@ def excused(source: str, index: int) -> bool:
     """
     scanned = scan(source)
     breaks = [at for at, char in enumerate(source) if char == "\n"]
+    # Where each line starts: the text's start, and one past each break.
+    starts = [0, *(at + 1 for at in breaks)]
     # Each comment by the line it is on: the breaks before its `#`.
     notes = {bisect.bisect_left(breaks, at): at for at in scanned.comments}
 
@@ -1202,15 +1214,14 @@ def excused(source: str, index: int) -> bool:
         return line in notes and bool(NESTED_MARKER_RE.match(source, notes[line], end))
 
     def alone(line: int) -> bool:
-        first = breaks[line - 1] + 1 if line else 0
-        return line in notes and not source[first : notes[line]].strip()
+        return line in notes and not source[starts[line] : notes[line]].strip()
 
     if marked(index):
         return True
-    # A continued command starts on its first line, and that is the line
-    # a marker sits against (#1332).
-    while index > 0 and scanned.text[breaks[index - 1]] != "\n":
-        index -= 1
+    # A continued command starts on the line after the last newline bash
+    # does not continue (`scan` blanks a continued one), and that is the
+    # line a marker sits against (#1332).
+    index = bisect.bisect_right(breaks, scanned.text[: starts[index]].rfind("\n"))
     for above in range(index - 1, -1, -1):
         if not alone(above):
             return False
