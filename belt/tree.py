@@ -7,8 +7,10 @@ from this file's place in the tree, and no other module reads its own
 
 - PACKAGE: the directory the package is;
 - ROOT: the tree the package sits in, the canon checkout;
-- MISE: the belt's own directory, `ORG_BELT_DIR` when the tree is the
-  belt in play;
+- MISE: the belt's directory. The package is started as
+  `"${ORG_CANON_DIR:?}/belt"`, and ORG_CANON_DIR is the tree whose
+  `mise/` is the belt in play, so this is that belt: no module reads
+  it, or ROOT, from the environment (#2638);
 - RELEASE: the release scripts.
 """
 

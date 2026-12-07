@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_lag, org_pins
+from belt import canon_lag, identity, org_pins
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -216,7 +216,7 @@ def org(
     (bin_dir / "gh").chmod(0o755)
     tree = tmp_path / "tree"
     tree.mkdir()
-    monkeypatch.setenv("ORG_CANON_DIR", str(canon))
+    monkeypatch.setattr(identity, "ROOT", canon)
     monkeypatch.setenv("PATH", f"{bin_dir}:{support.environment()['PATH']}")
     monkeypatch.setenv("GH_TOKEN", "the-token")
     monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
@@ -719,7 +719,7 @@ def test_no_identity_is_red(
     org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The canon is named by its identity declaration, never a default."""
-    monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path / "tree"))
+    monkeypatch.setattr(identity, "ROOT", tmp_path / "tree")
     assert org_pins.main([]) == 1
     declaration = tmp_path / "tree" / "security" / "identity.toml"
     assert org.capfd.readouterr() == (
@@ -738,7 +738,7 @@ def test_every_missing_part_is_said_in_one_run(
     monkeypatch.setenv("PATH", str(tmp_path / "tree"))
     monkeypatch.setenv("GH_TOKEN", "")
     monkeypatch.delenv("GITHUB_REPOSITORY_OWNER")
-    monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path / "tree"))
+    monkeypatch.setattr(identity, "ROOT", tmp_path / "tree")
     assert org_pins.main([]) == 1
     declaration = tmp_path / "tree" / "security" / "identity.toml"
     assert org.capfd.readouterr() == (

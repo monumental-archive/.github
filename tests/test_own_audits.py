@@ -1,12 +1,14 @@
 """Table tests for belt/own_audits.py, the `audit` task (#704, #2191).
 
-A row per branch, each asserting its message: no belt, a belt config
+A row per branch, each asserting its message: a belt config
 missing, not TOML, or defining no audit task, a task list mise cannot
 give or that does not decode, no task of the repository's own, an
 own task mise hides, every
 own task green, a red one beside a green one (both run), and a stray
 argument. One row reads the real belt config, so the belt's own audit
-tasks are what is subtracted; one runs the task's file.
+tasks are what is subtracted; one runs the task's file. The belt is
+belt/tree.py's `MISE`, planted on the module, and one row shows the
+environment's ORG_BELT_DIR is not read (#2638).
 
 mise is a stand-in first on PATH (support.mise_stub): it lists what the
 row names, and records each task it is asked to run.
@@ -55,7 +57,7 @@ class Planted:
         self.config = self.belt / "config.toml"
         self.config.write_text(CONFIG)
         self.bin = tmp_path / "bin"
-        monkeypatch.setenv("ORG_BELT_DIR", str(self.belt))
+        monkeypatch.setattr(own_audits, "MISE", self.belt)
 
     def mise(self, listing: str, *, status: int = 0, red: tuple[str, ...] = ()) -> None:
         """Put a stand-in mise first on PATH."""
@@ -98,23 +100,24 @@ def planted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Planted:
     return Planted(tmp_path, monkeypatch)
 
 
-def test_no_belt_is_refused(
+def test_the_variable_is_not_read(
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """ORG_BELT_DIR unset: refused, nothing run."""
-    planted.mise(support.listing("audit:custom"))
-    monkeypatch.delenv("ORG_BELT_DIR")
+    """ORG_BELT_DIR and ORG_CANON_DIR naming an empty tree: the planted belt."""
+    empty = planted.tmp / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
+    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
+    planted.mise(support.listing(*BELT_AUDITS, "audit:custom"))
     status, out, err = run(capfd)
-    assert (status, out) == (1, [])
-    assert err == [
-        (
-            "audit: ORG_BELT_DIR unset — no belt (CI: MISE_GLOBAL_CONFIG_FILE;"
-            " local: lefthook run post-checkout)"
-        )
+    assert (status, err) == (0, [])
+    assert out == [
+        "audit: running audit:custom",
+        "audit: 1 repo-defined audit task(s), all green",
     ]
-    assert planted.ran() == []
+    assert planted.ran() == ["audit:custom"]
 
 
 def test_a_missing_belt_config_is_refused(
@@ -276,7 +279,7 @@ def test_the_real_belt_config_is_subtracted(
     tasks = decoded.as_object(config["tasks"], "tasks")
     belt = [t for t in tasks if t.startswith("audit:")]
     planted.mise(support.listing(*belt, "audit:custom"))
-    monkeypatch.setenv("ORG_BELT_DIR", str(support.MISE))
+    monkeypatch.setattr(own_audits, "MISE", support.MISE)
     assert own_audits.tasks() == ["audit:custom"]
     assert capfd.readouterr().err == ""
 
@@ -304,8 +307,7 @@ def test_the_task_runs_the_command(
     planted.mise(support.listing(*BELT_AUDITS, "audit:custom"))
     as_mise = task_run(TASK)
     environ = env(
-        ORG_BELT_DIR=str(planted.belt),
-        ORG_CANON_DIR=str(support.CANON),
+        ORG_BELT_DIR=str(support.MISE),
         ORG_PYTHON=sys.executable,
         ORG_FINDINGS="",
     )

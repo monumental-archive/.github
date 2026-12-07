@@ -206,7 +206,6 @@ class TwoExtensions:
         environ = self.make_env()
         self.env = environ | {
             "PATH": f"{bins}:{environ['PATH']}",
-            "ORG_BELT_DIR": str(self.belt),
             "ORG_FINDINGS": "",
             "BASH_ENV": str(BELT / "findings.sh"),
             "PLANT_LOG": str(self.log),
@@ -231,6 +230,7 @@ class TwoExtensions:
             monkeypatch.setenv(name, value)
         monkeypatch.setattr(msrv_lint, "MISE", self.belt)
         monkeypatch.setattr(rust_lint, "MISE", self.belt)
+        monkeypatch.setattr(pg_clippy, "MISE", self.belt)
         monkeypatch.setattr(gate_surface, "surface", surfaced)
         monkeypatch.setattr(pgrx_postgres, "resolved", resolved)
         monkeypatch.setattr(msrv_plan, "checks", checks)

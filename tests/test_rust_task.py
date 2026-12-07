@@ -1,7 +1,6 @@
 """Table tests for belt/rust_task.py, the Rust task helpers' shared steps.
 
-One row per branch, in this process. The belt is an empty directory
-named by ORG_BELT_DIR. belt/pgrx_env.py's check and per-major
+One row per branch, in this process. belt/pgrx_env.py's check and per-major
 provisioning are stand-ins that log and answer from the row's
 variables, so a row says what each call was given and what it
 returned without a Mac or a Postgres; its derivation of the majors is the real one.
@@ -25,7 +24,6 @@ from belt import (
     pgrx_env,
     pgrx_postgres,
     rust_task,
-    tree,
 )
 from belt.testing.typed_pytest import fixture
 
@@ -121,19 +119,17 @@ SHOW = 'echo "major=${PLANT_MAJOR-unset} sdk=${PLANT_SDK-unset}"; exit "${1:-0}"
 
 
 class Planted:
-    """A planted belt, the stubs, and the row's environment."""
+    """The stubs, and the row's environment."""
 
     def __init__(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
     ) -> None:
-        """Plant the belt, the stubs and the row's environment."""
+        """Plant the stubs and the row's environment."""
         self.make_env = env
         monkeypatch.setattr(pgrx_postgres, "resolved", resolved)
         monkeypatch.setattr(pgrx_env, "check", checked)
         monkeypatch.setattr(pgrx_env, "major_env", at)
         self.tmp = tmp_path
-        self.belt = self.tmp / "belt"
-        self.belt.mkdir()
         bins = self.tmp / "bin"
         bins.mkdir()
         stubs = {
@@ -153,21 +149,19 @@ class Planted:
             environ
             | {
                 "PATH": f"{bins}:{environ['PATH']}",
-                "ORG_BELT_DIR": str(self.belt),
                 "PLANT_DIR": str(self.tmp),
             }
         ).items():
             monkeypatch.setenv(name, value)
 
     def logged(self) -> list[str]:
-        """Read the stubs' log, the belt masked.
+        """Read the stubs' log.
 
         Returns:
             One line per call, in order.
 
         """
-        text = (self.tmp / "log").read_text()
-        return text.replace(str(self.belt), "<belt>").splitlines()
+        return (self.tmp / "log").read_text().splitlines()
 
 
 @fixture
@@ -181,15 +175,6 @@ def planted(
 
     """
     return Planted(tmp_path, monkeypatch, env=env)
-
-
-def test_the_belt_is_org_belt_dir_else_the_trees_own(planted: Planted) -> None:
-    """ORG_BELT_DIR when set; the package's tree's mise/ unset or empty."""
-    assert planted.belt == rust_task.belt()
-    os.environ["ORG_BELT_DIR"] = ""
-    assert rust_task.belt() == tree.MISE
-    del os.environ["ORG_BELT_DIR"]
-    assert rust_task.belt() == tree.MISE
 
 
 @pytest.mark.usefixtures("planted")
@@ -297,7 +282,7 @@ def test_a_document_that_names_no_workspace_is_raised(
 
 def test_a_cargo_absent_from_path_is_not_started(planted: Planted) -> None:
     """No cargo on PATH: the start fails naming it, and nothing ran."""
-    os.environ["PATH"] = str(planted.tmp / "belt")
+    os.environ["PATH"] = str(planted.tmp / "nothing")
     with pytest.raises(FileNotFoundError, match=r": 'cargo'$"):
         rust_task.surface()
     assert planted.logged() == []
