@@ -347,6 +347,31 @@ def test_a_refusal_is_its_one_finding_and_its_status(
     assert findings.written() == 1
 
 
+def test_ended_is_the_calls_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A body that returns: its status; one that returns nothing: 0."""
+    monkeypatch.setattr(findings, "_count", [0])
+    assert launcher.ended(lambda: REFUSED_STATUS) == REFUSED_STATUS
+    assert launcher.ended(lambda: None) == 0
+    assert findings.written() == 0
+
+
+def test_ended_writes_a_refusal_once_and_is_its_status(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The one ending a row and the launcher share (#2675)."""
+    monkeypatch.setattr(findings, "_count", [0])
+    monkeypatch.setenv("MISE_TASK_NAME", "t")
+
+    refusal = findings.RefusedError("m", ["d"], status=REFUSED_STATUS)
+
+    def refuses() -> int:
+        raise refusal
+
+    assert launcher.ended(refuses) == REFUSED_STATUS
+    assert capsys.readouterr() == ("", "t: m\n  d\n")
+    assert findings.written() == 1
+
+
 def test_a_failed_workspace_read_is_its_status_and_nothing_written(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

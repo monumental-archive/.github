@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import (
-    cargo_workspace,
     coverage_branches,
     coverage_floor,
     coverage_js_runner,
@@ -29,6 +28,7 @@ from belt import (
     findings,
     gate_cache_key,
     gate_surface,
+    launcher,
     pgrx_test,
     pytest_env,
     rust_task,
@@ -119,7 +119,7 @@ class Row:
 
         """
         self.capfd.readouterr()
-        status = support.ended(lambda: coverage_measure.main([LABEL, *argv]))
+        status = launcher.ended(lambda: coverage_measure.main([LABEL, *argv]))
         out, err = self.capfd.readouterr()
         return status, out, err
 
@@ -566,11 +566,10 @@ def test_a_git_that_cannot_answer_is_red_by_name(row: Row) -> None:
     """Outside any repository: the one error, never read as no manifest."""
     row.facts()
     row.monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(row.tmp))
-    with pytest.raises(
-        tracked.GitUnanswerableError,
-        match=r"^git could not say whether go\.mod is tracked \(exit 128\): fatal: ",
-    ):
-        row.main("probe")
+    status, _, err = row.main("probe")
+    assert status == 1
+    # The launcher writes git's words after the label's naming has ended.
+    assert ": git could not say whether go.mod is tracked (exit 128): fatal: " in err
 
 
 def test_the_tree_facts_read_the_tree(row: Row, track: support.Track) -> None:
@@ -909,7 +908,7 @@ def test_a_measurement_with_no_figure_is_refused(
     monkeypatch.setattr(coverage_measure, "lines", Answer([]))
     monkeypatch.setenv("MISE_TASK_NAME", "audit:coverage-branches")
     row.capfd.readouterr()
-    assert support.ended(lambda: coverage_branches.main([])) == 1
+    assert launcher.ended(lambda: coverage_branches.main([])) == 1
     assert row.capfd.readouterr().err == (
         "audit:coverage-branches: the measurement printed no rust-branches"
         " figure — a check that reads nothing must not pass\n"
@@ -926,7 +925,7 @@ def test_a_failed_measurement_is_its_status(
         coverage_measure, "lines", Refusing(coverage_measure.RedError(failed))
     )
     row.capfd.readouterr()
-    assert support.ended(lambda: coverage_branches.main([])) == failed
+    assert launcher.ended(lambda: coverage_branches.main([])) == failed
     assert row.capfd.readouterr() == ("", "")
 
 
@@ -1255,10 +1254,8 @@ def test_a_document_that_names_no_workspace_is_red(row: Row) -> None:
     """Not an object: the read's finding and 1, never no extension."""
     row.tracks("Cargo.toml")
     row.stub("cargo", "echo '[]'\n")
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
-        row.main("pgrx-majors")
-    assert failed.value.status == 1
-    err = row.capfd.readouterr().err
+    status, _, err = row.main("pgrx-majors")
+    assert status == 1
     assert err == f"{LABEL}: cargo metadata is not a JSON object\n"
 
 
@@ -1698,7 +1695,7 @@ def test_no_arguments_measures_all_under_the_default_label(row: Row) -> None:
     """No label, no selector: `all`, its lines said as coverage:measure's."""
     py_row(row)
     status, out, err = (
-        support.ended(lambda: coverage_measure.main([])),
+        launcher.ended(lambda: coverage_measure.main([])),
         *row.capfd.readouterr(),
     )
     assert (status, out) == (0, "")

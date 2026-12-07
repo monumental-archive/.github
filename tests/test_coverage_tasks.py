@@ -36,6 +36,7 @@ from belt import (
     coverage_floor,
     coverage_measure,
     decoded,
+    launcher,
     pytest_env,
     workflow_yaml,
 )
@@ -92,7 +93,7 @@ def measure_in(
     """
     in_tree(tree, environ, monkeypatch)
     capfd.readouterr()
-    status = support.ended(lambda: coverage_measure.main(argv))
+    status = launcher.ended(lambda: coverage_measure.main(argv))
     out, err = capfd.readouterr()
     return Measured(status, out, err)
 
@@ -129,7 +130,7 @@ def check_in(
         return Measured(1, "", legs.stderr)
     held, newline, upload = legs.stdout.rstrip("\n").rpartition("\n")
     monkeypatch.setattr(sys, "stdin", io.StringIO(f"{held if newline else upload}\n"))
-    status = support.ended(
+    status = launcher.ended(
         lambda: coverage_floor.main(["hold", "--label", label, "--job", "gate"])
     )
     out, err = capfd.readouterr()

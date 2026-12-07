@@ -27,6 +27,7 @@ from belt import (
     decoded,
     findings,
     gate_cache_key,
+    launcher,
     measured,
     pytest_env,
     shard_runner,
@@ -221,7 +222,7 @@ def test_outside_a_repository_the_command_runs_unchanged(row: Measured) -> None:
 
 def test_no_command_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
     """`measured` with nothing to run says how it is used."""
-    assert support.ended(lambda: measured.main([])) == support.USAGE
+    assert launcher.ended(lambda: measured.main([])) == support.USAGE
     assert capsys.readouterr().err == measured.USAGE
     assert measured.USAGE.startswith("measured: no command — usage: ")
 
@@ -252,7 +253,7 @@ def test_a_command_not_found_is_a_shells_127(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """No such command on PATH: 127, as a shell's `exec`, with the reason."""
-    assert support.ended(lambda: measured.main(["no-such-command"])) == NOT_FOUND
+    assert launcher.ended(lambda: measured.main(["no-such-command"])) == NOT_FOUND
     assert capsys.readouterr().err == (
         "measured: no-such-command: No such file or directory\n"
     )
@@ -266,7 +267,7 @@ def test_a_command_on_path_that_cannot_run_is_a_shells_126(
     """Found on PATH without its exec bit: 126, as a shell's `exec`."""
     (tmp_path / "suite").write_text("#!/bin/sh\n")
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    assert support.ended(lambda: measured.main(["suite"])) == NOT_EXECUTABLE
+    assert launcher.ended(lambda: measured.main(["suite"])) == NOT_EXECUTABLE
     assert capsys.readouterr().err == "measured: suite: Permission denied\n"
 
 
@@ -301,7 +302,7 @@ def test_a_command_exec_refuses_is_a_shells_status(
         raise error
 
     monkeypatch.setattr(os, "execvpe", refused)
-    assert support.ended(lambda: measured.main(["/gone/command"])) == status
+    assert launcher.ended(lambda: measured.main(["/gone/command"])) == status
     assert capsys.readouterr().err == f"measured: /gone/command: {error.strerror}\n"
 
 
@@ -417,7 +418,7 @@ def test_a_share_that_cannot_be_listed_runs_nothing(
         raise shard_runner.NoAdapterError(msg)
 
     row.monkeypatch.setattr(shard_runner, "share", share)
-    assert support.ended(lambda: measured.main(["vitest", "run"])) == 1
+    assert launcher.ended(lambda: measured.main(["vitest", "run"])) == 1
     assert capsys.readouterr().err == (
         f"{TASK}: `vitest list` failed (exit 1), so the share cannot be listed\n"
     )
@@ -603,7 +604,7 @@ def test_a_refused_venv_runs_nothing(
     row.in_run()
     refused = "the pytest environment cannot be built from its lock:"
     row.venv(refused)
-    assert support.ended(lambda: measured.main(["pytest"])) == 1
+    assert launcher.ended(lambda: measured.main(["pytest"])) == 1
     assert capsys.readouterr() == ("", f"test: {refused}\n")
 
 
@@ -614,7 +615,7 @@ def test_a_refused_environment_with_no_floor_runs_nothing(
     row.plant(floor=False)
     refused = "uv missing"
     row.venv(refused)
-    assert support.ended(lambda: measured.main(["pytest"])) == 1
+    assert launcher.ended(lambda: measured.main(["pytest"])) == 1
     assert capsys.readouterr() == ("", f"test: {refused}\n")
 
 
@@ -799,7 +800,7 @@ def test_a_measuring_flag_of_the_tasks_own_is_refused(
     row.in_run()
     for name, value in given.items():
         row.monkeypatch.setenv(name, value)
-    assert support.ended(lambda: measured.main(argv)) == 1
+    assert launcher.ended(lambda: measured.main(argv)) == 1
     assert capsys.readouterr().err == f"{TASK}: {named}, {GO_REFUSAL}"
     assert not (row.run_dir / "go").exists()
 
@@ -837,7 +838,7 @@ def test_a_quote_in_the_program_is_refused(
     row.plant(GO_TREE)
     row.in_run()
     row.monkeypatch.setattr(measured, "BELT", Path(belt))
-    assert support.ended(lambda: measured.main(["go", "test"])) == 1
+    assert launcher.ended(lambda: measured.main(["go", "test"])) == 1
     assert capsys.readouterr().err == (
         f"{TASK}: '{belt}' holds a quote, which GOFLAGS cannot carry\n"
     )
@@ -942,7 +943,7 @@ class Rust:
 
         """
         self.row.in_run(self.row.tmp / run)
-        return support.ended(lambda: measured.main(argv))
+        return launcher.ended(lambda: measured.main(argv))
 
 
 @fixture
@@ -1254,7 +1255,7 @@ def test_a_coverage_flag_of_its_own_is_refused(
 ) -> None:
     """`--coverage.enabled`: refused by name, nothing run."""
     assert (
-        support.ended(lambda: measured.main([*VITEST_RUN, "--coverage.enabled"])) == 1
+        launcher.ended(lambda: measured.main([*VITEST_RUN, "--coverage.enabled"])) == 1
     )
     assert capsys.readouterr().err.startswith(
         f"{TASK}: --coverage.enabled is on the vitest run, which would"
@@ -1314,7 +1315,7 @@ def test_a_second_run_in_one_task_is_refused(
 ) -> None:
     """One task is one suite: the second call is refused by name."""
     reached(VITEST_RUN)
-    assert support.ended(lambda: measured.main(VITEST_RUN)) == 1
+    assert launcher.ended(lambda: measured.main(VITEST_RUN)) == 1
     directory = vitest_tree.run_dir / "typescript" / TASK
     assert capsys.readouterr().err == (
         f"{TASK}: a second vitest run in the task {TASK} ({directory}"
@@ -1331,7 +1332,7 @@ def test_a_vitest_run_no_task_names_is_refused(
     vitest_tree.monkeypatch.delenv("MISE_TASK_NAME")
     # The launcher names the command in sys.argv, the finding's task.
     vitest_tree.monkeypatch.setattr(sys, "argv", ["measured"])
-    assert support.ended(lambda: measured.main(VITEST_RUN)) == 1
+    assert launcher.ended(lambda: measured.main(VITEST_RUN)) == 1
     assert capsys.readouterr().err == (
         "measured: no task names this vitest run (MISE_TASK_NAME is unset):\n"
         "  its reports go to a directory of the task's own; run it in a task\n"
@@ -1344,7 +1345,7 @@ def test_an_unreadable_manifest_runs_nothing(
 ) -> None:
     """A package.json that cannot be read is named, and nothing runs."""
     (vitest_tree.tree / "package.json").write_bytes(b"\xff")
-    assert support.ended(lambda: measured.main(VITEST_RUN)) == 1
+    assert launcher.ended(lambda: measured.main(VITEST_RUN)) == 1
     assert capsys.readouterr().err == (
         f"{TASK}: package.json: not UTF-8: byte 0 cannot be decoded\n"
     )

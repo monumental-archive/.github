@@ -304,7 +304,7 @@ class Org:
             Its status and what it printed.
 
         """
-        status = support.ended(lambda: rb.main(list(argv)))
+        status = launcher.ended(lambda: rb.main(list(argv)))
         out, err = self.capfd.readouterr()
         return Run(status, out, err)
 

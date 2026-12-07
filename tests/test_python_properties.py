@@ -29,7 +29,15 @@ from typing import Protocol
 
 import pytest
 
-from belt import decoded, findings, pytest_env, python_properties, shard, workflow_yaml
+from belt import (
+    decoded,
+    findings,
+    launcher,
+    pytest_env,
+    python_properties,
+    shard,
+    workflow_yaml,
+)
 from belt.testing import property_runner
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -747,7 +755,7 @@ def front(
         monkeypatch.setenv("STUB_STATUS", str(status))
         monkeypatch.delenv("MISE_TASK_NAME", raising=False)
         monkeypatch.chdir(tree)
-        got = support.ended(lambda: python_properties.main([profile]))
+        got = launcher.ended(lambda: python_properties.main([profile]))
         out, err = capfd.readouterr()
         started = log.read_text().splitlines() if log.exists() else []
         return Front(status=got, out=out, err=err, checks=checks, started=started)

@@ -23,6 +23,7 @@ import pytest
 from belt import (
     decoded,
     findings,
+    launcher,
     pytest_env,
     python_roots,
     python_types,
@@ -262,7 +263,7 @@ def typed(
         for name, value in planted.overrides.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(planted.tree)
-        status = support.ended(lambda: python_types.main([]))
+        status = launcher.ended(lambda: python_types.main([]))
         out, err = capfd.readouterr()
         return ran(planted, status, out, err)
 

@@ -122,10 +122,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, override
 
-from belt import decoded, findings, launcher
+from belt import decoded, launcher
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Iterable, Mapping
 
 
 def toplevel(here: Path) -> Path:
@@ -191,25 +191,6 @@ def launched(text: str) -> list[str]:
 
     """
     return [m.group(1) for m in LAUNCHED.finditer(text)]
-
-
-def ended(call: Callable[[], int | None]) -> int:
-    """Call a command's function as the launcher ends it (#2675).
-
-    For a row that calls a command's function in process: a refusal is
-    written, once, by its own `write`, and its status is the result,
-    as `launcher.launch` ends the command.
-
-    Returns:
-        The call's status (0 for one that returns nothing), or the
-        refusal's.
-
-    """
-    try:
-        return call() or 0
-    except findings.RefusedError as refused:
-        refused.write()
-        return refused.status
 
 
 def command_module(command: str, package: Path = PACKAGE) -> Path | None:
