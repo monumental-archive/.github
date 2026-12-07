@@ -95,6 +95,38 @@ def test_a_module_fixture_is_set_up_once_for_its_module(
     pytester.runpytest_inprocess("-p", "no:randomly").assert_outcomes(passed=2)
 
 
+def test_a_parametrized_fixture_runs_each_row_once_per_value(
+    pytester: pytest.Pytester,
+) -> None:
+    """`@fixture(params=[...])`: a function fixture, made for each value."""
+    pytester.makepyfile(
+        test_params="""
+        from belt.testing.typed_pytest import fixture
+
+        MADE = []
+
+
+        @fixture(params=[1, 2])
+        def number(request):
+            MADE.append(request.param)
+            return request.param
+
+
+        def test_one(number):
+            assert number in (1, 2)
+
+
+        def test_two(number):
+            assert number in (1, 2)
+
+
+        def test_last():
+            assert MADE == [1, 2, 1, 2]
+        """
+    )
+    pytester.runpytest_inprocess("-p", "no:randomly").assert_outcomes(passed=5)
+
+
 def test_a_fixture_called_directly_fails(pytester: pytest.Pytester) -> None:
     """The definition pytest returns refuses a direct call, as its type does."""
     pytester.makepyfile(

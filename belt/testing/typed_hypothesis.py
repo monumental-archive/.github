@@ -165,4 +165,7 @@ def given(*strategies: SearchStrategy[object]) -> object:
     # the overloads exist to replace. `object` is what the
     # implementation promises (every overload's return is one); the
     # overloads, checked against each call, are the type callers get.
-    return cast("object", hypothesis.given(*strategies))
+    return cast(
+        "object",  # pragma: no mutate -- a cast's type is read by the type checker alone
+        hypothesis.given(*strategies),
+    )

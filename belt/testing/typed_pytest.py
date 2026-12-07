@@ -34,7 +34,7 @@ test file needs one line, `from belt.testing.typed_pytest import
 fixture`.
 """
 
-from typing import TYPE_CHECKING, Concatenate, Literal, Protocol, cast, overload
+from typing import TYPE_CHECKING, Concatenate, Literal, Protocol, overload
 
 import pytest
 
@@ -71,21 +71,18 @@ def fixture[**P](
     function: Callable[P, object] | None = None,
     /,
     *,
-    scope: Literal["function", "class", "module", "session"] = "function",
+    scope: Literal["class", "module", "session"] | None = None,
     params: Sequence[object] | None = None,
 ) -> object:
-    """Apply pytest's `fixture`; the overloads above are its type.
+    """Apply pytest's `fixture` in the form the overload names.
 
     Returns:
         pytest's fixture definition, or its marker when a scope or
         params are named. Callers see the overloads only.
 
     """
-    # THE ONE CAST, and the one place it can be: pytest's own type for
-    # this value carries the `Any` of `ids`, which the overloads exist
-    # to replace. `object` is what the implementation promises (every
-    # overload's return is one); the overloads, checked against each
-    # call, are the type callers get.
-    if function is None:
-        return cast("object", pytest.fixture(scope=scope, params=params))
-    return cast("object", pytest.fixture(function))
+    if function is not None:
+        return pytest.fixture(function)
+    if scope is not None:
+        return pytest.fixture(scope=scope)
+    return pytest.fixture(params=params)
