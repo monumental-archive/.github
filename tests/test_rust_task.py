@@ -56,7 +56,7 @@ exit "${PLANT_CARGO_STATUS:-0}"
 """
 
 
-def resolved(majors: str, text: str) -> list[str] | None:
+def resolved(majors: str, text: bytes) -> list[str] | None:
     """Stand in for pgrx_postgres.resolved, which `register` calls in process.
 
     It logs `belt pgrx-postgres --majors <majors> <listing>` beside the
@@ -66,7 +66,7 @@ def resolved(majors: str, text: str) -> list[str] | None:
         A plan; None, as after its finding, when the row refuses.
 
     """
-    line = f"belt pgrx-postgres --majors {majors} <{text.rstrip()}>\n"
+    line = f"belt pgrx-postgres --majors {majors} <{text.decode().rstrip()}>\n"
     with Path(os.environ["PLANT_DIR"], "log").open("a", encoding="utf-8") as log:
         log.write(line)
     return None if os.environ.get("PLANT_CHECK_REFUSED") else ["planned"]

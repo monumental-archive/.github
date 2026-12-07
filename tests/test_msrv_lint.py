@@ -80,7 +80,7 @@ echo '[]'
 PG_CONFIG = ["pg\t17\t/pg17/pg_config"]
 
 
-def pinned(majors: str, text: str) -> list[str] | None:
+def pinned(majors: str, text: bytes) -> list[str] | None:
     """Stand in for pgrx_postgres.resolved: log, refuse, or a plan.
 
     Returns:
@@ -89,7 +89,7 @@ def pinned(majors: str, text: str) -> list[str] | None:
 
     """
     with Path(os.environ["PLANT_LOG"]).open("a") as log:
-        log.write(f"belt pgrx-postgres --majors {majors} <{text.rstrip()}>\n")
+        log.write(f"belt pgrx-postgres --majors {majors} <{text.decode().rstrip()}>\n")
     if os.environ.get("PLANT_FAIL") == "pgrx-postgres":
         return None
     return PG_CONFIG

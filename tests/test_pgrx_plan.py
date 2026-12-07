@@ -25,7 +25,6 @@ from tests import support
 if TYPE_CHECKING:
     from pathlib import Path
 
-GIT = support.tool("git")
 # A cargo that answers the planner's one call with the planted document,
 # says a line on stderr, and exits with the planted status.
 CARGO = """\
@@ -34,7 +33,7 @@ want = ["metadata", "--no-deps", "--format-version", "1", "--locked"]
 if sys.argv[1:] != want:
     sys.exit(99)
 print("stub cargo: reading the workspace", file=sys.stderr)
-with open(os.environ["STUB_METADATA"], encoding="utf-8") as doc:
+with open(os.environ["STUB_METADATA"]) as doc:
     sys.stdout.write(doc.read())
 sys.exit(int(os.environ["STUB_RC"]))
 """
@@ -69,24 +68,24 @@ class Planted:
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
         cargo = self.bin / "cargo"
-        cargo.write_text(f"#!{sys.executable}\n{CARGO}", encoding="utf-8")
+        cargo.write_text(f"#!{sys.executable}\n{CARGO}")
         cargo.chmod(0o755)
         self.metadata = tmp_path / "metadata.json"
-        self.metadata.write_text("{}", encoding="utf-8")
+        self.metadata.write_text("{}")
         self.status = 0
-        (self.tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        (self.tree / "Cargo.toml").write_text("[workspace]\n")
         self.git("init", "-q")
         self.git("add", "Cargo.toml")
 
     def git(self, *args: str) -> None:
         """Run git in the tree."""
         subprocess.run(
-            [GIT, *args], cwd=self.tree, env=support.environment(), check=True
+            ["git", *args], cwd=self.tree, env=support.environment(), check=True
         )
 
     def answer(self, text: str, status: int = 0) -> None:
         """Have cargo print `text` and exit `status`."""
-        self.metadata.write_text(text, encoding="utf-8")
+        self.metadata.write_text(text)
         self.status = status
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, *, cargo: bool = True) -> None:
@@ -112,16 +111,14 @@ def planted(tmp_path: Path) -> Planted:
     return Planted(tmp_path)
 
 
-def said(
-    capfd: pytest.CaptureFixture[str], argv: list[str] | None = None
-) -> tuple[int, str, str]:
+def said(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
     """Run the command and read what it printed.
 
     Returns:
         The status, stdout and stderr.
 
     """
-    status = pgrx_plan.main(argv or [])
+    status = pgrx_plan.main([])
     out, err = capfd.readouterr()
     return status, out, err
 
@@ -270,3 +267,21 @@ def test_an_argument_is_a_usage_error(
     out, err = capfd.readouterr()
     assert (stopped.value.code, out) == (support.USAGE, "")
     assert "unrecognized arguments: .org-canon" in err
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        pgrx_plan.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt pgrx-plan [-h]",
+        "",
+        "the Postgres majors the gate's fan-out owes a leg",
+    ]

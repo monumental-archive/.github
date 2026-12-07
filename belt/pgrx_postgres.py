@@ -34,24 +34,16 @@ shimmed by mise`. `mise ls --json` plus that single nested directory is
 the equivalent, and it resolves identically on both platforms.
 """
 
-import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
 from belt import findings as writer
 from belt.decoded import UndecodableError, as_array, as_object, load_json
-from belt.typed_std import stdin_text
 
 # The package the belt provisions from. Named here rather than in each
 # task, so a repository's remedy line and the check that produced it can
 # never name different packages.
 PACKAGE = "aqua:theseus-rs/postgresql-binaries"
-
-
-class Args(argparse.Namespace):
-    """The parsed command line, typed."""
-
-    majors: str
 
 
 @dataclass(frozen=True)
@@ -122,7 +114,7 @@ def pinned(listing: list[Entry]) -> tuple[dict[int, Entry], list[str]]:
         if not entry.active:
             continue
         raw = entry.version
-        head = raw.split(".", 1)[0]
+        head = raw.partition(".")[0]
         if not digits(head):
             continue
         if entry.installed:
@@ -153,17 +145,18 @@ def pg_config(entry: Entry) -> Path | None:
 def plan(
     majors: list[int],
     listing: list[Entry],
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[Path], list[str]]:
     """Resolve every declared major to a `pg_config`.
 
     Returns:
-        One record per major, and one finding per major this cannot
-        serve. Records are emitted only when there are no findings —
-        a partial plan would test some majors and report success.
+        Each major's `pg_config`, in the order given, and one finding
+        per major this cannot serve. The paths are given only when there
+        are no findings — a partial plan would test some majors and
+        report success.
 
     """
     found, absent = pinned(listing)
-    records: list[str] = []
+    configs: list[Path] = []
     findings: list[str] = []
     for major in majors:
         entry = found.get(major)
@@ -180,9 +173,9 @@ def plan(
                 "install carries no bin/pg_config — reinstall it",
             )
             continue
-        records.append(f"pg\t{major}\t{where}")
+        configs.append(where)
     if not findings:
-        return records, []
+        return configs, []
     findings.extend(
         (
             "pin them in this repository's mise.toml, beside cargo-pgrx:",
@@ -201,17 +194,18 @@ def plan(
     return [], findings
 
 
-def resolved(majors: str, text: str) -> list[str] | None:
-    """Resolve comma-separated majors against `mise ls`'s JSON, `text`.
+def resolved(majors: str, listed: bytes) -> list[Path] | None:
+    """Resolve comma-separated majors against `mise ls`'s JSON, `listed`.
 
-    pgrx_env.py calls it in process for the one major it provisions.
+    belt/pgrx_env.py calls it for the one major it provisions, and
+    belt/rust_task.py for every major a pass builds.
 
     Returns:
-        The plan's records; None when it found something, written.
+        Each major's `pg_config`; None when it found something, written.
 
     """
     try:
-        document = load_json(text)
+        document = load_json(listed)
     except UndecodableError as bad:
         writer.finding("", f"`mise ls {PACKAGE}` did not give JSON", [str(bad)])
         return None
@@ -223,32 +217,13 @@ def resolved(majors: str, text: str) -> list[str] | None:
 
     wanted = [int(m) for m in majors.split(",") if digits(m.strip())]
     if not wanted:
-        writer.finding("", "--majors named no Postgres major")
+        writer.finding("", f"{majors!r} names no Postgres major")
         return None
 
-    records, findings = plan(wanted, listing)
+    configs, findings = plan(wanted, listing)
     if findings:
         writer.finding(
             "", "the crate declares a major this repository does not pin", findings
         )
         return None
-    return records
-
-
-def main(argv: list[str]) -> int:
-    """Emit the Postgres plan for one crate's declared majors.
-
-    Returns:
-        A process exit status.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt pgrx-postgres", description="the gate's Postgres provisioning"
-    )
-    parser.add_argument("--majors", required=True)
-    args = parser.parse_args(argv, namespace=Args())
-    records = resolved(args.majors, stdin_text())
-    if records is None:
-        return 1
-    print("\n".join(records))
-    return 0
+    return configs
