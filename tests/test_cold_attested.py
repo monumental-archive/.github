@@ -413,7 +413,9 @@ def test_a_missing_workflow_is_a_read_error(
     out, err = capfd.readouterr()
     assert status == cold_attested.EXIT_ERROR
     assert out == ""
-    assert err.startswith(f"{TASK}: {WF}/gone.yml: cannot be read as UTF-8: "), err
+    assert err == (
+        f"{TASK}: {WF}/gone.yml: [Errno 2] No such file or directory: '{WF}/gone.yml'\n"
+    )
 
 
 def test_a_workflow_not_utf8_is_a_read_error(
@@ -428,7 +430,7 @@ def test_a_workflow_not_utf8_is_a_read_error(
     out, err = capfd.readouterr()
     assert status == cold_attested.EXIT_ERROR
     assert out == ""
-    assert err.startswith(f"{TASK}: {WF}/a.yml: cannot be read as UTF-8: "), err
+    assert err == f"{TASK}: {WF}/a.yml: not UTF-8: byte 11 cannot be decoded\n"
 
 
 def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:

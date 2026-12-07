@@ -393,7 +393,9 @@ def with_source(task: Task, target: Path) -> Task:
         The task, with `source` beside its `file` when the file is there.
 
     """
-    return {**task, "source": target.read_text()} if target.is_file() else task
+    if not target.is_file():
+        return task
+    return {**task, "source": decoded.load_text(target.read_bytes())}
 
 
 def runs(task: Task) -> bool:

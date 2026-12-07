@@ -224,9 +224,9 @@ def test_not_utf8_is_an_error(
     status = capability_boundary.main([rel])
     _out, err = capfd.readouterr()
     assert status == capability_boundary.EXIT_ERROR
-    assert err.startswith(
-        f"lint:capability-boundary: {rel}: cannot be read as UTF-8:"
-    ), err
+    assert err == (
+        f"lint:capability-boundary: {rel}: not UTF-8: byte 4 cannot be decoded\n"
+    )
 
 
 def test_missing_file_is_an_error(
@@ -239,9 +239,11 @@ def test_missing_file_is_an_error(
     status = capability_boundary.main([".github/workflows/gone.yml"])
     _out, err = capfd.readouterr()
     assert status == capability_boundary.EXIT_ERROR
-    assert err.startswith(
-        "lint:capability-boundary: .github/workflows/gone.yml: cannot be read as UTF-8:"
-    ), err
+    gone = ".github/workflows/gone.yml"
+    assert err == (
+        f"lint:capability-boundary: {gone}: [Errno 2] No such file or directory:"
+        f" '{gone}'\n"
+    )
 
 
 @pytest.mark.parametrize(

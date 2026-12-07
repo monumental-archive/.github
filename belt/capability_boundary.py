@@ -29,7 +29,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings
+from belt import decoded, findings
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -38,23 +38,6 @@ SPACE = r"[ \t\r\f\v]"
 CALLED = re.compile(rf"^{SPACE}*workflow_call:")
 GRANT = re.compile(rf"^[^#]*id-token:{SPACE}*write")
 MARKER = re.compile(rf"^{SPACE}*#{SPACE}*capability-boundary:")
-
-
-def read(path: Path) -> str:
-    """Read a workflow as UTF-8, strictly.
-
-    Returns:
-        Its text.
-
-    Raises:
-        ValueError: the file cannot be read or is not UTF-8.
-
-    """
-    try:
-        return path.read_bytes().decode()
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"{path}: cannot be read as UTF-8: {err}"
-        raise ValueError(msg) from err
 
 
 def any_line(pattern: re.Pattern[str], lines: list[str]) -> bool:
@@ -106,10 +89,11 @@ def main(argv: list[str]) -> int:
     )
     bad = ""
     for name in args.workflows:
+        path = Path(name)
         try:
-            text = read(Path(name))
-        except ValueError as err:
-            findings.finding("", str(err))
+            text = decoded.load_text(path.read_bytes())
+        except (OSError, decoded.UndecodableError) as err:
+            findings.finding("", f"{path}: {err}")
             return EXIT_ERROR
         if unmarked(text):
             bad += f" {name}"

@@ -56,7 +56,7 @@ import math
 import shutil
 from pathlib import Path
 
-from belt import findings
+from belt import decoded, findings
 
 # Each vitest task's report in a row's run directory (#2407).
 TS_REPORTS = "typescript/*/lcov.info"
@@ -247,7 +247,7 @@ def merged_files(paths: list[Path]) -> Lcov:
     for path in paths:
         merge_lcov(
             data,
-            read_lcov(path.read_text()),
+            read_lcov(decoded.load_text(path.read_bytes())),
         )
     return data
 

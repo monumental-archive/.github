@@ -293,6 +293,24 @@ def test_a_tree_without_a_belt_lockfile_is_red(
     assert "mise.lock" in err
 
 
+def test_a_workflow_not_utf8_is_red_by_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A ci.yml that is not UTF-8 is refused naming the file, not a key."""
+    monkeypatch.setenv("MISE_TASK_NAME", "")
+    monkeypatch.setenv("ORG_FINDINGS", "")
+    monkeypatch.setattr(sys, "argv", ["gate_cache_key.py"])
+    tree = canon(tmp_path)
+    ci = tree / ".github" / "workflows" / "ci.yml"
+    ci.write_bytes(b"version: \xff\n")
+    status = gate_cache_key.main(["tool", "mise-v2", str(tree)])
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == f"gate_cache_key.py: {ci}: not UTF-8: byte 9 cannot be decoded\n"
+
+
 # The key moves with the belt's tools and not with its tasks (#1414).
 def test_a_belt_tool_bump_names_a_new_cache(runner: Path, tmp_path: Path) -> None:
     """Two lockfiles differing in one tool's version give two keys."""

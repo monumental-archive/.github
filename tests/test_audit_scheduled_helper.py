@@ -8,7 +8,7 @@ own tasks with no workflow (alone and beside a red belt half), own tasks
 each run by a workflow, collected by the canon itself (`./`), a
 scheduler in a file the selection does not name (through the body), own tasks with no
 identity to name the canon by, own tasks that cannot be enumerated, and a
-file that is not UTF-8.
+workflow or a belt config that is not UTF-8.
 
 The own tasks are belt/own_audits.py's, read in process against the
 belt's real config: mise is a stand-in first on PATH
@@ -343,7 +343,24 @@ def test_not_utf8_is_an_error(
     status = audit_scheduled.main([rel])
     _out, err = capfd.readouterr()
     assert status == audit_scheduled.EXIT_ERROR
-    assert err.startswith(f"lint:audit-scheduled: {rel}: cannot be read as UTF-8:"), err
+    assert err == f"lint:audit-scheduled: {rel}: not UTF-8: byte 5 cannot be decoded\n"
+
+
+def test_a_belt_config_not_utf8_is_an_error(
+    helper_state: Helper,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tracked belt config that is not UTF-8 is refused by name, exit 2."""
+    helper_state.config(CONFIG)
+    (helper_state.tree / "mise" / "config.toml").write_bytes(b"[tasks]\xff\n")
+    helper_state.enter(monkeypatch)
+    status = audit_scheduled.main([])
+    out, err = capfd.readouterr()
+    assert (status, out) == (audit_scheduled.EXIT_ERROR, "")
+    assert err == (
+        "lint:audit-scheduled: mise/config.toml: not UTF-8: byte 7 cannot be decoded\n"
+    )
 
 
 def test_unenumerable_own_tasks_are_red(
