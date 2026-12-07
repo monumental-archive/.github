@@ -5,11 +5,14 @@ commits and asserts the exit status and every line of the report: no
 pin, two pins, a pin the clone lacks, a pin with no drift since it,
 drift with the pin untagged, drift inside and past the post-release
 window (from the next tag in version order, or from the pin's own when
-it is the newest), a negative age, a failed git call, a template that is
-not UTF-8, two that are not (each named, one exit), and a call with no
-canon or no template. Two rows run the task's own file: the skip when
-there are no templates, and a clean pin end to end; the rest call the helper's
-`main` in this process, in the planted tree, at a `now` of the row's.
+it is the newest, tags that are no release never read), a list a
+decorating config leaves bare, a negative age, a failed git call, a
+template that is not UTF-8, two that are not (each named, one exit), a
+call with no canon or no template, and the help. Two rows run the
+task's own file: the skip when there are no templates, and a clean pin
+end to end; the rest call the helper's `main` in this process, in the
+planted tree, at a `now` of the row's, or on the clock where the row
+says so.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -44,7 +47,6 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 BELT = support.MISE
 CANON_DIR = BELT.parent
-GIT = support.tool("git")
 CANON = "monumental-archive/.github"
 REUSABLE = f"{CANON}/.github/workflows/ci.yml"
 STUB = "workflow-templates/ci.yml"
@@ -122,7 +124,7 @@ class Planted:
         unsigned = ("-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false")
         stamp = f"@{T0 + day * DAY} +0000"
         return subprocess.run(
-            [GIT, *unsigned, *args],
+            ["git", *unsigned, *args],
             cwd=self.tree,
             env=self.env | {"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp},
             capture_output=True,
@@ -139,7 +141,7 @@ class Planted:
         """
         target = self.tree / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("a", encoding="utf-8") as out:
+        with target.open("a") as out:
             out.write(f"{self.day}\n")
         self.git("add", "--", path, day=self.day)
         self.git("commit", "-q", "-m", f"change {path} on day {self.day}", day=self.day)
@@ -159,7 +161,7 @@ class Planted:
         if isinstance(text, bytes):
             path.write_bytes(text)
         else:
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         self.git("add", "--", STUB)
         return STUB
 
@@ -183,7 +185,6 @@ class Planted:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     def log(self, since: str) -> list[str]:
@@ -230,6 +231,23 @@ def test_clean_pin_through_the_task(planted: Planted) -> None:
         " workflow and belt changes"
     )
     same(done.stdout.splitlines(), [ok])
+
+
+def test_clean_pin_is_ok(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No commit since the pin touching either path: the line, exit 0."""
+    planted.commit("docs/a.md")
+    rel = planted.plant(template(planted.pin))
+    planted.enter(monkeypatch)
+    status = template_drift.main([CANON, rel], T0)
+    out, err = capfd.readouterr()
+    same((status, err), (0, ""))
+    ok = (
+        f"audit:template-pins: pin {planted.pin[:8]} carries all shipped"
+        " workflow and belt changes"
+    )
+    same(out.splitlines(), [ok])
 
 
 def test_no_org_pin_is_skipped_by_name(
@@ -342,6 +360,53 @@ def test_past_the_window_is_red(
     same(status, template_drift.EXIT_RED)
     head = f"audit:template-pins: pin {planted.pin[:8]} misses shipped canon changes:"
     same(err.splitlines(), [head, *planted.log(planted.pin), *TAIL])
+
+
+def test_the_clock_dates_the_window(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No `now` handed: the clock, years past the planted tag, is red."""
+    planted.git("tag", "v1.0.0", planted.pin)
+    planted.commit("mise/b.sh", tag="v1.1.0")
+    rel = planted.plant(template(planted.pin))
+    planted.enter(monkeypatch)
+    status = template_drift.main([CANON, rel])
+    _out, err = capfd.readouterr()
+    same(status, template_drift.EXIT_RED)
+    head = f"audit:template-pins: pin {planted.pin[:8]} misses shipped canon changes:"
+    same(err.splitlines(), [head, *planted.log(planted.pin), *TAIL])
+
+
+def test_a_decorating_config_lists_the_commits_bare(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`log.decorate` set in the clone: the list still names no tag."""
+    planted.git("config", "log.decorate", "short")
+    planted.git("tag", "v1.0.0", planted.pin)
+    planted.commit("mise/b.sh", tag="v1.1.0")
+    rel = planted.plant(template(planted.pin))
+    planted.enter(monkeypatch)
+    status = template_drift.main([CANON, rel], T0 + 2 * DAY)
+    _out, err = capfd.readouterr()
+    same(status, template_drift.EXIT_RED)
+    head = f"audit:template-pins: pin {planted.pin[:8]} misses shipped canon changes:"
+    same(err.splitlines(), [head, *planted.log(planted.pin), *TAIL])
+    assert "tag: v1.1.0" not in err, err
+
+
+def test_tags_that_are_not_releases_are_not_read(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A mark on the pin and a later one: the window runs from the release."""
+    planted.git("tag", "a-mark", planted.pin)
+    planted.git("tag", "v1.0.0", planted.pin)
+    planted.commit("mise/b.sh", tag="w-mark")
+    rel = planted.plant(template(planted.pin))
+    planted.enter(monkeypatch)
+    status = template_drift.main([CANON, rel], T0 + 3 * 3600)
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same(out.splitlines(), window("v1.0.0", 3, "v1.0.0"))
 
 
 def test_newest_tag_measures_from_its_own(
@@ -464,9 +529,25 @@ def test_a_bad_call_is_a_usage_error(
     assert err.splitlines()[-1] == error
 
 
-@pytest.mark.usefixtures("planted")
-def test_version_order() -> None:
-    """Digit runs order as numbers: v1.10.0 after v1.9.0."""
-    tags = ["v1.10.0", "v1.9.0", "v2.0.0", "v1.9.1"]
-    ordered = sorted(tags, key=template_drift.version_key)
-    same(ordered, ["v1.9.0", "v1.9.1", "v1.10.0", "v2.0.0"])
+def test_the_help_says_the_command_and_its_arguments(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """--help: the description and each argument, by name."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        template_drift.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    same(
+        out.splitlines()[:7],
+        [
+            "usage: belt template-drift [-h] OWNER/REPO TEMPLATE [TEMPLATE ...]",
+            "",
+            "Audit the templates' canon pin",
+            "",
+            "positional arguments:",
+            "  OWNER/REPO",
+            "  TEMPLATE",
+        ],
+    )

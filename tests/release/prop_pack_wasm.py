@@ -195,20 +195,18 @@ def test_packs_or_refuses(package_json: str) -> None:
     ):
         pkg = Path(tmp) / "crate" / "pkg"
         pkg.mkdir(parents=True)
-        (pkg / "package.json").write_text(package_json, encoding="utf-8")
-        env = {
-            "UNTRUSTED_CRATE_DIR": "crate",
-            "UNTRUSTED_VERSION": VERSION,
-            "GITHUB_REPOSITORY": "o/r",
-            "GITHUB_OUTPUT": str(Path(tmp) / "out"),
-        }
+        (pkg / "package.json").write_text(package_json)
+        patched.setenv("UNTRUSTED_CRATE_DIR", "crate")
+        patched.setenv("UNTRUSTED_VERSION", VERSION)
+        patched.setenv("GITHUB_REPOSITORY", "o/r")
+        patched.setenv("GITHUB_OUTPUT", str(Path(tmp) / "out"))
         # A run outside mise, recording nothing (#1934): named by its file.
         patched.setenv("MISE_TASK_NAME", "")
         patched.setenv("ORG_FINDINGS", "")
         patched.setattr(sys, "argv", ["pack_wasm.py"])
         patched.setattr(pack, "npm", npm)
         patched.chdir(tmp)
-        code = pack.main([], env=env)
+        code = pack.main([])
     said = out.getvalue()
     if code != 0:
         assert code == 1

@@ -5,13 +5,15 @@ a task runs it, ORG_FINDINGS and MISE_TASK_NAME set, over a stub `stele`
 on PATH that logs its arguments, says a line on stderr, prints the
 row's document and exits with the row's status. One row runs the
 belt's pinned stele itself on an SPDX document with one versionless
-PURL: the row that meets the real tool.
+PURL: the row that meets the real tool. The refusal of each field of
+the wrong type is read from `read_report`, called on the document.
 """
 
 import json
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -19,15 +21,17 @@ from belt import decoded, stele_findings
 from belt.testing.typed_pytest import fixture
 from tests import support
 
-HERE = support.MISE
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 TASK = "audit:inventory"
 
 STUB = """\
 import os, sys
-with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
+with open(os.environ["STUB_LOG"], "a") as log:
     log.write("\\t".join(sys.argv[1:]) + "\\n")
 print("stub stele: walking", file=sys.stderr)
-with open(os.environ["STUB_DOC"], encoding="utf-8") as doc:
+with open(os.environ["STUB_DOC"]) as doc:
     sys.stdout.write(doc.read())
 sys.exit(int(os.environ["STUB_RC"]))
 """
@@ -120,22 +124,16 @@ class Adapter:
         self.bin = self.dir / "bin"
         self.bin.mkdir()
         stub = self.bin / "stele"
-        stub.write_text(f"#!{sys.executable}\n{STUB}", encoding="utf-8")
+        stub.write_text(f"#!{sys.executable}\n{STUB}")
         stub.chmod(0o755)
         self.log = self.dir / "stele.log"
         self.doc = self.dir / "doc.json"
         self.file = self.dir / "findings" / "job.jsonl"
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
-        """Stand in the row's directory as a task runs the adapter, under `env`.
-
-        The tool is looked up on `env`'s PATH, as a process started with
-        it would find it.
-        """
-        found = support.optional_tool("stele", path=env["PATH"]) or "stele"
+        """Stand in the row's directory as a task runs the adapter, under `env`."""
         for name, value in env.items():
             monkeypatch.setenv(name, value)
-        monkeypatch.setattr(stele_findings, "STELE", found)
         monkeypatch.chdir(self.dir)
 
     def answer(
@@ -146,7 +144,7 @@ class Adapter:
         path: str | None = None,
     ) -> None:
         """Have the stub answer `document` and `status` when the adapter runs."""
-        self.doc.write_text(document, encoding="utf-8")
+        self.doc.write_text(document)
         env = self.make_env(
             PATH=path or f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             ORG_FINDINGS=str(self.file),
@@ -154,7 +152,6 @@ class Adapter:
             STUB_LOG=str(self.log),
             STUB_DOC=str(self.doc),
             STUB_RC=str(status),
-            PYTHONUTF8="1",
         )
         self.enter(monkeypatch, env)
 
@@ -169,7 +166,7 @@ class Adapter:
             return []
         return [
             decoded.as_object(decoded.load_json(line), "a record")
-            for line in self.file.read_text(encoding="utf-8").splitlines()
+            for line in self.file.read_bytes().splitlines()
         ]
 
     def refusal(self) -> tuple[object, str]:
@@ -320,6 +317,84 @@ def test_a_malformed_finding_records_none(
     assert "findings[1]: assertion" in message
 
 
+def test_a_report_with_no_findings_key_is_its_verdict(
+    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A PASS document without `findings`: no record, the verdict, exit 0."""
+    document = {"schema": 9, "subject": "the population", "verdict": "PASS"}
+    adapter.answer(monkeypatch, json.dumps(document), 0)
+    status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
+    out, err = capfd.readouterr()
+    same(status, 0, err)
+    same(adapter.records(), [])
+    same(out, f"{TASK}: stele: PASS\n")
+
+
+ENTRY: dict[str, object] = {"subject": "a", "assertion": "b"}
+FAILED: dict[str, object] = {"schema": 9, "subject": "s", "verdict": "FAIL"}
+
+
+@pytest.mark.parametrize(
+    ("document", "reason"),
+    [
+        pytest.param([], "the report is not an object", id="a list"),
+        pytest.param({"schema": "9"}, "schema is not an integer", id="schema"),
+        pytest.param(
+            {"schema": 9, "findings": {}}, "findings is not a list", id="findings"
+        ),
+        pytest.param(
+            {"schema": 9, "subject": 1, "verdict": "PASS"},
+            "subject is not a string",
+            id="subject",
+        ),
+        pytest.param(
+            {"schema": 9, "subject": "s", "verdict": 1},
+            "verdict is not a string",
+            id="verdict",
+        ),
+        pytest.param(
+            FAILED | {"findings": [[]]},
+            "findings[0] is not an object",
+            id="an entry",
+        ),
+        pytest.param(
+            FAILED | {"findings": [ENTRY | {"subject": 1}]},
+            "findings[0]: subject is not a string",
+            id="an entry's subject",
+        ),
+        pytest.param(
+            FAILED | {"findings": [ENTRY | {"detail": 1}]},
+            "findings[0]: detail is not a string",
+            id="an entry's detail",
+        ),
+        pytest.param(
+            FAILED | {"findings": [ENTRY | {"actual": 1}]},
+            "findings[0]: actual is not a string",
+            id="an entry's actual",
+        ),
+    ],
+)
+def test_a_field_that_does_not_decode_is_refused_by_name(
+    document: object, reason: str
+) -> None:
+    """Each field the reader reads names itself when it is the wrong type."""
+    with pytest.raises(stele_findings.NotAReportError) as refused:
+        stele_findings.read_report(json.dumps(document).encode())
+    same(str(refused.value), f"the output is not stele's report: {reason}")
+
+
+def test_the_verdict_line_is_flushed(
+    adapter: Adapter,
+    monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """The verdict is out before a caller in this process writes its own."""
+    adapter.answer(monkeypatch, report("PASS"), 0)
+    out = flushed()
+    same(stele_findings.main(["assert", "inventory", "a.spdx.json"]), 0)
+    same(out.at[-1], f"{TASK}: stele: PASS\n")
+
+
 def test_stele_s_status_is_the_exit(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -341,7 +416,7 @@ def test_arguments_pass_unchanged_after_json(
     _out, err = capfd.readouterr()
     same(status, 0, err)
     same(
-        adapter.log.read_text(encoding="utf-8").splitlines(),
+        adapter.log.read_text().splitlines(),
         ["\t".join(["assert", "evidence", "--json", *args])],
     )
 
@@ -357,6 +432,11 @@ def test_arguments_pass_unchanged_after_json(
             ),
             id='["inventory"]',
         ),
+        pytest.param(
+            [],
+            "belt stele-findings: error: the following arguments are required: mode",
+            id="nothing",
+        ),
     ],
 )
 def test_no_assertion_is_a_usage_refusal(
@@ -369,6 +449,51 @@ def test_no_assertion_is_a_usage_refusal(
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt stele-findings "), err
     assert err.splitlines()[-1] == error
+
+
+@pytest.mark.parametrize(
+    ("argv", "lines"),
+    [
+        pytest.param(
+            [],
+            [
+                "usage: belt stele-findings [-h] {assert} ...",
+                "",
+                "Run a stele assertion as findings",
+                "",
+                "positional arguments:",
+                "  {assert}",
+                "    assert    run stele assert TARGET",
+            ],
+            id="the command",
+        ),
+        pytest.param(
+            ["assert"],
+            [
+                "usage: belt stele-findings assert [-h] TARGET [ARGUMENT ...]",
+                "",
+                "positional arguments:",
+                "  TARGET",
+                "  ARGUMENT    after --: stele's own arguments",
+            ],
+            id="assert",
+        ),
+    ],
+)
+def test_the_help_says_the_command_and_its_arguments(
+    argv: list[str],
+    lines: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """--help: the description, the mode and each argument, by name."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        stele_findings.main([*argv, "--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    same(out.splitlines()[: len(lines)], lines)
 
 
 def test_no_stele_is_refused_by_name(
@@ -393,11 +518,8 @@ def test_the_pinned_stele_gives_the_one_record(
     stele = support.optional_tool("stele")
     if stele is None:
         pytest.skip("the belt's stele is not on PATH")
-    (adapter.dir / "a.spdx.json").write_text(json.dumps(SPDX), encoding="utf-8")
-    adapter.enter(
-        monkeypatch,
-        env(ORG_FINDINGS=str(adapter.file), MISE_TASK_NAME=TASK, PYTHONUTF8="1"),
-    )
+    (adapter.dir / "a.spdx.json").write_text(json.dumps(SPDX))
+    adapter.enter(monkeypatch, env(ORG_FINDINGS=str(adapter.file), MISE_TASK_NAME=TASK))
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
     same(status, 1, err)

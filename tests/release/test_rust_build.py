@@ -8,7 +8,8 @@ PATH. The stub cargo answers `metadata` with the row's planted
 document. The stub cargo-auditable records its arguments and the five
 determinism inputs it was handed, then writes an executable for each
 name in STUB_BINS under target/<triple>/release. The others record
-their arguments.
+their arguments, and all but git say so on stdout, which is the step's
+log as the shell's was.
 """
 
 import itertools
@@ -21,7 +22,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded, workflow_yaml
+from belt import workflow_yaml
 from belt.release import rust_build
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -66,7 +67,11 @@ exit "${STUB_STATUS}"
 
 LOGGER_STUB = """#!/usr/bin/env bash
 printf '%s %s\\n' "$(basename "$0")" "$*" >> "${STUB_LOG}"
-if [[ $(basename "$0") == git ]]; then echo 1600000000; fi
+if [[ $(basename "$0") == git ]]; then
+  echo 1600000000
+else
+  echo "$(basename "$0") done"
+fi
 """
 
 
@@ -123,7 +128,7 @@ class Build(Protocol):
         self,
         inputs: dict[str, str],
         *,
-        packages: list[dict[str, object]] = ...,
+        packages: object = ...,
         bins: str = ...,
         status: int = ...,
     ) -> Run:
@@ -149,7 +154,7 @@ def build(
     def run(
         inputs: dict[str, str],
         *,
-        packages: list[dict[str, object]] = WORKSPACE,
+        packages: object = WORKSPACE,
         bins: str = "tool tool-admin",
         status: int = 0,
     ) -> Run:
@@ -259,15 +264,26 @@ def test_the_workspace_builds_and_stages_its_bins(build: Build) -> None:
     """Every bin of every member not excluded, staged 0755."""
     run = build({"EXCLUDE": "pg_ext, "})
     assert run.status == 0, run.stderr
-    assert f"rustup target add {GNU}" in run.log
-    assert (
-        f"cargo-auditable auditable build --locked --release --target {GNU}"
-        " --workspace --exclude pg_ext"
-    ) in run.log
+    assert run.log == [
+        f"rustup target add {GNU}",
+        (
+            f"cargo-auditable auditable build --locked --release --target {GNU}"
+            " --workspace --exclude pg_ext"
+        ),
+    ]
     assert run.staged() == {"tool": 0o755, "tool-admin": 0o755}
+    assert run.stdout == (
+        f"rustup done\n::notice::rust-build: staged 2 binary(ies) for {GNU} in stage\n"
+    )
+
+
+def test_no_exclusion_builds_the_whole_workspace(build: Build) -> None:
+    """With EXCLUDE unset, `--workspace` alone."""
+    run = build({}, packages=WORKSPACE[:2])
+    assert run.status == 0, run.stderr
     assert (
-        f"::notice::rust-build: staged 2 binary(ies) for {GNU} in stage\n"
-    ) == run.stdout
+        f"cargo-auditable auditable build --locked --release --target {GNU} --workspace"
+    ) == run.log[-1]
 
 
 def test_one_package_is_its_whole_scope(build: Build) -> None:
@@ -323,6 +339,51 @@ def test_a_musl_target_installs_musl_tools(
     """A C dependency needs a musl-targeting compiler; gnu needs none."""
     run = build({"TARGET": target})
     assert installed == [line for line in run.log if line.startswith("sudo ")]
+    assert [f"{line.split()[0]} done" for line in installed] == [
+        line for line in run.stdout.splitlines() if line.startswith("sudo ")
+    ]
+
+
+# Cargo's metadata is read whole before any tool runs, and a field that
+# is not cargo's shape is refused by the reader's reason (#1676).
+@pytest.mark.parametrize(
+    ("packages", "where"),
+    [
+        pytest.param("tool", "packages is not a list", id="packages"),
+        pytest.param(
+            [WORKSPACE[0], "core"], "packages[1] is not an object", id="package"
+        ),
+        pytest.param(
+            [{"name": "tool"}], "packages[0].targets is not a list", id="targets"
+        ),
+        pytest.param(
+            [{"name": "tool", "targets": [{"name": "t", "kind": ["lib"]}, "t"]}],
+            "packages[0].targets[1] is not an object",
+            id="target",
+        ),
+        pytest.param(
+            [{"name": "tool", "targets": [{"name": "t", "kind": "bin"}]}],
+            "packages[0].targets[0].kind is not a list",
+            id="kind",
+        ),
+        pytest.param(
+            [{"name": "tool", "targets": [{"name": 1, "kind": ["bin"]}]}],
+            "packages[0].targets[0].name is not a string",
+            id="target name",
+        ),
+        pytest.param(
+            [{"targets": []}], "packages[0].name is not a string", id="package name"
+        ),
+    ],
+)
+def test_metadata_that_is_not_cargo_s_shape_is_refused(
+    build: Build, packages: object, where: str
+) -> None:
+    """Refused by name, where a traceback ended the step before."""
+    run = build({}, packages=packages)
+    assert run.status == 1
+    assert f"::error::rust-build: cargo metadata: {where}\n" == run.stderr
+    assert run.log == []
 
 
 # The staging refusals.
@@ -377,9 +438,8 @@ def test_the_plan_maps_each_shipping_package_to_its_document(build: Build) -> No
         }
         for n in ("aux", "pg_ext", "tool")
     ]
-    assert want == decoded.load_json(
-        (run.work / "out" / "plan" / "plan.json").read_text()
-    )
+    plan = (run.work / "out" / "plan" / "plan.json").read_text()
+    assert json.dumps(want, indent=2) + "\n" == plan
     notices = [line for line in run.stdout.splitlines() if "plans inventory" in line]
     assert [
         f"::notice::plans inventory sbom-cargo-{n} for package {n}"
@@ -407,7 +467,27 @@ def test_a_suffix_names_the_artifact_apart_from_the_package(build: Build) -> Non
             "artifact": "tool-image",
         }
     ]
-    assert want == decoded.load_json((run.work / "plan" / "plan.json").read_text())
+    assert (
+        json.dumps(want, indent=2) + "\n"
+        == (run.work / "plan" / "plan.json").read_text()
+    )
+
+
+def test_the_stage_and_plan_may_exist_or_nest(build: Build, tmp_path: Path) -> None:
+    """Made as `mkdir -p` makes them: parents and all, or already there."""
+    stage, plan = tmp_path / "out" / "stage", tmp_path / "out" / "plan"
+    inputs = {
+        "EXCLUDE": "pg_ext",
+        "STAGE_DIR": str(stage),
+        "PLAN_CLASS": "rust-binary",
+        "PLAN_DOC_PREFIX": "sbom-cargo-",
+        "PLAN_DIR": str(plan),
+    }
+    for _ in range(2):
+        run = build(inputs)
+        assert run.status == 0, run.stderr
+        assert run.staged(str(stage)) == {"tool": 0o755, "tool-admin": 0o755}
+        assert (plan / "plan.json").is_file()
 
 
 def test_no_class_writes_no_plan(build: Build) -> None:
@@ -416,3 +496,24 @@ def test_no_class_writes_no_plan(build: Build) -> None:
     assert run.status == 0, run.stderr
     assert not (run.work / "plan").exists()
     assert "plans inventory" not in run.stdout
+
+
+def test_the_help_is_argparses(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--help` names the command and what it does, and takes no other."""
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        rust_build.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt rust-build [-h]\n\n"
+            "Build, stage and plan a Rust release binary\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
+        ),
+        "",
+    )

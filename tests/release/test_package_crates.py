@@ -69,7 +69,6 @@ from tests import support
 
 CANON = support.CANON
 WORKFLOW = CANON / ".github" / "workflows" / "build-rust-crate.yml"
-BASH = support.tool("bash")
 VERSION = "1.3.4"
 MEMBERS = ("edtf-core", "edtf-cli", "edtf-postgres")
 UNCOMPILABLE = "edtf-postgres"
@@ -255,11 +254,10 @@ class Packaging:
             if status != 0:
                 break
             result = subprocess.run(
-                [BASH, "-c", body],
+                ["bash", "-c", body],
                 env=self.environ,
                 capture_output=True,
                 text=True,
-                check=False,
                 cwd=work,
             )
             out, err = out + result.stdout, err + result.stderr
@@ -366,9 +364,7 @@ def read_plan(plan: Path) -> list[dict[str, object]]:
     """
     if not plan.exists():
         return []
-    listed = decoded.as_array(
-        decoded.load_json(plan.read_text(encoding="utf-8")), "the plan"
-    )
+    listed = decoded.as_array(decoded.load_json(plan.read_bytes()), "the plan")
     return [decoded.as_object(e, "a plan entry") for e in listed]
 
 
@@ -395,6 +391,26 @@ def test_the_shipped_step_calls_the_helper() -> None:
     assert step_body("Package") == (
         f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}/belt" {COMMAND}'
     )
+
+
+def test_help_names_the_command(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help prints the command's usage and what it runs.
+
+    sys.argv holds no --help, so only the argv given asks for it.
+    """
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as exited:
+        package_crates.main(["--help"])
+    assert exited.value.code == 0
+    assert capfd.readouterr().out.splitlines()[:3] == [
+        "usage: belt package-crates [-h]",
+        "",
+        "Run the Package step",
+    ]
 
 
 # One row per branch of the Package step (#1273).
@@ -608,9 +624,7 @@ def test_metadata_not_cargo_s_shape_fails_by_field(
 ) -> None:
     """An unread member set is never an empty one."""
     packaging = package("", members=("edtf-core", "edtf-cli"))
-    Path(packaging.environ["STUB_METADATA"]).write_text(
-        '{"packages": []}', encoding="utf-8"
-    )
+    Path(packaging.environ["STUB_METADATA"]).write_text('{"packages": []}')
     status = package_crates.main([])
     run = packaging.ran(status, capfd.readouterr())
     assert run.returncode == 1

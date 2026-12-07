@@ -47,6 +47,7 @@ import dataclasses
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -61,22 +62,24 @@ from belt import decoded, pg_upgrade_path, tracked
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.testing.typed_pytest import fixture
-from belt.tree import RELEASE
+from belt.tree import MISE, RELEASE, ROOT
 from tests import support
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 # The stub psql's status on an SQL error under ON_ERROR_STOP, psql's
 # own, and the psql calls one proof makes over the two rows.
 PSQL_STOPPED = 3
+# The status a row's played chown fails with.
+CHOWN_FAILED = 5
 PROOF_CALLS = 7
 
 CANON = support.CANON
+BASE_IMAGES = ROOT / "docker" / "pgrx-base-images.toml"
 TESTDATA = Path(__file__).resolve().parent / "testdata"
-# Absolute, resolved once: a partial path lets PATH decide which binary a
-# test ran, and the stub `gh` this file installs is proof PATH is in play.
-BASH = support.tool("bash")
+# The real git, which the stub git of the failed-listing row hands every
+# other call to.
 GIT = support.tool("git")
 JQ = support.optional_tool("jq")
 
@@ -91,6 +94,7 @@ GH_STUB = """#!/usr/bin/env bash
 # whole fixture array is what the real call does, and a fixture may span
 # more than one page without the stub having to pretend to paginate.
 set -uo pipefail
+printf '%s\n' "$*" >> "${GH_LOG}"
 if [[ ${1:-} == api && ${2:-} == *release* ]]; then
   expr=""
   while [[ $# -gt 0 ]]; do
@@ -123,25 +127,34 @@ exit 1
 """
 
 # Plays both containers for the rows that go past the build: logs each
-# call, and for the build places STUB_NEW_SCHEMA, where one is named,
-# in the package root the build would have written; exits STUB_PROOF
-# for the proof and 0 for the rest.
+# call, and for the build records the pins it was handed in
+# STUB_LOG.pins and places STUB_NEW_SCHEMA, where one is named, in the
+# package root the build would have written. The proof reads the
+# derived script where upgrade-proof.sh does, /work/upgrade.sql, and
+# exits 9 without it, else STUB_PROOF; the chown exits STUB_CHOWN.
 DOCKER_PLAYS = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${STUB_LOG}"
 out=""
+work=""
 for arg in "$@"; do
   case ${arg} in
     *:/out) out=${arg%:/out} ;;
+    *:/work:ro) work=${arg%:/work:ro} ;;
   esac
 done
 case ${*: -1} in
   /pgrx/upgrade-derive.sh)
+    printf '%s %s\\n' "${RUST_VERSION:-}" "${PGRX_VERSION:-}" > "${STUB_LOG}.pins"
     if [[ -n ${STUB_NEW_SCHEMA:-} ]]; then
       mkdir -p "${out}/pkgroot/extension"
       cp "${STUB_NEW_SCHEMA}" "${out}/pkgroot/extension/"
     fi
     ;;
-  /pgrx/upgrade-proof.sh) exit "${STUB_PROOF:-0}" ;;
+  /pgrx/upgrade-proof.sh)
+    [[ -f ${work}/upgrade.sql ]] || exit 9
+    exit "${STUB_PROOF:-0}"
+    ;;
+  /work) exit "${STUB_CHOWN:-0}" ;;
 esac
 exit 0
 """
@@ -214,7 +227,7 @@ def git(args: list[str], cwd: Path, home: Path, *, env: support.Env) -> str:
 
     """
     return subprocess.run(
-        [GIT, *args],
+        ["git", *args],
         cwd=cwd,
         env=hermetic_env(home, env=env),
         check=True,
@@ -268,11 +281,12 @@ class Forge:
 
 
 class Derived(NamedTuple):
-    """What one in-process derivation answered."""
+    """What one in-process derivation answered, and each call of its gh."""
 
     returncode: int
     stdout: str
     stderr: str
+    gh: list[str]
 
 
 class Extension(NamedTuple):
@@ -363,10 +377,11 @@ class Repo:
         # Both are resolved on PATH once, at import: the step is given
         # the stubs it would have found first on its PATH.
         mp.setattr(previous_release, "GH", str(bindir / "gh"))
-        mp.setattr(generate, "DOCKER", str(bindir / "docker"))
+        gh_log = self.root.parent / "gh.log"
         environ = hermetic_env(
             self.home,
             PATH=f"{bindir}:{os.environ['PATH']}",
+            GH_LOG=str(gh_log),
             GH_FIXTURE=str(TESTDATA / fixture),
             GH_PREV_TARBALL=str(forge.prev_tarball or ""),
             ORG_FINDINGS="",
@@ -383,7 +398,8 @@ class Repo:
         args = ["--repo", "monumental-archive/under-test", "--version", version]
         status = generate.main([*args, "--prev-manifest", prev_manifest])
         out, err = self.rig.capfd.readouterr()
-        return Derived(status, out, err)
+        calls = gh_log.read_text().splitlines() if gh_log.exists() else []
+        return Derived(status, out, err, calls)
 
 
 class Release(NamedTuple):
@@ -404,7 +420,7 @@ def releases(name: str) -> list[Release]:
         UndecodableError: a release whose draft flag is not a boolean.
 
     """
-    listed = decoded.load_json((TESTDATA / name).read_text())
+    listed = decoded.load_json((TESTDATA / name).read_bytes())
     out: list[Release] = []
     for item in decoded.as_array(listed, name):
         release = decoded.as_object(item, f"a release in {name}")
@@ -454,9 +470,14 @@ def test_burned_head_falls_back_to_the_newest_installable(rig: Rig) -> None:
     with TemporaryDirectory() as d:
         repo = Repo(d, EDTF, "1.3.1", EDTF_EDGES, rig=rig)
         out = repo.derive("1.3.1", "1.3.0", "edtf-releases.json").stdout
-    assert "1.3.0 is in the upgrade graph but no non-draft release" in out
-    assert "deriving edtf_postgres from 1.2.3" in out
-    assert "first publish" not in out
+        said = recorded(repo.root)
+    assert out == said + (
+        "NOTE: edtf_postgres 1.3.0 is in the upgrade graph but no non-draft release\n"
+        "      carries its tarballs; not installable, trying the next older version\n"
+        "NOTE: deriving edtf_postgres from 1.2.3, the newest installable published\n"
+        "      version; graph head 1.3.0 is not installable\n"
+        "deriving edtf_postgres: 1.2.3 -> 1.3.1 (pg18)\n"
+    )
 
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
@@ -483,9 +504,14 @@ def test_mid_life_adoption_has_no_predecessor(rig: Rig) -> None:
     with TemporaryDirectory() as d:
         repo = Repo(d, DEMO, "1.1.0", [("1.0.0", "1.0.1")], rig=rig)
         result = repo.derive("1.1.0", "1.0.1", "stele-releases.json")
-    assert "no non-draft release carries any demo_pg tarball" in result.stdout
-    assert "first publish" in result.stdout
+        said = recorded(repo.root)
     assert result.returncode == 0, result.stderr
+    assert result.stdout == said + (
+        "NOTE: demo_pg 1.0.1 is in the upgrade graph but no non-draft release\n"
+        "      carries its tarballs; not installable, trying the next older version\n"
+        "no non-draft release carries any demo_pg tarball; first publish of this"
+        " extension, no upgrade path needed\n"
+    )
 
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
@@ -493,10 +519,16 @@ def test_true_first_publish_never_asks_the_forge(rig: Rig) -> None:
     """An empty graph is decided before any release call is made."""
     with TemporaryDirectory() as d:
         repo = Repo(d, DEMO, "1.0.0", [], rig=rig)
-        result = repo.derive("1.0.0", "", "stele-releases.json")
-    assert "no upgrade graph" in result.stdout
+        output = Path(d) / "gh-output"
+        forge = Forge(output=output)
+        result = repo.derive("1.0.0", "", "stele-releases.json", forge)
+        emitted = output.read_text()
     assert result.returncode == 0, result.stderr
-    assert "gh stub" not in result.stderr
+    assert result.stdout == (
+        "no upgrade graph; first publish of this extension needs no upgrade path\n"
+    )
+    assert emitted == "files=\n"
+    assert not result.gh
 
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
@@ -577,6 +609,19 @@ def written_record(root: Path) -> str:
 
     """
     return (root / RECORD).read_text()
+
+
+def recorded(root: Path) -> str:
+    """Spell the lines a run says as it records the installable set.
+
+    Returns:
+        The heading, then each line of the record, indented.
+
+    """
+    lines = written_record(root).splitlines()
+    return f"installable set recorded in {RECORD}:\n" + "".join(
+        f"  {line}\n" for line in lines
+    )
 
 
 def entries(written: str) -> list[str]:
@@ -711,7 +756,7 @@ def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
         environ = hermetic_env(repo.home, env=rig.env, **homes)
         subprocess.run(
             [
-                support.tool("cargo"),
+                "cargo",
                 "generate-lockfile",
                 "--offline",
                 "--manifest-path",
@@ -908,7 +953,7 @@ def previous_archive(
         path.write_text((texts or {}).get(rel, ""))
     archive = dest / "prev.tar.gz"
     subprocess.run(
-        [support.tool("tar"), "-czf", str(archive), "-C", str(stage), top],
+        ["tar", "-czf", str(archive), "-C", str(stage), top],
         check=True,
     )
     return archive
@@ -968,8 +1013,12 @@ def test_an_imported_archive_packed_from_root(rig: Rig) -> None:
 def test_neither_layout_is_refused_by_name(rig: Rig) -> None:
     """A root holding neither shape stops before any container."""
     result = run_with("cnpgroot", ["lib/lab_pg.so"], rig=rig)
-    assert NO_ROOT in result.stderr
-    assert "docker stub" not in result.stderr
+    assert result.stderr == (
+        f"{NO_ROOT}\n"
+        "  looked in prevroot (of prev.tar.gz)\n"
+        "  the archive is neither pkgroot/usr/... nor ./usr/..., which is the shape a\n"
+        "  pgrx package tarball has; nothing downstream can read it\n"
+    )
     assert result.returncode == 1
 
 
@@ -1004,20 +1053,26 @@ def test_an_unreadable_archive_is_refused_by_name(rig: Rig) -> None:
 # containers (#2191): the build places the candidate schema, the proof
 # exits as the row says. The schemas are the real lab_pg captures
 # test_upgrade_script.py reads.
-REAL_SCHEMA = (TESTDATA / "lab_pg--0.28.1.sql").read_text(encoding="utf-8")
+REAL_SCHEMA = (TESTDATA / "lab_pg--0.28.1.sql").read_text()
 SCHEMA_IN_ARCHIVE = PREV_FILES[2]
 CRATE_SQL = Path("crates") / "lab-pg" / "sql"
 DERIVED = CRATE_SQL / "lab_pg--0.28.1--0.29.0.sql"
 
 
 class Played(NamedTuple):
-    """A played run: what it answered, its files and its docker calls."""
+    """A played run: what it answered, its files and its docker calls.
+
+    `root` is the repository the run stood in, as the run named it;
+    `pins` the RUST_VERSION and PGRX_VERSION the build was handed.
+    """
 
     result: Derived
     output: str
     placed: str | None
     fragment_left: bool
     calls: list[str]
+    root: Path
+    pins: str
 
 
 def played(
@@ -1026,16 +1081,18 @@ def played(
     new_schema: str | None = REAL_SCHEMA,
     fragment: str | None = None,
     proof: str = "0",
+    chown: str = "0",
 ) -> Played:
     """Derive lab_pg 0.29.0 from a real 0.28.1 with the containers played.
 
     `new_schema` is what the build places, None for nothing; `fragment`
-    a sql/next-data.sql to plant; `proof` the proof's status.
+    a sql/next-data.sql to plant; `proof` and `chown` the statuses of
+    the proof and of the chown that hands the work tree back.
 
     Returns:
         The run, the step output, the derived script where it was
-        placed, whether the fragment is still there, and each docker
-        call.
+        placed, whether the fragment is still there, each docker call,
+        the repository and the build's pins.
 
     """
     with TemporaryDirectory() as d:
@@ -1044,10 +1101,11 @@ def played(
             tmp, "pkgroot", PREV_FILES, {SCHEMA_IN_ARCHIVE: REAL_SCHEMA}
         )
         repo = Repo(d, LAB, "0.29.0", [("0.27.0", "0.28.1")], rig=rig)
-        stubs = {"STUB_LOG": str(tmp / "docker.log"), "STUB_PROOF": proof}
+        log = tmp / "docker.log"
+        stubs = {"STUB_LOG": str(log), "STUB_PROOF": proof, "STUB_CHOWN": chown}
         if new_schema is not None:
             candidate = tmp / "lab_pg--0.29.0.sql"
-            candidate.write_text(new_schema, encoding="utf-8")
+            candidate.write_text(new_schema)
             stubs["STUB_NEW_SCHEMA"] = str(candidate)
         if fragment is not None:
             (repo.root / CRATE_SQL / "next-data.sql").write_text(fragment)
@@ -1055,13 +1113,15 @@ def played(
         forge = Forge(archive, docker=DOCKER_PLAYS, output=output, stubs=stubs)
         result = repo.derive("0.29.0", "0.28.1", "release-lab-releases.json", forge)
         derived = repo.root / DERIVED
-        log = tmp / "docker.log"
+        pins = Path(f"{log}.pins")
         return Played(
             result,
             output.read_text() if output.exists() else "",
-            derived.read_text(encoding="utf-8") if derived.exists() else None,
+            derived.read_text() if derived.exists() else None,
             (repo.root / CRATE_SQL / "next-data.sql").exists(),
             log.read_text().splitlines() if log.exists() else [],
+            repo.root.resolve(),
+            pins.read_text() if pins.exists() else "",
         )
 
 
@@ -1075,6 +1135,10 @@ def test_a_proven_script_is_placed_and_rides_the_commit(rig: Rig) -> None:
     )
     assert run.placed is not None
     assert run.placed.startswith("\\echo Use ALTER EXTENSION lab_pg UPDATE")
+    assert (
+        run.placed.splitlines()[2]
+        == "-- Derived by release/generate-pgrx-upgrade.sh: 0.28.1 -> 0.29.0."
+    )
     assert f"files={RECORD} {DERIVED}\n" == run.output
 
 
@@ -1082,19 +1146,63 @@ def test_a_proven_script_is_placed_and_rides_the_commit(rig: Rig) -> None:
 def test_each_container_gets_its_cell_and_ownership_comes_back(rig: Rig) -> None:
     """Build, proof, then the chown that hands the work tree back."""
     run = played(rig)
+    assert run.result.returncode == 0, run.result.stderr
+    image = decoded.as_str(
+        decoded.as_object(
+            decoded.load_toml(BASE_IMAGES.read_bytes())["build"], "[build]"
+        )["18"],
+        "pg18",
+    )
     build, proof, chown = run.calls
-    assert build.startswith("run --rm --env PG=18 --env CRATE_DIR=crates/lab-pg")
-    assert "--env RUST_VERSION --env PGRX_VERSION" in build
-    assert build.endswith("bash /pgrx/build-root.sh /pgrx/upgrade-derive.sh")
-    assert "--env PREV=0.28.1 --env NEW=0.29.0" in proof
-    assert ":/work:ro " in proof
-    assert proof.endswith("bash /pgrx/upgrade-proof.sh")
-    # The halves, their writer and this command's name, in both (#1934).
-    for call in (build, proof):
-        assert f"{RELEASE / 'pgrx'}:/pgrx:ro" in call
-        assert "--env ORG_FINDINGS_WRITER=/opt/org/findings.sh" in call
-        assert "--env MISE_TASK_NAME=generate-pgrx-upgrade " in call
-    assert chown.endswith(f"chown -R {os.getuid()}:{os.getgid()} /work")
+    # The work tree is a fresh temporary directory, named where it is
+    # handed back.
+    handed = re.fullmatch(
+        rf"run --rm --volume (\S+):/work {re.escape(image)}"
+        rf" chown -R {os.getuid()}:{os.getgid()} /work",
+        chown,
+    )
+    assert handed is not None, chown
+    work = handed[1]
+    # The halves, their writers and this command's name, in both (#1934).
+    halves = " ".join([
+        f"--volume {RELEASE / 'pgrx'}:/pgrx:ro",
+        *(
+            f"--volume {MISE / w}:/opt/org/{w}:ro"
+            for w in ("findings.sh", "workflow-command.sh", "tracked.sh")
+        ),
+        "--env ORG_FINDINGS_WRITER=/opt/org/findings.sh",
+        "--env MISE_TASK_NAME=generate-pgrx-upgrade",
+    ])
+    assert build == (
+        f"run --rm --env PG=18 --env CRATE_DIR=crates/lab-pg"
+        f" --env BUILD_IMAGE={image} --env RUST_VERSION --env PGRX_VERSION"
+        f" --volume {run.root}:/src:ro --volume {work}/out:/out {halves}"
+        f" {image} bash /pgrx/build-root.sh /pgrx/upgrade-derive.sh"
+    )
+    assert proof == (
+        "run --rm --env PG=18 --env NAME=lab_pg --env PREV=0.28.1 --env NEW=0.29.0"
+        f" --volume {work}/prevroot/pkgroot:/prev:ro"
+        f" --volume {work}/out/pkgroot:/new:ro --volume {work}:/work:ro {halves}"
+        f" {image} bash /pgrx/upgrade-proof.sh"
+    )
+    # The caller's pins, which the build's `--env` names hand on.
+    assert run.pins == "1.97.1 0.19.2\n"
+    # The listing, then the predecessor's tarball of this cell.
+    listing = "api repos/monumental-archive/under-test/releases --paginate --jq"
+    assert run.result.gh == strings(
+        f"{listing} {previous_release.LISTING_JQ}",
+        "release download v0.28.1 --repo monumental-archive/under-test"
+        f" --pattern lab_pg-0.28.1-pg18-linux-amd64.tar.gz"
+        f" --output {work}/prev.tar.gz",
+    )
+
+
+@pytest.mark.usefixtures("_set_up_test_needs_jq")
+def test_a_chown_that_fails_ends_the_run_with_its_status(rig: Rig) -> None:
+    """The work tree not handed back is the run's failure, by its status."""
+    run = played(rig, chown=str(CHOWN_FAILED))
+    assert run.result.returncode == CHOWN_FAILED
+    assert not run.output
 
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
@@ -1190,6 +1298,54 @@ def test_a_manifest_the_graph_disagrees_with_is_noted(rig: Rig) -> None:
         "NOTE: manifest carried 1.0.0 but the upgrade graph reaches 1.0.1\n"
     ) in result.stdout
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.usefixtures("_set_up_test_needs_jq")
+def test_a_manifest_with_no_graph_version_below_is_noted(rig: Rig) -> None:
+    """A graph with nothing below the version reaches no head to compare."""
+    with TemporaryDirectory() as d:
+        repo = Repo(d, DEMO, "1.0.0", [("1.0.0", "1.0.1")], rig=rig)
+        result = repo.derive("1.0.0", "0.9.0", "stele-releases.json")
+        said = recorded(repo.root)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == said + (
+        "NOTE: manifest carried 0.9.0 but the upgrade graph reaches \n"
+        "no non-draft release carries any demo_pg tarball; first publish of this"
+        " extension, no upgrade path needed\n"
+    )
+
+
+@pytest.mark.usefixtures("_set_up_test_needs_jq")
+def test_an_extension_with_no_predecessor_leaves_the_next_to_derive(
+    rig: Rig,
+) -> None:
+    """The first extension's first publish does not end the walk.
+
+    Each extension's passed-over NOTEs name its own graph's versions
+    alone. The second, edtf_postgres, reaches its download, which the
+    stub forge refuses.
+    """
+    with TemporaryDirectory() as d:
+        repo = Repo(d, EDTF, "1.3.1", EDTF_EDGES, rig=rig)
+        first = repo.root / "crates" / "aaa-pg"
+        (first / "sql").mkdir(parents=True)
+        (first / "aaa_pg.control").write_text("default_version = '1.3.1'\n")
+        (first / "sql" / "aaa_pg--1.0.0--1.1.0.sql").write_text("")
+        git(["add", "-A"], repo.root, repo.home, env=rig.env)
+        result = repo.derive("1.3.1", "1.3.0", "edtf-releases.json")
+        said = recorded(repo.root)
+    assert result.returncode == 1
+    assert result.stdout == said + (
+        "NOTE: aaa_pg 1.1.0 is in the upgrade graph but no non-draft release\n"
+        "      carries its tarballs; not installable, trying the next older version\n"
+        "no non-draft release carries any aaa_pg tarball; first publish of this"
+        " extension, no upgrade path needed\n"
+        "NOTE: edtf_postgres 1.3.0 is in the upgrade graph but no non-draft release\n"
+        "      carries its tarballs; not installable, trying the next older version\n"
+        "NOTE: deriving edtf_postgres from 1.2.3, the newest installable published\n"
+        "      version; graph head 1.3.0 is not installable\n"
+        "deriving edtf_postgres: 1.2.3 -> 1.3.1 (pg18)\n"
+    )
 
 
 @pytest.mark.usefixtures("_set_up_test_needs_jq")
@@ -1300,7 +1456,7 @@ def run_header_install(
             MISE_TASK_NAME="generate-pgrx-upgrade",
         )
         result = subprocess.run(
-            [BASH, "-euo", "pipefail", "-c", block],
+            ["bash", "-euo", "pipefail", "-c", block],
             env=environ,
             capture_output=True,
             text=True,
@@ -1736,7 +1892,7 @@ def run_proof(
             env=env,
         )
         result = subprocess.run(
-            [BASH, str(proof), *phase],
+            ["bash", str(proof), *phase],
             env=environ,
             capture_output=True,
             text=True,
@@ -1822,3 +1978,106 @@ def strings(*items: str) -> list[str]:
 
     """
     return list(items)
+
+
+# What the derivation reads and makes of its own, in process.
+def test_a_line_said_reaches_the_log_before_a_child_writes(
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """Each line is flushed as it is said, ahead of a child's own output."""
+    out = flushed()
+    generate.say("deriving lab_pg")
+    assert out.at == strings("deriving lab_pg\n")
+
+
+def test_the_work_tree_holds_the_builds_output_directory() -> None:
+    """The build's /out mount is made before the build, by this step."""
+    work = generate.work_dir()
+    made = [p.name for p in work.iterdir()]
+    shutil.rmtree(work)
+    assert strings("out") == made
+
+
+def table(tmp_path: Path, text: str) -> Path:
+    """Write a base-image mapping.
+
+    Returns:
+        Its path.
+
+    """
+    path = tmp_path / "pgrx-base-images.toml"
+    path.write_text(text)
+    return path
+
+
+def test_build_images_are_newest_major_first(tmp_path: Path) -> None:
+    """Majors order as numbers: 18 before 9."""
+    mapping = table(tmp_path, '[build]\n9 = "pg:9"\n18 = "pg:18"\n')
+    assert generate.build_images(mapping) == [("18", "pg:18"), ("9", "pg:9")]
+
+
+def test_a_mapping_with_no_build_table_maps_no_major(tmp_path: Path) -> None:
+    """No [build] carries no image, so no cell can derive."""
+    mapping = table(tmp_path, '[test]\n18 = "pg:18"\n')
+    assert not generate.build_images(mapping)
+
+
+def test_a_build_table_that_is_not_a_table_is_refused_by_name(
+    tmp_path: Path,
+) -> None:
+    """The reader names the table and the file."""
+    mapping = table(tmp_path, 'build = "pg:18"\n')
+    with pytest.raises(decoded.UndecodableError) as refused:
+        generate.build_images(mapping)
+    assert str(refused.value) == f"[build] in {mapping} is not an object"
+
+
+def test_an_image_that_is_not_a_string_is_refused_by_name(tmp_path: Path) -> None:
+    """The reader names the major and the file."""
+    mapping = table(tmp_path, "[build]\n18 = 1\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        generate.build_images(mapping)
+    assert str(refused.value) == f"pg18 in {mapping} is not a string"
+
+
+def test_help_names_the_command_and_its_arguments(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help prints the usage, what the command does and each argument.
+
+    sys.argv holds no --help, so only the argv given asks for it.
+    """
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as exited:
+        generate.main(["--help"])
+    assert exited.value.code == 0
+    assert capfd.readouterr().out == (
+        "usage: belt generate-pgrx-upgrade [-h] --repo REPO --version VERSION"
+        " [--prev-manifest PREV_MANIFEST]\n"
+        "\n"
+        "Derive and prove the Release PR's pgrx upgrade scripts\n"
+        "\n"
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  --repo REPO           the workflow's own repository\n"
+        "  --version VERSION     the bumped version, no v\n"
+        "  --prev-manifest PREV_MANIFEST\n"
+        "                        the pre-bump manifest version\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "missing"),
+    [(["--version", "1.0.0"], "--repo"), (["--repo", "a/b"], "--version")],
+)
+def test_the_repo_and_the_version_are_required(
+    argv: list[str], missing: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Either left out is a usage error naming it, before anything runs."""
+    with pytest.raises(SystemExit) as exited:
+        generate.main(argv)
+    assert exited.value.code == support.USAGE
+    err = capfd.readouterr().err
+    assert err.endswith(f"error: the following arguments are required: {missing}\n")
