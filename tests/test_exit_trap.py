@@ -113,7 +113,7 @@ def plant(tmp_path: Path) -> Plant:
         for name, text in named:
             path = scratch / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
             paths.append(str(path))
         return paths
 
@@ -316,14 +316,8 @@ def run_bash(*body: str, shell: str = str(BASH), shebang: str = "") -> int:
     head = {"shebang": shebang} if shebang else {}
     with TemporaryDirectory() as scratch:
         path = Path(scratch) / "s.sh"
-        path.write_text(script("tmp=$(mktemp)", *body, **head), encoding="utf-8")
-        done = subprocess.run(
-            [shell, str(path)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return done.returncode
+        path.write_text(script("tmp=$(mktemp)", *body, **head))
+        return subprocess.run([shell, str(path)], capture_output=True).returncode
 
 
 # The defect, then the guard, on the shell that has the defect.
@@ -440,7 +434,7 @@ def test_under_dash(body: str, _: int, as_dash: int) -> None:
     """Under dash the guard runs: a clean run exits 0, no `[[: not found`."""
     if not DASH:
         pytest.skip("dash is not installed")
-    assert run_sh(support.tool("dash"), body) == as_dash
+    assert run_sh("dash", body) == as_dash
 
 
 # The printed shape is the one the rule accepts.
@@ -484,7 +478,7 @@ def test_the_record_splits_at_the_first_colon_after_the_line(
         script(BASH_GUARDED, "org_done=1", shebang="#!/bin/sh"),
     ))
     assert et.main(paths) == 1
-    (line,) = record.read_text(encoding="utf-8").splitlines()
+    (line,) = record.read_bytes().splitlines()
     found = decoded.as_object(decoded.load_json(line), "a record")
     assert (found["subject"], found["message"]) == (f"{paths[0]}:3", NOT_BASH)
 

@@ -37,7 +37,7 @@ def printed(s: str) -> str:
         escape.
 
     """
-    return s.encode("utf-8", "backslashreplace").decode("utf-8")
+    return s.encode(errors="backslashreplace").decode()
 
 
 # The examples' detail lists, typed for the examples' decorator.
@@ -61,10 +61,10 @@ def test_one_record_reads_back(subject: str, message: str, detail: list[str]) ->
             for name, value in env.items():
                 patched.setenv(name, value)
             findings.finding(subject, message, detail)
-        text = file.read_text(encoding="utf-8")
-    assert text.endswith("\n"), text
-    assert text.count("\n") == 1, text
-    record = decoded.as_object(decoded.load_json(text), "the record")
+        raw = file.read_bytes()
+    assert raw.endswith(b"\n"), raw
+    assert raw.count(b"\n") == 1, raw
+    record = decoded.as_object(decoded.load_json(raw), "the record")
     lines: list[object] = [printed(line) for line in detail]
     expected: dict[str, object] = {
         "v": findings.VERSION,

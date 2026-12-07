@@ -20,12 +20,10 @@ mode.
 """
 
 import argparse
-import shutil
 import subprocess
 
 from belt import findings, tracked
 
-GIT = shutil.which("git") or "git"
 NAME = "lint:exec-bits"
 SCRIPTS = (":!vendor/**", "*.sh")
 EXECUTABLE = "100755"
@@ -39,7 +37,7 @@ def modes(names: list[str]) -> dict[str, str]:
 
     """
     out = subprocess.run(
-        [GIT, "--literal-pathspecs", "ls-files", "-s", "-z", "--", *names],
+        ["git", "--literal-pathspecs", "ls-files", "-s", "-z", "--", *names],
         capture_output=True,
         check=True,
     ).stdout

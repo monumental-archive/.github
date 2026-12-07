@@ -81,7 +81,7 @@ def variants(path: Path) -> list[tuple[str, dict[str, object]]]:
     assert written is not None
     found: list[tuple[str, dict[str, object]]] = []
     for spec, variant in written:
-        config = decoded.load_toml(variant.read_text())
+        config = decoded.load_toml(variant.read_bytes())
         found.append((spec, decoded.as_object(config["bans"], "[bans]")))
     return found
 

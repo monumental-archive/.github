@@ -2203,8 +2203,8 @@ def test_logged_keeps_a_passing_tool_s_words_in_its_log(tmp_path: Path) -> None:
     log = tmp_path / "step.log"
     ran = fuzz_measure.logged(
         log,
-        str(tmp_path),
         ["bash", "-c", 'echo "out $PLANTED"; echo "err $PWD" >&2'],
+        cwd=str(tmp_path),
         env={"PLANTED": "given"},
     )
     assert ran
@@ -2217,7 +2217,7 @@ def test_logged_prints_a_failing_tool_s_tail_as_text(
     """A byte that is not UTF-8 is printed replaced; the tail goes to stderr."""
     log = tmp_path / "step.log"
     script = "printf 'one\\nbad \\377 byte\\n' >&2; exit 3"
-    assert not fuzz_measure.logged(log, ".", ["bash", "-c", script])
+    assert not fuzz_measure.logged(log, ["bash", "-c", script])
     assert capfd.readouterr() == ("", "one\nbad \ufffd byte\n")
 
 
