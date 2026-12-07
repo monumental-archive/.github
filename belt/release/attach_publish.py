@@ -39,13 +39,12 @@ stdlib only.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import os
 import pathlib
 import subprocess
 
-from belt import decoded, findings, typed_std, workflow_command
+from belt import decoded, findings, workflow_command
 from belt.release import record_draft
 
 DIST = pathlib.Path("dist")
@@ -55,33 +54,6 @@ PUBLISHED_MANIFEST = "published-manifest.json"
 
 class StepError(Exception):
     """A refusal: the message is printed as the step's error."""
-
-
-def gh(*args: str, capture: bool = False, quiet: bool = False) -> str:
-    """Run `gh`, exiting with its status when it fails.
-
-    Args:
-        *args: The `gh` arguments.
-        capture: Return stdout rather than letting it through.
-        quiet: Discard stderr (a best-effort download).
-
-    Returns:
-        Stdout, when captured; otherwise empty.
-
-    Raises:
-        SystemExit: `gh` failed, with its exit status.
-
-    """
-    done = subprocess.run(
-        [typed_std.on_path("gh"), *args],
-        check=False,
-        stdout=subprocess.PIPE if capture else None,
-        stderr=subprocess.DEVNULL if quiet else None,
-        text=True,
-    )
-    if done.returncode != 0:
-        raise SystemExit(done.returncode)
-    return done.stdout or ""
 
 
 def raw(value: object) -> str:
@@ -129,19 +101,21 @@ def build_subjects(path: pathlib.Path) -> list[str]:
     ]
 
 
-def digests(path: pathlib.Path, name: str) -> str:
+def digests(path: pathlib.Path, name: str) -> list[str]:
     """Every digest a `sha256sum` list records for one asset name.
 
+    A line names its asset in its second field, as the step's `awk`
+    read it.
+
     Returns:
-        The digests, newline-joined; empty when the name is absent.
+        The digests, in the list's order; none when the name is absent.
 
     """
-    found = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        fields = line.split()
-        if fields[1:2] == [name]:
-            found.append(fields[0])
-    return "\n".join(found)
+    return [
+        fields[0]
+        for fields in map(str.split, path.read_text().splitlines())
+        if fields[1:2] == [name]
+    ]
 
 
 def converge(tag: str, repo: str) -> None:
@@ -151,56 +125,39 @@ def converge(tag: str, repo: str) -> None:
         StepError: The rebuilt assets differ from the published ones.
 
     """
-    gh(
-        "release",
-        "download",
-        tag,
-        "--repo",
-        repo,
-        "--pattern",
-        "checksums.txt",
-        "--output",
-        PUBLISHED_CHECKSUMS,
+    download = ("release", "download", tag, "--repo", repo, "--pattern")
+    subprocess.run(
+        ["gh", *download, "checksums.txt", "--output", PUBLISHED_CHECKSUMS],
+        check=True,
     )
-    # Best-effort: a release older than the manifest has none.
-    with contextlib.suppress(SystemExit):
-        gh(
-            "release",
-            "download",
-            tag,
-            "--repo",
-            repo,
-            "--pattern",
-            "evidence-manifest.json",
-            "--output",
-            PUBLISHED_MANIFEST,
-            quiet=True,
-        )
+    # Best-effort, its status unread: a release older than the manifest
+    # has none, and an absent manifest types nothing.
+    subprocess.run(
+        ["gh", *download, "evidence-manifest.json", "--output", PUBLISHED_MANIFEST],
+        stderr=subprocess.DEVNULL,
+    )
     published = pathlib.Path(PUBLISHED_CHECKSUMS)
     rebuilt = DIST / "checksums.txt"
     typed = build_subjects(pathlib.Path(PUBLISHED_MANIFEST))
     subjects = [name for name in typed if name]
     if not subjects:
-        same = subprocess.run(
-            [typed_std.on_path("diff"), "-u", str(published), str(rebuilt)],
-            check=False,
-        )
-        if same.returncode != 0:
+        if subprocess.run(["diff", "-u", str(published), str(rebuilt)]).returncode:
             msg = (
                 f"{tag} is published and immutable but the rebuilt assets differ"
                 " from the published set — this is not a resume"
             )
             raise StepError(msg)
     else:
-        differing = ""
+        differing = []
         for name in subjects:
-            was, now = digests(published, name), digests(rebuilt, name)
-            if not was or not now or was != now:
-                differing += f" {name}"
+            was = digests(published, name)
+            if not was or was != digests(rebuilt, name):
+                differing.append(name)
         if differing:
             msg = (
                 f"{tag} is published and immutable but these build subjects differ"
-                f" from the published bytes:{differing} — this is not a resume"
+                f" from the published bytes: {' '.join(differing)} — this is not a"
+                " resume"
             )
             raise StepError(msg)
     workflow_command.notice(
@@ -208,16 +165,18 @@ def converge(tag: str, repo: str) -> None:
     )
 
 
-def publish(tag: str, repo: str, *, dry_run: bool) -> None:
+def publish(tag: str, repo: str, *, dry_run: bool) -> int:
     """Upload the assets to the draft, then publish it or keep it.
 
-    Raises:
-        SystemExit: the rehearsal's record could not be written, with
-            the recorder's exit status.
+    Returns:
+        The step's exit status: the rehearsal recorder's, or 0.
 
     """
     assets = sorted(str(p) for p in DIST.iterdir() if not p.name.startswith("."))
-    gh("release", "upload", tag, *assets, "--clobber", "--repo", repo)
+    subprocess.run(
+        ["gh", "release", "upload", tag, *assets, "--clobber", "--repo", repo],
+        check=True,
+    )
     if dry_run:
         server, run_id = os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_RUN_ID"]
         status = record_draft.record(
@@ -228,22 +187,27 @@ def publish(tag: str, repo: str, *, dry_run: bool) -> None:
                 run_url=f"{server}/{repo}/actions/runs/{run_id}",
             )
         )
-        if status != 0:
-            raise SystemExit(status)
-        workflow_command.warning(f"rehearsal: {tag} left as a draft, nothing published")
-        return
+        if status == 0:
+            workflow_command.warning(
+                f"rehearsal: {tag} left as a draft, nothing published"
+            )
+        return status
     # Publishing is the commitment point. Immutable releases apply at
     # publish, and GitHub mints its own release attestation binding tag,
     # commit and asset digests at the same moment.
-    gh("release", "edit", tag, "--draft=false", "--repo", repo)
+    subprocess.run(
+        ["gh", "release", "edit", tag, "--draft=false", "--repo", repo], check=True
+    )
     workflow_command.notice(f"published {tag}")
+    return 0
 
 
 def main(argv: list[str]) -> int:
     """Attach and publish, or converge on a published release.
 
     Returns:
-        The step's exit status.
+        The step's exit status: 1 refused, a failing `gh`'s own, else
+        the recorder's or 0.
 
     """
     argparse.ArgumentParser(
@@ -251,24 +215,29 @@ def main(argv: list[str]) -> int:
         description="Attach and publish, or converge on a published release",
     ).parse_args(argv)
     tag, repo = os.environ["TAG"], os.environ["GITHUB_REPOSITORY"]
-    draft = gh(
-        "release",
-        "view",
-        tag,
-        "--repo",
-        repo,
-        "--json",
-        "isDraft",
-        "--jq",
-        ".isDraft",
-        capture=True,
-    ).strip()
     try:
-        if draft == "false":
+        draft = subprocess.run(
+            [
+                "gh",
+                "release",
+                "view",
+                tag,
+                "--repo",
+                repo,
+                "--json",
+                "isDraft",
+                "--jq",
+                ".isDraft",
+            ],
+            check=True,
+            stdout=subprocess.PIPE,
+        ).stdout.strip()
+        if draft == b"false":
             converge(tag, repo)
-        else:
-            publish(tag, repo, dry_run=os.environ.get("DRY_RUN") == "true")
+            return 0
+        return publish(tag, repo, dry_run=os.environ.get("DRY_RUN") == "true")
     except StepError as err:
         findings.finding("", str(err), annotate=True)
         return 1
-    return 0
+    except subprocess.CalledProcessError as err:
+        return err.returncode

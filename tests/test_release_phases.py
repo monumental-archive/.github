@@ -42,8 +42,8 @@ INTACT = r"lint:release-phases: {}: \d+ jobs, barrier intact"
 PUBLISH = ".github/workflows/publish.yml"
 CONTINUOUS = ".github/workflows/continuous.yml"
 FLOWS = support.CANON / ".github" / "workflows"
-REAL_PUBLISH = (FLOWS / "publish.yml").read_text(encoding="utf-8")
-REAL_CONTINUOUS = (FLOWS / "continuous.yml").read_text(encoding="utf-8")
+REAL_PUBLISH = (FLOWS / "publish.yml").read_text()
+REAL_CONTINUOUS = (FLOWS / "continuous.yml").read_text()
 
 
 @fixture
@@ -211,7 +211,7 @@ class Tree:
             Its path from the tree's top.
 
         """
-        (self.root / name).write_text(text, encoding="utf-8")
+        (self.root / name).write_text(text)
         return name
 
     def task(self) -> subprocess.CompletedProcess[str]:
@@ -257,7 +257,6 @@ def run_task(
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     return run
@@ -338,6 +337,26 @@ def test_a_red_graph_is_red_through_the_task(tree: Tree) -> None:
             7,
             id="a marker under prose",
         ),
+        pytest.param(
+            PUBLISH,
+            planted("on:\n  workflow_call:\n", "on: workflow_call\n"),
+            7,
+            id="on as the one trigger's name",
+        ),
+        pytest.param(
+            PUBLISH,
+            planted("on:\n  workflow_call:\n", "on: [push, workflow_call]\n"),
+            7,
+            id="on as a list of triggers",
+        ),
+        pytest.param(
+            PUBLISH,
+            planted(
+                "    needs: publish-crates\n", "    needs: [publish-crates, ghost]\n"
+            ),
+            7,
+            id="a need naming no job",
+        ),
     ],
 )
 def test_an_intact_barrier_passes(
@@ -369,6 +388,42 @@ def test_a_caller_stub_is_not_judged(tree: Tree) -> None:
         ["lint:release-phases: no workflow_call release orchestrator here, skipped"],
     )
     same(err, [])
+
+
+def test_a_caller_stub_does_not_end_the_judging(tree: Tree) -> None:
+    """A caller named first is skipped, and the orchestrator after it judged."""
+    stub = tree.plant("on: push\njobs:\n  publish:\n    uses: x/y@z\n", CONTINUOUS)
+    status, out, err = tree.judged(stub, tree.plant(GOOD))
+    same(status, 0, "\n".join(err))
+    same(out, intact(7))
+    same(err, [])
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "refusal"),
+    [
+        pytest.param(
+            "    needs: guard\n",
+            "    needs:\n      guard: true\n",
+            "jobs.repro-gate.needs is not a list",
+            id="needs as a mapping",
+        ),
+        pytest.param(
+            "    needs: guard\n",
+            "    needs: [guard, 1]\n",
+            "jobs.repro-gate.needs[1] is not a string",
+            id="a need that is not a string",
+        ),
+    ],
+)
+def test_needs_that_are_not_ids_are_an_error(
+    tree: Tree, old: str, new: str, refusal: str
+) -> None:
+    """A `needs` that holds no list of ids is refused by where it is, exit 2."""
+    status, out, err = tree.judged(tree.plant(planted(old, new)))
+    same(status, release_phases.EXIT_ERROR)
+    same(out, [])
+    same(err, [f"lint:release-phases: {refusal}"])
 
 
 def test_a_workflow_yq_cannot_read_is_an_error(tree: Tree) -> None:
@@ -425,6 +480,37 @@ RED = [
         GOOD + "  # phase: record\n",
         ["markers not directly above a job id: record"],
         id="a marker below the last job",
+    ),
+    pytest.param(
+        planted("  # phase: admit\n", "  # phase: sideways admit\n"),
+        ['guard: unknown phase "sideways admit"'],
+        id="a marker that says more than its phase",
+    ),
+    pytest.param(
+        planted(
+            "  # phase: admit\n",
+            "  # phase: build\n  # phase: prove\n  # phase: admit\n",
+        ),
+        ["markers not directly above a job id: build prove"],
+        id="markers stacked above a job's own",
+    ),
+    pytest.param(
+        planted("  # phase: prove\n", "", planted("  # phase: admit\n", "")),
+        [
+            'guard: unknown phase ""',
+            'repro-gate: unknown phase ""',
+            "jobs with no # phase: marker: guard repro-gate",
+            "commit-point needs repro-gate, which is neither guard nor a prove job",
+        ],
+        id="two jobs with no marker",
+    ),
+    pytest.param(
+        GOOD.replace(
+            "commit-point:\n    needs:\n      - guard",
+            "barrier:\n    needs:\n      - guard",
+        ),
+        ["the commit-point job must be named commit-point, got barrier"],
+        id="a commit-point job by another name",
     ),
     pytest.param(
         planted("  # phase: prove\n", "  # phase: commit-point\n"),
@@ -681,3 +767,23 @@ def test_usage_errors_exit_2(
     same(exited.value.code, support.USAGE)
     _out, err = capfd.readouterr()
     same(err.splitlines()[-1], error)
+
+
+def test_the_help_says_what_the_command_judges(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the description."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as exited:
+        release_phases.main(["--help"])
+    out, err = capfd.readouterr()
+    same((exited.value.code, err), (0, ""))
+    same(
+        out.splitlines()[:3],
+        [
+            "usage: belt release-phases [-h] WORKFLOW [WORKFLOW ...]",
+            "",
+            "Judge each release orchestrator's commitment barrier",
+        ],
+    )

@@ -25,7 +25,6 @@ from unittest import mock
 from hypothesis import example
 from hypothesis import strategies as st
 
-from belt import go_toolchain
 from belt.release import check_go_stamps as stamps
 from belt.testing.typed_hypothesis import given
 
@@ -131,12 +130,12 @@ def verdict(info: str, head: str) -> str | None:
     """
 
     def answered(
-        argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None
-    ) -> subprocess.CompletedProcess[str]:
-        del env, cwd
-        return subprocess.CompletedProcess(argv, 0, info)
+        argv: list[str], *, stdout: int, env: dict[str, str] | None
+    ) -> subprocess.CompletedProcess[bytes]:
+        del stdout, env
+        return subprocess.CompletedProcess(argv, 0, info.encode())
 
-    with mock.patch.object(go_toolchain, "run_tool", answered):
+    with mock.patch.object(subprocess, "run", answered):
         try:
             stamps.check(BINARY, head)
         except stamps.RefusedError as refused:

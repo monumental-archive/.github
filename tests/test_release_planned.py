@@ -61,7 +61,7 @@ class History:
 
         """
         return subprocess.run(
-            [support.tool("git"), *args],
+            ["git", *args],
             cwd=self.root,
             env=self.env,
             check=True,
@@ -108,7 +108,6 @@ class History:
             env=self.env | as_mise.env,
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -202,6 +201,29 @@ def test_the_trailer_amid_other_trailers_is_read(repo: History, planned: str) ->
     )
 
 
+def test_an_earlier_releases_trailer_is_not_read(repo: History) -> None:
+    """Only HEAD's message is judged, never a release before it."""
+    first = repo.commit("fix: the first plan")
+    repo.release(first)
+    planned = repo.commit("fix: the second plan")
+    repo.release(planned)
+    assert repo.judged() == (
+        0,
+        f"{NAME}: the release lands on {planned}, where it was planned\n",
+        "",
+    )
+
+
+def test_a_trailer_on_the_subject_line_is_read(repo: History, planned: str) -> None:
+    """Every line of HEAD's message is read, as the task's skip reads it."""
+    repo.commit(f"Planned-At: {planned}")
+    assert repo.judged() == (
+        0,
+        f"{NAME}: the release lands on {planned}, where it was planned\n",
+        "",
+    )
+
+
 def test_a_trailer_that_is_not_a_full_sha_is_red(repo: History, planned: str) -> None:
     """A short or garbled trailer is never read as a match or a skip."""
     repo.release(planned[:12])
@@ -268,6 +290,35 @@ def test_a_bad_trailer_and_no_parent_are_both_red(repo: History) -> None:
             f"  Planned-At: {'f' * 12}\n"
             f"{NAME}: HEAD has no parent in this checkout\n"
         ),
+    )
+
+
+def test_the_help_says_what_the_command_judges(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, then the description; argv is the one read."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as exited:
+        release_planned.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (exited.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt release-planned [-h]",
+        "",
+        "A release commit lands on the commit it was planned at",
+    ]
+
+
+def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """The command takes no argument: argparse's usage error."""
+    with pytest.raises(SystemExit) as exited:
+        release_planned.main(["extra"])
+    _out, err = capfd.readouterr()
+    assert (exited.value.code, err.splitlines()[-1]) == (
+        support.USAGE,
+        "belt release-planned: error: unrecognized arguments: extra",
     )
 
 

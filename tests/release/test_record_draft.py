@@ -11,9 +11,11 @@ written over it.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import sys
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -22,6 +24,7 @@ from belt.release import record_draft
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from tests import support
@@ -30,11 +33,13 @@ COMMAND = "record-draft"
 RUN = "https://example/run/1"
 # The status the stub's refused edit exits with.
 EDIT_REFUSED = 4
-# The forge: `release view` prints ${STATE}/view.json, or refuses when
-# there is none; `release edit` keeps its notes in ${STATE}/posted, or
-# refuses when ${STATE}/edit-refused exists.
+# The forge: every call's arguments go to ${STATE}/calls; `release view`
+# prints ${STATE}/view.json, or refuses when there is none; `release
+# edit` keeps its notes in ${STATE}/posted, or refuses when
+# ${STATE}/edit-refused exists.
 GH_STUB = """#!/usr/bin/env bash
 set -uo pipefail
+printf '%s\\n' "$*" >> "${STATE}/calls"
 if [[ ${1:-} == release && ${2:-} == view ]]; then
   [[ -f ${STATE}/view.json ]] || { echo "release not found" >&2; exit 1; }
   cat "${STATE}/view.json"
@@ -93,7 +98,7 @@ class Recorder:
         stubs = tmp_path / "stubs"
         stubs.mkdir()
         gh = stubs / "gh"
-        gh.write_text(GH_STUB, encoding="utf-8")
+        gh.write_text(GH_STUB)
         gh.chmod(0o755)
         home = tmp_path / "home"
         home.mkdir()
@@ -136,7 +141,7 @@ class Recorder:
 
         """
         posted = self.state / "posted"
-        return posted.read_text(encoding="utf-8") if posted.exists() else ""
+        return posted.read_text() if posted.exists() else ""
 
 
 @fixture
@@ -153,6 +158,30 @@ def recorder(
 
     """
     return Recorder(tmp_path, monkeypatch, capfd, env)
+
+
+@fixture
+def far_from_utc() -> Iterator[None]:
+    """Put the machine's zone fourteen hours from UTC for the row.
+
+    The zone is read again by `time.tzset`, before and after, so the
+    row's zone never outlives it.
+
+    Yields:
+        Nothing; the zone is set while the row runs.
+
+    """
+    was = os.environ.get("TZ")
+    os.environ["TZ"] = "Etc/GMT-14"
+    time.tzset()
+    try:
+        yield
+    finally:
+        if was is None:
+            del os.environ["TZ"]
+        else:
+            os.environ["TZ"] = was
+        time.tzset()
 
 
 def refused(recorder: Recorder, message: str, **inputs: str) -> None:
@@ -173,6 +202,10 @@ def refused(recorder: Recorder, message: str, **inputs: str) -> None:
         (
             {"REPO": "o/r", "TAG": "v1.0.0", "KIND": "cleanup"},
             "KIND must be burn or rehearsal, got 'cleanup'",
+        ),
+        (
+            {"REPO": "o/r", "TAG": "v1.0.0"},
+            "KIND must be burn or rehearsal, got ''",
         ),
         (
             {
@@ -228,6 +261,7 @@ def refused(recorder: Recorder, message: str, **inputs: str) -> None:
         "no-repo",
         "no-tag",
         "a-third-kind",
+        "no-kind",
         "registries-without-a-run",
         "registries-on-a-rehearsal",
         "a-line-without-a-result",
@@ -265,18 +299,51 @@ def test_a_read_that_fails_is_never_read_as_no_record_yet(recorder: Recorder) ->
     assert not recorder.posted()
 
 
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ('{"body": ""}', "its isDraft is not true or false"),
+        ('{"isDraft": 1, "body": ""}', "its isDraft is not true or false"),
+        ("[]", "gh's answer is not an object"),
+        ('{"isDraft": true, "body": 1}', "its body is not a string"),
+        ("{", "Expecting property name enclosed in double quotes"),
+    ],
+    ids=["no-draft-state", "a-number", "not-an-object", "a-body-not-text", "not-json"],
+)
 def test_an_answer_that_is_not_a_release_is_never_read_as_one(
+    recorder: Recorder, answer: str, reason: str
+) -> None:
+    """A read that is not a release's state is unreadable, not "published".
+
+    The finding says what the reader refused (#2478).
+    """
+    (recorder.state / "view.json").write_text(answer)
+    status, out, err = recorder.run(REPO="o/r", TAG="v1.0.0", KIND="burn")
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"{COMMAND}: no release at o/r@v1.0.0, or it could not be read: {reason}"
+    ), err
+    assert not recorder.posted()
+
+
+def test_a_release_with_no_notes_is_recorded_above_nothing(
     recorder: Recorder,
 ) -> None:
-    """A read with no draft state is unreadable, not "published"."""
-    (recorder.state / "view.json").write_text('{"body": ""}')
-    refused(
-        recorder,
-        "no release at o/r@v1.0.0, or it could not be read",
-        REPO="o/r",
-        TAG="v1.0.0",
-        KIND="burn",
-    )
+    """An answer without a body is a draft with no notes yet."""
+    (recorder.state / "view.json").write_text('{"isDraft": true}')
+    status, _, _ = recorder.run(REPO="o/r", TAG="v1.0.0", KIND="burn")
+    assert status == 0
+    assert recorder.posted().endswith("\n\n---\n\n")
+
+
+def test_the_forge_is_asked_about_the_release_named(recorder: Recorder) -> None:
+    """One read and one edit, each naming the tag and the repository."""
+    recorder.run(REPO="o/r", TAG="v1.0.0", KIND="burn")
+    calls = (recorder.state / "calls").read_text().splitlines()
+    assert calls == [
+        "release view v1.0.0 --repo o/r --json isDraft,body",
+        "release edit v1.0.0 --repo o/r --notes-file -",
+    ]
 
 
 def test_a_published_release_is_its_own_record(recorder: Recorder) -> None:
@@ -307,6 +374,36 @@ def test_a_refused_write_fails_by_name(recorder: Recorder) -> None:
     assert status == EDIT_REFUSED
     assert not out
     assert err.endswith(f"{COMMAND}: could not write the record onto o/r@v1.0.0\n")
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` is argparse's, with the module's first line."""
+    monkeypatch.setattr(sys, "argv", [COMMAND])
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        record_draft.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr().out == (
+        "usage: belt record-draft [-h]\n\n"
+        "Turn a leftover draft release into the written record of why it"
+        " exists.\n\n"
+        "options:\n"
+        "  -h, --help  show this help message and exit\n"
+    )
+
+
+@pytest.mark.usefixtures("far_from_utc")
+def test_the_record_is_stamped_in_utc(recorder: Recorder) -> None:
+    """The stamp ends in Z, so it is UTC whatever the machine's zone."""
+    before = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    recorder.run(REPO="o/r", TAG="v1.0.0", KIND="burn")
+    after = dt.datetime.now(dt.UTC)
+    _, _, tail = recorder.posted().partition("- Recorded: ")
+    stamp = dt.datetime.strptime(tail.partition("\n")[0], "%Y-%m-%dT%H:%M:%S%z")
+    assert before <= stamp <= after, stamp
 
 
 # What the record SAYS, which is the whole point of writing one.
@@ -413,6 +510,18 @@ def test_some_public_names_each_registry_that_succeeded(recorder: Recorder) -> N
     ) in posted
     assert "before anything" not in posted
     assert "ghcr.io (image)" not in posted
+
+
+def test_a_blank_line_between_results_is_stepped_over(recorder: Recorder) -> None:
+    """A result after a blank line is read like any other."""
+    posted = burn(recorder, "crates.io=skipped\n\nnpm=success\n")
+    assert SOME_PUBLIC_HEAD + "- npm\n" + SOME_PUBLIC_TAIL in posted
+
+
+def test_the_result_is_after_the_last_equals_sign(recorder: Recorder) -> None:
+    """A job result holds no `=`, so a registry's name may."""
+    posted = burn(recorder, "registry=x=success\n")
+    assert SOME_PUBLIC_HEAD + "- registry=x\n" + SOME_PUBLIC_TAIL in posted
 
 
 def test_a_cancelled_upload_may_be_partly_published(recorder: Recorder) -> None:

@@ -35,7 +35,6 @@ LEAD = [
 ]
 # A shell's status for a command it cannot find.
 NOT_FOUND = 127
-SH = support.tool("sh")
 # The belt's Python running the belt, as go's `-exec` starts it.
 LAUNCHER = [sys.executable, "-I", str(support.CANON / "belt"), "go-test-exec"]
 
@@ -43,30 +42,32 @@ LAUNCHER = [sys.executable, "-I", str(support.CANON / "belt"), "go-test-exec"]
 class ExecdError(Exception):
     """The command go-test-exec would have become."""
 
-    def __init__(self, args: list[str]) -> None:
+    def __init__(self, path: str, args: list[str], env: Mapping[str, str]) -> None:
         """Hold what exec was handed."""
         super().__init__(args)
+        self.path = path
         self.argv = args
+        self.env = env
 
 
-def recorded(_path: str, args: list[str], _env: Mapping[str, str]) -> NoReturn:
+def recorded(path: str, args: list[str], env: Mapping[str, str]) -> NoReturn:
     """Stand in for `os.execve`: raise what it was handed.
 
     Raises:
         ExecdError: always.
 
     """
-    raise ExecdError(list(args))
+    raise ExecdError(path, list(args), env)
 
 
 def found(name: str) -> str:
-    """Stand in for `shutil.which`: every name is found as itself.
+    """Stand in for `shutil.which`: every name is found in one directory.
 
     Returns:
-        The name.
+        Where the name was found.
 
     """
-    return name
+    return f"/found/{name}"
 
 
 def execd(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -131,6 +132,49 @@ def test_no_run_directory_is_refused(
     )
 
 
+def test_a_test_binary_with_no_flag_of_gos_is_handed_the_run_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Go's flags lead or are absent: a `-test.` flag after the test's own is its."""
+    monkeypatch.setenv("ORG_COVERAGE_RUN", "/run")
+    own = ["-mode=x", "-test.v"]
+    want = ["d.test", "-test.gocoverdir=/run/go", *own]
+    assert want == execd(["d.test", *own], monkeypatch)
+
+
+def test_exec_is_handed_the_found_path_and_this_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The binary runs from where it was found, named as go named it."""
+    monkeypatch.setattr(shutil, "which", found)
+    monkeypatch.setattr(os, "execve", recorded)
+    with pytest.raises(ExecdError) as caught:
+        go_test_exec.main(["echoargs", "one"])
+    handed = caught.value
+    assert (handed.path, handed.argv) == ("/found/echoargs", ["echoargs", "one"])
+    assert handed.env is os.environ
+
+
+def test_help_names_the_binary_and_its_arguments(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help: the usage, the docstring's first line, and each argument."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        go_test_exec.main(["--help"])
+    out, err = capsys.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0] == "usage: belt go-test-exec [-h] [binary] ...", said[0]
+    assert (
+        "The program `go` runs each binary through under a measured run (#1651)."
+        in said
+    )
+    assert "binary the binary go built" in said
+    assert "arguments its arguments" in said
+
+
 # `go run` goes through -exec too: anything else runs unchanged.
 def test_a_program_is_handed_no_test_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     """Its own arguments, and nothing added, with or without a run."""
@@ -187,7 +231,7 @@ def test_a_binary_exec_refuses_is_a_shells_status(
 def test_the_launched_process_is_the_binary() -> None:
     """Exec, not a child: the pid the binary prints is the launcher's."""
     call = subprocess.Popen(
-        [*LAUNCHER, SH, "-c", "echo $$"],
+        [*LAUNCHER, "sh", "-c", "echo $$"],
         env=support.environment(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

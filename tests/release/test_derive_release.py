@@ -1,13 +1,15 @@
 """Run `belt derive-release`, publish.yml's facts and VEX steps (#2191).
 
 WHAT RUNS. The helper's `main`, called in this process from a scratch
-workspace, with a stub `stele` first on PATH that records its argv, one
+workspace with the step's inputs in its environment, with a stub
+`stele` first on PATH that records its argv, one
 argument per line and a blank line after, and prints what STUB_OUT
 holds and exits STUB_STATUS. GITHUB_OUTPUT is a real file the helper
 writes and the row reads back.
 """
 
 import os
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -68,6 +70,17 @@ class Stele:
     output: Path
     monkeypatch: pytest.MonkeyPatch
 
+    def derive(self, mode: str, env: dict[str, str]) -> int:
+        """Run one mode with the step's inputs in the environment.
+
+        Returns:
+            The helper's status.
+
+        """
+        for name, value in env.items():
+            self.monkeypatch.setenv(name, value)
+        return derive_release.main([mode])
+
     def says(self, out: str, status: int) -> None:
         """Make the stub print `out` (printf %b) and exit `status`."""
         self.monkeypatch.setenv("STUB_OUT", out)
@@ -80,7 +93,7 @@ class Stele:
             One list of arguments per call, in order.
 
         """
-        text = self.log.read_text("utf-8")
+        text = self.log.read_text()
         return [c.split("\n") for c in text.split("\n\n") if c]
 
 
@@ -97,10 +110,10 @@ def stele(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stele:
     stubs, work = tmp_path / "bin", tmp_path / "work"
     stubs.mkdir()
     work.mkdir()
-    (stubs / "stele").write_text(STELE_STUB, "utf-8")
+    (stubs / "stele").write_text(STELE_STUB)
     (stubs / "stele").chmod(0o755)
     world = Stele(tmp_path / "stele.log", tmp_path / "github_output", monkeypatch)
-    world.output.write_text("", "utf-8")
+    world.output.write_text("")
     world.says("", 0)
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("STUB_LOG", str(world.log))
@@ -115,9 +128,7 @@ def facts(world: Stele) -> int:
         The helper's status.
 
     """
-    return derive_release.main(
-        ["facts"], env={**FACTS_ENV, "GITHUB_OUTPUT": str(world.output)}
-    )
+    return world.derive("facts", {**FACTS_ENV, "GITHUB_OUTPUT": str(world.output)})
 
 
 @pytest.mark.parametrize(
@@ -140,10 +151,10 @@ def test_the_facts_are_derived_and_split(
     capfd: pytest.CaptureFixture[str], stele: Stele
 ) -> None:
     """Stele's facts and epoch are outputs; its other lines print."""
-    stele.says("facts=planted\\nepoch=1\\nlicence: MIT\\n", 0)
+    stele.says("facts=planted\\nlicence: MIT\\nepoch=1\\nauthor: org\\n", 0)
     assert facts(stele) == 0
-    assert capfd.readouterr().out == "licence: MIT\n"
-    assert stele.output.read_text("utf-8") == "facts=planted\nepoch=1\n"
+    assert capfd.readouterr().out == "licence: MIT\nauthor: org\n"
+    assert stele.output.read_text() == "facts=planted\nepoch=1\n"
     assert stele.calls() == [
         [
             "derive",
@@ -173,12 +184,12 @@ def test_a_failing_facts_derivation_writes_nothing(
     stele.says("facts=partial\\n", STELE_FAILED)
     assert facts(stele) == STELE_FAILED
     assert not capfd.readouterr().out
-    assert not stele.output.read_text("utf-8")
+    assert not stele.output.read_text()
 
 
 def test_the_policies_and_the_release_view_are_named(stele: Stele) -> None:
     """No basename: the repository's name, its leading dot dropped."""
-    assert derive_release.main(["vex"], env=vex_env("")) == 0
+    assert stele.derive("vex", vex_env("")) == 0
     canon = str(ROOT)
     assert stele.calls() == [
         [
@@ -209,7 +220,7 @@ def test_the_policies_and_the_release_view_are_named(stele: Stele) -> None:
 @pytest.mark.parametrize("basename", ["edtf", ".edtf"])
 def test_a_basename_names_the_documents(stele: Stele, basename: str) -> None:
     """A declared basename is the documents' name, a leading dot dropped."""
-    assert derive_release.main(["vex"], env=vex_env(basename)) == 0
+    assert stele.derive("vex", vex_env(basename)) == 0
     (argv,) = stele.calls()
     assert "dist/edtf-1.2.3.spdx.json" in argv
     assert "dist/edtf-1.2.3.vex.openvex.json" in argv
@@ -218,17 +229,49 @@ def test_a_basename_names_the_documents(stele: Stele, basename: str) -> None:
 def test_an_undecided_advisory_fails_the_step(stele: Stele) -> None:
     """Stele refuses the VEX: its status is the step's."""
     stele.says("", STELE_FAILED)
-    assert derive_release.main(["vex"], env=vex_env("")) == STELE_FAILED
+    assert stele.derive("vex", vex_env("")) == STELE_FAILED
     assert len(stele.calls()) == 1
 
 
 def test_an_unknown_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     """A mode other than facts or vex: argparse's usage error."""
     with pytest.raises(SystemExit) as stopped:
-        derive_release.main(["sbom"], env={})
+        derive_release.main(["sbom"])
     assert stopped.value.code == USAGE_ERROR
     assert capfd.readouterr().err == (
         "usage: belt derive-release [-h] {facts,vex}\n"
         "belt derive-release: error: argument mode: invalid choice: 'sbom'"
         " (choose from 'facts', 'vex')\n"
+    )
+
+
+def test_the_vex_derivation_prints_as_stele_does(
+    capfd: pytest.CaptureFixture[str], stele: Stele
+) -> None:
+    """Nothing of stele's output is the step's to read: it passes through."""
+    stele.says("vex: 3 statements\\n", 0)
+    assert stele.derive("vex", vex_env("")) == 0
+    assert capfd.readouterr().out == "vex: 3 statements\n"
+
+
+def test_the_help_names_the_modes(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--help` names the command, what it does and its two modes."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        derive_release.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
+        (
+            "usage: belt derive-release [-h] {facts,vex}\n\n"
+            "Derive a versioned release's facts or its VEX with stele\n\n"
+            "positional arguments:\n"
+            "  {facts,vex}\n\n"
+            "options:\n"
+            "  -h, --help   show this help message and exit\n"
+        ),
+        "",
     )
