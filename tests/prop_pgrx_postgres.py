@@ -9,9 +9,9 @@ generated `mise ls` listings and declared majors:
 - Refusal (R): `pinned` reads any listing, whatever its versions say,
   and never raises (#1555: a version `²` passed `isdigit` and `int()`
   raised).
-- Invariance (V): a plan is all or nothing: one record per declared
-  major when every one is pinned with a `pg_config`, and no record at
-  all, with one finding per major missing, when any is not.
+- Invariance (V): a plan is all or nothing: each declared major's
+  `pg_config`, in order, when every one is pinned with one, and none
+  at all, with one finding per major missing, when any is not.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -89,27 +89,26 @@ def test_any_versions(listing: list[EntryDoc]) -> None:
 # Every major, or none.
 @given(st.sets(MAJOR, min_size=1, max_size=4), st.sets(MAJOR, max_size=6))
 def test_all_or_nothing(declared: set[int], served: set[int]) -> None:
-    """Records for all declared majors, or findings and no record."""
+    """Every declared major's pg_config, or findings and none."""
     with tempfile.TemporaryDirectory() as scratch:
         listing: list[dict[str, object]] = []
         for major in served:
             root = Path(scratch) / str(major)
             (root / "bin").mkdir(parents=True)
-            (root / "bin" / "pg_config").write_text("", encoding="utf-8")
+            (root / "bin" / "pg_config").write_text("")
             listing.append({
                 "version": f"{major}.1.0",
                 "active": True,
                 "installed": True,
                 "install_path": str(root),
             })
-        records, findings = pp.plan(sorted(declared), pp.entries(listing))
+        configs, findings = pp.plan(sorted(declared), pp.entries(listing))
     missing = declared - served
     if missing:
-        assert records == list[str]()
+        assert configs == list[Path]()
         for major in missing:
             assert any(f.startswith(f"pg{major} ") for f in findings)
     else:
         assert findings == list[str]()
-        planned = [r.split("\t")[1] for r in records]
-        majors = [str(m) for m in sorted(declared)]
-        assert planned == majors
+        planned = [int(config.parent.parent.name) for config in configs]
+        assert planned == sorted(declared)

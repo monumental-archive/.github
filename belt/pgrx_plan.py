@@ -66,5 +66,13 @@ def main(argv: list[str]) -> int:
         )
         return 1
     majors = planned(cargo_workspace.workspace(cargo))
-    print(json.dumps(majors, separators=(",", ":")))
+    print(
+        json.dumps(
+            majors,
+            separators=(
+                ",",
+                ":",  # pragma: no mutate -- a list has no keys: the key separator is never written
+            ),
+        )
+    )
     return 0
