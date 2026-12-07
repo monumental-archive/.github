@@ -212,15 +212,14 @@ def track() -> support.Track:
     `env`. Idempotent: a tree already a repository is added to.
 
     Returns:
-        The tracker; git missing from PATH is a RuntimeError.
+        The tracker.
 
     """
 
     def tracking(tree: Path | str) -> None:
-        git = support.tool("git")
         for args in (("init", "-q"), ("add", "-A")):
             subprocess.run(
-                [git, "-C", str(tree), *args],
+                ["git", "-C", str(tree), *args],
                 env=support.environment(),
                 capture_output=True,
                 check=True,
@@ -272,19 +271,20 @@ def as_task(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
 def task_run(tmp_path_factory: pytest.TempPathFactory) -> support.TaskRunner:
     """Give a row what mise gives a belt task's file (#1934, #2189).
 
-    `argv` is bash, found by `tool`, then the task's file, which runs on
-    its own shebang and `set -euo pipefail`; a row that runs edited text
-    passes it as `source`, written to a file of its own. `env` is what a
-    row merges into its environment: MISE_TASK_NAME, the task's name,
-    which the finding writer reads (#1890), and BASH_ENV, the belt's
-    findings.sh, which the belt's `[env]` names so every task has
-    `org_finding`.
+    `argv` is bash, found by `tool` on the suite's PATH, so a row whose
+    child PATH holds only its stubs still runs it, then the task's file,
+    which runs on its own shebang and `set -euo pipefail`; a row that
+    runs edited text passes it as `source`, written to a file of its
+    own. `env` is what a row merges into its environment:
+    MISE_TASK_NAME, the task's name, which the finding writer reads
+    (#1890), and BASH_ENV, the belt's findings.sh, which the belt's
+    `[env]` names so every task has `org_finding`.
 
     Returns:
         The runner.
 
     """
-    bash = str(support.tool("bash"))
+    bash = support.tool("bash")
     writer = str(script(support.MISE, "findings.sh"))
 
     def run(name: str, source: str | None = None) -> support.TaskRun:
@@ -336,7 +336,7 @@ def alive() -> Iterator[subprocess.Popen[bytes]]:
         The child, sleeping; killed at teardown.
 
     """
-    with subprocess.Popen([support.tool("sleep"), "600"]) as child:
+    with subprocess.Popen(["sleep", "600"]) as child:
         try:
             yield child
         finally:

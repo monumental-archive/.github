@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Literal
 
 import pytest
 
-from belt import call_names
+from belt import call_names, decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -33,7 +33,6 @@ if TYPE_CHECKING:
 HERE = support.MISE
 
 CANON = HERE.parent
-GIT = support.tool("git")
 # The suite's one discovery root (#2177).
 ROOTS = ("tests",)
 
@@ -840,6 +839,43 @@ def test_edited_source_runs_from_a_file_of_its_own(
     assert path.stat().st_mode & 0o111
 
 
+def test_config_lines_are_each_keys_whole_line(tmp_path: Path) -> None:
+    """Each key to its one line, as the file holds it."""
+    config = tmp_path / "config.toml"
+    config.write_text('[env]\nA = "é"\nB = 1\n[other]\nC = 2\n')
+    lines = support.config_lines(config, "env", "A", "B")
+    assert lines == {"A": 'A = "é"', "B": "B = 1"}
+
+
+def test_a_key_on_no_line_is_red_by_name(tmp_path: Path) -> None:
+    """A key the table does not hold on a line of its own is never planted."""
+    config = tmp_path / "config.toml"
+    config.write_text("[env]\nA = 1\n")
+    with pytest.raises(AssertionError) as raised:
+        support.config_lines(config, "env", "A", "B")
+    assert str(raised.value) == "config.toml holds 0 `B = ` lines, not one"
+
+
+def test_a_value_split_over_lines_is_the_loaders_refusal(tmp_path: Path) -> None:
+    """The first line of a split value is no document: never planted half."""
+    config = tmp_path / "config.toml"
+    config.write_text('[env]\nA = [\n  "x",\n]\n')
+    with pytest.raises(decoded.UndecodableError) as raised:
+        support.config_lines(config, "env", "A")
+    with pytest.raises(decoded.UndecodableError) as loader:
+        decoded.load_toml(b"A = [")
+    assert str(raised.value) == str(loader.value)
+
+
+def test_a_line_that_is_not_the_tables_value_is_red_by_name(tmp_path: Path) -> None:
+    """The one `A = ` line is another table's: not the value the table holds."""
+    config = tmp_path / "config.toml"
+    config.write_text('[env]\n"A" = 2\n[other]\nA = 1\n')
+    with pytest.raises(AssertionError) as raised:
+        support.config_lines(config, "env", "A")
+    assert str(raised.value) == "the `A = ` line of config.toml is not the whole value"
+
+
 class Tracked:
     """support.tracked, in a checkout (#1618)."""
 
@@ -855,7 +891,7 @@ class Tracked:
 
     def git(self, *args: str) -> None:
         """Run git in the planted repository."""
-        subprocess.run([GIT, *args], cwd=self.root, env=self.make_env(), check=True)
+        subprocess.run(["git", *args], cwd=self.root, env=self.make_env(), check=True)
 
 
 @fixture
@@ -1195,7 +1231,7 @@ def test_a_canon_holds_mise_release_and_what_the_row_names(
 
 def git(cwd: Path, *args: str, env: support.Env) -> None:
     """Run git in a scratch canon."""
-    subprocess.run([GIT, *args], cwd=cwd, env=env(), check=True)
+    subprocess.run(["git", *args], cwd=cwd, env=env(), check=True)
 
 
 # No test file copies the caller's environment (#1514 item 3).

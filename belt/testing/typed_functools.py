@@ -35,7 +35,7 @@ def cache[**P, R](function: Callable[P, R], /) -> Callable[P, R]:
     # THE ONE CAST: typeshed types the wrapper's call as taking any
     # hashable arguments; the wrapper calls `function` with exactly the
     # arguments it is given, so its signature is `function`'s.
-    return cast(  # pragma: no mutate -- a cast returns its value, whatever the type
+    return cast(
         "Callable[P, R]",  # pragma: no mutate -- a cast's type is never read at run time
         functools.cache(function),
     )

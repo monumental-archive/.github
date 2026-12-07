@@ -235,7 +235,7 @@ def belt() -> dict[str, object]:
         mise/config.toml, decoded.
 
     """
-    return decoded.load_toml((CANON / "mise" / "config.toml").read_text())
+    return decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
 
 
 def belt_table(name: str) -> dict[str, object]:
@@ -491,15 +491,15 @@ def code(text: str, *, env: support.Env) -> str:
     """
     if text in REDUCED:
         return REDUCED[text]
-    source = text.encode("utf-8")
+    source = text.encode()
     parsed = subprocess.run(
-        [support.tool("shfmt"), "--to-json"],
+        ["shfmt", "--to-json"],
         input=source,
         capture_output=True,
         env=env(),
     )
     if parsed.returncode:
-        why = parsed.stderr.decode("utf-8", "replace").strip()
+        why = parsed.stderr.decode(errors="replace").strip()
         msg = f"shfmt cannot parse the text: {why}"
         raise ValueError(msg)
     out = bytearray(source)
@@ -507,7 +507,7 @@ def code(text: str, *, env: support.Env) -> str:
         for at in range(start, end):
             if out[at] != ord("\n"):
                 out[at] = ord(" ")
-    REDUCED[text] = uncommented(out.decode("utf-8"))
+    REDUCED[text] = uncommented(out.decode())
     return REDUCED[text]
 
 
