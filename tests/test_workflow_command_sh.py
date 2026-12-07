@@ -33,7 +33,6 @@ from tests import support
 
 CANON = support.CANON
 WRITER = CANON / "mise" / "workflow-command.sh"
-BASH = support.tool("bash")
 SKIP = {"vendor", "testdata"}
 
 # Where a command begins: a quote, `::`, a name, then `::` or a space.
@@ -64,7 +63,7 @@ def bash(script: str) -> str:
 
     """
     done = subprocess.run(
-        [BASH, "-c", f'. "{WRITER}"\n{script}'],
+        ["bash", "-c", f'. "{WRITER}"\n{script}'],
         capture_output=True,
         text=True,
         check=True,

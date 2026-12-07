@@ -28,7 +28,6 @@ from tests import support
 CANON = support.CANON
 WORKFLOW = CANON / ".github" / "workflows" / "publish.yml"
 STEP = "Compare the two builds (stele verify repro)"
-BASH = support.tool("bash")
 CRATES = "aa  edtf-core-1.3.5.crate\nbb  edtf-cli-1.3.5.crate"
 WASM = "cc  lab-wasm-0.28.5.tgz"
 
@@ -131,7 +130,7 @@ def run_step(
             **outputs,
         }
         result = subprocess.run(
-            [BASH, "-c", step_body()],
+            ["bash", "-c", step_body()],
             env=environ,
             capture_output=True,
             text=True,

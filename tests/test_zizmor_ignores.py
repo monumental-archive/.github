@@ -8,20 +8,23 @@ The task rows run the belt's real `lint:zizmor`, the belt's zizmor
 included, over a planted tree: an ignore over a live finding is clean;
 the same comment over a job with nothing to find is red by path, line
 and audit; a comma list with one live and one dead audit reds the dead
-one only; a planted zizmor configuration file is red by name. The
-dead-ignore row is the before/after test: before the command,
-`lint:zizmor` was green on it.
+one only. The dead-ignore row is the before/after test: before the
+command, `lint:zizmor` was green on it.
 
-The unit rows hold the comment parser, the span index, the run that
-prints no JSON, and no zizmor on PATH.
+The unit rows hold the comment parser, the span index and each shape
+of report it refuses, a planted zizmor configuration file, the run
+that prints no report, and no zizmor on PATH.
 """
 
 import json
+import os
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import decoded
 from belt import zizmor_ignores as zi
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -103,7 +106,7 @@ def lint(
         for name, text in files.items():
             path = tree / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
         track(tree)
         as_mise = task_run(TASK)
         environ = env(ORG_BELT_DIR=str(BELT), ORG_FINDINGS="") | as_mise.env
@@ -113,7 +116,6 @@ def lint(
             env=environ,
             capture_output=True,
             text=True,
-            check=False,
         )
 
     return run
@@ -146,16 +148,6 @@ def test_a_comma_list_reds_its_dead_audit_only(
     line = SECRET_LINE
     assert done.returncode == 1, done.stdout + done.stderr
     assert dead(done) == [said(line, "github-env")]
-
-
-@pytest.mark.parametrize("config", zi.CONFIGS)
-def test_a_zizmor_config_file_is_red(
-    lint: Callable[[dict[str, str]], subprocess.CompletedProcess[str]], config: str
-) -> None:
-    """Every name zizmor discovers a configuration by, refused by name."""
-    done = lint({PATH: deploy(ENVIRONMENT, ""), config: "rules: {}\n"})
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert f"{TASK}: {config}: a zizmor configuration file" in done.stderr
 
 
 # The comment parser: zizmor's pattern and its comma list.
@@ -203,7 +195,7 @@ def location(path: str | None, first: int, last: int) -> dict[str, object]:
 def test_spans_cover_every_row_of_every_local_location() -> None:
     """A location from row 2 to row 4 covers 2, 3 and 4; a remote one none."""
     report = [
-        {"ident": "a", "locations": [location("f.yml", 2, 4), location(None, 9, 9)]},
+        {"ident": "a", "locations": [location(None, 9, 9), location("f.yml", 2, 4)]},
         {"ident": "b", "locations": [location("f.yml", 3, 3)]},
     ]
     assert zi.spans(report) == {
@@ -213,18 +205,71 @@ def test_spans_cover_every_row_of_every_local_location() -> None:
     }
 
 
+def placed(at: str, value: object) -> list[object]:
+    """Render a one-finding report whose one location holds `value` at `at`.
+
+    `at` is a dotted path into the location.
+
+    Returns:
+        The report.
+
+    """
+    place = location("f", 0, 0)
+    held = place
+    *parents, last = at.split(".")
+    for name in parents:
+        held = decoded.as_object(held[name], name)
+    held[last] = value
+    return [{"ident": "a", "locations": [place]}]
+
+
+# A report not of zizmor's shape, and where its refusal says it is wrong.
+WRONG_REPORTS: tuple[tuple[object, str], ...] = (
+    ({}, "report is not a list"),
+    ([1], "finding is not an object"),
+    ([{"ident": 1, "locations": []}], "ident is not a string"),
+    ([{"ident": "a", "locations": {}}], "locations is not a list"),
+    ([{"ident": "a", "locations": [1]}], "location is not an object"),
+    (placed("symbolic", 1), "symbolic is not an object"),
+    (placed("symbolic.key", 1), "key is not an object"),
+    (placed("symbolic.key.Local", 1), "Local is not an object"),
+    (placed("symbolic.key.Local.verbatim_path", 1), "verbatim_path is not a string"),
+    (placed("concrete", 1), "concrete is not an object"),
+    (placed("concrete.location", 1), "concrete.location is not an object"),
+    (placed("concrete.location.start_point", 1), "start_point is not an object"),
+    (placed("concrete.location.end_point", 1), "end_point is not an object"),
+    (
+        placed("concrete.location.start_point.row", "0"),
+        "start_point.row is not an integer",
+    ),
+    (placed("concrete.location.end_point.row", "0"), "end_point.row is not an integer"),
+)
+
+
+@pytest.mark.parametrize(("report", "where"), WRONG_REPORTS)
+def test_a_report_of_the_wrong_shape_is_refused_by_where(
+    report: object, where: str
+) -> None:
+    """Each value the index reads, named where it is not what zizmor writes."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        zi.spans(report)
+    assert str(refused.value) == where
+
+
 @fixture
 def tree(tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Make a tracked tree holding one dead ignore, and stand in it.
+
+    Its `bin` leads PATH, where a row puts its zizmor.
 
     Returns:
         The tree.
 
     """
-    (tmp_path / "w.yml").write_text("x: 1 # zizmor: ignore[a]\n", "utf-8")
+    (tmp_path / "w.yml").write_text("x: 1 # zizmor: ignore[a]\n")
     track(tmp_path)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
     (tmp_path / "bin").mkdir()
     return tmp_path
 
@@ -232,15 +277,18 @@ def tree(tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch) 
 def stub(tree: Path, body: str) -> None:
     """Put a zizmor that runs `body` on the tree's PATH."""
     path = tree / "bin" / "zizmor"
-    path.write_text(f"#!/bin/sh\n{body}\n", "utf-8")
+    path.write_text(f"#!/bin/sh\n{body}\n")
     path.chmod(0o755)
 
 
-@pytest.mark.usefixtures("tree")
 def test_no_zizmor_on_path_is_an_error(
-    as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+    tree: Path,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exit 2, by name."""
+    monkeypatch.setenv("PATH", str(tree / "bin"))
     as_task(TASK)
     assert zi.main(["w.yml"]) == zi.EXIT_ERROR
     assert capfd.readouterr().err == f"{TASK}: zizmor is not on PATH\n"
@@ -254,8 +302,77 @@ def test_a_run_with_no_json_is_red_with_its_stderr(
     stub(tree, "echo 'error: no audit' >&2; exit 3")
     assert zi.main(["w.yml"]) == zi.EXIT_RED
     assert capfd.readouterr().err == (
-        f"{TASK}: zizmor printed no JSON document (exit 3)\n  error: no audit\n"
+        f"{TASK}: zizmor printed no report (exit 3):"
+        " Expecting value: line 1 column 1 (char 0)\n  error: no audit\n"
     )
+
+
+def test_a_report_of_the_wrong_shape_is_red_with_the_reason(
+    tree: Path, as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A JSON document zizmor never writes is refused, never a traceback."""
+    as_task(TASK)
+    stub(tree, "echo '[{\"ident\": 1}]'; exit 14")
+    assert zi.main(["w.yml"]) == zi.EXIT_RED
+    assert capfd.readouterr().err == (
+        f"{TASK}: zizmor printed no report (exit 14): ident is not a string\n"
+    )
+
+
+def test_a_report_that_is_not_utf8_is_red_with_the_reason(
+    tree: Path, as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The bytes reach the loader as zizmor wrote them, and it names the fault."""
+    as_task(TASK)
+    stub(tree, "printf '\\377[]'")
+    assert zi.main(["w.yml"]) == zi.EXIT_RED
+    assert capfd.readouterr().err == (
+        f"{TASK}: zizmor printed no report (exit 0):"
+        " not UTF-8: byte 0 cannot be decoded\n"
+    )
+
+
+CONFIG_FOUND = (
+    "a zizmor configuration file — an ignore there has no line to be"
+    " checked against; write `# zizmor: ignore[<audit>]` on the line"
+)
+
+
+@pytest.mark.parametrize("config", zi.CONFIGS)
+def test_a_zizmor_config_file_is_red_by_name(
+    tree: Path,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    config: str,
+) -> None:
+    """Every name zizmor discovers one by; the ignores are still judged."""
+    (tree / config).parent.mkdir(exist_ok=True)
+    (tree / config).write_text("rules: {}\n")
+    track(tree)
+    as_task(TASK)
+    stub(tree, "echo '[]'")
+    assert zi.main(["w.yml"]) == zi.EXIT_RED
+    assert capfd.readouterr().err == (
+        f"{TASK}: {config}: {CONFIG_FOUND}\n"
+        f"{TASK}: w.yml:1: `# zizmor: ignore[a]` suppresses nothing — delete it\n"
+    )
+
+
+def test_a_config_file_alone_is_red(
+    tree: Path,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Every ignore live, the configuration file is still a finding."""
+    (tree / "zizmor.yml").write_text("rules: {}\n")
+    track(tree)
+    as_task(TASK)
+    report = [{"ident": "a", "locations": [location("w.yml", 0, 0)]}]
+    stub(tree, f"echo '{json.dumps(report)}'")
+    assert zi.main(["w.yml"]) == zi.EXIT_RED
+    assert capfd.readouterr().err == f"{TASK}: zizmor.yml: {CONFIG_FOUND}\n"
 
 
 def test_a_non_zero_exit_with_json_is_read(
@@ -277,4 +394,23 @@ def test_the_run_is_offline_auditor_with_ignores_off(
     args = tree / "args"
     stub(tree, f'printf "%s\\n" "$@" > "{args}"; echo "[]"')
     assert zi.main(["w.yml"]) == zi.EXIT_RED
-    assert args.read_text("utf-8").splitlines() == [*zi.COMMAND, "w.yml"]
+    assert args.read_text().splitlines() == [*zi.COMMAND, "w.yml"]
+
+
+def test_help_names_the_command_and_what_it_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        zi.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out == (
+        "usage: belt zizmor-ignores [-h] FILE [FILE ...]\n\n"
+        "Report every zizmor ignore that suppresses nothing\n\n"
+        "positional arguments:\n  FILE\n\n"
+        "options:\n  -h, --help  show this help message and exit\n"
+    )

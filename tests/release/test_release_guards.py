@@ -42,7 +42,6 @@ if TYPE_CHECKING:
     import pytest
 
 CANON = support.CANON
-BASH = support.tool("bash")
 
 
 IDENTITY_NAME = "release guard harness"
@@ -174,7 +173,7 @@ class InventoryStepWiring:
             env=self.make_env,
         )
         result = subprocess.run(
-            [BASH, str(script)],
+            ["bash", str(script)],
             cwd=root,
             env=env,
             capture_output=True,

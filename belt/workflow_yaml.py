@@ -21,7 +21,6 @@ never read as empty.
 stdlib plus the yq binary on PATH.
 """
 
-import shutil
 import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -30,8 +29,6 @@ from belt import decoded
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-YQ = shutil.which("yq") or "yq"
 
 # Every step holding a scalar `run` value: a workflow job's step, a
 # composite action's step, in block or flow style, under a quoted key
@@ -98,14 +95,9 @@ def _yq(expression: str, path: Path | str) -> object:
         ValueError: yq could not read the file, with yq's own message.
 
     """
-    done = subprocess.run(
-        [YQ, "-o=json", "-I=0", expression, str(path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    done = subprocess.run(["yq", "-o=json", expression, str(path)], capture_output=True)
     if done.returncode != 0:
-        message = done.stderr.strip() or f"yq exited {done.returncode}"
+        message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
         msg = f"{path}: {message}"
         raise ValueError(msg)
     return decoded.load_json(done.stdout)

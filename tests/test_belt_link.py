@@ -67,7 +67,7 @@ class TheBeltClaimsItsDirectory:
 
     def git(self, *args: str) -> None:
         """Run git in the repository, checked."""
-        run([support.tool("git"), *args], self.repo, self.env, check=True)
+        run(["git", *args], self.repo, self.env, check=True)
 
     def track(self, rel: str) -> None:
         """Write and stage a file at `rel`."""

@@ -25,7 +25,6 @@ from tests import support
 
 HERE = support.MISE
 CANON = HERE.parent
-BASH = support.tool("bash")
 
 
 def run(
@@ -38,7 +37,7 @@ def run(
 
     """
     return subprocess.run(
-        [BASH, str(script), *args],
+        ["bash", str(script), *args],
         cwd=cwd,
         env=make_env(**env),
         stdin=subprocess.DEVNULL,
@@ -267,8 +266,9 @@ class SourceAttestChain:
             The finished process.
 
         """
+        # The step's PATH holds no belt bash, so it is named by its path.
         return subprocess.run(
-            [BASH, "-c", emit_step()],
+            [support.tool("bash"), "-c", emit_step()],
             cwd=self.work,
             env=self.make_env(
                 self.tmp / "home",

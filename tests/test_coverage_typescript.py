@@ -272,5 +272,5 @@ def test_check_writes_the_typescript_lcov(
     assert done.returncode == 0, done.stderr
     assert done.stdout.endswith(upload_line(tree, "lcov-typescript.info")), done.stdout
     reports = tree.parent / "reports"
-    assert (reports / "lcov-typescript.info").read_text("utf-8") == "TN:\n"
+    assert (reports / "lcov-typescript.info").read_text() == "TN:\n"
     assert not (reports / "lcov.info").exists()

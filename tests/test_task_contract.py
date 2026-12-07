@@ -39,8 +39,6 @@ from belt import decoded, mutants
 from tests import support
 
 BELT = support.MISE
-BASH = support.tool("bash")
-GIT = support.tool("git")
 CONFIG = BELT / "config.toml"
 
 
@@ -482,7 +480,7 @@ def plant(
     if floor:
         (tree / ".coverage-floor").write_text(FLOOR)
     environ = env()
-    for argv in ([GIT, "init", "-q"], [GIT, "add", "-A"]):
+    for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
         subprocess.run(argv, cwd=tree, env=environ, check=True)
     return tree
 
@@ -514,7 +512,6 @@ def run_mise(
         The finished run, its output in `stdout` and `stderr`.
 
     """
-    found = support.tool("mise")
     config = tree.parent / f"{tree.name}-config"
     config.mkdir()
     environ = env(
@@ -528,7 +525,7 @@ def run_mise(
         MISE_TASK_RUN_AUTO_INSTALL="0",
     )
     return subprocess.run(
-        [str(found), "run", task],
+        ["mise", "run", task],
         cwd=tree,
         env=environ,
         stdin=subprocess.DEVNULL,

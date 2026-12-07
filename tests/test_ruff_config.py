@@ -25,7 +25,6 @@ from pathlib import Path
 from tests import support
 
 CONFIG = support.MISE / "ruff.toml"
-RUFF = support.tool("ruff")
 
 # A helper the config must leave alone: it imports subprocess and
 # passes a module constant and an argument it was given, the shape
@@ -108,7 +107,7 @@ def check(source: str, *, env: support.Env) -> subprocess.CompletedProcess[str]:
         planted = Path(tmp) / "helper.py"
         planted.write_text(source)
         return subprocess.run(
-            [RUFF, "check", "--config", str(CONFIG), "--no-cache", str(planted)],
+            ["ruff", "check", "--config", str(CONFIG), "--no-cache", str(planted)],
             cwd=tmp,
             env=env(),
             capture_output=True,

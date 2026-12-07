@@ -34,10 +34,8 @@ from tests import support
 
 CANON = support.CANON
 BELT = CANON / "mise"
-BASH = support.tool("bash")
-GIT = support.tool("git")
 
-CONFIG = decoded.load_toml((BELT / "config.toml").read_text(encoding="utf-8"))
+CONFIG = decoded.load_toml((BELT / "config.toml").read_bytes())
 
 
 class Measured(NamedTuple):
@@ -138,7 +136,7 @@ def plant_pytest_venv(stubs: Path) -> None:
         ("pytest", "#!/usr/bin/env bash\nexit 0\n"),
         ("python", VENV_PYTHON),
     ):
-        (venv / name).write_text(text, encoding="utf-8")
+        (venv / name).write_text(text)
         (venv / name).chmod(0o755)
     (stubs / "pytest").symlink_to(venv / "pytest")
 
@@ -218,16 +216,16 @@ def plant_typescript(tree: Path, runner: str) -> list[str]:
         lock = "lockfileVersion: '9.0'\npackages:\n" + PNPM_VITEST
         if runner == "vitest":
             lock += PNPM_V8
-        (tree / "pnpm-lock.yaml").write_text(lock, encoding="utf-8")
+        (tree / "pnpm-lock.yaml").write_text(lock)
         bin_dir = tree / "node_modules" / ".bin"
         bin_dir.mkdir(parents=True)
-        (bin_dir / "vitest").write_text(VITEST, encoding="utf-8")
+        (bin_dir / "vitest").write_text(VITEST)
         (bin_dir / "vitest").chmod(0o755)
         tracked = ["package.json", "pnpm-lock.yaml"]
     else:
         manifest = {"devDependencies": {runner: "1.0.0"}}
         tracked = ["package.json"]
-    (tree / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (tree / "package.json").write_text(json.dumps(manifest))
     return tracked
 
 
@@ -264,12 +262,12 @@ def init_tree(
 
     `commit` commits it, so `git status` reads what the run changed.
     """
-    subprocess.run([GIT, "init", "-q"], cwd=tree, env=env, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tree, env=env, check=True)
     if tracked:
-        subprocess.run([GIT, "add", *tracked], cwd=tree, env=env, check=True)
+        subprocess.run(["git", "add", *tracked], cwd=tree, env=env, check=True)
     if commit:
         subprocess.run(
-            [GIT, "-c", "commit.gpgsign=false", "commit", "-qm", "planted"],
+            ["git", "-c", "commit.gpgsign=false", "commit", "-qm", "planted"],
             cwd=tree,
             env=env,
             check=True,
@@ -303,11 +301,11 @@ def plant_run(
     the reports a measured vitest run writes (#2105).
     """
     (run / "go").mkdir(parents=True)
-    (run / "go" / "covcounters.stub").write_text("", encoding="utf-8")
+    (run / "go" / "covcounters.stub").write_text("")
     if python:
         (run / "python").mkdir()
-        (run / "coverage.rc").write_text("[run]\n", encoding="utf-8")
-        (run / "python" / ".coverage.stub").write_text("", encoding="utf-8")
+        (run / "coverage.rc").write_text("[run]\n")
+        (run / "python" / ".coverage.stub").write_text("")
     if typescript is not None:
         (run / "typescript" / "test").mkdir(parents=True)
         lines, branches = typescript
@@ -318,10 +316,10 @@ def plant_run(
             }
         }
         (run / "typescript" / "test" / "coverage-summary.json").write_text(
-            json.dumps(summary), encoding="utf-8"
+            json.dumps(summary)
         )
         lcov = run / "typescript" / "test" / "lcov.info"
-        lcov.write_text("TN:\n", encoding="utf-8")
+        lcov.write_text("TN:\n")
 
 
 def run_test_step(
@@ -333,9 +331,7 @@ def run_test_step(
         The finished process.
 
     """
-    return subprocess.run(
-        argv, cwd=tree, env=env, capture_output=True, text=True, check=False
-    )
+    return subprocess.run(argv, cwd=tree, env=env, capture_output=True, text=True)
 
 
 def plant_tree(tree: Path, facts: Plant) -> list[str]:
@@ -347,10 +343,10 @@ def plant_tree(tree: Path, facts: Plant) -> list[str]:
     """
     tracked: list[str] = []
     if facts["python"]:
-        (tree / "helper.py").write_text("print('hi')\n", encoding="utf-8")
+        (tree / "helper.py").write_text("print('hi')\n")
         tracked.append("helper.py")
     if facts["go"] is not None:
-        (tree / "go.mod").write_text("module example.com/x\n", encoding="utf-8")
+        (tree / "go.mod").write_text("module example.com/x\n")
         tracked.append("go.mod")
     if facts["typescript"] is not None:
         tracked += plant_typescript(tree, facts["typescript"])
@@ -368,7 +364,7 @@ def plant_tree(tree: Path, facts: Plant) -> list[str]:
                 ),
             ]
         )
-        (tree / ".coverage-floor").write_text(floor_of(*named), encoding="utf-8")
+        (tree / ".coverage-floor").write_text(floor_of(*named))
         tracked.append(".coverage-floor")
     return tracked
 
@@ -430,7 +426,7 @@ def run_task(
     tree.mkdir()
     stubs.mkdir()
     for name, text in (("coverage", COVERAGE), ("go", GO), ("mise", MISE)):
-        (stubs / name).write_text(text, encoding="utf-8")
+        (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     (stubs / "python3").symlink_to(sys.executable)
     plant_pytest_venv(stubs)
@@ -444,14 +440,14 @@ def run_task(
             "dir": str(tree),
             "run": [test_run or "echo suite ran"],
         }
-        task_json.write_text(json.dumps(test_answer), encoding="utf-8")
+        task_json.write_text(json.dumps(test_answer))
 
     tracked = plant_tree(tree, facts)
 
     environ = env()
     environ |= {
         "ORG_BELT_DIR": str(BELT),
-        "PATH": f"{stubs}{os.pathsep}{environ.get('PATH', '')}",
+        "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
         "STUB_PYTHON": sys.executable,
         "STUB_PY": facts["py"],
         "STUB_BR": facts["branches"],
@@ -491,7 +487,6 @@ def run_task(
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     return joined(tested, done), tmp
 
@@ -520,7 +515,7 @@ def vitest_runs(tree: Path) -> list[str]:
 
     """
     log = tree.parent / "vitest.log"
-    return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return log.read_text().splitlines() if log.exists() else []
 
 
 class Plant(TypedDict, total=False):
@@ -705,22 +700,20 @@ def run_upload_step(
     """
     with tempfile.TemporaryDirectory() as tmp:
         for name in reports:
-            (Path(tmp) / name).write_text("report\n", encoding="utf-8")
+            (Path(tmp) / name).write_text("report\n")
         out = Path(tmp) / "outputs"
         environ = env(
-            PATH=os.environ.get("PATH", ""),
             HAS_TOKEN="true" if has_token else "false",
             GITHUB_OUTPUT=str(out),
         )
         done = subprocess.run(
-            [BASH, "-e", "-c", upload_step()],
+            ["bash", "-e", "-c", upload_step()],
             cwd=tmp,
             env=environ,
             capture_output=True,
             text=True,
-            check=False,
         )
-        done.stdout += out.read_text("utf-8") if out.exists() else ""
+        done.stdout += out.read_text() if out.exists() else ""
         return done
 
 
@@ -805,9 +798,7 @@ def test_the_line_lists_the_report_the_run_wrote(
     done, tree = run_in_tree("coverage:check", env=env, task_run=task_run)
     assert done.returncode == 0, done.stderr
     assert done.stdout.endswith(upload_line(tree, "coverage.xml")), done.stdout
-    assert (tree.parent / "reports" / "coverage.xml").read_text(
-        "utf-8"
-    ) == "<coverage/>\n"
+    assert (tree.parent / "reports" / "coverage.xml").read_text() == "<coverage/>\n"
 
 
 def status(tree: Path, *, env: support.Env) -> str:
@@ -818,7 +809,7 @@ def status(tree: Path, *, env: support.Env) -> str:
 
     """
     return subprocess.run(
-        [GIT, "status", "--porcelain"],
+        ["git", "status", "--porcelain"],
         cwd=tree,
         env=env(),
         capture_output=True,
@@ -865,9 +856,9 @@ def test_the_figures_the_check_judged_are_kept_beside_the_reports(
         "coverage:check", go="93.0", commit=True, env=env, task_run=task_run
     )
     assert done.returncode == 0, done.stderr
-    assert (tree.parent / "reports" / "coverage-figures.txt").read_text(
-        encoding="utf-8"
-    ) == "go 93.0\npython 90.0\npython-branches 85.0\n"
+    assert (
+        tree.parent / "reports" / "coverage-figures.txt"
+    ).read_text() == "go 93.0\npython 90.0\npython-branches 85.0\n"
     assert "coverage-figures.txt" not in done.stdout
 
 
@@ -976,7 +967,7 @@ def test_a_stale_report_in_a_named_directory_is_not_listed(
     """An earlier run's report is cleared: the list is this run's."""
     with tempfile.TemporaryDirectory() as tmp:
         stale = Path(tmp) / "lcov.info"
-        stale.write_text("stale\n", encoding="utf-8")
+        stale.write_text("stale\n")
         done, _ = run_in_tree(
             "coverage:check", reports_dir=tmp, env=env, task_run=task_run
         )
@@ -997,8 +988,8 @@ def test_a_run_that_measured_nothing_is_refused(
         tree = Path(tmp) / "tree"
         tree.mkdir()
         (Path(tmp) / "reports").mkdir()
-        (Path(tmp) / "reports" / "coverage.xml").write_text("x\n", "utf-8")
-        subprocess.run([GIT, "init", "-q"], cwd=tree, env=env(), check=True)
+        (Path(tmp) / "reports" / "coverage.xml").write_text("x\n")
+        subprocess.run(["git", "init", "-q"], cwd=tree, env=env(), check=True)
         done = reports(tree, env=env, monkeypatch=monkeypatch, capfd=capfd)
     assert done.returncode == 1
     assert not done.stdout
@@ -1057,27 +1048,25 @@ def run_python_leg(
         stubs = Path(tmp) / "stubs"
         (tree / "sub").mkdir(parents=True)
         stubs.mkdir()
-        (stubs / "mise").write_text(MISE, encoding="utf-8")
+        (stubs / "mise").write_text(MISE)
         (stubs / "mise").chmod(0o755)
-        (tree / "sub" / "helper.py").write_text("print('hi')\n", encoding="utf-8")
-        (tree / "test_child.py").write_text(
-            CHILD_TEST.format(script=script, cwd=cwd), encoding="utf-8"
-        )
+        (tree / "sub" / "helper.py").write_text("print('hi')\n")
+        (tree / "test_child.py").write_text(CHILD_TEST.format(script=script, cwd=cwd))
         task = Path(tmp) / "task.json"
         answer: dict[str, object] = {"dir": str(tree), "run": [test_run]}
-        task.write_text(json.dumps(answer), encoding="utf-8")
-        (tree / ".coverage-floor").write_text("", encoding="utf-8")
+        task.write_text(json.dumps(answer))
+        (tree / ".coverage-floor").write_text("")
         environ = env()
         environ |= {
             "ORG_BELT_DIR": str(BELT),
             "ORG_PYTHON": os.environ.get("ORG_PYTHON") or sys.executable,
-            "PATH": f"{stubs}{os.pathsep}{environ.get('PATH', '')}",
+            "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
             "STUB_TASK": str(task),
             "ORG_COVERAGE_REPORTS": str(Path(tmp) / "reports"),
             "ORG_COVERAGE_RUN": str(Path(tmp) / "run"),
         }
         for args in (["init", "-q"], ["add", "sub/helper.py"]):
-            subprocess.run([GIT, *args], cwd=tree, env=environ, check=True)
+            subprocess.run(["git", *args], cwd=tree, env=environ, check=True)
         subprocess.run(
             [
                 environ["ORG_PYTHON"],

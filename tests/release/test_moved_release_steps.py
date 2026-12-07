@@ -25,8 +25,6 @@ HERE = support.RELEASE
 CANON = HERE.parent
 PGRX = (CANON / "release" / "pgrx").resolve()
 WRITERS = (CANON / "mise").resolve()
-BASH = support.tool("bash")
-GIT = support.tool("git")
 
 # A stub that appends its argv, one argument per line and a blank line
 # after, to $STUB_LOG, reads and drops its stdin, and exits 0.
@@ -80,7 +78,7 @@ class Script:
             **env,
         )
         return subprocess.run(
-            [BASH, str(script)],
+            ["bash", str(script)],
             cwd=self.work,
             env=full,
             stdin=subprocess.DEVNULL,
@@ -232,9 +230,9 @@ def test_the_build_mounts_the_canon_and_the_writer(
 ) -> None:
     """One docker run, build-root.sh in the build image."""
     containers.stub("docker")
-    subprocess.run([GIT, "init", "-q"], cwd=containers.work, check=True, env=env())
+    subprocess.run(["git", "init", "-q"], cwd=containers.work, check=True, env=env())
     subprocess.run(
-        [GIT, "commit", "-q", "--allow-empty", "-m", "c"],
+        ["git", "commit", "-q", "--allow-empty", "-m", "c"],
         cwd=containers.work,
         check=True,
         env=env(),

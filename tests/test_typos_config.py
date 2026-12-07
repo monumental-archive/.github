@@ -33,7 +33,6 @@ CONFIG = BELT / "typos.toml"
 CHANGELOG_LINE = (
     Path(__file__).resolve().parent / "testdata" / "typos" / "changelog-v1.67.1.txt"
 )
-TYPOS = support.tool("typos")
 
 # The run typos found inside the SHA, and what it asked for.
 RUN = "e" + "de"
@@ -89,7 +88,7 @@ def typos_at(
         target = Path(tmp) / path
         target.parent.mkdir(parents=True)
         target.write_text(text + "\n")
-        args = [TYPOS, "--isolated", "--force-exclude"]
+        args = ["typos", "--isolated", "--force-exclude"]
         if belt:
             args += ["-c", str(CONFIG)]
         return subprocess.run(
@@ -110,7 +109,7 @@ def typos(text: str, *, belt: bool = True) -> subprocess.CompletedProcess[str]:
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "input.md"
         target.write_text(text + "\n")
-        args = [TYPOS, "--isolated"]
+        args = ["typos", "--isolated"]
         if belt:
             args += ["-c", str(CONFIG)]
         return subprocess.run(

@@ -18,7 +18,9 @@ more over the same files with every ignore switched off and JSON out,
 and reports each audit a comment names that has no finding of that
 audit in that file with a location whose rows span the comment's line.
 zizmor's exit status is not read: it is non-zero whenever anything is
-found. A run that prints no JSON document is red, with zizmor's stderr.
+found. A run that prints no report this reads (no JSON document, or
+one not of zizmor's shape) is red with the reason, then zizmor's
+stderr.
 
 An ignore set in a zizmor configuration file has no line to be checked
 against, and the canon delivers none, so a tracked one is refused by
@@ -90,23 +92,23 @@ def spans(report: object) -> Spans:
     covered: Spans = {}
     for entry in decoded.as_array(report, "report"):
         item = decoded.as_object(entry, "finding")
-        ident = decoded.as_str(item["ident"], "ident")
-        for place in decoded.as_array(item["locations"], "locations"):
+        ident = decoded.as_str(item.get("ident"), "ident")
+        for place in decoded.as_array(item.get("locations"), "locations"):
             location = decoded.as_object(place, "location")
-            symbolic = decoded.as_object(location["symbolic"], "symbolic")
-            key = decoded.as_object(symbolic["key"], "key")
+            symbolic = decoded.as_object(location.get("symbolic"), "symbolic")
+            key = decoded.as_object(symbolic.get("key"), "key")
             local = key.get("Local")
             if local is None:
                 continue
             path = decoded.as_str(
-                decoded.as_object(local, "Local")["verbatim_path"], "verbatim_path"
+                decoded.as_object(local, "Local").get("verbatim_path"), "verbatim_path"
             )
-            concrete = decoded.as_object(location["concrete"], "concrete")
-            rows = decoded.as_object(concrete["location"], "location")
-            start = decoded.as_object(rows["start_point"], "start_point")
-            end = decoded.as_object(rows["end_point"], "end_point")
-            first = decoded.as_int(start["row"], "row")
-            last = decoded.as_int(end["row"], "row")
+            concrete = decoded.as_object(location.get("concrete"), "concrete")
+            rows = decoded.as_object(concrete.get("location"), "concrete.location")
+            start = decoded.as_object(rows.get("start_point"), "start_point")
+            end = decoded.as_object(rows.get("end_point"), "end_point")
+            first = decoded.as_int(start.get("row"), "start_point.row")
+            last = decoded.as_int(end.get("row"), "end_point.row")
             for row in range(first, last + 1):
                 covered.setdefault((path, row), set()).add(ident)
     return covered
@@ -121,7 +123,7 @@ def dead(files: list[str], covered: Spans) -> list[tuple[str, int, str]]:
     """
     found: list[tuple[str, int, str]] = []
     for name in files:
-        text = Path(name).read_text("utf-8")
+        text = Path(name).read_text()
         for line, audit in ignores(text):
             if audit not in covered.get((name, line - 1), set()):
                 found.append((name, line, audit))
@@ -138,24 +140,22 @@ def configs() -> list[str]:
     return [name for name in CONFIGS if has(name)]
 
 
-def report(zizmor: str, files: list[str]) -> object | None:
+def report(files: list[str]) -> Spans | None:
     """Run zizmor over the files with every ignore switched off.
 
     Returns:
-        The JSON document it prints, or None after a finding saying it
-        printed none.
+        Its findings indexed by the rows they span, or None after a
+        finding saying why what it printed is no report.
 
     """
-    done = subprocess.run(
-        [zizmor, *COMMAND, *files], capture_output=True, text=True, check=False
-    )
+    done = subprocess.run(["zizmor", *COMMAND, *files], capture_output=True)
     try:
-        return decoded.load_json(done.stdout)
-    except ValueError:
+        return spans(decoded.load_json(done.stdout))
+    except decoded.UndecodableError as refused:
         findings.finding(
             "",
-            f"zizmor printed no JSON document (exit {done.returncode})",
-            done.stderr.splitlines(),
+            f"zizmor printed no report (exit {done.returncode}): {refused}",
+            done.stderr.decode().splitlines(),
         )
         return None
 
@@ -172,26 +172,27 @@ def main(argv: list[str]) -> int:
         description="Report every zizmor ignore that suppresses nothing",
     )
     parser.add_argument("files", nargs="+", metavar="FILE")
-    args = parser.parse_args(argv, namespace=Args())
-    red = False
-    for name in configs():
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
+    refused = configs()
+    for name in refused:
         findings.finding(
             name,
             "a zizmor configuration file — an ignore there has no line to be"
             " checked against; write `# zizmor: ignore[<audit>]` on the line",
         )
-        red = True
-    zizmor = shutil.which("zizmor")
-    if zizmor is None:
+    if shutil.which("zizmor") is None:
         findings.finding("", "zizmor is not on PATH")
         return EXIT_ERROR
-    document = report(zizmor, args.files)
-    if document is None:
+    covered = report(args.files)
+    if covered is None:
         return EXIT_RED
-    for name, line, audit in dead(args.files, spans(document)):
+    unused = dead(args.files, covered)
+    for name, line, audit in unused:
         findings.finding(
             f"{name}:{line}",
             f"`# zizmor: ignore[{audit}]` suppresses nothing — delete it",
         )
-        red = True
-    return EXIT_RED if red else 0
+    return EXIT_RED if refused or unused else 0

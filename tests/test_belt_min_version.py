@@ -38,7 +38,7 @@ def min_version(config: Path) -> str:
         Its value.
 
     """
-    loaded = decoded.load_toml(config.read_text())
+    loaded = decoded.load_toml(config.read_bytes())
     return decoded.as_str(loaded["min_version"], "min_version")
 
 
@@ -70,7 +70,7 @@ def running() -> str:
 
     """
     done = subprocess.run(
-        [support.tool("mise"), "--version"],
+        ["mise", "--version"],
         capture_output=True,
         text=True,
         check=True,
@@ -111,7 +111,7 @@ def mise_env(
         MISE_YES="1",
     )
     done = subprocess.run(
-        [support.tool("mise"), "env", "--json"],
+        ["mise", "env", "--json"],
         cwd=repo,
         env=environ,
         stdin=subprocess.DEVNULL,

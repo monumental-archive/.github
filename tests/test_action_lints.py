@@ -40,7 +40,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 BELT = support.MISE
-GIT = support.tool("git")
 SHA = "0123456789abcdef0123456789abcdef01234567"
 CHECKOUT = f"actions/checkout@{SHA} # v6.0.0"
 
@@ -147,7 +146,7 @@ class Planted:
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
-        subprocess.run([GIT, *args], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", *args], cwd=self.tree, env=self.env, check=True)
 
     def plant(self, files: dict[str, str]) -> None:
         """Write and track files in the planted tree."""
@@ -439,7 +438,7 @@ class CanonSources(Planted):
 
         """
         return subprocess.run(
-            [GIT, "status", "--porcelain", "--untracked-files=all"],
+            ["git", "status", "--porcelain", "--untracked-files=all"],
             cwd=self.tree,
             env=self.env,
             capture_output=True,
@@ -621,7 +620,7 @@ class AllowlistAudit(Planted):
         stub.chmod(0o755)
         self.env |= {
             "STUB_LIVE": live,
-            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "PATH": f"{self.bin}{os.pathsep}{self.env['PATH']}",
         }
         self.plant({"security/identity.toml": ""})
         return self.run_task("audit:actions-allowlist")
