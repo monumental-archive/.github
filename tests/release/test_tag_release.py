@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt.release import tag_release
-from belt.release.pgrx import previous_release
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -138,7 +137,6 @@ class Mint:
         monkeypatch.setenv("GITHUB_REPOSITORY", "monumental-archive/under-test")
         monkeypatch.setenv("STUB_DRAFT", str(self.draft))
         monkeypatch.setenv("ORG_FINDINGS", "")
-        monkeypatch.setattr(previous_release, "GH", str(self.stubs / "gh"))
         monkeypatch.setattr(sys, "argv", [COMMAND])
         monkeypatch.chdir(self.repo)
 
