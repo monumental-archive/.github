@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import citation
+from belt import citation, decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -311,6 +311,61 @@ def test_the_committed_fields_are_kept(
         "    value: 10.5281/zenodo.1",
         "    description: The concept DOI of the software.",
     ]
+
+
+def test_a_committed_file_with_crlf_line_ends_keeps_its_fields(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A file whose lines end in CRLF keeps its fields, no CR carried over."""
+    committed = (
+        "title: Demo Title\r\n"
+        "version: 1.2.3\r\n"
+        "date-released: 2025-05-06\r\n"
+        "identifiers:\r\n"
+        "  - type: doi\r\n"
+        "    value: 10.5281/zenodo.1\r\n"
+    )
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": committed})
+    assert run(capfd) == (0, ok_line(), [])
+    want = rendered(title="Demo Title", version="1.2.3", released="2025-05-06")
+    assert repo.cff() == [
+        *want,
+        "identifiers:",
+        "  - type: doi",
+        "    value: 10.5281/zenodo.1",
+        "    description: The concept DOI of the software.",
+    ]
+
+
+def test_a_committed_file_that_is_not_utf8_is_refused_by_the_loader(
+    repo: Repo,
+) -> None:
+    """The loader's refusal ends the command; nothing is written over it."""
+    repo.plant({"REUSE.toml": SOURCES})
+    (repo.root / "CITATION.cff").write_bytes(b"title: \xff\n")
+    repo.git("add", "--", "CITATION.cff")
+    with pytest.raises(
+        decoded.UndecodableError, match=r"^not UTF-8: byte 7 cannot be decoded$"
+    ):
+        citation.main([])
+    assert (repo.root / "CITATION.cff").read_bytes() == b"title: \xff\n"
+
+
+def test_an_annotation_that_does_not_decode_is_red(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A licence identifier of the wrong shape: the reader's finding, red."""
+    shape = '[[annotations]]\npath = "**"\nSPDX-License-Identifier = 1\n'
+    repo.plant({"REUSE.toml": "version = 1\n" + SUPPLIER + LOCATION + shape})
+    status, out, err = run(capfd)
+    assert (status, out) == (citation.EXIT_RED, [])
+    assert err == [
+        (
+            f"{TASK}: REUSE.toml: annotations[0].SPDX-License-Identifier is not a"
+            " string or a list of strings"
+        )
+    ]
+    assert not (repo.root / "CITATION.cff").exists()
 
 
 def test_a_committed_file_stating_nothing_keeps_the_defaults(

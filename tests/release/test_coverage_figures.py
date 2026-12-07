@@ -490,11 +490,9 @@ class Derive:
         self.tree.mkdir()
         (self.tree / "a.py").write_text("")
         self.outputs = self.base / "outputs"
-        monkeypatch.setattr(sys, "stdin", io.StringIO(LEGS))
-        assert not coverage_floor.main([
-            *("--path", str(self.tree / ".coverage-floor")),
-            *("write", "--adopt", "--provenance", "v1.0.0"),
-        ])
+        assert not coverage_floor.derive(
+            self.tree / ".coverage-floor", LEGS, "v1.0.0", adopt=True
+        )
         capfd.readouterr()
         environ = env(self.base / "home")
         for argv in (

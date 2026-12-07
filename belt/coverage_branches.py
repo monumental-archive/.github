@@ -57,7 +57,7 @@ def main(argv: list[str]) -> int:
         measured = coverage_measure.lines(TASK, LEG)
     except coverage_measure.RedError as failed:
         return failed.status
-    words = " ".join(measured).split()
+    words = [word for line in measured for word in line.split()]
     pct = figure(words[1]) if len(words) > 1 and words[0] == LEG else None
     if pct is None:
         findings.finding(
