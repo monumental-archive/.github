@@ -142,11 +142,6 @@ TRAILER = [
 ]
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def red(*problems: str, name: str = PUBLISH) -> list[str]:
     """Build the red message for one orchestrator.
 
@@ -283,12 +278,11 @@ def tree(
 def test_no_orchestrator_tracked_is_skipped_by_name(tree: Tree) -> None:
     """Neither orchestrator tracked: the task says it skipped."""
     done = tree.task()
-    same(done.returncode, 0, done.stderr)
-    same(
-        done.stdout.splitlines(),
-        ["lint:release-phases: no workflow_call release orchestrator here, skipped"],
-    )
-    same(done.stderr, "")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == [
+        "lint:release-phases: no workflow_call release orchestrator here, skipped"
+    ]
+    assert done.stderr == ""
 
 
 def test_a_red_graph_is_red_through_the_task(tree: Tree) -> None:
@@ -296,14 +290,11 @@ def test_a_red_graph_is_red_through_the_task(tree: Tree) -> None:
     tree.plant(fixture_graph("commit-point"))
     tree.plant(fixture_graph("commit-point", "sign", graph=STREAM), CONTINUOUS)
     done = tree.task()
-    same(done.returncode, release_phases.EXIT_RED)
-    same(done.stdout.splitlines(), intact(7, CONTINUOUS))
-    same(
-        done.stderr.splitlines(),
-        red(
-            "tag job tag-extension-images calls tag-images.yml without needing"
-            " attach — a registry tag is the last thing a release does (#1280)"
-        ),
+    assert done.returncode == release_phases.EXIT_RED
+    assert done.stdout.splitlines() == intact(7, CONTINUOUS)
+    assert done.stderr.splitlines() == red(
+        "tag job tag-extension-images calls tag-images.yml without needing"
+        " attach — a registry tag is the last thing a release does (#1280)"
     )
 
 
@@ -370,33 +361,32 @@ def test_an_intact_barrier_passes(
     The canon's own graphs grow, so their count is any count.
     """
     status, out, err = tree.judged(tree.plant(text, name))
-    same(status, 0, "\n".join(err))
+    assert status == 0, "\n".join(err)
     if jobs is None:
         assert re.fullmatch(INTACT.format(re.escape(name)), "\n".join(out)), out
     else:
-        same(out, intact(jobs, name))
-    same(err, [])
+        assert out == intact(jobs, name)
+    assert err == []
 
 
 def test_a_caller_stub_is_not_judged(tree: Tree) -> None:
     """A publish.yml that declares no workflow_call is a caller: skipped."""
     stub = tree.plant("on:\n  push:\njobs:\n  publish:\n    uses: x/y@z\n")
     status, out, err = tree.judged(stub)
-    same(status, 0, "\n".join(err))
-    same(
-        out,
-        ["lint:release-phases: no workflow_call release orchestrator here, skipped"],
-    )
-    same(err, [])
+    assert status == 0, "\n".join(err)
+    assert out == [
+        "lint:release-phases: no workflow_call release orchestrator here, skipped"
+    ]
+    assert err == []
 
 
 def test_a_caller_stub_does_not_end_the_judging(tree: Tree) -> None:
     """A caller named first is skipped, and the orchestrator after it judged."""
     stub = tree.plant("on: push\njobs:\n  publish:\n    uses: x/y@z\n", CONTINUOUS)
     status, out, err = tree.judged(stub, tree.plant(GOOD))
-    same(status, 0, "\n".join(err))
-    same(out, intact(7))
-    same(err, [])
+    assert status == 0, "\n".join(err)
+    assert out == intact(7)
+    assert err == []
 
 
 @pytest.mark.parametrize(
@@ -421,17 +411,17 @@ def test_needs_that_are_not_ids_are_an_error(
 ) -> None:
     """A `needs` that holds no list of ids is refused by where it is, exit 2."""
     status, out, err = tree.judged(tree.plant(planted(old, new)))
-    same(status, release_phases.EXIT_ERROR)
-    same(out, [])
-    same(err, [f"lint:release-phases: {refusal}"])
+    assert status == release_phases.EXIT_ERROR
+    assert out == []
+    assert err == [f"lint:release-phases: {refusal}"]
 
 
 def test_a_workflow_yq_cannot_read_is_an_error(tree: Tree) -> None:
     """A file yq refuses is named, exit 2, never read as empty."""
     bad = tree.plant("on: [\n")
     status, out, err = tree.judged(bad)
-    same(status, release_phases.EXIT_ERROR)
-    same(out, [])
+    assert status == release_phases.EXIT_ERROR
+    assert out == []
     assert err, "no refusal printed"
     assert err[0].startswith(f"lint:release-phases: {bad}: "), err
 
@@ -651,9 +641,9 @@ def test_a_broken_barrier_is_red_and_named(
 ) -> None:
     """Each problem is named in the one finding, with the remedy."""
     status, out, err = tree.judged(tree.plant(text))
-    same(status, release_phases.EXIT_RED)
-    same(out, [])
-    same(err, red(*problems))
+    assert status == release_phases.EXIT_RED
+    assert out == []
+    assert err == red(*problems)
 
 
 STREAM_RED = (
@@ -680,9 +670,9 @@ def test_a_stream_tag_job_not_after_its_signer_is_red(
 ) -> None:
     """With no attach, the tag job must need the job that signs."""
     status, out, err = tree.judged(tree.plant(text, CONTINUOUS))
-    same(status, release_phases.EXIT_RED)
-    same(out, [])
-    same(err, red(STREAM_RED, name=CONTINUOUS))
+    assert status == release_phases.EXIT_RED
+    assert out == []
+    assert err == red(STREAM_RED, name=CONTINUOUS)
 
 
 def test_the_canons_stream_tag_job_without_sign_is_red(tree: Tree) -> None:
@@ -697,16 +687,13 @@ def test_the_canons_stream_tag_job_without_sign_is_red(tree: Tree) -> None:
         REAL_CONTINUOUS,
     )
     status, out, err = tree.judged(tree.plant(text, CONTINUOUS))
-    same(status, release_phases.EXIT_RED)
-    same(out, [])
-    same(
-        err,
-        red(
-            STREAM_RED,
-            "level cannot reach attest job sign through needs"
-            " — the levels would be re-judged before it finishes (#2397)",
-            name=CONTINUOUS,
-        ),
+    assert status == release_phases.EXIT_RED
+    assert out == []
+    assert err == red(
+        STREAM_RED,
+        "level cannot reach attest job sign through needs"
+        " — the levels would be re-judged before it finishes (#2397)",
+        name=CONTINUOUS,
     )
 
 
@@ -736,14 +723,11 @@ def test_the_canons_tag_jobs_without_attach_are_red(
     """The real publish graph, one tag job's attach edge dropped."""
     text = planted(old, new, REAL_PUBLISH)
     status, out, err = tree.judged(tree.plant(text))
-    same(status, release_phases.EXIT_RED)
-    same(out, [])
-    same(
-        err,
-        red(
-            f"tag job {job} calls tag-images.yml without needing attach"
-            " — a registry tag is the last thing a release does (#1280)"
-        ),
+    assert status == release_phases.EXIT_RED
+    assert out == []
+    assert err == red(
+        f"tag job {job} calls tag-images.yml without needing attach"
+        " — a registry tag is the last thing a release does (#1280)"
     )
 
 
@@ -764,9 +748,9 @@ def test_usage_errors_exit_2(
     """A call with no workflow is a usage error, argparse's."""
     with pytest.raises(SystemExit) as exited:
         release_phases.main(argv)
-    same(exited.value.code, support.USAGE)
+    assert exited.value.code == support.USAGE
     _out, err = capfd.readouterr()
-    same(err.splitlines()[-1], error)
+    assert err.splitlines()[-1] == error
 
 
 def test_the_help_says_what_the_command_judges(
@@ -778,12 +762,9 @@ def test_the_help_says_what_the_command_judges(
     with pytest.raises(SystemExit) as exited:
         release_phases.main(["--help"])
     out, err = capfd.readouterr()
-    same((exited.value.code, err), (0, ""))
-    same(
-        out.splitlines()[:3],
-        [
-            "usage: belt release-phases [-h] WORKFLOW [WORKFLOW ...]",
-            "",
-            "Judge each release orchestrator's commitment barrier",
-        ],
-    )
+    assert (exited.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt release-phases [-h] WORKFLOW [WORKFLOW ...]",
+        "",
+        "Judge each release orchestrator's commitment barrier",
+    ]

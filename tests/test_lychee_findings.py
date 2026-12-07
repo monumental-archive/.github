@@ -27,6 +27,8 @@ from tests import support
 
 HERE = support.MISE
 TASK = "audit:links"
+LINKS_RED = 2  # lychee's status when a link fails
+PASSED_THROUGH = 3  # any other status of lychee's, the task's own
 NOT_FOUND = "File not found. Check if file exists and path is correct"
 
 STUB = """\
@@ -77,11 +79,6 @@ def report(errors: dict[str, list[dict[str, object]]]) -> str:
     return json.dumps(doc, indent=2)
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def records(file: Path) -> list[dict[str, object]]:
     """Read every record appended to a findings file.
 
@@ -100,8 +97,8 @@ def records(file: Path) -> list[dict[str, object]]:
 def refused(file: Path, stderr: str) -> None:
     """Hold a refusal to one record: its own, none of the report's (#1934)."""
     got = records(file)
-    same(len(got), 1)
-    same(got[0]["subject"], "")
+    assert len(got) == 1
+    assert got[0]["subject"] == ""
     assert f"{TASK}: {got[0]['message']}\n" in stderr
 
 
@@ -163,10 +160,10 @@ def test_one_broken_link_is_one_record(
 ) -> None:
     """One entry: one record, the line in the detail, lychee's 2."""
     doc = report({"a.md": [entry("file:///t/missing.md", NOT_FOUND, 3)]})
-    adapter.answer(monkeypatch, doc, 2)
+    adapter.answer(monkeypatch, doc, LINKS_RED)
     status = lychee_findings.main(["a.md"])
     out, err = capfd.readouterr()
-    same(status, 2, err)
+    assert status == LINKS_RED, err
     want: list[dict[str, object]] = [
         {
             "v": 1,
@@ -176,16 +173,13 @@ def test_one_broken_link_is_one_record(
             "detail": ["line 3"],
         }
     ]
-    same(records(adapter.file), want)
-    same(
-        err.splitlines(),
-        [
-            "stub lychee: checking",
-            f"{TASK}: a.md: file:///t/missing.md: {NOT_FOUND}",
-            "  line 3",
-        ],
-    )
-    same(out, f"{TASK}: lychee: 1 broken link(s)\n")
+    assert records(adapter.file) == want
+    assert err.splitlines() == [
+        "stub lychee: checking",
+        f"{TASK}: a.md: file:///t/missing.md: {NOT_FOUND}",
+        "  line 3",
+    ]
+    assert out == f"{TASK}: lychee: 1 broken link(s)\n"
 
 
 def test_a_clean_report_records_nothing(
@@ -195,9 +189,9 @@ def test_a_clean_report_records_nothing(
     adapter.answer(monkeypatch, report({}), 0)
     status = lychee_findings.main(["a.md"])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(records(adapter.file), [])
-    same(out, f"{TASK}: lychee: 0 broken link(s)\n")
+    assert status == 0, err
+    assert records(adapter.file) == []
+    assert out == f"{TASK}: lychee: 0 broken link(s)\n"
 
 
 def test_every_entry_is_a_record_in_order(
@@ -211,43 +205,43 @@ def test_every_entry_is_a_record_in_order(
         ],
         "a.md": [entry("file:///t/c.md", NOT_FOUND, 1)],
     })
-    adapter.answer(monkeypatch, doc, 2)
+    adapter.answer(monkeypatch, doc, LINKS_RED)
     status = lychee_findings.main(["a.md"])
     _out, err = capfd.readouterr()
-    same(status, 2, err)
+    assert status == LINKS_RED, err
     got = [(r["subject"], r["message"], r["detail"]) for r in records(adapter.file)]
     want: list[tuple[object, object, object]] = [
         ("b.md", "https://x.invalid/: Network error", ["line 9"]),
         ("b.md", "file:///t/b.md#gone: Cannot find fragment", ["line 2"]),
         ("a.md", f"file:///t/c.md: {NOT_FOUND}", ["line 1"]),
     ]
-    same(got, want)
+    assert got == want
 
 
 def test_an_unknown_shape_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A report with no `error_map`: refused by name, exit 1, its one record."""
-    adapter.answer(monkeypatch, '{"fail_map": {}}', 2)
+    adapter.answer(monkeypatch, '{"fail_map": {}}', LINKS_RED)
     status = lychee_findings.main(["a.md"])
     out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     assert (
         f"{TASK}: lychee exited 2: the output is not lychee's report:"
         " error_map is not an object"
     ) in err
     refused(adapter.file, err)
-    same(out, "")
+    assert out == ""
 
 
 def test_output_that_is_not_json_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A human report: refused with lychee's status, exit 1."""
-    adapter.answer(monkeypatch, "[a.md]:\n  [ERROR] missing.md\n", 2)
+    adapter.answer(monkeypatch, "[a.md]:\n  [ERROR] missing.md\n", LINKS_RED)
     status = lychee_findings.main(["a.md"])
     _out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     assert f"{TASK}: lychee exited 2: the output is not lychee's report" in err
     refused(adapter.file, err)
 
@@ -259,10 +253,10 @@ def test_a_malformed_entry_records_none(
     bad = entry("file:///t/x.md", NOT_FOUND, 4)
     del bad["span"]
     doc = report({"a.md": [entry("file:///t/y.md", NOT_FOUND, 1), bad]})
-    adapter.answer(monkeypatch, doc, 2)
+    adapter.answer(monkeypatch, doc, LINKS_RED)
     status = lychee_findings.main(["a.md"])
     _out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     assert "error_map[a.md][1]: span is not an object" in err
     refused(adapter.file, err)
 
@@ -327,7 +321,7 @@ def test_each_unread_field_is_named(output: bytes, why: str) -> None:
     """A report short of a field the reader reads: refused, the field named."""
     with pytest.raises(lychee_findings.NotAReportError) as refused_with:
         lychee_findings.read_report(output)
-    same(str(refused_with.value), f"the output is not lychee's report: {why}")
+    assert str(refused_with.value) == f"the output is not lychee's report: {why}"
 
 
 def test_help_names_the_command_and_what_it_does(
@@ -340,29 +334,26 @@ def test_help_names_the_command_and_what_it_does(
     with pytest.raises(SystemExit) as ended:
         lychee_findings.main(["--help"])
     out, err = capfd.readouterr()
-    same((ended.value.code, err), (0, ""))
-    same(
-        out.splitlines()[:5],
-        [
-            "usage: belt lychee-findings [-h] [ARGUMENT ...]",
-            "",
-            "Run lychee and record each link it found broken",
-            "",
-            "positional arguments:",
-        ],
-    )
-    same(out.splitlines()[5].split(), ["ARGUMENT"])
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:5] == [
+        "usage: belt lychee-findings [-h] [ARGUMENT ...]",
+        "",
+        "Run lychee and record each link it found broken",
+        "",
+        "positional arguments:",
+    ]
+    assert out.splitlines()[5].split() == ["ARGUMENT"]
 
 
 def test_lychee_s_status_is_the_exit(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A 3 from lychee with an empty report exits 3."""
-    adapter.answer(monkeypatch, report({}), 3)
+    adapter.answer(monkeypatch, report({}), PASSED_THROUGH)
     status = lychee_findings.main(["a.md"])
     _out, err = capfd.readouterr()
-    same(status, 3, err)
-    same(records(adapter.file), [])
+    assert status == PASSED_THROUGH, err
+    assert records(adapter.file) == []
 
 
 def test_arguments_pass_unchanged_after_the_format(
@@ -373,11 +364,10 @@ def test_arguments_pass_unchanged_after_the_format(
     adapter.answer(monkeypatch, report({}), 0)
     status = lychee_findings.main(["--", *args])
     _out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(
-        adapter.log.read_text().splitlines(),
-        ["\t".join(["--format", "json", *args])],
-    )
+    assert status == 0, err
+    assert adapter.log.read_text().splitlines() == [
+        "\t".join(["--format", "json", *args])
+    ]
 
 
 def test_no_lychee_is_refused_by_name(
@@ -387,7 +377,7 @@ def test_no_lychee_is_refused_by_name(
     adapter.answer(monkeypatch, report({}), 0, path=str(adapter.dir / "empty"))
     status = lychee_findings.main(["a.md"])
     _out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     assert f"{TASK}: lychee is not on PATH" in err
     refused(adapter.file, err)
 
@@ -449,7 +439,7 @@ def task(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Task
 def test_a_broken_link_is_the_record_and_lychee_s_red(task: Task) -> None:
     """`other.md` missing: one record read back, lychee's 2."""
     done = task.run_task()
-    same(done.returncode, 2, done.stderr)
+    assert done.returncode == LINKS_RED, done.stderr
     url = (task.root / "other.md").as_uri()
     want: list[dict[str, object]] = [
         {
@@ -460,13 +450,13 @@ def test_a_broken_link_is_the_record_and_lychee_s_red(task: Task) -> None:
             "detail": ["line 3"],
         }
     ]
-    same(records(task.file), want)
+    assert records(task.file) == want
 
 
 def test_a_sound_link_is_no_record_and_lychee_s_green(task: Task) -> None:
     """`other.md` present: no record, lychee's 0."""
     (task.root / "other.md").write_text("# other\n")
     done = task.run_task()
-    same(done.returncode, 0, done.stderr)
-    same(records(task.file), [])
-    same(done.stdout, f"{TASK}: lychee: 0 broken link(s)\n")
+    assert done.returncode == 0, done.stderr
+    assert records(task.file) == []
+    assert done.stdout == f"{TASK}: lychee: 0 broken link(s)\n"

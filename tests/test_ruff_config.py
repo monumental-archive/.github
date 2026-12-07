@@ -4,6 +4,10 @@ Two more rows pin the mutation pragma's width (#2428): a trailing
 `# pragma: no mutate -- <reason>` is left out of E501's count, and
 code before it is not.
 
+Two pin PLC1901's scope (#2602): a test asserts the exact outcome, so
+`assert out == ""` is clean in a test file, where `not out` would pass
+on `None`, and the same line is red in any other file.
+
 The config turns off S404, S603 and S606: all three are bandit's audit
 prompts, and none can be passed by code that hands a process an argument
 it was given, or that becomes another program with `os.exec*` (#2313),
@@ -93,9 +97,21 @@ def read(table: dict[str, str]) -> str:
 WIDE_KEY = "k" * 80
 PRAGMA_WIDE = PRAGMA.replace('"a"', f'"{WIDE_KEY}"')
 
+# A test's exact assertion on an empty string, the line PLC1901 would
+# have written as `assert not out`.
+EMPTY = '''"""A planted test."""
 
-def check(source: str, *, env: support.Env) -> subprocess.CompletedProcess[str]:
-    """Run ruff with the delivered config on one planted file.
+
+def test_empty(out: str) -> None:
+    """Hold an answer to empty."""
+    assert out == ""
+'''
+
+
+def check(
+    source: str, *, env: support.Env, name: str = "helper.py"
+) -> subprocess.CompletedProcess[str]:
+    """Run ruff with the delivered config on one planted file, named `name`.
 
     Returns:
         The finished ruff process, both streams captured.
@@ -104,7 +120,7 @@ def check(source: str, *, env: support.Env) -> subprocess.CompletedProcess[str]:
     with tempfile.TemporaryDirectory() as tmp:
         # A package, or the clean row is red on implicit-namespace-package.
         (Path(tmp) / "__init__.py").write_text("")
-        planted = Path(tmp) / "helper.py"
+        planted = Path(tmp) / name
         planted.write_text(source)
         return subprocess.run(
             ["ruff", "check", "--config", str(CONFIG), "--no-cache", str(planted)],
@@ -158,3 +174,18 @@ def test_code_before_a_pragma_is_still_held_to_the_limit(env: support.Env) -> No
     done = check(PRAGMA_WIDE, env=env)
     assert done.returncode == 1, done.stdout + done.stderr
     assert "line-too-long" in done.stdout
+
+
+# PLC1901 is off for test files only (#2602).
+def test_an_empty_string_compared_in_a_test_is_clean(env: support.Env) -> None:
+    """PLC1901 is off in `test_*.py`: `assert out == ""` is clean."""
+    done = check(EMPTY, env=env, name="test_x.py")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "compare-to-empty-string" not in done.stdout
+
+
+def test_an_empty_string_compared_elsewhere_is_red(env: support.Env) -> None:
+    """PLC1901 stays on outside test files: the same line is red."""
+    done = check(EMPTY, env=env, name="x.py")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "compare-to-empty-string" in done.stdout

@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 TASK = "audit:attestations"
 OWNER = "planted-org"
+STELE_FAILED = 3  # the stub stele's status, which the task passes on
 
 
 @fixture
@@ -93,11 +94,6 @@ SKIPPED = [f"{TASK}: no tracked security/identity.toml, not the canon, skipped"]
 ONE = "on the canon, and the input this leg reads is missing:"
 SEVERAL = "on the canon, and input(s) this leg reads are missing:"
 NEVER_SKIPS = "  a canon-only audit reds on a missing input, never skips (#738)."
-
-
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
 
 
 class Planted:
@@ -206,39 +202,39 @@ def planted(
 def test_the_task_skips_off_the_canon(planted: Planted) -> None:
     """No tracked identity: the task says it skipped, stele never runs."""
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), SKIPPED)
-    same(planted.logged(), [])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == SKIPPED
+    assert planted.logged() == []
 
 
 def test_the_task_asserts_the_evidence(planted: Planted) -> None:
     """The canon with both policies: the task's file calls stele, PASS."""
     planted.plant(canon_assert.IDENTITY, ASSERT, VERIFY)
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), [f"{TASK}: stele: PASS"])
-    same(done.stderr.splitlines(), ["stub stele: walking"])
-    same(planted.logged(), ["\t".join(EVIDENCE)])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == [f"{TASK}: stele: PASS"]
+    assert done.stderr.splitlines() == ["stub stele: walking"]
+    assert planted.logged() == ["\t".join(EVIDENCE)]
 
 
 def test_the_task_asserts_the_blast_radius(planted: Planted) -> None:
     """audit:blast-radius' file: the policy and the VEX directory, PASS."""
     planted.plant(canon_assert.IDENTITY, ASSERT, "security/vex/one.json")
     done = planted.task("audit:blast-radius")
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), ["audit:blast-radius: stele: PASS"])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == ["audit:blast-radius: stele: PASS"]
     call = ["assert", "blast-radius", "--json", "--org", OWNER, "--policy", ASSERT]
-    same(planted.logged(), ["\t".join([*call, "--vex", "security/vex"])])
+    assert planted.logged() == ["\t".join([*call, "--vex", "security/vex"])]
 
 
 def test_the_blast_radius_reds_on_no_vex(planted: Planted) -> None:
     """audit:blast-radius' file with no VEX tracked: red, stele never runs."""
     planted.plant(canon_assert.IDENTITY, ASSERT)
     done = planted.task("audit:blast-radius")
-    same(done.returncode, canon_assert.EXIT_RED)
+    assert done.returncode == canon_assert.EXIT_RED
     expected = [f"audit:blast-radius: {SEVERAL} security/vex", NEVER_SKIPS]
-    same(done.stderr.splitlines(), expected)
-    same(planted.logged(), [])
+    assert done.stderr.splitlines() == expected
+    assert planted.logged() == []
 
 
 PERMISSIONS = "audit:caller-permissions"
@@ -259,9 +255,9 @@ def test_the_task_asserts_the_grants(planted: Planted) -> None:
     """audit:caller-permissions' file: the policy and the tree, PASS."""
     planted.plant(canon_assert.IDENTITY, ASSERT)
     done = planted.task(PERMISSIONS)
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), [f"{PERMISSIONS}: stele: PASS"])
-    same(planted.logged(), ["\t".join(GRANTS)])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == [f"{PERMISSIONS}: stele: PASS"]
+    assert planted.logged() == ["\t".join(GRANTS)]
 
 
 def test_a_short_grant_names_the_fix(planted: Planted) -> None:
@@ -269,8 +265,8 @@ def test_a_short_grant_names_the_fix(planted: Planted) -> None:
     planted.plant(canon_assert.IDENTITY, ASSERT)
     planted.answer(FAIL, 1)
     done = planted.task(PERMISSIONS)
-    same(done.returncode, 1)
-    same(done.stdout.splitlines(), [f"{PERMISSIONS}: stele: FAIL"])
+    assert done.returncode == 1
+    assert done.stdout.splitlines() == [f"{PERMISSIONS}: stele: FAIL"]
     expected = [
         "stub stele: walking",
         f"{PERMISSIONS}: planted-org/repo@v1.0.0: evidence-complete: no provenance",
@@ -278,8 +274,8 @@ def test_a_short_grant_names_the_fix(planted: Planted) -> None:
         "  HEAD's callee asks for — its next pin bump dies as",
         "  startup_failure. Fix the stub before or with the bump (#358).",
     ]
-    same(done.stderr.splitlines(), expected)
-    same(planted.logged(), ["\t".join(GRANTS)])
+    assert done.stderr.splitlines() == expected
+    assert planted.logged() == ["\t".join(GRANTS)]
 
 
 TAGS = "audit:release-tags"
@@ -289,19 +285,19 @@ def test_the_task_asserts_the_tags(planted: Planted) -> None:
     """audit:release-tags' file: the policy alone, PASS."""
     planted.plant(canon_assert.IDENTITY, ASSERT)
     done = planted.task(TAGS)
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), [f"{TAGS}: stele: PASS"])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == [f"{TAGS}: stele: PASS"]
     call = ["assert", "tags", "--json", "--org", OWNER, "--policy", ASSERT]
-    same(planted.logged(), ["\t".join(call)])
+    assert planted.logged() == ["\t".join(call)]
 
 
 def test_the_tags_red_on_no_policy(planted: Planted) -> None:
     """audit:release-tags' file with no policy tracked: red, stele never runs."""
     planted.plant(canon_assert.IDENTITY)
     done = planted.task(TAGS)
-    same(done.returncode, canon_assert.EXIT_RED)
-    same(done.stderr.splitlines(), [f"{TAGS}: {ONE} {ASSERT}", NEVER_SKIPS])
-    same(planted.logged(), [])
+    assert done.returncode == canon_assert.EXIT_RED
+    assert done.stderr.splitlines() == [f"{TAGS}: {ONE} {ASSERT}", NEVER_SKIPS]
+    assert planted.logged() == []
 
 
 ADVISED = ["--advice", "fix it", "--advice", "like this", "evidence"]
@@ -314,7 +310,7 @@ def test_advice_follows_a_red(
     planted.plant(canon_assert.IDENTITY)
     planted.answer(FAIL, 1)
     planted.enter(monkeypatch)
-    same(canon_assert.main(ADVISED), 1)
+    assert canon_assert.main(ADVISED) == 1
     _, err = capfd.readouterr()
     expected = [
         "stub stele: walking",
@@ -322,7 +318,7 @@ def test_advice_follows_a_red(
         f"{TASK}: fix it",
         "  like this",
     ]
-    same(err.splitlines(), expected)
+    assert err.splitlines() == expected
 
 
 def test_advice_is_silent_on_a_pass(
@@ -331,8 +327,8 @@ def test_advice_is_silent_on_a_pass(
     """`--advice` lines on a pass: nothing more said."""
     planted.plant(canon_assert.IDENTITY)
     planted.enter(monkeypatch)
-    same(canon_assert.main(ADVISED), 0)
-    same(capfd.readouterr().err.splitlines(), ["stub stele: walking"])
+    assert canon_assert.main(ADVISED) == 0
+    assert capfd.readouterr().err.splitlines() == ["stub stele: walking"]
 
 
 def test_an_untracked_identity_is_not_the_canon(
@@ -343,9 +339,9 @@ def test_an_untracked_identity_is_not_the_canon(
     planted.enter(monkeypatch)
     status = canon_assert.main(["--needs", ASSERT, "evidence"])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same((out.splitlines(), err), (SKIPPED, ""))
-    same(planted.logged(), [])
+    assert status == 0, err
+    assert (out.splitlines(), err) == (SKIPPED, "")
+    assert planted.logged() == []
 
 
 def test_the_skip_is_flushed_as_it_is_said(
@@ -356,8 +352,8 @@ def test_the_skip_is_flushed_as_it_is_said(
     """Off the canon, the skip line is flushed before anything else runs."""
     planted.enter(monkeypatch)
     out = flushed()
-    same(canon_assert.main(["evidence"]), 0)
-    same(out.at, [f"{SKIPPED[0]}\n"])
+    assert canon_assert.main(["evidence"]) == 0
+    assert out.at == [f"{SKIPPED[0]}\n"]
 
 
 @pytest.mark.parametrize(
@@ -407,10 +403,10 @@ def test_a_missing_input_is_red(
     argv = [arg for need in needs for arg in ("--needs", need)]
     status = canon_assert.main([*argv, "evidence"])
     out, err = capfd.readouterr()
-    same(status, canon_assert.EXIT_RED)
-    same(out, "")
-    same(err.splitlines(), [f"{TASK}: {message}", NEVER_SKIPS])
-    same(planted.logged(), [])
+    assert status == canon_assert.EXIT_RED
+    assert out == ""
+    assert err.splitlines() == [f"{TASK}: {message}", NEVER_SKIPS]
+    assert planted.logged() == []
 
 
 def test_a_directory_tracking_a_file_is_an_input(
@@ -421,9 +417,9 @@ def test_a_directory_tracking_a_file_is_an_input(
     planted.enter(monkeypatch)
     status = canon_assert.main(["--needs", "security/vex", "blast-radius"])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), [f"{TASK}: stele: PASS"])
-    same(planted.logged(), [f"assert\tblast-radius\t--json\t--org\t{OWNER}"])
+    assert status == 0, err
+    assert out.splitlines() == [f"{TASK}: stele: PASS"]
+    assert planted.logged() == [f"assert\tblast-radius\t--json\t--org\t{OWNER}"]
 
 
 @pytest.mark.parametrize("owner", [None, ""], ids=["unset", "empty"])
@@ -442,16 +438,16 @@ def test_no_owner_is_red(
         monkeypatch.setenv(canon_assert.OWNER, owner)
     status = canon_assert.main(["evidence"])
     out, err = capfd.readouterr()
-    same(status, canon_assert.EXIT_RED)
-    same(out, "")
+    assert status == canon_assert.EXIT_RED
+    assert out == ""
     expected = [
         (
             f"{TASK}: GITHUB_REPOSITORY_OWNER: this audit walks an org the"
             " environment names (#579) — Actions sets it; a local run exports it"
         )
     ]
-    same(err.splitlines(), expected)
-    same(planted.logged(), [])
+    assert err.splitlines() == expected
+    assert planted.logged() == []
 
 
 def test_a_missing_input_and_no_owner_are_both_said(
@@ -463,8 +459,8 @@ def test_a_missing_input_and_no_owner_are_both_said(
     monkeypatch.delenv(canon_assert.OWNER)
     status = canon_assert.main(["--needs", ASSERT, "evidence"])
     out, err = capfd.readouterr()
-    same(status, canon_assert.EXIT_RED)
-    same(out, "")
+    assert status == canon_assert.EXIT_RED
+    assert out == ""
     expected = [
         f"{TASK}: {ONE} {ASSERT}",
         NEVER_SKIPS,
@@ -473,8 +469,8 @@ def test_a_missing_input_and_no_owner_are_both_said(
             " environment names (#579) — Actions sets it; a local run exports it"
         ),
     ]
-    same(err.splitlines(), expected)
-    same(planted.logged(), [])
+    assert err.splitlines() == expected
+    assert planted.logged() == []
 
 
 def test_stele_red_is_the_status(
@@ -482,7 +478,7 @@ def test_stele_red_is_the_status(
 ) -> None:
     """A FAIL from stele: its findings, its verdict, and its status."""
     planted.plant(canon_assert.IDENTITY, ASSERT, VERIFY)
-    planted.answer(FAIL, 3)
+    planted.answer(FAIL, STELE_FAILED)
     planted.enter(monkeypatch)
     status = canon_assert.main([
         "--needs",
@@ -494,14 +490,14 @@ def test_stele_red_is_the_status(
         *EVIDENCE[5:],
     ])
     out, err = capfd.readouterr()
-    same(status, 3)
-    same(out.splitlines(), [f"{TASK}: stele: FAIL"])
+    assert status == STELE_FAILED
+    assert out.splitlines() == [f"{TASK}: stele: FAIL"]
     expected = [
         "stub stele: walking",
         f"{TASK}: planted-org/repo@v1.0.0: evidence-complete: no provenance",
     ]
-    same(err.splitlines(), expected)
-    same(planted.logged(), ["\t".join(EVIDENCE)])
+    assert err.splitlines() == expected
+    assert planted.logged() == ["\t".join(EVIDENCE)]
 
 
 def test_no_stele_is_red(
@@ -515,9 +511,9 @@ def test_no_stele_is_red(
     )
     status = canon_assert.main(["evidence"])
     out, err = capfd.readouterr()
-    same(status, stele_findings.EXIT_REFUSED)
-    same(out, "")
-    same(err.splitlines(), [f"{TASK}: stele assert evidence: stele is not on PATH"])
+    assert status == stele_findings.EXIT_REFUSED
+    assert out == ""
+    assert err.splitlines() == [f"{TASK}: stele assert evidence: stele is not on PATH"]
 
 
 def test_no_target_is_a_usage_error(
@@ -528,13 +524,13 @@ def test_no_target_is_a_usage_error(
     with pytest.raises(SystemExit) as ended:
         canon_assert.main(["--needs", ASSERT])
     out, err = capfd.readouterr()
-    same((ended.value.code, out), (2, ""))
+    assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt canon-assert "), err
-    same(
-        err.splitlines()[-1],
-        "belt canon-assert: error: the following arguments are required: TARGET",
+    assert (
+        err.splitlines()[-1]
+        == "belt canon-assert: error: the following arguments are required: TARGET"
     )
-    same(planted.logged(), [])
+    assert planted.logged() == []
 
 
 HELP = [
@@ -563,5 +559,5 @@ def test_help_names_every_argument(
     with pytest.raises(SystemExit) as ended:
         canon_assert.main(["--help"])
     out, err = capfd.readouterr()
-    same((ended.value.code, err), (0, ""))
-    same(out.splitlines(), HELP)
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines() == HELP

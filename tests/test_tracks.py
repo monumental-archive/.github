@@ -104,11 +104,6 @@ DRIFTED = [
 ]
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 class Planted:
     """A planted git tree the command stands in."""
 
@@ -190,8 +185,8 @@ def test_the_task_files_start_the_belt(
         capture_output=True,
         text=True,
     )
-    same(done.returncode, 0, done.stderr)
-    same((done.stdout.splitlines(), done.stderr), (want, ""))
+    assert done.returncode == 0, done.stderr
+    assert (done.stdout.splitlines(), done.stderr) == (want, "")
 
 
 def test_an_untracked_identity_is_not_the_canon(
@@ -201,8 +196,8 @@ def test_an_untracked_identity_is_not_the_canon(
     planted.write(tracks.IDENTITY, "", track=False)
     status = tracks.main(["lint"])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same((out.splitlines(), err), (LINT_SKIPPED, ""))
+    assert status == 0, err
+    assert (out.splitlines(), err) == (LINT_SKIPPED, "")
 
 
 @pytest.mark.parametrize(
@@ -230,8 +225,8 @@ def test_a_missing_input_is_red(
     planted.git("rm", "-q", "--cached", "--", *untracked)
     status = tracks.main(["lint"])
     out, err = capfd.readouterr()
-    same(status, tracks.EXIT_RED)
-    same((out, err.splitlines()), ("", [f"{MISSING}{listed}", NEVER_SKIPS]))
+    assert status == tracks.EXIT_RED
+    assert (out, err.splitlines()) == ("", [f"{MISSING}{listed}", NEVER_SKIPS])
 
 
 @pytest.mark.parametrize(
@@ -252,8 +247,8 @@ def test_a_failed_render_is_red_in_lint(
     (planted.tree / rel).write_bytes(text.encode(errors="surrogateescape"))
     status = tracks.main(["lint"])
     out, err = capfd.readouterr()
-    same(status, tracks.EXIT_RED)
-    same((out, err.splitlines()), ("", RENDER_FAILED))
+    assert status == tracks.EXIT_RED
+    assert (out, err.splitlines()) == ("", RENDER_FAILED)
 
 
 def test_a_drifted_table_is_red_with_its_diff(
@@ -266,26 +261,23 @@ def test_a_drifted_table_is_red_with_its_diff(
     planted.write("docs/build-track.md", doc("build"))
     status = tracks.main(["lint"])
     out, err = capfd.readouterr()
-    same(status, tracks.EXIT_RED)
-    same(
-        out.splitlines(),
-        [
-            "--- docs/build-track.md",
-            "+++ docs/build-track.md (rendered)",
-            "@@ -2,7 +2,9 @@",
-            " ",
-            " <!-- tracks:build:begin -->",
-            " ",
-            "-| stale |",
-            "+| Requirement | Discharged by |",
-            "+| --- | --- |",
-            "+| Provenance | the signer |",
-            " ",
-            " <!-- tracks:build:end -->",
-            " ",
-        ],
-    )
-    same(err.splitlines(), DRIFTED)
+    assert status == tracks.EXIT_RED
+    assert out.splitlines() == [
+        "--- docs/build-track.md",
+        "+++ docs/build-track.md (rendered)",
+        "@@ -2,7 +2,9 @@",
+        " ",
+        " <!-- tracks:build:begin -->",
+        " ",
+        "-| stale |",
+        "+| Requirement | Discharged by |",
+        "+| --- | --- |",
+        "+| Provenance | the signer |",
+        " ",
+        " <!-- tracks:build:end -->",
+        " ",
+    ]
+    assert err.splitlines() == DRIFTED
 
 
 def test_rendered_tables_are_ok(
@@ -297,8 +289,8 @@ def test_rendered_tables_are_ok(
         planted.write(rel, text)
     status = tracks.main(["lint"])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same((out.splitlines(), err), ([f"{LINT}: ok"], ""))
+    assert status == 0, err
+    assert (out.splitlines(), err) == ([f"{LINT}: ok"], "")
 
 
 @pytest.mark.parametrize("tracked", [[], [tracks.LEVELS], [tracks.REQUIREMENTS]])
@@ -312,9 +304,9 @@ def test_fix_skips_without_both_sources(
             planted.git("rm", "-q", "--cached", "--", rel)
     status = tracks.main(["fix"])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same((out.splitlines(), err), (FIX_SKIPPED, ""))
-    same(planted.read("docs/direction.md"), doc("direction"))
+    assert status == 0, err
+    assert (out.splitlines(), err) == (FIX_SKIPPED, "")
+    assert planted.read("docs/direction.md") == doc("direction")
 
 
 def test_fix_renders_every_table(
@@ -324,10 +316,10 @@ def test_fix_renders_every_table(
     planted.canon(identity=False)
     status = tracks.main(["fix"])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same((out.splitlines(), err), ([f"{FIX}: four tables rendered"], ""))
+    assert status == 0, err
+    assert (out.splitlines(), err) == ([f"{FIX}: four tables rendered"], "")
     for rel, text in RENDERED.items():
-        same(planted.read(rel), text, rel)
+        assert planted.read(rel) == text, rel
 
 
 @pytest.mark.parametrize(
@@ -378,11 +370,11 @@ def test_a_failed_render_is_said_in_fix_and_red_in_lint(
     planted.write(rel, text)
     status = tracks.main(["fix"])
     out, err = capfd.readouterr()
-    same(status, 0)
-    same((out, err), (f"{FIX}: {FAILED}: {why}\n", ""))
-    same(planted.read("docs/direction.md"), doc("direction"))
+    assert status == 0
+    assert (out, err) == (f"{FIX}: {FAILED}: {why}\n", "")
+    assert planted.read("docs/direction.md") == doc("direction")
     as_task(LINT)
-    same(tracks.main(["lint"]), tracks.EXIT_RED)
+    assert tracks.main(["lint"]) == tracks.EXIT_RED
 
 
 def test_a_source_that_is_not_utf8_is_said_by_the_loader(
@@ -396,13 +388,10 @@ def test_a_source_that_is_not_utf8_is_said_by_the_loader(
     (planted.tree / tracks.LEVELS).write_bytes(b"\xff")
     status = tracks.main(["fix"])
     out, err = capfd.readouterr()
-    same(status, 0)
-    same(
-        (out, err),
-        (
-            f"{FIX}: {FAILED}: {tracks.LEVELS}: not UTF-8: byte 0 cannot be decoded\n",
-            "",
-        ),
+    assert status == 0
+    assert (out, err) == (
+        f"{FIX}: {FAILED}: {tracks.LEVELS}: not UTF-8: byte 0 cannot be decoded\n",
+        "",
     )
 
 
@@ -417,8 +406,8 @@ def test_a_document_gone_from_disk_is_a_failed_render(
     (planted.tree / "docs/build-track.md").unlink()
     status = tracks.main(["fix"])
     out, err = capfd.readouterr()
-    same(status, 0)
-    same(err, "")
+    assert status == 0
+    assert err == ""
     want = f"{FIX}: {FAILED}: docs/build-track.md: [Errno 2] "
     assert out.startswith(want), out
 
@@ -436,7 +425,7 @@ def test_a_document_gone_from_disk_is_a_failed_render(
 )
 def test_a_cell(value: object, want: str) -> None:
     """A field as its cell."""
-    same(tracks.cell(value), want)
+    assert tracks.cell(value) == want
 
 
 @pytest.mark.parametrize(
@@ -458,7 +447,7 @@ def test_a_cell(value: object, want: str) -> None:
 )
 def test_spliced(text: str, want: str) -> None:
     """The splice is line by line, between whole-line markers."""
-    same(tracks.spliced(text, "m", ["| t |"]), want)
+    assert tracks.spliced(text, "m", ["| t |"]) == want
 
 
 def test_no_half_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
@@ -466,10 +455,10 @@ def test_no_half_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as ended:
         tracks.main([])
     out, err = capfd.readouterr()
-    same((ended.value.code, out), (2, ""))
-    same(
-        err.splitlines()[-1],
-        "belt tracks: error: the following arguments are required: {fix,lint}",
+    assert (ended.value.code, out) == (2, "")
+    assert (
+        err.splitlines()[-1]
+        == "belt tracks: error: the following arguments are required: {fix,lint}"
     )
 
 
@@ -478,11 +467,10 @@ def test_another_half_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> Non
     with pytest.raises(SystemExit) as ended:
         tracks.main(["check"])
     out, err = capfd.readouterr()
-    same((ended.value.code, out), (2, ""))
-    same(
-        err.splitlines()[-1],
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
         "belt tracks: error: argument {fix,lint}: invalid choice: 'check'"
-        " (choose from 'fix', 'lint')",
+        " (choose from 'fix', 'lint')"
     )
 
 
@@ -491,13 +479,10 @@ def test_the_help_names_both_halves(capfd: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as ended:
         tracks.main(["--help"])
     out, err = capfd.readouterr()
-    same((ended.value.code, err), (0, ""))
+    assert (ended.value.code, err) == (0, "")
     said = [" ".join(line.split()) for line in out.splitlines()]
-    same(
-        said[:3],
-        [
-            "usage: belt tracks [-h] {fix,lint}",
-            "",
-            "Render the four SLSA track tables, or check them",
-        ],
-    )
+    assert said[:3] == [
+        "usage: belt tracks [-h] {fix,lint}",
+        "",
+        "Render the four SLSA track tables, or check them",
+    ]

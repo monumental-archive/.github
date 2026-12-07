@@ -59,11 +59,6 @@ BRANCH = "(lefthook canon remote must ref a v* tag, not a branch)"
 UNTAGGED = "(preset reference must carry #vX.Y.Z)"
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def ok(found: int) -> list[str]:
     """Build the clean line for some references.
 
@@ -218,8 +213,8 @@ def test_nothing_names_the_canon_is_skipped(planted: Planted) -> None:
     """No reference anywhere: the task says it skipped."""
     planted.plant(".github/workflows/ci.yml", steps("      - run: true\n"))
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), SKIPPED)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == SKIPPED
 
 
 def test_every_surface_through_the_task(planted: Planted) -> None:
@@ -231,14 +226,14 @@ def test_every_surface_through_the_task(planted: Planted) -> None:
     hooks = planted.plant("lefthook.yml", hook("main"))
     preset = planted.plant("renovate.json", f'{{"extends": ["github>{CANON}"]}}\n')
     done = planted.task()
-    same(done.returncode, canon_pins.EXIT_RED)
+    assert done.returncode == canon_pins.EXIT_RED
     expected = red(
         f"{stub}{UNPINNED}",
         f"{hooks}{BRANCH}",
         f"{preset}{UNTAGGED}",
         f"{flow}(1 canon checkout(s) — use $/.github/actions/canon)",
     )
-    same(done.stderr.splitlines(), expected)
+    assert done.stderr.splitlines() == expected
 
 
 def test_untracked_files_are_never_read(planted: Planted) -> None:
@@ -247,8 +242,8 @@ def test_untracked_files_are_never_read(planted: Planted) -> None:
     planted.plant("lefthook.yml", hook("main"), track=False)
     planted.plant(".github/workflows/x.yml", steps(checkout()), track=False)
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), ok(1))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == ok(1)
 
 
 def test_versioned_pins_are_counted_clean(
@@ -260,8 +255,8 @@ def test_versioned_pins_are_counted_clean(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(yml=(rel,)))
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ok(3))
+    assert status == 0, err
+    assert out.splitlines() == ok(3)
 
 
 def test_unversioned_pins_are_each_named(
@@ -279,8 +274,8 @@ def test_unversioned_pins_are_each_named(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(yml=(rel,)))
     _out, err = capfd.readouterr()
-    same(status, canon_pins.EXIT_RED)
-    same(err.splitlines(), red(*[f"{rel}{UNPINNED}"] * len(lines)))
+    assert status == canon_pins.EXIT_RED
+    assert err.splitlines() == red(*[f"{rel}{UNPINNED}"] * len(lines))
 
 
 def test_comments_and_other_owners_are_not_pins(
@@ -297,8 +292,8 @@ def test_comments_and_other_owners_are_not_pins(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(yml=(rel,)))
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), SKIPPED)
+    assert status == 0, err
+    assert out.splitlines() == SKIPPED
 
 
 def test_lefthook_on_a_tag_is_clean(
@@ -309,8 +304,8 @@ def test_lefthook_on_a_tag_is_clean(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(hooks=(rel,)))
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ok(1))
+    assert status == 0, err
+    assert out.splitlines() == ok(1)
 
 
 def test_lefthook_on_a_branch_is_red(
@@ -322,8 +317,8 @@ def test_lefthook_on_a_branch_is_red(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(hooks=(one, two)))
     _out, err = capfd.readouterr()
-    same(status, canon_pins.EXIT_RED)
-    same(err.splitlines(), red(f"{one}{BRANCH}", f"{two}{BRANCH}"))
+    assert status == canon_pins.EXIT_RED
+    assert err.splitlines() == red(f"{one}{BRANCH}", f"{two}{BRANCH}")
 
 
 def test_lefthook_without_the_canon_is_not_counted(
@@ -334,8 +329,8 @@ def test_lefthook_without_the_canon_is_not_counted(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(hooks=(rel,)))
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), SKIPPED)
+    assert status == 0, err
+    assert out.splitlines() == SKIPPED
 
 
 def test_presets(
@@ -348,13 +343,13 @@ def test_presets(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(presets=(tagged, other)))
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ok(1))
+    assert status == 0, err
+    assert out.splitlines() == ok(1)
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(presets=(tagged, bare)))
     out, err = capfd.readouterr()
-    same(status, canon_pins.EXIT_RED)
-    same(err.splitlines(), red(f"{bare}{UNTAGGED}"))
+    assert status == canon_pins.EXIT_RED
+    assert err.splitlines() == red(f"{bare}{UNTAGGED}")
 
 
 def test_checkouts_are_counted_and_named(
@@ -365,9 +360,9 @@ def test_checkouts_are_counted_and_named(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(flows=(rel,)))
     _out, err = capfd.readouterr()
-    same(status, canon_pins.EXIT_RED)
+    assert status == canon_pins.EXIT_RED
     named = f"{rel}(2 canon checkout(s) — use $/.github/actions/canon)"
-    same(err.splitlines(), red(named))
+    assert err.splitlines() == red(named)
 
 
 def test_what_is_not_a_checkout(
@@ -384,8 +379,8 @@ def test_what_is_not_a_checkout(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(flows=(rel,)))
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), SKIPPED)
+    assert status == 0, err
+    assert out.splitlines() == SKIPPED
 
 
 def test_the_order_is_surface_then_file(
@@ -399,9 +394,9 @@ def test_the_order_is_surface_then_file(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(yml=(one, two), hooks=(hooks,)))
     _out, err = capfd.readouterr()
-    same(status, canon_pins.EXIT_RED)
+    assert status == canon_pins.EXIT_RED
     expected = red(f"{one}{UNPINNED}", f"{two}{UNPINNED}", f"{hooks}{BRANCH}")
-    same(err.splitlines(), expected)
+    assert err.splitlines() == expected
 
 
 def test_not_utf8_is_judged_on_its_bytes(
@@ -413,8 +408,8 @@ def test_not_utf8_is_judged_on_its_bytes(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(yml=(rel,)))
     _out, err = capfd.readouterr()
-    same(status, canon_pins.EXIT_RED)
-    same(err.splitlines(), red(f"{rel}{UNPINNED}"))
+    assert status == canon_pins.EXIT_RED
+    assert err.splitlines() == red(f"{rel}{UNPINNED}")
 
 
 def test_a_missing_file_is_an_error(
@@ -424,7 +419,7 @@ def test_a_missing_file_is_an_error(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(presets=("renovate.json",)))
     _out, err = capfd.readouterr()
-    same(status, canon_pins.EXIT_ERROR)
+    assert status == canon_pins.EXIT_ERROR
     assert err.startswith(f"{TASK}: renovate.json: cannot be read:"), err
 
 
@@ -443,9 +438,9 @@ def test_a_bad_call_is_a_usage_error(
         with pytest.raises(SystemExit) as ended:
             canon_pins.main(argv)
         _out, err = capfd.readouterr()
-        same(ended.value.code, canon_pins.EXIT_ERROR)
+        assert ended.value.code == canon_pins.EXIT_ERROR
         assert err.startswith("usage: belt canon-pins "), err
-        same(err.splitlines()[-1], f"belt canon-pins: error: {error}")
+        assert err.splitlines()[-1] == f"belt canon-pins: error: {error}"
 
 
 # The leg's survivors, killed in this process (#1872).
@@ -465,8 +460,8 @@ def test_each_tagged_config_counts_once(
     planted.enter(monkeypatch)
     status = canon_pins.main(planted.surfaces(hooks=hooks, presets=presets))
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ok(4))
+    assert status == 0, err
+    assert out.splitlines() == ok(4)
 
 
 def test_an_option_left_out_lists_nothing(
@@ -477,12 +472,12 @@ def test_an_option_left_out_lists_nothing(
     planted.enter(monkeypatch)
     status = canon_pins.main([CANON])
     out, err = capfd.readouterr()
-    same((status, err), (0, ""))
-    same(out.splitlines(), SKIPPED)
+    assert (status, err) == (0, "")
+    assert out.splitlines() == SKIPPED
     status = canon_pins.main([CANON, "--yaml", rel])
     out, err = capfd.readouterr()
-    same((status, err), (0, ""))
-    same(out.splitlines(), ok(1))
+    assert (status, err) == (0, "")
+    assert out.splitlines() == ok(1)
 
 
 def test_help_names_the_command_and_its_options(
@@ -491,7 +486,7 @@ def test_help_names_the_command_and_its_options(
     """Its prog, its description, and each option's metavar."""
     with pytest.raises(SystemExit) as ended:
         canon_pins.main(["--help"])
-    same(ended.value.code, 0)
+    assert ended.value.code == 0
     said = " ".join(capfd.readouterr().out.split())
     usage = (
         "usage: belt canon-pins [-h] [--yaml [YAML ...]]"

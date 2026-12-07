@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 TASK = "audit:inventory"
+PASSED_THROUGH = 2  # a status of stele's the task passes on
 
 STUB = """\
 import os, sys
@@ -109,11 +110,6 @@ def report(verdict: str, *entries: dict[str, object], schema: int = 9) -> str:
     return json.dumps(doc)
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 class Adapter:
     """The adapter over a stub stele."""
 
@@ -177,7 +173,7 @@ class Adapter:
 
         """
         got = self.records()
-        same(len(got), 1)
+        assert len(got) == 1
         return got[0]["subject"], str(got[0]["message"])
 
 
@@ -199,19 +195,16 @@ def test_the_quoted_document_is_one_record(
     adapter.answer(monkeypatch, json.dumps(QUOTED), 1)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     want: list[dict[str, object]] = [QUOTED_RECORD]
-    same(adapter.records(), want)
-    same(
-        err.splitlines(),
-        [
-            "stub stele: walking",
-            f"{TASK}: a.spdx.json: versioned-purl: {DETAIL}",
-            "  expected: a versioned PURL",
-            "  actual: pkg:cargo/a",
-        ],
-    )
-    same(out, f"{TASK}: stele: FAIL\n")
+    assert adapter.records() == want
+    assert err.splitlines() == [
+        "stub stele: walking",
+        f"{TASK}: a.spdx.json: versioned-purl: {DETAIL}",
+        "  expected: a versioned PURL",
+        "  actual: pkg:cargo/a",
+    ]
+    assert out == f"{TASK}: stele: FAIL\n"
 
 
 def test_a_pass_records_nothing(
@@ -221,9 +214,9 @@ def test_a_pass_records_nothing(
     adapter.answer(monkeypatch, report("PASS"), 0)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(adapter.records(), [])
-    same(out, f"{TASK}: stele: PASS\n")
+    assert status == 0, err
+    assert adapter.records() == []
+    assert out == f"{TASK}: stele: PASS\n"
 
 
 def test_cannot_judge_without_findings_is_one_record(
@@ -233,7 +226,7 @@ def test_cannot_judge_without_findings_is_one_record(
     adapter.answer(monkeypatch, report("CANNOT_JUDGE"), 1)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     want: list[dict[str, object]] = [
         {
             "v": 1,
@@ -243,8 +236,8 @@ def test_cannot_judge_without_findings_is_one_record(
             "detail": [],
         }
     ]
-    same(adapter.records(), want)
-    same(out, f"{TASK}: stele: CANNOT_JUDGE\n")
+    assert adapter.records() == want
+    assert out == f"{TASK}: stele: CANNOT_JUDGE\n"
 
 
 def test_three_findings_are_three_records_in_order(
@@ -259,14 +252,14 @@ def test_three_findings_are_three_records_in_order(
     adapter.answer(monkeypatch, report("FAIL", *entries), 1)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     _out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     got = [(r["subject"], r["message"], r["detail"]) for r in adapter.records()]
     want: list[tuple[object, object, object]] = [
         ("b", "first: one", []),
         ("a", "second", ["actual: x"]),
         ("c", "third", ["expected: y"]),
     ]
-    same(got, want)
+    assert got == want
 
 
 def test_another_schema_is_refused_by_name(
@@ -276,12 +269,12 @@ def test_another_schema_is_refused_by_name(
     adapter.answer(monkeypatch, report("PASS", schema=10), 0)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     assert "the report is schema 10; this adapter reads schema 9" in err
     subject, message = adapter.refusal()
-    same(subject, "")
+    assert subject == ""
     assert "the report is schema 10" in message
-    same(out, "")
+    assert out == ""
 
 
 def test_output_that_is_not_json_is_refused_by_name(
@@ -291,12 +284,12 @@ def test_output_that_is_not_json_is_refused_by_name(
     adapter.answer(monkeypatch, "assert: FAIL\n", 3)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     _out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     assert (
         f"{TASK}: stele assert inventory exited 3: the output is not stele's report"
     ) in err
     subject, message = adapter.refusal()
-    same(subject, "")
+    assert subject == ""
     assert "exited 3: the output is not stele's report" in message
 
 
@@ -311,7 +304,7 @@ def test_a_malformed_finding_records_none(
     adapter.answer(monkeypatch, report("FAIL", *entries), 1)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     _out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     assert "findings[1]: assertion" in err
     _, message = adapter.refusal()
     assert "findings[1]: assertion" in message
@@ -325,9 +318,9 @@ def test_a_report_with_no_findings_key_is_its_verdict(
     adapter.answer(monkeypatch, json.dumps(document), 0)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(adapter.records(), [])
-    same(out, f"{TASK}: stele: PASS\n")
+    assert status == 0, err
+    assert adapter.records() == []
+    assert out == f"{TASK}: stele: PASS\n"
 
 
 ENTRY: dict[str, object] = {"subject": "a", "assertion": "b"}
@@ -380,7 +373,7 @@ def test_a_field_that_does_not_decode_is_refused_by_name(
     """Each field the reader reads names itself when it is the wrong type."""
     with pytest.raises(stele_findings.NotAReportError) as refused:
         stele_findings.read_report(json.dumps(document).encode())
-    same(str(refused.value), f"the output is not stele's report: {reason}")
+    assert str(refused.value) == f"the output is not stele's report: {reason}"
 
 
 def test_the_verdict_line_is_flushed(
@@ -391,19 +384,19 @@ def test_the_verdict_line_is_flushed(
     """The verdict is out before a caller in this process writes its own."""
     adapter.answer(monkeypatch, report("PASS"), 0)
     out = flushed()
-    same(stele_findings.main(["assert", "inventory", "a.spdx.json"]), 0)
-    same(out.at[-1], f"{TASK}: stele: PASS\n")
+    assert stele_findings.main(["assert", "inventory", "a.spdx.json"]) == 0
+    assert out.at[-1] == f"{TASK}: stele: PASS\n"
 
 
 def test_stele_s_status_is_the_exit(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A status of 2 from stele with a PASS document exits 2."""
-    adapter.answer(monkeypatch, report("PASS"), 2)
+    adapter.answer(monkeypatch, report("PASS"), PASSED_THROUGH)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     _out, err = capfd.readouterr()
-    same(status, 2, err)
-    same(adapter.records(), [])
+    assert status == PASSED_THROUGH, err
+    assert adapter.records() == []
 
 
 def test_arguments_pass_unchanged_after_json(
@@ -414,11 +407,10 @@ def test_arguments_pass_unchanged_after_json(
     adapter.answer(monkeypatch, report("PASS"), 0)
     status = stele_findings.main(["assert", "evidence", "--", *args])
     _out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(
-        adapter.log.read_text().splitlines(),
-        ["\t".join(["assert", "evidence", "--json", *args])],
-    )
+    assert status == 0, err
+    assert adapter.log.read_text().splitlines() == [
+        "\t".join(["assert", "evidence", "--json", *args])
+    ]
 
 
 @pytest.mark.parametrize(
@@ -493,7 +485,7 @@ def test_the_help_says_the_command_and_its_arguments(
         stele_findings.main([*argv, "--help"])
     out, err = capfd.readouterr()
     assert (ended.value.code, err) == (0, "")
-    same(out.splitlines()[: len(lines)], lines)
+    assert out.splitlines()[: len(lines)] == lines
 
 
 def test_no_stele_is_refused_by_name(
@@ -503,9 +495,9 @@ def test_no_stele_is_refused_by_name(
     adapter.answer(monkeypatch, report("PASS"), 0, path=str(adapter.dir / "empty"))
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     _out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     assert "stele is not on PATH" in err
-    same(adapter.refusal(), ("stele assert inventory", "stele is not on PATH"))
+    assert adapter.refusal() == ("stele assert inventory", "stele is not on PATH")
 
 
 def test_the_pinned_stele_gives_the_one_record(
@@ -522,7 +514,7 @@ def test_the_pinned_stele_gives_the_one_record(
     adapter.enter(monkeypatch, env(ORG_FINDINGS=str(adapter.file), MISE_TASK_NAME=TASK))
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
-    same(status, 1, err)
+    assert status == 1, err
     want: list[dict[str, object]] = [QUOTED_RECORD]
-    same(adapter.records(), want)
-    same(out, f"{TASK}: stele: FAIL\n")
+    assert adapter.records() == want
+    assert out == f"{TASK}: stele: FAIL\n"

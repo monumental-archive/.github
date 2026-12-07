@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "audit:template-pins"
+TOUCHING = 2  # the planted commits that touch a workflow or the belt
 
 
 @fixture
@@ -57,11 +58,6 @@ TAIL = [
     "  a repo standing up from the templates would not get these —",
     "  bump the template pins to current canon (see #110, #111).",
 ]
-
-
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
 
 
 def template(*shas: str) -> str:
@@ -215,9 +211,9 @@ def test_no_templates_is_skipped_by_name(planted: Planted) -> None:
     """No workflow-templates/: the task says it skipped."""
     shutil.rmtree(planted.tree / "workflow-templates")
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
+    assert done.returncode == 0, done.stderr
     skipped = ["audit:template-pins: no workflow-templates/, skipped"]
-    same(done.stdout.splitlines(), skipped)
+    assert done.stdout.splitlines() == skipped
 
 
 def test_clean_pin_through_the_task(planted: Planted) -> None:
@@ -225,12 +221,12 @@ def test_clean_pin_through_the_task(planted: Planted) -> None:
     planted.commit("docs/a.md")
     planted.plant(template(planted.pin))
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
+    assert done.returncode == 0, done.stderr
     ok = (
         f"audit:template-pins: pin {planted.pin[:8]} carries all shipped"
         " workflow and belt changes"
     )
-    same(done.stdout.splitlines(), [ok])
+    assert done.stdout.splitlines() == [ok]
 
 
 def test_clean_pin_is_ok(
@@ -242,12 +238,12 @@ def test_clean_pin_is_ok(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0)
     out, err = capfd.readouterr()
-    same((status, err), (0, ""))
+    assert (status, err) == (0, "")
     ok = (
         f"audit:template-pins: pin {planted.pin[:8]} carries all shipped"
         " workflow and belt changes"
     )
-    same(out.splitlines(), [ok])
+    assert out.splitlines() == [ok]
 
 
 def test_no_org_pin_is_skipped_by_name(
@@ -258,9 +254,9 @@ def test_no_org_pin_is_skipped_by_name(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0)
     out, err = capfd.readouterr()
-    same(status, 0, err)
+    assert status == 0, err
     skipped = ["audit:template-pins: no org pins in templates, skipped"]
-    same(out.splitlines(), skipped)
+    assert out.splitlines() == skipped
 
 
 def test_a_short_pin_is_no_pin(
@@ -271,9 +267,9 @@ def test_a_short_pin_is_no_pin(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0)
     out, err = capfd.readouterr()
-    same(status, 0, err)
+    assert status == 0, err
     skipped = ["audit:template-pins: no org pins in templates, skipped"]
-    same(out.splitlines(), skipped)
+    assert out.splitlines() == skipped
 
 
 def test_two_shas_are_red(
@@ -285,14 +281,14 @@ def test_two_shas_are_red(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0)
     _out, err = capfd.readouterr()
-    same(status, template_drift.EXIT_RED)
+    assert status == template_drift.EXIT_RED
     expected = [
         (
             "audit:template-pins: templates pin more than one SHA"
             " (lint:template-pins should have failed)"
         )
     ]
-    same(err.splitlines(), expected)
+    assert err.splitlines() == expected
 
 
 def test_a_sha_not_in_the_clone_is_red(
@@ -304,14 +300,14 @@ def test_a_sha_not_in_the_clone_is_red(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0)
     _out, err = capfd.readouterr()
-    same(status, template_drift.EXIT_RED)
+    assert status == template_drift.EXIT_RED
     expected = [
         (
             "audit:template-pins: pinned SHA bbbbbbbb not in local history"
             " (shallow clone?)"
         )
     ]
-    same(err.splitlines(), expected)
+    assert err.splitlines() == expected
 
 
 def test_drift_with_an_untagged_pin_is_red(
@@ -325,10 +321,10 @@ def test_drift_with_an_untagged_pin_is_red(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0)
     _out, err = capfd.readouterr()
-    same(status, template_drift.EXIT_RED)
+    assert status == template_drift.EXIT_RED
     head = f"audit:template-pins: pin {planted.pin[:8]} misses shipped canon changes:"
-    same(err.splitlines(), [head, *planted.log(planted.pin), *TAIL])
-    same(len(planted.log(planted.pin)), 2)
+    assert err.splitlines() == [head, *planted.log(planted.pin), *TAIL]
+    assert len(planted.log(planted.pin)) == TOUCHING
 
 
 def test_inside_the_window_from_the_next_tag(
@@ -343,8 +339,8 @@ def test_inside_the_window_from_the_next_tag(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], now)
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), window("v1.9.0", 5, "v1.10.0"))
+    assert status == 0, err
+    assert out.splitlines() == window("v1.9.0", 5, "v1.10.0")
 
 
 def test_past_the_window_is_red(
@@ -357,9 +353,9 @@ def test_past_the_window_is_red(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0 + 2 * DAY)
     _out, err = capfd.readouterr()
-    same(status, template_drift.EXIT_RED)
+    assert status == template_drift.EXIT_RED
     head = f"audit:template-pins: pin {planted.pin[:8]} misses shipped canon changes:"
-    same(err.splitlines(), [head, *planted.log(planted.pin), *TAIL])
+    assert err.splitlines() == [head, *planted.log(planted.pin), *TAIL]
 
 
 def test_the_clock_dates_the_window(
@@ -372,9 +368,9 @@ def test_the_clock_dates_the_window(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel])
     _out, err = capfd.readouterr()
-    same(status, template_drift.EXIT_RED)
+    assert status == template_drift.EXIT_RED
     head = f"audit:template-pins: pin {planted.pin[:8]} misses shipped canon changes:"
-    same(err.splitlines(), [head, *planted.log(planted.pin), *TAIL])
+    assert err.splitlines() == [head, *planted.log(planted.pin), *TAIL]
 
 
 def test_a_decorating_config_lists_the_commits_bare(
@@ -388,9 +384,9 @@ def test_a_decorating_config_lists_the_commits_bare(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0 + 2 * DAY)
     _out, err = capfd.readouterr()
-    same(status, template_drift.EXIT_RED)
+    assert status == template_drift.EXIT_RED
     head = f"audit:template-pins: pin {planted.pin[:8]} misses shipped canon changes:"
-    same(err.splitlines(), [head, *planted.log(planted.pin), *TAIL])
+    assert err.splitlines() == [head, *planted.log(planted.pin), *TAIL]
     assert "tag: v1.1.0" not in err, err
 
 
@@ -405,8 +401,8 @@ def test_tags_that_are_not_releases_are_not_read(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0 + 3 * 3600)
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), window("v1.0.0", 3, "v1.0.0"))
+    assert status == 0, err
+    assert out.splitlines() == window("v1.0.0", 3, "v1.0.0")
 
 
 def test_newest_tag_measures_from_its_own(
@@ -419,8 +415,8 @@ def test_newest_tag_measures_from_its_own(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0 + 3 * 3600)
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), window("v1.0.0", 3, "v1.0.0"))
+    assert status == 0, err
+    assert out.splitlines() == window("v1.0.0", 3, "v1.0.0")
 
 
 def test_a_negative_age_truncates_toward_zero(
@@ -433,8 +429,8 @@ def test_a_negative_age_truncates_toward_zero(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0 + DAY - 5400)
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), window("v1.0.0", -1, "v1.1.0"))
+    assert status == 0, err
+    assert out.splitlines() == window("v1.0.0", -1, "v1.1.0")
 
 
 def test_a_failed_git_call_is_an_error(
@@ -446,7 +442,7 @@ def test_a_failed_git_call_is_an_error(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0)
     _out, err = capfd.readouterr()
-    same(status, template_drift.EXIT_ERROR)
+    assert status == template_drift.EXIT_ERROR
     assert err.startswith(
         f"audit:template-pins: git diff --name-only {planted.pin}..HEAD --"
         " .github/workflows/ mise/ failed (128):"
@@ -461,7 +457,7 @@ def test_not_utf8_is_an_error(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, rel], T0)
     _out, err = capfd.readouterr()
-    same(status, template_drift.EXIT_ERROR)
+    assert status == template_drift.EXIT_ERROR
     assert err.startswith(f"audit:template-pins: {rel}: cannot be read as UTF-8:"), err
 
 
@@ -475,7 +471,7 @@ def test_every_unreadable_template_is_named(
     planted.enter(monkeypatch)
     status = template_drift.main([CANON, first, second], T0)
     _out, err = capfd.readouterr()
-    same(status, template_drift.EXIT_ERROR)
+    assert status == template_drift.EXIT_ERROR
     assert f"audit:template-pins: {first}: cannot be read as UTF-8:" in err, err
     assert f"audit:template-pins: {second}: cannot be read as UTF-8:" in err, err
 
@@ -539,15 +535,12 @@ def test_the_help_says_the_command_and_its_arguments(
         template_drift.main(["--help"])
     out, err = capfd.readouterr()
     assert (ended.value.code, err) == (0, "")
-    same(
-        out.splitlines()[:7],
-        [
-            "usage: belt template-drift [-h] OWNER/REPO TEMPLATE [TEMPLATE ...]",
-            "",
-            "Audit the templates' canon pin",
-            "",
-            "positional arguments:",
-            "  OWNER/REPO",
-            "  TEMPLATE",
-        ],
-    )
+    assert out.splitlines()[:7] == [
+        "usage: belt template-drift [-h] OWNER/REPO TEMPLATE [TEMPLATE ...]",
+        "",
+        "Audit the templates' canon pin",
+        "",
+        "positional arguments:",
+        "  OWNER/REPO",
+        "  TEMPLATE",
+    ]

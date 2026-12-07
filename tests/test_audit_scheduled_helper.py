@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:audit-scheduled"
+USAGE = 2  # argparse's status for a command line it refuses
 
 
 @fixture
@@ -56,11 +57,6 @@ NO_FLOWS = [
     "  it calls repo-own-audits.yml, whose one leg runs every audit:*",
     "  this repository defines (#704, #1858).",
 ]
-
-
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
 
 
 def unscheduled(names: str) -> list[str]:
@@ -157,12 +153,12 @@ def test_zero_belt_audits_is_red(
     helper_state.enter(monkeypatch)
     status = audit_scheduled.main([])
     out, err = capfd.readouterr()
-    same(status, audit_scheduled.EXIT_RED)
+    assert status == audit_scheduled.EXIT_RED
     broken = (
         "lint:audit-scheduled: zero belt audit tasks enumerated — the grep is broken"
     )
-    same(err.splitlines(), [broken])
-    same(out.splitlines(), [NONE_OWN])
+    assert err.splitlines() == [broken]
+    assert out.splitlines() == [NONE_OWN]
 
 
 def test_a_prefix_name_is_not_its_longer_sibling(
@@ -176,8 +172,8 @@ def test_a_prefix_name_is_not_its_longer_sibling(
     helper_state.enter(monkeypatch)
     status = audit_scheduled.main([rel])
     _out, err = capfd.readouterr()
-    same(status, audit_scheduled.EXIT_RED)
-    same(err.splitlines(), unscheduled(" audit:fuzz"))
+    assert status == audit_scheduled.EXIT_RED
+    assert err.splitlines() == unscheduled(" audit:fuzz")
 
 
 def test_both_scheduled_at_a_line_end_and_before_a_blank(
@@ -193,12 +189,12 @@ def test_both_scheduled_at_a_line_end_and_before_a_blank(
     helper_state.enter(monkeypatch)
     status = audit_scheduled.main([rel])
     out, err = capfd.readouterr()
-    same(status, 0, err)
+    assert status == 0, err
     expected = [
         "lint:audit-scheduled: 2 belt audit task(s), every one scheduled",
         NONE_OWN,
     ]
-    same(out.splitlines(), expected)
+    assert out.splitlines() == expected
 
 
 def test_no_config_and_no_own_task(
@@ -210,8 +206,8 @@ def test_no_config_and_no_own_task(
     helper_state.enter(monkeypatch)
     status = audit_scheduled.main([])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), [NONE_OWN])
+    assert status == 0, err
+    assert out.splitlines() == [NONE_OWN]
 
 
 def test_own_tasks_and_no_workflow_are_red(
@@ -223,9 +219,9 @@ def test_own_tasks_and_no_workflow_are_red(
     helper_state.enter(monkeypatch, "audit:custom", "audit:other")
     status = audit_scheduled.main([])
     out, err = capfd.readouterr()
-    same(status, audit_scheduled.EXIT_RED)
-    same(err.splitlines(), NO_FLOWS)
-    same(out, "")
+    assert status == audit_scheduled.EXIT_RED
+    assert err.splitlines() == NO_FLOWS
+    assert out == ""
 
 
 def test_a_red_belt_half_stays_red(
@@ -240,13 +236,13 @@ def test_a_red_belt_half_stays_red(
     helper_state.enter(monkeypatch, "audit:custom")
     status = audit_scheduled.main([rel])
     out, err = capfd.readouterr()
-    same(status, audit_scheduled.EXIT_RED)
-    same(err.splitlines(), unscheduled(" audit:fuzz audit:fuzz-long"))
+    assert status == audit_scheduled.EXIT_RED
+    assert err.splitlines() == unscheduled(" audit:fuzz audit:fuzz-long")
     collected = (
         "lint:audit-scheduled: 1 repo-defined audit task(s), collected by"
         " repo-own-audits.yml"
     )
-    same(out.splitlines(), [collected])
+    assert out.splitlines() == [collected]
 
 
 def test_own_tasks_each_run_by_a_workflow(
@@ -260,12 +256,12 @@ def test_own_tasks_each_run_by_a_workflow(
     helper_state.enter(monkeypatch, "audit:custom", "audit:other")
     status = audit_scheduled.main([one, two])
     out, err = capfd.readouterr()
-    same(status, 0, err)
+    assert status == 0, err
     each = (
         "lint:audit-scheduled: 2 repo-defined audit task(s), each run by a"
         " workflow here"
     )
-    same(out.splitlines(), [each])
+    assert out.splitlines() == [each]
 
 
 def test_the_canon_collects_its_own_by_path(
@@ -279,12 +275,12 @@ def test_the_canon_collects_its_own_by_path(
     helper_state.enter(monkeypatch, "audit:custom")
     status = audit_scheduled.main([rel])
     out, err = capfd.readouterr()
-    same(status, 0, err)
+    assert status == 0, err
     collected = (
         "lint:audit-scheduled: 1 repo-defined audit task(s), collected by"
         " repo-own-audits.yml"
     )
-    same(out.splitlines(), [collected])
+    assert out.splitlines() == [collected]
 
 
 def test_a_file_outside_the_workflows_schedules_nothing(
@@ -311,8 +307,8 @@ def test_a_file_outside_the_workflows_schedules_nothing(
         capture_output=True,
         text=True,
     )
-    same(done.returncode, audit_scheduled.EXIT_RED)
-    same(done.stderr.splitlines(), unscheduled(" audit:fuzz"))
+    assert done.returncode == audit_scheduled.EXIT_RED
+    assert done.stderr.splitlines() == unscheduled(" audit:fuzz")
 
 
 def test_own_tasks_need_the_identity(
@@ -326,17 +322,14 @@ def test_own_tasks_need_the_identity(
     monkeypatch.setenv("ORG_CANON_DIR", str(helper_state.tmp))
     status = audit_scheduled.main([rel])
     out, err = capfd.readouterr()
-    same((status, out), (audit_scheduled.EXIT_RED, ""))
+    assert (status, out) == (audit_scheduled.EXIT_RED, "")
     declaration = helper_state.tmp / "security" / "identity.toml"
-    same(
-        err.splitlines(),
-        [
-            (
-                f"lint:audit-scheduled: {declaration} missing — a tree carrying"
-                " the belt owes the identity declaration (#579)"
-            )
-        ],
-    )
+    assert err.splitlines() == [
+        (
+            f"lint:audit-scheduled: {declaration} missing — a tree carrying"
+            " the belt owes the identity declaration (#579)"
+        )
+    ]
 
 
 def test_not_utf8_is_an_error(
@@ -349,7 +342,7 @@ def test_not_utf8_is_an_error(
     helper_state.enter(monkeypatch)
     status = audit_scheduled.main([rel])
     _out, err = capfd.readouterr()
-    same(status, audit_scheduled.EXIT_ERROR)
+    assert status == audit_scheduled.EXIT_ERROR
     assert err.startswith(f"lint:audit-scheduled: {rel}: cannot be read as UTF-8:"), err
 
 
@@ -363,17 +356,14 @@ def test_unenumerable_own_tasks_are_red(
     helper_state.enter(monkeypatch, status=1)
     status = audit_scheduled.main([])
     out, err = capfd.readouterr()
-    same((status, out), (audit_scheduled.EXIT_RED, ""))
-    same(
-        err.splitlines(),
-        [
-            (
-                "lint:audit-scheduled: 'mise tasks ls --hidden --json' failed"
-                " (exit 1) — refusing to report an empty"
-            ),
-            "  audit set, which would read as 'this repository defines none'",
-        ],
-    )
+    assert (status, out) == (audit_scheduled.EXIT_RED, "")
+    assert err.splitlines() == [
+        (
+            "lint:audit-scheduled: 'mise tasks ls --hidden --json' failed"
+            " (exit 1) — refusing to report an empty"
+        ),
+        "  audit set, which would read as 'this repository defines none'",
+    ]
 
 
 def test_own_tasks_some_unrun_are_red_each_named(
@@ -386,23 +376,17 @@ def test_own_tasks_some_unrun_are_red_each_named(
     helper_state.enter(monkeypatch, "audit:custom", "audit:other", "audit:third")
     status = audit_scheduled.main([rel])
     out, err = capfd.readouterr()
-    same((status, out), (audit_scheduled.EXIT_RED, ""))
-    same(
-        err.splitlines(),
-        [
-            (
-                "lint:audit-scheduled: repo-defined audit task(s) no workflow"
-                " runs: audit:custom audit:other"
-            ),
-            "  wire the own-audits stub (workflow-templates/own-audits.yml), which",
-            (
-                "  calls repo-own-audits.yml and runs every audit:* this repository"
-                " defines,"
-            ),
-            "  or run each from a workflow here — or delete the task. A check",
-            "  nobody runs is a claim, not a check (#358 seam 1, #704).",
-        ],
-    )
+    assert (status, out) == (audit_scheduled.EXIT_RED, "")
+    assert err.splitlines() == [
+        (
+            "lint:audit-scheduled: repo-defined audit task(s) no workflow"
+            " runs: audit:custom audit:other"
+        ),
+        "  wire the own-audits stub (workflow-templates/own-audits.yml), which",
+        ("  calls repo-own-audits.yml and runs every audit:* this repository defines,"),
+        "  or run each from a workflow here — or delete the task. A check",
+        "  nobody runs is a claim, not a check (#358 seam 1, #704).",
+    ]
 
 
 def test_no_own_task_never_asks_for_the_canon(
@@ -416,8 +400,8 @@ def test_no_own_task_never_asks_for_the_canon(
     monkeypatch.setenv("ORG_CANON_DIR", str(helper_state.tmp))
     status = audit_scheduled.main([rel])
     out, err = capfd.readouterr()
-    same((status, err), (0, ""))
-    same(out.splitlines(), [NONE_OWN])
+    assert (status, err) == (0, "")
+    assert out.splitlines() == [NONE_OWN]
 
 
 def test_the_config_is_asked_of_the_working_tree(
@@ -434,11 +418,11 @@ def test_the_config_is_asked_of_the_working_tree(
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     status = audit_scheduled.main([])
     _out, err = capfd.readouterr()
-    same(status, audit_scheduled.EXIT_RED)
+    assert status == audit_scheduled.EXIT_RED
     broken = (
         "lint:audit-scheduled: zero belt audit tasks enumerated — the grep is broken"
     )
-    same(err.splitlines(), [broken])
+    assert err.splitlines() == [broken]
 
 
 def test_a_bad_call_names_the_command(
@@ -448,7 +432,7 @@ def test_a_bad_call_names_the_command(
     with pytest.raises(SystemExit) as ended:
         audit_scheduled.main(["--x"])
     _out, err = capfd.readouterr()
-    same(ended.value.code, 2)
+    assert ended.value.code == USAGE
     assert err.startswith("usage: belt audit-scheduled "), err
 
 
@@ -465,9 +449,9 @@ def test_each_line_is_flushed_as_it_is_printed(
     helper_state.enter(monkeypatch)
     out = flushed()
     status = audit_scheduled.main([rel])
-    same(status, 0)
+    assert status == 0
     belt = "lint:audit-scheduled: 2 belt audit task(s), every one scheduled\n"
-    same(out.at, [belt, f"{belt}{NONE_OWN}\n"])
+    assert out.at == [belt, f"{belt}{NONE_OWN}\n"]
 
 
 @pytest.mark.parametrize(
@@ -497,6 +481,6 @@ def test_the_own_half_line_is_flushed(
     helper_state.enter(monkeypatch, "audit:custom")
     out = flushed()
     status = audit_scheduled.main(names)
-    same(status, 0)
-    same(out.at[-1:], [f"lint:audit-scheduled: {line}\n"])
-    same(out.getvalue(), f"lint:audit-scheduled: {line}\n")
+    assert status == 0
+    assert out.at[-1:] == [f"lint:audit-scheduled: {line}\n"]
+    assert out.getvalue() == f"lint:audit-scheduled: {line}\n"

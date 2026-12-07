@@ -56,11 +56,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 class Tree:
     """A planted git tree the lint reads."""
 
@@ -140,7 +135,7 @@ def test_a_tree_without_both_files_skips(
 ) -> None:
     """Git, not the directory, says which config and lock are the tree's."""
     tree.plant(files, untracked)
-    same(lint(capfd), (0, [f"{TASK}: {line}"], []))
+    assert lint(capfd) == (0, [f"{TASK}: {line}"], [])
 
 
 @pytest.mark.parametrize(
@@ -156,7 +151,7 @@ def test_every_pinned_tool_locked_passes(
 ) -> None:
     """An array of versions is one tool; a quoted lock key is the same tool."""
     tree.plant({config: CONFIG, lock: LOCK})
-    same(lint(capfd), (0, [f"{TASK}: 2 tools locked in {lock}"], []))
+    assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in {lock}"], [])
 
 
 def test_the_first_config_in_order_is_read(
@@ -168,7 +163,7 @@ def test_the_first_config_in_order_is_read(
         "mise/mise.lock": LOCK,
         "mise.toml": '[tools]\njq = "1.8.1"\n',
     })
-    same(lint(capfd), (0, [f"{TASK}: 2 tools locked in mise/mise.lock"], []))
+    assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in mise/mise.lock"], [])
 
 
 def test_pinned_tools_absent_from_the_lock_red_in_config_order(
@@ -178,18 +173,15 @@ def test_pinned_tools_absent_from_the_lock_red_in_config_order(
     config = '[tools]\nzig = "0.15.1"\n' + CONFIG.removeprefix("[tools]\n")
     config += '"npm:@biomejs/biome" = "2.3.1"\n'
     tree.plant({"mise.toml": config, "mise.lock": LOCK})
-    same(
-        lint(capfd),
-        (
-            1,
-            [],
-            [
-                (
-                    f"{TASK}: mise.toml pins tools absent from mise.lock:"
-                    " zig npm:@biomejs/biome"
-                )
-            ],
-        ),
+    assert lint(capfd) == (
+        1,
+        [],
+        [
+            (
+                f"{TASK}: mise.toml pins tools absent from mise.lock:"
+                " zig npm:@biomejs/biome"
+            )
+        ],
     )
 
 
@@ -198,7 +190,7 @@ def test_a_lock_entry_for_another_version_still_counts(
 ) -> None:
     """The lint asks for an entry; audit:lock-idempotent asks whether it is current."""
     tree.plant({"mise.toml": '[tools]\nnode = "27.0.0"\n', "mise.lock": LOCK})
-    same(lint(capfd), (0, [f"{TASK}: 1 tools locked in mise.lock"], []))
+    assert lint(capfd) == (0, [f"{TASK}: 1 tools locked in mise.lock"], [])
 
 
 @pytest.mark.parametrize(
@@ -213,7 +205,7 @@ def test_a_config_pinning_nothing_reds(
 ) -> None:
     """A check that checked nothing does not pass."""
     tree.plant({"mise.toml": config, "mise.lock": LOCK})
-    same(lint(capfd), (1, [], [f"{TASK}: no tools parsed from mise.toml"]))
+    assert lint(capfd) == (1, [], [f"{TASK}: no tools parsed from mise.toml"])
 
 
 @pytest.mark.parametrize(
@@ -247,7 +239,7 @@ def test_a_file_it_cannot_read_is_refused_by_name(
     """Not TOML, or `tools` not a table: the file named, exit 2."""
     tree.plant(files)
     status, out, err = lint(capfd)
-    same((status, out, len(err), err[1]), (REFUSED, [], 2, UNREADABLE))
+    assert (status, out, len(err), err[1]) == (REFUSED, [], 2, UNREADABLE)
     assert err[0].startswith(f"{TASK}: {said}"), err
 
 
@@ -256,18 +248,15 @@ def test_a_config_and_a_lock_it_cannot_read_are_both_named(
 ) -> None:
     """An unreadable config does not hide an unreadable lock: both, one exit 2."""
     tree.plant({"mise.toml": "tools = 1\n", "mise.lock": "tools = 1\n"})
-    same(
-        lint(capfd),
-        (
-            REFUSED,
-            [],
-            [
-                f"{TASK}: cannot read mise.toml — tools is not an object",
-                UNREADABLE,
-                f"{TASK}: cannot read mise.lock — tools is not an object",
-                UNREADABLE,
-            ],
-        ),
+    assert lint(capfd) == (
+        REFUSED,
+        [],
+        [
+            f"{TASK}: cannot read mise.toml — tools is not an object",
+            UNREADABLE,
+            f"{TASK}: cannot read mise.lock — tools is not an object",
+            UNREADABLE,
+        ],
     )
 
 
@@ -277,16 +266,13 @@ def test_a_lock_that_is_not_utf8_is_refused_by_name(
     """Bytes that are not UTF-8: the loader's refusal, named, exit 2."""
     tree.plant({"mise.toml": CONFIG, "mise.lock": LOCK})
     (tree.root / "mise.lock").write_bytes(b"\xff" + LOCK.encode())
-    same(
-        lint(capfd),
-        (
-            REFUSED,
-            [],
-            [
-                f"{TASK}: cannot read mise.lock — not UTF-8: byte 0 cannot be decoded",
-                UNREADABLE,
-            ],
-        ),
+    assert lint(capfd) == (
+        REFUSED,
+        [],
+        [
+            f"{TASK}: cannot read mise.lock — not UTF-8: byte 0 cannot be decoded",
+            UNREADABLE,
+        ],
     )
 
 
@@ -295,23 +281,20 @@ def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as raised:
         toolbelt_lock.main(["--help"])
     out, err = capfd.readouterr()
-    same((raised.value.code, err), (0, ""))
+    assert (raised.value.code, err) == (0, "")
     said = [" ".join(line.split()) for line in out.splitlines()]
-    same(
-        said[:3],
-        [
-            "usage: belt toolbelt-lock [-h]",
-            "",
-            "Every pinned tool has a locked entry (mise config vs mise.lock)",
-        ],
-    )
+    assert said[:3] == [
+        "usage: belt toolbelt-lock [-h]",
+        "",
+        "Every pinned tool has a locked entry (mise config vs mise.lock)",
+    ]
 
 
 def test_toolbelt_lock_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> None:
     """An argument: argparse's usage error."""
     with pytest.raises(SystemExit) as raised:
         toolbelt_lock.main(["mise.toml"])
-    same(raised.value.code, support.USAGE)
+    assert raised.value.code == support.USAGE
     _, err = capfd.readouterr()
     assert "unrecognized arguments: mise.toml" in err, err
 
@@ -356,5 +339,5 @@ def test_the_task_file_runs_the_lint(
         capture_output=True,
         text=True,
     )
-    same(done.returncode, status, done.stderr)
-    same((done.stdout.splitlines(), done.stderr.splitlines()), (out, err))
+    assert done.returncode == status, done.stderr
+    assert (done.stdout.splitlines(), done.stderr.splitlines()) == (out, err)

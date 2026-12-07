@@ -39,11 +39,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 BASES_ROWS = [
     pytest.param("", [], id="no-from-line"),
     pytest.param(f"FROM {PINNED}\n", [PINNED], id="one-base"),
@@ -85,8 +80,8 @@ def test_bases_prints_each_external_reference(
     dockerfile.write_text(text)
     status = dockerfile_bases.main([str(dockerfile)])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same((out.splitlines(), err), (want, ""))
+    assert status == 0, err
+    assert (out.splitlines(), err) == (want, "")
 
 
 @pytest.mark.parametrize(
@@ -104,10 +99,10 @@ def test_a_from_line_naming_no_image_is_refused(
     dockerfile.write_text(f"FROM {PINNED}\n{line}\n")
     status = dockerfile_bases.main([str(dockerfile)])
     out, err = capfd.readouterr()
-    same(status, dockerfile_bases.EXIT_REFUSED)
-    same(
-        (out, err.splitlines()),
-        ("", [f"{TASK}: {dockerfile}: a FROM line names no image: {line}"]),
+    assert status == dockerfile_bases.EXIT_REFUSED
+    assert (out, err.splitlines()) == (
+        "",
+        [f"{TASK}: {dockerfile}: a FROM line names no image: {line}"],
     )
 
 
@@ -118,18 +113,15 @@ def test_an_unreadable_dockerfile_is_refused(
     missing = tmp_path / "Dockerfile"
     status = dockerfile_bases.main([str(missing)])
     out, err = capfd.readouterr()
-    same(status, dockerfile_bases.EXIT_REFUSED)
-    same(
-        (out, err.splitlines()),
-        (
-            "",
-            [
-                (
-                    f"{TASK}: {missing} is not readable — a missing Dockerfile is a"
-                    " refusal, never an empty base list"
-                )
-            ],
-        ),
+    assert status == dockerfile_bases.EXIT_REFUSED
+    assert (out, err.splitlines()) == (
+        "",
+        [
+            (
+                f"{TASK}: {missing} is not readable — a missing Dockerfile is a"
+                " refusal, never an empty base list"
+            )
+        ],
     )
 
 
@@ -137,7 +129,7 @@ def test_no_dockerfile_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> No
     """No argument: argparse's usage error."""
     with pytest.raises(SystemExit) as raised:
         dockerfile_bases.main([])
-    same(raised.value.code, support.USAGE)
+    assert raised.value.code == support.USAGE
     _, err = capfd.readouterr()
     assert "the following arguments are required: DOCKERFILE" in err, err
 
@@ -151,7 +143,7 @@ def test_the_help_says_what_the_command_does(
     with pytest.raises(SystemExit) as ended:
         dockerfile_bases.main(["--help"])
     out, err = capfd.readouterr()
-    same((ended.value.code, err), (0, ""))
+    assert (ended.value.code, err) == (0, "")
     said = [" ".join(line.split()) for line in out.splitlines()]
     assert said[0].startswith("usage: belt dockerfile-bases "), said[0]
     assert "Print the external base references a Dockerfile names" in said
@@ -165,8 +157,8 @@ def test_a_byte_that_is_not_utf8_is_read_past(
     dockerfile.write_bytes(b"# Latin-1 \xa9\nFROM " + PINNED.encode() + b"\n")
     status = dockerfile_bases.main([str(dockerfile)])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same((out, err), (f"{PINNED}\n", ""))
+    assert status == 0, err
+    assert (out, err) == (f"{PINNED}\n", "")
 
 
 def test_each_reference_is_flushed_as_it_is_printed(
@@ -176,8 +168,8 @@ def test_each_reference_is_flushed_as_it_is_printed(
     dockerfile = tmp_path / "Dockerfile"
     dockerfile.write_text(f"FROM {PINNED}\nFROM {BASE}\n")
     out = flushed()
-    same(dockerfile_bases.main([str(dockerfile)]), 0)
-    same(out.at, [f"{PINNED}\n", f"{PINNED}\n{BASE}\n"])
+    assert dockerfile_bases.main([str(dockerfile)]) == 0
+    assert out.at == [f"{PINNED}\n", f"{PINNED}\n{BASE}\n"]
 
 
 class Tree:
@@ -227,8 +219,8 @@ def test_no_dockerfile_tracked_skips(
     tree.plant(files)
     status = from_digests.main([])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same((out.splitlines(), err), (SKIPPED, ""))
+    assert status == 0, err
+    assert (out.splitlines(), err) == (SKIPPED, "")
 
 
 def test_every_base_pinned_passes(
@@ -244,8 +236,8 @@ def test_every_base_pinned_passes(
     })
     status = from_digests.main([])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same((out.splitlines(), err), ([f"{TASK}: ok"], ""))
+    assert status == 0, err
+    assert (out.splitlines(), err) == ([f"{TASK}: ok"], "")
 
 
 def test_an_unpinned_base_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
@@ -256,20 +248,17 @@ def test_an_unpinned_base_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) 
     })
     status = from_digests.main([])
     out, err = capfd.readouterr()
-    same(status, from_digests.EXIT_RED)
-    same(
-        (out, err.splitlines()),
-        (
-            "",
-            [
-                (
-                    f"{TASK}: FROM without a digest pin: Dockerfile(rust:1.97-slim)"
-                    " docker/app.Dockerfile(debian:trixie)"
-                    " docker/app.Dockerfile(build)"
-                ),
-                HINT,
-            ],
-        ),
+    assert status == from_digests.EXIT_RED
+    assert (out, err.splitlines()) == (
+        "",
+        [
+            (
+                f"{TASK}: FROM without a digest pin: Dockerfile(rust:1.97-slim)"
+                " docker/app.Dockerfile(debian:trixie)"
+                " docker/app.Dockerfile(build)"
+            ),
+            HINT,
+        ],
     )
 
 
@@ -284,16 +273,13 @@ def test_a_nested_dockerfile_variant_is_read(
     tree.plant({"sub/Dockerfile.x": "FROM debian:trixie\n"})
     status = from_digests.main([])
     out, err = capfd.readouterr()
-    same(status, from_digests.EXIT_RED)
-    same(
-        (out, err.splitlines()),
-        (
-            "",
-            [
-                f"{TASK}: FROM without a digest pin: sub/Dockerfile.x(debian:trixie)",
-                HINT,
-            ],
-        ),
+    assert status == from_digests.EXIT_RED
+    assert (out, err.splitlines()) == (
+        "",
+        [
+            f"{TASK}: FROM without a digest pin: sub/Dockerfile.x(debian:trixie)",
+            HINT,
+        ],
     )
 
 
@@ -304,18 +290,15 @@ def test_a_refused_dockerfile_is_the_status(
     tree.plant({"Dockerfile": "FROM --platform=linux/amd64\n"})
     status = from_digests.main([])
     out, err = capfd.readouterr()
-    same(status, dockerfile_bases.EXIT_REFUSED)
-    same(
-        (out, err.splitlines()),
-        (
-            "",
-            [
-                (
-                    f"{TASK}: Dockerfile: a FROM line names no image:"
-                    " FROM --platform=linux/amd64"
-                )
-            ],
-        ),
+    assert status == dockerfile_bases.EXIT_REFUSED
+    assert (out, err.splitlines()) == (
+        "",
+        [
+            (
+                f"{TASK}: Dockerfile: a FROM line names no image:"
+                " FROM --platform=linux/amd64"
+            )
+        ],
     )
 
 
@@ -323,7 +306,7 @@ def test_from_digests_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> No
     """An argument: argparse's usage error."""
     with pytest.raises(SystemExit) as raised:
         from_digests.main(["Dockerfile"])
-    same(raised.value.code, support.USAGE)
+    assert raised.value.code == support.USAGE
     _, err = capfd.readouterr()
     assert "unrecognized arguments: Dockerfile" in err, err
 
@@ -337,9 +320,9 @@ def test_from_digests_help_says_what_it_holds(
     with pytest.raises(SystemExit) as ended:
         from_digests.main(["--help"])
     out, err = capfd.readouterr()
-    same((ended.value.code, err), (0, ""))
+    assert (ended.value.code, err) == (0, "")
     said = [" ".join(line.split()) for line in out.splitlines()]
-    same(said[0], "usage: belt from-digests [-h]")
+    assert said[0] == "usage: belt from-digests [-h]"
     assert "Every FROM in a tracked Dockerfile is digest-pinned" in said, said
 
 
@@ -359,8 +342,8 @@ def test_from_digests_flushes_its_one_line(
     """The skip and the pass are each flushed as printed."""
     tree.plant(files)
     out = flushed()
-    same(from_digests.main([]), 0)
-    same(out.at[-1:], [f"{line}\n"])
+    assert from_digests.main([]) == 0
+    assert out.at[-1:] == [f"{line}\n"]
 
 
 TASK_ROWS = [
@@ -395,5 +378,5 @@ def test_the_task_file_runs_the_lint(
         capture_output=True,
         text=True,
     )
-    same(done.returncode, status, done.stderr)
-    same((done.stdout.splitlines(), done.stderr.splitlines()), (out, err))
+    assert done.returncode == status, done.stderr
+    assert (done.stdout.splitlines(), done.stderr.splitlines()) == (out, err)

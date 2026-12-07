@@ -158,11 +158,6 @@ PR_LIST: tuple[str, ...] = (
 )
 
 
-def same(want: list[str], got: list[str]) -> None:
-    """Assert two lists of strings are equal, typed so a literal is too."""
-    assert want == got
-
-
 class Forge:
     """A scratch directory with the stubbed gh first on PATH."""
 
@@ -327,7 +322,7 @@ def test_each_required_input_is_named_when_it_is_missing(
     status, out, err = forge.run(mode, missing)
     assert status == 1, out
     assert err == f"{COMMAND}: {said}\n"
-    same([], forge.calls())
+    assert forge.calls() == []
 
 
 def test_a_mode_is_required(forge: Forge) -> None:
@@ -350,21 +345,18 @@ def test_the_help_names_every_mode(
     out, err = forge.capfd.readouterr()
     assert (stopped.value.code, err) == (0, "")
     said = [" ".join(line.split()) for line in out.splitlines()]
-    same(
-        [
-            "usage: belt propose-fuzz-corpus [-h] {handover,staged,check,propose} ...",
-            "",
-            "Propose what the scheduled fuzz search kept as a PR",
-            "",
-            "positional arguments:",
-            "{handover,staged,check,propose}",
-            "handover (a fuzz runner) say whether it staged",
-            "staged (propose) say whether any runner did",
-            "check refuse any entry outside the corpus shapes",
-            "propose check, then commit and open the PR",
-        ],
-        said[:10],
-    )
+    assert said[:10] == [
+        "usage: belt propose-fuzz-corpus [-h] {handover,staged,check,propose} ...",
+        "",
+        "Propose what the scheduled fuzz search kept as a PR",
+        "",
+        "positional arguments:",
+        "{handover,staged,check,propose}",
+        "handover (a fuzz runner) say whether it staged",
+        "staged (propose) say whether any runner did",
+        "check refuse any entry outside the corpus shapes",
+        "propose check, then commit and open the PR",
+    ]
 
 
 def test_a_path_outside_the_corpus_shapes_is_refused_by_name(forge: Forge) -> None:
@@ -377,7 +369,7 @@ def test_a_path_outside_the_corpus_shapes_is_refused_by_name(forge: Forge) -> No
         f"{COMMAND}: refused .github/workflows/x.yml: {OUTSIDE}\n"
         f"{COMMAND}: the artifact is refused whole; nothing is committed\n"
     )
-    same([], forge.calls())
+    assert forge.calls() == []
 
 
 def test_every_refused_path_is_named(forge: Forge) -> None:
@@ -419,7 +411,7 @@ def test_a_symbolic_link_is_refused_by_name(forge: Forge) -> None:
         f"{COMMAND}: refused fuzz/corpus/t/abc: a symbolic link\n"
         f"{COMMAND}: the artifact is refused whole; nothing is committed\n"
     )
-    same([], forge.calls())
+    assert forge.calls() == []
 
 
 def test_a_file_that_is_not_regular_is_refused_by_name(forge: Forge) -> None:
@@ -485,7 +477,7 @@ def test_an_empty_artifact_proposes_nothing(forge: Forge) -> None:
     status, out, err = forge.run("check")
     assert status == 1, out
     assert err == f"{COMMAND}: the artifact holds no file; nothing to propose\n"
-    same([], forge.calls())
+    assert forge.calls() == []
 
 
 def test_a_checked_artifact_is_counted(forge: Forge) -> None:
@@ -495,7 +487,7 @@ def test_a_checked_artifact_is_counted(forge: Forge) -> None:
     status, out, err = forge.run("check")
     assert status == 0, err
     assert out == ("the artifact holds 2 corpus file(s), every one at a corpus path\n")
-    same([], forge.calls())
+    assert forge.calls() == []
 
 
 def test_a_new_branch_is_cut_from_the_default_head(forge: Forge) -> None:
@@ -506,7 +498,7 @@ def test_a_new_branch_is_cut_from_the_default_head(forge: Forge) -> None:
     )
     status, out, err = forge.run("propose")
     assert status == 0, err
-    same(list(PROPOSED), forge.calls())
+    assert list(PROPOSED) == forge.calls()
     assert out == (
         f"created fuzz-corpus at {MAIN}\n"
         f"committed {OID} to fuzz-corpus, signature verified\n"
@@ -515,23 +507,20 @@ def test_a_new_branch_is_cut_from_the_default_head(forge: Forge) -> None:
     )
     sent = forge.commit()
     assert sent["expectedHeadOid"] == MAIN
-    same(
-        [
-            f"api repos/{REPO}/git/ref/heads/fuzz-corpus",
-            f"api repos/{REPO}/git/ref/heads/main --jq .object.sha --include",
-            (
-                f"api repos/{REPO}/git/refs --method POST"
-                f" -f ref=refs/heads/fuzz-corpus -f sha={MAIN} --include"
-            ),
-            *SIGNED_COMMIT,
-            *PR_LIST,
-            (
-                f"pr create --repo {REPO} --head fuzz-corpus --base main"
-                f" --title {TITLE} --body <body>"
-            ),
-        ],
-        forge.argv(),
-    )
+    assert [
+        f"api repos/{REPO}/git/ref/heads/fuzz-corpus",
+        f"api repos/{REPO}/git/ref/heads/main --jq .object.sha --include",
+        (
+            f"api repos/{REPO}/git/refs --method POST"
+            f" -f ref=refs/heads/fuzz-corpus -f sha={MAIN} --include"
+        ),
+        *SIGNED_COMMIT,
+        *PR_LIST,
+        (
+            f"pr create --repo {REPO} --head fuzz-corpus --base main"
+            f" --title {TITLE} --body <body>"
+        ),
+    ] == forge.argv()
     branch = decoded.as_object(sent["branch"], "branch")
     assert branch["repositoryNameWithOwner"] == REPO
     assert branch["branchName"] == "fuzz-corpus"
@@ -546,20 +535,14 @@ def test_a_new_branch_is_cut_from_the_default_head(forge: Forge) -> None:
         decoded.as_object(entry, "addition")
         for entry in decoded.as_array(changes["additions"], "additions")
     ]
-    same(
-        [
-            "fuzz/corpus/parse_marker/abc",
-            "internal/policy/testdata/fuzz/FuzzLoad/crash-f00d",
-        ],
-        [decoded.as_str(entry["path"], "path") for entry in added],
-    )
-    same(
-        [
-            base64.b64encode(b"raise").decode(),
-            base64.b64encode(b"go test fuzz v1\n").decode(),
-        ],
-        [decoded.as_str(entry["contents"], "contents") for entry in added],
-    )
+    assert [decoded.as_str(entry["path"], "path") for entry in added] == [
+        "fuzz/corpus/parse_marker/abc",
+        "internal/policy/testdata/fuzz/FuzzLoad/crash-f00d",
+    ]
+    assert [
+        base64.b64encode(b"raise").decode(),
+        base64.b64encode(b"go test fuzz v1\n").decode(),
+    ] == [decoded.as_str(entry["contents"], "contents") for entry in added]
     assert not decoded.as_array(changes["deletions"], "deletions")
     assert (forge.state / "body").read_text() == (
         "The scheduled fuzz search kept these inputs (#1897):\n\n"
@@ -577,25 +560,19 @@ def test_an_unmerged_proposal_is_built_on_and_its_pr_updated(forge: Forge) -> No
     status, out, err = forge.run("propose")
     assert status == 0, err
     assert forge.commit()["expectedHeadOid"] == BRANCH_HEAD
-    same(
-        [
-            f"api repos/{REPO}/git/ref/heads/fuzz-corpus",
-            f"api repos/{REPO}/git/ref/heads/fuzz-corpus --jq .object.sha --include",
-            *SIGNED_COMMIT,
-            *PR_LIST,
-            f"pr edit 17 --repo {REPO} --title {TITLE} --body <body>",
-        ],
-        forge.argv(),
-    )
-    same(
-        [
-            f"GET repos/{REPO}/git/ref/heads/fuzz-corpus",
-            f"GET repos/{REPO}/git/ref/heads/fuzz-corpus",
-            *PROPOSED[3:7],
-            "pr edit",
-        ],
-        forge.calls(),
-    )
+    assert [
+        f"api repos/{REPO}/git/ref/heads/fuzz-corpus",
+        f"api repos/{REPO}/git/ref/heads/fuzz-corpus --jq .object.sha --include",
+        *SIGNED_COMMIT,
+        *PR_LIST,
+        f"pr edit 17 --repo {REPO} --title {TITLE} --body <body>",
+    ] == forge.argv()
+    assert [
+        f"GET repos/{REPO}/git/ref/heads/fuzz-corpus",
+        f"GET repos/{REPO}/git/ref/heads/fuzz-corpus",
+        *PROPOSED[3:7],
+        "pr edit",
+    ] == forge.calls()
     assert out == (
         f"fuzz-corpus exists at {BRANCH_HEAD}; adding to it\n"
         f"committed {OID} to fuzz-corpus, signature verified\n"
@@ -628,7 +605,7 @@ def test_a_refused_call_names_itself_and_stops_there(forge: Forge) -> None:
             "  HTTP/2.0 403 Forbidden\n"
             "  X-Github-Request-Id: STUB:633\n"
         )
-        same(list(PROPOSED[:made]), forge.calls())
+        assert list(PROPOSED[:made]) == forge.calls()
 
 
 def test_a_refused_read_of_the_existing_branch_stops_the_run(forge: Forge) -> None:
@@ -647,7 +624,7 @@ def test_a_refused_read_of_the_existing_branch_stops_the_run(forge: Forge) -> No
         "  HTTP/2.0 403 Forbidden\n"
         "  X-Github-Request-Id: STUB:633\n"
     )
-    same([ref, ref], forge.calls())
+    assert [ref, ref] == forge.calls()
 
 
 def test_an_unsigned_answer_is_refused_by_name(forge: Forge) -> None:
@@ -660,7 +637,7 @@ def test_an_unsigned_answer_is_refused_by_name(forge: Forge) -> None:
         f"{COMMAND}: fuzz corpus commit {OID} is unsigned;"
         " the PR would be unmergeable\n"
     )
-    same(list(PROPOSED[:6]), forge.calls())
+    assert list(PROPOSED[:6]) == forge.calls()
 
 
 def test_no_commit_in_the_answer_is_refused(forge: Forge) -> None:
@@ -670,7 +647,7 @@ def test_no_commit_in_the_answer_is_refused(forge: Forge) -> None:
     status, out, err = forge.run("propose")
     assert status == 1, out
     assert err == f"{COMMAND}: the API returned no commit\n"
-    same(list(PROPOSED[:5]), forge.calls())
+    assert list(PROPOSED[:5]) == forge.calls()
 
 
 @pytest.mark.parametrize("failing", ["list", "create", "edit"])
@@ -692,11 +669,11 @@ def test_every_pr_call_of_a_proposal_names_the_repository(forge: Forge) -> None:
     forge.plant("fuzz/corpus/parse_marker/abc")
     opened, _, err = forge.run("propose")
     assert opened == 0, err
-    same(["pr list", "pr create"], forge.calls()[-2:])
+    assert forge.calls()[-2:] == ["pr list", "pr create"]
     (forge.state / "open").write_text("17\n")
     updated, _, err = forge.run("propose")
     assert updated == 0, err
-    same(["pr list", "pr edit"], forge.calls()[-2:])
+    assert forge.calls()[-2:] == ["pr list", "pr edit"]
 
 
 class Runners(Forge):
@@ -762,13 +739,10 @@ def test_two_staging_runners_and_one_quiet_one_make_one_proposal(
         decoded.as_str(decoded.as_object(e, "addition")["path"], "path")
         for e in decoded.as_array(changes["additions"], "additions")
     ]
-    same(
-        [
-            "fuzz/corpus/parse_marker/abc",
-            "internal/policy/testdata/fuzz/FuzzLoad/f1",
-        ],
-        paths,
-    )
+    assert paths == [
+        "fuzz/corpus/parse_marker/abc",
+        "internal/policy/testdata/fuzz/FuzzLoad/f1",
+    ]
     body = (runners.state / "body").read_text()
     assert "- `go-FuzzLoad`: 1 kept\n- `rust-parse_marker`: 1 kept\n\n" in body
     assert "parse_date" not in body
@@ -781,13 +755,10 @@ def test_the_commit_lists_its_files_in_byte_order(forge: Forge) -> None:
     status, _, err = forge.run("propose")
     assert status == 0, err
     changes = decoded.as_object(forge.commit()["fileChanges"], "fileChanges")
-    same(
-        ["fuzz/corpus/t-x/abc", "fuzz/corpus/t/abc"],
-        [
-            decoded.as_str(decoded.as_object(e, "addition")["path"], "path")
-            for e in decoded.as_array(changes["additions"], "additions")
-        ],
-    )
+    assert [
+        decoded.as_str(decoded.as_object(e, "addition")["path"], "path")
+        for e in decoded.as_array(changes["additions"], "additions")
+    ] == ["fuzz/corpus/t-x/abc", "fuzz/corpus/t/abc"]
 
 
 @pytest.mark.parametrize(
@@ -832,7 +803,7 @@ def test_no_candidates_means_no_mint_and_no_forge_call(runners: Runners) -> None
     assert out == (
         "nothing staged: no runner kept an input or a crash, so nothing is proposed\n"
     )
-    same([], runners.calls())
+    assert runners.calls() == []
 
 
 def test_a_link_is_not_a_staged_file(runners: Runners) -> None:

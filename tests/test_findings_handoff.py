@@ -42,11 +42,6 @@ NOT_LAST = "the findings upload is not the job's last step"
 Step = dict[str, object]
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def uses(step: Step, action: str) -> bool:
     """Say whether a step uses an action, at any pin.
 
@@ -242,7 +237,7 @@ jobs:
 # The canon's own workflows.
 def test_every_job_hands_its_findings_on() -> None:
     """Every job uploads as its last step; every report reads them."""
-    same(problems(CANON), [])
+    assert problems(CANON) == []
 
 
 def test_the_set_is_the_reporting_workflows() -> None:
@@ -273,84 +268,75 @@ def plant(check: str, report: str) -> list[str]:
 
 def test_as_built_passes() -> None:
     """An upload after the check and a download the helper reads pass."""
-    same(plant(CHECK + UPLOAD_STEP, DOWNLOAD_STEP + HELPER_STEP), [])
+    assert plant(CHECK + UPLOAD_STEP, DOWNLOAD_STEP + HELPER_STEP) == []
 
 
 def test_a_job_with_no_upload() -> None:
     """A job that runs `mise run` and uploads nothing is red by name."""
-    same(
-        plant(CHECK, DOWNLOAD_STEP + HELPER_STEP),
-        [f"planted.yml: check: uploads no {NAME}"],
-    )
+    assert plant(CHECK, DOWNLOAD_STEP + HELPER_STEP) == [
+        f"planted.yml: check: uploads no {NAME}"
+    ]
 
 
 def test_a_plain_run_job_with_no_upload() -> None:
     """A job that records only through a plain `run:` step is in the set."""
-    same(
-        plant(PLAIN, DOWNLOAD_STEP + HELPER_STEP),
-        [f"planted.yml: check: uploads no {NAME}"],
-    )
+    assert plant(PLAIN, DOWNLOAD_STEP + HELPER_STEP) == [
+        f"planted.yml: check: uploads no {NAME}"
+    ]
 
 
 def test_a_job_with_no_steps_is_not_in_the_set() -> None:
     """A job that calls a reusable workflow uploads nothing and passes."""
-    same(plant(PLAIN + UPLOAD_STEP, DOWNLOAD_STEP + HELPER_STEP), [])
+    assert plant(PLAIN + UPLOAD_STEP, DOWNLOAD_STEP + HELPER_STEP) == []
 
 
 def test_an_upload_that_is_not_last() -> None:
     """An upload with a step after it is red by name."""
-    same(
-        plant(PLAIN + UPLOAD_STEP + PLAIN, DOWNLOAD_STEP + HELPER_STEP),
-        [f"planted.yml: check: {NOT_LAST}"],
-    )
+    assert plant(PLAIN + UPLOAD_STEP + PLAIN, DOWNLOAD_STEP + HELPER_STEP) == [
+        f"planted.yml: check: {NOT_LAST}"
+    ]
 
 
 def test_an_upload_under_another_name() -> None:
     """An upload of the findings path under another name is red by name."""
     renamed = UPLOAD_STEP.replace(NAME, "findings-${{ github.job }}")
-    same(
-        plant(PLAIN + renamed, DOWNLOAD_STEP + HELPER_STEP),
-        [f"planted.yml: check: the findings upload's name is not {NAME}"],
-    )
+    assert plant(PLAIN + renamed, DOWNLOAD_STEP + HELPER_STEP) == [
+        f"planted.yml: check: the findings upload's name is not {NAME}"
+    ]
 
 
 def test_an_upload_from_another_path() -> None:
     """An upload under the findings name from another path is red by name."""
     moved = UPLOAD_STEP.replace(UPLOAD_PATH, "${{ runner.temp }}/out/")
-    same(
-        plant(PLAIN + moved, DOWNLOAD_STEP + HELPER_STEP),
-        [f"planted.yml: check: the findings upload's path is not {UPLOAD_PATH}"],
-    )
+    assert plant(PLAIN + moved, DOWNLOAD_STEP + HELPER_STEP) == [
+        f"planted.yml: check: the findings upload's path is not {UPLOAD_PATH}"
+    ]
 
 
 def test_an_upload_that_runs_only_on_success() -> None:
     """An upload a failed check would skip is red by name."""
     skipped = UPLOAD_STEP.replace(NOT_CANCELLED, "${{ success() }}")
-    same(
-        plant(CHECK + skipped, DOWNLOAD_STEP + HELPER_STEP),
-        [f"planted.yml: check: the findings upload is not if: {NOT_CANCELLED}"],
-    )
+    assert plant(CHECK + skipped, DOWNLOAD_STEP + HELPER_STEP) == [
+        f"planted.yml: check: the findings upload is not if: {NOT_CANCELLED}"
+    ]
 
 
 def test_a_report_with_no_download() -> None:
     """A report job that downloads nothing is red by name."""
-    same(
-        plant(CHECK + UPLOAD_STEP, HELPER_STEP),
-        [f"planted.yml: report: downloads no {PATTERN} before {HELPER}"],
-    )
+    assert plant(CHECK + UPLOAD_STEP, HELPER_STEP) == [
+        f"planted.yml: report: downloads no {PATTERN} before {HELPER}"
+    ]
 
 
 def test_a_download_after_the_helper() -> None:
     """A download the helper runs before is no download."""
-    same(
-        plant(CHECK + UPLOAD_STEP, HELPER_STEP + DOWNLOAD_STEP),
-        [f"planted.yml: report: downloads no {PATTERN} before {HELPER}"],
-    )
+    assert plant(CHECK + UPLOAD_STEP, HELPER_STEP + DOWNLOAD_STEP) == [
+        f"planted.yml: report: downloads no {PATTERN} before {HELPER}"
+    ]
 
 
 def test_a_report_that_does_not_pass_the_flag() -> None:
     """A report job whose action is not given `findings:` is red by name."""
-    same(
-        plant(CHECK + UPLOAD_STEP, DOWNLOAD_STEP + BARE_HELPER_STEP),
-        [f"planted.yml: report: {HELPER} is not given findings: {DOWNLOAD_PATH}"],
-    )
+    assert plant(CHECK + UPLOAD_STEP, DOWNLOAD_STEP + BARE_HELPER_STEP) == [
+        f"planted.yml: report: {HELPER} is not given findings: {DOWNLOAD_PATH}"
+    ]

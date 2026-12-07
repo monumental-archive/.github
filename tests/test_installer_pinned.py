@@ -46,11 +46,6 @@ STEP = "      - uses: jdx/mise-action@0123456789abcdef0123456789abcdef01234567\n
 PIN = "        with:\n          version: 2026.11.3\n"
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def red(*short: str) -> list[str]:
     """Build the red message naming each short workflow with its counts.
 
@@ -140,9 +135,9 @@ def test_no_tracked_workflows_is_skipped_by_name(pinned: Pinned) -> None:
     """An untracked workflow only: the task says it skipped."""
     pinned.plant("loose.yml", STEP)
     done = pinned.task()
-    same(done.returncode, 0, done.stderr)
+    assert done.returncode == 0, done.stderr
     skipped = ["lint:installer-pinned: no workflows, skipped"]
-    same(done.stdout.splitlines(), skipped)
+    assert done.stdout.splitlines() == skipped
 
 
 def test_shortfall_is_red_through_the_task(pinned: Pinned) -> None:
@@ -151,8 +146,8 @@ def test_shortfall_is_red_through_the_task(pinned: Pinned) -> None:
     bad = pinned.plant("bad.yaml", STEP)
     pinned.plant("loose.yml", STEP)
     done = pinned.task(good, bad)
-    same(done.returncode, installer_pinned.EXIT_RED)
-    same(done.stderr.splitlines(), red(f"{bad}(1 steps, 0 version pins)"))
+    assert done.returncode == installer_pinned.EXIT_RED
+    assert done.stderr.splitlines() == red(f"{bad}(1 steps, 0 version pins)")
 
 
 def test_holding_workflows_are_ok(
@@ -172,9 +167,9 @@ def test_holding_workflows_are_ok(
         pinned.enter(monkeypatch)
         status = installer_pinned.main([rel])
         out, err = capfd.readouterr()
-        same(status, 0, err)
-        same(out.splitlines(), OK)
-        same(err, "")
+        assert status == 0, err
+        assert out.splitlines() == OK
+        assert err == ""
 
 
 def test_shortfalls_are_red_with_counts(
@@ -189,15 +184,15 @@ def test_shortfalls_are_red_with_counts(
     pinned.enter(monkeypatch)
     status = installer_pinned.main([bare, clean, few, prose, short])
     out, err = capfd.readouterr()
-    same(status, installer_pinned.EXIT_RED)
+    assert status == installer_pinned.EXIT_RED
     want = red(
         f"{bare}(1 steps, 0 version pins)",
         f"{few}(2 steps, 1 version pins)",
         f"{prose}(1 steps, 0 version pins)",
         f"{short}(1 steps, 0 version pins)",
     )
-    same(err.splitlines(), want)
-    same(out, "")
+    assert err.splitlines() == want
+    assert out == ""
 
 
 def test_not_utf8_is_an_error(
@@ -208,7 +203,7 @@ def test_not_utf8_is_an_error(
     pinned.enter(monkeypatch)
     status = installer_pinned.main([rel])
     _out, err = capfd.readouterr()
-    same(status, installer_pinned.EXIT_ERROR)
+    assert status == installer_pinned.EXIT_ERROR
     assert err.startswith(f"{TASK}: {rel}: cannot be read as UTF-8:"), err
 
 
@@ -234,18 +229,15 @@ def test_the_help_is_argparses(
     monkeypatch.setenv("COLUMNS", "200")
     with pytest.raises(SystemExit) as ended:
         installer_pinned.main(["--help"])
-    same(ended.value.code, 0)
-    same(
-        capfd.readouterr(),
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
         (
-            (
-                "usage: belt installer-pinned [-h] WORKFLOW [WORKFLOW ...]\n\n"
-                "Judge every workflow named\n\n"
-                "positional arguments:\n"
-                "  WORKFLOW\n\n"
-                "options:\n"
-                "  -h, --help  show this help message and exit\n"
-            ),
-            "",
+            "usage: belt installer-pinned [-h] WORKFLOW [WORKFLOW ...]\n\n"
+            "Judge every workflow named\n\n"
+            "positional arguments:\n"
+            "  WORKFLOW\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
         ),
+        "",
     )
