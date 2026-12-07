@@ -46,8 +46,22 @@ from belt.tracked import stdin_paths
 
 ALLOW = re.compile(r"\ballow\s*\(")
 INNER = re.compile(r"#\s*!\s*\[")
-RAW_OPEN = re.compile(r'(#*)"')
-IDENT = re.compile(r"[A-Za-z0-9_]+")
+# Rust's identifiers are Unicode (`let é = 1;` compiles), so a word is
+# what `\w` matches: a character str.isalnum() accepts, or `_`.
+IDENT = re.compile(r"\w+")
+COMMENT_MARK = re.compile(r"/\*|\*/")
+# What else is not code, from its first character. A string that is not
+# closed runs to the end of the text, as an unclosed comment does; a
+# quote that opens no char literal is a lifetime's, its name a word.
+LITERAL = re.compile(
+    r"""
+      //[^\n]*                                       # a line comment
+    | [bc]?r(?P<hashes>\#*)".*?(?:"(?P=hashes)|\Z)  # a raw string
+    | "(?:[^"\\]|\\.)*"?                             # a string, escapes honoured
+    | '(?:\\.[^']*'|[^\\]')                           # a char literal
+    """,
+    re.VERBOSE | re.DOTALL,
+)
 MANIFEST = "Cargo.toml"
 # A crate-level allow or expect of a whole clippy group: line by line,
 # the grep this replaced, and refused with its own message.
@@ -59,17 +73,17 @@ GROUP = re.compile(
     rf"^[^\S\n]*#!\[(allow|expect)\([^]\n]*clippy::({GROUPS})\b", re.MULTILINE
 )
 GROUP_MESSAGE = (
-    "  a group allow silences every level this task sets and the gate still goes green",
-    "  suppress one lint at the narrowest scope instead, with a reason:",
-    '    #[expect(clippy::the_lint, reason = "why this code is right as written")]',
-    "  an expect fails once it stops being needed; an allow rots silently",
+    "a group allow silences every level this task sets and the gate still goes green",
+    "suppress one lint at the narrowest scope instead, with a reason:",
+    '  #[expect(clippy::the_lint, reason = "why this code is right as written")]',
+    "an expect fails once it stops being needed; an allow rots silently",
 )
-REMEDY = (
-    "lint:rust: a suppression clippy cannot see is not the org's exception mechanism",
-    "  suppress one lint at the narrowest scope instead, with a reason:",
-    '    #[expect(the_lint, reason = "why this code is right as written")]',
-    '    #![expect(the_lint, reason = "…")] where a whole module needs it',
-    "  an expect fails once it stops being needed; an allow rots silently",
+REMEDY = "a suppression clippy cannot see is not the org's exception mechanism"
+REMEDY_DETAIL = (
+    "suppress one lint at the narrowest scope instead, with a reason:",
+    '  #[expect(the_lint, reason = "why this code is right as written")]',
+    '  #![expect(the_lint, reason = "…")] where a whole module needs it',
+    "an expect fails once it stops being needed; an allow rots silently",
 )
 
 
@@ -81,103 +95,31 @@ def _skip_block_comment(text: str, i: int) -> int:
 
     """
     depth = 0
-    while i < len(text):
-        if text.startswith("/*", i):
-            depth += 1
-            i += 2
-        elif text.startswith("*/", i):
-            depth -= 1
-            i += 2
-            if depth == 0:
-                return i
-        else:
-            i += 1
-    return i
-
-
-def _skip_string(text: str, i: int) -> int:
-    """Skip a quoted string literal, escapes honoured, opening at `i`.
-
-    Returns:
-        The index after its closing quote, or the end of the text.
-
-    """
-    i += 1
-    while i < len(text):
-        if text[i] == "\\":
-            i += 2
-        elif text[i] == '"':
-            return i + 1
-        else:
-            i += 1
+    for mark in COMMENT_MARK.finditer(text, i):
+        depth += (
+            1 if mark.group() == "/*" else -1
+        )  # pragma: no mutate -- the first mark is the opener, so swapped signs meet 0 at the same close
+        if depth == 0:
+            return mark.end()
     return len(text)
 
 
-def _skip_char(text: str, i: int) -> int:
-    """Skip a char literal at `i`, or only the quote of a lifetime.
+def _skip(text: str, i: int) -> tuple[int, str] | None:
+    """Skip whatever at `i` is not code punctuation.
 
     Returns:
-        The index after the literal, or after the quote for a lifetime
-        or label, whose name is then read as an identifier.
+        The index after it, and the code it leaves: a word's own text,
+        nothing for a comment or a literal; None when `i` starts code
+        punctuation.
 
     """
-    if text.startswith("\\", i + 1):
-        close = text.find("'", i + 3)
-        return len(text) if close < 0 else close + 1
-    if text.startswith("'", i + 2):
-        return i + 3
-    return i + 1
-
-
-def _skip_ident(text: str, i: int) -> int:
-    """Skip an identifier at `i`, and the raw string it may open.
-
-    Returns:
-        The index after the identifier, or after the raw string when
-        the identifier is `r`, `br` or `cr` followed by `#*"`.
-
-    """
-    end = i + len(_ident_at(text, i))
-    if text[i:end] in {"r", "br", "cr"}:
-        opened = RAW_OPEN.match(text, end)
-        if opened:
-            close = '"' + opened.group(1)
-            found = text.find(close, opened.end())
-            return len(text) if found < 0 else found + len(close)
-    return end
-
-
-def _ident_at(text: str, i: int) -> str:
-    """Read the identifier starting at `i`.
-
-    Returns:
-        Its text, empty when none starts there.
-
-    """
-    found = IDENT.match(text, i)
-    return "" if found is None else found.group(0)
-
-
-def _skip(text: str, i: int) -> int | None:
-    """Skip whatever at `i` is not code: a comment, a literal, a word.
-
-    Returns:
-        The index after it, or None when `i` starts code punctuation.
-
-    """
-    if text.startswith("//", i):
-        close = text.find("\n", i)
-        return len(text) if close < 0 else close
     if text.startswith("/*", i):
-        return _skip_block_comment(text, i)
-    char = text[i]
-    if char == '"':
-        return _skip_string(text, i)
-    if char == "'":
-        return _skip_char(text, i)
-    if char.isalnum() or char == "_":
-        return _skip_ident(text, i)
-    return None
+        return _skip_block_comment(text, i), ""
+    literal = LITERAL.match(text, i)
+    if literal:
+        return literal.end(), ""
+    word = IDENT.match(text, i)
+    return None if word is None else (word.end(), word.group())
 
 
 def _attribute(text: str, i: int) -> tuple[int, str]:
@@ -194,11 +136,8 @@ def _attribute(text: str, i: int) -> tuple[int, str]:
     while i < len(text) and depth:
         skipped = _skip(text, i)
         if skipped is not None:
-            word = _ident_at(text, i)
-            if word and skipped == i + len(word):
-                code.append(word)
-            code.append(" ")
-            i = skipped
+            i, kept = skipped
+            code.append(f"{kept} ")
             continue
         if text[i] == "[":
             depth += 1
@@ -220,16 +159,16 @@ def inner_allows(text: str) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     i = 0
     while i < len(text):
-        opened = INNER.match(text, i) if text[i] == "#" else None
+        opened = INNER.match(text, i)
         if opened:
             end, code = _attribute(text, opened.end())
             if ALLOW.search(code):
-                line = text.count("\n", 0, i) + 1
+                line = text[:i].count("\n") + 1
                 found.append((line, " ".join(text[i:end].split())))
             i = end
             continue
         skipped = _skip(text, i)
-        i = i + 1 if skipped is None else skipped
+        i = i + 1 if skipped is None else skipped[0]
     return found
 
 
@@ -280,7 +219,7 @@ def findings(path: Path) -> list[str]:
     if path.name == MANIFEST:
         return [f"{path}: {key}" for key in manifest_allows(load_toml(raw))]
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode()
     except UnicodeDecodeError:
         msg = "not UTF-8"
         raise UndecodableError(msg) from None
@@ -298,7 +237,7 @@ def group_suppressed(path: Path) -> bool:
     if path.name == MANIFEST:
         return False
     try:
-        text = path.read_bytes().decode("utf-8", errors="replace")
+        text = path.read_bytes().decode(errors="replace")
     except FileNotFoundError:
         return False
     return GROUP.search(text) is not None
@@ -333,9 +272,8 @@ def check(names: list[str]) -> int:
     if blanket:
         writer.finding(
             "",
-            "crate-level suppression of a whole clippy group:"
-            + "".join(f" {name}" for name in blanket),
-            [line.removeprefix("  ") for line in GROUP_MESSAGE],
+            " ".join(["crate-level suppression of a whole clippy group:", *blanket]),
+            GROUP_MESSAGE,
         )
     undecodable = False
     found: list[str] = []
@@ -347,10 +285,5 @@ def check(names: list[str]) -> int:
             undecodable = True
     if found:
         writer.finding("", "suppression clippy's allow_attributes cannot see:", found)
-        head, *rest = REMEDY
-        writer.finding(
-            "",
-            head.removeprefix("lint:rust: "),
-            [line.removeprefix("  ") for line in rest],
-        )
+        writer.finding("", REMEDY, REMEDY_DETAIL)
     return 1 if blanket or undecodable or found else 0

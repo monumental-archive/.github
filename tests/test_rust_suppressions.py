@@ -9,8 +9,6 @@ shape that is or is not a lint table.
 
 import io
 import sys
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -21,6 +19,7 @@ from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:rust"
@@ -85,19 +84,44 @@ def test_expect_and_outer_allow_are_not_this_checks() -> None:
     assert allows(text) == NOTHING
 
 
-def test_text_in_comments_and_literals_is_not_an_attribute() -> None:
-    """Doc comments, block comments, strings, raw strings: none."""
-    text = (
-        "//! #![allow(dead_code)]\n"
-        "// #![allow(dead_code)]\n"
-        "/* outer /* #![allow(x)] */ still #![allow(y)] */\n"
-        'const A: &str = "#![allow(x)] \\" #![allow(y)]";\n'
-        'const B: &str = r#"#![allow(x)] " #![allow(y)]"#;\n'
-        'const C: &[u8] = br"#![allow(x)]";\n'
-        "const D: char = '#';\nconst E: char = '\\'';\n"
-        "fn g<'a>(x: &'a str) -> &'a str { x }\n"
-    )
-    assert allows(text) == NOTHING
+# Text that is not code, each closed exactly where Rust closes it: the
+# allow written right after it is found, at its line, and nothing in it.
+DECOYS = [
+    "//! #![allow(dead_code)]\n",
+    "// #![allow(dead_code)]\n",
+    "/* outer /* #![allow(x)] */ still #![allow(y)] */",
+    "/* ends where its close does *//",
+    '"#![allow(x)] \\" #![allow(y)]"',
+    '"a\\\\"',
+    '"two\nlines #![allow(x)]"',
+    'r"#![allow(x)]"',
+    'r#"#![allow(x)] " #![allow(y)]"#',
+    'br"#![allow(x)]"',
+    'cr##"#![allow(x)] "# #![allow(y)]"##',
+    "'#'",
+    "'\"'",
+    "'\\''",
+    "'\\\\'",
+    "'\\u{1F600}'",
+    "b'\"'",
+    "fn g<'a>(x: &'a str) -> &'a str { x }",
+    "'outer: loop {}",
+    "let é = 1;\n",
+]
+
+
+@pytest.mark.parametrize("decoy", DECOYS)
+def test_text_in_comments_and_literals_is_not_an_attribute(decoy: str) -> None:
+    """Comments, strings, raw strings, chars, lifetimes, Unicode words."""
+    want: Found = [(decoy.count("\n") + 1, "#![allow(z)]")]
+    assert want == allows(f"{decoy}#![allow(z)]")
+
+
+def test_brackets_inside_an_attribute_are_its_own() -> None:
+    """The attribute ends at the `]` that closes its own `[`."""
+    text = "#![cfg_attr(any(), allow(x), x = [[1], [2]])]\nfn f() {}\n"
+    want: Found = [(1, "#![cfg_attr(any(), allow(x), x = [[1], [2]])]")]
+    assert want == allows(text)
 
 
 def test_allow_inside_an_attributes_own_literal_is_not_an_allow() -> None:
@@ -118,7 +142,16 @@ def test_a_raw_identifier_is_not_a_raw_string() -> None:
     assert want == allows(text)
 
 
-@pytest.mark.parametrize("text", ["/* open", '"open', "'\\", 'r#"open', "#![allow(x"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/* open #![allow(x)]",
+        '"open #![allow(x)]',
+        "'\\",
+        'r#"open " #![allow(x)]',
+        "#![allow(x",
+    ],
+)
 def test_unterminated_input_ends_the_scan(text: str) -> None:
     """An unclosed comment, string, char or attribute ends cleanly."""
     want: Found = [(1, "#![allow(x")]
@@ -127,12 +160,17 @@ def test_unterminated_input_ends_the_scan(text: str) -> None:
 
 # Every `allow` level in every lint table, nothing else.
 def test_every_table_and_both_forms_are_found() -> None:
-    """`[lints.*]` and `[workspace.lints.*]`, string and table form."""
+    """`[lints.*]` and `[workspace.lints.*]`, string and table form.
+
+    `workspace = true` comes first in `[lints]`, and the tool tables
+    after it are still read.
+    """
     manifest = decoded.load_toml(
-        '[lints.rust]\ndead_code = "allow"\nunused = "warn"\n'
-        '[lints.rustdoc]\nbroken = { level = "allow" }\n'
-        '[workspace.lints.clippy]\nx = { level = "allow", priority = 1 }\n'
-        'y = { level = "deny" }\n'
+        b"[lints]\nworkspace = true\n"
+        b'[lints.rust]\ndead_code = "allow"\nunused = "warn"\n'
+        b'[lints.rustdoc]\nbroken = { level = "allow" }\n'
+        b'[workspace.lints.clippy]\nx = { level = "allow", priority = 1 }\n'
+        b'y = { level = "deny" }\n'
     )
     want = [
         '[lints.rust] dead_code = "allow"',
@@ -152,144 +190,161 @@ def test_every_table_and_both_forms_are_found() -> None:
 )
 def test_shapes_that_are_no_lint_table_are_passed_over(text: str) -> None:
     """`workspace = true`, a scalar workspace, no lints at all."""
-    assert rsup.manifest_allows(decoded.load_toml(text)) == NO_KEYS
+    assert rsup.manifest_allows(decoded.load_toml(text.encode())) == NO_KEYS
 
 
 # The whole-group grep, moved here from the task body.
-def test_a_group_suppression_is_found_on_its_own_line() -> None:
+def test_a_group_suppression_is_found_on_its_own_line(tmp_path: Path) -> None:
     """Allow and expect of a group; a lint named after one is not."""
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        cases = {
-            "allow.rs": ("  #![allow(clippy::pedantic)]\n", True),
-            "expect.rs": (
-                '#![expect(dead_code, clippy::all, reason = "x")]\n',
-                True,
-            ),
-            "lint.rs": ("#![expect(clippy::cargo_common_metadata)]\n", False),
-            "split.rs": ("#![allow(x,\n  clippy::pedantic)]\n", False),
-        }
-        for name, (text, want) in cases.items():
-            (root / name).write_text(text)
-            assert want == rsup.group_suppressed(root / name)
-        assert not rsup.group_suppressed(root / "Cargo.toml")
-        assert not rsup.group_suppressed(root / "gone.rs")
+    cases = {
+        "allow.rs": (b"  #![allow(clippy::pedantic)]\n", True),
+        "expect.rs": (b'#![expect(dead_code, clippy::all, reason = "x")]\n', True),
+        "lint.rs": (b"#![expect(clippy::cargo_common_metadata)]\n", False),
+        "split.rs": (b"#![allow(x,\n  clippy::pedantic)]\n", False),
+        "latin.rs": (b"// \xe9\n#![allow(clippy::all)]\n", True),
+    }
+    for name, (raw, want) in cases.items():
+        (tmp_path / name).write_bytes(raw)
+        assert want == rsup.group_suppressed(tmp_path / name)
+    (tmp_path / "Cargo.toml").write_text("#![allow(clippy::all)]\n")
+    assert not rsup.group_suppressed(tmp_path / "Cargo.toml")
+    assert not rsup.group_suppressed(tmp_path / "gone.rs")
 
 
 # The command: paths on stdin, findings and remedy on stderr.
 @fixture
-def listed(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path, str], None]:
-    """Stand each row in a tree as the task does, the files named on stdin.
+def listed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Callable[[dict[str, bytes], str], int]:
+    """Plant files in the row's tree and run the command on a listing.
 
     Returns:
-        A function that steps into `root` with `names` on stdin.
+        A function that plants `files`, names `names` on stdin, and
+        runs `main`, giving its status.
 
     """
 
-    def stand(root: Path, names: str) -> None:
-        monkeypatch.setenv("MISE_TASK_NAME", TASK)
-        monkeypatch.chdir(root)
+    def run(files: dict[str, bytes], names: str) -> int:
+        for name, raw in files.items():
+            (tmp_path / name).write_bytes(raw)
+        monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(sys, "stdin", io.StringIO(names))
+        return rsup.main([])
 
-    return stand
+    return run
+
+
+REMEDY = (
+    "lint:rust: a suppression clippy cannot see is not the org's exception"
+    " mechanism\n"
+    "  suppress one lint at the narrowest scope instead, with a reason:\n"
+    '    #[expect(the_lint, reason = "why this code is right as written")]\n'
+    '    #![expect(the_lint, reason = "…")] where a whole module needs it\n'
+    "  an expect fails once it stops being needed; an allow rots silently\n"
+)
+GROUP_REMEDY = (
+    "  a group allow silences every level this task sets and the gate still"
+    " goes green\n"
+    "  suppress one lint at the narrowest scope instead, with a reason:\n"
+    '    #[expect(clippy::the_lint, reason = "why this code is right as'
+    ' written")]\n'
+    "  an expect fails once it stops being needed; an allow rots silently\n"
+)
 
 
 def test_findings_name_each_file_and_the_remedy(
-    capfd: pytest.CaptureFixture[str], listed: Callable[[Path, str], None]
+    capfd: pytest.CaptureFixture[str],
+    listed: Callable[[dict[str, bytes], str], int],
 ) -> None:
-    """Both kinds reported together; exit 1."""
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "Cargo.toml").write_text('[lints.rust]\nx = "allow"\n')
-        (root / "lib.rs").write_text("\n#![allow(y)]\n")
-        listed(root, "Cargo.toml\0\0lib.rs\0gone.rs\0")
-        status = rsup.main([])
-        out, err = capfd.readouterr()
-    assert status == 1
-    assert not out
-    assert (
+    """Both kinds reported together, a missing path passed over; exit 1."""
+    files = {
+        "Cargo.toml": b'[lints.rust]\nx = "allow"\n',
+        "lib.rs": b"\n#![allow(y)]\n",
+    }
+    status = listed(files, "Cargo.toml\0\0lib.rs\0gone.rs\0")
+    assert (status, *capfd.readouterr()) == (
+        1,
+        "",
         "lint:rust: suppression clippy's allow_attributes cannot see:\n"
         '  Cargo.toml: [lints.rust] x = "allow"\n'
-        "  lib.rs:2: #![allow(y)]\n" + "".join(f"{line}\n" for line in rsup.REMEDY)
-    ) == err
+        "  lib.rs:2: #![allow(y)]\n" + REMEDY,
+    )
 
 
 def test_a_group_suppression_does_not_hide_the_per_item_ones(
-    capfd: pytest.CaptureFixture[str], listed: Callable[[Path, str], None]
+    capfd: pytest.CaptureFixture[str],
+    listed: Callable[[dict[str, bytes], str], int],
 ) -> None:
-    """A crate-level group expect and a per-item allow: both said (#2500)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "lib.rs").write_text('#![expect(clippy::pedantic, reason = "x")]\n')
-        (root / "item.rs").write_text("#![allow(y)]\n")
-        listed(root, "lib.rs\0item.rs\0")
-        status = rsup.main([])
-        err = capfd.readouterr().err
-    assert status == 1
-    assert "crate-level suppression of a whole clippy group: lib.rs\n" in err
-    assert "suppression clippy's allow_attributes cannot see:\n" in err
-    assert "  item.rs:1: #![allow(y)]\n" in err
+    """Every group suppression named on one line, then the rest (#2500)."""
+    files = {
+        "lib.rs": b'#![expect(clippy::pedantic, reason = "x")]\n',
+        "main.rs": b"#![allow(clippy::all)]\n",
+        "item.rs": b"#![allow(y)]\n",
+    }
+    status = listed(files, "lib.rs\0main.rs\0item.rs\0")
+    assert (status, *capfd.readouterr()) == (
+        1,
+        "",
+        "lint:rust: crate-level suppression of a whole clippy group:"
+        " lib.rs main.rs\n"
+        + GROUP_REMEDY
+        + "lint:rust: suppression clippy's allow_attributes cannot see:\n"
+        "  main.rs:1: #![allow(clippy::all)]\n"
+        "  item.rs:1: #![allow(y)]\n" + REMEDY,
+    )
 
 
 def test_an_undecodable_file_does_not_hide_the_next(
-    capfd: pytest.CaptureFixture[str], listed: Callable[[Path, str], None]
+    capfd: pytest.CaptureFixture[str],
+    listed: Callable[[dict[str, bytes], str], int],
 ) -> None:
-    """A source that is not UTF-8 is refused; the one after is judged."""
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "bad.rs").write_bytes(b"\xff\n")
-        (root / "lib.rs").write_text("#![allow(y)]\n")
-        listed(root, "bad.rs\0lib.rs\0")
-        status = rsup.main([])
-        err = capfd.readouterr().err
-    assert status == 1
-    assert "lint:rust: bad.rs: not UTF-8\n" in err
-    assert "  lib.rs:1: #![allow(y)]\n" in err
+    """A source that is not UTF-8 is refused by name; the next is judged."""
+    status = listed(
+        {"bad.rs": b"\xff\n", "lib.rs": b"#![allow(y)]\n"}, "bad.rs\0lib.rs\0"
+    )
+    assert (status, *capfd.readouterr()) == (
+        1,
+        "",
+        "lint:rust: bad.rs: not UTF-8\n"
+        "lint:rust: suppression clippy's allow_attributes cannot see:\n"
+        "  lib.rs:1: #![allow(y)]\n" + REMEDY,
+    )
+
+
+def test_a_manifest_that_is_not_toml_is_refused_in_the_readers_words(
+    capfd: pytest.CaptureFixture[str],
+    listed: Callable[[dict[str, bytes], str], int],
+) -> None:
+    """The loader's own reason, after the manifest's name."""
+    status = listed({"Cargo.toml": b"[lints\n"}, "Cargo.toml\0")
+    out, err = capfd.readouterr()
+    with pytest.raises(decoded.UndecodableError) as refused:
+        decoded.load_toml(b"[lints\n")
+    assert (status, out, err) == (1, "", f"lint:rust: Cargo.toml: {refused.value}\n")
 
 
 def test_clean_input_prints_nothing(
-    capfd: pytest.CaptureFixture[str], listed: Callable[[Path, str], None]
+    capfd: pytest.CaptureFixture[str],
+    listed: Callable[[dict[str, bytes], str], int],
 ) -> None:
     """No finding: exit 0, silent."""
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "lib.rs").write_text('#![expect(y, reason = "z")]\n')
-        listed(root, "lib.rs\0")
-        status = rsup.main([])
-        out, err = capfd.readouterr()
-    assert (status, out, err) == (0, "", "")
+    status = listed({"lib.rs": b'#![expect(y, reason = "z")]\n'}, "lib.rs\0")
+    assert (status, *capfd.readouterr()) == (0, "", "")
 
 
-@pytest.mark.parametrize(
-    ("name", "raw"), [("Cargo.toml", b"[lints\n"), ("lib.rs", b"\xff\n")]
-)
-def test_undecodable_files_are_refused_by_name(
-    name: str,
-    raw: bytes,
-    capfd: pytest.CaptureFixture[str],
-    listed: Callable[[Path, str], None],
+def test_the_help_says_what_the_command_does(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A manifest that is not TOML, a source that is not UTF-8."""
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / name).write_bytes(raw)
-        listed(Path(tmp), f"{name}\0")
-        status = rsup.main([])
-        _out, err = capfd.readouterr()
-        assert status == 1
-        assert err.startswith(f"lint:rust: {name}: ")
-
-
-def test_main_in_process(capfd: pytest.CaptureFixture[str]) -> None:
-    """`main` read in-process, so its own lines are measured."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "lib.rs"
-        path.write_text("#![allow(y)]\n")
-        stdin = sys.stdin
-        sys.stdin = io.StringIO(f"{path}\0")
-        try:
-            status = rsup.main([])
-            err = capfd.readouterr().err
-        finally:
-            sys.stdin = stdin
-    assert status == 1
-    assert f"  {path}:1: #![allow(y)]\n" in err
+    """--help, from the argv it is handed: the usage, then the one line."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        rsup.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt rust-suppressions [-h]",
+        "",
+        "Check every path on stdin and report what clippy cannot see",
+    ]

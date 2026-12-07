@@ -13,22 +13,21 @@ refusing row asserts its message, not only its status (#650).
 
 import os
 import subprocess
-import tempfile
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import rust_workspaces, tracked
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+
+    from tests import support
 
 # The manifests the planted tree tracks, each asked for its root.
 ASKED = 3
-
-GIT = support.tool("git")
 
 # The planted tree: a root workspace with one member, a fuzz crate that
 # is its own workspace, and a vendored crate nobody may ask about.
@@ -44,7 +43,8 @@ FILES = {
 # Paths are spelled through STUB_TOP, a symlink to the tree.
 CARGO = """\
 #!/usr/bin/env bash
-[[ $1 == locate-project && $3 == --manifest-path ]] || exit 1
+want="locate-project --workspace --manifest-path --message-format plain 6"
+[[ "$1 $2 $3 $5 $6 $#" == "$want" ]] || exit 1
 printf '%s\\n' "$4" >> "${STUB_LOG}"
 case "${STUB_MODE:-}:$4" in
   fail:fuzz/Cargo.toml)
@@ -83,12 +83,12 @@ class Planted:
         bindir = self.base / "bin"
         bindir.mkdir()
         self.cargo = bindir / "cargo"
-        self.cargo.write_text(CARGO, encoding="utf-8")
+        self.cargo.write_text(CARGO)
         self.cargo.chmod(0o755)
         (self.base / "link").symlink_to(self.tree)
         for name, text in FILES.items():
             (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.tree / name).write_text(text, encoding="utf-8")
+            (self.tree / name).write_text(text)
         self.env = self.make_env(
             self.base / "home",
             MISE_TASK_NAME="lint:rust",
@@ -98,9 +98,9 @@ class Planted:
             STUB_OUTSIDE=str(self.outside),
             STUB_TOP=str(self.base / "link"),
         )
-        subprocess.run([GIT, "init", "-q"], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)
         subprocess.run(
-            [GIT, "add", "--", *FILES], cwd=self.tree, env=self.env, check=True
+            ["git", "add", "--", *FILES], cwd=self.tree, env=self.env, check=True
         )
         self.env["PATH"] = f"{bindir}:{self.env.get('PATH', '')}"
 
@@ -113,17 +113,16 @@ class Planted:
         """
         if not self.log.exists():
             return []
-        return self.log.read_text(encoding="utf-8").splitlines()
+        return self.log.read_text().splitlines()
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, cwd: Path | None = None) -> None:
         """Stand in the tree (or `cwd`), under the planted environment."""
-        monkeypatch.setattr(rust_workspaces, "CARGO", str(self.cargo))
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(cwd or self.tree)
 
 
-# roots(): the distinct workspaces, the top one first.
+# resolved(): the distinct workspaces, the top one first.
 def test_two_roots_top_first_vendor_never_asked(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
@@ -229,36 +228,21 @@ BUILT_AS_HOLDS_THE_FLAGS_AND_PUTS_THEM_BACK_ROWS: list[tuple[dict[str, str], str
 ]
 
 
-class Fuzzing:
-    """A cargo-fuzz root is built with `--cfg fuzzing`, by its marker (#2093)."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.tmp = tmp_path
-
-    def manifest(self, text: str) -> str:
-        """Write a root manifest in a scratch directory.
-
-        Returns:
-            Its path.
-
-        """
-        with tempfile.NamedTemporaryFile(
-            "w", dir=self.tmp, suffix=".toml", delete=False, encoding="utf-8"
-        ) as written:
-            written.write(text)
-        return written.name
-
-
 @fixture
-def fuzzing_state(tmp_path: Path) -> Fuzzing:
-    """Give each row its own Fuzzing.
+def manifest(tmp_path: Path) -> Callable[[str], str]:
+    """Give each row a writer of a root manifest in its own directory.
 
     Returns:
-        The row's Fuzzing.
+        The writer: it writes the text and answers the manifest's path.
 
     """
-    return Fuzzing(tmp_path)
+
+    def write(text: str) -> str:
+        path = tmp_path / "Cargo.toml"
+        path.write_text(text)
+        return str(path)
+
+    return write
 
 
 @pytest.mark.parametrize(
@@ -275,17 +259,17 @@ def fuzzing_state(tmp_path: Path) -> Fuzzing:
     ],
 )
 def test_only_a_true_cargo_fuzz_in_package_metadata_is_the_marker(
-    *, fuzzing_state: Fuzzing, text: str, want: bool
+    *, manifest: Callable[[str], str], text: str, want: bool
 ) -> None:
     """Every other shape of the manifest is not a cargo-fuzz crate."""
-    assert want == rust_workspaces.fuzzing(fuzzing_state.manifest(text))
+    assert want == rust_workspaces.fuzzing(manifest(text))
 
 
 def test_the_cfg_is_appended_to_the_variable_cargo_reads(
-    fuzzing_state: Fuzzing,
+    manifest: Callable[[str], str],
 ) -> None:
     """RUSTFLAGS, or the encoded variable whenever it is set at all."""
-    marked = fuzzing_state.manifest("[package]\nmetadata = { cargo-fuzz = true }\n")
+    marked = manifest("[package]\nmetadata = { cargo-fuzz = true }\n")
     encoded = "CARGO_ENCODED_RUSTFLAGS"
     for environ, want in (
         ({}, {"RUSTFLAGS": "--cfg fuzzing"}),
@@ -300,9 +284,9 @@ def test_the_cfg_is_appended_to_the_variable_cargo_reads(
         assert want == rust_workspaces.rustflags(marked, environ)
 
 
-def test_an_unmarked_root_adds_nothing(fuzzing_state: Fuzzing) -> None:
+def test_an_unmarked_root_adds_nothing(manifest: Callable[[str], str]) -> None:
     """No marker: no variable is named, whatever is already set."""
-    plain = fuzzing_state.manifest("[workspace]\n")
+    plain = manifest("[workspace]\n")
     nothing: dict[str, str] = {}
     added = rust_workspaces.rustflags(plain, {"RUSTFLAGS": "-Cx"})
     assert nothing == added
@@ -312,13 +296,13 @@ def test_an_unmarked_root_adds_nothing(fuzzing_state: Fuzzing) -> None:
     ("before", "inside"), BUILT_AS_HOLDS_THE_FLAGS_AND_PUTS_THEM_BACK_ROWS
 )
 def test_built_as_holds_the_flags_and_puts_them_back(
-    fuzzing_state: Fuzzing,
+    manifest: Callable[[str], str],
     before: dict[str, str],
     inside: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Set inside, restored after: a value kept, an absent one removed."""
-    marked = fuzzing_state.manifest("[package]\nmetadata = { cargo-fuzz = true }\n")
+    marked = manifest("[package]\nmetadata = { cargo-fuzz = true }\n")
     for name in list(os.environ):
         monkeypatch.delenv(name)
     for name, value in before.items():
@@ -329,10 +313,10 @@ def test_built_as_holds_the_flags_and_puts_them_back(
 
 
 def test_built_as_restores_after_a_raise(
-    fuzzing_state: Fuzzing, monkeypatch: pytest.MonkeyPatch
+    manifest: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An exception inside still puts the environment back."""
-    marked = fuzzing_state.manifest("[package]\nmetadata = { cargo-fuzz = true }\n")
+    marked = manifest("[package]\nmetadata = { cargo-fuzz = true }\n")
     empty: dict[str, str] = {}
     for name in list(os.environ):
         monkeypatch.delenv(name)

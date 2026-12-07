@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, rust_workspaces
+from belt import decoded
 from belt import workspace_inherit as wi
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -528,7 +528,6 @@ class TwoRoots:
         """Stand in the tracked tree as the task does, the stub cargo answering."""
         self.track()
         monkeypatch.setattr(wi, "CARGO", str(self.cargo))
-        monkeypatch.setattr(rust_workspaces, "CARGO", str(self.cargo))
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)

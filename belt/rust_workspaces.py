@@ -6,16 +6,14 @@ tracked crate that is its own workspace (a cargo-fuzz crate) was never
 formatted or linted. This is the one answer to "which workspaces are in
 this tree", and every task that runs cargo loops over it.
 
-- `roots()`: each tracked manifest outside `vendor/` (belt/selections.py's
-  `cargo-manifests`, #1986, #2295), resolved with
-  `cargo locate-project --workspace`, as the distinct workspace roots
-  relative to `git rev-parse --show-toplevel`.
-  Both sides are resolved physically, so `/tmp` and `/private/tmp`
-  agree. The root `Cargo.toml` comes first when there is one, the rest
-  sorted.
-- `resolved()`: the same list, or None having said why, for a Python
-  helper that loops over the roots (lint:msrv, #2011; lint:deny,
-  audit:deny and lint:workspace-inherit).
+- `resolved()`: each tracked manifest outside `vendor/`
+  (belt/selections.py's `cargo-manifests`, #1986, #2295), resolved
+  with `cargo locate-project --workspace`, as the distinct workspace
+  roots relative to `git rev-parse --show-toplevel`, or None having
+  said why, for each helper that loops over the roots (lint:msrv,
+  #2011; lint:deny, audit:deny and lint:workspace-inherit). Both sides
+  are resolved physically, so `/tmp` and `/private/tmp` agree. The
+  root `Cargo.toml` comes first when there is one, the rest sorted.
 - `built_as(root)`: the environment one root's cargo calls run in, held
   for the calls inside it (#2093). A cargo-fuzz workspace (its root
   manifest carries `[package.metadata] cargo-fuzz = true`, the marker
@@ -40,7 +38,6 @@ stdlib only.
 
 import contextlib
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -50,9 +47,6 @@ from belt import findings as writer
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
-
-CARGO = shutil.which("cargo") or "cargo"
-GIT = shutil.which("git") or "git"
 
 # The tracked manifests a workspace can be rooted at: every Cargo.toml
 # outside a vendored tree, which is upstream's code (config.toml's
@@ -71,10 +65,6 @@ ENCODED = "CARGO_ENCODED_RUSTFLAGS"
 SEPARATOR = "\x1f"
 
 
-class UnresolvedError(Exception):
-    """A manifest's workspace could not be named; the findings say why."""
-
-
 def toplevel() -> Path:
     """Name the working tree's top, resolved physically.
 
@@ -86,9 +76,8 @@ def toplevel() -> Path:
 
     """
     done = subprocess.run(
-        [GIT, "rev-parse", "--show-toplevel"],
+        ["git", "rev-parse", "--show-toplevel"],
         capture_output=True,
-        check=False,
         text=True,
     )
     if done.returncode != 0:
@@ -110,7 +99,7 @@ def locate(manifest: str) -> Path | None:
     """
     done = subprocess.run(
         [
-            CARGO,
+            "cargo",
             "locate-project",
             "--workspace",
             "--manifest-path",
@@ -119,7 +108,6 @@ def locate(manifest: str) -> Path | None:
             "plain",
         ],
         capture_output=True,
-        check=False,
         text=True,
     )
     if done.returncode != 0:
@@ -140,60 +128,52 @@ def ordered(found: set[str]) -> list[str]:
     return [TOP_MANIFEST, *rest] if TOP_MANIFEST in found else rest
 
 
-def roots() -> list[str]:
-    """Derive the distinct workspace roots of the tracked manifests.
+def placed(manifest: str, known: set[Path], top: Path) -> str | None:
+    """Name one manifest's workspace root, if it is one of the tree's.
 
     Returns:
-        The roots, relative to the tree's top.
+        The root, relative to `top`; None after the finding that says
+        cargo refused, or that the root is outside the tree.
 
-    Raises:
-        UnresolvedError: a manifest's root could not be named in the
-            tree; every such manifest has had its finding.
+    """
+    root = locate(manifest)
+    if root is None:
+        return None
+    if root not in known:
+        writer.finding(
+            "",
+            f"{manifest} belongs to a workspace outside this tree: {root}",
+            [REMEDY],
+        )
+        return None
+    return root.relative_to(top).as_posix()
+
+
+def resolved() -> list[str] | None:
+    """Derive the distinct workspace roots of the tracked manifests.
+
+    Every manifest is asked, so each one that cannot be placed has its
+    finding.
+
+    Returns:
+        The roots, relative to the tree's top, in `ordered`'s order;
+        None when a manifest's workspace is not in the tree (its
+        findings already said).
 
     """
     top = toplevel()
     manifests = selections.selected("cargo-manifests")
-    known = {Path(m).resolve(): m for m in manifests}
-    found: set[str] = set()
-    unresolved = False
-    for manifest in manifests:
-        root = locate(manifest)
-        if root is None:
-            unresolved = True
-            continue
-        if root not in known:
-            writer.finding(
-                "",
-                f"{manifest} belongs to a workspace outside this tree: {root}",
-                [REMEDY],
-            )
-            unresolved = True
-            continue
-        found.add(root.relative_to(top).as_posix())
-    if unresolved:
-        msg = "a manifest's workspace is not in this tree"
-        raise UnresolvedError(msg)
-    return ordered(found)
-
-
-def resolved() -> list[str] | None:
-    """Derive the roots, or say why not, for a caller that loops over them.
-
-    Returns:
-        The roots, as `roots` gives them; None when a manifest's
-        workspace is not in the tree (its findings already said).
-
-    """
-    try:
-        return roots()
-    except UnresolvedError:
+    known = {Path(m).resolve() for m in manifests}
+    roots = [placed(manifest, known, top) for manifest in manifests]
+    if None in roots:
         return None
+    return ordered({root for root in roots if root is not None})
 
 
 def fuzzing(root: str) -> bool:
     """Say whether a workspace is a cargo-fuzz crate, by its own marker.
 
-    `root` is one of `roots()`'s answers, so a manifest the tree tracks
+    `root` is one of `resolved()`'s answers, so a manifest the tree tracks
     (#1986). The marker is the tool's own statement, never the
     directory's name: cargo-fuzz takes `--fuzz-dir`.
 
@@ -224,11 +204,9 @@ def rustflags(root: str, environ: Mapping[str, str]) -> dict[str, str]:
     """
     if not fuzzing(root):
         return {}
-    if ENCODED in environ:
-        had = environ[ENCODED]
-        return {ENCODED: SEPARATOR.join([*([had] if had else []), *FUZZ_CFG])}
-    had = environ.get(PLAIN, "")
-    return {PLAIN: " ".join([*([had] if had else []), *FUZZ_CFG])}
+    name, separator = (ENCODED, SEPARATOR) if ENCODED in environ else (PLAIN, " ")
+    had = environ.get(name)
+    return {name: separator.join([*([had] if had else []), *FUZZ_CFG])}
 
 
 @contextlib.contextmanager

@@ -32,6 +32,7 @@ import re
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -79,11 +80,11 @@ CONF = (
 )
 
 
-def clippy_pass(argv: Sequence[str]) -> tuple[int, str]:
+def clippy_pass(argv: Sequence[str]) -> tuple[int, list[str]]:
     """Run one clippy pass, its output on stdout as it comes and kept.
 
     Returns:
-        clippy's status and everything it printed.
+        clippy's status and every line it printed, either stream.
 
     """
     kept: list[str] = []
@@ -96,7 +97,7 @@ def clippy_pass(argv: Sequence[str]) -> tuple[int, str]:
                 sys.stdout.write(line)
                 sys.stdout.flush()
                 kept.append(line)
-    return proc.returncode, "".join(kept)
+    return proc.returncode, kept
 
 
 def local_config() -> list[str]:
@@ -134,7 +135,7 @@ def local_config() -> list[str]:
     return tracked.tracked(*spec)
 
 
-def rustfmt_skips(sources: list[str]) -> str:
+def rustfmt_skips(sources: list[str]) -> list[str]:
     """Find formatting suppressions with no written decision.
 
     Held to the same standard as clippy's — except that rustfmt's
@@ -144,23 +145,23 @@ def rustfmt_skips(sources: list[str]) -> str:
     `lint:capability-boundary` already uses.
 
     Returns:
-        ` <file>(whole-file)` or ` <file>(no marker)` for each.
+        `<file>(whole-file)` or `<file>(no marker)` for each.
 
     """
-    skips = ""
+    skips: list[str] = []
     for name in sources:
         try:
             text = Path(name).read_bytes()
         except OSError:
             continue
         if WHOLE_FILE.search(text):
-            skips += f" {name}(whole-file)"
+            skips.append(f"{name}(whole-file)")
         elif NARROW.search(text) and b"rustfmt-skip:" not in text:
-            skips += f" {name}(no marker)"
+            skips.append(f"{name}(no marker)")
     return skips
 
 
-def format_check(cargo: str, root: str) -> int:
+def format_check(root: str) -> int:
     """Check one workspace is formatted as the org formats it.
 
     `cargo fmt` rather than a tracked-file list — the lint:go deviation
@@ -177,7 +178,7 @@ def format_check(cargo: str, root: str) -> int:
     """
     done = subprocess.run(
         [
-            cargo,
+            "cargo",
             "fmt",
             "--all",
             "--check",
@@ -291,7 +292,7 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> int:
     if skips:
         findings.finding(
             "",
-            f"formatting suppressed without a written decision:{skips}",
+            f"formatting suppressed without a written decision:{joined(skips)}",
             [
                 "#![rustfmt::skip] exempts an entire file — never allowed",
                 (
@@ -313,22 +314,22 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> int:
     return rust_suppressions.check([*manifests, *sources]) or status
 
 
+@dataclass
 class Population:
-    """What one lint:rust run linted, and what it left to another task."""
+    """What one lint:rust run linted, and what it left to another task.
 
-    def __init__(self) -> None:
-        """Start empty."""
-        self.linted: list[str] = []
-        self.red: list[str] = []
-        self.excluded: list[str] = []
-        self.extensions: list[str] = []
-        self.status = 0
-        self.output = ""
+    `status` is the last red pass's; `output` every pass's lines.
+    """
+
+    linted: list[str] = field(default_factory=list)
+    red: list[str] = field(default_factory=list)
+    excluded: list[str] = field(default_factory=list)
+    extensions: list[str] = field(default_factory=list)
+    status: int = 0
+    output: list[str] = field(default_factory=list)
 
 
-def lint_members(
-    cargo: str, root: str, crates: list[Crate], flags: list[str]
-) -> Population:
+def lint_members(root: str, crates: list[Crate], flags: list[str]) -> Population:
     """Lint every member as its own package, past a red one (#726).
 
     Under `-D warnings` a finding IS a compile error, so a red crate
@@ -372,7 +373,7 @@ def lint_members(
             continue
         seen.linted.append(name)
         status, said = clippy_pass([
-            cargo,
+            "cargo",
             "clippy",
             "-p",
             crate.spec,
@@ -417,7 +418,7 @@ def verdict(seen: Population, root: str) -> int:
     # crate gets its own pass (measured, both). Each finding below reads
     # the passes' output alone, so each is said (#2500).
     status = 0
-    if "does not contain this feature" in seen.output:
+    if any("does not contain this feature" in line for line in seen.output):
         findings.finding(
             root,
             "CLIPPY_FEATURES names a feature some crate in this workspace lacks",
@@ -440,7 +441,7 @@ def verdict(seen: Population, root: str) -> int:
     # exclusions a stale name fails closed anyway, but the run must say
     # WHY rather than leave a maintainer reading a contradiction that
     # looks like a false positive.
-    if UNKNOWN_LINT.search(seen.output):
+    if any(UNKNOWN_LINT.search(line) for line in seen.output):
         findings.finding(
             root,
             (
@@ -541,12 +542,12 @@ def lint_root(
     # the pinned toolchain. `cargo fetch --locked` first, the lint:deny
     # precedent — fetching pinned inputs is the same category as fetching
     # the toolchain.
-    fetched = run([cargo, "fetch", "--locked", "--manifest-path", root])
+    fetched = run(["cargo", "fetch", "--locked", "--manifest-path", root])
     # rustfmt reads the sources and not the graph (measured: `cargo fmt
     # --check` shows its diff where `cargo fetch` cannot resolve a
     # dependency), and clippy reads no verdict of rustfmt's: a failed
     # fetch or a red format leaves the other said (#2500).
-    formatted = format_check(cargo, root) if has(installed, "rustfmt") else 0
+    formatted = format_check(root) if has(installed, "rustfmt") else 0
     if fetched != 0:
         return fetched, []
     if not has(installed, "clippy"):
@@ -562,16 +563,12 @@ def lint_root(
             root, "a Cargo.toml is tracked but cargo metadata names no workspace member"
         )
         return 1, []
-    seen = lint_members(cargo, root, listed, flags)
+    seen = lint_members(root, listed, flags)
     return verdict(seen, root) or formatted, seen.red
 
 
 def fix_extensions(
-    cargo: str,
-    root: str,
-    pairs: list[tuple[Crate, int]],
-    majors: list[int],
-    flags: list[str],
+    root: str, pairs: list[tuple[Crate, int]], majors: list[int], flags: list[str]
 ) -> int:
     """Fix each pgrx extension at its own highest major.
 
@@ -595,7 +592,7 @@ def fix_extensions(
         status = at_major(
             str(major),
             [
-                cargo,
+                "cargo",
                 "clippy",
                 "--fix",
                 "--allow-dirty",
@@ -684,7 +681,7 @@ def fix_root(cargo: str, root: str, flags: list[str]) -> int:
     # from "could not run" (#2496).
     status = fix_passes(cargo, root, flags)
     formatted = run([
-        cargo,
+        "cargo",
         "fmt",
         "--all",
         "--manifest-path",
@@ -705,7 +702,7 @@ def fix_passes(cargo: str, root: str, flags: list[str]) -> int:
         The first failing step's status, else the passes'.
 
     """
-    status = run([cargo, "fetch", "--locked", "--manifest-path", root])
+    status = run(["cargo", "fetch", "--locked", "--manifest-path", root])
     if status != 0:
         return status
     # Same derivation as the gate leg, for the same reason: this leg's
@@ -716,11 +713,10 @@ def fix_passes(cargo: str, root: str, flags: list[str]) -> int:
     except cargo_workspace.WorkspaceError as failed:
         return failed.status
     pairs, majors = pgrx_pairs(found)
-    return fix_workspace(cargo, root, found, pairs, (majors, flags))
+    return fix_workspace(root, found, pairs, (majors, flags))
 
 
 def fix_workspace(
-    cargo: str,
     root: str,
     crates: list[Crate],
     pairs: list[tuple[Crate, int]],
@@ -764,7 +760,7 @@ def fix_workspace(
     for crate, _ in pairs:
         excludes += ["--exclude", crate.name]
     status = run([
-        cargo,
+        "cargo",
         "clippy",
         "--fix",
         "--allow-dirty",
@@ -781,7 +777,7 @@ def fix_workspace(
         return status
     print(f"fix:rust: {root}:{joined(fixing) or ' none'} rewritten where clippy could")
     if pairs:
-        status = fix_extensions(cargo, root, pairs, majors, flags)
+        status = fix_extensions(root, pairs, majors, flags)
         if status != 0:
             return status
     if excluded:
@@ -808,5 +804,8 @@ def main(argv: list[str]) -> int:
     modes = parser.add_subparsers(dest="mode", required=True)
     modes.add_parser("lint", help="clippy and rustfmt, read-only")
     modes.add_parser("fix", help="clippy and rustfmt, writing")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     return lint() if args.mode == "lint" else fix()

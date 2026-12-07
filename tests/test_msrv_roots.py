@@ -26,7 +26,7 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt import gate_surface, msrv_lint, rust_workspaces
+from belt import gate_surface, msrv_lint
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -168,7 +168,6 @@ class TwoRoots:
             monkeypatch.setenv(name, value)
         monkeypatch.setattr(gate_surface, "surface", no_extension)
         # cargo as the helpers resolved it at import, before PATH had the stub.
-        monkeypatch.setattr(rust_workspaces, "CARGO", str(self.bins / "cargo"))
         capfd.readouterr()
         status = msrv_lint.main([])
         out, err = capfd.readouterr()

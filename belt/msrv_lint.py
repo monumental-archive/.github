@@ -74,7 +74,7 @@ def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
 
     """
     if each.major is None:
-        own, major = features(), ""
+        own, major = features(), None
     else:
         own = ["--no-default-features", "--features", f"pg{each.major}"]
         major = str(each.major)
@@ -131,7 +131,7 @@ def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
     if status != 0:
         raise RedError(status)
     try:
-        document = decoded.load_json(metadata.encode())
+        document = decoded.load_json(metadata)
     except decoded.UndecodableError as bad:
         findings.finding("", "cargo metadata did not give JSON", [str(bad)])
         raise RedError(1) from bad
@@ -247,7 +247,7 @@ def verified() -> int:
         raise RedError(status or 1)
     if status != 0:
         raise RedError(status)
-    return every_root(roots, listed.encode())
+    return every_root(roots, listed)
 
 
 def main(argv: list[str]) -> int:
