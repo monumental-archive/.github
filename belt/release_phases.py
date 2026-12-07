@@ -51,7 +51,8 @@ class Job:
     name: str
     phase: str
     needs: list[str]
-    uses: str
+    tags: bool
+    signs: bool
     tests_commit_point: bool
     id_token: bool
     contents_write: bool
@@ -70,10 +71,11 @@ def marked(line: str) -> str | None:
     """Read a phase marker from one comment line.
 
     Returns:
-        The marker's last word, or None when the line is no marker.
+        All the marker says after `phase: `, or None when the line is
+        no marker.
 
     """
-    return line.rsplit(maxsplit=1)[-1] if line.startswith(MARKER) else None
+    return line.removeprefix(MARKER) if line.startswith(MARKER) else None
 
 
 def needs_of(job: dict[str, object], where: str) -> list[str]:
@@ -103,14 +105,28 @@ def granted(job: dict[str, object], scope: str) -> bool:
     return decoded.is_object(held) and held.get(scope) == "write"
 
 
-def text(value: object) -> str:
-    """Read an optional string a job holds.
+def calls(job: dict[str, object], workflow: str) -> bool:
+    """Say whether a job's `uses` calls a workflow.
 
     Returns:
-        The string, empty when absent or not a string.
+        True when `uses` is a string that starts with `workflow`.
 
     """
-    return value if isinstance(value, str) else ""
+    uses = job.get("uses")
+    return isinstance(uses, str) and uses.startswith(workflow)
+
+
+def tests_commit_point(job: dict[str, object]) -> bool:
+    """Say whether a job's `if` tests commit-point's result.
+
+    Returns:
+        True when `if` is a string that tests it for success.
+
+    """
+    condition = job.get("if")
+    return (
+        isinstance(condition, str) and TESTS_COMMIT_POINT.search(condition) is not None
+    )
 
 
 def calls_workflow(document: dict[str, object]) -> bool:
@@ -137,20 +153,20 @@ def graph(document: dict[str, object], comments: list[workflow_yaml.Comments]) -
     missing: list[str] = []
     strays: list[str] = []
     for said in comments:
-        head = said.head
-        phase = marked(head[-1]) if head else None
+        phase = marked(said.head[-1]) if said.head else None
         if phase is None:
             missing.append(said.job)
         phases[said.job] = phase or ""
-        above = head[:-1] if phase is not None else head
-        strays += [m for m in map(marked, [*above, *said.foot]) if m is not None]
+        above = [*said.head[:-1], *said.foot]
+        strays += [m for m in map(marked, above) if m is not None]
     jobs = [
         Job(
             name=name,
-            phase=phases.get(name, ""),
+            phase=phases[name],
             needs=needs_of(job, f"jobs.{name}.needs"),
-            uses=text(job.get("uses")),
-            tests_commit_point=bool(TESTS_COMMIT_POINT.search(text(job.get("if")))),
+            tags=calls(job, TAGGER),
+            signs=calls(job, SIGNER),
+            tests_commit_point=tests_commit_point(job),
             id_token=granted(job, "id-token"),
             contents_write=granted(job, "contents"),
         )
@@ -167,12 +183,10 @@ def reached(start: str, needs: dict[str, list[str]]) -> set[str]:
 
     """
     seen: set[str] = set()
-    queue = [start]
-    while queue:
-        for edge in needs.get(queue.pop(0), []):
-            if edge not in seen:
-                seen.add(edge)
-                queue.append(edge)
+    frontier = {start}
+    while frontier:
+        frontier = {edge for job in frontier for edge in needs.get(job, ())} - seen
+        seen |= frontier
     return seen
 
 
@@ -184,19 +198,19 @@ def barrier(found: Graph) -> list[str]:
 
     """
     bad = []
-    point = ""
+    point: str | None = None
     for job in found.jobs:
         if job.phase not in PHASES:
             bad.append(f'{job.name}: unknown phase "{job.phase}"')
         if job.phase == COMMIT_POINT:
-            if point:
+            if point is not None:
                 bad.append(f"{job.name}: second commit-point ({point} already is)")
             point = job.name
     if found.missing:
         bad.append("jobs with no # phase: marker: " + " ".join(found.missing))
     if found.strays:
         bad.append("markers not directly above a job id: " + " ".join(found.strays))
-    if not point:
+    if point is None:
         return [*bad, "no commit-point job"]
     if point != COMMIT_POINT:
         bad.append(f"the commit-point job must be named commit-point, got {point}")
@@ -218,7 +232,7 @@ def tag_order(job: Job, found: Graph) -> list[str]:
         Its problem, or none.
 
     """
-    if not job.uses.startswith(TAGGER):
+    if not job.tags:
         return []
     if any(j.name == "attach" for j in found.jobs):
         if "attach" in job.needs:
@@ -227,7 +241,7 @@ def tag_order(job: Job, found: Graph) -> list[str]:
             "without needing attach — a registry tag is the last thing a release does"
         )
         return [f"tag job {job.name} calls tag-images.yml {late} (#1280)"]
-    signers = {j.name for j in found.jobs if j.uses.startswith(SIGNER)}
+    signers = {j.name for j in found.jobs if j.signs}
     if signers.intersection(job.needs):
         return []
     unsigned = (
@@ -314,6 +328,21 @@ def problems(found: Graph) -> list[str]:
     return bad + rejudged(found)
 
 
+def judged(name: str, found: Graph) -> bool:
+    """Say one orchestrator's verdict: a green line or the finding.
+
+    Returns:
+        True when its barrier is intact.
+
+    """
+    bad = problems(found)
+    if bad:
+        findings.finding(name, "the commitment barrier is unwired:", [*bad, *REMEDY])
+    else:
+        print(f"lint:release-phases: {name}: {len(found.jobs)} jobs, barrier intact")
+    return not bad
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
@@ -333,9 +362,11 @@ def main(argv: list[str]) -> int:
         description="Judge each release orchestrator's commitment barrier",
     )
     parser.add_argument("workflows", nargs="+", metavar="WORKFLOW")
-    args = parser.parse_args(argv, namespace=Args())
-    judged = False
-    red = False
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
+    intact: list[bool] = []
     for name in args.workflows:
         try:
             document = workflow_yaml.document(name)
@@ -345,19 +376,9 @@ def main(argv: list[str]) -> int:
         except ValueError as err:
             findings.finding("", str(err))
             return EXIT_ERROR
-        judged = True
-        bad = problems(found)
-        if bad:
-            findings.finding(
-                name, "the commitment barrier is unwired:", [*bad, *REMEDY]
-            )
-            red = True
-        else:
-            print(
-                f"lint:release-phases: {name}: {len(found.jobs)} jobs, barrier intact"
-            )
-    if not judged:
+        intact.append(judged(name, found))
+    if not intact:
         print(
             "lint:release-phases: no workflow_call release orchestrator here, skipped"
         )
-    return EXIT_RED if red else 0
+    return 0 if all(intact) else EXIT_RED

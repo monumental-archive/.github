@@ -22,7 +22,6 @@ Exit 0 green or skipped, 1 with a finding, else go's status under
 """
 
 import argparse
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -42,9 +41,7 @@ def tidy(directory: str, *args: str) -> int:
         go's status.
 
     """
-    go = shutil.which("go") or "go"
-    done = subprocess.run([go, "mod", "tidy", *args], cwd=directory, check=False)
-    return done.returncode
+    return subprocess.run(["go", "mod", "tidy", *args], cwd=directory).returncode
 
 
 def main(argv: list[str]) -> int:
@@ -58,11 +55,14 @@ def main(argv: list[str]) -> int:
         prog="belt go-tidy", description=__doc__.splitlines()[0]
     )
     parser.add_argument("--fix", action="store_true")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    )
     status, directories = go_modules.found()
     if status:
         return status
-    red = False
+    red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     for directory in directories:
         if args.fix:
             status = tidy(directory)

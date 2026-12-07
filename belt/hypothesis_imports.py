@@ -25,15 +25,14 @@ def imports_hypothesis(tree: ast.AST) -> bool:
 
     """
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            names = [node.module or ""]
-        else:
-            continue
-        if any(
-            name == "hypothesis" or name.startswith("hypothesis.") for name in names
-        ):
+        match node:
+            case ast.Import(names=aliases):
+                names = [alias.name for alias in aliases]
+            case ast.ImportFrom(module=str(module), level=0):
+                names = [module]
+            case _:
+                continue
+        if any(name.partition(".")[0] == "hypothesis" for name in names):
             return True
     return False
 
@@ -49,7 +48,7 @@ def importers(names: list[str]) -> list[str]:
     named = []
     for name in names:
         try:
-            tree = ast.parse(Path(name).read_text(encoding="utf-8"), filename=name)
+            tree = ast.parse(Path(name).read_text(), filename=name)
         except (OSError, SyntaxError, ValueError) as err:
             named.append(f"{name} (could not be read: {err})")
             continue

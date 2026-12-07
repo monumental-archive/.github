@@ -32,8 +32,6 @@ CHILD_STATUS = 3
 
 _HERE = support.MISE
 
-GIT = support.tool("git")
-BASH = support.tool("bash")
 IDENTITY = {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
@@ -84,7 +82,7 @@ def throwaway(root: pathlib.Path, *, env: support.Env) -> pathlib.Path:
     root.mkdir()
     environ = {**env(), **IDENTITY}
     for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "real"]):
-        subprocess.run([GIT, "-C", str(root), *args], env=environ, check=True)
+        subprocess.run(["git", "-C", str(root), *args], env=environ, check=True)
     return root
 
 
@@ -96,7 +94,7 @@ def snapshot(repo: pathlib.Path, *, env: support.Env) -> tuple[bytes, str]:
 
     """
     refs = subprocess.run(
-        [GIT, "-C", str(repo), "for-each-ref"],
+        ["git", "-C", str(repo), "for-each-ref"],
         env={**env(), **IDENTITY},
         capture_output=True,
         text=True,
@@ -128,9 +126,9 @@ class Task:
         # and in `tests/`, the one root the body names, the planted tests.
         self.plant_belt(tree)
         (tree / "tests").mkdir()
-        (tree / "tests" / "test_ok.py").write_text(PASSING, encoding="utf-8")
+        (tree / "tests" / "test_ok.py").write_text(PASSING)
         leaky = LEAKY.replace("{ENV}", SCRUB if scrubbed else "None")
-        (tree / "tests" / "test_leaky.py").write_text(leaky, encoding="utf-8")
+        (tree / "tests" / "test_leaky.py").write_text(leaky)
         return tree, throwaway(base / "real", env=self.make_env)
 
 
@@ -155,12 +153,11 @@ def run_body(
 
     """
     return subprocess.run(
-        [BASH, str(_HERE.parent / "mise-tasks" / "test")],
+        ["bash", str(_HERE.parent / "mise-tasks" / "test")],
         cwd=tree,
         env={**env(), "GIT_DIR": str(real / ".git")},
         capture_output=True,
         text=True,
-        check=False,
     )
 
 
@@ -220,7 +217,19 @@ class Helper:
         """Set the world the helper runs a script under the decoy in (#1697)."""
         for name, value in (self.leak_env()).items():
             monkeypatch.setenv(name, value)
+        monkeypatch.setenv("MISE_TASK_NAME", TASK)
+        monkeypatch.setenv("ORG_FINDINGS", "")
         monkeypatch.chdir(self.work)
+
+    def branch(self) -> str:
+        """Name the branch the decoy was planted on, as this git names it.
+
+        Returns:
+            The branch's name.
+
+        """
+        head = (self.decoy / ".git" / "HEAD").read_text().strip()
+        return head.removeprefix("ref: refs/heads/")
 
 
 @fixture
@@ -234,33 +243,90 @@ def helper(tmp_path: Path, env: support.Env) -> Helper:
     return Helper(tmp_path, env=env)
 
 
-def test_plant_makes_the_decoy_and_exits_0(
-    helper: Helper, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+# The task the helper rows' findings are written under.
+TASK = "test"
+# The line every leak's finding ends with.
+SCRUB_HINT = "every git call in a test passes a scrubbed env= (#857)"
+
+
+def test_help_names_each_verb(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`plant DIR` makes a repository there: the task's first call."""
+    """--help: the usage, the description, and what each verb does."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as ended:
+        gd.main(["--help"])
+    out, err = capfd.readouterr()
+    assert (ended.value.code, err) == (0, "")
+    said = [" ".join(line.split()) for line in out.splitlines()]
+    assert said[0] == "usage: belt git-decoy [-h] {plant,run} ...", said[0]
+    assert "Run a test suite with git pointed at a decoy repository (#1463)." in said
+    assert "plant make the decoy repository in DIR" in said
+    assert "run run CMD with git aimed at the decoy" in said
+
+
+def test_no_verb_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """A verb is required: argparse's exit 2, naming it."""
+    with pytest.raises(SystemExit) as ended:
+        gd.main([])
+    _out, err = capfd.readouterr()
+    assert ended.value.code == support.USAGE
+    assert err.endswith("error: the following arguments are required: verb\n"), err
+
+
+def test_plant_makes_the_decoy_under_a_hooks_git(
+    helper: Helper,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+) -> None:
+    """`plant DIR` makes a repository there, whatever GIT_* it inherits.
+
+    The task's first call runs under the hook it protects against:
+    GIT_DIR and GIT_INDEX_FILE name the real repository, which must come
+    out untouched.
+    """
+    real = throwaway(helper.work / "real", env=env)
+    before = snapshot(real, env=env)
     fresh = helper.work / "fresh"
     fresh.mkdir()
     for name, value in (helper.leak_env()).items():
         monkeypatch.setenv(name, value)
+    monkeypatch.setenv("GIT_DIR", str(real / ".git"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(real / ".git" / "index"))
     monkeypatch.chdir(helper.work)
     status = gd.main(["plant", str(fresh)])
     _out, err = capfd.readouterr()
     assert (status, err) == (0, "")
-    assert (fresh / ".git").is_dir()
+    assert gd.git(fresh, "log", "--format=%s") == "decoy\n"
+    assert snapshot(real, env=env) == before
+
+
+def test_plant_where_git_cannot_is_gits_error(
+    helper: Helper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A DIR git cannot enter ends the task in git's own failure."""
+    for name, value in (helper.leak_env()).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(helper.work)
+    blocked = helper.work / "a-file"
+    blocked.write_text("")
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        gd.main(["plant", str(blocked)])
+    assert failed.value.returncode == support.GIT_FATAL
 
 
 def test_run_with_no_command_is_a_usage_error(
     helper: Helper, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`run DIR` and nothing to run is argparse's exit 2, by name."""
-    for name, value in (helper.leak_env()).items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.chdir(helper.work)
+    helper.enter(monkeypatch)
     with pytest.raises(SystemExit) as ended:
-        gd.main(["run", str(helper.decoy)])
+        gd.main(["run", str(helper.decoy), "--"])
     _out, err = capfd.readouterr()
     assert ended.value.code == support.USAGE
-    assert "run: no command after the decoy" in err
+    assert err.endswith(": error: run: no command after the decoy\n"), err
 
 
 @pytest.mark.parametrize(
@@ -268,7 +334,11 @@ def test_run_with_no_command_is_a_usage_error(
     [
         pytest.param(
             f"{COMMIT} -q --allow-empty -m leaked",
-            ["new commit: leaked"],
+            [
+                "new commit: leaked",
+                "new or moved ref: refs/heads/{branch}",
+                "lost ref: refs/heads/{branch}",
+            ],
             id="commit",
         ),
         pytest.param(
@@ -276,11 +346,33 @@ def test_run_with_no_command_is_a_usage_error(
         ),
         pytest.param(
             "git checkout -q -b topic",
-            ["HEAD moved: ref: refs/heads/", "new or moved ref: refs/heads/topic"],
+            [
+                "HEAD moved: ref: refs/heads/{branch} -> ref: refs/heads/topic",
+                "new or moved ref: refs/heads/topic",
+            ],
             id="switch",
         ),
         pytest.param(
-            "echo x > a.txt && git add a.txt", ["staged: A\ta.txt"], id="stage"
+            "git branch -m renamed",
+            [
+                "HEAD moved: ref: refs/heads/{branch} -> ref: refs/heads/renamed",
+                "new or moved ref: refs/heads/renamed",
+                "lost ref: refs/heads/{branch}",
+            ],
+            id="rename",
+        ),
+        pytest.param(
+            "echo x > a.txt && git add a.txt",
+            ["staged: A\ta.txt", "status: AD a.txt"],
+            id="stage",
+        ),
+        pytest.param(
+            'mkdir "$GIT_DIR/../new" && echo x > "$GIT_DIR/../new/a.txt"',
+            ["status: ?? new/a.txt"],
+            id="untracked",
+        ),
+        pytest.param(
+            "git update-index --index-version 4", ["index rewritten"], id="index"
         ),
         pytest.param("git config user.name leaked", ["config rewritten"], id="config"),
     ],
@@ -292,14 +384,18 @@ def test_each_change_is_named(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Commit, branch, switch, stage and config each red with what changed."""
+    """Each kind of change reds with exactly what changed, and the fix."""
     helper.enter(monkeypatch)
-    status = gd.main(["run", str(helper.decoy), "--", BASH, "-c", script])
+    detail = [line.format(branch=helper.branch()) for line in wanted]
+    status = gd.main(["run", str(helper.decoy), "--", "bash", "-c", script])
     err = capfd.readouterr().err
-    assert status == 1, err
-    assert gd.MESSAGE in err
-    for line in wanted:
-        assert line in err
+    assert (status, err.splitlines()) == (
+        1,
+        [
+            f"{TASK}: {gd.MESSAGE}, running: bash -c {script}",
+            *(f"  {line}" for line in [*detail, SCRUB_HINT]),
+        ],
+    )
 
 
 def test_no_git_passes_the_status_through(
@@ -307,7 +403,7 @@ def test_no_git_passes_the_status_through(
 ) -> None:
     """A run that leaves the decoy alone answers with its own status."""
     helper.enter(monkeypatch)
-    status = gd.main(["run", str(helper.decoy), "--", BASH, "-c", "exit 0"])
+    status = gd.main(["run", str(helper.decoy), "--", "bash", "-c", "exit 0"])
     _out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     helper.enter(monkeypatch)
@@ -315,7 +411,7 @@ def test_no_git_passes_the_status_through(
         "run",
         str(helper.decoy),
         "--",
-        BASH,
+        "bash",
         "-c",
         f"exit {CHILD_STATUS}",
     ])
@@ -327,19 +423,24 @@ def test_no_git_passes_the_status_through(
 def test_the_child_sees_the_decoy_and_no_other_git(
     helper: Helper, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """GIT_DIR and GIT_INDEX_FILE name the decoy; GIT_WORK_TREE is unset."""
+    """GIT_DIR and GIT_INDEX_FILE name the decoy; no other GIT_* is inherited."""
     script = (
         'test "$GIT_DIR" = "$D/.git" '
         '&& test "$GIT_INDEX_FILE" = "$D/.git/index" '
         '&& test -z "${GIT_WORK_TREE+set}" '
+        '&& test -z "${GIT_PREFIX+set}" '
         '|| { echo "env: $(env | grep ^GIT_)" >&2; exit 9; }'
     )
     helper.enter(monkeypatch)
+    monkeypatch.setenv("GIT_DIR", str(helper.work))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(helper.work / "index"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(helper.work))
+    monkeypatch.setenv("GIT_PREFIX", "sub/")
     status = gd.main([
         "run",
         str(helper.decoy),
         "--",
-        BASH,
+        "bash",
         "-c",
         script.replace("$D", str(helper.decoy.resolve())),
     ])
