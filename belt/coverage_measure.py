@@ -113,8 +113,8 @@ from belt import (
     mise_tasks,
     pgrx_test,
     plpgsql_coverage,
+    pytest_env,
     rust_task,
-    tool_python,
     tracked,
 )
 
@@ -967,7 +967,7 @@ def python_leg(leg: Leg) -> list[str]:
     The pytest run `measured` rewrote ran under coverage and wrote into
     the run's directory. The discovery roots stay where the repository
     wrote them; the belt never restates them. coverage is read from the
-    pytest tool venv, asked of the belt's one check (tool_python.py).
+    belt's pytest environment (pytest_env.py).
     The rc file `measured` wrote is the run's: its data file, source,
     branch and omit settings are the ones the suite ran under.
 
@@ -976,10 +976,11 @@ def python_leg(leg: Leg) -> list[str]:
         the floor's record decides whether that is red (#1666).
 
     Raises:
-        RedError: the venv is wrong, or coverage could not read a total.
+        RedError: the environment cannot be built, or coverage could not read
+            a total.
 
     """
-    python = tool_python.check(f"{leg.label}: python", "pytest")
+    python = pytest_env.python(f"{leg.label}: python")
     if python is None:
         raise RedError
     run = Path(leg.run)

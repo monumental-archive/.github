@@ -1,4 +1,4 @@
-"""The belt's Python that runs on the pytest tool venv (#2229).
+"""The belt's Python that runs on the pytest environment (#2229).
 
 What a test or a property imports from the belt (the typed `fixture`
 and `given`) and the properties runner with its plugin: each imports

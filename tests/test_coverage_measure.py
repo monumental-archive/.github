@@ -28,8 +28,8 @@ from belt import (
     gate_cache_key,
     gate_surface,
     pgrx_test,
+    pytest_env,
     rust_task,
-    tool_python,
     tracked,
 )
 from belt.testing.typed_pytest import fixture
@@ -770,14 +770,14 @@ def py_row(row: Row) -> None:
     """Plant a python tree, its venv the stub on PATH as `python`."""
     row.tracks()
     row.facts(python_test=True)
-    row.monkeypatch.setattr(tool_python, "check", Answer(str(row.stubs / "python")))
+    row.monkeypatch.setattr(pytest_env, "python", Answer(str(row.stubs / "python")))
 
 
-def test_a_wrong_pytest_venv_is_red(row: Row) -> None:
-    """tool_python's refusal ends the leg."""
+def test_a_refused_pytest_environment_is_red(row: Row) -> None:
+    """pytest_env's refusal ends the leg."""
     row.tracks()
     row.facts(python_test=True)
-    row.monkeypatch.setattr(tool_python, "check", Answer(None))
+    row.monkeypatch.setattr(pytest_env, "python", Answer(None))
     assert row.main()[0] == 1
 
 
@@ -1464,16 +1464,16 @@ def test_half_a_measured_run_is_no_python(row: Row, planted: str) -> None:
     assert err.startswith(f"{LABEL}: python: the test run measured no Python")
 
 
-def test_a_missing_pytest_is_the_python_legs(row: Row) -> None:
-    """No pytest venv on PATH: the finding is the leg's, named by its label."""
+def test_a_refused_environment_is_the_python_legs(row: Row) -> None:
+    """No python3 to build the environment on: the leg's finding, by its label."""
     row.tracks()
     row.facts(python_test=True)
     row.monkeypatch.setenv("PATH", str(row.stubs))
     status, out, err = row.main()
     assert (status, out) == (1, "")
     assert err == (
-        f"{LABEL}: python: pytest missing — the belt pins pipx:pytest; run:"
-        " mise install\n"
+        f"{LABEL}: python: python3 missing — the pytest environment is built"
+        " on the belt's python pin; run: mise install\n"
     )
 
 

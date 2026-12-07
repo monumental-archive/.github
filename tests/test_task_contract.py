@@ -28,7 +28,9 @@ and `measured` reaches a file task.
 """
 
 import re
+import shlex
 import subprocess
+import sys
 import tempfile
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -456,7 +458,10 @@ def plant(
     (tree / "src" / "pkg" / "lib.py").write_text(LIB)
     (tree / "tests" / "__init__.py").write_text("")
     (tree / "tests" / "test_lib.py").write_text(SUITE)
-    command = f"{MEASURED} {SUITE_COMMAND}" if measured else SUITE_COMMAND
+    # Outside `measured`, the suite runs on the belt's pytest environment,
+    # the one place pytest is (#2498): the suite runs in it.
+    outside = f"{shlex.quote(sys.executable)} -m {SUITE_COMMAND}"
+    command = f"{MEASURED} {SUITE_COMMAND}" if measured else outside
     stubs = "".join(
         f'[tasks."{n}"]\nfile = "mise-tasks/noop"\n'
         for n in sorted(tasks())

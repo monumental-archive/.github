@@ -37,7 +37,6 @@ from pre-push. Every git here runs without any `GIT_*` variable.
 
 import dataclasses
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -395,45 +394,6 @@ def belt_imports(tree: Tree, name: str) -> list[str]:
     return out
 
 
-# The belt's venv check (#1788): `belt tool-python LABEL COMMAND` finds
-# COMMAND on PATH and runs the venv's interpreter beside it, so the line
-# uses COMMAND's tool though COMMAND is an argument there.
-TOOL_PYTHON = "tool_python.py"
-TOOL_COMMAND = "tool-python"
-
-
-def venv_command(line: str) -> str | None:
-    """Read the COMMAND a line hands `belt tool-python`.
-
-    The line is split into shell words; the words after the script, up
-    to the first shell operator, are its arguments. `--site` and its
-    value go, in either form and wherever they stand; the second
-    positional left is COMMAND.
-
-    Returns:
-        COMMAND, or None where the line runs no `belt tool-python` or
-        hands it no COMMAND.
-
-    """
-    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
-    words = list(lexer)
-    starts = [i for i, w in enumerate(words) if w == TOOL_COMMAND]
-    if not starts:
-        return None
-    positionals: list[str] = []
-    skip = False
-    for word in words[starts[0] + 1 :]:
-        if word and all(c in lexer.punctuation_chars for c in word):
-            break
-        if skip:
-            skip = False
-        elif word == "--site":
-            skip = True
-        elif not word.startswith("--site="):
-            positionals.append(word)
-    return positionals[1] if len(positionals) > 1 else None
-
-
 def first_call(tree: Tree, lines: list[tuple[str, str]], cmds: list[str]) -> int | None:
     """Find where an expanded body first calls one of the commands.
 
@@ -451,8 +411,6 @@ def first_call(tree: Tree, lines: list[tuple[str, str]], cmds: list[str]) -> int
             if any(python_code(tree, f).commands & set(cmds) for f in helper):
                 return i
             if "python3" in cmds:
-                return i
-            if kind == f"py:{TOOL_PYTHON}" and venv_command(lines[i - 1][1]) in cmds:
                 return i
     return at
 
@@ -1014,28 +972,6 @@ def test_the_belt_helpers_that_run_no_belt_script() -> None:
     assert first_call(REAL, adoption, ["cargo-mutants", "mutmut"]) is None
 
 
-def test_the_venv_check_uses_its_command() -> None:
-    """`belt tool-python LABEL COMMAND` uses COMMAND's tool (#1788)."""
-    run = (
-        '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" tool-python'
-    )
-    for text, used in (
-        (f'v=$({run} "${{label}}" hypothesis) || exit 1', True),
-        (f"{run} x hypothesis --site hypothesis > /dev/null || exit 1", True),
-        (f"{run} --site hypothesis x hypothesis", True),
-        (f"{run} --site=hypothesis x hypothesis", True),
-        (f"{run} x coverage --site hypothesis", False),
-        (f"{run} --site hypothesis x coverage", False),
-        (f"{run} --site=x y hypothesis", True),
-        (f"{run} x coverage", False),
-    ):
-        at = first_call(REAL, expand(REAL, text, set()), ["hypothesis"])
-        assert (1 if used else None) == at
-    # A shell operator ends the arguments: the words after it are
-    # another command's, not a COMMAND.
-    assert venv_command(f"v=$({run} x) || y hypothesis") is None
-
-
 def test_jq_the_gate_calls_is_a_pinned_belt_tool() -> None:
     """Jq was a gate dependency that was never pinned (#390).
 
@@ -1392,19 +1328,6 @@ def test_a_well_formed_row_decodes() -> None:
     assert b1 == gate_tools.commands("b", got["b"])
     a: list[str] = ["a"]
     assert a == gate_tools.commands("a", got["a"])
-
-
-def test_the_venv_checks_command_is_a_call() -> None:
-    """`tool_python.check(label, "x")` finds x on PATH: it reads as x (#2191)."""
-    text = (
-        "from belt import tool_python\n"
-        'tool_python.check("t", "pytest", "hypothesis")\n'
-        'tool_python.check("t")\n'
-        "print(tool_python.check)\n"
-    )
-    runs = python_runs.python_code(text)
-    want: set[str] = {"pytest"}
-    assert runs.commands - runs.imports == want
 
 
 def test_quoted_literals_are_blanked_and_a_substitution_kept() -> None:

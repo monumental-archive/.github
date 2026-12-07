@@ -27,8 +27,8 @@ from belt import (
     decoded,
     gate_cache_key,
     measured,
+    pytest_env,
     shard_runner,
-    tool_python,
 )
 from belt.testing.typed_pytest import fixture
 from belt.tree import MISE, ROOT
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 # A status the command exits with, for measured to pass back.
 CHILD_STATUS = 7
-# A pytest run makes this many calls; each asks for the venv.
+# A pytest run makes this many calls; each asks for the environment.
 CALLS = 2
 # A shell's status for a command it cannot find.
 NOT_FOUND = 127
@@ -49,7 +49,7 @@ NOT_EXECUTABLE = 126
 TASK = "test"
 # The belt's Python running the belt: the one way a task starts it.
 LAUNCHER = [sys.executable, "-I", str(support.CANON / "belt"), "measured"]
-# The venv's interpreter the stand-in tool check answers.
+# The environment's interpreter the stand-in answers.
 VENV = "/venv/bin/python"
 # A test file in a repository that is not the canon, importing the
 # belt's typed fixture and nothing else of the belt's (#2401).
@@ -122,7 +122,7 @@ class Measured:
         self.monkeypatch = monkeypatch
         self.tree = tmp_path / "tree"
         self.run_dir = tmp_path / "run"
-        self.checked: list[tuple[str, str]] = []
+        self.checked: list[str] = []
         monkeypatch.setattr(os, "execvpe", recorded)
 
     def plant(
@@ -153,17 +153,16 @@ class Measured:
         self.monkeypatch.setenv("ORG_COVERAGE_RUN", str(run or self.run_dir))
 
     def venv(self, refusal: str | None = None) -> None:
-        """Stand in for the venv's check: the venv, or its refusal printed."""
+        """Stand in for the environment: its interpreter, or its refusal printed."""
 
-        def check(label: str, command: str, site: str | None = None) -> str | None:
-            assert site is None
-            self.checked.append((label, command))
+        def python(label: str) -> str | None:
+            self.checked.append(label)
             if refusal is None:
                 return VENV
             sys.stderr.write(f"test: {refusal}\n")
             return None
 
-        self.monkeypatch.setattr(tool_python, "check", check)
+        self.monkeypatch.setattr(pytest_env, "python", python)
 
 
 def reached(argv: list[str]) -> ExecdError:
@@ -389,6 +388,23 @@ def test_a_shard_hands_the_runner_its_share(row: Measured) -> None:
     assert seen.argv == ["vitest", "run", "--shard=2/3"]
 
 
+def test_a_sharded_pytest_run_is_listed_on_the_environment(row: Measured) -> None:
+    """The shard is handed the environment's pytest; the belt's arguments follow."""
+    row.plant(floor=False)
+    row.venv()
+    row.monkeypatch.setenv("ORG_SHARD", "2/3")
+    shares: list[list[str]] = []
+
+    def share(command: list[str], _k: int, _n: int) -> list[str]:
+        shares.append(list(command))
+        return [*command[:3], "tests/test_b.py"]
+
+    row.monkeypatch.setattr(shard_runner, "share", share)
+    seen = reached(["pytest", "-q", "tests"])
+    assert shares == [[VENV, "-m", "pytest", "-q", "tests"]]
+    assert seen.argv == [VENV, "-m", "pytest", "tests/test_b.py", *belt_arguments()]
+
+
 def test_a_share_that_cannot_be_listed_runs_nothing(
     row: Measured, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -438,23 +454,33 @@ def rewritten(run: Path, *rest: str) -> list[str]:
     ids=["pytest", "a path to pytest", "python3 -m", "python -m", "python3.N -m"],
 )
 def test_a_pytest_run_runs_under_coverage(row: Measured, argv: list[str]) -> None:
-    """`pytest …` or `<python> -m pytest …`: the venv's coverage runs it."""
+    """`pytest …` or `<python> -m pytest …`: the environment's coverage runs it."""
     row.plant()
     row.in_run()
     row.venv()
     seen = reached(argv)
     assert seen.argv == rewritten(row.run_dir, "-q", "tests")
-    assert row.checked == [("measured", "pytest")]
+    assert row.checked == ["measured"]
 
 
-def test_a_pytest_run_with_no_floor_takes_the_belt_arguments(row: Measured) -> None:
-    """No floor: no coverage, and the belt's arguments after the command's."""
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["pytest", "-q", "tests"],
+        ["/usr/bin/python3.13", "-m", "pytest", "-q", "tests"],
+    ],
+    ids=["pytest", "python3.N -m"],
+)
+def test_a_pytest_run_with_no_floor_runs_on_the_environment(
+    row: Measured, argv: list[str]
+) -> None:
+    """No floor: no coverage; the environment's pytest, the belt's arguments last."""
     row.plant(floor=False)
     row.in_run()
     row.venv()
-    seen = reached(["pytest", "-q", "tests"])
-    assert seen.argv == ["pytest", "-q", "tests", *belt_arguments()]
-    assert row.checked == []
+    seen = reached(argv)
+    assert seen.argv == [VENV, "-m", "pytest", "-q", "tests", *belt_arguments()]
+    assert row.checked == ["measured"]
 
 
 def test_a_command_naming_its_own_config_is_given_the_belts_last(
@@ -462,8 +488,10 @@ def test_a_command_naming_its_own_config_is_given_the_belts_last(
 ) -> None:
     """A `-c` of the command's stays, read neither nor refused: the belt's is last."""
     row.plant(floor=False)
-    argv = ["python3", "-m", "pytest", "-c", "own.toml", "--rootdir", ".", "tests"]
-    assert reached(argv).argv == [*argv, *belt_arguments()]
+    row.venv()
+    own = ["-c", "own.toml", "--rootdir", ".", "tests"]
+    argv = ["python3", "-m", "pytest", *own]
+    assert reached(argv).argv == [VENV, "-m", "pytest", *own, *belt_arguments()]
 
 
 @pytest.mark.parametrize(
@@ -506,7 +534,7 @@ def test_a_repository_that_is_not_the_canon_imports_the_typed_fixture(
     ids=["sh", "another module", "no -m", "not a python"],
 )
 def test_any_other_command_measures_no_python(row: Measured, argv: list[str]) -> None:
-    """Exec'd as it is, the venv never asked, no rc file written."""
+    """Exec'd as it is, the environment never asked, no rc file written."""
     row.plant()
     row.in_run()
     row.venv()
@@ -570,10 +598,21 @@ def test_a_run_directory_is_made_with_its_parents(row: Measured) -> None:
 def test_a_refused_venv_runs_nothing(
     row: Measured, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The venv's check refuses: 1 with its words, and no suite."""
+    """The environment is refused: 1 with its words, and no suite."""
     row.plant()
     row.in_run()
-    refused = "coverage runs on 'no interpreter'"
+    refused = "the pytest environment cannot be built from its lock:"
+    row.venv(refused)
+    assert measured.main(["pytest"]) == 1
+    assert capsys.readouterr() == ("", f"test: {refused}\n")
+
+
+def test_a_refused_environment_with_no_floor_runs_nothing(
+    row: Measured, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No floor, the environment refused: 1 with its words, and no suite."""
+    row.plant(floor=False)
+    refused = "uv missing"
     row.venv(refused)
     assert measured.main(["pytest"]) == 1
     assert capsys.readouterr() == ("", f"test: {refused}\n")

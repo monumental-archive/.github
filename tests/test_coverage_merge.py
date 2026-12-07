@@ -13,6 +13,7 @@ istanbul's own rounding, and each refusal to its message.
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -34,9 +35,9 @@ TWO_OF_THREE = 66.66
 THREE_OF_FOUR = 75.0
 PYTHON_PROCESSES = 2
 
-# coverage.py from the pytest tool venv, as `measured` runs it (#2177).
-VENV_PYTHON = str(Path(os.path.realpath(support.tool("pytest"))).parent / "python")
-COVERAGE = [VENV_PYTHON, "-m", "coverage"]
+# coverage.py from the belt's pytest environment, as `measured` runs it
+# (#2177, #2498): the suite runs in it.
+COVERAGE = [sys.executable, "-m", "coverage"]
 
 CODE = """\
 def f(x):

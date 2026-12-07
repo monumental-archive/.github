@@ -19,12 +19,12 @@ missing is mypy's own refusal (`Cannot find config file`, exit 2).
 mypy is run once per environment the code runs in (#2229), each run
 resolving imports and the Python version from that environment's
 interpreter: a test, a property, a `conftest.py`, a file beside one and
-a `testing` package on the pytest tool venv's (pytest and Hypothesis
-resolve there), everything else on `python3`, the belt's pin, where a
-command runs with nothing installed. The split is read from each file's
-path (belt/python_populations.py). A population with no file is not
-run; with no pytest installed, every file is on `python3`. The venv is
-asserted to sit on the belt's pin (belt/tool_python.py).
+a `testing` package on the belt's pytest environment's (pytest and
+Hypothesis resolve there), everything else on `python3`, the belt's
+pin, where a command runs with nothing installed. The split is read
+from each file's path (belt/python_populations.py). A population with
+no file is not run. The environment is built from its lock on the
+belt's pin (belt/pytest_env.py).
 
 Both runs read the same import roots (belt/python_roots.py, #1634):
 mypy follows neither a script's own directory nor the sibling root a
@@ -50,11 +50,11 @@ from pathlib import Path
 from belt import (
     decoded,
     findings,
+    pytest_env,
     python_populations,
     python_roots,
     python_types_seams,
     selections,
-    tool_python,
 )
 from belt.tree import MISE
 
@@ -166,14 +166,11 @@ def interpreters(task: str, files: list[str]) -> list[tuple[str, list[str]]] | N
     """Split the files by the interpreter each runs on (#2229).
 
     Returns:
-        Each interpreter with its files, `python3`'s first; every file
-        on `python3` with no pytest; None with the venv's refusal
-        recorded.
+        Each interpreter with its files, `python3`'s first; None with
+        the environment's refusal recorded.
 
     """
-    if shutil.which("pytest") is None:
-        return [("python3", files)]
-    venv = tool_python.check(task, "pytest")
+    venv = pytest_env.python(task)
     if venv is None:
         return None
     split = python_populations.populations(files)

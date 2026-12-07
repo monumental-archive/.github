@@ -2,16 +2,16 @@
 
 The tasks under test are their own files (#2189), run by bash in a
 planted git tree, and they call the real `belt python-properties`,
-which starts `belt property-runner` on the venv (#2191). The rows that
-run a property use the belt's real Hypothesis tool venv, found on PATH
-as the gate finds it: a stub could not print Hypothesis's own
-falsifying example, which is what a failing row exists to assert. The
-rows about the command's own refusals (nothing tracked, Hypothesis
-missing, the wrong interpreter, an ordinary test importing Hypothesis)
-need no Hypothesis at all; `belt python-properties` is also called in
-process, over a stand-in venv.
+which starts `belt property-runner` on the belt's pytest environment
+(#2191, #2498). The rows that run a property build the real
+environment with the uv found on PATH, as the gate finds it: a stub
+could not print Hypothesis's own falsifying example, which is what a
+failing row exists to assert. The rows about the command's own
+refusals (nothing tracked, no uv, an ordinary test importing
+Hypothesis) need no Hypothesis at all; `belt python-properties` is also
+called in process, over a stand-in environment.
 
-This file never imports Hypothesis: it runs the tool venv's
+This file never imports Hypothesis: it runs the environment's
 interpreter as a subprocess, so the ordinary suite stays runnable on
 an interpreter with nothing installed.
 
@@ -29,7 +29,7 @@ from typing import Protocol
 
 import pytest
 
-from belt import decoded, python_properties, shard, tool_python, workflow_yaml
+from belt import decoded, pytest_env, python_properties, shard, workflow_yaml
 from belt.testing import property_runner
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -80,14 +80,6 @@ from belt.testing.typed_hypothesis import given
 def test_few(n):
     assert isinstance(n, int)
 """
-
-# A Hypothesis venv built on some other interpreter: its python answers
-# the version probe with a version that is not the belt's.
-STUB_PYTHON = """\
-#!/usr/bin/env bash
-echo "3.0.0 (stub interpreter)"
-"""
-
 
 # Every inherited GIT_* goes (#857): under the pre-push hook git exports
 # GIT_DIR and friends, and `git init` / `git add` would then write the
@@ -174,13 +166,13 @@ def run(
 
 
 def real_tool_dir() -> str:
-    """Name the directory holding the belt's `hypothesis` entry point.
+    """Name the directory holding the belt's uv, which builds the environment.
 
     Returns:
         The directory, which the row puts on PATH.
 
     """
-    return str(Path(support.tool("pytest")).parent)
+    return str(Path(support.tool("uv")).parent)
 
 
 @pytest.mark.parametrize(
@@ -234,16 +226,16 @@ def test_audit_skips_clean_by_name(
     assert done.stdout == "audit:python-properties: no prop_*.py tracked, skipped\n"
 
 
-def test_a_prop_file_without_hypothesis_is_red(
+def test_a_prop_file_without_uv_is_red(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
-    """A property file and no tool: red, with the remedy."""
+    """A property file and no uv to build the environment: red, with the remedy."""
     done = run(task_run(GATE), {"prop_x.py": HOLDS}, tool_dir=None, make_env=env)
     assert (done.returncode, done.stderr) == (
         1,
         (
-            "test:python-properties: pytest missing — the belt pins"
-            " pipx:pytest; run: mise install\n"
+            "test:python-properties: uv missing — the belt pins"
+            " aqua:astral-sh/uv; run: mise install\n"
         ),
     )
 
@@ -280,35 +272,9 @@ def test_hypothesis_source_in_a_string_is_not_an_import(
     assert done.returncode == 1
     assert "import Hypothesis" not in done.stderr
     assert (
-        "test:python-properties: pytest missing — the belt pins"
-        " pipx:pytest; run: mise install\n"
+        "test:python-properties: uv missing — the belt pins"
+        " aqua:astral-sh/uv; run: mise install\n"
     ) in done.stderr
-
-
-def test_a_venv_on_another_interpreter_is_red(
-    env: support.Env, task_run: support.TaskRunner
-) -> None:
-    """The tool venv's python is not the belt's: red, both named."""
-    with tempfile.TemporaryDirectory() as venv:
-        bin_dir = Path(venv) / "bin"
-        bin_dir.mkdir()
-        for name in ("pytest", "python"):
-            (bin_dir / name).write_text(STUB_PYTHON)
-            (bin_dir / name).chmod(0o755)
-        done = run(
-            task_run(GATE),
-            {"prop_x.py": HOLDS},
-            tool_dir=str(bin_dir),
-            make_env=env,
-        )
-    assert done.returncode == 1
-    assert re.search(
-        r"\Atest:python-properties: pytest runs on '3\.0\.0 \(stub"
-        r" interpreter\)' but the suite's python3 is '3\.[^']+' — the tool"
-        r" venv must be built on the belt's python pin \(reinstall: mise"
-        r" install -f pipx:pytest\)\n\Z",
-        done.stderr,
-    )
 
 
 # Rows that run a property on the belt's Hypothesis.
@@ -692,9 +658,9 @@ def test_both_jobs_carry_a_bound_planned_shards_and_one_seed() -> None:
 
 
 # `belt python-properties` in this process (#2191): what it decides
-# before the runner, and the runner it starts. The venv is a stand-in:
-# `tool_python.check`'s own refusals are its rows' (test_tool_python.py)
-# and the task rows' above.
+# before the runner, and the runner it starts. The environment is a
+# stand-in: `pytest_env.python`'s own refusals are its rows'
+# (test_pytest_env.py) and the task rows' above.
 VENV_STUB = """\
 #!/bin/sh
 printf '%s\\n' "$@" > "$STUB_LOG"
@@ -713,7 +679,7 @@ class Front:
     status: int
     out: str
     err: str
-    checks: list[tuple[str, str, str | None]]
+    checks: list[str]
     started: list[str]
 
 
@@ -725,7 +691,7 @@ class FrontCall(Protocol):
         profile: str,
         files: dict[str, str],
         *,
-        refuse: str = "",
+        refuse: bool = False,
         status: int = 0,
     ) -> Front:
         """Call the command in a planted tree."""
@@ -739,12 +705,12 @@ def front(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> FrontCall:
-    """Give a row the command, called in a planted tree over a stand-in venv.
+    """Give a row the command, called in a planted tree over a stand-in environment.
 
     Returns:
         A caller: `front(profile, files, refuse=..., status=...)`, where
-        `refuse` names the check (`"pytest"`, `"hypothesis"`) that
-        answers None, and `status` is the stand-in runner's exit.
+        `refuse` makes the environment answer None, and `status` is the
+        stand-in runner's exit.
 
     """
 
@@ -752,7 +718,7 @@ def front(
         profile: str,
         files: dict[str, str],
         *,
-        refuse: str = "",
+        refuse: bool = False,
         status: int = 0,
     ) -> Front:
         tree = tmp_path / "repo"
@@ -765,15 +731,13 @@ def front(
         venv.write_text(VENV_STUB)
         venv.chmod(0o755)
         log = tmp_path / "started.log"
-        checks: list[tuple[str, str, str | None]] = []
+        checks: list[str] = []
 
-        def check(label: str, command: str, site: str | None = None) -> str | None:
-            checks.append((label, command, site))
-            if refuse == (command if site is None else site):
-                return None
-            return str(venv) if site is None else "site"
+        def python(label: str) -> str | None:
+            checks.append(label)
+            return None if refuse else str(venv)
 
-        monkeypatch.setattr(tool_python, "check", check)
+        monkeypatch.setattr(pytest_env, "python", python)
         monkeypatch.setenv("STUB_LOG", str(log))
         monkeypatch.setenv("STUB_STATUS", str(status))
         monkeypatch.delenv("MISE_TASK_NAME", raising=False)
@@ -800,7 +764,7 @@ def test_no_file_named_prop_skips_clean_by_name(
     assert done.checks == []
 
 
-def test_the_runner_starts_on_the_venv_with_every_property_file(
+def test_the_runner_starts_on_the_environment_with_every_property_file(
     front: FrontCall,
 ) -> None:
     """Every prop_*.py at any depth, outside vendor/, to the runner, in order."""
@@ -817,10 +781,7 @@ def test_the_runner_starts_on_the_venv_with_every_property_file(
         },
     )
     assert (done.status, done.err) == (0, "")
-    assert done.checks == [
-        (GATE, "pytest", None),
-        (GATE, "pytest", "hypothesis"),
-    ]
+    assert done.checks == [GATE]
     assert done.started == [
         "-I",
         str(python_properties.BELT),
@@ -840,12 +801,10 @@ def test_the_runners_status_is_the_commands(status: int, front: FrontCall) -> No
     assert done.started[2:] == ["property-runner", "audit", "prop_a.py"]
 
 
-@pytest.mark.parametrize("refuse", ["pytest", "hypothesis"])
-def test_a_venv_refused_starts_no_runner(refuse: str, front: FrontCall) -> None:
-    """Either check's refusal is red, and nothing runs."""
-    done = front("gate", {"prop_a.py": HOLDS}, refuse=refuse)
-    assert (done.status, done.started) == (1, [])
-    assert len(done.checks) == (1 if refuse == "pytest" else 2)
+def test_an_environment_refused_starts_no_runner(front: FrontCall) -> None:
+    """The environment's refusal is red, and nothing runs."""
+    done = front("gate", {"prop_a.py": HOLDS}, refuse=True)
+    assert (done.status, done.started, done.checks) == (1, [], [GATE])
 
 
 def test_an_ordinary_importer_is_red_by_name(front: FrontCall) -> None:

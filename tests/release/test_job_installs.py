@@ -1303,7 +1303,7 @@ def test_the_upload_that_hung_on_main_is_named(env: support.Env) -> None:
         == found[:2]
     )
     # Followed into coverage:check and the measurement it runs.
-    for tool in ("aqua:taiki-e/cargo-llvm-cov", "pipx:pytest", "go"):
+    for tool in ("aqua:taiki-e/cargo-llvm-cov", "aqua:astral-sh/uv", "go"):
         assert f"ci.yml coverage-upload: calls {tool}" in found
 
 

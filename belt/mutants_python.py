@@ -92,9 +92,9 @@ from pathlib import Path
 from belt import (
     findings,
     mutation_pragmas,
+    pytest_env,
     pytest_run,
     shard,
-    tool_python,
     typed_std,
 )
 from belt.tracked import has, tracked
@@ -425,13 +425,13 @@ def run(where: str) -> int:
     except RefusedError as bad:
         for message in bad.messages:
             findings.finding("python", message)
-        tool_python.check(LABEL, "pytest")
+        pytest_env.python(LABEL)
         return EXIT_RED
     if files is None:
         print(f"{LABEL}: no mutmut configuration tracked ({SETUP} [mutmut]), skipped")
         summary(where, "skipped")
         return 0
-    venv = tool_python.check(LABEL, "pytest")
+    venv = pytest_env.python(LABEL)
     if venv is None:
         return EXIT_RED
     every = sorted({module_of(f) for f in files})

@@ -1,0 +1,147 @@
+"""Rows for pytest_env.py: the belt's pytest environment, built from its lock (#2498).
+
+Each row calls `pytest_env.python` in this process with ORG_BELT_DIR
+naming a belt: the canon's own, whose tracked project the suite runs
+in, or a planted one. A refusal row asserts the whole finding.
+"""
+
+import shutil
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import pytest_env
+from belt.testing.typed_pytest import fixture
+from belt.tree import MISE
+from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+TASK = "test:python-properties"
+LABEL = TASK
+PYTHON3 = support.tool("python3")
+UV = support.tool("uv")
+
+
+@fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as a task runs it, recording no finding."""
+    as_task(TASK)
+
+
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+def path_of(tmp_path: Path, *tools: str) -> str:
+    """Plant a PATH holding only the named tools.
+
+    Returns:
+        The directory, a PATH of one entry.
+
+    """
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    for tool in tools:
+        (bins / Path(tool).name).symlink_to(tool)
+    return str(bins)
+
+
+def test_the_tracked_project_builds_every_package(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The canon's project: its interpreter, which imports all five packages."""
+    monkeypatch.setenv("ORG_BELT_DIR", str(MISE))
+    python = pytest_env.python(LABEL)
+    assert capfd.readouterr() == ("", "")
+    assert python == str(MISE / "pytest" / ".venv" / "bin" / "python")
+    done = subprocess.run(
+        [python, "-c", "import pytest, xdist, coverage, hypothesis, mutmut"],
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode, done.stderr) == (0, "")
+
+
+def test_a_project_with_no_lock_is_refused_in_uvs_words(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A pyproject.toml and no uv.lock: None, and uv's refusal carried whole."""
+    project = tmp_path / "belt" / "pytest"
+    project.mkdir(parents=True)
+    shutil.copy(MISE / "pytest" / "pyproject.toml", project)
+    monkeypatch.setenv("ORG_BELT_DIR", str(project.parent))
+    monkeypatch.setenv("PATH", path_of(tmp_path, PYTHON3, UV))
+    assert pytest_env.python(LABEL) is None
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"{TASK}: the pytest environment ({project}) cannot be built from"
+            " its lock:\n"
+            "  error: Unable to find lockfile at `uv.lock`, but `--locked` was"
+            " provided. To create a lockfile, run `uv lock` or `uv sync`"
+            " without the flag.\n"
+        ),
+    )
+
+
+def test_no_python3_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No `python3` on PATH: None, and the remedy."""
+    monkeypatch.setenv("PATH", path_of(tmp_path, UV))
+    assert pytest_env.python(LABEL) is None
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"{TASK}: python3 missing — the pytest environment is built on"
+            " the belt's python pin; run: mise install\n"
+        ),
+    )
+
+
+def test_no_uv_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No `uv` on PATH: None, and the remedy."""
+    monkeypatch.setenv("PATH", path_of(tmp_path, PYTHON3))
+    assert pytest_env.python(LABEL) is None
+    assert capfd.readouterr() == (
+        "",
+        f"{TASK}: uv missing — the belt pins aqua:astral-sh/uv; run: mise install\n",
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "subject"),
+    [
+        ("audit:mutants: python: leg", "python: leg"),
+        ("other: python", ""),
+        ("audit:mutants", ""),
+    ],
+)
+def test_the_label_adds_what_follows_the_task_s_name(
+    label: str, subject: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rest after the task's own name and ": ", else nothing (#1934)."""
+    monkeypatch.setenv("MISE_TASK_NAME", "audit:mutants")
+    assert pytest_env.leg(label) == subject
+
+
+def test_the_leg_heads_the_finding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A caller's leg is the finding's subject, after the task's name."""
+    monkeypatch.setenv("PATH", path_of(tmp_path, PYTHON3))
+    assert pytest_env.python(f"{TASK}: python") is None
+    assert capfd.readouterr().err.startswith(f"{TASK}: python: uv missing — ")
