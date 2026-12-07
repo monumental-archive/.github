@@ -49,7 +49,7 @@ import tempfile
 from pathlib import Path
 
 from belt import findings, rust_workspaces, stele_findings, tracked
-from belt.deny_lint import NO_CARGO, NO_POLICY, deny, policy
+from belt.deny_lint import DENY, NO_CARGO, NO_POLICY, policy
 from belt.tree import ROOT
 
 SCAN = ("--format", "json", "check", "advisories")
@@ -89,7 +89,7 @@ def audit_root(cargo: str, manifest: str, vex: Path, scan: Path) -> bool:
     # The status is 1 for a finding and a failure alike, so it is no
     # verdict; stele judges the scan, an unfinished one CANNOT_JUDGE.
     with scan.open("wb") as err:
-        subprocess.run([*deny(), *on, "--config", config, *SCAN], stderr=err)
+        subprocess.run([*DENY, *on, "--config", config, *SCAN], stderr=err)
     lock = f"{directory}/Cargo.lock" if directory else "Cargo.lock"
     return (
         stele_findings.main([
