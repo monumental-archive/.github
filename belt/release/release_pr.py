@@ -61,6 +61,7 @@ import base64
 import os
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 from belt import decoded, findings
 from belt.release import forge
@@ -122,14 +123,15 @@ def run(*args: str) -> str:
     return forge.output(done.stdout.decode())
 
 
-def text(value: object) -> str:
-    """Read a plan field as `jq -r` would, an absent field as empty.
+def text(document: dict[str, object], key: str, where: str) -> str:
+    """Read a string field of `where`, an absent or null one as empty.
 
     Returns:
         The string; empty for an absent or null field.
 
     """
-    return value if isinstance(value, str) else ""
+    value = document.get(key)
+    return "" if value is None else decoded.as_str(value, f"{where}'s {key}")
 
 
 def part(document: dict[str, object], key: str) -> dict[str, object]:
@@ -140,18 +142,24 @@ def part(document: dict[str, object], key: str) -> dict[str, object]:
 
     """
     value = document.get(key)
-    return decoded.as_object(value, f"the plan's {key}") if value else {}
+    return {} if value is None else decoded.as_object(value, f"the plan's {key}")
 
 
-def items(document: dict[str, object], key: str) -> list[object]:
-    """Read a list of the plan, an absent or null one as empty.
+def paths(commit: dict[str, object], key: str) -> list[str]:
+    """Read a list of paths of the plan's commit, an absent or null one as empty.
 
     Returns:
-        The list.
+        The paths.
 
     """
-    value = document.get(key)
-    return decoded.as_array(value, f"the plan's {key}") if value else []
+    value = commit.get(key)
+    where = f"the plan's commit's {key}"
+    if value is None:
+        return []
+    return [
+        decoded.as_str(path, f"a path in {where}")
+        for path in decoded.as_array(value, where)
+    ]
 
 
 def changes(plan: dict[str, object], extra: str) -> dict[str, object]:
@@ -169,14 +177,13 @@ def changes(plan: dict[str, object], extra: str) -> dict[str, object]:
 
     """
     commit = part(plan, "commit")
-    planned = items(commit, "additions")
-    paths = [text(p) for p in planned]
+    added = paths(commit, "additions")
     for path in extra.split():
-        if path not in paths:
-            paths.append(path)
-    deletions: list[object] = [{"path": text(p)} for p in items(commit, "deletions")]
+        if path not in added:
+            added.append(path)
+    deletions: list[object] = [{"path": path} for path in paths(commit, "deletions")]
     additions: list[object] = []
-    for path in paths:
+    for path in added:
         if not Path(path).exists():
             deletions.append({"path": path})
             continue
@@ -219,20 +226,25 @@ to land that commit anywhere else (lint:release-planned).
 Planned-At: {head}"""
 
 
-class Release:
-    """One run of the open leg: the plan, its branch, the head it is for."""
+class Dequeued(NamedTuple):
+    """A Release PR the run took out of the merge queue."""
 
-    def __init__(self, plan: dict[str, object], head: str) -> None:
+    number: int
+    line: str
+
+
+class Release:
+    """One run of the open leg: the plan and its branch."""
+
+    def __init__(self, plan: dict[str, object]) -> None:
         """Read what the run needs from the plan and the environment."""
         self.repo = forge.repository()
         self.plan = plan
-        self.head = head
-        self.version = text(plan.get("version"))
+        self.version = text(plan, "version", "the plan")
         branch = part(plan, "branch")
-        self.branch = text(branch.get("name"))
-        self.staging = text(branch.get("staging"))
-        commit = part(plan, "commit")
-        self.title = text(commit.get("subject"))
+        self.branch = text(branch, "name", "the plan's branch")
+        self.staging = text(branch, "staging", "the plan's branch")
+        self.title = text(part(plan, "commit"), "subject", "the plan's commit")
 
     def ref(self, name: str) -> str:
         """Name a branch's ref path in the repository.
@@ -306,16 +318,15 @@ class Release:
                 head=os.environ["GITHUB_SHA"],
                 headline=self.title,
                 body=signoff,
-                changes=changes(self.plan, os.environ.get("EXTRA_FILES", "")),
+                changes=changes(self.plan, os.environ["EXTRA_FILES"]),
             )
         )
 
-    def move(self, oid: str) -> str:
+    def move(self, oid: str, head: str) -> Dequeued | None:
         """Move the release branch to the release commit, in one move.
 
         Returns:
-            The line to comment on a pull request taken out of the
-            merge queue, or empty when none was.
+            The pull request taken out of the merge queue, if one was.
 
         Raises:
             RefusedError: the forge refused a move other than a queued
@@ -326,7 +337,7 @@ class Release:
             self.create(
                 self.branch, oid, f"create {self.branch} at the release commit {oid}"
             )
-            return ""
+            return None
         what = f"move {self.branch} to the release commit {oid}"
         try:
             self.patch(self.branch, oid, what)
@@ -336,17 +347,17 @@ class Release:
                 and refused.said("queued for merging cannot be updated")
             ):
                 raise
-            dequeued = self.dequeue()
+            dequeued = self.dequeue(head)
             self.patch(self.branch, oid, what)
             return dequeued
-        return ""
+        return None
 
-    def dequeue(self) -> str:
+    def dequeue(self, head: str) -> Dequeued:
         """Take the Release PR out of the merge queue (#1504).
 
         Returns:
-            `<number> <line>`: the pull request, and the line the run
-            logs and comments once it is regenerated.
+            The pull request, and the line the run logs and comments
+            once it is regenerated at `head`.
 
         Raises:
             FailedError: the queued pull request could not be read.
@@ -361,21 +372,24 @@ class Release:
                 "", f"could not read the queued pull request for {self.branch}"
             )
             raise FailedError
-        pr = decoded.as_object(decoded.load_json(done.stdout), "the pull request")
-        number = str(pr["number"])
-        found = _PLANNED_AT.search(text(pr.get("body")))
-        planned = found.group(1) if found else ""
+        where = "the pull request"
+        pr = decoded.as_object(decoded.load_json(done.stdout), where)
+        number = decoded.as_int(pr.get("number"), f"{where}'s number")
+        node = decoded.as_str(pr.get("id"), f"{where}'s id")
+        found = _PLANNED_AT.search(decoded.as_str(pr.get("body"), f"{where}'s body"))
+        planned = "an older commit"
         landed = "commits landed"
-        if planned:
+        if found:
+            planned = found.group(1)
             ahead = forge.api(
-                f"compare {planned} with {self.head}",
-                f"repos/{self.repo}/compare/{planned}...{self.head}",
+                f"compare {planned} with {head}",
+                f"repos/{self.repo}/compare/{planned}...{head}",
                 "--jq",
                 ".ahead_by",
             )
             landed = "1 commit landed" if ahead == "1" else f"{ahead} commits landed"
         mutation = (
-            f'mutation {{ dequeuePullRequest(input: {{id: "{pr["id"]}"}})'
+            f'mutation {{ dequeuePullRequest(input: {{id: "{node}"}})'
             " { mergeQueueEntry { id } } }"
         )
         try:
@@ -392,20 +406,20 @@ class Release:
             ):
                 print(
                     f"the forge refused to take #{number} out of the merge queue;"
-                    f" it stays planned at {planned or 'an older commit'};"
-                    " the next push to the default branch regenerates it",
-                    flush=True,
+                    f" it stays planned at {planned};"
+                    " the next push to the default branch regenerates it"
                 )
                 raise DequeueRefusedError from refused
             raise
-        return (
-            f"{number} taken out of the merge queue: {landed} after this release"
-            f" was planned; regenerated at {self.head}; queue it again"
+        return Dequeued(
+            number,
+            f"taken out of the merge queue: {landed} after this release"
+            f" was planned; regenerated at {head}; queue it again",
         )
 
-    def propose(self, dequeued: str) -> None:
+    def propose(self, dequeued: Dequeued | None, head: str) -> None:
         """Open the Release PR, or update the open one."""
-        title, words = self.title, body(self.version, self.head)
+        title, words = self.title, body(self.version, head)
         existing = run(
             "pr",
             "list",
@@ -420,11 +434,11 @@ class Release:
         )
         if existing:
             run("pr", "edit", existing, "--title", title, "--body", words)
-            print(f"updated PR #{existing}", flush=True)
-            if dequeued:
-                number, _, line = dequeued.partition(" ")
-                run("pr", "comment", number, "--body", line)
-                print(f"#{number} {line}", flush=True)
+            print(f"updated PR #{existing}")
+            if dequeued is not None:
+                number, line = dequeued
+                run("pr", "comment", str(number), "--body", line)
+                print(f"#{number} {line}")
         else:
             run(
                 "pr",
@@ -438,7 +452,7 @@ class Release:
                 "--body",
                 words,
             )
-            print(f"opened the release PR for v{self.version}", flush=True)
+            print(f"opened the release PR for v{self.version}")
 
 
 class DequeueRefusedError(Exception):
@@ -453,9 +467,9 @@ def open_release(plan_path: str) -> int:
 
     """
     plan = decoded.as_object(
-        decoded.load_json(Path(plan_path).read_text(encoding="utf-8")), "the plan"
+        decoded.load_json(Path(plan_path).read_bytes()), "the plan"
     )
-    release = Release(plan, "")
+    release = Release(plan)
     stated = {
         "version": release.version,
         "title": release.title,
@@ -468,7 +482,7 @@ def open_release(plan_path: str) -> int:
         return 1
     sha = os.environ["GITHUB_SHA"]
     try:
-        release.head = forge.planned_head()
+        head = forge.planned_head()
         release.place(release.staging, sha, f"the staging ref {release.staging}")
     except forge.MovedError:
         return 0
@@ -476,9 +490,9 @@ def open_release(plan_path: str) -> int:
         return 1
     try:
         oid = release.commit()
-        dequeued = release.move(oid)
-        print(f"committed {oid} to {release.branch}, signature verified", flush=True)
-        release.propose(dequeued)
+        dequeued = release.move(oid, head)
+        print(f"committed {oid} to {release.branch}, signature verified")
+        release.propose(dequeued, head)
     except DequeueRefusedError:
         return 0
     except forge.RefusedError, FailedError:
@@ -525,7 +539,7 @@ def close_release() -> int:
         return 1
     numbers = done.stdout.decode().split()
     if not numbers:
-        print(f"no open Release PR on {branch}; nothing to close", flush=True)
+        print(f"no open Release PR on {branch}; nothing to close")
         return 0
     why = f"main holds nothing to release at {head}"
     for number in numbers:
@@ -541,7 +555,7 @@ def close_release() -> int:
             )
         except FailedError:
             return 1
-        print(f"closed PR #{number}: {why}", flush=True)
+        print(f"closed PR #{number}: {why}")
     return 0
 
 
@@ -558,7 +572,11 @@ def main(argv: list[str]) -> int:
     leg = parser.add_subparsers(dest="leg", required=True)
     leg.add_parser("open", help="execute the release plan and open its PR")
     leg.add_parser("close", help="close a Release PR left with nothing to release")
-    if parser.parse_args(argv, namespace=Args()).leg == "open":
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
+    if args.leg == "open":
         if unset(OPEN_INPUTS):
             return 1
         return open_release(os.environ["PLAN"])
