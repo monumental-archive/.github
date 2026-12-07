@@ -14,7 +14,6 @@ here, and the rows plant it where a search would have switched the leg
 on.
 """
 
-import base64
 import io
 import json
 import os
@@ -32,18 +31,17 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol
 import pytest
 
 from belt import coverage_floor as cf
+from belt import launcher, pytest_env
 from belt import plpgsql_coverage as pc
-from belt import pytest_env
-from belt.decoded import as_array, as_object, as_str, load_json, load_toml
+from belt.decoded import as_object, as_str, load_json, load_toml
 from belt.testing.typed_pytest import fixture
 from tests import support, test_coverage_tasks
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-# More client calls than the collect's setup alone makes; the reports two
-# collects write; and the databases the real-server row tears down.
-SETUP_CALLS = 3
+# The reports two collects write, and the databases the real-server row
+# tears down.
 COLLECTS = 2
 DATABASES = 2
 
@@ -69,87 +67,17 @@ CLAUSE = "LANGUAGE plpgsql"
 
 PRELOAD = "pg_stat_statements,plpgsql,plpgsql_check"
 
-# The repository's psql, answering each statement the helper sends with
-# what the row planted in STUB_DIR.
+# The repository's psql (#2665): each start logged, then the database's
+# one answer the row planted in STUB_DIR, or the error it planted, on
+# stderr with psql's non-zero exit.
 PSQL = """\
 #!/usr/bin/env bash
-sql="${*: -1}"
-case "${sql}" in
-  *"CREATE EXTENSION"*)
-    if [[ -n ${STUB_NO_EXTENSION:-} ]]; then
-      echo "${STUB_NO_EXTENSION}" >&2
-      exit 3
-    fi
-    ;;
-  *current_setting*)
-    if [[ -n ${STUB_META_FAIL:-} ]]; then
-      echo "${STUB_META_FAIL}" >&2
-      exit 2
-    fi
-    if [[ -n ${STUB_META:-} ]]; then
-      echo "${STUB_META}"
-    else
-      printf '%s\\t%s\\n' "${STUB_PROFILER}" "${STUB_PRELOAD}"
-    fi
-    ;;
-  *lanname*)
-    cat "${STUB_DIR}/functions"
-    # An extension's own functions answer any listing that keeps them.
-    [[ ${sql} == *"d.deptype = 'e'"* ]] || cat "${STUB_DIR}/extension"
-    ;;
-  *prosrc*)
-    # A function's source, base64 on one line, as the helper asks.
-    oid=${sql##*oid = }
-    planted="${STUB_DIR}/source.${oid}"
-    if [[ -f ${planted}.raw ]]; then
-      cat "${planted}.raw"
-    elif [[ -f ${planted} ]]; then
-      base64 < "${planted}" | tr -d '\n'
-    else
-      printf 'BEGIN RETURN 1; END' | base64 | tr -d '\n'
-    fi
-    echo
-    ;;
-  *plpgsql_check_function_tb*)
-    # The static check: the findings planted for this oid and table, or
-    # none (a clean function); every call is logged for the rows.
-    oid=${sql#*plpgsql_check_function_tb(}
-    oid=${oid%%::*}
-    relid=${sql#*::regprocedure, }
-    relid=${relid%%::*}
-    echo "${oid} ${relid}" >> "${STUB_DIR}/linted"
-    if [[ -f ${STUB_DIR}/lint.${oid}.err ]]; then
-      cat "${STUB_DIR}/lint.${oid}.err" >&2
-      exit 3
-    fi
-    planted="${STUB_DIR}/lint.${oid}.${relid}"
-    [[ ! -f ${planted} ]] || cat "${planted}"
-    ;;
-  *"ORDER BY stmtid"*)
-    # The ids of the statements that ran (#2163): those planted for the
-    # oid, else the first <executed> of its planted figures.
-    oid=${sql#*plpgsql_profiler_function_statements_tb(}
-    oid=${oid%%::*}
-    if [[ -f ${STUB_DIR}/ran.${oid} ]]; then
-      cat "${STUB_DIR}/ran.${oid}"
-    else
-      read -r _ _ _ executed _ < "${STUB_DIR}/read.${oid}" || true
-      if [[ ${executed:-} =~ ^[0-9]+$ ]]; then
-        for ((i = 1; i <= executed; i++)); do echo "${i}"; done
-      fi
-    fi
-    ;;
-  *plpgsql_coverage_statements*)
-    oid=${sql#*plpgsql_coverage_statements(}
-    oid=${oid%%::*}
-    if [[ -f ${STUB_DIR}/read.${oid}.err ]]; then
-      cat "${STUB_DIR}/read.${oid}.err" >&2
-      exit 3
-    fi
-    cat "${STUB_DIR}/read.${oid}"
-    ;;
-  *) exit 2 ;;
-esac
+echo started >> "${STUB_DIR}/started"
+if [[ -n ${STUB_FAIL:-} ]]; then
+  echo "${STUB_FAIL}" >&2
+  exit 2
+fi
+cat "${STUB_DIR}/answer"
 """
 
 # `mise tasks ls --hidden --json`: the planted test task, or none.
@@ -160,16 +88,42 @@ if [[ -f ${STUB_TASK} ]]; then echo '[{"name": "test"}]'; else echo '[]'; fi
 """
 
 
-# A reading, as psql prints it: the statement and branch fractions,
-# then statements, executed statements, and statements that branch.
+# The body a planted function holds unless its row names another.
+PLAIN = "BEGIN RETURN 1; END"
+
+
+def answered(function: str, figures: str) -> dict[str, object]:
+    """Write one function's reading as the database answers it (#2665).
+
+    `figures` are the statement and branch fractions, then statements,
+    executed statements, and statements that branch; the first
+    <executed> statements ran.
+
+    Returns:
+        The function's object in the answer.
+
+    """
+    statements, branches, count, executed, branching = figures.split()
+    return {
+        "function": function,
+        "statements": statements,
+        "branches": branches,
+        "statement_count": int(count),
+        "executed": int(executed),
+        "branching": int(branching),
+        "ran": list(range(1, int(executed) + 1)),
+        "findings": [],
+        "source": PLAIN,
+    }
+
+
 # Two functions: 4 of 5 statements and every branch of its IF, then 5
 # of 10 statements and half the branches. Statements: 9 of 15, 60.00%.
 # Branches, statement-weighted: (1 x 5 + 0.5 x 10)/15 = 66.66%,
 # truncated, never rounded up.
-TWO = {
-    "101": ("public.guard()", "0.8\t1\t5\t4\t1"),
-    "102": ("public.stamp(integer)", "0.5\t0.5\t10\t5\t2"),
-}
+GUARD_READ = answered("public.guard()", "0.8 1 5 4 1")
+STAMP_READ = answered("public.stamp(integer)", "0.5 0.5 10 5 2")
+TWO = (GUARD_READ, STAMP_READ)
 
 GUARD = (
     "{label}: plpgsql: public.guard(): statements 4 of 5 (80.00%), branches 100.00%\n"
@@ -189,19 +143,46 @@ TWO_REPORT = (
 SOURCE = "0" * 64
 
 # A branch-free function: no IF, CASE or loop, and the extension's 1.
-TOUCH = ("public.touch()", "1\t1\t2\t2\t0")
+TOUCH = answered("public.touch()", "1 1 2 2 0")
 TOUCH_LINE = (
     "{label}: plpgsql: public.touch(): statements 2 of 2 (100.00%),"
     " branches none (left out of the branch total)\n"
 )
 
 
-def plant_stubs(
-    tmp: Path,
-    functions: dict[str, tuple[str, str]],
-    unreadable: dict[str, str] | None = None,
-) -> tuple[Path, Path]:
-    """Write the stub tools and the database's planted answers.
+@dataclass(frozen=True)
+class Database:
+    """What a row's stub database answers.
+
+    `functions` are its readings, in the answer's order; `answer`
+    replaces the whole answer, verbatim; `env` the stub's own knobs.
+    """
+
+    functions: tuple[dict[str, object], ...]
+    profiler: str = "on"
+    preload: str = PRELOAD
+    answer: str | None = None
+    env: dict[str, str] = field(default_factory=dict[str, str])
+
+    def document(self) -> str:
+        """Write the database's one answer.
+
+        Returns:
+            The JSON document, or the row's own answer.
+
+        """
+        if self.answer is not None:
+            return self.answer
+        answer = {
+            "profiler": self.profiler,
+            "preload": self.preload,
+            "functions": list(self.functions),
+        }
+        return json.dumps(answer)
+
+
+def plant_stubs(tmp: Path, database: Database) -> tuple[Path, Path]:
+    """Write the stub tools and the database's planted answer.
 
     Returns:
         The stub directory and the answer directory.
@@ -214,15 +195,7 @@ def plant_stubs(
     for name, text in (("psql", PSQL), ("mise", MISE)):
         (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
-    listing = "".join(f"{oid}\t{sig}\t\n" for oid, (sig, _) in functions.items())
-    (answers / "functions").write_text(listing)
-    # postgis owns PL/pgSQL functions in a non-system schema; uncovered.
-    (answers / "extension").write_text("900\tpublic.postgis_owned()\t\n")
-    (answers / "read.900").write_text("0\t0\t40\t0\t3\n")
-    for oid, (_, figures) in functions.items():
-        (answers / f"read.{oid}").write_text(f"{figures}\n")
-    for oid, error in (unreadable or {}).items():
-        (answers / f"read.{oid}.err").write_text(f"{error}\n")
+    (answers / "answer").write_text(database.document())
     return stubs, answers
 
 
@@ -243,8 +216,6 @@ def stub_env(
             "ORG_PYTHON": sys.executable,
             "ORG_BELT_DIR": str(BELT),
             "STUB_DIR": str(answers),
-            "STUB_PROFILER": "on",
-            "STUB_PRELOAD": PRELOAD,
         }
         | planted
     )
@@ -330,26 +301,6 @@ COLLECT = ["collect", "postgres://stub"]
 
 
 @dataclass(frozen=True)
-class Database:
-    """What a row's stub database holds and answers.
-
-    `listing` replaces the function listing psql prints, verbatim;
-    `lint` plants the static check's rows, keyed `<oid>.<relid>`;
-    `sources` a function's body by oid, and `raw_sources` what psql
-    prints for it in place of the body's base64; `env` the stub's own
-    knobs.
-    """
-
-    functions: dict[str, tuple[str, str]]
-    unreadable: dict[str, str] = field(default_factory=dict[str, str])
-    listing: str | None = None
-    lint: dict[str, str] = field(default_factory=dict[str, str])
-    sources: dict[str, str] = field(default_factory=dict[str, str])
-    raw_sources: dict[str, str] = field(default_factory=dict[str, str])
-    env: dict[str, str] = field(default_factory=dict[str, str])
-
-
-@dataclass(frozen=True)
 class Planted:
     """A planted stub database: its answers and where reports go."""
 
@@ -381,15 +332,7 @@ def plant(
 
     def planting(database: Database) -> Planted:
         tmp = Path(tempfile.mkdtemp(dir=tmp_path))
-        stubs, answers = plant_stubs(tmp, database.functions, database.unreadable)
-        if database.listing is not None:
-            (answers / "functions").write_text(database.listing)
-        for key, rows in database.lint.items():
-            (answers / f"lint.{key}").write_text(rows)
-        for oid, source in database.sources.items():
-            (answers / f"source.{oid}").write_text(source)
-        for oid, printed in database.raw_sources.items():
-            (answers / f"source.{oid}.raw").write_text(printed)
+        stubs, answers = plant_stubs(tmp, database)
         reports = tmp / "reports"
         environ = stub_env(
             stubs,
@@ -403,20 +346,22 @@ def plant(
     return planting
 
 
-def finding(line: str, level: str, message: str) -> str:
-    """Write one static-check row as psql prints it.
+def finding(line: int | None, level: str, message: str) -> dict[str, object]:
+    """Write one static-check finding as the database answers it.
 
     Returns:
-        The tab-separated row, the message base64 as the helper asks.
+        The finding's object.
 
     """
-    encoded = base64.b64encode(message.encode()).decode("ascii")
-    return f"{line}\t{level}\t{encoded}\n"
+    return {"line": line, "level": level, "message": message}
 
+
+# A refusal with several reasons: one line saying how many, then each.
+TWO_REASONS = "leg: plpgsql: the reports are not a measurement, for 2 reasons\n"
 
 LINT_RED = (
-    "leg: plpgsql: {function}: line {line}: {level}: {message}\n"
-    "leg: plpgsql: {count} static-check finding(s) — plpgsql_check reads each"
+    TWO_REASONS + "  {function}: line {line}: {level}: {message}\n"
+    "  {count} static-check finding(s) — plpgsql_check reads each"
     " as a body that cannot do what it says\n"
 )
 
@@ -431,10 +376,13 @@ REMEDY = (
 )
 
 UNREADABLE = (
-    "leg: plpgsql: 1 function(s) unreadable — a function the extension"
+    TWO_REASONS + "  plpgsql_check cannot read public.stamp(integer):"
+    " cache lookup failed\n"
+    "  1 function(s) unreadable — a function the extension"
     " cannot read is never dropped from the total\n"
 )
 FAILED = "leg: plpgsql: the teardown's collection failed: {why}\n"
+ANSWERED = "unreadable answer from the database: {what}"
 NO_REPORT = (
     "leg: plpgsql: the test task wrote no report — its teardown must"
     " call belt plpgsql-coverage collect while ORG_PLPGSQL_COVERAGE is set\n"
@@ -450,6 +398,16 @@ UNREACHED = 'FATAL:  database "stub" does not exist'
 MISSING_CLIENT = "/nonexistent/client"
 
 
+def as_json(document: object) -> str:
+    """Write a planted report's text.
+
+    Returns:
+        The document as JSON.
+
+    """
+    return json.dumps(document)
+
+
 class Collected(NamedTuple):
     """A row: the database, the teardown's argv, then what `totals` says."""
 
@@ -462,11 +420,10 @@ class Collected(NamedTuple):
 
 
 class Merged(NamedTuple):
-    """A row: the database, its planted answers, the teardowns, the totals."""
+    """A row: the database, the teardowns, then what `totals` says."""
 
     name: str
     database: Database
-    answers: dict[str, str]
     collects: int
     status: int
     stdout: str
@@ -477,7 +434,7 @@ class Merged(NamedTuple):
 # the report it wrote returns, prints and says.
 COLLECTED = [
     Collected(
-        "two functions weighted, an extension's own left out",
+        "two functions weighted",
         Database(TWO),
         COLLECT,
         0,
@@ -486,7 +443,7 @@ COLLECTED = [
     ),
     Collected(
         "a branch-free function left out of the branch total",
-        Database(TWO | {"103": TOUCH}),
+        Database((*TWO, TOUCH)),
         COLLECT,
         0,
         "plpgsql 64.70\nplpgsql-branches 66.66\n",
@@ -500,7 +457,7 @@ COLLECTED = [
     ),
     Collected(
         "no branch anywhere prints no branch leg",
-        Database({"103": TOUCH}),
+        Database((TOUCH,)),
         COLLECT,
         0,
         "plpgsql 100.00\n",
@@ -510,34 +467,51 @@ COLLECTED = [
     ),
     Collected(
         "an unreadable function is listed and red",
-        Database(TWO, unreadable={"102": "ERROR:  stub: cache lookup failed"}),
+        Database((
+            GUARD_READ,
+            {
+                "function": "public.stamp(integer)",
+                "error": "cache lookup failed",
+            },
+        )),
         COLLECT,
         1,
         "",
-        "leg: plpgsql: plpgsql_check cannot read public.stamp(integer):"
-        " ERROR:  stub: cache lookup failed\n" + UNREADABLE,
+        UNREADABLE,
     ),
     Collected(
-        "an oid that is not a number is never formatted",
-        Database({"7; DROP TABLE t": ("public.odd()", "1\t1\t1\t1\t0")}),
+        "figures that are not decimal text fail the collection",
+        Database((GUARD_READ | {"statements": 0.8},)),
         COLLECT,
         1,
         "",
-        "leg: plpgsql: plpgsql_check cannot read public.odd(): its oid"
-        " '7; DROP TABLE t' is not a number\n" + UNREADABLE,
+        FAILED.format(
+            why=ANSWERED.format(what="function 0: 'statements' is not a string")
+        ),
     ),
     Collected(
-        "figures that are not numbers are unreadable",
-        Database({"101": ("public.guard()", "x\ty")}),
+        "a count that is not one fails the collection",
+        Database((GUARD_READ | {"branching": -1},)),
         COLLECT,
         1,
         "",
-        "leg: plpgsql: plpgsql_check cannot read public.guard():"
-        " unreadable figures: [['x', 'y']]\n" + UNREADABLE,
+        FAILED.format(
+            why=ANSWERED.format(what="function 0: 'branching' is not a count")
+        ),
+    ),
+    Collected(
+        "statement ids that are not ids fail the collection",
+        Database((GUARD_READ | {"ran": [1, "x"]},)),
+        COLLECT,
+        1,
+        "",
+        FAILED.format(
+            why=ANSWERED.format(what="function 0: 'ran' is not a list of statement ids")
+        ),
     ),
     Collected(
         "no PL/pgSQL function prints no totals",
-        Database({}),
+        Database(()),
         COLLECT,
         0,
         "",
@@ -545,9 +519,7 @@ COLLECTED = [
     ),
     Collected(
         "the profiler off is red by name, never zero",
-        Database(
-            {"101": ("public.guard()", "0\t0\t5\t0\t1")}, env={"STUB_PROFILER": "off"}
-        ),
+        Database((answered("public.guard()", "0 0 5 0 1"),), profiler="off"),
         COLLECT,
         1,
         "",
@@ -557,7 +529,7 @@ COLLECTED = [
     ),
     Collected(
         "a profiler not preloaded is red by name",
-        Database(TWO, env={"STUB_PRELOAD": "pg_stat_statements"}),
+        Database(TWO, preload="pg_stat_statements"),
         COLLECT,
         1,
         "",
@@ -567,12 +539,15 @@ COLLECTED = [
     ),
     Collected(
         "an error is red by function and line",
-        Database(
-            TWO,
-            lint={
-                "102.0": finding("2", "error", 'column "no_such_column" does not exist')
+        Database((
+            GUARD_READ,
+            STAMP_READ
+            | {
+                "findings": [
+                    finding(2, "error", 'column "no_such_column" does not exist')
+                ]
             },
-        ),
+        )),
         COLLECT,
         1,
         "",
@@ -586,9 +561,11 @@ COLLECTED = [
     ),
     Collected(
         "a warning is red",
-        Database(
-            TWO, lint={"101.0": finding("14", "warning extra", "unreachable code")}
-        ),
+        Database((
+            GUARD_READ
+            | {"findings": [finding(14, "warning extra", "unreachable code")]},
+            STAMP_READ,
+        )),
         COLLECT,
         1,
         "",
@@ -602,16 +579,19 @@ COLLECTED = [
     ),
     Collected(
         "a routine-wide finding is named without a line",
-        Database(
-            TWO,
-            lint={
-                "101.0": finding(
-                    "",
-                    "performance",
-                    "routine is marked as VOLATILE, should be IMMUTABLE",
-                )
+        Database((
+            GUARD_READ
+            | {
+                "findings": [
+                    finding(
+                        None,
+                        "performance",
+                        "routine is marked as VOLATILE, should be IMMUTABLE",
+                    )
+                ]
             },
-        ),
+            STAMP_READ,
+        )),
         COLLECT,
         1,
         "",
@@ -624,8 +604,18 @@ COLLECTED = [
         ),
     ),
     Collected(
+        "a finding of the wrong shape fails the collection",
+        Database((GUARD_READ | {"findings": [{"line": 14, "level": "warning"}]},)),
+        COLLECT,
+        1,
+        "",
+        FAILED.format(
+            why=ANSWERED.format(what="function 0 finding 0: 'message' is not a string")
+        ),
+    ),
+    Collected(
         "the extension absent is refused by name",
-        Database(TWO, env={"STUB_NO_EXTENSION": EXTENSION_ABSENT}),
+        Database(TWO, env={"STUB_FAIL": EXTENSION_ABSENT}),
         COLLECT,
         1,
         "",
@@ -633,7 +623,10 @@ COLLECTED = [
     ),
     Collected(
         "a suppression with its reason is green and printed",
-        Database(TWO, sources={"101": f"\n{REASON}\n{OPTIONS_OFF}{BODY}"}),
+        Database((
+            GUARD_READ | {"source": f"\n{REASON}\n{OPTIONS_OFF}{BODY}"},
+            STAMP_READ,
+        )),
         COLLECT,
         0,
         TOTALLED,
@@ -643,7 +636,7 @@ COLLECTED = [
     ),
     Collected(
         "a suppression with nothing above has no reason",
-        Database(TWO, sources={"101": OPTIONS_OFF + BODY}),
+        Database((GUARD_READ | {"source": OPTIONS_OFF + BODY}, STAMP_READ)),
         COLLECT,
         1,
         "",
@@ -651,7 +644,7 @@ COLLECTED = [
     ),
     Collected(
         "a suppression under an empty comment has no reason",
-        Database(TWO, sources={"101": f"--\n{OPTIONS_OFF}{BODY}"}),
+        Database((GUARD_READ | {"source": f"--\n{OPTIONS_OFF}{BODY}"}, STAMP_READ)),
         COLLECT,
         1,
         "",
@@ -659,14 +652,15 @@ COLLECTED = [
     ),
     Collected(
         "a suppression under another options line has no reason",
-        Database(
-            TWO,
-            sources={
-                "101": "-- @plpgsql_check_options: fatal_errors = true\n"
+        Database((
+            GUARD_READ
+            | {
+                "source": "-- @plpgsql_check_options: fatal_errors = true\n"
                 + OPTIONS_OFF
                 + BODY
             },
-        ),
+            STAMP_READ,
+        )),
         COLLECT,
         1,
         "",
@@ -674,12 +668,14 @@ COLLECTED = [
     ),
     Collected(
         "an options line that only turns checks on is no suppression",
-        Database(
-            TWO,
-            sources={
-                "101": "\n-- @plpgsql_check_options: performance_warnings = true" + BODY
+        Database((
+            GUARD_READ
+            | {
+                "source": "\n-- @plpgsql_check_options: performance_warnings"
+                " = true" + BODY
             },
-        ),
+            STAMP_READ,
+        )),
         COLLECT,
         0,
         TOTALLED,
@@ -687,12 +683,11 @@ COLLECTED = [
     ),
     Collected(
         "without_warnings is a suppression",
-        Database(
-            TWO,
-            sources={
-                "101": "\n-- @plpgsql_check_options: without_warnings = true" + BODY
-            },
-        ),
+        Database((
+            GUARD_READ
+            | {"source": "\n-- @plpgsql_check_options: without_warnings = true" + BODY},
+            STAMP_READ,
+        )),
         COLLECT,
         1,
         "",
@@ -701,43 +696,12 @@ COLLECTED = [
         " directly above it says why\n",
     ),
     Collected(
-        "a trigger table oid that is not a number is never formatted",
-        Database(
-            TWO,
-            listing="101\tpublic.guard()\t5001 x\n102\tpublic.stamp(integer)\t\n",
-        ),
+        "a source that is not text fails the collection",
+        Database((GUARD_READ | {"source": None},)),
         COLLECT,
         1,
         "",
-        "leg: plpgsql: plpgsql_check cannot read public.guard(): its trigger"
-        " table oid 'x' is not a number\n" + UNREADABLE,
-    ),
-    Collected(
-        "a finding row of the wrong shape is unreadable",
-        Database(TWO, lint={"101.0": "14\twarning\n"}),
-        COLLECT,
-        1,
-        "",
-        "leg: plpgsql: plpgsql_check cannot read public.guard(): unreadable"
-        " finding: ['14', 'warning']\n" + UNREADABLE,
-    ),
-    Collected(
-        "a finding message that is not base64 is unreadable",
-        Database(TWO, lint={"101.0": "14\twarning\taGk=!\n"}),
-        COLLECT,
-        1,
-        "",
-        "leg: plpgsql: plpgsql_check cannot read public.guard(): unreadable"
-        " finding: ['14', 'warning', 'aGk=!']\n" + UNREADABLE,
-    ),
-    Collected(
-        "a source that is not base64 is unreadable",
-        Database(TWO, raw_sources={"101": "aGk=!\n"}),
-        COLLECT,
-        1,
-        "",
-        "leg: plpgsql: plpgsql_check cannot read public.guard(): unreadable"
-        " source: [['aGk=!']]\n" + UNREADABLE,
+        FAILED.format(why=ANSWERED.format(what="function 0: 'source' is not a string")),
     ),
     Collected(
         "a client that cannot start names the remedy",
@@ -749,29 +713,54 @@ COLLECTED = [
     ),
     Collected(
         "a database psql cannot reach fails by its error",
-        Database(TWO, env={"STUB_META_FAIL": UNREACHED}),
+        Database(TWO, env={"STUB_FAIL": UNREACHED}),
         COLLECT,
         1,
         "",
         FAILED.format(why=UNREACHED),
     ),
     Collected(
-        "unreadable settings fail the collection",
-        Database(TWO, env={"STUB_META": "on"}),
+        "an answer that is not JSON fails the collection",
+        Database(TWO, answer="16384\tpublic.guard()\t\n"),
         COLLECT,
         1,
         "",
-        FAILED.format(why="unreadable settings from the database: [['on']]"),
+        FAILED.format(why=ANSWERED.format(what="Extra data: line 1 column 7 (char 6)")),
     ),
     Collected(
-        "an unreadable listing row fails the collection",
-        Database(TWO, listing="101\n"),
+        "unreadable settings fail the collection",
+        Database(TWO, answer=as_json({"preload": PRELOAD, "functions": []})),
         COLLECT,
         1,
         "",
-        FAILED.format(why="unreadable function listing: ['101']"),
+        FAILED.format(
+            why=ANSWERED.format(what="the document: 'profiler' is not a string")
+        ),
+    ),
+    Collected(
+        "an unreadable listing fails the collection",
+        Database(
+            TWO,
+            answer=as_json({"profiler": "on", "preload": PRELOAD, "functions": {}}),
+        ),
+        COLLECT,
+        1,
+        "",
+        FAILED.format(
+            why=ANSWERED.format(what="the document: 'functions' is not a list")
+        ),
     ),
 ]
+
+
+def totals(reports: Path) -> int:
+    """Total the reports as the leg does, ended as the launcher ends it.
+
+    Returns:
+        The command's status; a refusal's words written (#2675).
+
+    """
+    return launcher.ended(lambda: pc.main(["totals", "leg", str(reports)]))
 
 
 @pytest.mark.parametrize("row", COLLECTED, ids=[row.name for row in COLLECTED])
@@ -784,7 +773,7 @@ def test_collect_then_totals(
     planted = plant(row.database)
     collected = pc.main(row.collect)
     assert (collected, *capfd.readouterr()) == (0, "", "")
-    status = pc.main(["totals", "leg", str(planted.reports)])
+    status = totals(planted.reports)
     out, err = capfd.readouterr()
     assert (status, out, err) == (row.status, row.stdout, row.stderr)
 
@@ -799,60 +788,27 @@ def test_no_psql_on_path_fails_the_collection_by_name(
     empty.mkdir()
     planted = plant(Database(TWO, env={"PATH": str(empty)}))
     assert pc.main(COLLECT) == 0
-    status = pc.main(["totals", "leg", str(planted.reports)])
+    status = totals(planted.reports)
     out, err = capfd.readouterr()
     why = f"psql is not on PATH {OWN}; {REMEDY}"
     assert (status, out, err) == (1, "", FAILED.format(why=why))
 
 
-def test_a_clean_report_records_no_finding_and_asks_each_function(
+def test_one_collect_starts_the_client_once(
     plant: Callable[[Database], Planted],
 ) -> None:
-    """Every function asked, none reported; an extension's never asked."""
-    planted = plant(Database(TWO))
+    """One session per database, however many functions it holds (#2665)."""
+    planted = plant(Database((*TWO, TOUCH)))
     assert pc.main(COLLECT) == 0
-    document = as_object(load_json(planted.report().read_bytes()), "report")
-    functions = as_array(document.get("functions"), "functions")
-    findings = [as_object(f, "function").get("findings") for f in functions]
-    none: list[object] = [[], []]
-    assert none == findings
-    assert (planted.answers / "linted").read_text() == "101 0\n102 0\n"
-
-
-def test_a_trigger_function_is_checked_against_each_table(
-    plant: Callable[[Database], Planted],
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Its NEW and OLD are each table's rows; a shared finding is one."""
-    row = finding("14", "warning extra", "unreachable code")
-    planted = plant(
-        Database(
-            TWO,
-            listing="101\tpublic.guard()\t5001 5002\n102\tpublic.stamp(integer)\t\n",
-            lint={"101.5001": row, "101.5002": row},
-        )
-    )
-    assert pc.main(COLLECT) == 0
-    status = pc.main(["totals", "leg", str(planted.reports)])
-    out, err = capfd.readouterr()
-    linted = (planted.answers / "linted").read_text()
-    assert linted == "101 5001\n101 5002\n102 0\n"
-    red = LINT_RED.format(
-        function="public.guard()",
-        line=14,
-        level="warning extra",
-        message="unreachable code",
-        count=1,
-    )
-    assert (status, out, err) == (1, "", red)
+    assert (planted.answers / "started").read_text() == "started\n"
 
 
 # A client the call names (#2114): logs the two words it was handed
-# before the helper's own, and the helper's own up to the statement,
-# then runs the stub psql with the rest.
+# before the helper's own, and the helper's own up to the first
+# statement, then runs the stub psql with the rest.
 CLIENT = """\
 #!/usr/bin/env bash
-printf '[%s]' "${@:1:13}" >> "${STUB_DIR}/client"
+printf '[%s]' "${@:1:11}" >> "${STUB_DIR}/client"
 echo >> "${STUB_DIR}/client"
 shift 2
 exec "${STUB_PSQL}" "$@"
@@ -869,10 +825,10 @@ def test_no_client_named_runs_psql_on_path(
     planted = plant(Database(TWO))
     collected = pc.main(named)
     assert (collected, *capfd.readouterr()) == (0, "", "")
-    status = pc.main(["totals", "leg", str(planted.reports)])
+    status = totals(planted.reports)
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, TOTALLED, TWO_REPORT.format(label="leg"))
-    assert (planted.answers / "linted").is_file()
+    assert (planted.answers / "started").is_file()
 
 
 def test_a_named_client_is_run_with_its_words_first(
@@ -901,11 +857,9 @@ def test_a_named_client_is_run_with_its_words_first(
     collected = pc.main([*COLLECT, "--", str(elsewhere / "client"), "a b", "c"])
     assert (collected, *capfd.readouterr()) == (0, "", "")
     assert planted.report().is_file()
-    calls = (planted.answers / "client").read_text().splitlines()
-    assert len(calls) > SETUP_CALLS
-    own = "[-X][-q][-A][-t][-F][\t][-v][ON_ERROR_STOP=1][-d][postgres://stub][-c]"
-    every: list[str] = [f"[a b][c]{own}"] * len(calls)
-    assert every == calls
+    calls = (planted.answers / "client").read_text()
+    own = "[-X][-q][-A][-t][-v][ON_ERROR_STOP=1][-d][postgres://stub][-c]"
+    assert calls == f"[a b][c]{own}\n"
 
 
 def test_collect_without_a_report_path_is_refused(
@@ -969,16 +923,6 @@ NOT_A_REPORT = "leg: plpgsql: the report is not a coverage report: {what}\n"
 UNNAMED = (
     "function 0: 'ran' does not name 'executed' statements from 1 to 'statement_count'"
 )
-
-
-def as_json(document: object) -> str:
-    """Write a planted report's text.
-
-    Returns:
-        The document as JSON.
-
-    """
-    return json.dumps(document)
 
 
 # Each row: the report file's text, then what `totals` says of it.
@@ -1147,7 +1091,7 @@ def test_totals_refuses_a_report_by_what_is_wrong(
     """A failed collection, or a file the one decoder refuses, by name."""
     planted = tmp_path / "report.json"
     planted.write_text(text)
-    status = pc.main(["totals", "leg", str(planted)])
+    status = totals(planted)
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", stderr)
 
@@ -1157,7 +1101,7 @@ def test_a_missing_report_names_the_teardown(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A suite whose teardown never called collect is refused."""
-    status = pc.main(["totals", "leg", str(tmp_path / "none.json")])
+    status = totals(tmp_path / "none.json")
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", NO_REPORT)
 
@@ -1194,13 +1138,13 @@ MENTIONS = {
     "schema.sql": f"CREATE FUNCTION f() RETURNS trigger {CLAUSE} AS $$ $$;\n",
 }
 
-HELD = {
-    "101": ("public.guard()", "0.9\t1\t10\t9\t1"),
-    "102": ("public.stamp(integer)", "1\t0.8\t10\t10\t1"),
-}
+HELD = (
+    answered("public.guard()", "0.9 1 10 9 1"),
+    answered("public.stamp(integer)", "1 0.8 10 10 1"),
+)
 
 # One function: 19 of 20 statements, 88% of its branches (#2143).
-STRONG = {"101": ("public.guard()", "0.95\t0.88\t20\t19\t1")}
+STRONG = (answered("public.guard()", "0.95 0.88 20 19 1"),)
 
 PYTHON_HELD = (
     "coverage:check: python leg holds its floor 80.0 (90.0%)\n"
@@ -1222,7 +1166,7 @@ class RunsLeg(Protocol):
 
     def __call__(
         self,
-        functions: dict[str, tuple[str, str]],
+        functions: tuple[dict[str, object], ...],
         *,
         legs: str,
         files: dict[str, str],
@@ -1253,7 +1197,7 @@ def run_leg(
     """
 
     def laying_out(
-        functions: dict[str, tuple[str, str]],
+        functions: tuple[dict[str, object], ...],
         *,
         legs: str,
         files: dict[str, str],
@@ -1274,7 +1218,7 @@ def run_leg(
 
         """
         tmp = Path(tempfile.mkdtemp(dir=tmp_path))
-        stubs, answers = plant_stubs(tmp, functions)
+        stubs, answers = plant_stubs(tmp, Database(functions))
         (stubs / "coverage").write_text(COVERAGE)
         (stubs / "coverage").chmod(0o755)
         (stubs / "python3").symlink_to(sys.executable)
@@ -1582,7 +1526,7 @@ def run_measure(
 
         """
         tmp = tmp_path
-        stubs, answers = plant_stubs(tmp, TWO)
+        stubs, answers = plant_stubs(tmp, Database(TWO))
         for name, text in (("coverage", COVERAGE), ("mise", MISE_TASKS)):
             (stubs / name).write_text(text)
             (stubs / name).chmod(0o755)
@@ -1704,12 +1648,9 @@ NOT_HELD_LINE = (
 )
 
 
-def plant_ran(answers: Path, ran: dict[str, str]) -> None:
-    """Plant the statement ids one database ran, by oid, replacing the last."""
-    for oid in TWO:
-        (answers / f"ran.{oid}").unlink(missing_ok=True)
-    for oid, ids in ran.items():
-        (answers / f"ran.{oid}").write_text(ids)
+def replant(planted: Planted, database: Database) -> None:
+    """Change what the stub database answers, for the next teardown."""
+    (planted.answers / "answer").write_text(database.document())
 
 
 @fixture
@@ -1737,11 +1678,11 @@ def test_statements_merge_as_the_union_of_what_ran(
     merging: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Half of stamp's statements in each database: all ten, merged."""
-    plant_ran(merging.answers, {"102": "1\n2\n3\n4\n5\n"})
+    replant(merging, Database((GUARD_READ, STAMP_READ | {"ran": [1, 2, 3, 4, 5]})))
     assert pc.main(COLLECT) == 0
-    plant_ran(merging.answers, {"102": "6\n7\n8\n9\n10\n"})
+    replant(merging, Database((GUARD_READ, STAMP_READ | {"ran": [6, 7, 8, 9, 10]})))
     assert pc.main(COLLECT) == 0
-    status = pc.main(["totals", "leg", str(merging.reports)])
+    status = totals(merging.reports)
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out == "plpgsql 93.33\nplpgsql-branches not-held\n"
@@ -1758,13 +1699,12 @@ def test_statements_merge_as_the_union_of_what_ran(
     ) == err
 
 
-# Each row: the database, the answers planted in it, how many
-# teardowns collect from it, then what `totals` over their reports says.
+# Each row: the database, how many teardowns collect from it, then what
+# `totals` over their reports says.
 MERGED = [
     Merged(
         "no branch anywhere prints no branch leg over two",
-        Database({"103": TOUCH}),
-        {},
+        Database((TOUCH,)),
         2,
         0,
         "plpgsql 100.00\n",
@@ -1774,8 +1714,7 @@ MERGED = [
     ),
     Merged(
         "a function no database ran is red by name",
-        Database({"101": TWO["101"], "104": ("public.idle()", "0\t0\t3\t0\t0")}),
-        {},
+        Database((GUARD_READ, answered("public.idle()", "0 0 3 0 0"))),
         2,
         1,
         "",
@@ -1785,8 +1724,7 @@ MERGED = [
     ),
     Merged(
         "one database names a function it never ran",
-        Database(TWO | {"102": ("public.stamp(integer)", "0\t0\t10\t0\t2")}),
-        {},
+        Database((GUARD_READ, answered("public.stamp(integer)", "0 0 10 0 2"))),
         1,
         1,
         "",
@@ -1796,24 +1734,13 @@ MERGED = [
     ),
     Merged(
         "refusals every database repeats are named once",
-        Database(TWO, env={"STUB_PROFILER": "off"}),
-        {},
+        Database(TWO, profiler="off"),
         2,
         1,
         "",
         "leg: plpgsql: plpgsql_check.profiler is 'off' — with the profiler"
         " off every function reads 0%, which is not a measurement; start"
         " the test database with -c plpgsql_check.profiler=on\n",
-    ),
-    Merged(
-        "statement ids psql printed wrong are unreadable",
-        Database(TWO),
-        {"ran.101": "1\nx\n"},
-        1,
-        1,
-        "",
-        "leg: plpgsql: plpgsql_check cannot read public.guard():"
-        " unreadable statement ids: [['1'], ['x']]\n" + UNREADABLE,
     ),
 ]
 
@@ -1826,12 +1753,10 @@ def test_collects_then_totals(
 ) -> None:
     """Each teardown collects; `totals` over every report says exactly this."""
     planted = plant(row.database)
-    for name, text in row.answers.items():
-        (planted.answers / name).write_text(text)
     for _ in range(row.collects):
         collected = pc.main(COLLECT)
         assert (collected, *capfd.readouterr()) == (0, "", "")
-    status = pc.main(["totals", "leg", str(planted.reports)])
+    status = totals(planted.reports)
     out, err = capfd.readouterr()
     assert (status, out, err) == (row.status, row.stdout, row.stderr)
 
@@ -1841,9 +1766,11 @@ def test_one_signature_with_two_bodies_is_red_by_name(
 ) -> None:
     """Statement ids number one body; two cannot be merged by id."""
     assert pc.main(COLLECT) == 0
-    (merging.answers / "source.101").write_text("BEGIN RETURN 2; END")
+    replant(
+        merging, Database((GUARD_READ | {"source": "BEGIN RETURN 2; END"}, STAMP_READ))
+    )
     assert pc.main(COLLECT) == 0
-    status = pc.main(["totals", "leg", str(merging.reports)])
+    status = totals(merging.reports)
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -1861,9 +1788,9 @@ def test_a_function_one_database_ran_is_covered(
 ) -> None:
     """Run in one database and absent from the other: merged, green."""
     assert pc.main(COLLECT) == 0
-    (merging.answers / "functions").write_text("101\tpublic.guard()\t\n")
+    replant(merging, Database((GUARD_READ,)))
     assert pc.main(COLLECT) == 0
-    status = pc.main(["totals", "leg", str(merging.reports)])
+    status = totals(merging.reports)
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out == "plpgsql 60.00\nplpgsql-branches not-held\n"
@@ -1875,7 +1802,7 @@ def test_a_report_that_is_not_one_is_named_by_its_file(
     """Among several, the bad file is named."""
     assert pc.main(COLLECT) == 0
     (merging.reports / "database-planted.json").write_text("[")
-    status = pc.main(["totals", "leg", str(merging.reports)])
+    status = totals(merging.reports)
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -1887,12 +1814,34 @@ def test_a_report_that_is_not_one_is_named_by_its_file(
     )
 
 
+def test_several_reports_that_are_not_ones_are_one_refusal(
+    merging: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each bad file named, under one line saying how many (#2675)."""
+    assert pc.main(COLLECT) == 0
+    (merging.reports / "database-a.json").write_text("[")
+    (merging.reports / "database-b.json").write_text("{}")
+    status = totals(merging.reports)
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (
+        1,
+        "",
+        (
+            "leg: plpgsql: 2 reports are not coverage reports\n"
+            "  the report database-a.json is not a coverage report: not JSON"
+            " (Expecting value: line 1 column 2 (char 1))\n"
+            "  the report database-b.json is not a coverage report: the"
+            " document: 'functions' is not a list\n"
+        ),
+    )
+
+
 def test_an_empty_directory_is_no_report(
     merging: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A directory no teardown wrote into holds no measurement."""
     merging.reports.mkdir()
-    status = pc.main(["totals", "leg", str(merging.reports)])
+    status = totals(merging.reports)
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", NO_REPORT)
 
@@ -1937,7 +1886,7 @@ def test_only_the_reports_in_a_directory_are_read(
     assert pc.main(COLLECT) == 0
     (merging.reports / "notes.txt").write_text("[")
     (merging.reports / "kept.json").mkdir()
-    status = pc.main(["totals", "leg", str(merging.reports)])
+    status = totals(merging.reports)
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, TOTALLED, TWO_REPORT.format(label="leg"))
 
@@ -2428,7 +2377,7 @@ def test_a_function_no_database_runs_is_red_by_name(
     monkeypatch.setenv("ORG_PLPGSQL_COVERAGE", str(reports))
     for database in (ahead, behind):
         assert pc.main(teardown(served, database)) == 0
-    status = pc.main(["totals", "leg", str(reports)])
+    status = totals(reports)
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         1,
@@ -2439,3 +2388,95 @@ def test_a_function_no_database_runs_is_red_by_name(
             " whatever the total\n"
         ),
     )
+
+
+# Two functions whose names hold a tab and a newline (#2665): psql's
+# text rows split on either, so the listing read them as other fields
+# and other rows.
+NAMED = """\
+CREATE FUNCTION public."a\tb"(n integer) RETURNS integer
+  LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  RETURN n;
+END
+$$;
+CREATE FUNCTION public."c\nd"(n integer) RETURNS integer
+  LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  RETURN n;
+END
+$$;
+"""
+
+# A trigger function on two tables, its one warning the same on each,
+# and a trigger function on none, whose static check (relid 0) raises.
+TRIGGERS = """\
+CREATE TABLE public.one (n integer);
+CREATE TABLE public.two (n integer);
+CREATE FUNCTION public.stamp() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  unused integer;
+BEGIN
+  NEW.n := 1;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER one_stamp BEFORE INSERT ON public.one
+  FOR EACH ROW EXECUTE FUNCTION public.stamp();
+CREATE TRIGGER two_stamp BEFORE INSERT ON public.two
+  FOR EACH ROW EXECUTE FUNCTION public.stamp();
+CREATE FUNCTION public.loose() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN NEW;
+END
+$$;
+"""
+
+
+def collected(served: Server, database: str, reports: Path) -> pc.Report:
+    """Collect one real database and read the report it wrote.
+
+    Returns:
+        The report.
+
+    """
+    assert pc.main(teardown(served, database)) == 0
+    (written,) = reports.glob("*.json")
+    report = pc.decode(written.read_bytes())
+    assert isinstance(report, pc.Report), report
+    return report
+
+
+def test_a_name_with_a_tab_or_a_newline_reads_intact(
+    served: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each is a reading under its exact signature, never a failed listing."""
+    reports = tmp_path / "reports"
+    monkeypatch.setenv("ORG_PLPGSQL_COVERAGE", str(reports))
+    report = collected(served, served.database(NAMED), reports)
+    assert [(type(f), f.function) for f in report.functions] == [
+        (pc.Reading, '"a\tb"(integer)'),
+        (pc.Reading, '"c\nd"(integer)'),
+    ]
+
+
+def test_one_function_whose_check_raises_leaves_the_others_read(
+    served: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The raising function is unreadable by the extension's words alone.
+
+    The trigger function is checked against each of its two tables, and
+    the warning both checks give is one finding.
+    """
+    reports = tmp_path / "reports"
+    monkeypatch.setenv("ORG_PLPGSQL_COVERAGE", str(reports))
+    report = collected(served, served.database(FIXTURE, TRIGGERS), reports)
+    read = {f.function: f for f in report.functions}
+    assert read.pop("loose()") == pc.Unreadable("loose()", "missing trigger relation")
+    stamp = read.pop("stamp()")
+    assert isinstance(stamp, pc.Reading), stamp
+    said = [(g.level, g.message) for g in stamp.findings]
+    assert said == [("warning", 'unused variable "unused"')]
+    sign = read.pop("sign(integer)")
+    assert isinstance(sign, pc.Reading), sign
+    assert (sign.findings, read) == ((), {})
