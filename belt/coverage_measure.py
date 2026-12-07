@@ -140,6 +140,8 @@ REPORTS = ("lcov.info", "lcov-typescript.info", "coverage.txt", "coverage.xml")
 FORMATLESS = ("plpgsql", "plpgsql-branches")
 # The leg lines a `reports` run printed, beside the reports (#1622).
 FIGURES = "coverage-figures.txt"
+# A run's one Rust report: the rows' merge, or a row's own export (#2160).
+MERGED = "rust-lcov.info"
 JS_FILES = (
     "package.json",
     "pnpm-lock.yaml",
@@ -331,7 +333,7 @@ class Tree:
     python_test: bool
     ts_runner: str
     ts_test: bool
-    recorded: list[str]
+    recorded: tuple[str, ...]
     test_task: bool
 
 
@@ -364,9 +366,9 @@ def tree_facts() -> Tree:
     # read prints none, and its refusal is coverage:check's to say.
     with contextlib.redirect_stderr(io.StringIO()):
         try:
-            recorded = list(coverage_floor.gate_legs(coverage_floor.DEFAULT_PATH))
+            recorded = coverage_floor.gate_legs(coverage_floor.DEFAULT_PATH)
         except coverage_floor.UnheldError:
-            recorded = []
+            recorded = ()
     # Discovery (ORG_COVERAGE_DISCOVER, coverage:adopt) probes plpgsql
     # wherever a `test` task exists: the suite's run is how a PL/pgSQL leg
     # is first found and recorded.
@@ -562,7 +564,7 @@ def ignored(surface: Surface) -> list[str]:
     return out
 
 
-def profiled(run: str, env: Mapping[str, str]) -> bool:
+def profiled(run: Path, env: Mapping[str, str]) -> bool:
     """Say whether this run's `measured` instrumented a cargo that wrote profiles.
 
     Profiles count only when this run's `measured` made its marker: the
@@ -574,7 +576,7 @@ def profiled(run: str, env: Mapping[str, str]) -> bool:
 
     """
     profile = env.get("LLVM_PROFILE_FILE")
-    if not run or not (Path(run) / "rust").is_dir() or not profile:
+    if not (run / "rust").is_dir() or not profile:
         return False
     return any(Path(profile).parent.glob("*.profraw"))
 
@@ -591,28 +593,29 @@ def lcov_percent(report: Path) -> str:
 
     """
     try:
-        text = report.read_text()
+        text = decoded.load_text(report.read_bytes())
     except OSError:
         return ""
     counts = {"LF": 0, "LH": 0}
     for line in text.splitlines():
-        key, _, value = line.partition(
-            ":"
-        )  # pragma: no mutate -- an LF or LH line holds one colon
-        if key in counts and value.strip().isdecimal():
-            counts[key] += int(value)
+        match line.split(":"):
+            case [("LF" | "LH") as key, value] if value.strip().isdecimal():
+                counts[key] += int(value)
+            case _:
+                continue
     found, hit = counts["LF"], counts["LH"]
     return f"{hit * 100 / found:.16g}" if found > 0 else ""
 
 
-def run_directory() -> str:
+def run_directory() -> Path | None:
     """Name this run's measurement directory, ORG_COVERAGE_RUN (coverage_run.py).
 
     Returns:
-        The directory; empty where no run named one.
+        The directory; None where no run named one.
 
     """
-    return os.environ.get("ORG_COVERAGE_RUN", "")
+    named = os.environ.get("ORG_COVERAGE_RUN")
+    return Path(named) if named else None
 
 
 @dataclass
@@ -621,7 +624,7 @@ class Leg:
 
     label: str
     out: Path
-    run: str = field(default_factory=run_directory)
+    run: Path | None = field(default_factory=run_directory)
 
 
 def go_leg(leg: Leg) -> list[str]:
@@ -650,8 +653,8 @@ def go_leg(leg: Leg) -> list[str]:
         raise RedError
     profile = leg.out / "coverage.txt"
     if test_task():
-        counters = Path(leg.run) / "go"
-        if not leg.run or not any(counters.glob("covcounters.*")):
+        counters = None if leg.run is None else leg.run / "go"
+        if counters is None or not any(counters.glob("covcounters.*")):
             finding(
                 "the test task ran no measured Go — its test command runs",
                 f"through {MEASURED_START} measured (#1651), or {NO_TEST}",
@@ -696,12 +699,11 @@ def go_leg(leg: Leg) -> list[str]:
 class RustRun(NamedTuple):
     """What the test run left of Rust, and how `cargo llvm-cov report` renders it."""
 
-    # The run's one report: the rows' merge, or the row's own export.
-    merged: Path
     surface: Surface
     env: dict[str, str]
-    # Whether the run left profiles of its own.
-    measured: bool
+    # Where the row's own export goes: the run's one report, or None
+    # where the run left no profiles of its own.
+    export: Path | None
 
     def report(self, path: Path) -> list[str]:
         """Name the report of the run's profiles, written to `path`.
@@ -721,11 +723,11 @@ class RustRun(NamedTuple):
         ]
 
 
-def rust_run(label: str, run: str) -> RustRun:
+def rust_run(label: str, run: Path | None) -> RustRun:
     """Read what the test run left of Rust, under the run's environment (#1653).
 
     Returns:
-        The run's report, surface, environment and whether it measured.
+        The run's surface, environment and, where it measured, its report.
 
     Raises:
         RedError: the surface or environment could not be derived.
@@ -737,10 +739,11 @@ def rust_run(label: str, run: str) -> RustRun:
     except coverage_run.RustEnvError as err:
         raise RedError from err
     env = os.environ | derived
-    return RustRun(Path(run) / "rust-lcov.info", surface, env, profiled(run, env))
+    export = run / MERGED if run is not None and profiled(run, env) else None
+    return RustRun(surface, env, export)
 
 
-def rust_export(label: str, run: str) -> None:
+def rust_export(label: str, run: Path | None) -> None:
     """Render this row's own report into the run directory it keeps (#2160).
 
     A SPLIT TEST LEG measures Rust on every row that ran a cargo, and a
@@ -752,11 +755,11 @@ def rust_export(label: str, run: str) -> None:
 
     """
     rust = rust_run(label, run)
-    if not rust.measured:
+    if rust.export is None:
         say(f"{label}: rust-export: this row ran no measured Rust, nothing to keep")
         return
-    to_stderr(rust.report(rust.merged), rust.env)
-    say(f"{label}: rust-export: kept {rust.merged}")
+    to_stderr(rust.report(rust.export), rust.env)
+    say(f"{label}: rust-export: kept {rust.export}")
 
 
 def rust_leg(leg: Leg) -> list[str]:
@@ -782,18 +785,18 @@ def rust_leg(leg: Leg) -> list[str]:
 
     """
     rust = rust_run(leg.label, leg.run)
-    from_rows = bool(leg.run) and rust.merged.is_file()
-    if not from_rows and not rust.measured:
+    merged = None if leg.run is None else leg.run / MERGED
+    lcov = leg.out / "lcov.info"
+    if merged is not None and merged.is_file():
+        shutil.copyfile(merged, lcov)
+    elif rust.export is not None:
+        to_stderr(rust.report(lcov), rust.env)
+    else:
         finding(
             "the test task ran no measured Rust — its test command runs",
             f"through {MEASURED_START} measured (#1653), or {NO_TEST}",
         )
         raise RedError
-    lcov = leg.out / "lcov.info"
-    if from_rows:
-        shutil.copyfile(rust.merged, lcov)
-    else:
-        to_stderr(rust.report(lcov), rust.env)
     # The number is read out of lcov.info, the report Codecov receives
     # (#1528): one run is both the floor's measurement and the badge's
     # upload.
@@ -983,11 +986,10 @@ def python_leg(leg: Leg) -> list[str]:
     python = pytest_env.python(f"{leg.label}: python")
     if python is None:
         raise RedError
-    run = Path(leg.run)
-    rc_file = run / "coverage.rc"
+    run = leg.run
     if (
-        not leg.run
-        or not rc_file.is_file()
+        run is None
+        or not (run / "coverage.rc").is_file()
         or not any((run / "python").glob(".coverage*"))
     ):
         say(
@@ -1000,7 +1002,7 @@ def python_leg(leg: Leg) -> list[str]:
             f" command is not measured,\n  or {NO_TEST}"
         )
         return []
-    rc = f"--rcfile={rc_file}"
+    rc = f"--rcfile={run / 'coverage.rc'}"
     # --keep: the run's data stays for any other reader in the same run.
     try:
         to_stderr([python, "-m", "coverage", "combine", "--keep", rc, "--quiet"])
@@ -1058,10 +1060,10 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
             "the leg does not choose between them; keep the one the suite uses",
         )
         raise RedError
-    ts_dir = Path(leg.run) / "typescript"
+    ts_dir = None if leg.run is None else leg.run / "typescript"
     found = sorted(
         task
-        for task in (ts_dir.iterdir() if leg.run and ts_dir.is_dir() else [])
+        for task in (ts_dir.iterdir() if ts_dir is not None and ts_dir.is_dir() else [])
         if task.is_dir()
     )
     tasks = [task for task in found if (task / "coverage-summary.json").is_file()]
@@ -1110,7 +1112,7 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
     return [f"typescript {lines}", f"typescript-branches {branches}"]
 
 
-def plpgsql_leg(leg: Leg) -> list[str]:
+def plpgsql_leg(label: str, reports: Path) -> list[str]:
     """Total the reports the test run's teardowns wrote, one per database.
 
     The merge, the reading and every refusal are plpgsql_coverage.py's.
@@ -1123,9 +1125,7 @@ def plpgsql_leg(leg: Leg) -> list[str]:
 
     """
     try:
-        return plpgsql_coverage.leg_lines(
-            leg.label, str(Path(leg.run) / "plpgsql-coverage")
-        )
+        return plpgsql_coverage.leg_lines(label, str(reports))
     except plpgsql_coverage.RefusedError as refused:
         raise RedError from refused
 
@@ -1149,8 +1149,9 @@ def measure(leg: Leg) -> list[str]:
         lines += python_leg(leg)
     if facts.ts_test:
         lines += typescript_leg(leg, facts.ts_runner)
-    if leg.run and (Path(leg.run) / "plpgsql-coverage").is_dir():
-        lines += plpgsql_leg(leg)
+    reports = None if leg.run is None else leg.run / "plpgsql-coverage"
+    if reports is not None and reports.is_dir():
+        lines += plpgsql_leg(leg.label, reports)
     return lines
 
 
@@ -1195,14 +1196,18 @@ def upload(leg: Leg) -> list[str]:
     for name in (*REPORTS, FIGURES):
         (out / name).unlink(missing_ok=True)
     # A reader sweeps the run directories earlier runs left (coverage_run.py).
-    coverage_run.sweep(leg.run)
+    if leg.run is not None:
+        coverage_run.sweep(str(leg.run))
     measured = measure(leg)
     if not measured:
         # A floor that records its legs names each one this run lost
         # (#1666), which is the case a repository most needs named; the
         # generic line is for a floor with no record.
         if coverage_floor.hold(
-            coverage_floor.DEFAULT_PATH, label, "", frozenset({coverage_floor.GATE_JOB})
+            coverage_floor.DEFAULT_PATH,
+            label,  # pragma: no mutate -- hold says its label only on a measured leg's line, and none was measured
+            "",
+            frozenset({coverage_floor.GATE_JOB}),
         ):
             raise RedError
         finding("no leg was measured — a check that reads nothing must not pass")
@@ -1270,7 +1275,7 @@ def task_named(label: str) -> contextlib.AbstractContextManager[None]:
     })
 
 
-def lines(label: str, selector: str = "all") -> list[str]:
+def lines(label: str, selector: str) -> list[str]:
     """Measure the selected legs, as the task named `label` (#2444).
 
     What `main` prints, for a belt module that needs the measurement in

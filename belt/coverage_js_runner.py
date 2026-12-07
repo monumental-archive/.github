@@ -8,9 +8,9 @@ instrumentation of the suite (c8 or nyc beside the runner) is rejected
 in the issue, and so is a provider version the belt would own where the
 repository's lockfile should.
 
-Run from the repository root, with the tracked files among
-`package.json` and the lockfiles as arguments (the caller asks git, so
-an untracked lockfile is never read). Prints one line, or nothing:
+Read from the repository root, given the tracked files among
+`package.json` and the lockfiles (the caller asks git, so an untracked
+lockfile is never read), `runner` answers one line, or nothing:
 
     vitest <provider>     the leg applies; <provider> is `v8`,
                           `istanbul`, `none` (the lockfile carries no
@@ -25,16 +25,16 @@ The leg supports vitest. Any other runner is named, from the root
 package.json's dependencies or its `test` script, so a skip says what
 it skipped rather than reading as a tree with nothing to measure.
 
-`measured-run <directory> --tracked <tracked…> -- <command…>` is the second
-question, asked by `measured` (#2105): whether the command it was
-handed is the vitest run the leg measures. vitest's coverage has no
+`measured_run` answers the second question, asked by `measured`
+(#2105) in its own process: whether the command it was handed is the
+vitest run the leg measures. vitest's coverage has no
 environment switch, so the measurement rides the test command's own
-line, as Go's `-cover` would were GOFLAGS not there. Where the tracked
-files above answer `vitest v8` or `vitest istanbul`, and the command
+line, as Go's `-cover` would were GOFLAGS not there. Where `runner`
+answers `vitest v8` or `vitest istanbul`, and the command
 runs vitest behind nothing but a package manager's launcher, the run
-is printed back, NUL-separated, with `run` inserted where vitest was
-given no subcommand and the leg's five coverage flags appended, the
-reports going to <directory>. Anything else prints nothing, and
+is answered back, with `run` inserted where vitest was given no
+subcommand and the leg's five coverage flags appended, the reports
+going to the run's directory. Anything else answers nothing, and
 `measured` execs the command unchanged: a tree that is not vitest's,
 a provider the leg reports on (none, or both), a command with no
 vitest in it, or a vitest subcommand other than `run`. A coverage flag
@@ -45,10 +45,8 @@ put `node_modules/.bin` at the head of PATH, so the repository's own
 binary runs and the shim never does.
 """
 
-import argparse
 import json
 import re
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -252,43 +250,28 @@ def measured_run(
     ]
 
 
-def answer_measured(directory: str, tracked: list[str], command: list[str]) -> int:
-    """Answer `measured-run <directory> --tracked <tracked…> -- <command…>`.
-
-    Returns:
-        0 with the run on stdout, NUL-separated, or nothing when the
-        command goes unchanged; 1 with the refusal on stderr.
-
-    """
-    try:
-        line = runner(tracked)
-    except (OSError, decoded.UndecodableError) as exc:
-        findings.finding("package.json", str(exc))
-        return 1
-    if line not in {"vitest v8", "vitest istanbul"}:
-        return 0
-    try:
-        run = measured_run(line.removeprefix("vitest "), directory, command)
-    except RefusedError as exc:
-        sys.stderr.write(f"measured: {exc}\n")
-        return 1
-    if run is not None:
-        sys.stdout.write("".join(f"{word}\0" for word in run))
-    return 0
-
-
 def runner(tracked: Sequence[str]) -> str | None:
     """Name the tree's runner and provider from its tracked files.
 
     Returns:
         The runner line, or None.
 
+    Raises:
+        UndecodableError: the lockfile is not UTF-8, its refusal naming
+            it; package.json's own refusals pass up as they are.
+
     """
     if "package.json" not in tracked:
         return None
     manifest = read_manifest(decoded.load_json(Path("package.json").read_bytes()))
     lockfile = next((name for name in LOCKFILES if name in tracked), None)
-    lock = Path(lockfile).read_text() if lockfile is not None else None
+    lock = None
+    if lockfile is not None:
+        try:
+            lock = decoded.load_text(Path(lockfile).read_bytes())
+        except decoded.UndecodableError as err:
+            msg = f"{lockfile}: {err}"
+            raise decoded.UndecodableError(msg) from err
     if lock is not None and RUNNER.search(lock):
         found = providers(lock)
         provider = found.pop() if len(found) == 1 else ("both" if found else "none")
@@ -307,14 +290,14 @@ class UnreadManifestError(Exception):
 
 
 def runner_line(tracked: Sequence[str]) -> str | None:
-    """Name the tree's runner, as `runner` prints it (#2444).
+    """Name the tree's runner, its refusal written as a finding (#2444).
 
     Returns:
         The runner line, or None.
 
     Raises:
-        UnreadManifestError: the root package.json is not readable JSON,
-            after the finding naming it.
+        UnreadManifestError: the root package.json or the lockfile does
+            not read, after the finding.
 
     """
     try:
@@ -322,51 +305,3 @@ def runner_line(tracked: Sequence[str]) -> str | None:
     except (OSError, decoded.UndecodableError) as exc:
         findings.finding("package.json", str(exc))
         raise UnreadManifestError from exc
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    mode: str
-    tracked: list[str]
-    directory: str
-    command: list[str]
-
-
-def main(argv: list[str]) -> int:
-    """Print the runner line for the tree, or answer `measured-run`.
-
-    `measured-run` reads `measured`'s command (answer_measured); `runner`
-    is given the tracked files among package.json and the lockfiles.
-
-    Returns:
-        0, or 1 when the root package.json is not readable JSON;
-        answer_measured's status for `measured-run`.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt coverage-js-runner",
-        description="Name the tree's TypeScript runner, or measure its command",
-    )
-    modes = parser.add_subparsers(dest="mode", required=True)
-    named = modes.add_parser("runner", help="print the runner line")
-    named.add_argument("tracked", nargs="*", metavar="TRACKED")
-    measuring = modes.add_parser("measured-run", help="the command, measured")
-    measuring.add_argument("directory", metavar="DIRECTORY")
-    measuring.add_argument("--tracked", nargs="*", default=list[str]())
-    measuring.add_argument(
-        "command", nargs="*", metavar="COMMAND", help="after --: the test command"
-    )
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
-    )
-    if args.mode == "measured-run":
-        return answer_measured(args.directory, args.tracked, args.command)
-    try:
-        line = runner_line(args.tracked)
-    except UnreadManifestError:
-        return 1
-    if line is not None:
-        print(line)
-    return 0

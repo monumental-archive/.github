@@ -443,7 +443,7 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
         if env.get(name):
             what = f"the environment's {name} is set ({name}={env[name]})"
             raise RustRefusedError(what)
-    after_cargo = False
+    after_cargo = False  # pragma: no mutate -- None is false in the `and` reading it
     for word in words(command):
         base = Path(word).name
         if base == "cargo-llvm-cov":
@@ -477,7 +477,10 @@ def task_directory(task: str) -> str:
         The directory's name.
 
     """
-    return urllib.parse.quote(task, safe="")
+    return urllib.parse.quote(
+        task,
+        safe="",  # pragma: no mutate -- quote never escapes a letter: "XXXX" is ""
+    )
 
 
 def measure_typescript(

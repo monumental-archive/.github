@@ -73,7 +73,7 @@ def refused(task: str, paths: list[str]) -> bool:
         True after any finding; every check runs.
 
     """
-    red = False
+    red = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
     nested = tracked.tracked(*NESTED)
     if nested:
         findings.finding(
@@ -211,7 +211,7 @@ def fix(paths: list[str]) -> int:
             summarised = counts(report) is not None
         except UndecodableError:
             # What biome left unreadable is lint:biome's to report (#2496).
-            summarised = False
+            return status
     return 0 if summarised else status
 
 

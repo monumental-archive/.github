@@ -6,8 +6,8 @@ dependencies = [
   "pytest==9.2.0",
   "pytest-xdist==3.8.0",
   "coverage==7.18.0",
-  "hypothesis==6.170.26",
-  "mutmut==3.8.1",
+  "hypothesis==6.170.27",
+  "mutmut==3.9.0",
 ]
 
 [tool.uv]

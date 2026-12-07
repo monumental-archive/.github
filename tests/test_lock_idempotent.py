@@ -137,7 +137,7 @@ def tree(
     monkeypatch.setenv("TOP", str(root))
     monkeypatch.setenv("STUB_LOG", str(planted.log))
     monkeypatch.setenv("STUB_MODE", "same")
-    monkeypatch.setenv("ORG_BELT_DIR", str(belt))
+    monkeypatch.setattr(lock_idempotent, "MISE", belt)
     monkeypatch.setenv("MISE_LOCKED", "1")
     monkeypatch.chdir(root)
     as_task(TASK)
@@ -213,7 +213,7 @@ def test_the_belts_own_lock_has_an_empty_global(
     """The lock's directory IS the belt: the global config is empty, not itself."""
     tree.add("mise/mise.lock", LOCK)
     tree.add("mise/config.toml", BELT)
-    monkeypatch.setenv("ORG_BELT_DIR", str(tree.dir / "mise"))
+    monkeypatch.setattr(lock_idempotent, "MISE", tree.dir / "mise")
     status, _, err = judged(capfd)
     assert (status, err) == (0, "")
     [call] = tree.calls()
@@ -221,34 +221,23 @@ def test_the_belts_own_lock_has_an_empty_global(
     assert (call["global"], call["global_text"]) == (str(scratch / "empty.toml"), "")
 
 
-def test_no_belt_cannot_judge(
-    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+def test_the_variable_is_not_read(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    """ORG_BELT_DIR empty: CANNOT_JUDGE, nothing run."""
+    """Both variables name an empty directory: the planted belt answers."""
     tree.add("mise.lock", LOCK)
-    monkeypatch.setenv("ORG_BELT_DIR", "")
-    assert judged(capfd) == (
-        1,
-        "",
-        (
-            f"{TASK}: CANNOT_JUDGE — the belt did not arrive\n"
-            "  (ORG_BELT_DIR is empty). Every lock was resolved under the belt's\n"
-            "  settings, so a run without it would judge a different resolver.\n"
-        ),
-    )
-    assert tree.calls() == []
-
-
-def test_a_belt_with_no_config_cannot_judge(
-    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """ORG_BELT_DIR names a directory with no config.toml: the same refusal."""
-    tree.add("mise.lock", LOCK)
-    monkeypatch.setenv("ORG_BELT_DIR", str(tree.dir))
-    status, out, err = judged(capfd)
-    assert (status, out) == (1, "")
-    assert err.startswith(f"{TASK}: CANNOT_JUDGE — the belt did not arrive\n")
-    assert tree.calls() == []
+    tree.add("mise.toml", "[tools]\n")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
+    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
+    status, _, err = judged(capfd)
+    assert (status, err) == (0, "")
+    [call] = tree.calls()
+    assert call["global_text"] == BELT
 
 
 def test_a_lock_without_its_config_is_a_stray(
@@ -341,6 +330,26 @@ def test_a_drifted_lock_names_the_entries_that_moved(
         "  binary in ubuntu:24.04 on both architectures), then commit the lock\n"
         "  in a change of its own.\n"
     )
+
+
+def test_a_lock_with_no_tools_has_no_entries(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A committed lock with no `tools` table: every fresh entry is added."""
+    tree.add("mise.lock", "lockfile_version = 4\n")
+    tree.add("mise.toml", "[tools]\n")
+    monkeypatch.setenv("STUB_MODE", "fresh")
+    monkeypatch.setenv("STUB_FRESH", LOCK)
+    status, out, err = judged(capfd)
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"{TASK}: mise.lock is NOT what `mise lock` writes today.\n"
+        "  entries that moved (tool#occurrence):\n"
+        "  jq#1 (added)\n"
+        "  rg#1 (added)\n"
+        "  rg#2 (added)\n"
+        "    --- mise.lock\n"
+    ), err
 
 
 def test_a_difference_outside_the_entries_is_said(

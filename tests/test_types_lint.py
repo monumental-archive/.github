@@ -282,6 +282,31 @@ def test_no_manifest_needs_no_node_modules(
     assert out == f"{TASK}: 1 project(s) checked, 1 files covered\n"
 
 
+def test_a_suppression_in_a_checked_file_alone_is_red(
+    planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every file checked and covered: the `@ts-nocheck` alone reds the run."""
+    planted(CLEAN | {"src/b.ts": "// @ts-nocheck\nexport const b = 2;\n"})
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines() == [
+        f"{TASK}: @ts-nocheck disables checking for an entire file",
+        "  src/b.ts:1:// @ts-nocheck",
+        NOCHECK_REMEDY,
+    ]
+
+
+def test_a_clean_check_is_status_0(
+    planted: Callable[[dict[str, str]], Path],
+) -> None:
+    """No project red: the status is 0, and the program's files are listed."""
+    planted(CLEAN)
+    flags = types_lint.flag_words(FLAGS.read_text())
+    status, seen = types_lint.check(["tsconfig.json"], flags)
+    assert (status, "src/a.ts" in seen) == (0, True)
+
+
 def test_every_project_clean_and_every_file_covered_passes(
     planted: Callable[[dict[str, str]], Path], capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -443,12 +468,11 @@ def test_a_listing_that_fails_is_the_status(
     assert (status, out, err) == (LISTING_FAILED, "the listing failed\n" * 2, "")
 
 
-def test_the_flags_are_every_word_outside_the_comments(tmp_path: Path) -> None:
+def test_the_flags_are_every_word_outside_the_comments() -> None:
     """Comments and blank lines are not flags; a value is its own word."""
-    path = tmp_path / "tsc-flags.txt"
-    path.write_text("--a\n\n# --no\n--b false  # why\n  --c\n")
+    text = "--a\n\n# --no\n--b false  # why\n  --c\n"
     want: list[str] = ["--a", "--b", "false", "--c"]
-    assert types_lint.flag_words(path) == want
+    assert types_lint.flag_words(text) == want
 
 
 def test_a_listing_is_read_relative_to_the_tree() -> None:

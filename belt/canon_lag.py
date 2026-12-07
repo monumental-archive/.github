@@ -47,17 +47,21 @@ RENOVATE = (":!vendor/**", "renovate.json", "*/renovate.json", ".github/renovate
 PART = re.compile(r"(\d+)")
 
 
-def key(version: str) -> list[tuple[int, str]]:
+def key(version: str) -> list[int | str]:
     """Order a version as `sort -V` does: digit runs as numbers.
 
+    Split on its digit runs, a version alternates text and digits, text
+    first and last (either may be empty), so two keys hold the same
+    kind at every place they share.
+
     Returns:
-        The version's parts, each a run of digits or of other text.
+        The version's parts: its text runs as written, its digit runs
+        as numbers.
 
     """
     return [
-        (int(part), "") if part.isdecimal() else (-1, part)
-        for part in map(str, PART.split(version))
-        if part
+        int(part) if place % 2 else part
+        for place, part in enumerate(PART.split(version))
     ]
 
 

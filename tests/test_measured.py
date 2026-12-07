@@ -821,6 +821,13 @@ def test_words_outside_a_go_test_are_not_go_flags(row: Measured, line: str) -> N
     assert reached(["sh", "-c", line]).argv == ["sh", "-c", line]
 
 
+def test_a_command_that_is_test_is_no_go_test(row: Measured) -> None:
+    """The shell's `test` as the command's first word: no go started it."""
+    row.plant(GO_TREE)
+    row.in_run()
+    assert reached(["test", "-cover"]).argv == ["test", "-cover"]
+
+
 @pytest.mark.parametrize("belt", ["/it's/belt", '/say "belt"'])
 def test_a_quote_in_the_program_is_refused(
     row: Measured, capsys: pytest.CaptureFixture[str], belt: str
@@ -1188,6 +1195,11 @@ def test_llvm_cov_outside_a_cargo_is_not_refused(rust: Rust, line: str) -> None:
     assert rust.call(["sh", "-c", line]).argv == ["sh", "-c", line]
 
 
+def test_a_command_that_is_llvm_cov_is_not_refused(rust: Rust) -> None:
+    """LLVM's own tool as the command's first word: no cargo started it."""
+    assert rust.call(["llvm-cov", "report"]).argv == ["llvm-cov", "report"]
+
+
 # typescript: the vitest run carries the coverage flags (#2105).
 LOCK = (
     "lockfileVersion: '9.0'\npackages:\n"
@@ -1265,6 +1277,14 @@ def reports_directory(argv: list[str]) -> Path:
     return Path(next(a for a in argv if a.startswith(flag)).removeprefix(flag))
 
 
+@pytest.mark.parametrize(
+    ("task", "directory"), [("test:unit", "test%3Aunit"), ("test/unit", "test%2Funit")]
+)
+def test_a_task_is_one_directory_of_its_own(task: str, directory: str) -> None:
+    """A colon or a slash is encoded: no task is a path, nor two tasks one."""
+    assert measured.task_directory(task) == directory
+
+
 def test_two_vitest_tasks_in_one_run_are_one_figure(
     vitest_tree: Measured, as_task: Callable[[str], None]
 ) -> None:
@@ -1330,8 +1350,10 @@ def test_a_tree_with_no_lockfile_is_not_vitests(
     """package.json alone: the runner is never asked."""
     row.plant({"package.json": "{}"})
     row.in_run()
-    monkeypatch.setattr(coverage_js_runner, "runner", support.answers_none)
+    asked: list[list[str]] = []
+    monkeypatch.setattr(coverage_js_runner, "runner", asked.append)
     assert reached(VITEST_RUN).argv == VITEST_RUN
+    assert asked == []
 
 
 def test_a_lockfile_with_no_manifest_is_not_vitests(row: Measured) -> None:

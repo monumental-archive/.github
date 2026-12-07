@@ -5,12 +5,13 @@ Usage:
   belt sql-lint fix
 
 Both hand sqlfluff the tracked SQL (vendor/ left out) under the
-delivered config, `${ORG_BELT_DIR}/sqlfluff.cfg`, and leave out the
-pg-schema snapshots the belt owns (#1240): `fix:pg-schema` writes each
-as pgrx emits it, so sqlfluff's findings there are a red no edit can
-clear, and its fixes would make `lint:pg-schema` red. Which files those
-are is belt/pg_snapshots.py's one derivation; a red derivation reds the
-task before sqlfluff runs, never reading as "the belt owns nothing".
+delivered config, `mise/sqlfluff.cfg` in the package's own tree, and
+leave out the pg-schema snapshots the belt owns (#1240):
+`fix:pg-schema` writes each as pgrx emits it, so sqlfluff's findings
+there are a red no edit can clear, and its fixes would make
+`lint:pg-schema` red. Which files those are is belt/pg_snapshots.py's
+one derivation; a red derivation reds the task before sqlfluff runs,
+never reading as "the belt owns nothing".
 
 The task keeps its guard (tracked SQL) and its skip message, as
 lint:rust does; only the belt's snapshots tracked is a skip that says
@@ -29,7 +30,7 @@ so no ignore comment is honoured. A column named for a keyword is repo
 identity, the ORG_COMMIT_SCOPES class: a repository states its names
 once as ORG_SQL_KEYWORD_COLUMNS in its mise.toml [env], and they are
 composed onto the delivered file as RF04's ignore_words, in a
-temporary directory and never the tree. Unset is the empty list, and
+temporary file and never the tree. Unset is the empty list, and
 the delivered file is handed over as it is. A token that is not a bare
 word fails the task: the value names words and nothing else.
 
@@ -45,8 +46,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, pg_snapshots, selections
-from belt.rust_task import belt
+from belt import decoded, findings, pg_snapshots, selections
+from belt.tree import MISE
 
 EXIT_RED = 1
 # sqlfluff fix's status for violations it left; its fixes are written.
@@ -188,10 +189,11 @@ def main(argv: list[str]) -> int:
     if columns is None:
         return EXIT_RED
     linted, skipped = chosen
-    delivered = belt() / "sqlfluff.cfg"
+    delivered = MISE / "sqlfluff.cfg"
     if not columns:
         return sqlfluff(args.mode, linted, skipped, delivered)
-    with tempfile.TemporaryDirectory() as tmp:
-        config = Path(tmp) / "sqlfluff.cfg"
-        config.write_text(composed(delivered.read_text(), columns))
-        return sqlfluff(args.mode, linted, skipped, config)
+    rules = decoded.load_text(delivered.read_bytes())
+    with tempfile.NamedTemporaryFile("w") as config:
+        config.write(composed(rules, columns))
+        config.flush()
+        return sqlfluff(args.mode, linted, skipped, Path(config.name))

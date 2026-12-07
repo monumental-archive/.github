@@ -355,6 +355,42 @@ def test_the_queue_does_not_judge_a_bot_authored_subject(
     )
 
 
+def test_each_queued_commit_is_judged_by_its_own_author(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A bot's commit at the tip does not pass a person's below it."""
+    queued_onto(git(repo, "rev-parse", "HEAD", env=env), repo, monkeypatch)
+    commit(repo, "bogus: carry the thing (#7)", env=env)
+    commit(repo, BOT_SUBJECT, env=env, author=BOT)
+    assert commits.main([]) == 1
+    out, err = capfd.readouterr()
+    assert "Disallowed type `bogus`" in out + err
+    assert "hold the canon" not in out + err
+
+
+def test_a_bot_below_a_person_is_counted_apart(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A person's commit at the tip does not judge the bot's below it."""
+    queued_onto(git(repo, "rev-parse", "HEAD", env=env), repo, monkeypatch)
+    commit(repo, BOT_SUBJECT, env=env, author=BOT)
+    commit(repo, "feat: carry the thing (#8)", env=env)
+    assert commits.main([]) == 0
+    assert capfd.readouterr() == (
+        (
+            "lint:commits: 1 queued squash subject(s) hold the canon,"
+            " 1 bot-authored not judged\n"
+        ),
+        "",
+    )
+
+
 def test_a_queue_entry_is_judged_on_its_own_commit(
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,

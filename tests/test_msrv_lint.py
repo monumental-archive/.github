@@ -190,7 +190,6 @@ class Planted:
         environ = self.make_env()
         self.env = environ | {
             "PATH": f"{self.bins}:{environ['PATH']}",
-            "ORG_BELT_DIR": str(self.belt),
             "ORG_FINDINGS": "",
             "MISE_TASK_NAME": TASK,
             "BASH_ENV": str(BELT / "findings.sh"),
@@ -273,6 +272,7 @@ class Planted:
             monkeypatch.delenv(name)
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
+        monkeypatch.setattr(msrv_lint, "MISE", self.belt)
         monkeypatch.setattr(gate_surface, "surface", self.surfaced)
         monkeypatch.setattr(msrv_plan, "checks", self.checks)
         monkeypatch.setattr(msrv_plan, "compile_failed", self.compile_failed)
@@ -533,6 +533,37 @@ def test_a_graph_that_names_no_workspace_is_red_and_the_next_root_runs(
     assert lines(refused, refused) == captured.err.splitlines()
     fetched = [line for line in planted.logged() if line.startswith("cargo fetch")]
     assert fetched == [FETCH, "cargo fetch --locked --manifest-path fuzz/Cargo.toml"]
+
+
+def test_a_graph_that_is_not_json_is_red_with_the_readers_words(
+    planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Metadata that is not JSON: its finding, the reader's reason, and 1."""
+    planted.env["PLANT_GRAPH"] = "not json"
+    planted.enter(monkeypatch)
+    status = msrv_lint.main([])
+    captured = capfd.readouterr()
+    assert (status, captured.out) == (1, "")
+    assert captured.err == (
+        "lint:msrv: cargo metadata did not give JSON\n"
+        "  Expecting value: line 1 column 1 (char 0)\n"
+    )
+
+
+def test_the_variable_is_not_read(
+    planted: Planted,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """Both variables name an empty directory: the floor is the belt's."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    planted.env |= {"ORG_BELT_DIR": str(empty), "ORG_CANON_DIR": str(empty)}
+    planted.enter(monkeypatch)
+    assert msrv_lint.main([]) == 0
+    capfd.readouterr()
+    assert planted.logged()[:5] == planned()
 
 
 def test_each_step_that_fails_stops_the_run_with_its_status(

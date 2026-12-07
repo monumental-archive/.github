@@ -434,7 +434,22 @@ def test_not_utf8_is_an_error(
     status = signer_pin.main(branches.signed(rel))
     _out, err = capfd.readouterr()
     assert status == signer_pin.EXIT_ERROR
-    assert err.startswith(f"lint:signer-pin: {rel}: cannot be read as UTF-8:"), err
+    assert err == f"lint:signer-pin: {rel}: not UTF-8: byte 4 cannot be decoded\n"
+
+
+def test_a_workflow_that_cannot_be_read_is_an_error(
+    branches: Branches,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A workflow gone from the tree is refused by name, exit 2."""
+    branches.enter(monkeypatch)
+    status = signer_pin.main(branches.signed("gone.yml"))
+    _out, err = capfd.readouterr()
+    assert status == signer_pin.EXIT_ERROR
+    assert err == (
+        "lint:signer-pin: gone.yml: [Errno 2] No such file or directory: 'gone.yml'\n"
+    )
 
 
 def test_every_finding_is_said_in_one_red_run(
@@ -485,10 +500,10 @@ def test_every_unreadable_workflow_is_named(
     status = signer_pin.main(branches.signed(one, two))
     _out, err = capfd.readouterr()
     assert status == signer_pin.EXIT_ERROR
-    said = [
-        line.partition(": cannot be read as UTF-8: ")[0] for line in err.splitlines()
+    assert err.splitlines() == [
+        f"lint:signer-pin: {one}: not UTF-8: byte 4 cannot be decoded",
+        f"lint:signer-pin: {two}: not UTF-8: byte 4 cannot be decoded",
     ]
-    assert said == [f"lint:signer-pin: {one}", f"lint:signer-pin: {two}"], err
 
 
 @pytest.mark.parametrize(

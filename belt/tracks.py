@@ -204,8 +204,8 @@ def document(path: str) -> str:
 
     """
     try:
-        return read(path).decode()
-    except UnicodeDecodeError as error:
+        return decoded.load_text(read(path))
+    except decoded.UndecodableError as error:
         msg = f"{path}: {error}"
         raise RenderError(msg) from error
 

@@ -32,12 +32,12 @@ Two entry points, one definition:
          derivation it claims is refused as DRIFT, never repaired, on the
          reasoning that a floor found wrong is evidence the machinery was
          bypassed.
-  write  the release path (`belt derive-coverage-floor`) and its
+  derive the release path (`belt derive-coverage-floor`) and its
          write-mode sibling `coverage:adopt` hand over a fresh
-         measurement, one `<leg> <percent>` line per leg on stdin — the
-         belt convention, where the task enumerates and the helper
-         consumes. The ratchet is applied here, leg by leg, so both
-         callers get the same law from the same code.
+         measurement, one `<leg> <percent>` line per leg, calling
+         `derive` in their own process. The ratchet is applied here,
+         leg by leg, so both callers get the same law from the same
+         code.
 
 Two legs are read off the gate (`SEPARATE`): `rust-branches` (#1359),
 Rust branch coverage, measured on a nightly, and `go-branches` (#1546),
@@ -62,7 +62,7 @@ allows that leg to (NOT_HELD_LEGS; today only `plpgsql-branches` over
 more than one test database, which plpgsql_check cannot merge: #2163,
 #2169). Any other leg's `not-held` is refused as a malformed line.
 `hold` holds nothing against an allowed one and counts it as reported,
-so a recorded leg is not red for being unmeasurable; `write` keeps it in the
+so a recorded leg is not red for being unmeasurable; `derive` keeps it in the
 `legs:` record and cuts no floor from it, so its floor is left as it
 stands, never lowered by a figure that was never taken.
 
@@ -347,10 +347,11 @@ def leg_record(key: str) -> tuple[str, str] | None:
         The leg and its field, or None for any other key.
 
     """
-    leg, _, field = key.partition(
-        " ",  # pragma: no mutate -- a leg and its field hold no space: first is last
-    )
-    return (leg, field) if field in LEG_KEYS and LEG_NAME.fullmatch(leg) else None
+    match key.split(" "):
+        case [leg, field] if field in LEG_KEYS and LEG_NAME.fullmatch(leg):
+            return leg, field
+        case _:
+            return None
 
 
 def fields(text: str) -> Fields:
@@ -763,7 +764,7 @@ def load(path: Path) -> tuple[Record | None, int]:
     """
     if not path.exists():
         return None, 0
-    record, problems = parse(path.read_text())
+    record, problems = parse(decoded.load_text(path.read_bytes()))
     if record is None:
         complain(problems, path)
         return None, 1
@@ -948,7 +949,7 @@ def write(
         print(f"{NAME}: adopted {path}: {noted}")
         return 0
 
-    record, problems = parse(path.read_text())
+    record, problems = parse(decoded.load_text(path.read_bytes()))
     if record is None:
         if not adopt:
             complain(problems, path)
@@ -1274,11 +1275,9 @@ class Args(argparse.Namespace):
     path: Path
     command: str
     leg: str | None
-    provenance: str
     label: str
     job: list[str]
     majors_json: str
-    adopt: bool
 
 
 def main(argv: list[str]) -> int:
@@ -1301,11 +1300,6 @@ def main(argv: list[str]) -> int:
         choices=SEPARATE,
         help="print the floor of a leg read off the gate (empty when it has none)",
     )
-    writer = sub.add_parser(
-        "write",
-        help="re-derive the floor from `<leg> <percent>` lines on stdin",
-    )
-    writer.add_argument("--provenance", required=True)
     sub.add_parser("legs", help="print the legs the floor's record names")
     holder = sub.add_parser(
         "hold",
@@ -1329,11 +1323,6 @@ def main(argv: list[str]) -> int:
         required=True,
         help="the plan's majors output verbatim: a JSON array of major strings",
     )
-    writer.add_argument(
-        "--adopt",
-        action="store_true",
-        help="write a floor this repository has none of, or migrate a recordless one",
-    )
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
@@ -1344,6 +1333,4 @@ def main(argv: list[str]) -> int:
         return recorded_legs(args.path)
     if args.command == "hold":
         return hold(args.path, args.label, typed_std.stdin_text(), frozenset(args.job))
-    if args.command == "planned":
-        return planned(args.path, args.majors_json)
-    return derive(args.path, typed_std.stdin_text(), args.provenance, adopt=args.adopt)
+    return planned(args.path, args.majors_json)

@@ -132,9 +132,9 @@ def read_records(public: object, private: object, roster: object) -> Records:
 
     """
     refused: list[str] = []
-    public_record: dict[str, object] = {}
-    private_record: dict[str, object] = {}
-    names: tuple[str, ...] = ()
+    public_record: dict[str, object] | None = None
+    private_record: dict[str, object] | None = None
+    names: tuple[str, ...] | None = None
     try:
         public_record = decoded.as_object(public, "org-default.json")
     except decoded.UndecodableError as err:
@@ -147,7 +147,7 @@ def read_records(public: object, private: object, roster: object) -> Records:
         names = roster_names(roster)
     except decoded.UndecodableError as err:
         refused.append(str(err))
-    if refused:
+    if public_record is None or private_record is None or names is None:
         raise decoded.UndecodableError("; ".join(refused))
     return Records(public=public_record, private=private_record, roster=names)
 
