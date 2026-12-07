@@ -59,7 +59,7 @@ RECORD: st.SearchStrategy[dict[str, object]] = st.dictionaries(
 @given(JSON)
 def test_round_trip(value: object) -> None:
     """load_json(describe(v)) == v."""
-    assert decoded.load_json(sc.describe(value)) == value
+    assert decoded.load_json(sc.describe(value).encode()) == value
 
 
 # Agreement, or one finding per field.

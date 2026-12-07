@@ -118,7 +118,10 @@ def main(argv: list[str]) -> int:
     )
     names: list[str] = list(SELECTIONS)
     parser.add_argument("selections", nargs="+", choices=names, metavar="SELECTION")
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     paths: list[str] = []
     for name in args.selections:
         paths += selected(name)
