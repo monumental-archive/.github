@@ -1263,7 +1263,7 @@ Three settings are not preferences:
   another could not become it, and the child-and-handlers stand-in
   dropped signals (three merge-queue drops; 21 of 400 local runs left
   the command running). `measured` ends in `os.execvpe` and
-  `go-test-exec` in `os.execve`; the planted file's clean row covers
+  `go-test-exec` in `os.execvp`; the planted file's clean row covers
   the call.
 
 - **`S607`, `PLW1510`, `PLW1514` and `S311` are off** (#2460). Each

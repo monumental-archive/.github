@@ -24,16 +24,14 @@ unchanged, so a program that parses its own flags is never handed a
 test flag. Built with `-cover`, it writes its counters into GOCOVERDIR
 itself.
 
-It ends in `os.execve` (#2313): this process becomes the binary, so the
+It ends in `os.execvp` (#2313): this process becomes the binary, so the
 exit status and the signals are the binary's, as go reads them.
 """
 
 from __future__ import annotations
 
 import argparse
-import errno
 import os
-import shutil
 import sys
 
 
@@ -97,14 +95,10 @@ def main(argv: list[str]) -> int:
             )
             return 1
         command = handed(args.binary, args.arguments, run)
-    path = shutil.which(command[0])
-    if path is None:
-        sys.stderr.write(f"go-test-exec: {command[0]}: {os.strerror(errno.ENOENT)}\n")
-        return 127
     sys.stdout.flush()
     sys.stderr.flush()
     try:
-        os.execve(path, command, os.environ)
+        os.execvp(command[0], command)
     except OSError as err:
         sys.stderr.write(f"go-test-exec: {command[0]}: {err.strerror}\n")
         return 127 if isinstance(err, FileNotFoundError) else 126
