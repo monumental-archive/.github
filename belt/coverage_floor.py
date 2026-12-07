@@ -754,43 +754,39 @@ def complain(problems: list[str], path: Path) -> None:
         findings.finding("", f"{path} {problem}")
 
 
-def load(path: Path) -> tuple[Record | None, int]:
+def load(path: Path) -> Record | None:
     """Read the committed floor, naming every reason it is refused.
 
     Returns:
-        The record and 0; None and 0 when there is no floor; None and 1
-        when the file does not hold to the derived-state law.
+        The record; None when there is no floor.
+
+    Raises:
+        findings.RefusedError: the file does not hold to the
+            derived-state law: its first reason, the rest as detail
+            (#2675).
 
     """
     if not path.exists():
-        return None, 0
+        return None
     record, problems = parse(decoded.load_text(path.read_bytes()))
     if record is None:
-        complain(problems, path)
-        return None, 1
-    return record, 0
-
-
-class UnheldError(Exception):
-    """The committed floor does not hold to the derived-state law, said."""
+        first, *rest = (f"{path} {problem}" for problem in problems)
+        raise findings.RefusedError(first, rest)
+    return record
 
 
 def floor_of(path: Path, leg: str) -> Decimal | None:
     """Take the floor the audit enforces for one leg (#2444).
 
+    A file that does not hold to the derived-state law refuses through
+    `load`, every line of it, whichever was asked for.
+
     Returns:
         The leg's floor; None when the repository has adopted no floor,
         or the floor has no line for the leg.
 
-    Raises:
-        UnheldError: the committed file does not hold to the
-            derived-state law — every line of it, whichever was asked
-            for — after its findings.
-
     """
-    record, status = load(path)
-    if status:
-        raise UnheldError
+    record = load(path)
     held = record.floors.get(leg) if record else None
     return held.floor if held else None
 
@@ -802,21 +798,18 @@ def read(path: Path, leg: str | None = None) -> int:
         0 with a `<leg> <floor>` line per gate leg on stdout (or, for a
         leg asked for, its floor), 0 with an empty stdout when the
         repository has adopted no floor (or no line for the leg asked
-        for), and 1 when the committed file does not hold to the
-        derived-state law — every line of it, whichever was asked for.
+        for). A file that does not hold to the derived-state law refuses
+        through `load`.
 
     """
     if leg is not None:
-        try:
-            floor = floor_of(path, leg)
-        except UnheldError:
-            return 1
+        floor = floor_of(path, leg)
         if floor is not None:
             print(floor)
         return 0
-    record, status = load(path)
+    record = load(path)
     if record is None:
-        return status
+        return 0
     for name in record.legs:
         print(f"{name} {record.floors[name].floor}")
     return 0
@@ -1044,17 +1037,13 @@ def derive(path: Path, source: str, provenance: str, *, adopt: bool) -> int:
 def gate_legs(path: Path) -> tuple[str, ...]:
     """Take the gate-measured legs the record names (#2444).
 
+    A file that does not hold to its own record refuses through `load`.
+
     Returns:
         The legs, in the record's order; none when there is no floor.
 
-    Raises:
-        UnheldError: the file does not hold to its own record, after
-            its findings.
-
     """
-    record, status = load(path)
-    if status:
-        raise UnheldError
+    record = load(path)
     return record.legs if record else ()
 
 
@@ -1062,15 +1051,10 @@ def recorded_legs(path: Path) -> int:
     """Print the gate-measured legs the record names, one per line.
 
     Returns:
-        0, with nothing printed when there is no floor; 1 when the file
-        does not hold to its own record.
+        0, with nothing printed when there is no floor.
 
     """
-    try:
-        legs = gate_legs(path)
-    except UnheldError:
-        return 1
-    for leg in legs:
+    for leg in gate_legs(path):
         print(leg)
     return 0
 
@@ -1106,17 +1090,18 @@ def unaccounted(record: Record, legs: list[str]) -> list[str]:
     """Name each recorded leg in `legs` that is not dropped, with its remedy.
 
     Returns:
-        The legs named, empty when there is none.
+        Two lines per leg named, empty when there is none.
 
     """
-    missing = [leg for leg in legs if leg not in record.dropped]
-    for leg in missing:
-        findings.finding(
-            "",
+    return [
+        line
+        for leg in legs
+        if leg not in record.dropped
+        for line in (
             f"the floor was derived with {leg} and this run measured none",
-            [needs(leg).removeprefix("  ")],
+            needs(leg).removeprefix("  "),
         )
-    return missing
+    ]
 
 
 def needs(leg: str) -> str:
@@ -1134,7 +1119,7 @@ def needs(leg: str) -> str:
     )
 
 
-def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> int:
+def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
     """Hold this run's legs to their floors, and the floor's legs to this run.
 
     Every measured leg is held to its own floor (#2143), and a leg below
@@ -1142,37 +1127,44 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> int:
     (the calling job), that this run did not measure is red by name
     (#1666); a recorded leg another job owns is that job's to judge
     (#1875). A measured leg with no floor of its own is red by name: it
-    has no line to be held to, and `coverage:adopt` writes one. A floor
-    file refused and a measurement line that does not read are each
-    said before red, and either holds no leg.
+    has no line to be held to, and `coverage:adopt` writes one. Every
+    leg is judged before the one refusal names each that did not hold,
+    the first as its message (#2675). There is no floor: nothing is
+    held.
 
-    Returns:
-        0 when every leg holds and every recorded leg reported (and when
-        there is no floor, which holds nothing), else 1.
+    Raises:
+        findings.RefusedError: a measurement line does not read, or a
+            leg did not hold, each named.
 
     """
-    record, status = load(path)
-    if record is None and not status:
-        return 0
+    # The floor and the measurement are read apart, so one refusal says
+    # both: the floor's reasons first.
+    unread: findings.RefusedError | None = None
+    try:
+        record = load(path)
+    except findings.RefusedError as refused:
+        unread, record = refused, None
     measured, problems = legs(source)
-    complain(problems, path)
-    if record is None or problems:
-        return 1
+    lines = [f"{path} {problem}" for problem in problems]
+    if unread is not None:
+        raise findings.RefusedError(str(unread), [*unread.detail, *lines])
+    if record is None:
+        return
+    if lines:
+        raise findings.RefusedError(lines[0], lines[1:])
     names = [leg for leg, _ in measured]
+    red: list[str] = []
     for leg, pct in measured:
         held = record.floors.get(leg)
         if held is None:
-            findings.finding(
-                leg,
-                f"measured {pct}% and {path} holds no floor of its own for "
+            red.append(
+                f"{leg}: measured {pct}% and {path} holds no floor of its own for "
                 "it: every leg is held to its own (#2143). Write it from "
-                "this measurement with `mise run coverage:adopt`",
+                "this measurement with `mise run coverage:adopt`"
             )
-            status = 1
             continue
         if pct < held.floor:
-            findings.finding(leg, f"{pct}% is below its derived floor {held.floor}%")
-            status = 1
+            red.append(f"{leg}: {pct}% is below its derived floor {held.floor}%")
             continue
         print(f"{label}: {leg} leg holds its floor {held.floor} ({pct}%)")
     for leg in unheld(source):
@@ -1190,9 +1182,10 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> int:
         )
         names.append(leg)
     owned = [leg for leg in recorded(record) if owner(leg) in jobs and leg not in names]
-    if unaccounted(record, owned):
-        status = 1
-    return status
+    red += unaccounted(record, owned)
+    if red:
+        first, *rest = red
+        raise findings.RefusedError(first, rest)
 
 
 def planned_majors(text: str) -> list[str]:
@@ -1247,11 +1240,11 @@ def planned(path: Path, majors_json: str) -> int:
             f"of canonical major strings: {exc}",
         )
         majors = None
-    record, status = load(path)
+    record = load(path)
     if majors is None:
         return 1
     if record is None:
-        return status
+        return 0
     jobs = {GATE_JOB} | {f"pgrx:{major}" for major in majors}
     listed = ",".join(majors) or "none"
     orphaned = [
@@ -1332,5 +1325,6 @@ def main(argv: list[str]) -> int:
     if args.command == "legs":
         return recorded_legs(args.path)
     if args.command == "hold":
-        return hold(args.path, args.label, typed_std.stdin_text(), frozenset(args.job))
+        hold(args.path, args.label, typed_std.stdin_text(), frozenset(args.job))
+        return 0
     return planned(args.path, args.majors_json)

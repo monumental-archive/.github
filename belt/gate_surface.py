@@ -9,14 +9,14 @@ skipped, a test that could not fail.
 
 ONE DERIVATION, FOUR CONSUMERS. `lint:rust`, `lint:msrv`, `lint:pg-clippy`
 and `test:pgrx` all need the same answer — which members are pgrx
-extensions, which Postgres majors each declares, and which members the
-gate holds out — and four copies of that answer would drift. So it is
+extensions and which Postgres majors each declares — and four copies of
+that answer would drift. So it is
 computed once, here (`surface`), from cargo's own account of the
 workspace (belt/cargo_workspace.py's one read of it), and handed to them
 as typed crates in the same process: no record between them (#2455).
 
 A PGRX EXTENSION IS DERIVED, NEVER DECLARED. The old shape was a repo
-naming the crate in `CLIPPY_EXCLUDE` and every belt task believing it,
+naming the crate in an exclusion switch and every belt task believing it,
 which is how a published crate stayed uncompiled for forty releases. A
 member is a pgrx extension when it depends on `pgrx` AND carries features
 named `pgNN` — both, because either alone is a guess. Its majors are those
@@ -33,15 +33,18 @@ trusted (`lint:gate-surface`), which is the same shape as #820's MSRV
 agreement check and prevents the same failure: a green run that quietly
 covered less than it claimed.
 
-THE INVARIANT (`invariant`). Every crate the publish path builds must
-be compiled by the gate. The publish path's crates are read from the
+EVERY MEMBER IS ON THE SURFACE. No switch holds a member out of the
+gate (#2676 deleted the one that did), so every crate the publish path
+builds is one the gate compiles, and release-lab's blind spot has no
+shape left to take.
+
+THE INVARIANT (`invariant`). A crate the publish path builds as a pgrx
+extension is built at the majors the stub states, and the canon serves
+each of them (#1845). The publish path's crates are read from the
 stub's own `with:` block — `rust-crate`/`rust-binary` take every member
 except the declared `exclude`, `pgrx-extension` takes
 `extension-crate-dir`, `wasm-npm` takes `crate-dir`, an absent key read
-as publish.yml's default for it — and a crate that the publish path
-builds while the gate holds it out is a finding. That is what makes
-release-lab's blind spot impossible to recreate: the exclusion itself
-becomes the red.
+as publish.yml's default for it.
 
 The stub is parsed line by line rather than with a YAML library, the way
 every other belt check that reads a workflow does. The parser is strict:
@@ -183,14 +186,13 @@ class Crate:
     """One crate of the gate's compile surface.
 
     `dir` is relative to the workspace root, empty when cargo reported
-    no manifest path; `excluded` says CLIPPY_EXCLUDE holds it out.
+    no manifest path.
     """
 
     name: str
     spec: str
     majors: tuple[int, ...]
     dir: str
-    excluded: bool
 
     @property
     def kind(self) -> str:
@@ -326,15 +328,14 @@ def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
     return built
 
 
-def surface(document: dict[str, object], held: set[str]) -> list[Crate]:
+def surface(document: dict[str, object]) -> list[Crate]:
     """Derive the gate's compile surface from cargo's account of the workspace.
 
     The one derivation (#813, #2455): every task that asks which crates
     the gate compiles, and what kind each one is, reads these.
 
     Returns:
-        One crate per workspace member, in cargo's order; `excluded`
-        when its name is in `held` (CLIPPY_EXCLUDE's words).
+        One crate per workspace member, in cargo's order.
 
     """
     meta = metadata(document)
@@ -348,19 +349,16 @@ def surface(document: dict[str, object], held: set[str]) -> list[Crate]:
             spec=f"{pkg.name}@{pkg.version}",
             majors=tuple(majors(pkg)),
             dir=directory(pkg, meta.root),
-            excluded=pkg.name in held,
         )
         for pkg in members(meta)
     ]
 
 
-def invariant(
-    stub: Path, surface: list[Crate], held: set[str], mapping: Path = MAPPING
-) -> list[str]:
-    """Check that every crate the publish path builds is compiled by the gate.
+def invariant(stub: Path, surface: list[Crate], mapping: Path = MAPPING) -> list[str]:
+    """Check the publish stub's pgrx extensions against their crates.
 
-    And, for the pgrx-extension class, that the stub states the majors it
-    builds and the canon serves each of them (#1845): one source per
+    For the pgrx-extension class, the stub states the majors it builds
+    and the canon serves each of them (#1845): one source per
     question — the crate's features say which majors it builds, the
     mapping which the canon serves — held to each other here, before a
     tag, rather than by the release's plan job after one.
@@ -379,13 +377,7 @@ def invariant(
     if unreadable:
         return [f"{stub}: {line}" for line in unreadable]
     built = published(inputs, surface)
-    findings = [
-        f"{crate.spec} is built by the publish path and held out of the "
-        "gate by CLIPPY_EXCLUDE — delete the exclusion; a crate the gate "
-        "cannot compile is a crate the release finds out about"
-        for crate in surface
-        if crate.name in built and crate.name in held
-    ]
+    findings: list[str] = []
     stated = inputs.get("pg-majors")
     extension = "pgrx-extension" in items(inputs, "classes")
     if extension and not stated:

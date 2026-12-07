@@ -22,9 +22,11 @@ from belt import (
     cargo_workspace,
     coverage_branches,
     coverage_floor,
+    coverage_js_runner,
     coverage_measure,
     coverage_run,
     decoded,
+    findings,
     gate_cache_key,
     gate_surface,
     pgrx_test,
@@ -38,6 +40,9 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
+
+# The words a planted refusal carries (#2675).
+PLANTED = "planted refusal"
 
 LABEL = "coverage:test"
 READS_NOTHING = "  measurement that reads nothing must not become a floor\n"
@@ -114,7 +119,7 @@ class Row:
 
         """
         self.capfd.readouterr()
-        status = coverage_measure.main([LABEL, *argv])
+        status = support.ended(lambda: coverage_measure.main([LABEL, *argv]))
         out, err = self.capfd.readouterr()
         return status, out, err
 
@@ -308,12 +313,12 @@ def test_a_failed_rust_environment_is_red(row: Row) -> None:
     rust_row(row)
 
     def refused(_label: str) -> dict[str, str]:
-        raise coverage_run.RustEnvError
+        raise findings.RefusedError(PLANTED)
 
     row.monkeypatch.setattr(coverage_run, "rust_env", refused)
-    status, out, _ = row.main()
-    assert status == 1
-    assert not out
+    status, out, err = row.main()
+    assert (status, out) == (1, "")
+    assert err.endswith(f"{PLANTED}\n")
 
 
 def test_llvm_tools_missing_on_the_stable_pin_names_the_pin(row: Row) -> None:
@@ -419,9 +424,9 @@ def test_majors_are_sorted_once_each_and_names_kept(
         'echo \'{"workspace_root": "/w", "target_directory": "/w/target"}\'\n',
     )
     crates = [
-        gate_surface.Crate("ext", "ext@1.0.0", (17, 18), "crates/ext", excluded=False),
-        gate_surface.Crate("lib", "lib@1.0.0", (), "crates/lib", excluded=False),
-        gate_surface.Crate("root", "root@1.0.0", (9, 18), ".", excluded=False),
+        gate_surface.Crate("ext", "ext@1.0.0", (17, 18), "crates/ext"),
+        gate_surface.Crate("lib", "lib@1.0.0", (), "crates/lib"),
+        gate_surface.Crate("root", "root@1.0.0", (9, 18), "."),
     ]
     monkeypatch.setattr(gate_surface, "surface", Answer(crates))
     surface = coverage_measure.pgrx_surface()
@@ -486,13 +491,13 @@ class PgrxMeasure:
             One leg line.
 
         Raises:
-            pgrx_test.RefusedError: the status it holds, when not 0.
+            findings.RefusedError: the status it holds, when not 0.
 
         """
         self.seen.append(env.get("ORG_PGRX_MAJOR"))
         print("pgrx-test: 2 suite run(s)")
         if self.status:
-            raise pgrx_test.RefusedError(self.status)
+            raise findings.RefusedError(PLANTED, status=self.status)
         return ["pgrx-pg17 90.5"]
 
 
@@ -780,7 +785,11 @@ def test_a_refused_pytest_environment_is_red(row: Row) -> None:
     """pytest_env's refusal ends the leg."""
     row.tracks()
     row.facts(python_test=True)
-    row.monkeypatch.setattr(pytest_env, "python", Answer(None))
+
+    def refused(_label: str) -> str:
+        raise findings.RefusedError(PLANTED)
+
+    row.monkeypatch.setattr(pytest_env, "python", refused)
     assert row.main()[0] == 1
 
 
@@ -900,7 +909,7 @@ def test_a_measurement_with_no_figure_is_refused(
     monkeypatch.setattr(coverage_measure, "lines", Answer([]))
     monkeypatch.setenv("MISE_TASK_NAME", "audit:coverage-branches")
     row.capfd.readouterr()
-    assert coverage_branches.main([]) == 1
+    assert support.ended(lambda: coverage_branches.main([])) == 1
     assert row.capfd.readouterr().err == (
         "audit:coverage-branches: the measurement printed no rust-branches"
         " figure — a check that reads nothing must not pass\n"
@@ -917,16 +926,17 @@ def test_a_failed_measurement_is_its_status(
         coverage_measure, "lines", Refusing(coverage_measure.RedError(failed))
     )
     row.capfd.readouterr()
-    assert coverage_branches.main([]) == failed
+    assert support.ended(lambda: coverage_branches.main([])) == failed
     assert row.capfd.readouterr() == ("", "")
 
 
 def test_a_floor_that_cannot_be_read_is_red(row: Row) -> None:
     """The floor's own refusal ends the audit before measuring."""
-    row.monkeypatch.setattr(
-        coverage_floor, "floor_of", Refusing(coverage_floor.UnheldError())
-    )
-    assert coverage_branches.main([]) == 1
+    refusal = findings.RefusedError(PLANTED)
+    row.monkeypatch.setattr(coverage_floor, "floor_of", Refusing(refusal))
+    with pytest.raises(findings.RefusedError) as refused:
+        coverage_branches.main([])
+    assert refused.value is refusal
 
 
 # The tools' runners: what each reads, what each keeps off stdout.
@@ -952,7 +962,8 @@ def test_no_mise_is_red_by_name(row: Row) -> None:
     status, out, err = row.main()
     assert (status, out) == (1, "")
     assert err == (
-        f"{LABEL}: mise is not on PATH — nothing can say whether a test task exists\n"
+        f"{LABEL}: mise is not on PATH, so 'mise tasks ls --hidden --json' cannot"
+        " say which tasks exist\n"
     )
 
 
@@ -1205,20 +1216,20 @@ def test_llvm_tools_on_the_stable_pin_is_not_the_nightlys(row: Row) -> None:
 def test_the_surface_reads_cargos_account(
     row: Row, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cargo's own account, locked, derived whole, none held."""
+    """Cargo's own account, locked, derived whole."""
     row.tracks("Cargo.toml")
     log = row.tmp / "cargo.log"
     row.stub("cargo", f"echo \"$*\" > {log}\necho '{WORKSPACE}'\n")
-    seen: list[tuple[object, set[str]]] = []
+    seen: list[object] = []
 
-    def surfaced(document: object, held: set[str]) -> list[gate_surface.Crate]:
-        seen.append((document, held))
+    def surfaced(document: object) -> list[gate_surface.Crate]:
+        seen.append(document)
         return []
 
     monkeypatch.setattr(gate_surface, "surface", surfaced)
     surface = coverage_measure.pgrx_surface()
     assert log.read_text() == "metadata --no-deps --format-version 1 --locked\n"
-    assert seen == [(decoded.load_json(WORKSPACE.encode()), set())]
+    assert seen == [decoded.load_json(WORKSPACE.encode())]
     assert (surface.workspace_root, surface.target_directory) == ("/w", "/w/target")
 
 
@@ -1676,7 +1687,7 @@ def test_a_package_json_that_is_not_json_is_red(row: Row, track: support.Track) 
     (row.tree / "package.json").write_text("{")
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
-    with pytest.raises(coverage_measure.RedError):
+    with pytest.raises(coverage_js_runner.UnreadError):
         coverage_measure.tree_facts()
 
 
@@ -1686,7 +1697,10 @@ def test_a_package_json_that_is_not_json_is_red(row: Row, track: support.Track) 
 def test_no_arguments_measures_all_under_the_default_label(row: Row) -> None:
     """No label, no selector: `all`, its lines said as coverage:measure's."""
     py_row(row)
-    status, out, err = coverage_measure.main([]), *row.capfd.readouterr()
+    status, out, err = (
+        support.ended(lambda: coverage_measure.main([])),
+        *row.capfd.readouterr(),
+    )
     assert (status, out) == (0, "")
     assert err.startswith("coverage:measure: python: the test run measured no Python")
 

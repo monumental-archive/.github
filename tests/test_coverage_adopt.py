@@ -219,15 +219,18 @@ def test_start_without_a_test_task_is_red_and_creates_nothing(
     assert (want, None) == (said(capfd, "start"), planted.floor())
 
 
-def test_start_without_mise_is_red_as_no_test_task(
+def test_start_without_mise_is_red_by_the_readers_words(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A mise that cannot be asked answers no `test` task, as the shell's did."""
+    """No mise on PATH: the reader's words, never "no test task" (#2677)."""
     monkeypatch.setenv("STUB_TEST", "1")
     monkeypatch.setenv("PATH", "")
     status, out, err = said(capfd, "start")
     assert (status, out, planted.floor()) == (1, "", None)
-    assert err.startswith("coverage:adopt: no test task"), err
+    assert err == (
+        "coverage:adopt: mise is not on PATH, so 'mise tasks ls --hidden --json'"
+        " cannot say which tasks exist\n"
+    )
 
 
 def test_start_with_a_mise_that_cannot_answer_is_red_by_its_words(

@@ -35,7 +35,7 @@ def planned(document: dict[str, object]) -> list[str]:
         The majors, each once, ascending, as strings.
 
     """
-    crates = gate_surface.surface(document, set())
+    crates = gate_surface.surface(document)
     found = {major for crate in crates for major in crate.majors}
     return [str(major) for major in sorted(found)]
 

@@ -585,9 +585,9 @@ def test_a_suite_outside_measured_is_red_by_the_record(env: support.Env) -> None
         out = done.stdout + done.stderr
         assert done.returncode == 1, out
         assert runs(tree) == 1, out
-        for leg in ("python", "python-branches"):
+        for leg, head in (("python", "coverage:check: "), ("python-branches", "  ")):
             assert (
-                f"coverage:check: the floor was derived with {leg} and this"
+                f"{head}the floor was derived with {leg} and this"
                 " run measured none\n"
                 "  the python leg needs tracked *.py and a `test` task whose"
                 ' test command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'

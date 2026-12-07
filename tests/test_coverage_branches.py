@@ -628,7 +628,7 @@ class Measured:
         """
         Path(".coverage-floor").write_text(floor)
         self.out = out
-        return coverage_branches.main([]), self.calls
+        return support.ended(lambda: coverage_branches.main([])), self.calls
 
 
 @fixture

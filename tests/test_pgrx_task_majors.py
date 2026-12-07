@@ -41,7 +41,6 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from collections.abc import Set as AbstractSet
 
     import pytest
 
@@ -91,7 +90,6 @@ def compile_failed(root: str, toolchain: str, specs: Sequence[str]) -> None:
 
 def checks(
     inputs: msrv_plan.Inputs,
-    held: AbstractSet[str],
     extensions: Sequence[tuple[gate_surface.Crate, int]],
 ) -> msrv_plan.Plan:
     """Stand in for msrv_plan.checks: log, then the planted plan.
@@ -101,10 +99,7 @@ def checks(
 
     """
     pgrx = ",".join(f"{crate.name}:{major}" for crate, major in extensions)
-    log(
-        f"plan --root {inputs.root} --exclude {' '.join(sorted(held))}"
-        f" --pgrx {pgrx} --floor {inputs.floor}"
-    )
+    log(f"plan --root {inputs.root} --pgrx {pgrx} --floor {inputs.floor}")
     return PLAN
 
 
@@ -141,7 +136,7 @@ def at(major: str, _env: object) -> dict[str, str]:
 
 
 SURFACE = [
-    gate_surface.Crate(name, f"{name}@0.1.0", majors, name, excluded=False)
+    gate_surface.Crate(name, f"{name}@0.1.0", majors, name)
     for name, majors in (
         ("first", (15, 16, 17)),
         ("plain", ()),
@@ -150,24 +145,21 @@ SURFACE = [
 ]
 
 
-def surfaced(_document: object, held: set[str]) -> list[gate_surface.Crate]:
+def surfaced(_document: object) -> list[gate_surface.Crate]:
     """Stand in for gate_surface.surface: log what it was given, answer SURFACE.
 
     Returns:
         The planted surface.
 
     """
-    log(f"surface --exclude {' '.join(sorted(held))}")
+    log("surface")
     return SURFACE
 
 
-PLAN = msrv_plan.Plan(
-    (),
-    (
-        msrv_plan.Check("1.82.0", ("first@0.1.0",), 17),
-        msrv_plan.Check("1.82.0", ("second@0.1.0",), 16),
-    ),
-)
+PLAN = msrv_plan.Plan((
+    msrv_plan.Check("1.82.0", ("first@0.1.0",), 17),
+    msrv_plan.Check("1.82.0", ("second@0.1.0",), 16),
+))
 METADATA = "cargo metadata --no-deps --format-version 1 --locked"
 REGISTER = [
     "prepare 16,17",
@@ -293,7 +285,7 @@ def test_fix_rust_fixes_each_extension_at_its_own_major(
     want = [
         f"cargo fetch --locked {at}",
         f"{METADATA} {at}",
-        "surface --exclude ",
+        "surface",
         (
             f"{fix} --workspace --exclude first --exclude second"
             f" --all-features --locked {at} -- -D warnings"
@@ -326,7 +318,7 @@ def test_lint_pg_clippy_lints_each_extension_at_its_own_major(
     want = [
         f"cargo fetch --locked {at}",
         f"{METADATA} {at}",
-        "surface --exclude ",
+        "surface",
         *REGISTER,
         (
             f"cargo clippy -p first@0.1.0 {at} {own} --features pg17"
@@ -369,9 +361,9 @@ def test_lint_msrv_registers_every_extensions_major(
         f"cargo fetch --locked {at}",
         # The whole graph, resolved with the gate's features (#1850).
         f"cargo metadata --format-version 1 --locked {at} --all-features",
-        "surface --exclude ",
+        "surface",
         (
-            "plan --root Cargo.toml --exclude  --pgrx first:17,second:16"
+            "plan --root Cargo.toml --pgrx first:17,second:16"
             f" --floor {two_extensions.belt}/rust-floor.toml"
         ),
         *REGISTER,

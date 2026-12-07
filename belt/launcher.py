@@ -13,7 +13,9 @@ returns 0 after a finding was written in this process exits 1, so a
 finding is always red (#2280). A git that cannot list the tracked
 files, or say whether a path is one, ends the command here as one
 finding in git's own words and status 1 (#2453): no command catches
-`tracked.GitUnanswerableError`. A failed read of cargo's account of the
+`tracked.GitUnanswerableError`. A refusal, `findings.RefusedError`,
+ends it here as the one finding it carries and its status (#2675). A
+failed read of cargo's account of the
 workspace ends it here too (#2444): `cargo_workspace.WorkspaceError` is
 its status, written nothing (cargo's own stderr, or the finding that
 its output names no workspace, has said why). Every other exception
@@ -90,6 +92,9 @@ def launch(argv: list[str]) -> int:
     except tracked.GitUnanswerableError as err:
         findings.finding("", str(err))
         return 1
+    except findings.RefusedError as refused:
+        refused.write()
+        return refused.status
     except cargo_workspace.WorkspaceError as failed:
         return failed.status
     if status == 0 and findings.written():

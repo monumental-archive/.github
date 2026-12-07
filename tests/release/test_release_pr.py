@@ -454,7 +454,7 @@ class ReleaseForge:
                 self.monkeypatch.delenv(name, raising=False)
             else:
                 self.monkeypatch.setenv(name, value)
-        status = release_pr.main([leg])
+        status = support.ended(lambda: release_pr.main([leg]))
         out, err = capfd.readouterr()
         return status, out, err
 

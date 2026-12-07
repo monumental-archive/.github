@@ -179,6 +179,7 @@ def test_a_refused_call_is_named_with_what_the_forge_said(
     stub.answer(REFUSAL, status=1)
     with pytest.raises(forge.RefusedError) as refused:
         forge.api("read x", "repos/org/repo/x")
+    refused.value.write()
     assert (str(refused.value), refused.value.answer) == ("could not read x", REFUSAL)
     assert refused.value.said(r"^HTTP/[0-9.]+ 403")
     assert not refused.value.said("queued for merging")
@@ -265,6 +266,7 @@ def test_a_head_that_cannot_be_read_is_refused_by_name(
     message = f"could not read the default branch head of {REPO}"
     with pytest.raises(forge.RefusedError) as refused:
         forge.planned_head()
+    refused.value.write()
     assert (str(refused.value), refused.value.answer) == (message, "")
     assert capfd.readouterr() == ("", f"{COMMAND}: {message}\n")
 
@@ -343,6 +345,7 @@ def test_a_commit_not_proved_signed_is_refused_by_name(
         stub.answer(answer)
     with pytest.raises(forge.RefusedError) as refused:
         forge.signed_commit(COMMIT)
+    refused.value.write()
     assert (str(refused.value), refused.value.answer) == (message, "")
     assert capfd.readouterr() == ("", f"{COMMAND}: {message}\n")
     assert len(stub.calls()) == len(answers)

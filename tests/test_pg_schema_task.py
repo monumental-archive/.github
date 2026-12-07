@@ -23,13 +23,16 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pg_schema, pg_snapshots, pgrx_env, pgrx_postgres
+from belt import findings, pg_schema, pg_snapshots, pgrx_env, pgrx_postgres
 from belt.testing.typed_pytest import fixture
 from tests import support
 from tests import test_rust_lint as planted
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+# The words a planted refusal carries (#2675).
+PLANTED = "planted refusal"
 
 LINT, FIX = pg_schema.LINT, pg_schema.FIX
 # The stub cargo: metadata from the row's document, `pgrx schema` writes
@@ -316,8 +319,8 @@ def test_an_unprovisioned_major_is_red(
 ) -> None:
     """A major whose headers or Postgres cannot be given: 1, no compile."""
 
-    def refused(major: str, _env: object) -> dict[str, str]:
-        raise pgrx_env.RefusedError(major)
+    def refused(_major: str, _env: object) -> dict[str, str]:
+        raise findings.RefusedError(PLANTED)
 
     tree.member("a")
     monkeypatch.setattr(pgrx_env, "major_env", refused)

@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from collections import ChainMap
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -36,7 +37,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_surface, pgrx_env
+from belt import cargo_workspace, decoded, findings, gate_surface, launcher, pgrx_env
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
@@ -163,10 +164,11 @@ def icu_check(majors: str) -> None:
 
 
 def refused(call: object) -> None:
-    """Assert a step refuses."""
+    """Assert a step refuses, and write its finding as the launcher would."""
     assert callable(call)
-    with pytest.raises(pgrx_env.RefusedError):
+    with pytest.raises(findings.RefusedError) as refusal:
         call()
+    refusal.value.write()
 
 
 class PostgresCase:
@@ -449,10 +451,16 @@ def test_no_target_directory_is_red(
     }
     for text, want in rows.items():
         metadata.write_text(text)
-        refused(lambda: built(PLANT_METADATA=str(metadata)))
+        if text in {"[]", "not json"}:
+            # cargo_workspace.py's own finding; the launcher ends on its status.
+            with pytest.raises(cargo_workspace.WorkspaceError):
+                built(PLANT_METADATA=str(metadata))
+        else:
+            refused(lambda: built(PLANT_METADATA=str(metadata)))
         assert want == capsys.readouterr().err.splitlines()[:1]
     stubs(postgres_case.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
-    refused(built)
+    with pytest.raises(cargo_workspace.WorkspaceError):
+        built()
     assert not capsys.readouterr().err
 
 
@@ -744,11 +752,13 @@ def test_unreadable_metadata_is_red(
     err = capsys.readouterr().err.splitlines()
     assert err == [f"{TASK}: cargo metadata: packages is not a list"]
     provision_state.metadata("[]")
-    refused(lambda: pgrx_env.provision(os.environ))
+    with pytest.raises(cargo_workspace.WorkspaceError):
+        pgrx_env.provision(os.environ)
     err = capsys.readouterr().err.splitlines()
     assert err == [f"{TASK}: cargo metadata is not a JSON object"]
     stubs(provision_state.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
-    refused(lambda: pgrx_env.provision(os.environ))
+    with pytest.raises(cargo_workspace.WorkspaceError):
+        pgrx_env.provision(os.environ)
     assert not capsys.readouterr().err
 
 
@@ -789,9 +799,7 @@ def test_metadata_with_no_packages_has_none() -> None:
     assert pgrx_env.read_metadata({}) == ()
 
 
-def crate(
-    spec: str, majors: tuple[int, ...] = (), *, excluded: bool = False
-) -> gate_surface.Crate:
+def crate(spec: str, majors: tuple[int, ...] = ()) -> gate_surface.Crate:
     """Build one crate of gate_surface.py's surface.
 
     Returns:
@@ -799,23 +807,21 @@ def crate(
 
     """
     name = spec.partition("@")[0]
-    return gate_surface.Crate(name, spec, majors, name, excluded=excluded)
+    return gate_surface.Crate(name, spec, majors, name)
 
 
-# Two extensions, one plain crate between them, and an excluded
-# extension that no task builds (#1795).
+# Two extensions with one plain crate between them (#1795).
 TWO_EXTENSIONS = [
     crate("first@0.1.0", (15, 16, 17)),
     crate("plain@0.1.0"),
     crate("second@0.1.0", (14, 15, 16)),
-    crate("held@0.1.0", (18,), excluded=True),
 ]
 
 
 def test_two_extensions_each_at_its_own_highest() -> None:
     """Two extensions: each at its highest, and the union of both.
 
-    The excluded extension and the plain crate give nothing.
+    The plain crate gives nothing.
     """
     pairs = pgrx_env.highest(TWO_EXTENSIONS)
     want = [(TWO_EXTENSIONS[0], 17), (TWO_EXTENSIONS[2], 16)]
@@ -837,8 +843,8 @@ def test_majors_are_ordered_as_numbers() -> None:
 
 
 def test_no_extension_yields_nothing() -> None:
-    """Plain crates and an excluded extension: nothing."""
-    surface = [crate("plain@0.1.0"), crate("held@0.1.0", (18,), excluded=True)]
+    """Plain crates only: nothing."""
+    surface = [crate("plain@0.1.0"), crate("core@0.1.0")]
     none: list[tuple[gate_surface.Crate, int]] = []
     assert none == pgrx_env.highest(surface)
     assert not pgrx_env.union([])
@@ -862,10 +868,7 @@ def none_pinned(pg: int, icu: int) -> str:
         The line.
 
     """
-    return (
-        f"{TASK}: pg{pg} was built against ICU {icu},"
-        " and mise.toml pins no ICU headers —"
-    )
+    return f"  pg{pg} was built against ICU {icu}, and mise.toml pins no ICU headers —"
 
 
 def other_pinned(pg: int, icu: int, pinned: str) -> str:
@@ -876,7 +879,7 @@ def other_pinned(pg: int, icu: int, pinned: str) -> str:
 
     """
     return (
-        f"{TASK}: pg{pg} was built against ICU {icu};"
+        f"  pg{pg} was built against ICU {icu};"
         f" mise.toml pins ICU {pinned} and no {icu}.x —"
     )
 
@@ -1037,6 +1040,7 @@ def test_only_78_pinned_reds_naming_79_and_the_pin_line(
     """A held-back major's ICU is pinned; the new one is named, with the array."""
     mixed_icu_set.icu({"78.3": True})
     expected = [
+        f"{TASK}: no ICU headers for ICU 79",
         other_pinned(18, 79, "78.3"),
         WRONG_MAJOR,
         PIN_HEAD,
@@ -1061,6 +1065,7 @@ def test_neither_pinned_names_both_at_once(
     """One red before any compile, naming every ICU major to add."""
     refused(lambda: icu_check("17,18"))
     want = [
+        f"{TASK}: no ICU headers for ICU 78, 79",
         none_pinned(17, 78),
         NO_PIN,
         none_pinned(18, 79),
@@ -1081,6 +1086,7 @@ def test_a_shared_icu_major_is_named_once(
     icu_case.postgres({"17.6.0": homebrew(78), "18.1.0": homebrew(78)})
     refused(lambda: icu_check("17, 18"))
     want = [
+        f"{TASK}: no ICU headers for ICU 78",
         none_pinned(17, 78),
         NO_PIN,
         PIN_HEAD,
@@ -1121,6 +1127,7 @@ def test_no_pin_names_the_single_table(
     """Remedy one: nothing pinned, so the one-table form to add."""
     refused(lambda: icu_check("18"))
     want = [
+        f"{TASK}: no ICU headers for ICU 78",
         none_pinned(18, 78),
         NO_PIN,
         PIN_HEAD,
@@ -1136,6 +1143,7 @@ def test_another_major_only_names_the_array(
     one_icu_major.icu({"79.1": True})
     refused(lambda: icu_check("18"))
     want = [
+        f"{TASK}: no ICU headers for ICU 78",
         other_pinned(18, 78, "79.1"),
         WRONG_MAJOR,
         PIN_HEAD,
@@ -1153,7 +1161,7 @@ def test_an_icu_installed_by_hand_is_not_a_pin(
     """The right major installed, headers and all, but pinned by nothing."""
     one_icu_major.icu({"79.1": True}, by_hand="78.3")
     refused(lambda: icu_check("18"))
-    assert other_pinned(18, 78, "79.1") == capsys.readouterr().err.splitlines()[0]
+    assert other_pinned(18, 78, "79.1") == capsys.readouterr().err.splitlines()[1]
 
 
 def test_every_pin_of_another_major_is_named(
@@ -1162,7 +1170,7 @@ def test_every_pin_of_another_major_is_named(
     """Two pins, neither the major: both named, a space apart."""
     one_icu_major.icu({"79.1": True, "80.1": True})
     refused(lambda: icu_check("18"))
-    assert other_pinned(18, 78, "79.1 80.1") == capsys.readouterr().err.splitlines()[0]
+    assert other_pinned(18, 78, "79.1 80.1") == capsys.readouterr().err.splitlines()[1]
 
 
 def test_a_major_with_no_icu_does_not_end_the_check(
@@ -1171,7 +1179,7 @@ def test_a_major_with_no_icu_does_not_end_the_check(
     """pg17 names no ICU; pg18's missing headers are still found."""
     icu_case.postgres({"17.6.0": LINUX_FLAGS, "18.1.0": homebrew(78)})
     refused(lambda: icu_check("17,18"))
-    assert none_pinned(18, 78) == capsys.readouterr().err.splitlines()[0]
+    assert none_pinned(18, 78) == capsys.readouterr().err.splitlines()[1]
 
 
 def test_a_refused_major_does_not_end_the_check(
@@ -1182,10 +1190,13 @@ def test_a_refused_major_does_not_end_the_check(
     refused(lambda: icu_check("17,18"))
     err = capsys.readouterr().err.splitlines()
     where = mixed_icu_set.root / "icu" / "78.3"
-    assert err[0] == (
-        f"{TASK}: ICU 78.3 at {where} carries no headers"
-        " under source/common and source/i18n"
-    )
+    assert err[:2] == [
+        f"{TASK}: no ICU headers for ICU 78, 79",
+        (
+            f"  ICU 78.3 at {where} carries no headers"
+            " under source/common and source/i18n"
+        ),
+    ]
     assert other_pinned(18, 79, "78.3") in err
 
 
@@ -1206,21 +1217,20 @@ def test_not_the_source_archive(
 ) -> None:
     """Remedy three: the right major, and no headers in it."""
     where = one_icu_major.root / "icu" / "78.3"
-    reason = [
-        (
-            f"{TASK}: ICU 78.3 at {where} carries no headers"
-            " under source/common and source/i18n"
-        ),
-        (
-            "  the pin must be ICU's SOURCE archive"
-            ' (asset_pattern = "icu4c-*-sources.tgz")'
-        ),
-    ]
+    unusable = (
+        f"ICU 78.3 at {where} carries no headers under source/common and source/i18n"
+    )
+    archive = (
+        "  the pin must be ICU's SOURCE archive"
+        ' (asset_pattern = "icu4c-*-sources.tgz")'
+    )
+    reason = [f"{TASK}: {unusable}", archive]
     for half in ("common", "i18n"):
         one_icu_major.icu({"78.3": True})
         shutil.rmtree(where / "source" / half)
         refused(lambda: icu_check("18"))
-        assert reason == capsys.readouterr().err.splitlines()
+        checked = [f"{TASK}: no ICU headers for ICU 78", f"  {unusable}", archive]
+        assert checked == capsys.readouterr().err.splitlines()
         refused(lambda: per_major(18))
         assert reason == capsys.readouterr().err.splitlines()
 
@@ -1353,7 +1363,7 @@ def test_missing_headers_refuse_the_compile(
     """A major whose headers are not pinned reds before its compile."""
     with_icu.icu({"78.3": True})
     refused(lambda: pgrx_env.major_env("18", os.environ))
-    assert other_pinned(18, 79, "78.3") == capsys.readouterr().err.splitlines()[0]
+    assert other_pinned(18, 79, "78.3") == capsys.readouterr().err.splitlines()[1]
 
 
 def test_check_is_the_sdk_and_the_icu_check(
@@ -1367,7 +1377,7 @@ def test_check_is_the_sdk_and_the_icu_check(
     assert want == pgrx_env.check("17,18", os.environ)
     with_icu.icu({"79.1": True})
     refused(lambda: pgrx_env.check("17,18", os.environ))
-    assert other_pinned(17, 78, "79.1") == capsys.readouterr().err.splitlines()[0]
+    assert other_pinned(17, 78, "79.1") == capsys.readouterr().err.splitlines()[1]
 
 
 def test_one_compile_runs_with_the_sdk_then_its_headers(with_icu: IcuCase) -> None:
@@ -1427,6 +1437,60 @@ def test_metadata_of_the_wrong_shape_is_refused_by_name() -> None:
         assert str(caught.value) == why
 
 
+def test_a_missing_cargo_is_a_finding_naming_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No cargo on the given PATH: the launcher writes one finding naming both."""
+    monkeypatch.setattr(sys, "argv", sys.argv)
+    monkeypatch.setenv("MISE_TASK_NAME", "t")
+    monkeypatch.setattr(findings, "_count", [0])
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_env.account({"PATH": "/nonexistent"})
+    assert str(refused.value) == "cargo is not on PATH (/nonexistent)"
+
+    class Command:
+        """A command whose main reads cargo's account on that PATH."""
+
+        @staticmethod
+        def main(argv: list[str]) -> int:
+            """Read it.
+
+            Returns:
+                0, never reached: the read refuses.
+
+            """
+            assert not argv
+            pgrx_env.account({"PATH": "/nonexistent"})
+            return 0
+
+    def found(command: str) -> Command:
+        assert command == "account"
+        return Command()
+
+    monkeypatch.setattr(launcher, "found", found)
+    assert launcher.launch(["account"]) == 1
+    assert capsys.readouterr() == ("", "t: cargo is not on PATH (/nonexistent)\n")
+    assert findings.written() == 1
+
+
+def test_a_command_not_on_path_is_refused_naming_it(tmp_path: Path) -> None:
+    """captured: a command the given PATH does not hold, named."""
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_env.captured(["org-no-such-tool", "x"], {"PATH": str(tmp_path)})
+    assert str(refused.value) == "org-no-such-tool is not on PATH"
+
+
+def test_a_command_that_fails_silently_is_refused_naming_it(tmp_path: Path) -> None:
+    """captured: a non-zero exit with nothing on stderr still names the command."""
+    script = tmp_path / "quiet"
+    script.write_text("#!/usr/bin/env bash\nexit 3\n")
+    script.chmod(0o755)
+    env = {"PATH": os.environ["PATH"]}
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_env.captured([str(script), "a"], env)
+    assert str(refused.value) == f"{script} a exited 3"
+
+
 def test_cargo_is_looked_for_on_the_given_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1440,7 +1504,7 @@ def test_cargo_is_looked_for_on_the_given_path(
     monkeypatch.setenv("PATH", f"{shims}{os.pathsep}{os.environ['PATH']}")
     empty = tmp_path / "empty"
     empty.mkdir()
-    with pytest.raises(pgrx_env.RefusedError):
+    with pytest.raises(findings.RefusedError):
         pgrx_env.account({"PATH": str(empty)})
     assert not ran.exists()
 

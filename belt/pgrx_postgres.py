@@ -194,36 +194,37 @@ def plan(
     return [], found_lines
 
 
-def resolved(majors: str, listed: bytes) -> list[Path] | None:
+def resolved(majors: str, listed: bytes) -> list[Path]:
     """Resolve comma-separated majors against `mise ls`'s JSON, `listed`.
 
     belt/pgrx_env.py calls it for the one major it provisions, and
     belt/rust_task.py for every major a pass builds.
 
     Returns:
-        Each major's `pg_config`; None when it found something, written.
+        Each major's `pg_config`.
+
+    Raises:
+        findings.RefusedError: the listing does not read, the majors name
+            none, or a declared major is not pinned, each named.
 
     """
     try:
         document = load_json(listed)
     except UndecodableError as bad:
-        findings.finding("", f"`mise ls {PACKAGE}` did not give JSON", [str(bad)])
-        return None
+        msg = f"`mise ls {PACKAGE}` did not give JSON"
+        raise findings.RefusedError(msg, [str(bad)]) from bad
     try:
         listing = entries(document)
     except UndecodableError as bad:
-        findings.finding(f"`mise ls {PACKAGE}`", str(bad))
-        return None
+        raise findings.RefusedError(str(bad), subject=f"`mise ls {PACKAGE}`") from bad
 
     wanted = [int(m) for m in majors.split(",") if digits(m.strip())]
     if not wanted:
-        findings.finding("", f"{majors!r} names no Postgres major")
-        return None
+        msg = f"{majors!r} names no Postgres major"
+        raise findings.RefusedError(msg)
 
     configs, found = plan(wanted, listing)
     if found:
-        findings.finding(
-            "", "the crate declares a major this repository does not pin", found
-        )
-        return None
+        msg = "the crate declares a major this repository does not pin"
+        raise findings.RefusedError(msg, found)
     return configs

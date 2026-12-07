@@ -46,10 +46,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt coverage-branches", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    try:
-        floor = coverage_floor.floor_of(coverage_floor.DEFAULT_PATH, LEG)
-    except coverage_floor.UnheldError:
-        return 1
+    floor = coverage_floor.floor_of(coverage_floor.DEFAULT_PATH, LEG)
     if floor is None:
         print(f"{TASK}: no {LEG} line in .coverage-floor, skipped")
         return 0

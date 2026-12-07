@@ -27,13 +27,14 @@ if TYPE_CHECKING:
 # The stub vitest's count when the suite never ran.
 NO_RUNS: list[str] = []
 # Each typescript leg a floor records, lost from the run (#1666, #2143).
+# One refusal: the first leg heads it, the second follows as detail.
 LOST_TYPESCRIPT = "".join(
-    f"coverage:check: the floor was derived with {leg} and this run measured"
+    f"{head}the floor was derived with {leg} and this run measured"
     " none\n  the typescript leg needs a root package.json whose lockfile"
     " pins vitest and a coverage provider, and a `test` task that runs"
     f" vitest; or record the leg's removal on purpose: `# dropped: {leg}"
     " <reason>` in .coverage-floor\n"
-    for leg in ("typescript", "typescript-branches")
+    for leg, head in (("typescript", "coverage:check: "), ("typescript-branches", "  "))
 )
 
 
@@ -269,7 +270,7 @@ def test_a_coverage_flag_in_the_test_command_is_refused(
         task_run=task_run,
     )
     assert done.returncode == 1, done.stderr
-    assert "measured: --coverage.enabled=false is on the vitest run" in done.stderr
+    assert "test: --coverage.enabled=false is on the vitest run" in done.stderr
     assert vitest_runs(tree) == NO_RUNS
 
 

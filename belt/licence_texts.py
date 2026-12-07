@@ -26,7 +26,7 @@ import argparse
 import pathlib
 import re
 
-from belt import findings as writer
+from belt import findings
 from belt.decoded import UndecodableError, as_array, as_object, is_strings, load_toml
 from belt.tracked import stdin_paths
 from belt.typed_std import required
@@ -122,7 +122,7 @@ def judged(root: pathlib.Path, path: str, texts: set[str]) -> list[str]:
     ]
 
 
-def findings(root: pathlib.Path, tracked: list[str]) -> list[str]:
+def missing(root: pathlib.Path, tracked: list[str]) -> list[str]:
     """Check every tracked REUSE.toml under root against tracked texts.
 
     Returns:
@@ -154,7 +154,7 @@ def main(argv: list[str]) -> int:
         description="Read the tracked-file list on stdin and report",
     ).parse_args(argv)
     listed = stdin_paths()
-    out = findings(pathlib.Path.cwd(), listed)
+    out = missing(pathlib.Path.cwd(), listed)
     for message in out:
-        writer.finding("", message)
+        findings.finding("", message)
     return 1 if out else 0

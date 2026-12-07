@@ -3,7 +3,7 @@
 The check itself is belt/gate_surface.py's, tabled in
 tests/test_gate_surface.py; these rows hold the body that feeds it
 after the task file's two skips: its missing-cargo red, the hand-off of cargo's account
-with CLIPPY_EXCLUDE and the stub, and the count. Each row plants a git
+and the stub, and the count. Each row plants a git
 tree and a `cargo` on PATH that prints a planted metadata document,
 stands in the tree, and calls the command's `main`; each branch's
 message is asserted whole.
@@ -31,11 +31,11 @@ GREEN = (
     "lint:gate-surface: {} crate(s) compiled by the gate, and the publish"
     " path builds no others\n"
 )
-HELD_OUT = (
+NO_MAJORS = (
     "lint:gate-surface: the publish path is not what the gate checks\n"
-    "  b@1.3.1 is built by the publish path and held out of the gate by"
-    " CLIPPY_EXCLUDE — delete the exclusion; a crate the gate cannot"
-    " compile is a crate the release finds out about\n"
+    "  .github/workflows/publish.yml requests pgrx-extension and states no"
+    " pg-majors — the input has no default; state the majors the crate's"
+    " pgNN features declare\n"
 )
 NO_CARGO = (
     "lint:gate-surface: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
@@ -145,7 +145,6 @@ def tree(
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", str(bin_dir))
-    monkeypatch.delenv("CLIPPY_EXCLUDE", raising=False)
     monkeypatch.chdir(root)
     as_task(TASK)
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
@@ -169,29 +168,20 @@ def judged(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
 def test_every_published_crate_compiled_is_counted(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Two members, none held out: green, counted, from a --locked read."""
+    """Two members: green, counted, from a --locked read."""
     tree.cargo(metadata("a", "b"))
     assert judged(capfd) == (0, GREEN.format(2), "")
     assert tree.argv() == "metadata --no-deps --format-version 1 --locked"
 
 
-def test_a_published_crate_held_out_is_red(
-    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+def test_a_stub_the_crates_do_not_bear_out_is_red(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """CLIPPY_EXCLUDE reaches the check, and its finding is the task's."""
-    monkeypatch.setenv("CLIPPY_EXCLUDE", "b")
+    """The check's finding is the task's, and the task is red."""
+    stub = STUB.replace("classes: rust-crate", "classes: pgrx-extension")
+    tree.track(".github/workflows/publish.yml", stub)
     tree.cargo(metadata("a", "b"))
-    assert judged(capfd) == (1, "", HELD_OUT)
-
-
-def test_an_unpublished_excluded_crate_is_not_counted(
-    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A member the stub and the gate both hold out is green, and uncounted."""
-    tree.track(".github/workflows/publish.yml", STUB + "      exclude: b\n")
-    monkeypatch.setenv("CLIPPY_EXCLUDE", "b")
-    tree.cargo(metadata("a", "b"))
-    assert judged(capfd) == (0, GREEN.format(1), "")
+    assert judged(capfd) == (1, "", NO_MAJORS)
 
 
 def test_cargo_failing_is_red_with_cargos_status(

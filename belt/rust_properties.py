@@ -45,7 +45,6 @@ import os
 import posixpath
 import random
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -205,7 +204,7 @@ def defines_test_task(pins: list[tuple[str, str]]) -> bool:
 
     """
     try:
-        defined = shutil.which("mise") is not None and "test" in mise_tasks.tasks()
+        defined = "test" in mise_tasks.tasks()
     except mise_tasks.MiseUnanswerableError as err:
         findings.finding("", str(err))
         return False

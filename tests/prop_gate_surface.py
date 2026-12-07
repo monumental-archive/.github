@@ -122,9 +122,7 @@ def test_published_does_not_depend_on_spelling(
     excluded: list[str],
 ) -> None:
     """Order and spaces of the lists change nothing; exclusions hold."""
-    surface = [
-        gs.Crate(r["name"], r["name"], (), r["dir"], excluded=False) for r in records
-    ]
+    surface = [gs.Crate(r["name"], r["name"], (), r["dir"]) for r in records]
 
     def spell(items: list[str]) -> str:
         return ",".join(f" {i} " for i in data.draw(st.permutations(items)))
@@ -201,5 +199,5 @@ NUMBER_PACKAGE: dict[str, object] = {"packages": [1], "workspace_members": []}
 @example(NUMBER_PACKAGE)
 def test_surface_answers_any_document(doc: dict[str, object]) -> None:
     """Crates, each named, whatever the object holds."""
-    crates = gs.surface(doc, set())
+    crates = gs.surface(doc)
     assert all(crate.name and crate.spec for crate in crates)

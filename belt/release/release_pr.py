@@ -347,6 +347,7 @@ class Release:
                 and refused.said("queued for merging cannot be updated")
             ):
                 raise
+            refused.write()
             dequeued = self.dequeue(head)
             self.patch(self.branch, oid, what)
             return dequeued
@@ -404,6 +405,7 @@ class Release:
                 r'^HTTP/[0-9.]+ 403|"type": *"FORBIDDEN"'
                 "|Resource not accessible by integration"
             ):
+                refused.write()
                 print(
                     f"the forge refused to take #{number} out of the merge queue;"
                     f" it stays planned at {planned};"
@@ -486,8 +488,6 @@ def open_release(plan_path: str) -> int:
         release.place(release.staging, sha, f"the staging ref {release.staging}")
     except forge.MovedError:
         return 0
-    except forge.RefusedError:
-        return 1
     try:
         oid = release.commit()
         dequeued = release.move(oid, head)
@@ -495,7 +495,7 @@ def open_release(plan_path: str) -> int:
         release.propose(dequeued, head)
     except DequeueRefusedError:
         return 0
-    except forge.RefusedError, FailedError:
+    except FailedError:
         return 1
     finally:
         forge.quietly(release.ref(release.staging), "--method", "DELETE")
@@ -518,8 +518,6 @@ def close_release() -> int:
         head = forge.planned_head()
     except forge.MovedError:
         return 0
-    except forge.RefusedError:
-        return 1
     done = forge.gh(
         "pr",
         "list",

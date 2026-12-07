@@ -38,6 +38,11 @@ is how many this process has written, and the launcher reads it, so a
 command that wrote a finding never exits 0 (#2280). A message that is
 not a defect, with nothing to fix, is printed, not a finding.
 
+A failure carries its finding (#2675): the code that finds one raises
+`RefusedError` holding its words, and they are written once, by its
+`write`: the launcher's, or that of a caller that catches it and goes on.
+Nothing relies on a finding having been written before a raise.
+
 Every belt module reaches it the one way, `from belt import findings`
 (#2177).
 """
@@ -177,6 +182,48 @@ def _append(task: str, line: str) -> None:
             out.write(f"{line}\n")
     except OSError as err:
         _say(f"{task}: the finding was not recorded in {path}: {err}")
+
+
+def leg(label: str) -> str:
+    """Name what a caller's label adds to its task's name, as a subject.
+
+    `audit:mutants: python` under `audit:mutants` is the python leg. A
+    label that is the task's own name, or a helper's own name (`measured`),
+    adds nothing: the finding begins with the task's name (#1934).
+
+    Returns:
+        The rest of the label after the task's name, or "".
+
+    """
+    task = task_name()
+    head, colon, rest = label.partition(": ")
+    return rest if colon and head == task else ""
+
+
+class RefusedError(Exception):
+    """A refusal carrying its finding, written by the launcher (#2675).
+
+    `str()` is the message; `subject` is the file it concerns, empty
+    when there is none; `detail` its lines; `status` the exit status.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        detail: Iterable[str] = (),
+        *,
+        subject: str = "",
+        status: int = 1,
+    ) -> None:
+        """Keep the finding's words and the status it ends with."""
+        super().__init__(message)
+        self.subject = subject
+        self.detail = tuple(detail)
+        self.status = status
+
+    def write(self) -> None:
+        """Write the finding it carries: the launcher's, or a catcher's that goes on."""
+        finding(self.subject, str(self), self.detail)
 
 
 def finding(

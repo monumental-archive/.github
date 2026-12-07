@@ -2193,15 +2193,12 @@ dir = "{{cwd}}"
 # second pin is reachable by name, the audit:fuzz precedent for the
 # dated nightly.
 #
-# THE COMPILE SURFACE IS THE GATE'S, and it is stated once: CLIPPY_EXCLUDE
-# and CLIPPY_FEATURES are read here rather than given MSRV-flavoured
-# twins, so a repo declares what the gate can compile in ONE place and
-# this check moves with it. The names say clippy and the meaning is
-# wider — a wart worth keeping, because the alternative is a second list
-# that drifts. A member excluded there while declaring a minimum is
-# UNVERIFIED, and msrv_plan.py notes it as such on every run instead of
-# leaving the hole silent; #813 is what removes the exclusion, and this
-# check widens with it needing no edit.
+# THE COMPILE SURFACE IS THE GATE'S: every workspace member, with no
+# exclusion (#2676). CLIPPY_FEATURES is read here rather than given an
+# MSRV-flavoured twin, so a repo states the gate's features in ONE place
+# and this check moves with it. The name says clippy and the meaning is
+# wider — a wart worth keeping, because the alternative is a second
+# setting that drifts.
 #
 # No `--all-targets`: dev-dependencies are not part of the promise. A
 # consumer building this crate compiles its lib and bins, never its test
@@ -2221,10 +2218,8 @@ dir = "{{cwd}}"
 # #2011: a cargo-fuzz crate is its own workspace, and reading the root's
 # alone held it to nothing): one that declares no rust-version is a
 # finding naming the number to declare and its workspace's manifest, so
-# a workspace declaring nothing is red rather than skipped, and a member
-# CLIPPY_EXCLUDE keeps out of the compile is still held to its number,
-# only unverified at it. A dependency that needs more than it
-# declares fails the compile at the derived number, and the remedy says
+# a workspace declaring nothing is red rather than skipped. A dependency
+# that needs more than it declares fails the compile at the derived number, and the remedy says
 # the crate may not raise it: the dependency is held back. Moving a
 # promise can surface clippy's MSRV-gated lints (past 1.83,
 # missing_const_for_fn; edtf made five functions const in #1883): those
@@ -2256,8 +2251,8 @@ dir = "{{cwd}}"
 #
 # The crate is DERIVED, never declared: gate_surface.py calls a member a
 # pgrx extension when it depends on pgrx AND carries pgNN features, so a
-# repository states nothing and cannot state it wrong. `CLIPPY_EXCLUDE`
-# is not how this crate is recognised — it is what used to hide it.
+# repository states nothing and cannot state it wrong. The switch that
+# used to hide it is deleted (#2676).
 #
 # ONE MAJOR, THE HIGHEST DECLARED. Its bindings are per-major, so linting
 # all five would multiply the cost by five to re-lint mostly identical
@@ -2424,24 +2419,21 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/rust-properties"
 [tasks."lint:gate-surface"]
 description = "Every crate the publish path builds is compiled by the gate"
 dir = "{{cwd}}"
-# THE INVARIANT, so that no repository can recreate the blind spot (#813).
-# Both instances of it were the same shape: a crate the publish path
-# builds, held out of the gate by a repository's own `CLIPPY_EXCLUDE`,
-# with nothing anywhere that compared the two lists. edtf found out at a
-# tag; release-lab had not found out yet.
+# THE BLIND SPOT HAS NO SHAPE LEFT (#813, #2676). Both instances of it
+# were the same shape: a crate the publish path builds, held out of the
+# gate by a repository's own exclusion switch, with nothing anywhere
+# that compared the two lists. edtf found out at a tag; release-lab had
+# not found out yet. The switch is deleted: every member is on the
+# gate's compile surface, so every crate the publish path builds is one
+# the gate compiles.
 #
 # The publish path's crates are read from the stub's own `with:` block —
 # `rust-crate`/`rust-binary` take every member except its declared
 # `exclude`, `pgrx-extension` takes `extension-crate-dir`, `wasm-npm`
-# takes `crate-dir` — and joined against the gate's compile surface. A
-# crate in both the publish set and the exclusion set is red, with the
-# remedy being to delete the exclusion rather than to annotate it: an
-# exclusion hides a WHOLE CRATE, so a member held out of the gate is a
-# member whose first compile is the release's (the recorded burn).
-#
-# It also cross-checks `pg-majors` against the crate's features, because
-# the stub carries a copy of a fact the manifest owns. The features win:
-# they are what cargo compiles.
+# takes `crate-dir` — and an extension among them has its `pg-majors`
+# cross-checked against the crate's features, because the stub carries a
+# copy of a fact the manifest owns. The features win: they are what
+# cargo compiles. The canon must serve each of those majors (#1845).
 #
 # Deterministic and offline — it reads two tracked files.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/gate-surface"
@@ -3182,13 +3174,6 @@ dir = "{{cwd}}"
 # key only some members want, and release-lab keeps `description` per
 # crate on purpose. A key nobody takes is dead in a way a partly-taken
 # key is not.
-#
-# CLIPPY_EXCLUDE is deliberately NOT read here, unlike lint:msrv and
-# lint:rust. Those two ask what the gate can COMPILE; this asks what the
-# published manifest says, and a key inherited only by a member outside
-# the compile surface still reaches every consumer of that crate.
-# Filtering by the compile surface would hide a live reader and red a
-# key that has one.
 #
 # Once per workspace in the tree (#2004): a cargo-fuzz crate is its own
 # workspace, and its [workspace.package] went unread while only the root

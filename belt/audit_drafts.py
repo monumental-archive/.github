@@ -233,7 +233,8 @@ def probe(repo: str, stamp: str) -> None:
             "--jq",
             ".id",
         )
-    except forge.RefusedError:
+    except forge.RefusedError as refused:
+        refused.write()
         findings.finding(
             "",
             "draft visibility is unproven, so no listing is believed and no count"

@@ -159,17 +159,16 @@ def pinned_mypy(belt: Path) -> str | None:
     return pin
 
 
-def interpreters(task: str, files: list[str]) -> list[tuple[str, list[str]]] | None:
+def interpreters(task: str, files: list[str]) -> list[tuple[str, list[str]]]:
     """Split the files by the interpreter each runs on (#2229).
 
+    An environment that cannot be built refuses through pytest_env.py.
+
     Returns:
-        Each interpreter with its files, `python3`'s first; None with
-        the environment's refusal recorded.
+        Each interpreter with its files, `python3`'s first.
 
     """
     venv = pytest_env.python(task)
-    if venv is None:
-        return None
     split = python_populations.populations(files)
     return [("python3", split.python3), (venv, split.venv)]
 
@@ -216,8 +215,6 @@ def main(argv: list[str]) -> int:
     if version is None:
         return 1
     runs = interpreters(task, files)
-    if runs is None:
-        return 1
     red = seams(files)
     roots = import_roots(files, MISE)
     if roots is None:

@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, launcher
+from belt import decoded, findings, launcher
 from belt import repo_baseline as rb
 from belt.testing.typed_pytest import fixture
 from belt.tree import ROOT
@@ -298,13 +298,13 @@ class Org:
         self.capfd = capfd
 
     def run(self, *argv: str) -> Run:
-        """Run `belt repo-baseline <argv>` against the forge.
+        """Run `belt repo-baseline <argv>` in process, against the forge.
 
         Returns:
             Its status and what it printed.
 
         """
-        status = rb.main(list(argv))
+        status = support.ended(lambda: rb.main(list(argv)))
         out, err = self.capfd.readouterr()
         return Run(status, out, err)
 
@@ -346,6 +346,9 @@ def org(
     monkeypatch.chdir(support.CANON)
     monkeypatch.setenv("GH_TOKEN", "audit-token")
     monkeypatch.setenv("PACKAGES_TOKEN", "packages-token")
+    # The launcher names the command in sys.argv; the row gets it back.
+    monkeypatch.setattr(sys, "argv", sys.argv)
+    monkeypatch.setattr(findings, "_count", [0])
     made = Org(capfd)
     monkeypatch.setattr(rb, "gh", made.forge)
     return made

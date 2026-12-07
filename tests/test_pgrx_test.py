@@ -43,7 +43,9 @@ import pytest
 from belt import (
     cargo_workspace,
     coverage_floor,
+    findings,
     gate_cache_key,
+    pg_snapshots,
     pgrx_env,
     pgrx_plan,
     pgrx_postgres,
@@ -55,6 +57,9 @@ from tests.test_coverage_tasks import Measured, measure_in
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+# The words a planted refusal carries (#2675).
+PLANTED = "planted refusal"
 
 # The suites run, one per major, pg17 and pg18.
 SUITES = 2
@@ -321,14 +326,19 @@ class Planted:
             out.write(f"icu-check [{majors}]\n")
         return {}
 
-    def resolved(self, majors: str, listing: bytes) -> list[Path] | None:
+    def resolved(self, majors: str, listing: bytes) -> list[Path]:
         """Stand in for pgrx_postgres.resolved: the row's pins.
 
         Returns:
-            The planted records, or None for a row with no pin.
+            The planted records.
+
+        Raises:
+            findings.RefusedError: the row plants no pin.
 
         """
         assert (majors, listing) != ("", b"")
+        if self.pins is None:
+            raise findings.RefusedError(PLANTED)
         return self.pins
 
     def git(self, *args: str) -> None:
@@ -360,7 +370,7 @@ class Planted:
         self.log.write_text("")
         environ(self.monkeypatch, self.env | {"ORG_PGRX_MAJOR": "18"} | env)
         self.capfd.readouterr()
-        status = pgrx_test.main([])
+        status = support.ended(lambda: pgrx_test.main([]))
         out, err = self.capfd.readouterr()
         return Result(status, out, err, self.log.read_text().splitlines())
 
@@ -692,12 +702,11 @@ def test_a_failed_major_side_by_side_prints_its_output(
     )
     assert f"{banner}{log}" in done.stderr
     assert "pg18 failed" not in done.stderr
-    assert done.stderr.endswith(f"{LABEL}: failed at: pg17\n")
     measures = (
-        f"{LABEL}: crates/lab-pg at pg17 failed — a suite that does not pass"
-        " measures nothing\n"
+        "  crates/lab-pg at pg17 failed — a suite that does not pass measures nothing\n"
     )
-    assert (measures in done.stderr) is floor
+    tail = f"{LABEL}: failed at: pg17\n" + (measures if floor else "")
+    assert done.stderr.endswith(tail)
     assert "suite run(s)" not in done.stdout
 
 
@@ -914,7 +923,7 @@ def test_no_major_named_runs_every_major(planted: Planted) -> None:
     planted.log.write_text("")
     environ(planted.monkeypatch, planted.env)
     planted.capfd.readouterr()
-    assert pgrx_test.main([]) == 0
+    assert support.ended(lambda: pgrx_test.main([])) == 0
     out = planted.capfd.readouterr().out
     assert out.endswith(
         f"{LABEL}: 2 suite run(s): crates/lab-pg(pg17) crates/lab-pg(pg18)\n"
@@ -927,7 +936,7 @@ def test_the_fetch_runs_in_the_callers_environment(planted: Planted) -> None:
     environ(planted.monkeypatch, planted.env)
     status = 7
     env = planted.env | {"ORG_PGRX_MAJOR": "", "PLANT_FETCH_STATUS": str(status)}
-    with pytest.raises(pgrx_test.RefusedError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         pgrx_test.measure(env)
     assert refused.value.status == status
 
@@ -996,11 +1005,21 @@ def test_an_extension_after_a_plain_crate_is_tested(planted: Planted) -> None:
     assert done.stdout.endswith(f"{LABEL}: 1 suite run: crates/lab-pg(pg18)\n")
 
 
-def test_an_excluded_extension_is_not_tested(planted: Planted) -> None:
-    """CLIPPY_EXCLUDE holds a member off the gate's surface, this suite's too."""
-    done = planted.run_pgrx(CLIPPY_EXCLUDE="lab-pg")
-    assert done.returncode == 0, done.stderr
-    assert done.stdout == f"{LABEL}: no pgrx extension tracked, skipped\n"
+def test_derive_and_the_schema_snapshots_name_the_same_extensions(
+    planted: Planted,
+) -> None:
+    """test:pgrx and lint:pg-schema read one surface, every member on it (#2676).
+
+    The deleted CLIPPY_EXCLUDE names one of two extensions: neither
+    derivation honours it, so both name both.
+    """
+    planted.packages.append(package("lab-pg-two", planted.tree, pgrx=True))
+    planted.write_metadata()
+    environ(planted.monkeypatch, planted.env | {"CLIPPY_EXCLUDE": "lab-pg"})
+    status, owned = pg_snapshots.derive()
+    assert status == 0
+    tested = [crate.name for crate in pgrx_test.derive().crates]
+    assert tested == [snapshot.name for snapshot in owned] == ["lab-pg", "lab-pg-two"]
 
 
 def test_an_extension_with_no_directory_is_refused(planted: Planted) -> None:
@@ -1051,8 +1070,8 @@ def test_a_failed_fetch_is_its_status(planted: Planted) -> None:
 def test_a_refused_check_compiles_nothing(planted: Planted) -> None:
     """pgrx_env.py's SDK and ICU check refuses: no suite runs (#1774)."""
 
-    def refuse(majors: str, env: object) -> dict[str, str]:
-        raise pgrx_env.RefusedError((majors, env))
+    def refuse(_majors: str, _env: object) -> dict[str, str]:
+        raise findings.RefusedError(PLANTED)
 
     planted.monkeypatch.setattr(pgrx_env, "check", refuse)
     done = planted.run_pgrx()
@@ -1068,8 +1087,8 @@ def test_a_major_that_cannot_be_provisioned_compiles_nothing(
     if floor:
         planted.floor()
 
-    def refuse(major: str, env: object) -> dict[str, str]:
-        raise pgrx_env.RefusedError((major, env))
+    def refuse(_major: str, _env: object) -> dict[str, str]:
+        raise findings.RefusedError(PLANTED)
 
     planted.monkeypatch.setattr(pgrx_env, "major_env", refuse)
     done = planted.run_pgrx(ORG_PGRX_MAJOR="")

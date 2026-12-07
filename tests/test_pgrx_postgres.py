@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pgrx_postgres
+from belt import findings, pgrx_postgres
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
@@ -256,36 +256,34 @@ def test_majors_that_name_no_major_are_red(
     majors: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`²`, nothing or only commas: refused by name, never a ValueError (#1555)."""
-    assert pgrx_postgres.resolved(majors, listed([entry("18.6.0")])) is None
-    assert capfd.readouterr() == ("", f"{TASK}: {majors!r} names no Postgres major\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_postgres.resolved(majors, listed([entry("18.6.0")]))
+    assert str(refused.value) == f"{majors!r} names no Postgres major"
+    assert capfd.readouterr() == ("", "")
 
 
-def test_a_missing_pin_is_red_with_no_paths(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
+def test_a_missing_pin_is_red_with_no_paths() -> None:
     """The finding and the plan's reasons under it, and no paths."""
-    assert pgrx_postgres.resolved("17,18", listed([entry("18.6.0")])) is None
-    out, err = capfd.readouterr()
-    assert (out, err.splitlines()[:2]) == (
-        "",
-        [
-            f"{TASK}: the crate declares a major this repository does not pin",
-            "  pg17 is declared by the crate's features and no Postgres 17.x is pinned",
-        ],
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_postgres.resolved("17,18", listed([entry("18.6.0")]))
+    assert str(refused.value) == (
+        "the crate declares a major this repository does not pin"
+    )
+    assert refused.value.detail[0] == (
+        "pg17 is declared by the crate's features and no Postgres 17.x is pinned"
     )
 
 
-def test_a_listing_of_the_wrong_shape_is_red_by_where(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
+def test_a_listing_of_the_wrong_shape_is_red_by_where() -> None:
     """Not a list, or an entry not an object: named, never a crash."""
     cases: tuple[tuple[object, str], ...] = (
         ({"version": "18.6.0"}, "the listing is not a list"),
         (["18.6.0"], "listing[0] is not an object"),
     )
     for listing, where in cases:
-        assert pgrx_postgres.resolved("18", listed(listing)) is None
-        assert capfd.readouterr() == ("", f"{TASK}: {PIN}: {where}\n")
+        with pytest.raises(findings.RefusedError) as refused:
+            pgrx_postgres.resolved("18", listed(listing))
+        assert (refused.value.subject, str(refused.value)) == (PIN, where)
 
 
 @pytest.mark.parametrize(
@@ -302,9 +300,11 @@ def test_a_listing_of_the_wrong_shape_is_red_by_where(
     ],
     ids=["truncated", "not utf-8"],
 )
-def test_a_listing_that_is_not_json_is_red(
-    listing: bytes, reason: str, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_listing_that_is_not_json_is_red(listing: bytes, reason: str) -> None:
     """No listing is not the same as no pins: the reader's reason under it."""
-    assert pgrx_postgres.resolved("18", listing) is None
-    assert capfd.readouterr() == ("", f"{TASK}: {PIN} did not give JSON\n  {reason}\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_postgres.resolved("18", listing)
+    assert (str(refused.value), refused.value.detail) == (
+        f"{PIN} did not give JSON",
+        (reason,),
+    )
