@@ -61,28 +61,27 @@ def python(label: str) -> str | None:
             " python pin; run: mise install",
         )
         return None
-    project = rust_task.belt() / PROJECT
-    try:
-        done = subprocess.run(
-            [
-                "uv",
-                "sync",
-                "--quiet",
-                "--locked",
-                "--project",
-                str(project),
-                "--python",
-                suite,
-            ],
-            capture_output=True,
-            text=True,
-        )
-    except FileNotFoundError:
+    if shutil.which("uv") is None:
         findings.finding(
             leg(label),
             "uv missing — the belt pins aqua:astral-sh/uv; run: mise install",
         )
         return None
+    project = rust_task.belt() / PROJECT
+    done = subprocess.run(
+        [
+            "uv",
+            "sync",
+            "--quiet",
+            "--locked",
+            "--project",
+            str(project),
+            "--python",
+            suite,
+        ],
+        capture_output=True,
+        text=True,
+    )
     if done.returncode:
         findings.finding(
             leg(label),
