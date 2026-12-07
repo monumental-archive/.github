@@ -84,8 +84,9 @@ body: a finding the limit cut is new when a later run first shows it.
 A red leg whose failing step ran a task with a record points at its
 findings; any other says "no finding was recorded". Its output is shown
 either way: a tool's own report beside a finding is otherwise in no
-issue. Over the limit, step outputs go first, then detail blocks, then
-findings from the end of the list, each said with how many. Without
+issue. Over the limit, step outputs go first, then the reasons given
+for lines that are not records, then detail blocks, then findings,
+each from the end of its list and said with how many. Without
 the flag, or with no record and no unreadable line in DIR, the body is
 as above.
 
@@ -790,7 +791,7 @@ def is_new(numbered: tuple[int, Listed]) -> bool:
     return numbered[1].new
 
 
-def findings_section(found: Listing, shown: int, details: int) -> str:
+def findings_section(found: Listing, shown: int, details: int, reasons: int) -> str:
     """Write `## Findings`: each task's findings, new apart from still red.
 
     The job's own findings come first; those no red job's failing step
@@ -798,7 +799,8 @@ def findings_section(found: Listing, shown: int, details: int) -> str:
 
     Returns:
         The sections, listing the first `shown` findings, the first
-        `details` of them with their detail.
+        `details` of them with their detail, and under the count of
+        lines that are not records the first `reasons` of their reasons.
 
     """
     counts = Counter((item.outside, item.finding.task) for item in found.items)
@@ -810,7 +812,7 @@ def findings_section(found: Listing, shown: int, details: int) -> str:
                 " record and are not counted."
             ),
             "",
-            *(f"- {one_line(reason)}" for reason in found.refused),
+            *(f"- {one_line(reason)}" for reason in found.refused[:reasons]),
             "",
         ]
     if all(item.outside for item in found.items):
@@ -919,6 +921,7 @@ class Cut:
     tails: int = 0
     details: int = 0
     findings: int = 0
+    reasons: int = 0
 
 
 def compose(red: Red, entries: list[Entry], found: Listing | None, cut: Cut) -> str:
@@ -953,6 +956,14 @@ def compose(red: Red, entries: list[Entry], found: Listing | None, cut: Cut) -> 
         lines += [f"Detail dropped for the last {cut.details} finding(s): {limit}", ""]
     if cut.findings:
         lines += [f"The last {cut.findings} finding(s) are not shown: {limit}", ""]
+    if cut.reasons:
+        lines += [
+            (
+                f"Reasons dropped for the last {cut.reasons} line(s) that are not"
+                f" a record: {limit}"
+            ),
+            "",
+        ]
     if found is None:
         return "\n".join([*lines, "## Red legs", "", *parts])
     shown = len(found.items) - cut.findings
@@ -960,7 +971,7 @@ def compose(red: Red, entries: list[Entry], found: Listing | None, cut: Cut) -> 
     hashes = " ".join(i.finding.digest for i in found.items[:shown])
     return "\n".join([
         *lines,
-        findings_section(found, shown, details),
+        findings_section(found, shown, details, len(found.refused) - cut.reasons),
         "## Red legs",
         "",
         *parts,
@@ -994,13 +1005,15 @@ def body(
 
     Returns:
         The body; step outputs dropped from the last excerpt upwards,
-        then detail blocks, then findings, from the end of the list.
+        then the reasons given for lines that are not records, then
+        detail blocks, then findings, each from the end of its list.
 
     """
     mine = frozenset(t for e in entries if e.tail for t in e.tail.tasks)
     found = listing(findings, seen, mine, mine if ran is None else ran)
     groups = len(grouped(entries))
     count = len(found.items) if found else 0
+    refused = len(found.refused) if found else 0
 
     def text(cut: Cut) -> str:
         return compose(red, entries, found, cut)
@@ -1011,9 +1024,10 @@ def body(
     # A dropped tail's line can be longer than a short tail, so the tails
     # are tried in order, never by halves.
     tails = next((n for n in range(groups) if fits(Cut(n))), groups)
-    details = least(lambda n: fits(Cut(tails, n)), count)
-    dropped = least(lambda n: fits(Cut(tails, details, n)), count)
-    return text(Cut(tails, details, dropped))
+    reasons = least(lambda n: fits(Cut(tails, reasons=n)), refused)
+    details = least(lambda n: fits(Cut(tails, n, reasons=reasons)), count)
+    dropped = least(lambda n: fits(Cut(tails, details, n, reasons)), count)
+    return text(Cut(tails, details, dropped, reasons))
 
 
 def field(line: re.Pattern[str], body: str) -> str | None:

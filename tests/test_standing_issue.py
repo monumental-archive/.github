@@ -1987,7 +1987,7 @@ def test_every_finding_outside_the_job_is_said() -> None:
         (standing.Listed(STRAY, new=False, outside=True),), frozenset(), ()
     )
     same(
-        standing.findings_section(listing, 1, 0),
+        standing.findings_section(listing, 1, 0, 0),
         f"""\
 ## Findings
 
@@ -2112,3 +2112,40 @@ def test_details_are_cut_only_as_far_as_needed(
     )
     fewer = standing.compose(red_of(1), entries, found, standing.Cut(1, cut - 1))
     assert len(fewer) >= standing.BODY_LIMIT
+
+
+def test_five_thousand_bad_lines_stay_under_the_limit(
+    findings_body: FindingsBody,
+) -> None:
+    """5,000 lines that are not records: the count whole, reasons cut."""
+    records(findings_body.dir, "a.jsonl", DENY)
+    with (findings_body.dir / "a.jsonl").open("a") as out:
+        out.writelines(f"not a record {n}\n" for n in range(5000))
+    entries = [red_job(1, None)]
+    text = findings_body.red(entries)
+    assert len(text) < standing.BODY_LIMIT
+    assert (
+        "5000 line(s) of the findings files were not a record and are not counted."
+        in text
+    )
+    match = re.search(
+        r"Reasons dropped for the last (\d+) line\(s\) that are not a record", text
+    )
+    if match is None:
+        pytest.fail("the dropped reasons are not counted")
+    dropped = int(typed_std.required(match, 1))
+    shown = text.count("\n- a.jsonl:")
+    same(shown + dropped, 5000)
+    assert shown > 0
+    assert "- a.jsonl:2: Expecting value" in text
+    assert "- chrono@0.4.45: RUSTSEC-2026-0543 is undecided" in text
+    found = standing.listing(
+        standing.read_findings(findings_body.dir),
+        frozenset(),
+        frozenset(),
+        frozenset(),
+    )
+    more = standing.Cut(1, reasons=dropped - 1)
+    assert len(standing.compose(red_of(1), entries, found, more)) >= (
+        standing.BODY_LIMIT
+    )
