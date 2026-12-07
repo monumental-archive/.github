@@ -45,7 +45,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import coverage_floor, coverage_measure, findings
+from belt import coverage_floor, coverage_measure, decoded, findings
 from belt.release import coverage_figures as figures
 
 LABEL = figures.LABEL
@@ -125,7 +125,7 @@ def measured(sha: str) -> str | None:
         if done.returncode:
             findings.finding("", f"coverage:check failed measuring {sha} (above)")
             return None
-        return (Path(reports) / figures.FILE).read_text()
+        return decoded.load_text((Path(reports) / figures.FILE).read_bytes())
 
 
 def extension(sha: str) -> str:

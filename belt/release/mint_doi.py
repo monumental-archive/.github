@@ -280,7 +280,11 @@ def compact(value: object) -> str:
         The value with no insignificant whitespace.
 
     """
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(
+        value,
+        separators=(",", ":"),
+        ensure_ascii=False,  # pragma: no mutate -- None is as false
+    )
 
 
 @dataclass(frozen=True)

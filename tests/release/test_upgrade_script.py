@@ -426,6 +426,13 @@ def test_a_changed_named_object_refuses_and_names_the_remedy(derive: Derive) -> 
     )
 
 
+def test_a_name_is_read_to_its_last_letter(derive: Derive) -> None:
+    """Only the statement's `;` is dropped, whatever its name ends in."""
+    assert derive(REAL_PREV, f"{REAL_PREV}CREATE SCHEMA X;\n") == written(
+        "CREATE SCHEMA X;"
+    )
+
+
 def test_a_named_object_without_a_name_is_refused(derive: Derive) -> None:
     """The name is read, never guessed: the statement is quoted to 200."""
     nameless = f"CREATE TYPE (a INT{', b INT' * 40});\n"
@@ -481,6 +488,14 @@ def test_a_new_comment_is_replayed(derive: Derive) -> None:
     )
 
 
+def test_a_new_grant_beside_an_unchanged_comment_is_replayed(derive: Derive) -> None:
+    """Each statement is its own key: an unchanged one hides no new one."""
+    grant = "GRANT USAGE ON SCHEMA public TO lab;\n"
+    assert derive(
+        REAL_PREV + ANSWER_COMMENT, REAL_PREV + ANSWER_COMMENT + grant
+    ) == written(grant.removesuffix("\n"))
+
+
 def test_an_unchanged_comment_is_not_replayed(derive: Derive) -> None:
     """Replayable is not the same as replayed: identical means nothing to do."""
     comment = ANSWER_COMMENT
@@ -532,20 +547,33 @@ def test_a_fragment_follows_what_was_derived(derive: Derive) -> None:
 
 
 # How the schemas are read into statements.
-def test_a_dollar_quoted_body_is_one_statement(derive: Derive) -> None:
+@pytest.mark.parametrize(
+    "body",
+    [
+        (
+            'CREATE  FUNCTION "lab_plpgsql"() RETURNS INT\n'
+            "LANGUAGE plpgsql AS $body$\n"
+            "BEGIN\n"
+            "  PERFORM $x$ a; $x$;\n"
+            "  RETURN 1;\n"
+            "END\n"
+            "$body$;  \n"
+        ),
+        (
+            'CREATE  FUNCTION "lab_sql"() RETURNS INT\n'
+            "LANGUAGE sql AS $$\n"
+            "SELECT 1;\n"
+            "$$;\n"
+        ),
+    ],
+    ids=["tagged", "bare"],
+)
+def test_a_dollar_quoted_body_is_one_statement(derive: Derive, body: str) -> None:
     """A `;` inside the quotes ends no statement, under any tag.
 
-    A line's trailing white space after its `;` still ends one.
+    Only the tag that opened the quote closes it. A line's trailing
+    white space after its `;` still ends one.
     """
-    body = (
-        'CREATE  FUNCTION "lab_plpgsql"() RETURNS INT\n'
-        "LANGUAGE plpgsql AS $body$\n"
-        "BEGIN\n"
-        "  PERFORM $x$ a; $x$;\n"
-        "  RETURN 1;\n"
-        "END\n"
-        "$body$;  \n"
-    )
     assert derive(REAL_PREV, REAL_PREV + body) == written(
         body.replace("CREATE  FUNCTION", "CREATE OR REPLACE FUNCTION").rstrip()
     )
@@ -575,9 +603,12 @@ def test_an_unterminated_statement_fails_rather_than_truncating(
     )
 
 
-def test_a_block_comment_does_not_close_on_its_own_opener(derive: Derive) -> None:
-    """`/*/` opens a comment; PostgreSQL rereads none of `/*` as `*/`."""
-    commented = "/*/ a banner */CREATE TYPE lab_pair;\n"
+@pytest.mark.parametrize("comment", ["/*/ a banner */", "/**/"], ids=["slash", "empty"])
+def test_a_block_comment_does_not_close_on_its_own_opener(
+    derive: Derive, comment: str
+) -> None:
+    """`/*/` opens a comment and `/**/` closes one: `*/` is read after `/*`."""
+    commented = f"{comment}CREATE TYPE lab_pair;\n"
     assert derive(REAL_PREV, REAL_PREV + commented) == written("CREATE TYPE lab_pair;")
 
 

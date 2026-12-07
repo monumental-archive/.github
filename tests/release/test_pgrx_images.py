@@ -21,6 +21,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -28,6 +29,9 @@ from belt import decoded
 from belt.release import pgrx_images
 from belt.testing.typed_pytest import fixture
 from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # A shipped library's mode; the FROM lines of a two-stage consumer
 # Dockerfile; and the proof's calls below 18 (one build, one run) and
@@ -225,12 +229,17 @@ def test_staging_into_a_staged_tree_is_refused(
     )
 
 
+@pytest.mark.parametrize(
+    ("given", "named"), [("tarballs/", "tarballs"), ("./builtX//", "./builtX")]
+)
 def test_a_tarball_directory_named_with_a_slash(
     stage_state: Stage,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    given: str,
+    named: str,
 ) -> None:
-    """`--tarballs tarballs/` names the tarball as `tarballs` does."""
+    """The directory is named as given, its trailing slashes alone dropped."""
     monkeypatch.chdir(stage_state.root)
     status = pgrx_images.main([
         "stage",
@@ -241,13 +250,13 @@ def test_a_tarball_directory_named_with_a_slash(
         "--crate-dir",
         CRATE,
         "--tarballs",
-        "tarballs/",
+        given,
     ])
     _out, err = capfd.readouterr()
     assert status == 1
     assert err == (
-        "::error::pgrx-images: missing"
-        " tarballs/edtf_postgres-1.2.3-pg18-linux-amd64.tar.gz"
+        f"::error::pgrx-images: missing {named}/"
+        "edtf_postgres-1.2.3-pg18-linux-amd64.tar.gz"
         " — the extension build did not produce this cell\n"
     )
 
@@ -378,31 +387,37 @@ A_TABLE_THAT_IS_NOT_MAJORS_TO_REFERENCES_ROWS = [
 ]
 
 
-# `pgrx_images.py base-image`: the [build] row, or a refusal.
-def test_every_major_names_its_build_image(capfd: pytest.CaptureFixture[str]) -> None:
-    """Each [build] row is what the verb prints."""
-    rows = build_rows()
-    for pg, ref in rows.items():
-        status = pgrx_images.main(["base-image", "--pg", pg, "--table", str(TABLE)])
-        out, _err = capfd.readouterr()
-        assert (0, f"{ref}\n") == (status, out)
+# The proof's base image: the [build] row, or a refusal.
+def test_every_major_names_its_build_image() -> None:
+    """Each [build] row is the major's base image."""
+    for pg, ref in build_rows().items():
+        assert pgrx_images.base_image(TABLE, pg) == ref
         assert "@sha256:" in ref
 
 
-def test_a_major_with_no_row(capfd: pytest.CaptureFixture[str]) -> None:
+def refusal(call: Callable[[], object]) -> str:
+    """Name the reason a step of the proof refuses.
+
+    Returns:
+        The refusal's text.
+
+    """
+    with pytest.raises(pgrx_images.RefusalError) as refused:
+        call()
+    return str(refused.value)
+
+
+def test_a_major_with_no_row() -> None:
     """A major the table does not pin is refused by name."""
-    status = pgrx_images.main(["base-image", "--pg", "13", "--table", str(TABLE)])
-    _out, err = capfd.readouterr()
-    assert status == 1
-    assert f"::error::pgrx-images: pg13 has no build image in {TABLE}\n" == err
+    assert refusal(lambda: pgrx_images.base_image(TABLE, "13")) == (
+        f"pg13 has no build image in {TABLE}"
+    )
 
 
 @pytest.mark.parametrize(
     ("text", "want"), A_TABLE_THAT_IS_NOT_MAJORS_TO_REFERENCES_ROWS
 )
-def test_a_table_that_is_not_majors_to_references(
-    text: str, want: str, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_table_that_is_not_majors_to_references(text: str, want: str) -> None:
     """#1556's shrunk examples are refused by name.
 
     `build = false` and a row of `[]` died with a TypeError, and
@@ -411,11 +426,8 @@ def test_a_table_that_is_not_majors_to_references(
     with tempfile.TemporaryDirectory() as tmp:
         table = Path(tmp) / "pgrx-base-images.toml"
         table.write_text(text)
-        status = pgrx_images.main(["base-image", "--pg", "16", "--table", str(table)])
-        _out, err = capfd.readouterr()
-        assert (1, f"::error::pgrx-images: {want.format(t=table)}\n") == (
-            status,
-            err,
+        assert refusal(lambda: pgrx_images.base_image(table, "16")) == want.format(
+            t=table
         )
 
 
@@ -433,118 +445,57 @@ IMAGE = "ghcr.io/example/edtf-postgres"
 PINNED = IMAGE + "@sha256:" + "a" * 64
 
 
-# `pgrx_images.py consumer-dockerfile`: the recipes, pinned or refused.
-def test_the_copy_recipe(capfd: pytest.CaptureFixture[str]) -> None:
+# The proof's Dockerfiles: the recipes, pinned or refused.
+def test_the_copy_recipe() -> None:
     """The text the workflow's first heredoc wrote, byte for byte."""
-    status = pgrx_images.main([
-        "consumer-dockerfile",
-        "--recipe",
-        "copy",
-        "--image",
-        PINNED,
-        "--base",
-        build_image("17"),
-        "--pg",
-        "17",
-    ])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert (
+    assert pgrx_images.consumer_dockerfile("copy", PINNED, build_image("17"), "17") == (
         f"FROM {PINNED} AS ext\n"
         f"FROM {build_image('17')}\n"
         "COPY --from=ext /lib/ /usr/lib/postgresql/17/lib/\n"
         "COPY --from=ext /share/extension/ /usr/share/postgresql/17/extension/\n"
-    ) == out
+    )
 
 
-def test_the_path_recipe(capfd: pytest.CaptureFixture[str]) -> None:
+def test_the_path_recipe() -> None:
     """The text the workflow's second heredoc wrote, byte for byte."""
-    status = pgrx_images.main([
-        "consumer-dockerfile",
-        "--recipe",
-        "path",
-        "--image",
-        PINNED,
-        "--base",
-        build_image("18"),
-        "--pg",
-        "18",
-    ])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert (
+    assert pgrx_images.consumer_dockerfile("path", PINNED, build_image("18"), "18") == (
         f"FROM {PINNED} AS ext\n"
         f"FROM {build_image('18')}\n"
         "COPY --from=ext / /extensions/ext/\n"
-    ) == out
+    )
 
 
-def test_every_rendered_from_is_pinned(capfd: pytest.CaptureFixture[str]) -> None:
+def test_every_rendered_from_is_pinned() -> None:
     """Every recipe on every [build] row: each FROM carries a digest."""
-    rows = build_rows()
-    for pg, base in rows.items():
+    for pg, base in build_rows().items():
         for recipe in ("copy", "path"):
-            status = pgrx_images.main([
-                "consumer-dockerfile",
-                "--recipe",
-                recipe,
-                "--image",
-                PINNED,
-                "--base",
-                base,
-                "--pg",
-                pg,
-            ])
-            out, err = capfd.readouterr()
-            assert status == 0, err
+            out = pgrx_images.consumer_dockerfile(recipe, PINNED, base, pg)
             from_lines = [ln for ln in out.splitlines() if ln.startswith("FROM")]
             assert len(from_lines) == STAGES
             for line in from_lines:
                 assert "@sha256:" in line.split()[1]
 
 
-def test_an_unpinned_extension_image(capfd: pytest.CaptureFixture[str]) -> None:
+def test_an_unpinned_extension_image() -> None:
     """A tag, not a digest: refused, nothing rendered."""
-    status = pgrx_images.main([
-        "consumer-dockerfile",
-        "--recipe",
-        "copy",
-        "--image",
-        IMAGE + ":1.2.3-pg17-artifact",
-        "--base",
-        build_image("17"),
-        "--pg",
-        "17",
-    ])
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert (
-        f"::error::pgrx-images: the extension image"
-        f" {IMAGE}:1.2.3-pg17-artifact is not"
-        " pinned by digest (@sha256:); the consumer proof builds only from"
-        " pinned references\n"
-    ) == err
+    tagged = IMAGE + ":1.2.3-pg17-artifact"
+    assert refusal(
+        lambda: pgrx_images.consumer_dockerfile("copy", tagged, build_image("17"), "17")
+    ) == (
+        f"the extension image {tagged} is not pinned by digest (@sha256:);"
+        " the consumer proof builds only from pinned references"
+    )
 
 
-def test_an_unpinned_base_image(capfd: pytest.CaptureFixture[str]) -> None:
+def test_an_unpinned_base_image() -> None:
     """A stock postgres by tag: refused, nothing rendered."""
-    status = pgrx_images.main([
-        "consumer-dockerfile",
-        "--recipe",
-        "path",
-        "--image",
-        PINNED,
-        "--base",
-        "postgres:18-bookworm",
-        "--pg",
-        "18",
-    ])
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert err == (
-        "::error::pgrx-images: the base image postgres:18-bookworm is not"
-        " pinned by digest"
-        " (@sha256:); the consumer proof builds only from pinned references\n"
+    assert refusal(
+        lambda: pgrx_images.consumer_dockerfile(
+            "path", PINNED, "postgres:18-bookworm", "18"
+        )
+    ) == (
+        "the base image postgres:18-bookworm is not pinned by digest"
+        " (@sha256:); the consumer proof builds only from pinned references"
     )
 
 
@@ -804,7 +755,7 @@ def test_a_staged_tree_without_one_extension_builds_nothing(proof: Proof) -> Non
 
 
 class ExtensionName:
-    """`pgrx_images.py extension-name`: the one shipped extension (#1439)."""
+    """`extension_name`: the one shipped extension (#1439)."""
 
     def __init__(self, tmp_path: Path) -> None:
         """Make an empty staged share/extension tree, removed after."""
@@ -823,60 +774,35 @@ def extension_name_state(tmp_path: Path) -> ExtensionName:
 
 
 def test_one_control_file_names_the_extension(
-    extension_name_state: ExtensionName, capfd: pytest.CaptureFixture[str]
+    extension_name_state: ExtensionName,
 ) -> None:
     """The stem of the one control file, SQL scripts beside it ignored."""
-    (extension_name_state.tree / "edtf_postgres.control").write_text("")
-    (extension_name_state.tree / "edtf_postgres--1.2.3.sql").write_text("")
-    status = pgrx_images.main([
-        "extension-name",
-        "--tree",
-        str(extension_name_state.tree),
-    ])
-    out, _err = capfd.readouterr()
-    assert (status, out) == (0, "edtf_postgres\n")
+    tree = extension_name_state.tree
+    (tree / "edtf_postgres.control").write_text("")
+    (tree / "edtf_postgres--1.2.3.sql").write_text("")
+    assert pgrx_images.extension_name(tree) == "edtf_postgres"
 
 
-def test_no_control_file(
-    extension_name_state: ExtensionName, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_no_control_file(extension_name_state: ExtensionName) -> None:
     """An artifact that ships no extension is refused by name."""
-    (extension_name_state.tree / "edtf_postgres--1.2.3.sql").write_text("")
-    status = pgrx_images.main([
-        "extension-name",
-        "--tree",
-        str(extension_name_state.tree),
-    ])
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert (
-        f"::error::pgrx-images: {extension_name_state.tree} holds no extension "
-        "control file;"
-        f" the artifact"
-        " image ships no extension for the consumer proof to create\n"
-    ) == err
+    tree = extension_name_state.tree
+    (tree / "edtf_postgres--1.2.3.sql").write_text("")
+    assert refusal(lambda: pgrx_images.extension_name(tree)) == (
+        f"{tree} holds no extension control file; the artifact image ships"
+        " no extension for the consumer proof to create"
+    )
 
 
-def test_two_control_files(
-    extension_name_state: ExtensionName, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_two_control_files(extension_name_state: ExtensionName) -> None:
     """Two control files: the proof cannot tell which it is proving."""
-    (extension_name_state.tree / "edtf_postgres.control").write_text("")
-    (extension_name_state.tree / "amcheck.control").write_text("")
-    status = pgrx_images.main([
-        "extension-name",
-        "--tree",
-        str(extension_name_state.tree),
-    ])
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert (
-        f"::error::pgrx-images: {extension_name_state.tree} holds 2 extension "
-        "control files"
-        f" (amcheck,"
-        " edtf_postgres); the consumer proof creates the one extension the"
-        " artifact image ships and cannot tell which\n"
-    ) == err
+    tree = extension_name_state.tree
+    (tree / "edtf_postgres.control").write_text("")
+    (tree / "amcheck.control").write_text("")
+    assert refusal(lambda: pgrx_images.extension_name(tree)) == (
+        f"{tree} holds 2 extension control files (amcheck, edtf_postgres);"
+        " the consumer proof creates the one extension the artifact image"
+        " ships and cannot tell which"
+    )
 
 
 COPY_PROOF = CANON / "docker" / "pgrx-copy-proof.sh"
@@ -964,18 +890,6 @@ def test_a_copy_that_did_not_land(copy_proof: CopyProof) -> None:
 # error naming it, before anything is read.
 VERBS = {
     "stage": ["--version", "1", "--crate-dir", "c", "--pg", "17"],
-    "consumer-dockerfile": [
-        "--recipe",
-        "copy",
-        "--image",
-        "i",
-        "--base",
-        "b",
-        "--pg",
-        "17",
-    ],
-    "extension-name": ["--tree", "t"],
-    "base-image": ["--pg", "17", "--table", "t"],
     "prove": [
         "--image",
         "i",
@@ -1034,16 +948,4 @@ def test_a_verb_is_required(
     """No verb: a usage error naming the missing verb."""
     assert usage_error([], capfd, monkeypatch) == (
         "belt pgrx-images: error: the following arguments are required: verb"
-    )
-
-
-def test_a_recipe_is_one_of_the_two(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A recipe the proof does not have is a usage error listing both."""
-    argv = ["consumer-dockerfile", *VERBS["consumer-dockerfile"]]
-    argv[2] = "other"
-    assert usage_error(argv, capfd, monkeypatch) == (
-        "belt pgrx-images consumer-dockerfile: error: argument --recipe:"
-        " invalid choice: 'other' (choose from 'copy', 'path')"
     )

@@ -7,19 +7,18 @@ The properties of `test_pgrx_images.py`'s fixed rows (#1556):
   architecture are read back as given, whatever the version's own
   dashes and dots.
 - R: on any base-image table — any TOML document, whatever its
-  `[build]` holds — `base-image` prints one reference or refuses by
-  name (exit 1, one `::error::` line); `extension-name` does the same on
-  a tree holding any set of control files and other files.
+  `[build]` holds — `base_image` answers one reference or refuses by
+  name (RefusalError); `extension_name` names the one control file of
+  a tree holding any set of control files and other files, or refuses.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import io
+import contextlib
 import json
 import re
 import tempfile
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import pytest
@@ -90,19 +89,6 @@ def toml_value(value: object) -> str:
     return text
 
 
-def assert_answered(got: tuple[int, str, str]) -> None:
-    """Hold a run to one printed line, or one refusal line."""
-    code, out, err = got
-    if code == 0:
-        assert not err
-        assert out.endswith("\n"), out
-        assert out.count("\n") == 1, out
-    else:
-        assert (code, out) == (1, "")
-        assert err.startswith("::error::"), err
-        assert err.count("\n") == 1, err
-
-
 # T: the name says the crate, version, major and arch it was made of.
 @given(
     st.lists(SEGMENT, min_size=1, max_size=3),
@@ -140,18 +126,12 @@ def test_parses_back(segments: list[str], version: str, pg: str, arch: str) -> N
 @example(AN_ARRAY, "16")
 @example(NOT_A_STRING, "16")
 def test_base_image(build: object, pg: str) -> None:
-    """One reference, or the step's own refusal."""
+    """A reference, or the step's own refusal."""
     with tempfile.TemporaryDirectory() as tmp:
         table = Path(tmp) / "pgrx-base-images.toml"
         table.write_text(f"build = {toml_value(build)}\n")
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with (
-            redirect_stdout(stdout),
-            redirect_stderr(stderr),
-        ):
-            code = images.main(["base-image", "--pg", pg, "--table", str(table)])
-        got = code, stdout.getvalue(), stderr.getvalue()
-    assert_answered(got)
+        with contextlib.suppress(images.RefusalError):
+            assert images.base_image(table, pg)
 
 
 # R: any extension tree is named or refused by name.
@@ -167,17 +147,13 @@ def test_base_image(build: object, pg: str) -> None:
     )
 )
 def test_extension_name(files: list[str]) -> None:
-    """One name, or the step's own refusal."""
+    """The one control file's name, or the step's own refusal."""
     with tempfile.TemporaryDirectory() as tmp:
         for f in files:
             (Path(tmp) / f).write_text("")
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with (
-            redirect_stdout(stdout),
-            redirect_stderr(stderr),
-        ):
-            code = images.main(["extension-name", "--tree", tmp])
-        got = code, stdout.getvalue(), stderr.getvalue()
-    assert_answered(got)
-    controls = [f for f in files if f.endswith(".control")]
-    assert (got[0] == 0) == (len(controls) == 1), files
+        controls = [f.removesuffix(".control") for f in files if f.endswith(".control")]
+        if len(controls) == 1:
+            assert images.extension_name(Path(tmp)) == controls[0]
+        else:
+            with pytest.raises(images.RefusalError):
+                images.extension_name(Path(tmp))

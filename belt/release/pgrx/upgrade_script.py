@@ -19,7 +19,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from belt import findings, workflow_command
+from belt import decoded, findings, workflow_command
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -28,6 +28,10 @@ EXIT_REFUSED = 1
 
 DOLLAR = re.compile(r"\$[A-Za-z0-9_]*\$")
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+# What pgrx puts before a statement: white space, `-- src/...` lines and
+# /* banners */. A block comment's close is looked for after its opener,
+# so `/*/` opens one and closes none.
+LEADING = re.compile(r"\A(?:\s|--[^\n]*|/\*.*?\*/)*", re.DOTALL)
 # pgrx emits "CREATE  FUNCTION" (double space): match on \s+, always.
 FUNC_RE = re.compile(r"^CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+", re.IGNORECASE)
 DEFAULT = re.compile(r"\sDEFAULT\s", re.IGNORECASE)
@@ -163,18 +167,11 @@ def strip_leading_comments(stmt: str) -> str:
         RefusedError: a block comment never ends.
 
     """
-    stmt = stmt.strip()
-    while True:
-        if stmt.startswith("/*"):
-            _, closed, rest = stmt[2:].partition("*/")
-            if not closed:
-                msg = f"unterminated block comment: {stmt[:200]!r}"
-                raise RefusedError(msg)
-        elif stmt.startswith("--"):
-            _, _, rest = stmt.partition("\n")
-        else:
-            return stmt
-        stmt = rest.lstrip()
+    rest = LEADING.sub("", stmt.strip())
+    if rest.startswith("/*"):
+        msg = f"unterminated block comment: {rest[:200]!r}"
+        raise RefusedError(msg)
+    return rest
 
 
 def split_statements(text: str) -> list[str]:
@@ -565,9 +562,9 @@ def write(release: Release, prev: Path, new: Path, out: Path, data: Path | None)
         0 written, 1 refused, each refusal said.
 
     """
-    prev_text = prev.read_text()
-    new_text = new.read_text()
-    fragment = data.read_text().strip() if data else ""
+    prev_text = decoded.load_text(prev.read_bytes())
+    new_text = decoded.load_text(new.read_bytes())
+    fragment = decoded.load_text(data.read_bytes()).strip() if data else ""
     try:
         diff = derive(prev_text, new_text, release)
         if not accepted(diff, release, declared=data is not None):

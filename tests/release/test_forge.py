@@ -130,7 +130,13 @@ def stub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Forge:
 
 @pytest.mark.parametrize(
     ("text", "read"),
-    [("oid\n\n", "oid"), ("oid \n", "oid "), ("\nHEAD\n", "\nHEAD"), ("", "")],
+    [
+        ("oid\n\n", "oid"),
+        ("oid \n", "oid "),
+        ("oidX\n", "oidX"),
+        ("\nHEAD\n", "\nHEAD"),
+        ("", ""),
+    ],
 )
 def test_output_drops_only_trailing_newlines(text: str, read: str) -> None:
     """As `$(...)` reads: every trailing newline goes, and nothing else."""

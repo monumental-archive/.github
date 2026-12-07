@@ -476,7 +476,7 @@ def read_arch_digests(digests: Path, arches: list[str]) -> list[str]:
     out = []
     for arch in arches:
         try:
-            d = (digests / arch).read_text().rstrip("\n")
+            d = decoded.load_text((digests / arch).read_bytes()).rstrip("\n")
         except OSError:
             raise RefusedError(missing) from None
         if not DIGEST.fullmatch(d):
@@ -569,7 +569,11 @@ def assemble(reg: Registry, args: Args) -> int:
             "image": image,
             "digest": index,
             "registry-subjects": f"image {index.removeprefix('sha256:')}  {image}",
-            "images": json.dumps(images, separators=(",", ":"), ensure_ascii=False),
+            "images": json.dumps(
+                images,
+                separators=(",", ":"),
+                ensure_ascii=False,  # pragma: no mutate -- None is as false
+            ),
         },
     )
     workflow_command.notice(f"index {index}")

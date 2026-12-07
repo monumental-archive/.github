@@ -41,7 +41,7 @@ def digest(arch: str) -> str | None:
 
     """
     try:
-        text = (Path("digests") / arch).read_text()
+        text = decoded.load_text((Path("digests") / arch).read_bytes())
     except OSError:
         return None
     # `$(cat …)` dropped the trailing newlines; the match is whole.
@@ -49,15 +49,33 @@ def digest(arch: str) -> str | None:
     return text if DIGEST.fullmatch(text) else None
 
 
+def subject(document: str) -> str | None:
+    """Read the reference trivy stamped as an export's name.
+
+    Returns:
+        The name, or None when the export is not JSON or names no
+        reference (the refusal is already printed).
+
+    """
+    try:
+        loaded = decoded.load_json(Path(document).read_bytes())
+    except decoded.UndecodableError as e:
+        findings.finding("", f"{document} is not JSON: {e}", annotate=True)
+        return None
+    try:
+        spdx = decoded.as_object(loaded, document)
+        return decoded.as_str(spdx.get("name"), f"{document} .name")
+    except decoded.UndecodableError as e:
+        findings.finding("", str(e), annotate=True)
+        return None
+
+
 def inventory(env: Mapping[str, str]) -> str | None:
     """Inventory both arches and judge them.
 
     Returns:
-        The `subjects` value, or None when an arch has no digest (the
-        refusal is already printed).
-
-    Raises:
-        UndecodableError: an export is not JSON, or names no reference.
+        The `subjects` value, or None when an arch has no digest or an
+        export names no reference (the refusal is already printed).
 
     """
     image = f"ghcr.io/{env['GITHUB_REPOSITORY'].lower()}"
@@ -94,13 +112,9 @@ def inventory(env: Mapping[str, str]) -> str | None:
             ],
             check=True,
         )
-        try:
-            loaded = decoded.load_json(Path(document).read_bytes())
-        except decoded.UndecodableError as e:
-            msg = f"{document} is not JSON: {e}"
-            raise decoded.UndecodableError(msg) from e
-        spdx = decoded.as_object(loaded, document)
-        name = decoded.as_str(spdx.get("name"), f"{document} .name")
+        name = subject(document)
+        if name is None:
+            return None
         subjects.append(f"{name}={document}")
     subprocess.run(
         [
@@ -129,9 +143,6 @@ def main(argv: list[str]) -> int:
         subjects = inventory(os.environ)
     except subprocess.CalledProcessError as e:
         return e.returncode
-    except decoded.UndecodableError as e:
-        findings.finding("", str(e), annotate=True)
-        return 1
     if subjects is None:
         return 1
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:

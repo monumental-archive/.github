@@ -215,7 +215,8 @@ def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ORG_FINDINGS", "")
 
 
-pytestmark = pytest.mark.usefixtures("_outside_mise")
+# Every row runs on the helper's own clock: no row waits out a real backoff.
+pytestmark = pytest.mark.usefixtures("_outside_mise", "clock")
 
 
 def strings(*items: str) -> list[str]:
@@ -2088,22 +2089,27 @@ def test_a_title_on_a_later_page_refuses(
     assert run.writes() == NOTHING
 
 
+@pytest.mark.parametrize(
+    ("page", "said"),
+    [(503, "\nGET {page}: HTTP 503\n"), ({}, "")],
+    ids=["503", "object"],
+)
 def test_a_listing_page_that_cannot_be_read_refuses(
-    capfd: pytest.CaptureFixture[str], mint: Mint
+    capfd: pytest.CaptureFixture[str], mint: Mint, page: object, said: str
 ) -> None:
-    """Page 2 answers 503 on every try: refused, nothing created."""
+    """Page 2 answers 503 on every try, or is not a list: refused, nothing made."""
     (draft,) = captured_list("drafts-during")
     z = first_mint_zenodo([])
-    z.title_pages = [[draft] * mint_doi.LISTING_PAGE, 503]
+    z.title_pages = [[draft] * mint_doi.LISTING_PAGE, page]
     minting = mint("0BSD", zenodo=z, version="1.68.5", repo=CANON_REPO)
     status = mint_doi.main(["--pipeline", PIPELINE], minting.environ)
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
-    page = (
+    url = (
         f"{minting.zenodo.base}{DEP}?q=title:%22monumental-archive%2F.github%22"
         "&size=100&page=2"
     )
-    assert f"\nGET {page}: HTTP 503\n" in run.stderr
+    assert said.format(page=url) in run.stderr
     assert (
         "::error::mint-doi: the deposition listing"
         " (q=title:%2522monumental-archive%252F.github%2522) could not be"
@@ -2730,6 +2736,31 @@ def test_an_authenticated_read_retries_every_error(
     )
     assert f"GET {page}: HTTP {answer}\n" in run.stderr
     assert "(0 entries read)" in run.stdout
+
+
+def a_put(client: mint_doi.Zenodo, url: str) -> None:
+    """Make an empty JSON PUT."""
+    client.put(url, b"{}", content_type="application/json")
+
+
+def a_delete(client: mint_doi.Zenodo, url: str) -> None:
+    """Make a DELETE."""
+    client.delete(url)
+
+
+@pytest.mark.parametrize(("method", "call"), [("PUT", a_put), ("DELETE", a_delete)])
+def test_a_write_answered_with_an_error_raises_naming_it(
+    method: str, call: Callable[[mint_doi.Zenodo, str], None]
+) -> None:
+    """A PUT, after its retries, and a DELETE, at once: the request named."""
+    z = Zenodo()
+    z.planted[f"{method} {DEP}/7"] = (500, {}, {})
+    with Fake(z):
+        client = mint_doi.Zenodo(z.base, support.FAKE_CREDENTIAL, AGENT)
+        url = f"{z.base}{DEP}/7"
+        with pytest.raises(mint_doi.HttpError) as caught:
+            call(client, url)
+    assert str(caught.value) == f"{method} {url}: HTTP 500"
 
 
 def test_retries_stop_at_two_minutes(clock: Clock) -> None:
