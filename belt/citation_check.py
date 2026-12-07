@@ -30,7 +30,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import citation, findings, tracked
+from belt import citation, decoded, findings, tracked
 from belt.project_licence import RefusedError
 
 EXIT_RED = 1
@@ -40,51 +40,23 @@ SPACE = r"[ \t\r\f\v]"
 MINTING = re.compile(rf"^[^#]*mint-doi:{SPACE}*true")
 
 
-def read(path: Path) -> str:
-    """Read a workflow as UTF-8, strictly.
-
-    Returns:
-        Its text.
-
-    Raises:
-        ValueError: the file cannot be read or is not UTF-8.
-
-    """
-    try:
-        return path.read_bytes().decode()
-    except (OSError, UnicodeDecodeError) as err:
-        msg = f"{path}: cannot be read as UTF-8: {err}"
-        raise ValueError(msg) from err
-
-
-def minting(names: list[str]) -> list[str]:
-    """Name the workflows that request DOI minting.
-
-    Returns:
-        The names, in the order given; a workflow that cannot be read
-        raises read's ValueError.
-
-    """
-    return [
-        name
-        for name in names
-        if any(MINTING.search(line) for line in read(Path(name)).split("\n"))
-    ]
-
-
 def uncited(names: list[str]) -> int:
     """Judge a tree with no CITATION.cff.
 
     Returns:
         0 when nothing requests minting, EXIT_RED when something does,
-        EXIT_ERROR on a read error.
+        EXIT_ERROR on the first workflow that does not read.
 
     """
-    try:
-        found = minting(names)
-    except ValueError as err:
-        findings.finding("", str(err))
-        return EXIT_ERROR
+    found: list[str] = []
+    for name in names:
+        try:
+            text = decoded.load_text(Path(name).read_bytes())
+        except (OSError, decoded.UndecodableError) as err:
+            findings.finding("", f"{name}: {err}")
+            return EXIT_ERROR
+        if any(MINTING.search(line) for line in text.split("\n")):
+            found.append(name)
     if found:
         findings.finding(
             "",

@@ -347,10 +347,11 @@ def leg_record(key: str) -> tuple[str, str] | None:
         The leg and its field, or None for any other key.
 
     """
-    leg, _, field = key.partition(
-        " ",  # pragma: no mutate -- a leg and its field hold no space: first is last
-    )
-    return (leg, field) if field in LEG_KEYS and LEG_NAME.fullmatch(leg) else None
+    match key.split(" "):
+        case [leg, field] if field in LEG_KEYS and LEG_NAME.fullmatch(leg):
+            return leg, field
+        case _:
+            return None
 
 
 def fields(text: str) -> Fields:
@@ -763,7 +764,7 @@ def load(path: Path) -> tuple[Record | None, int]:
     """
     if not path.exists():
         return None, 0
-    record, problems = parse(path.read_text())
+    record, problems = parse(decoded.load_text(path.read_bytes()))
     if record is None:
         complain(problems, path)
         return None, 1
@@ -948,7 +949,7 @@ def write(
         print(f"{NAME}: adopted {path}: {noted}")
         return 0
 
-    record, problems = parse(path.read_text())
+    record, problems = parse(decoded.load_text(path.read_bytes()))
     if record is None:
         if not adopt:
             complain(problems, path)

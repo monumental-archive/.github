@@ -104,7 +104,7 @@ def legs() -> list[str] | None:
         if not coverage_measure.lines(LABEL, "probe"):
             print(NOTHING)
             return None
-        out = coverage_measure.lines(LABEL)
+        out = coverage_measure.lines(LABEL, "all")
     out += coverage_measure.lines(LABEL, "pgrx")
     if tracked.has("Cargo.toml"):
         if os.environ.get("FUZZ_TOOLCHAIN"):

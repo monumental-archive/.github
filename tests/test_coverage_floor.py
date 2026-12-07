@@ -1445,6 +1445,25 @@ def test_legs_prints_the_record(capfd: pytest.CaptureFixture[str]) -> None:
         assert (status, out, err) == (0, "python\nplpgsql\n", "")
 
 
+def test_legs_dispatches(capfd: pytest.CaptureFixture[str]) -> None:
+    """`legs` prints the record's legs, as coverage:check reads them."""
+    with Tree(record(PY, planted("plpgsql", "80.0", "82.0"))) as tree:
+        status = cf.main(["--path", str(tree.path), "legs"])
+        got = (status, *capfd.readouterr())
+    assert got == (0, "python\nplpgsql\n", "")
+
+
+def test_read_leg_refuses_a_file_off_its_record(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The audit's read holds the whole file to its record: 1, by name."""
+    with Tree("90\n") as tree:
+        status = cf.read(tree.path, "rust-branches")
+        got = (status, *capfd.readouterr())
+        refused = f"{TASK}: {tree.path} states a bare floor line '90': {SHARED}\n"
+        assert got == (1, "", refused)
+
+
 def test_legs_refuses_a_file_off_its_record(capfd: pytest.CaptureFixture[str]) -> None:
     """The record's legs are read through the same law."""
     with Tree("90\n") as tree:
@@ -2159,65 +2178,90 @@ def test_a_fuzz_figure_in_a_measurement_is_no_leg_apart() -> None:
 
 
 # The command line's own contract: its help, and what it refuses.
+OPTIONS = "options:\n  -h, --help            show this help message and exit\n"
+
+
 @pytest.mark.parametrize(
     ("argv", "said"),
     [
         (
             ["--help"],
-            [
-                "usage: belt coverage-floor [-h] [--path PATH]",
-                "the derived coverage floor",
-                "print each gate leg's floor to enforce, refusing drift",
-                "re-derive the floor from `<leg> <percent>` lines on stdin",
-                "print the legs the floor's record names",
-                "hold `<leg> <percent>` lines on stdin to the floor and its record",
-                "hold the floor's recorded legs to the jobs this run plans",
-            ],
+            "usage: belt coverage-floor [-h] [--path PATH]"
+            " {read,write,legs,hold,planned} ...\n"
+            "\n"
+            "the derived coverage floor\n"
+            "\n"
+            "positional arguments:\n"
+            "  {read,write,legs,hold,planned}\n"
+            "    read                print each gate leg's floor to enforce,"
+            " refusing drift\n"
+            "    write               re-derive the floor from `<leg> <percent>`"
+            " lines on stdin\n"
+            "    legs                print the legs the floor's record names\n"
+            "    hold                hold `<leg> <percent>` lines on stdin to the"
+            " floor and its record\n"
+            "    planned             hold the floor's recorded legs to the jobs"
+            " this run plans\n"
+            "\n" + OPTIONS + "  --path PATH\n",
         ),
         (
             ["read", "--help"],
-            [
-                "[--leg {rust-branches,go-branches}]",
-                "print the floor of a leg read off the gate (empty when it has none)",
-            ],
+            "usage: belt coverage-floor read [-h] [--leg {rust-branches,go-branches}]\n"
+            "\n" + OPTIONS + "  --leg {rust-branches,go-branches}\n"
+            "                        print the floor of a leg read off the gate"
+            " (empty when it has none)\n",
         ),
         (
             ["write", "--help"],
-            [
-                (
-                    "write a floor this repository has none of, or migrate a"
-                    " recordless one"
-                ),
-            ],
+            "usage: belt coverage-floor write [-h] --provenance PROVENANCE"
+            " [--adopt]\n"
+            "\n" + OPTIONS + "  --provenance PROVENANCE\n"
+            "  --adopt               write a floor this repository has none of,"
+            " or migrate a recordless one\n",
+        ),
+        (
+            ["legs", "--help"],
+            (
+                "usage: belt coverage-floor legs [-h]\n"
+                "\n"
+                "options:\n"
+                "  -h, --help  show this help message and exit\n"
+            ),
         ),
         (
             ["hold", "--help"],
-            [
-                (
-                    "a job the caller is (`gate` or `pgrx:<major>`): the recorded"
-                    " legs it owns are the ones it must report"
-                ),
-            ],
+            (
+                "usage: belt coverage-floor hold [-h] --label LABEL --job JOB\n"
+                "\n"
+                "options:\n"
+                "  -h, --help     show this help message and exit\n"
+                "  --label LABEL\n"
+                "  --job JOB      a job the caller is (`gate` or `pgrx:<major>`): the"
+                " recorded legs it owns are the ones it must report\n"
+            ),
         ),
         (
             ["planned", "--help"],
-            ["the plan's majors output verbatim: a JSON array of major strings"],
+            "usage: belt coverage-floor planned [-h] --majors-json MAJORS_JSON\n"
+            "\n" + OPTIONS + "  --majors-json MAJORS_JSON\n"
+            "                        the plan's majors output verbatim: a JSON"
+            " array of major strings\n",
         ),
     ],
 )
 def test_the_help_says_what_each_command_does(
     argv: list[str],
-    said: list[str],
+    said: str,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Each line of help a caller reads, on one line at a wide terminal."""
+    """Each command's whole help, on one line a sentence at a wide terminal."""
     monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
     with pytest.raises(SystemExit) as stopped:
         cf.main(argv)
-    out = capfd.readouterr().out
     assert stopped.value.code == 0
-    assert [line for line in said if line not in out] == NO_PROBLEMS
+    assert capfd.readouterr() == (said, "")
 
 
 @pytest.mark.parametrize(

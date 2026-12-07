@@ -377,43 +377,62 @@ def test_no_tracked_files_is_no_run(
     [
         (
             ["--help"],
-            [
-                "usage: belt coverage-js-runner [-h] {runner,measured-run} ...",
-                "Name the tree's TypeScript runner, or measure its command",
-                "print the runner line",
-                "the command, measured",
-            ],
+            (
+                "usage: belt coverage-js-runner [-h] {runner,measured-run} ...\n"
+                "\n"
+                "Name the tree's TypeScript runner, or measure its command\n"
+                "\n"
+                "positional arguments:\n"
+                "  {runner,measured-run}\n"
+                "    runner              print the runner line\n"
+                "    measured-run        the command, measured\n"
+                "\n"
+                "options:\n"
+                "  -h, --help            show this help message and exit\n"
+            ),
         ),
         (
             ["runner", "--help"],
-            ["usage: belt coverage-js-runner runner [-h] [TRACKED ...]"],
+            (
+                "usage: belt coverage-js-runner runner [-h] [TRACKED ...]\n"
+                "\n"
+                "positional arguments:\n"
+                "  TRACKED\n"
+                "\n"
+                "options:\n"
+                "  -h, --help  show this help message and exit\n"
+            ),
         ),
         (
             ["measured-run", "--help"],
-            [
-                (
-                    "usage: belt coverage-js-runner measured-run [-h] [--tracked"
-                    " [TRACKED ...]] DIRECTORY [COMMAND ...]"
-                ),
-                "after --: the test command",
-            ],
+            (
+                "usage: belt coverage-js-runner measured-run [-h] [--tracked"
+                " [TRACKED ...]] DIRECTORY [COMMAND ...]\n"
+                "\n"
+                "positional arguments:\n"
+                "  DIRECTORY\n"
+                "  COMMAND               after --: the test command\n"
+                "\n"
+                "options:\n"
+                "  -h, --help            show this help message and exit\n"
+                "  --tracked [TRACKED ...]\n"
+            ),
         ),
     ],
 )
 def test_the_help_says_what_each_mode_does(
     argv: list[str],
-    said: list[str],
+    said: str,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Each line of help a caller reads, on one line at a wide terminal."""
+    """Each mode's whole help, at a wide terminal."""
     monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
     with pytest.raises(SystemExit) as stopped:
         cj.main(argv)
-    out = capfd.readouterr().out
     assert stopped.value.code == 0
-    missing: list[str] = [line for line in said if line not in out]
-    assert missing == []
+    assert capfd.readouterr() == (said, "")
 
 
 def test_no_mode_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
