@@ -29,7 +29,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 BELT = support.MISE
-GIT = support.tool("git")
 TASK = "lint:machete"
 
 CLEAN = '[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
@@ -54,7 +53,7 @@ class Machete:
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree."""
-        subprocess.run([GIT, *args], cwd=self.tree, env=self.env, check=True)
+        subprocess.run(["git", *args], cwd=self.tree, env=self.env, check=True)
 
     def crate(self, where: str, manifest: str, *, track: bool) -> None:
         """Write a crate at `where`, tracked or not."""

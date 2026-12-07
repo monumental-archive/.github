@@ -20,8 +20,6 @@ from pathlib import Path
 from tests import support
 
 BELT = support.MISE
-BASH = support.tool("bash")
-GIT = support.tool("git")
 # Tracked files, each named long enough that the listing passes 600 KB.
 FILES = 3000
 NAME = "f" * 200
@@ -40,8 +38,8 @@ def test_a_listing_past_the_pipe_buffer_is_read_whole(
         (tree / "LICENSE").write_text("0BSD\n")
         for i in range(FILES):
             (tree / f"{NAME}{i:05}").touch()
-        subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
-        subprocess.run([GIT, "add", "."], cwd=tree, env=environ, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
+        subprocess.run(["git", "add", "."], cwd=tree, env=environ, check=True)
         listing = "".join(f"{name}\n" for name in support.tracked(tree))
         assert len(listing.encode()) > 8 * 65536
         as_mise = task_run("lint:licence")

@@ -18,8 +18,6 @@ from pathlib import Path
 from tests import support
 
 BELT = support.MISE
-BASH = support.tool("bash")
-GIT = support.tool("git")
 
 NAME = "lint:codecov-yml"
 GREEN = f"{NAME}: no Codecov config tracked; the org's Global YAML applies\n"
@@ -46,10 +44,10 @@ def lint(
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
-        subprocess.run([GIT, "init", "-q"], cwd=root, env=environ, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=root, env=environ, check=True)
         if files:
             subprocess.run(
-                [GIT, "add", "--", *files], cwd=root, env=environ, check=True
+                ["git", "add", "--", *files], cwd=root, env=environ, check=True
             )
         as_mise = task_run(NAME)
         return subprocess.run(
@@ -148,7 +146,7 @@ def test_an_untracked_file_is_green(
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         environ = env()
-        subprocess.run([GIT, "init", "-q"], cwd=root, env=environ, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=root, env=environ, check=True)
         (root / "codecov.yml").write_text(EDTF)
         as_mise = task_run(NAME)
         done = subprocess.run(

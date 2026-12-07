@@ -27,7 +27,6 @@ PLANTED_IMPORTS = 2
 
 BELT = support.MISE
 SCAFFOLD = BELT.parent / "scaffold"
-GIT = support.tool("git")
 # biome colours its report whatever NO_COLOR says; the rows read words.
 STYLE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -81,7 +80,7 @@ def plant(base: Path, ts: str, mts: str, *, env: support.Env) -> Path:
         MAIN.replace("@TS@", ts).replace("@MTS@", mts),
     )
     environ = env()
-    for argv in ([GIT, "init", "-q"], [GIT, "add", "-A"]):
+    for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
         subprocess.run(argv, cwd=tree, env=environ, check=True)
     return tree
 
@@ -111,7 +110,7 @@ def run(tree: Path, task: str, *, env: support.Env) -> subprocess.CompletedProce
         TMPDIR=str(scratch),
     )
     return subprocess.run(
-        [support.tool("mise"), "run", task],
+        ["mise", "run", task],
         cwd=tree,
         env=environ,
         stdin=subprocess.DEVNULL,

@@ -163,7 +163,7 @@ class Planted:
 
     def git(self, cwd: Path, *args: str) -> None:
         """Run git in `cwd`, checked."""
-        run([support.tool("git"), *args], cwd, self.env(), check=True)
+        run(["git", *args], cwd, self.env(), check=True)
 
     def pin(self, tree: Path, sha: str) -> None:
         """Write `tree`'s gate stub pinning `sha`, and track it.
@@ -194,7 +194,7 @@ class Planted:
             The run.
 
         """
-        return run([support.tool("mise"), *args], where, self.env(**extra))
+        return run(["mise", *args], where, self.env(**extra))
 
     def rendered(self, where: Path, **extra: str) -> dict[str, str]:
         """Ask mise for the environment it renders in `where`.
@@ -203,8 +203,15 @@ class Planted:
             `mise env --json`, decoded.
 
         """
-        done = self.mise(where, "env", "--json", **extra)
-        assert done.returncode == 0, done.stderr
+        done = subprocess.run(
+            ["mise", "env", "--json"],
+            cwd=where,
+            env=self.env(**extra),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=120,
+        )
+        assert done.returncode == 0, done.stderr.decode()
         loaded = decoded.as_object(decoded.load_json(done.stdout), "mise env")
         return {k: decoded.as_str(v, k) for k, v in loaded.items()}
 

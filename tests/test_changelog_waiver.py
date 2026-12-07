@@ -25,7 +25,6 @@ from tests import support
 
 BELT = support.MISE
 CANON = BELT.parent
-RUMDL = support.tool("rumdl")
 
 
 SECTION = "1.23.1"
@@ -64,7 +63,7 @@ def test_a_release_section_under_the_scaffold_header_lints_clean(
             preamble.rstrip("\n") + "\n\n" + section().rstrip("\n") + "\n",
         )
         done = subprocess.run(
-            [RUMDL, "check", "--config", str(BELT / "rumdl.toml"), "CHANGELOG.md"],
+            ["rumdl", "check", "--config", str(BELT / "rumdl.toml"), "CHANGELOG.md"],
             cwd=tmp,
             env=env(),
             capture_output=True,

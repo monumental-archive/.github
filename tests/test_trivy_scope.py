@@ -21,8 +21,6 @@ from pathlib import Path
 from tests import support
 
 BELT = support.MISE
-BASH = support.tool("bash")
-GIT = support.tool("git")
 
 # Records the files under the directory trivy was asked to scan.
 TRIVY = """\
@@ -43,9 +41,9 @@ def test_an_untracked_checkout_is_not_scanned(
         tree = root / "repo"
         tree.mkdir()
         environ = env(root / "home")
-        subprocess.run([GIT, "init", "-q"], cwd=tree, env=environ, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
         (tree / "Dockerfile").write_text("FROM scratch\n")
-        subprocess.run([GIT, "add", "Dockerfile"], cwd=tree, env=environ, check=True)
+        subprocess.run(["git", "add", "Dockerfile"], cwd=tree, env=environ, check=True)
         toolbelt = tree / ".org-toolbelt"
         toolbelt.mkdir()
         (toolbelt / "Dockerfile").write_text("FROM ubuntu\n")

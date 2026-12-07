@@ -112,7 +112,7 @@ def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
     task.chmod(0o755)
     (tmp / "config").mkdir()
     subprocess.run(
-        [support.tool("git"), "init", "-q", "."],
+        ["git", "init", "-q", "."],
         cwd=repo,
         env=env(),
         check=True,
@@ -128,7 +128,7 @@ def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
         MISE_TASK_RUN_AUTO_INSTALL="0",
     )
     done = subprocess.run(
-        [support.tool("mise"), "run", "t"],
+        ["mise", "run", "t"],
         cwd=repo,
         env=environ,
         stdin=subprocess.DEVNULL,

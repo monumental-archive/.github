@@ -31,13 +31,13 @@ import pytest
 from belt import commits
 from belt.release import notes
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-GIT = support.tool("git")
+    from tests import support
+
 TASK = "lint:commits"
 
 
@@ -89,7 +89,7 @@ def git(repo: Path, *args: str, env: support.Env) -> str:
 
     """
     return subprocess.run(
-        [GIT, "-C", str(repo), *args],
+        ["git", "-C", str(repo), *args],
         env=env(
             str(repo.parent / "home"),
             GIT_CONFIG_NOSYSTEM="1",

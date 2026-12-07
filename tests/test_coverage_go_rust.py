@@ -21,7 +21,6 @@ from belt.testing.typed_pytest import fixture
 from tests import support
 from tests.test_coverage_tasks import (
     BELT,
-    GIT,
     GO,
     Measured,
     floor_of,
@@ -139,7 +138,7 @@ def plant_rust_run(tree: Path, run: Path) -> None:
     (run / "rust").mkdir(parents=True)
     profiles = tree / "target" / f"llvm-cov-target-{STABLE}"
     profiles.mkdir(parents=True)
-    (profiles / "tree-1-1.profraw").write_text("", encoding="utf-8")
+    (profiles / "tree-1-1.profraw").write_text("")
 
 
 class Fixtures(TypedDict):
@@ -191,17 +190,17 @@ def assert_rust_leg_measured(rustup: str, **fixtures: Unpack[Fixtures]) -> None:
             ("rustup", rustup),
             ("cargo", CARGO),
         ):
-            (stubs / name).write_text(text, encoding="utf-8")
+            (stubs / name).write_text(text)
             (stubs / name).chmod(0o755)
         rustc(stubs)
-        (tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        (tree / "Cargo.toml").write_text("[workspace]\n")
         plant_rust_run(tree, Path(tmp) / "run")
         environ = env()
         environ |= {
             "ORG_BELT_DIR": str(BELT),
             "ORG_COVERAGE_RUN": str(Path(tmp) / "run"),
             "RUSTUP_TOOLCHAIN": "stable",
-            "PATH": f"{stubs}{os.pathsep}{environ.get('PATH', '')}",
+            "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
             "STUB_DIR": tmp,
             "STUB_FILES": "a.rs:13:8 b.rs:0:0",
         }
@@ -242,18 +241,18 @@ def test_a_go_and_rust_tree_measures_both_legs(
             ("cargo", CARGO),
             ("go", GO),
         ):
-            (stubs / name).write_text(text, encoding="utf-8")
+            (stubs / name).write_text(text)
             (stubs / name).chmod(0o755)
         rustc(stubs)
-        (tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
-        (tree / "go.mod").write_text("module example.com/x\n", encoding="utf-8")
+        (tree / "Cargo.toml").write_text("[workspace]\n")
+        (tree / "go.mod").write_text("module example.com/x\n")
         plant_rust_run(tree, Path(tmp) / "run")
         environ = env()
         environ |= {
             "ORG_BELT_DIR": str(BELT),
             "ORG_COVERAGE_RUN": str(Path(tmp) / "run"),
             "RUSTUP_TOOLCHAIN": "stable",
-            "PATH": f"{stubs}{os.pathsep}{environ.get('PATH', '')}",
+            "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
             "STUB_DIR": tmp,
             "STUB_FILES": "a.rs:200:123",
             "STUB_GO": "93.0",
@@ -312,10 +311,10 @@ def leg(
         ("rustup", RUSTUP),
         ("cargo", CARGO),
     ):
-        (stubs / name).write_text(text, encoding="utf-8")
+        (stubs / name).write_text(text)
         (stubs / name).chmod(0o755)
     rustc(stubs)
-    (tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+    (tree / "Cargo.toml").write_text("[workspace]\n")
     plant_rust_run(tree, run)
     if not marker:
         (run / "rust").rmdir()
@@ -328,13 +327,13 @@ def leg(
         "ORG_COVERAGE_RUN": str(run),
         "ORG_COVERAGE_REPORTS": str(base / "reports"),
         "RUSTUP_TOOLCHAIN": "stable",
-        "PATH": f"{stubs}{os.pathsep}{environ.get('PATH', '')}",
+        "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
         "STUB_DIR": tmp,
         "STUB_FILES": "src/lib.rs:10:0 crates/core/src/lib.rs:10:9",
     }
     init_tree(tree, environ, ["Cargo.toml"], commit=False)
     if metadata is not None:
-        (base / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+        (base / "metadata.json").write_text(json.dumps(metadata))
         environ["STUB_METADATA"] = str(base / "metadata.json")
     done = measure_in(
         tree,
@@ -344,7 +343,7 @@ def leg(
         capfd=fixtures["capfd"],
     )
     log = base / "cargo.log"
-    return done, log.read_text("utf-8").splitlines() if log.exists() else []
+    return done, log.read_text().splitlines() if log.exists() else []
 
 
 def test_an_earlier_runs_profiles_without_this_runs_marker_are_refused(
@@ -494,17 +493,16 @@ class GoOneRun:
         stubs = base / "stubs"
         stubs.mkdir()
         for path, text in ((stubs / "go", GO_EXEC), (base / "pkg.test", PKG_TEST)):
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text)
             path.chmod(0o755)
-        (tree / "go.mod").write_text("module example.com/x\n", encoding="utf-8")
-        (tree / ".coverage-floor").write_text(floor_of("go"), encoding="utf-8")
+        (tree / "go.mod").write_text("module example.com/x\n")
+        (tree / ".coverage-floor").write_text(floor_of("go"))
         (tree / "mise.toml").write_text(
-            '[tasks.test]\nenv = { GOFLAGS = "-trimpath" }\nfile = "mise-tasks/test"\n',
-            encoding="utf-8",
+            '[tasks.test]\nenv = { GOFLAGS = "-trimpath" }\nfile = "mise-tasks/test"\n'
         )
         plant_test_task(tree, command)
         env = self.make_env()
-        for argv in ([GIT, "init", "-q"], [GIT, "add", "-A"]):
+        for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
             subprocess.run(argv, cwd=tree, env=env, check=True)
         self.stubs = stubs
         return tree
@@ -536,13 +534,12 @@ class GoOneRun:
         )
         env["PATH"] = f"{self.stubs}{os.pathsep}{env['PATH']}"
         return subprocess.run(
-            [support.tool("mise"), "run", "coverage:check"],
+            ["mise", "run", "coverage:check"],
             cwd=tree,
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            check=False,
             timeout=600,
         )
 
@@ -565,9 +562,9 @@ def test_the_task_runs_once_measured_with_its_own_goflags(go_one_run: GoOneRun) 
         done = go_one_run.check(tree)
         out = done.stdout + done.stderr
         assert done.returncode == 0, out
-        assert (Path(tmp) / "counter").read_text("utf-8") == "ran\n"
+        assert (Path(tmp) / "counter").read_text() == "ran\n"
         assert "coverage:check: go leg holds its floor 80.0 (91.0%)" in out
-        goflags = (Path(tmp) / "goflags.log").read_text("utf-8")
+        goflags = (Path(tmp) / "goflags.log").read_text()
         assert goflags.startswith(
             "-trimpath -cover -coverpkg=./... -covermode=atomic \"-exec='"
         ), goflags
@@ -651,8 +648,7 @@ def plant_test_task(tree: Path, command: str) -> None:
     path = tree / "mise-tasks" / "test"
     path.parent.mkdir(parents=True)
     path.write_text(
-        f"#!/usr/bin/env bash\nset -euo pipefail\necho ran >> ../counter\n{command}\n",
-        encoding="utf-8",
+        f"#!/usr/bin/env bash\nset -euo pipefail\necho ran >> ../counter\n{command}\n"
     )
     path.chmod(0o755)
 
@@ -683,15 +679,15 @@ class RustOneRun:
             ("cargo", CARGO),
             ("rustup", RUSTUP),
         ):
-            (stubs / name).write_text(text, encoding="utf-8")
+            (stubs / name).write_text(text)
             (stubs / name).chmod(0o755)
         self.plant_rustc(stubs)
-        (tree / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
-        (tree / ".coverage-floor").write_text(floor_of("rust"), encoding="utf-8")
-        (tree / "mise.toml").write_text(RUST_TASK, encoding="utf-8")
+        (tree / "Cargo.toml").write_text("[workspace]\n")
+        (tree / ".coverage-floor").write_text(floor_of("rust"))
+        (tree / "mise.toml").write_text(RUST_TASK)
         plant_test_task(tree, command)
         env = self.make_env()
-        for argv in ([GIT, "init", "-q"], [GIT, "add", "-A"]):
+        for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
             subprocess.run(argv, cwd=tree, env=env, check=True)
         self.stubs = stubs
         return tree
@@ -723,13 +719,12 @@ class RustOneRun:
         )
         env["PATH"] = f"{self.stubs}{os.pathsep}{env['PATH']}"
         return subprocess.run(
-            [support.tool("mise"), "run", "coverage:check"],
+            ["mise", "run", "coverage:check"],
             cwd=tree,
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            check=False,
             timeout=600,
         )
 
@@ -753,7 +748,7 @@ def calls(base: Path) -> list[str]:
 
     """
     log = base / "cargo.log"
-    return log.read_text("utf-8").splitlines() if log.exists() else []
+    return log.read_text().splitlines() if log.exists() else []
 
 
 def test_the_task_runs_once_and_the_leg_only_reports(rust_one_run: RustOneRun) -> None:
@@ -763,7 +758,7 @@ def test_the_task_runs_once_and_the_leg_only_reports(rust_one_run: RustOneRun) -
         done = rust_one_run.check(tree)
         out = done.stdout + done.stderr
         assert done.returncode == 0, out
-        assert (Path(tmp) / "counter").read_text("utf-8") == "ran\n"
+        assert (Path(tmp) / "counter").read_text() == "ran\n"
         assert "coverage:check: rust leg holds its floor 80.0 (90%)" in out
         made = calls(Path(tmp))
         suites = [c for c in made if c.startswith("test")]
@@ -824,7 +819,7 @@ def test_a_pgrx_crate_the_command_built_is_absent_from_the_figure(
     with tempfile.TemporaryDirectory() as tmp:
         tree = rust_one_run.plant(Path(tmp), command=RUST_ONE_RUN_MEASURED)
         metadata = Path(tmp) / "metadata.json"
-        metadata.write_text(json.dumps(PGRX_METADATA), encoding="utf-8")
+        metadata.write_text(json.dumps(PGRX_METADATA))
         done = rust_one_run.check(
             tree,
             STUB_METADATA=str(metadata),

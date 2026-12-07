@@ -55,16 +55,6 @@ esac
 """
 
 
-def bash() -> str:
-    """Find bash.
-
-    Returns:
-        Its path; a missing bash is red by name (support.tool).
-
-    """
-    return support.tool("bash")
-
-
 class InstallTheBeltsPython:
     """Each row: the planted tree and stub, and what the step did."""
 
@@ -122,7 +112,7 @@ class InstallTheBeltsPython:
 
         """
         return subprocess.run(
-            [bash(), str(self.script)],
+            ["bash", str(self.script)],
             env=self.make_env(
                 PATH=self.path,
                 HOME=str(self.tmp),
@@ -351,10 +341,9 @@ def test_the_scripts_are_found(tmp_path: Path, env: support.Env) -> None:
     }
     for name, text in scripts.items():
         (tmp_path / name).write_text(text)
-    git = support.tool("git")
     for argv in (["init", "-q"], ["add", "--", *scripts]):
         subprocess.run(
-            [git, *argv], cwd=tmp_path, env=env(), check=True, capture_output=True
+            ["git", *argv], cwd=tmp_path, env=env(), check=True, capture_output=True
         )
     assert starters(tmp_path) == [tmp_path / "starts.sh"]
 
@@ -363,7 +352,7 @@ def test_every_script_refuses_an_unset_or_empty_org_python(env: support.Env) -> 
     """Run each one: red, with ORG_PYTHON named, before anything else."""
     for script in starters():
         for value in (None, ""):
-            done = run_without([bash(), str(script)], value, env=env)
+            done = run_without(["bash", str(script)], value, env=env)
             assert done.returncode != 0, done.stdout
             assert REFUSAL in done.stderr
             assert not done.stdout

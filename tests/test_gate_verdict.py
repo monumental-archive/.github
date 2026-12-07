@@ -10,7 +10,6 @@ what keeps the test on the code that ships.
 
 from __future__ import annotations
 
-import os
 import subprocess
 from typing import TypedDict, Unpack
 
@@ -83,11 +82,9 @@ def verdict(
     majors = options.get("majors", "[16, 17]")
     coverage = options.get("coverage", "skipped")
     split = options.get("split", "false")
-    bash = support.tool("bash")
     return subprocess.run(
-        [bash, "-c", step_script()],
+        ["bash", "-c", step_script()],
         env=env(
-            PATH=os.environ["PATH"],
             PLAN=plan,
             GATE=gate,
             PGRX=pgrx,

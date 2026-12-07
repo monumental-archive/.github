@@ -88,7 +88,7 @@ def hook_command() -> str:
 def run(
     argv: list[str], cwd: Path, env: dict[str, str], *, check: bool = False
 ) -> subprocess.CompletedProcess[str]:
-    """Run one command, its output captured as text, within a minute.
+    """Run one command, its output captured as text, within two minutes.
 
     Returns:
         The run.
@@ -170,7 +170,7 @@ class HookFixture:
             The run.
 
         """
-        return run([support.tool("git"), *args], cwd, self.env(), check=True)
+        return run(["git", *args], cwd, self.env(), check=True)
 
     def pin(
         self, sha: str, tree: Path | None = None, *, name: str = "gate.yml"
@@ -198,7 +198,7 @@ class HookFixture:
 
         """
         return run(
-            [support.tool("sh"), "-c", hook_command()],
+            ["sh", "-c", hook_command()],
             self.consumer,
             self.env(**extra),
         )
@@ -431,9 +431,8 @@ def test_a_killed_hooks_temporary_name_is_removed(hook_fixture: HookFixture) -> 
     """A `<link>.<pid>` whose hook is gone is removed by the next run."""
     assert hook_fixture.hook().returncode == 0
     conf = hook_fixture.consumer / ".config" / "mise"
-    sh = support.tool("sh")
     gone = run(
-        [sh, "-c", "echo $$"], hook_fixture.tmp, hook_fixture.env()
+        ["sh", "-c", "echo $$"], hook_fixture.tmp, hook_fixture.env()
     ).stdout.strip()
     for rel in ("conf.d/belt.toml", "mise.lock", "conf.d/belt-dir.toml"):
         (conf / f"{rel}.{gone}").symlink_to(conf / rel)
@@ -517,7 +516,7 @@ def test_a_new_worktree_stays_clean(hook_fixture: HookFixture) -> None:
     hook_fixture.git(
         hook_fixture.consumer, "worktree", "add", "-q", "-b", "side", str(worktree)
     )
-    done = run([support.tool("sh"), "-c", hook_command()], worktree, hook_fixture.env())
+    done = run(["sh", "-c", hook_command()], worktree, hook_fixture.env())
     assert done.returncode == 0, done.stderr
     assert (worktree / ".config/mise/conf.d/belt.toml").is_symlink()
     assert hook_fixture.statement(worktree) == hook_fixture.stated(hook_fixture.shas[0])
@@ -560,7 +559,7 @@ def test_lefthook_runs_the_job_as_written(hook_fixture: HookFixture) -> None:
     if LEFTHOOK is None:
         pytest.skip("lefthook is not installed")
     (hook_fixture.consumer / "lefthook.yml").write_text(HOOKS.read_text())
-    argv = [support.tool("lefthook"), "run", "post-checkout"]
+    argv = ["lefthook", "run", "post-checkout"]
     done = run(argv, hook_fixture.consumer, hook_fixture.env())
     assert done.returncode == 0, done.stdout + done.stderr
     assert (
@@ -628,7 +627,7 @@ class EveryHookLinksFirst(HookFixture):
             The run.
 
         """
-        argv = [support.tool("lefthook"), "run", "--no-auto-install", *args]
+        argv = ["lefthook", "run", "--no-auto-install", *args]
         return run(argv, self.tree, self.env(ORG_MARK=str(self.mark)))
 
     def marks(self) -> list[str]:
@@ -649,7 +648,7 @@ class EveryHookLinksFirst(HookFixture):
             The task names.
 
         """
-        argv = [support.tool("mise"), "tasks", "ls", "--name-only"]
+        argv = ["mise", "tasks", "ls", "--name-only"]
         ceiling = str(self.tree.parent)
         done = run(argv, self.tree, self.env(MISE_CEILING_PATHS=ceiling))
         assert done.returncode == 0, done.stderr
@@ -763,7 +762,7 @@ class StoppedBeforeTheStatement(HookFixture):
         if command.count(LAST_STEP) != 1:
             pytest.fail(f"the belt job has not one `{LAST_STEP}`")
         cut = command[: command.index(LAST_STEP)]
-        done = run([support.tool("sh"), "-c", cut], self.consumer, self.env())
+        done = run(["sh", "-c", cut], self.consumer, self.env())
         assert done.returncode == 0, done.stderr
 
     def refused(self) -> str:
@@ -773,9 +772,14 @@ class StoppedBeforeTheStatement(HookFixture):
             Its value.
 
         """
-        argv = [support.tool("mise"), "env", "--json"]
-        done = run(argv, self.consumer, self.env())
-        assert done.returncode == 0, done.stderr
+        done = subprocess.run(
+            ["mise", "env", "--json"],
+            cwd=self.consumer,
+            env=self.env(),
+            capture_output=True,
+            timeout=120,
+        )
+        assert done.returncode == 0, done.stderr.decode()
         loaded = decoded.as_object(decoded.load_json(done.stdout), "mise env")
         return decoded.as_str(loaded["ORG_BELT_REFUSED"], "ORG_BELT_REFUSED")
 

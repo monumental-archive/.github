@@ -9,17 +9,17 @@ each row plants a tree, copies the shipped script into the tree's
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
 from belt.testing.typed_pytest import fixture
-from tests import support
 
 if TYPE_CHECKING:
     import pathlib
     from pathlib import Path
+
+    from tests import support
 
 CANON = "example-org/.github"
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -72,11 +72,9 @@ class LinkTheCanonTree:
             The run.
 
         """
-        bash = support.tool("bash")
         return subprocess.run(
-            [bash, str(script)],
+            ["bash", str(script)],
             env=self.make_env(
-                PATH=os.environ["PATH"],
                 **{"CANON_REPOSITORY": canon} if canon is not None else {},
                 GITHUB_REPOSITORY=repository,
                 GITHUB_SHA=SHA,
@@ -106,9 +104,9 @@ class LinkTheCanonTree:
 
         """
         return subprocess.run(
-            [support.tool("git"), "-c", "commit.gpgsign=false", *args],
+            ["git", "-c", "commit.gpgsign=false", *args],
             cwd=cwd or self.workspace,
-            env=self.make_env(self.tmp / "home", PATH=os.environ["PATH"]),
+            env=self.make_env(self.tmp / "home"),
             capture_output=True,
             text=True,
             check=True,
