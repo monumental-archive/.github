@@ -561,8 +561,8 @@ def job_log(repo: str, job_id: int) -> str:
         request = typed_std.request(
             f"{api}/{path}",
             headers={
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
+                "Accept": "application/vnd.github+json",  # pragma: no mutate -- urllib's add_header capitalises a header's name, so no request tells its case; the value is asserted by test_the_log_is_asked_of_the_api
+                "X-GitHub-Api-Version": "2022-11-28",  # pragma: no mutate -- urllib's add_header capitalises a header's name, so no request tells its case; the value is asserted by test_the_log_is_asked_of_the_api
             },
         )
         # Unredirected: the token goes to the API, never to the blob host.
