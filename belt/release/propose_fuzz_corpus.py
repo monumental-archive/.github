@@ -47,7 +47,7 @@ import os
 import re
 from pathlib import Path
 
-from belt import findings, fuzz_search
+from belt import decoded, findings, fuzz_search
 from belt.release import forge
 from belt.release.release_pr import FailedError, run, unset
 
@@ -212,7 +212,7 @@ def handover() -> None:
     if summary.is_file():
         page = Path(os.environ["GITHUB_STEP_SUMMARY"])
         with page.open("a") as out:
-            out.write(summary.read_text())
+            out.write(decoded.load_text(summary.read_bytes()))
     if staged():
         print("the search staged inputs; the propose job opens them as a pull request")
     else:
@@ -271,7 +271,7 @@ def body(summaries: Path) -> str:
     said = ""
     if summaries.is_dir():
         files = [p for p in entries(summaries) if not p.is_symlink() and p.is_file()]
-        said = "".join(p.read_text() for p in files).rstrip("\n")
+        said = "".join(decoded.load_text(p.read_bytes()) for p in files).rstrip("\n")
     return (
         "The scheduled fuzz search kept these inputs (#1897):\n\n"
         "each raised its target's corpus coverage, or crashed it.\n\n"

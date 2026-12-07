@@ -523,7 +523,7 @@ def generate(args: Args) -> int:
         return status
     answers = previous_release.write_record(rows, controls, args.version, RECORD)
     say(f"installable set recorded in {RECORD}:")
-    for line in Path(RECORD).read_text().splitlines():
+    for line in decoded.load_text(Path(RECORD).read_bytes()).splitlines():
         say(f"  {line}")
     files = [RECORD]
     if args.version in previous_release.graph_targets(controls):

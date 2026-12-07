@@ -192,8 +192,8 @@ def unpack(data: bytes) -> str:
     """
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            return archive.read(FILE).decode()
-    except (zipfile.BadZipFile, KeyError, UnicodeDecodeError) as error:
+            return decoded.load_text(archive.read(FILE))
+    except (zipfile.BadZipFile, KeyError, decoded.UndecodableError) as error:
         msg = f"the artifact holds no readable {FILE} ({error})"
         raise RefusedError(msg) from error
 

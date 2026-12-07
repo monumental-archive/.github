@@ -18,8 +18,9 @@ No suppression is left (owner, #1604): every `# type: ignore`, coded or
 bare, is a finding here, and the code is typed instead.
 
 Comments are read with `tokenize` and names with `ast`, so a marker
-inside a string is not a finding. A file that cannot be decoded,
-tokenized or parsed is named as unreadable; mypy names its syntax.
+inside a string is not a finding. A file that is not UTF-8 is named
+with decoded.py's reason; one that cannot be read, tokenized or parsed
+is named as unreadable, and mypy names its syntax.
 belt python-types names each as `path:line: reason`, in one finding.
 """
 
@@ -28,6 +29,8 @@ import io
 import re
 import tokenize
 from typing import TYPE_CHECKING
+
+from belt import decoded
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -83,11 +86,14 @@ def findings(path: Path) -> list[tuple[int, str]]:
     """Read one file and name its seams.
 
     Returns:
-        (line, reason) pairs; line 0 for a file that cannot be read.
+        (line, reason) pairs; line 0 for a file that cannot be read,
+        its reason the reader's own words when it is not UTF-8.
 
     """
     try:
-        text = path.read_bytes().decode()
+        text = decoded.load_text(path.read_bytes())
         return sorted(comment_findings(text) + name_findings(text))
-    except (OSError, UnicodeDecodeError, SyntaxError, tokenize.TokenError) as e:
+    except decoded.UndecodableError as e:
+        return [(0, str(e))]
+    except (OSError, SyntaxError, tokenize.TokenError) as e:
         return [(0, f"cannot be read: {type(e).__name__}")]

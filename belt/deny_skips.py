@@ -24,7 +24,7 @@ import pathlib
 import re
 
 from belt import findings
-from belt.decoded import UndecodableError, as_array, as_object, load_toml
+from belt.decoded import UndecodableError, as_array, as_object, load_text, load_toml
 from belt.typed_std import required
 
 SKIP_KEYS = ("skip", "skip-tree")
@@ -104,12 +104,12 @@ def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]] |
         findings.finding(str(source), f"cannot be read: {error.strerror}")
         return None
     try:
+        text = load_text(raw)
         skips = entries(load_toml(raw))
     except UndecodableError as error:
         findings.finding(str(source), str(error))
         return None
-    # load_toml has decoded it as UTF-8 already, so this cannot refuse.
-    lines = raw.decode().splitlines(keepends=True)
+    lines = text.splitlines(keepends=True)
     written: list[tuple[str, pathlib.Path]] = []
     counted: dict[tuple[str, str], int] = {}
     for index, (key, spec) in enumerate(skips):

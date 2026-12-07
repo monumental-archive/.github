@@ -280,9 +280,9 @@ def test_not_utf8_is_an_error(
     status = nested_permissions.main([rel])
     _out, err = capfd.readouterr()
     assert status == nested_permissions.EXIT_ERROR
-    assert err.startswith(
-        f"lint:nested-permissions: {rel}: cannot be read as UTF-8:"
-    ), err
+    assert err == (
+        f"lint:nested-permissions: {rel}: not UTF-8: byte 6 cannot be decoded\n"
+    )
 
 
 def test_missing_file_is_an_error(
@@ -293,9 +293,10 @@ def test_missing_file_is_an_error(
     status = nested_permissions.main([".github/workflows/gone.yml"])
     _out, err = capfd.readouterr()
     assert status == nested_permissions.EXIT_ERROR
-    assert err.startswith(
-        "lint:nested-permissions: .github/workflows/gone.yml: cannot be read as UTF-8:"
-    ), err
+    assert err == (
+        "lint:nested-permissions: .github/workflows/gone.yml: [Errno 2] No such"
+        " file or directory: '.github/workflows/gone.yml'\n"
+    )
 
 
 @pytest.mark.parametrize(

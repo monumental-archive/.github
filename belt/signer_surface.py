@@ -119,7 +119,7 @@ def disagreements(live: set[str], rows: list[tuple[str, str]]) -> list[str]:
     for t, caller in rows:
         if not tracked.has(caller):
             fail.append(f"declared caller does not exist: {caller} (for {t})")
-        elif f"predicate-type: {t}" not in Path(caller).read_text():
+        elif f"predicate-type: {t}" not in decoded.load_text(Path(caller).read_bytes()):
             fail.append(
                 f"declared caller {caller} does not request {t} — dead capability"
             )

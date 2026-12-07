@@ -394,7 +394,7 @@ def test_not_utf8_is_an_error(
     status = runner_pin.main(["--workflows", rel, "--templates"])
     _out, err = capfd.readouterr()
     assert status == runner_pin.EXIT_ERROR
-    assert err.startswith(f"{TASK}: {rel}: cannot be read as UTF-8:"), err
+    assert err == f"{TASK}: {rel}: not UTF-8: byte 6 cannot be decoded\n"
 
 
 def test_a_missing_file_is_an_error(
@@ -409,9 +409,10 @@ def test_a_missing_file_is_an_error(
     ])
     _out, err = capfd.readouterr()
     assert status == runner_pin.EXIT_ERROR
-    assert err.startswith(
-        f"{TASK}: workflow-templates/gone.yml: cannot be read as UTF-8:"
-    ), err
+    assert err == (
+        f"{TASK}: workflow-templates/gone.yml: [Errno 2] No such file or"
+        " directory: 'workflow-templates/gone.yml'\n"
+    )
 
 
 def test_a_file_no_option_names_is_a_usage_error(
