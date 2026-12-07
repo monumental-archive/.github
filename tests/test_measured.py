@@ -388,6 +388,23 @@ def test_a_shard_hands_the_runner_its_share(row: Measured) -> None:
     assert seen.argv == ["vitest", "run", "--shard=2/3"]
 
 
+def test_a_sharded_pytest_run_is_listed_on_the_environment(row: Measured) -> None:
+    """The shard is handed the environment's pytest; the belt's arguments follow."""
+    row.plant(floor=False)
+    row.venv()
+    row.monkeypatch.setenv("ORG_SHARD", "2/3")
+    shares: list[list[str]] = []
+
+    def share(command: list[str], _k: int, _n: int) -> list[str]:
+        shares.append(list(command))
+        return [*command[:3], "tests/test_b.py"]
+
+    row.monkeypatch.setattr(shard_runner, "share", share)
+    seen = reached(["pytest", "-q", "tests"])
+    assert shares == [[VENV, "-m", "pytest", "-q", "tests"]]
+    assert seen.argv == [VENV, "-m", "pytest", "tests/test_b.py", *belt_arguments()]
+
+
 def test_a_share_that_cannot_be_listed_runs_nothing(
     row: Measured, capsys: pytest.CaptureFixture[str]
 ) -> None:

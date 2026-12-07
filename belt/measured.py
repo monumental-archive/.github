@@ -12,22 +12,25 @@ that line sits in. It ends in `os.execvpe`, as the shell it replaced
 ended in `exec` (#2313): this process becomes the command, so the exit
 status and the signals are the command's.
 
-A SHARD FIRST (#2160): with ORG_SHARD naming one other than 1/1, the
-command's runner is handed this shard's share in its own terms (vitest
-`--shard`, nextest `--partition`, a share of `go test`'s packages), and
-the shard's report is written for the gate's union check; any other
-command goes as it is (a setup line, or a belt runner that reads
-ORG_SHARD itself). shard_runner.py reads the command. Before the
-floor's switch: a share is not coverage.
+A PYTEST RUN'S INTERPRETER FIRST (#2498): a pytest run (`pytest …` or
+`<python> -m pytest …`), floor or none, runs as `-m pytest` on the
+belt's pytest environment's interpreter (belt/pytest_env.py), before
+anything else reads the command, so a shard lists the run's files with
+the same pytest.
 
-THEN A PYTEST RUN'S INTERPRETER AND ARGUMENTS (#2401, #2498): a pytest
-run (`pytest …` or `<python> -m pytest …`), floor or none, runs as
-`-m pytest` on the belt's pytest environment's interpreter
-(belt/pytest_env.py), with the arguments every belt pytest run carries
-(belt/pytest_run.py) appended after its own: the belt's `pytest.toml`
-with `-c`, the last one pytest reads, the working directory as its root
-and the tree the belt package sits in on its path. A repository's
-`test` names only its own arguments.
+THEN A SHARD (#2160): with ORG_SHARD naming one other than 1/1, the
+command's runner is handed this shard's share in its own terms (vitest
+`--shard`, nextest `--partition`, a share of pytest's files or of `go
+test`'s packages), and the shard's report is written for the gate's
+union check; any other command goes as it is (a setup line, or a belt
+runner that reads ORG_SHARD itself). shard_runner.py reads the
+command. Before the floor's switch: a share is not coverage.
+
+THEN A PYTEST RUN'S ARGUMENTS (#2401): a pytest run has the arguments
+every belt pytest run carries (belt/pytest_run.py) appended after its
+own: the belt's `pytest.toml` with `-c`, the last one pytest reads,
+the working directory as its root and the tree the belt package sits
+in on its path. A repository's `test` names only its own arguments.
 
 With no `.coverage-floor` at the repository root, or outside a run
 that has a measurement directory (ORG_COVERAGE_RUN, set by the belt's
@@ -246,16 +249,12 @@ def pytest_skip(command: list[str]) -> int:
 
 
 def pytest_command(command: list[str]) -> list[str]:
-    """Run a pytest run on the belt's pytest environment (#2401, #2498).
+    """Run a pytest run on the belt's pytest environment (#2498).
 
     `pytest …` and `<python> -m pytest …` alike become the
     environment's interpreter running `-m pytest` with the command's
-    own arguments, then the ones every belt pytest run carries. They go
-    after the command's own, so the belt's `-c` is the one pytest reads
-    (the last) whatever the command names, and the tree the belt
-    package sits in is on the run's path: a repository's test file
-    imports the belt's typed helpers with one line. No argument of the
-    command's is read or refused.
+    own arguments, before anything else reads the command: a shard's
+    listing of the run's files is the environment's pytest too.
 
     Returns:
         The command, rewritten, or as given when it is no pytest run.
@@ -270,7 +269,26 @@ def pytest_command(command: list[str]) -> list[str]:
     python = pytest_env.python("measured")
     if python is None:
         raise RefusedError
-    return [python, "-m", "pytest", *command[skip:], *pytest_run.arguments()]
+    return [python, "-m", "pytest", *command[skip:]]
+
+
+def pytest_arguments(command: list[str]) -> list[str]:
+    """Give a pytest run the arguments every belt pytest run carries (#2401).
+
+    They go after the command's own, so the belt's `-c` is the one
+    pytest reads (the last) whatever the command names, and the tree
+    the belt package sits in is on the run's path: a repository's test
+    file imports the belt's typed helpers with one line. No argument of
+    the command's is read or refused.
+
+    Returns:
+        The command with belt/pytest_run.py's arguments appended, or
+        as given when it is no pytest run.
+
+    """
+    if not pytest_skip(command):
+        return command
+    return [*command, *pytest_run.arguments()]
 
 
 def measure_python(command: list[str], run: Path, root: str) -> list[str]:
@@ -551,6 +569,25 @@ def measure(command: list[str], env: dict[str, str], run: Path, root: str) -> li
     return measure_typescript(command, run, root, env.get("MISE_TASK_NAME", ""))
 
 
+def prepared(command: list[str], env: dict[str, str]) -> list[str]:
+    """Read the command, in order: interpreter, shard, arguments, measurement.
+
+    Returns:
+        The command to run, its environment extended in `env` where the
+        floor and the run measure it.
+
+    """
+    command = pytest_command(command)
+    named = shard.read()
+    if named is not None:
+        command = shard_runner.share(command, *named)
+    command = pytest_arguments(command)
+    run = env.get("ORG_COVERAGE_RUN")
+    if run and (root := toplevel()) and Path(root, ".coverage-floor").is_file():
+        command = measure(command, env, Path(run), root)
+    return command
+
+
 class Args(argparse.Namespace):
     """The arguments, typed as parsed."""
 
@@ -578,19 +615,12 @@ def main(argv: list[str]) -> int:
     if not command:
         sys.stderr.write(USAGE)
         return 2
-    named = shard.read()
-    if named is not None:
-        try:
-            command = shard_runner.share(command, *named)
-        except shard_runner.NoAdapterError as err:
-            findings.finding("", str(err))
-            return 1
     env = dict(os.environ)
-    run = env.get("ORG_COVERAGE_RUN")
     try:
-        command = pytest_command(command)
-        if run and (root := toplevel()) and Path(root, ".coverage-floor").is_file():
-            command = measure(command, env, Path(run), root)
+        command = prepared(command, env)
+    except shard_runner.NoAdapterError as err:
+        findings.finding("", str(err))
+        return 1
     except RefusedError as err:
         sys.stderr.write(str(err))
         return 1
