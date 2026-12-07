@@ -372,7 +372,7 @@ def account(manifest: str) -> tuple[int, object]:
         writer.finding(manifest, "cargo fetch failed", said)
         return 1, None
     try:
-        return 0, cargo_workspace.workspace("cargo", path)
+        return 0, cargo_workspace.workspace(path)
     except cargo_workspace.WorkspaceError:
         writer.finding(manifest, "cargo metadata failed")
         return 1, None

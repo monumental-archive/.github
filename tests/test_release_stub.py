@@ -61,11 +61,6 @@ NO_BELT = (
 )
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def broken(*faults: str) -> list[str]:
     """Build the broken-stubs finding.
 
@@ -208,21 +203,20 @@ def test_no_release_yml_tracked_is_skipped_by_name(tree: Tree) -> None:
     """No release.yml tracked: not a versioned repo, the task says it skipped."""
     tree.plant(PUBLISH, STUB_PUBLISH)
     done = tree.task()
-    same(done.returncode, 0, done.stderr)
-    same(
-        done.stdout.splitlines(),
-        ["lint:release-stub: no release.yml, not a versioned repo, skipped"],
-    )
-    same(done.stderr, "")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == [
+        "lint:release-stub: no release.yml, not a versioned repo, skipped"
+    ]
+    assert done.stderr == ""
 
 
 def test_a_versioned_repo_is_green_through_the_task(tree: Tree) -> None:
     """The task hands the tree to the command, which passes the templates."""
     tree.versioned()
     done = tree.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), OK)
-    same(done.stderr, "")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == OK
+    assert done.stderr == ""
 
 
 # The shapes the lint passes.
@@ -245,9 +239,9 @@ def test_intact_stubs_pass(tree: Tree, release: str, publish: str) -> None:
     tree.plant(PUBLISH, publish)
     tree.plant("CHANGELOG.md", "# Changelog\n")
     status, out, err = tree.judged()
-    same(status, 0, "\n".join(err))
-    same(out, OK)
-    same(err, [])
+    assert status == 0, "\n".join(err)
+    assert out == OK
+    assert err == []
 
 
 # One row per fault a stub can carry.
@@ -304,9 +298,9 @@ def test_a_broken_publish_stub_is_red(
     else:
         tree.plant(PUBLISH, publish)
     status, out, err = tree.judged()
-    same(status, release_stub.EXIT_RED)
-    same(out, [])
-    same(err, broken(f"{PUBLISH}({fault})"))
+    assert status == release_stub.EXIT_RED
+    assert out == []
+    assert err == broken(f"{PUBLISH}({fault})")
 
 
 def test_both_broken_stubs_are_named_in_order(tree: Tree) -> None:
@@ -314,24 +308,24 @@ def test_both_broken_stubs_are_named_in_order(tree: Tree) -> None:
     tree.plant(RELEASE, caller(f"{CANON}/.github/workflows/release.yml@main"))
     tree.plant("CHANGELOG.md", "# Changelog\n")
     status, out, err = tree.judged()
-    same(status, release_stub.EXIT_RED)
-    same(out, [])
-    same(err, broken(f"{RELEASE}(no pinned org uses)", f"{PUBLISH}(missing)"))
+    assert status == release_stub.EXIT_RED
+    assert out == []
+    assert err == broken(f"{RELEASE}(no pinned org uses)", f"{PUBLISH}(missing)")
 
 
 def test_a_missing_release_stub_does_not_end_the_judging(tree: Tree) -> None:
     """With release.yml missing, publish.yml is still judged after it."""
     tree.plant(PUBLISH, caller(f"{CANON}/.github/workflows/publish.yml@main"))
-    same(
-        tree.stubs(),
-        ([f"{RELEASE}(missing)", f"{PUBLISH}(no pinned org uses)"], []),
+    assert tree.stubs() == (
+        [f"{RELEASE}(missing)", f"{PUBLISH}(no pinned org uses)"],
+        [],
     )
 
 
 def test_an_orchestrator_release_stub_does_not_end_the_judging(tree: Tree) -> None:
     """The canon's own release.yml is not judged; publish.yml after it is."""
     tree.plant(RELEASE, CANON_RELEASE)
-    same(tree.stubs(), ([f"{PUBLISH}(missing)"], []))
+    assert tree.stubs() == ([f"{PUBLISH}(missing)"], [])
 
 
 def test_an_untracked_stub_is_missing(tree: Tree) -> None:
@@ -341,9 +335,9 @@ def test_an_untracked_stub_is_missing(tree: Tree) -> None:
     tree.track(tree.root)
     tree.plant(PUBLISH, STUB_PUBLISH)
     status, out, err = tree.judged(tracked=False)
-    same(status, release_stub.EXIT_RED)
-    same(out, [])
-    same(err, broken(f"{PUBLISH}(missing)"))
+    assert status == release_stub.EXIT_RED
+    assert out == []
+    assert err == broken(f"{PUBLISH}(missing)")
 
 
 # The changelog.
@@ -356,18 +350,18 @@ def test_no_tracked_changelog_is_red(tree: Tree, *, on_disk: bool) -> None:
     if on_disk:
         tree.plant("CHANGELOG.md", "# Changelog\n")
     status, out, err = tree.judged(tracked=False)
-    same(status, release_stub.EXIT_RED)
-    same(out, [])
-    same(err, NO_CHANGELOG)
+    assert status == release_stub.EXIT_RED
+    assert out == []
+    assert err == NO_CHANGELOG
 
 
 def test_broken_stubs_and_no_changelog_are_two_findings(tree: Tree) -> None:
     """Both faults are named, the stubs first."""
     tree.plant(RELEASE, STUB_RELEASE)
     status, out, err = tree.judged()
-    same(status, release_stub.EXIT_RED)
-    same(out, [])
-    same(err, [*broken(f"{PUBLISH}(missing)"), *NO_CHANGELOG])
+    assert status == release_stub.EXIT_RED
+    assert out == []
+    assert err == [*broken(f"{PUBLISH}(missing)"), *NO_CHANGELOG]
 
 
 # What the command cannot read.
@@ -376,8 +370,8 @@ def test_a_stub_yq_cannot_read_is_an_error(tree: Tree) -> None:
     tree.versioned()
     tree.plant(PUBLISH, "on: [\n")
     status, out, err = tree.judged()
-    same(status, release_stub.EXIT_ERROR)
-    same(out, [])
+    assert status == release_stub.EXIT_ERROR
+    assert out == []
     assert err, "no refusal printed"
     assert err[0].startswith(f"lint:release-stub: {PUBLISH}: "), err
 
@@ -387,12 +381,12 @@ def test_an_unreadable_stub_hides_neither_stub_nor_changelog(tree: Tree) -> None
     tree.plant(RELEASE, "on: [\n")
     tree.plant(PUBLISH, caller(f"{CANON}/.github/workflows/publish.yml@v1.79.2"))
     status, out, err = tree.judged()
-    same(status, release_stub.EXIT_ERROR)
-    same(out, [])
+    assert status == release_stub.EXIT_ERROR
+    assert out == []
     assert err, "no refusal printed"
     assert err[0].startswith(f"lint:release-stub: {RELEASE}: "), err
     rest = [*broken(f"{PUBLISH}(no pinned org uses)"), *NO_CHANGELOG]
-    same(err[-len(rest) :], rest, "\n".join(err))
+    assert err[-len(rest) :] == rest, "\n".join(err)
 
 
 def test_git_that_cannot_answer_is_an_error(tree: Tree) -> None:
@@ -400,7 +394,7 @@ def test_git_that_cannot_answer_is_an_error(tree: Tree) -> None:
     tree.versioned()
     with pytest.raises(tracked.GitUnanswerableError, match=UNANSWERED):
         tree.judged(tracked=False)
-    same(tree.capfd.readouterr(), ("", ""))
+    assert tree.capfd.readouterr() == ("", "")
 
 
 def test_an_unreadable_identity_is_refused(
@@ -410,20 +404,20 @@ def test_an_unreadable_identity_is_refused(
     tree.versioned()
     monkeypatch.delenv("ORG_CANON_DIR")
     status, out, err = tree.judged()
-    same(status, release_stub.EXIT_RED)
-    same(out, [])
-    same(err, [NO_BELT])
+    assert status == release_stub.EXIT_RED
+    assert out == []
+    assert err == [NO_BELT]
 
 
 def test_an_argument_is_a_usage_error(tree: Tree) -> None:
     """The command takes no argument: argparse's usage error."""
     with pytest.raises(SystemExit) as exited:
         tree.judged(["extra"])
-    same(exited.value.code, support.USAGE)
+    assert exited.value.code == support.USAGE
     _out, err = tree.capfd.readouterr()
-    same(
-        err.splitlines()[-1],
-        "belt release-stub: error: unrecognized arguments: extra",
+    assert (
+        err.splitlines()[-1]
+        == "belt release-stub: error: unrecognized arguments: extra"
     )
 
 
@@ -436,15 +430,12 @@ def test_the_help_says_what_the_command_judges(
     with pytest.raises(SystemExit) as exited:
         tree.judged(["--help"], tracked=False)
     out, err = tree.capfd.readouterr()
-    same((exited.value.code, err), (0, ""))
-    same(
-        out.splitlines()[:3],
-        [
-            "usage: belt release-stub [-h]",
-            "",
-            (
-                "lint:release-stub: a versioned repo carries its release stubs"
-                " and changelog."
-            ),
-        ],
-    )
+    assert (exited.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt release-stub [-h]",
+        "",
+        (
+            "lint:release-stub: a versioned repo carries its release stubs"
+            " and changelog."
+        ),
+    ]

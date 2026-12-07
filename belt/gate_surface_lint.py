@@ -41,11 +41,10 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt gate-surface-lint", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    cargo = shutil.which("cargo")
-    if cargo is None:
+    if shutil.which("cargo") is None:
         findings.finding("", NO_CARGO)
         return 1
-    surface = rust_task.surface(cargo)
+    surface = rust_task.surface()
     found = gate_surface.invariant(Path(STUB), surface, rust_task.held())
     if found:
         findings.finding("", "the publish path is not what the gate checks", found)

@@ -52,8 +52,10 @@ shard's to the whole list. The audit runs n legs with one seed.
 
 Unsharded, the files are spread over pytest-xdist's workers (#1741):
 ORG_TEST_WORKERS sets their count, at most eight by default, and 1 runs
-every file in this one process. A named shard runs in this one
-process: the shards already spread the files over runners.
+every file in one worker process. A named shard runs on one worker:
+the shards already spread the files over runners. No test runs in this
+process (#2621): the launcher judges it by the findings it wrote, and a
+test may write one as the thing it tests.
 
 Usage:
   belt property-runner gate|audit FILE...
@@ -124,9 +126,13 @@ def workers(environ: dict[str, str]) -> int:
 
 
 def arguments(
-    profile: str, files: list[Path], seed: int | None, count: int
+    profile: str, files: list[Path], *, seed: int | None, count: int | None
 ) -> list[str]:
     """Build the pytest command line one run takes.
+
+    A collection names no count and runs in this process. A run names
+    one and always goes to workers: at least one, at most a file each,
+    since xdist reads `-n 0` as this process.
 
     Returns:
         The arguments: every belt run's, this plugin, the profile, the
@@ -141,8 +147,8 @@ def arguments(
     ]
     if seed is not None:
         args += [f"--hypothesis-seed={seed}", "--durations=10"]
-    if count > 1:
-        args += ["-n", str(min(count, len(files)))]
+    if count is not None:
+        args += ["-n", str(max(1, min(count, len(files))))]
     return [*args, *(str(f) for f in files)]
 
 
@@ -178,7 +184,7 @@ def run(
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     collected = pytest_main([
-        *arguments(profile, files, None, 1),
+        *arguments(profile, files, seed=None, count=None),
         "--collect-only",
         "-q",
     ])
@@ -190,7 +196,7 @@ def run(
     if collected != 0:
         findings.finding("", f"pytest could not collect the files (exit {collected})")
         return 1
-    status = pytest_main(arguments(profile, files, seed, workers(environ)))
+    status = pytest_main(arguments(profile, files, seed=seed, count=workers(environ)))
     if status == 0:
         print(f"{label}: {len(files)} file(s) held")
         return 0
@@ -253,7 +259,7 @@ def main(argv: list[str]) -> int:
             print(f"{label}: shard {k}/{n} {held}")
             return 0
         print(f"{label}: shard {k}/{n}, {len(chosen)} of {len(files)} file(s)")
-    # A named shard is one runner's share: it runs in this one process.
+    # A named shard is one runner's share: it runs on one worker.
     # Unsharded (or 1/1), the run fans out over the machine's workers.
     environ = dict(os.environ)
     if named is not None and named != (1, 1):

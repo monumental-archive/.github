@@ -586,7 +586,7 @@ def test_files_run_in_turn_never_meet(
     assert len(pids(meet)) == 1, done.stdout
 
 
-def test_one_worker_runs_every_file_in_one_process(
+def test_one_worker_runs_every_file_in_one_worker_process(
     fan_out: FanOut, env: support.Env, task_run: support.TaskRunner
 ) -> None:
     """ORG_TEST_WORKERS=1: one pid, every file held."""
@@ -597,10 +597,10 @@ def test_one_worker_runs_every_file_in_one_process(
     assert done.stdout.endswith("test:python-properties: 4 file(s) held\n")
 
 
-def test_a_named_shard_starts_no_worker(
+def test_a_named_shard_runs_on_one_worker(
     fan_out: FanOut, env: support.Env, task_run: support.TaskRunner
 ) -> None:
-    """ORG_SHARD=1/2 with workers to spare: one process, its two files."""
+    """ORG_SHARD=1/2 with workers to spare: one worker, its two files."""
     meet = fan_out.meet(1, ORG_TEST_WORKERS="8", ORG_SHARD="1/2")
     done = run(task_run(GATE), FOUR, tool_dir=real_tool_dir(), env=meet, make_env=env)
     assert done.returncode == 0, done.stdout + done.stderr

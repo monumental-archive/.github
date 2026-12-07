@@ -266,7 +266,7 @@ def snapshots(verdict: Verdict) -> None:
             verdict.said.append(f"{snapshot}: every line of the base kept")
 
 
-def workspaces(cargo: str, scratch: Path) -> tuple[object, object]:
+def workspaces(scratch: Path) -> tuple[object, object]:
     """Read cargo's account of the head and of HEAD^1's tree.
 
     The base tree is `git archive HEAD^1`, in the scratch directory. A
@@ -280,10 +280,10 @@ def workspaces(cargo: str, scratch: Path) -> tuple[object, object]:
     base = scratch / "base"  # pragma: no mutate -- a scratch name only this reads
     base.mkdir()
     archives.extract(git("archive", "HEAD^1"), base)
-    head = cargo_workspace.workspace(cargo)
+    head = cargo_workspace.workspace()
     if not (base / "Cargo.toml").is_file():
         return None, head
-    return cargo_workspace.workspace(cargo, cwd=base), head
+    return cargo_workspace.workspace(cwd=base), head
 
 
 def say_verdict(verdict: Verdict) -> int:
@@ -308,7 +308,7 @@ def say_verdict(verdict: Verdict) -> int:
     return 0
 
 
-def judge(cargo: str, scratch: Path) -> int:
+def judge(scratch: Path) -> int:
     """Measure the head against HEAD^1, and say the verdict.
 
     A workspace cargo cannot read ends the command at the launcher,
@@ -319,7 +319,7 @@ def judge(cargo: str, scratch: Path) -> int:
         else 1.
 
     """
-    base_document, head = workspaces(cargo, scratch)
+    base_document, head = workspaces(scratch)
     base_members = [] if base_document is None else rust_api.population(base_document)
     head_members = rust_api.population(head)
     judged_base, judged_head = judged(base_members), judged(head_members)
@@ -366,17 +366,18 @@ def main(argv: list[str]) -> int:
         say("declared breaking, nothing to hold")
         return 0
     count = parents()
-    if count != MERGE_PARENTS:
+    red = count != MERGE_PARENTS
+    if red:
         findings.finding(
             "",
             f"HEAD has {count} parent(s), not 2 — the gate checks out the pull"
             " request's merge commit, whose first parent is the base it is"
             " measured against",
         )
-    cargo = shutil.which("cargo")
-    if cargo is None:
+    if shutil.which("cargo") is None:
         findings.finding("", NO_CARGO)
-    if count != MERGE_PARENTS or cargo is None:
+        red = True
+    if red:
         return 1
     with tempfile.TemporaryDirectory() as scratch:
-        return judge(cargo, Path(scratch))
+        return judge(Path(scratch))

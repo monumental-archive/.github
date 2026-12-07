@@ -71,9 +71,8 @@ def start() -> int:
         A process exit status.
 
     """
-    mise = shutil.which("mise")
     try:
-        defined = mise is not None and "test" in mise_tasks.tasks(mise)
+        defined = shutil.which("mise") is not None and "test" in mise_tasks.tasks()
     except mise_tasks.MiseUnanswerableError as err:
         writer.finding("", str(err))
         return 1

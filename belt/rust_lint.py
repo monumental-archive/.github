@@ -214,7 +214,7 @@ def format_check(root: str) -> int:
     return 0
 
 
-def preflight(cargo: str | None, installed: list[str]) -> int:
+def preflight(installed: list[str]) -> int:
     """Check cargo and clippy are there, for lint:rust.
 
     A repo with a Cargo.toml has rust pinned as a build input; cargo
@@ -234,7 +234,7 @@ def preflight(cargo: str | None, installed: list[str]) -> int:
 
     """
     status = 0
-    if cargo is None:
+    if shutil.which("cargo") is None:
         findings.finding("", NO_CARGO)
         status = 1
     if not has(installed, "clippy"):
@@ -476,18 +476,17 @@ def lint() -> int:
         The task's status.
 
     """
-    cargo = shutil.which("cargo")
     installed = installed_components()
-    status = preflight(cargo, installed)
+    status = preflight(installed)
     manifests = selections.selected("cargo-manifests")
     status = checks_before_clippy(installed, manifests) or status
     # Every cargo leg needs cargo; nothing else here does (#2500).
-    if cargo is None:
+    if shutil.which("cargo") is None:
         return status
-    return clippy_leg(cargo, installed) or status
+    return clippy_leg(installed) or status
 
 
-def clippy_leg(cargo: str, installed: list[str]) -> int:
+def clippy_leg(installed: list[str]) -> int:
     """Run lint:rust's format checks and clippy passes, every workspace.
 
     Returns:
@@ -512,7 +511,7 @@ def clippy_leg(cargo: str, installed: list[str]) -> int:
         # A cargo-fuzz crate is built with `--cfg fuzzing`, as
         # cargo-fuzz builds it (#2093).
         with rust_workspaces.built_as(root):
-            rooted, reds = lint_root(cargo, root, flags, installed)
+            rooted, reds = lint_root(root, flags, installed)
         red += [f"{name} ({root})" for name in reds]
         status = rooted or status
     if red:
@@ -527,7 +526,7 @@ def clippy_leg(cargo: str, installed: list[str]) -> int:
 
 
 def lint_root(
-    cargo: str, root: str, flags: list[str], installed: list[str]
+    root: str, flags: list[str], installed: list[str]
 ) -> tuple[int, list[str]]:
     """Format-check and lint one workspace.
 
@@ -555,7 +554,7 @@ def lint_root(
     # Every root is linted past a red one, a root cargo cannot read
     # among them: its status, and the next root.
     try:
-        listed = surface(cargo, ("--manifest-path", root))
+        listed = surface(("--manifest-path", root))
     except cargo_workspace.WorkspaceError as failed:
         return failed.status, []
     if not listed:
@@ -624,8 +623,7 @@ def fix() -> int:
         The task's status.
 
     """
-    cargo = shutil.which("cargo")
-    if cargo is None:
+    if shutil.which("cargo") is None:
         findings.finding("", NO_CARGO)
         return 1
     installed = installed_components()
@@ -637,10 +635,10 @@ def fix() -> int:
                 " — declare it with the rust pin in mise.toml",
             )
             return 1
-    return fix_leg(cargo)
+    return fix_leg()
 
 
-def fix_leg(cargo: str) -> int:
+def fix_leg() -> int:
     """Run fix:rust's fix passes and formatter, once cargo and its components are.
 
     Returns:
@@ -657,14 +655,14 @@ def fix_leg(cargo: str) -> int:
     status = 0
     for root in trees:
         with rust_workspaces.built_as(root):
-            status = fix_root(cargo, root, flags) or status
+            status = fix_root(root, flags) or status
     if status != 0:
         return status
     print("fix:rust: applied what is machine-applicable — the rest is judgement")
     return 0
 
 
-def fix_root(cargo: str, root: str, flags: list[str]) -> int:
+def fix_root(root: str, flags: list[str]) -> int:
     """Fix one workspace, then format it.
 
     Returns:
@@ -679,7 +677,7 @@ def fix_root(cargo: str, root: str, flags: list[str]) -> int:
     # whatever the fix passes returned, because rustfmt needs only a
     # parse, and cargo has no status that separates "does not compile"
     # from "could not run" (#2496).
-    status = fix_passes(cargo, root, flags)
+    status = fix_passes(root, flags)
     formatted = run([
         "cargo",
         "fmt",
@@ -695,7 +693,7 @@ def fix_root(cargo: str, root: str, flags: list[str]) -> int:
     return status or formatted
 
 
-def fix_passes(cargo: str, root: str, flags: list[str]) -> int:
+def fix_passes(root: str, flags: list[str]) -> int:
     """Fetch one workspace's dependencies and run its clippy fix passes.
 
     Returns:
@@ -709,7 +707,7 @@ def fix_passes(cargo: str, root: str, flags: list[str]) -> int:
     # mirror of #726 is the POPULATION, and a population computed twice
     # is two populations (#813).
     try:
-        found = surface(cargo, ("--manifest-path", root))
+        found = surface(("--manifest-path", root))
     except cargo_workspace.WorkspaceError as failed:
         return failed.status
     pairs, majors = pgrx_pairs(found)

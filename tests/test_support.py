@@ -555,28 +555,6 @@ def plain_listings(source: str) -> list[int]:
     return sorted(found)
 
 
-def which_calls(source: str) -> list[int]:
-    """Find every line where a test looks a tool up itself (#1684).
-
-    A call is judged by what it calls, however the file imported it
-    (call_names.qualifier): `shutil.which`, `s.which` under `import
-    shutil as s`, and `which` or its alias under `from shutil import
-    which`. A name for `shutil.which` that is never called, as in
-    `mock.patch.object(shutil, "which", ...)`, looks nothing up.
-
-    Returns:
-        The line of each call, sorted.
-
-    """
-    module = ast.parse(source)
-    qualify = call_names.qualifier(module)
-    return sorted(
-        node.lineno
-        for node in ast.walk(module)
-        if isinstance(node, ast.Call) and qualify(node.func) == "shutil.which"
-    )
-
-
 # What copies or links a file, by its module's dotted name (#1714):
 # the first argument, or `src=`, is what is planted.
 PLANTERS = frozenset({
@@ -1441,66 +1419,6 @@ def test_a_single_read_is_not_a_copy() -> None:
     }
     for source in allowed.values():
         assert copies(source) == NOTHING
-
-
-def test_no_test_file_looks_a_tool_up_itself() -> None:
-    """Every lookup is support.tool or support.optional_tool (#1684)."""
-    offenders = [
-        f"{path}:{line}"
-        for path in listed_test_files()
-        if path not in EXCEPTED
-        for line in which_calls(source_text(path))
-    ]
-    assert list[str]() == offenders
-
-
-def test_every_spelling_of_a_lookup_is_found() -> None:
-    """Planted: each way to call `shutil.which`, at its line."""
-    planted = {
-        "shutil.which": "import shutil\nX = shutil.which('git')\n",
-        "from shutil import which": "from shutil import which\nX = which('git')\n",
-        "from shutil import which as w": (
-            "from shutil import which as w\nX = w('git')\n"
-        ),
-        "import shutil as s": "import shutil as s\nX = s.which('git')\n",
-        "in a row": (
-            "import shutil\nclass T:\n    def f(self):\n"
-            "        return shutil.which('git', path='/bin')\n"
-        ),
-        "in a decorator": (
-            "import shutil\nimport unittest\n"
-            "@unittest.skipUnless(shutil.which('dash'), 'no dash')\n"
-            "class T(unittest.TestCase):\n    pass\n"
-        ),
-    }
-    lines = {
-        "shutil.which": [2],
-        "from shutil import which": [2],
-        "from shutil import which as w": [2],
-        "import shutil as s": [2],
-        "in a row": [4],
-        "in a decorator": [3],
-    }
-    for name, source in planted.items():
-        assert lines[name] == which_calls(source)
-
-
-def test_the_fixture_lookup_is_allowed() -> None:
-    """The fixture's lookups, a patched `which`, and another `which` pass."""
-    allowed = {
-        "tool": "from tests import support\nX = support.tool('git')\n",
-        "optional_tool": (
-            "from tests import support\nX = support.optional_tool('dash')\n"
-        ),
-        "patched, not called": (
-            "import shutil\nfrom unittest import mock\n"
-            "with mock.patch.object(shutil, 'which', return_value=None):\n"
-            "    pass\n"
-        ),
-        "a local which": "def which(x):\n    return x\nX = which('git')\n",
-    }
-    for source in allowed.values():
-        assert list[int]() == which_calls(source)
 
 
 def test_no_test_file_plants_the_belt_or_canon_itself() -> None:

@@ -294,7 +294,7 @@ def workspace() -> tuple[Path, list[tuple[str, str]]]:
 
     """
     # cargo is the caller's pinned toolchain, resolved on PATH.
-    metadata = cargo_workspace.workspace("cargo")
+    metadata = cargo_workspace.workspace()
     try:
         target = decoded.as_str(
             metadata.get("target_directory"), "cargo metadata's target_directory"

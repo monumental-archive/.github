@@ -120,7 +120,7 @@ def listed() -> list[str] | None:
 
     """
     try:
-        every = mise_tasks.tasks("mise")
+        every = mise_tasks.tasks()
     except mise_tasks.MiseUnanswerableError as err:
         findings.finding(
             "",

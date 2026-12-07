@@ -205,7 +205,7 @@ def packages() -> list[Package]:
             the reader's reason (#1676).
 
     """
-    document = cargo_workspace.workspace("cargo")
+    document = cargo_workspace.workspace()
     try:
         return [
             member(p, f"packages[{i}]")

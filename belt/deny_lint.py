@@ -89,7 +89,7 @@ def run(*argv: str, quiet: bool = False) -> int:
     return subprocess.run(list(argv), stdout=sink, stderr=sink).returncode
 
 
-def lint_root(cargo_path: str, manifest: str) -> bool:
+def lint_root(manifest: str) -> bool:
     """Check one workspace against its own policy.
 
     Returns:
@@ -106,7 +106,7 @@ def lint_root(cargo_path: str, manifest: str) -> bool:
     on = ("--manifest-path", manifest)
     checked = ("check", "bans", "licenses", "sources")
     if (
-        run(cargo_path, "fetch", "--locked", *on) != 0
+        run("cargo", "fetch", "--locked", *on) != 0
         or run(*DENY, *on, "--config", config, *checked) != 0
     ):
         return False
@@ -161,8 +161,7 @@ def main(argv: list[str]) -> int:
     # A repo with a lock has rust pinned as a build input; cargo absent
     # is a broken toolchain, and skipping would be the vacuous-success
     # failure.
-    cargo_path = shutil.which("cargo")
-    if cargo_path is None:
+    if shutil.which("cargo") is None:
         findings.finding("", NO_CARGO)
         return 1
     roots = rust_workspaces.resolved()
@@ -173,6 +172,6 @@ def main(argv: list[str]) -> int:
         return 1
     status = 0
     for root in roots:
-        if not lint_root(cargo_path, root):
+        if not lint_root(root):
             status = 1
     return status

@@ -7,7 +7,7 @@ The example rows over the runner and its stand-in pytest are
   a usage error, exit 2, never a traceback.
 - Invariance (V): for any n, the shards 1/n to n/n partition the files:
   every file in exactly one, whatever order the files were listed in
-  (#1631); a named shard runs in one process.
+  (#1631); a named shard runs on one worker.
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ def sharded(spec: str) -> bool:
 def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) -> None:
     """Every belt run's arguments, the plugin, the profile; workers capped."""
     names = [Path(f"prop_{i}.py") for i in range(files)]
-    argv = property_runner.arguments("gate", names, None, count)
+    argv = property_runner.arguments("gate", names, seed=None, count=count)
     assert argv[:6] == [
         "-c",
         str(support.MISE / "pytest.toml"),
@@ -107,10 +107,7 @@ def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) 
     assert argv[6:8] == ["-p", property_runner.PLUGIN]
     assert "--hypothesis-profile=gate" in argv
     assert argv[-files:] == [str(n) for n in names]
-    if count > 1:
-        assert argv[argv.index("-n") + 1] == str(min(count, files))
-    else:
-        assert "-n" not in argv
+    assert argv[argv.index("-n") + 1] == str(min(count, files))
 
 
 @given(st.text(max_size=4))
@@ -167,7 +164,7 @@ def test_a_usage_error_is_two(argv: list[str]) -> None:
     st.integers(1, 6),
 )
 def test_the_shards_partition_the_files(files: list[str], n: int) -> None:
-    """V: 1/n to n/n run every file once, listed in any order, one process each."""
+    """V: 1/n to n/n run every file once, listed in any order, one worker each."""
     chosen: list[str] = []
     for k in range(1, n + 1):
         seen: list[tuple[list[Path], dict[str, str]]] = []

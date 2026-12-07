@@ -49,6 +49,7 @@ SNAPSHOT = "crates/ext/schema.snapshot.sql"
 # A file size past what one read of the file takes, so a skip that read
 # only its head would miss the rest.
 PAST_THE_READ = 20000
+CONFIG_REFUSED = 2  # sqlfluff's status for a config it refuses
 # The belt's real sqlfluff, or None. Never a bare-name fallback (#1528):
 # the rows put a shim NAMED sqlfluff first on PATH and exec this from
 # it, so with no real one installed a bare name resolved to the shim,
@@ -93,11 +94,6 @@ exec "${PLANT_SQLFLUFF}" "$@"
 FINDINGS_ABOVE = (
     "lint:sql: findings above — run fix:sql for the fixable ones; the rest by hand"
 )
-
-
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
 
 
 def real_sqlfluff() -> str:
@@ -285,7 +281,7 @@ def test_the_planted_snapshot_is_one_sqlfluff_reds(planted: Planted) -> None:
         capture_output=True,
         text=True,
     )
-    same(done.returncode, 1)
+    assert done.returncode == 1
     assert "LT05" in done.stdout
     assert "RF06" in done.stdout
 
@@ -296,8 +292,8 @@ def test_the_lint_task_leaves_the_snapshot_out(planted: Planted) -> None:
     planted.sql(SNAPSHOT, LAB_SNAPSHOT)
     planted.sql("crates/ext/sql/ext--0.1.0--0.2.0.sql", CLEAN_SQL)
     done = planted.task("lint:sql")
-    same((done.returncode, done.stderr), (0, ""))
-    same(planted.handed(), ["crates/ext/sql/ext--0.1.0--0.2.0.sql"])
+    assert (done.returncode, done.stderr) == (0, "")
+    assert planted.handed() == ["crates/ext/sql/ext--0.1.0--0.2.0.sql"]
     assert (
         "lint:sql: 1 file(s) linted, 1 pg-schema snapshot(s) left to lint:pg-schema\n"
     ) in done.stdout
@@ -309,9 +305,9 @@ def test_the_fix_task_leaves_the_snapshot_byte_for_byte(planted: Planted) -> Non
     planted.sql(SNAPSHOT, LAB_SNAPSHOT)
     planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
     done = planted.task("fix:sql")
-    same(done.returncode, 0, done.stderr)
-    same(planted.handed(), ["crates/plain/schema.snapshot.sql"])
-    same((planted.root / SNAPSHOT).read_text(), LAB_SNAPSHOT)
+    assert done.returncode == 0, done.stderr
+    assert planted.handed() == ["crates/plain/schema.snapshot.sql"]
+    assert (planted.root / SNAPSHOT).read_text() == LAB_SNAPSHOT
     fixed = (planted.root / "crates/plain/schema.snapshot.sql").read_text()
     assert fixed != LAB_SNAPSHOT
 
@@ -323,11 +319,12 @@ def test_no_sql_is_a_skip(mode: str, planted: Planted) -> None:
     planted.sql("vendor/dep/up.sql", CLEAN_SQL)
     (planted.root / "untracked.sql").write_text(CLEAN_SQL)
     done = planted.task(f"{mode}:sql")
-    same(
-        (done.returncode, done.stdout, done.stderr),
-        (0, f"{mode}:sql: no SQL tracked, skipped\n", ""),
+    assert (done.returncode, done.stdout, done.stderr) == (
+        0,
+        f"{mode}:sql: no SQL tracked, skipped\n",
+        "",
     )
-    same(planted.handed(), [])
+    assert planted.handed() == []
 
 
 def test_extension_at_the_workspace_root_is_left_out(
@@ -338,8 +335,8 @@ def test_extension_at_the_workspace_root_is_left_out(
     planted.sql("schema.snapshot.sql", LAB_SNAPSHOT)
     planted.sql("sql/up.sql", CLEAN_SQL)
     status, out, err = run("lint")
-    same((status, err), (0, ""))
-    same(planted.handed(), ["sql/up.sql"])
+    assert (status, err) == (0, "")
+    assert planted.handed() == ["sql/up.sql"]
     assert out.endswith(
         "lint:sql: 1 file(s) linted, 1 pg-schema snapshot(s) left to lint:pg-schema\n"
     ), out
@@ -355,11 +352,11 @@ def test_same_name_outside_an_extension_is_still_linted(
     planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
     planted.sql("db/schema.snapshot.sql", CLEAN_SQL)
     status, out, err = run("lint")
-    same(status, sql_lint.EXIT_RED)
+    assert status == sql_lint.EXIT_RED
     want = ["crates/plain/schema.snapshot.sql", "db/schema.snapshot.sql"]
-    same(planted.handed(), want)
+    assert planted.handed() == want
     assert "crates/plain/schema.snapshot.sql] FAIL" in out
-    same(err.splitlines(), [FINDINGS_ABOVE])
+    assert err.splitlines() == [FINDINGS_ABOVE]
 
 
 def test_no_extension_excludes_nothing(planted: Planted, run: Run) -> None:
@@ -368,9 +365,9 @@ def test_no_extension_excludes_nothing(planted: Planted, run: Run) -> None:
     planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
     planted.sql("db/up.sql", CLEAN_SQL)
     status, _, err = run("lint")
-    same(status, sql_lint.EXIT_RED)
-    same(planted.handed(), ["crates/plain/schema.snapshot.sql", "db/up.sql"])
-    same(err.splitlines(), [FINDINGS_ABOVE])
+    assert status == sql_lint.EXIT_RED
+    assert planted.handed() == ["crates/plain/schema.snapshot.sql", "db/up.sql"]
+    assert err.splitlines() == [FINDINGS_ABOVE]
 
 
 def test_no_cargo_manifest_excludes_nothing_and_asks_no_cargo(
@@ -380,8 +377,8 @@ def test_no_cargo_manifest_excludes_nothing_and_asks_no_cargo(
     planted.sql("schema.snapshot.sql", CLEAN_SQL)
     planted.sql("db/up.sql", CLEAN_SQL)
     status, out, err = run("lint")
-    same((status, err), (0, ""))
-    same(planted.handed(), ["db/up.sql", "schema.snapshot.sql"])
+    assert (status, err) == (0, "")
+    assert planted.handed() == ["db/up.sql", "schema.snapshot.sql"]
     assert out.endswith(
         "lint:sql: 2 file(s) linted, 0 pg-schema snapshot(s) left to lint:pg-schema\n"
     ), out
@@ -396,11 +393,11 @@ def test_sql_over_the_size_default_is_linted(planted: Planted, run: Run) -> None
     planted.sql("db/big.sql", CLEAN_SQL.upper() * 2100 + "select 1;\n")
     assert (planted.root / "db/big.sql").stat().st_size > PAST_THE_READ
     status, out, err = run("lint")
-    same(status, sql_lint.EXIT_RED)
-    same(planted.handed(), ["db/big.sql"])
+    assert status == sql_lint.EXIT_RED
+    assert planted.handed() == ["db/big.sql"]
     assert "L:2101 | P:   1 | CP01 | Keywords must be consistently upper case." in out
     assert "Skipping to avoid parser lock" not in out + err
-    same(err.splitlines(), [FINDINGS_ABOVE])
+    assert err.splitlines() == [FINDINGS_ABOVE]
 
 
 @pytest.mark.parametrize(
@@ -422,8 +419,8 @@ def test_only_belt_owned_sql_skips_without_sqlfluff(
     """Nothing left to lint is a skip, not sqlfluff with no paths."""
     planted.member("crates/ext", pgrx=True)
     planted.sql(SNAPSHOT, LAB_SNAPSHOT)
-    same(run(mode), (0, message, ""))
-    same(planted.handed(), [])
+    assert run(mode) == (0, message, "")
+    assert planted.handed() == []
 
 
 @pytest.mark.parametrize("mode", ["lint", "fix"])
@@ -438,8 +435,8 @@ def test_a_red_derivation_reds_before_sqlfluff(
     planted.packages.clear()
     with pytest.raises(cargo_workspace.WorkspaceError) as failed:
         run(mode)
-    same((failed.value.status, capfd.readouterr().out), (support.CARGO_FAILED, ""))
-    same(planted.handed(), [])
+    assert (failed.value.status, capfd.readouterr().out) == (support.CARGO_FAILED, "")
+    assert planted.handed() == []
 
 
 def test_a_violation_left_by_fix_is_status_0(planted: Planted, run: Run) -> None:
@@ -450,9 +447,9 @@ def test_a_violation_left_by_fix_is_status_0(planted: Planted, run: Run) -> None
     """
     planted.sql("db/up.sql", "SELECT * from a;\n")
     status, _, err = run("fix")
-    same(status, 0)
-    same(planted.handed(), ["db/up.sql"])
-    same((planted.root / "db/up.sql").read_text(), "SELECT * FROM a;\n")
+    assert status == 0
+    assert planted.handed() == ["db/up.sql"]
+    assert (planted.root / "db/up.sql").read_text() == "SELECT * FROM a;\n"
     assert "findings above" not in err, err
 
 
@@ -464,7 +461,7 @@ def test_a_config_sqlfluff_refuses_is_its_status(planted: Planted, run: Run) -> 
     planted.env["ORG_BELT_DIR"] = str(belt)
     planted.sql("db/up.sql", "SELECT 1 FROM a;\n")
     status, _, _ = run("fix")
-    same(status, 2)
+    assert status == CONFIG_REFUSED
 
 
 @pytest.mark.parametrize("mode", ["lint", "fix"])
@@ -478,17 +475,14 @@ def test_sqlfluff_is_handed_the_mode_the_config_and_the_files(
     """
     planted.sql("db/up.sql", CLEAN_SQL)
     status, _, err = run(mode)
-    same((status, err), (0, ""))
-    same(
-        planted.argv.read_text().splitlines(),
-        [
-            mode,
-            "--config",
-            str(BELT / "sqlfluff.cfg"),
-            "--ignore-local-config",
-            "db/up.sql",
-        ],
-    )
+    assert (status, err) == (0, "")
+    assert planted.argv.read_text().splitlines() == [
+        mode,
+        "--config",
+        str(BELT / "sqlfluff.cfg"),
+        "--ignore-local-config",
+        "db/up.sql",
+    ]
 
 
 # A column named for a keyword: RF04's finding and no other (measured
@@ -516,9 +510,9 @@ def test_a_repository_escape_is_not_honoured(
         planted.sql(name, text)
     planted.sql("db/up.sql", sql)
     status, out, err = run("lint")
-    same(status, sql_lint.EXIT_RED)
+    assert status == sql_lint.EXIT_RED
     assert RF04 in out, out
-    same(err.splitlines(), [FINDINGS_ABOVE])
+    assert err.splitlines() == [FINDINGS_ABOVE]
 
 
 # Two keyword-named columns: RF04 reads both until the input names one.
@@ -545,12 +539,12 @@ def test_the_input_names_the_keyword_columns(
         planted.env[sql_lint.INPUT] = value
     planted.sql("db/up.sql", TWO_KEYWORD_COLUMNS)
     status, out, err = run("lint")
-    same(status, sql_lint.EXIT_RED)
-    same(err.splitlines(), [FINDINGS_ABOVE])
-    same(RF04 in out, reads_year, out)
+    assert status == sql_lint.EXIT_RED
+    assert err.splitlines() == [FINDINGS_ABOVE]
+    assert (RF04 in out) == reads_year, out
     assert ZONE in out, out
     config = planted.argv.read_text().splitlines()[2]
-    same(config == str(BELT / "sqlfluff.cfg"), reads_year, config)
+    assert (config == str(BELT / "sqlfluff.cfg")) == reads_year, config
     assert not config.startswith(str(planted.root)), config
 
 
@@ -562,15 +556,12 @@ def test_a_token_that_is_not_a_word_is_refused(
     planted.env[sql_lint.INPUT] = f"zone,{token}"
     planted.sql("db/up.sql", CLEAN_SQL)
     status, out, err = run("lint")
-    same((status, out), (sql_lint.EXIT_RED, ""))
-    same(
-        err.splitlines(),
-        [
-            f'lint:sql: ORG_SQL_KEYWORD_COLUMNS holds "{token}", which is not a word',
-            '  expected a comma-separated list of column names, e.g. "year,zone"',
-        ],
-    )
-    same(planted.handed(), [])
+    assert (status, out) == (sql_lint.EXIT_RED, "")
+    assert err.splitlines() == [
+        f'lint:sql: ORG_SQL_KEYWORD_COLUMNS holds "{token}", which is not a word',
+        '  expected a comma-separated list of column names, e.g. "year,zone"',
+    ]
+    assert planted.handed() == []
 
 
 def test_no_cargo_and_a_bad_input_are_both_said(planted: Planted, run: Run) -> None:
@@ -581,16 +572,13 @@ def test_no_cargo_and_a_bad_input_are_both_said(planted: Planted, run: Run) -> N
     planted.env["PATH"] = support.git_only(planted.shims)
     planted.env[sql_lint.INPUT] = 'zone,year"'
     status, out, err = run("lint")
-    same((status, out), (pg_snapshots.EXIT_RED, ""))
-    same(
-        err.splitlines(),
-        [
-            f"lint:sql: {NO_CARGO}",
-            'lint:sql: ORG_SQL_KEYWORD_COLUMNS holds "year"", which is not a word',
-            '  expected a comma-separated list of column names, e.g. "year,zone"',
-        ],
-    )
-    same(planted.handed(), [])
+    assert (status, out) == (pg_snapshots.EXIT_RED, "")
+    assert err.splitlines() == [
+        f"lint:sql: {NO_CARGO}",
+        'lint:sql: ORG_SQL_KEYWORD_COLUMNS holds "year"", which is not a word',
+        '  expected a comma-separated list of column names, e.g. "year,zone"',
+    ]
+    assert planted.handed() == []
 
 
 def test_postgres_icu_locale_is_no_finding(planted: Planted, run: Run) -> None:
@@ -599,7 +587,7 @@ def test_postgres_icu_locale_is_no_finding(planted: Planted, run: Run) -> None:
         "db/up.sql", 'CREATE TABLE t (\n    body TEXT COLLATE "und-x-icu"\n);\n'
     )
     status, out, err = run("lint")
-    same((status, err), (0, ""))
+    assert (status, err) == (0, "")
     assert "RF05" not in out, out
 
 
@@ -609,8 +597,8 @@ def test_no_sqlfluff_is_red_by_name(planted: Planted, run: Run) -> None:
     (planted.shims / "sqlfluff").unlink()
     planted.env["PATH"] = support.git_only(planted.shims)
     status, out, err = run("lint")
-    same((status, out), (sql_lint.EXIT_RED, ""))
-    same(err.splitlines(), ["lint:sql: sqlfluff is not on PATH — run: mise install"])
+    assert (status, out) == (sql_lint.EXIT_RED, "")
+    assert err.splitlines() == ["lint:sql: sqlfluff is not on PATH — run: mise install"]
 
 
 def test_wrong_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
@@ -618,11 +606,10 @@ def test_wrong_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as ended:
         sql_lint.main(["check"])
     out, err = capfd.readouterr()
-    same((ended.value.code, out), (2, ""))
-    same(
-        err.splitlines()[-1],
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == (
         "belt sql-lint: error: argument mode: invalid choice: 'check'"
-        " (choose from 'fix', 'lint')",
+        " (choose from 'fix', 'lint')"
     )
 
 
@@ -635,23 +622,20 @@ def test_usage_names_the_command(
     monkeypatch.setattr(sys, "argv", ["belt"])
     with pytest.raises(SystemExit) as ended:
         sql_lint.main(["--help"])
-    same(ended.value.code, 0)
-    same(
-        capfd.readouterr(),
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
         (
-            (
-                "usage: belt sql-lint [-h] {fix,lint}\n"
-                "\n"
-                "sqlfluff over the repository's own SQL\n"
-                "\n"
-                "positional arguments:\n"
-                "  {fix,lint}\n"
-                "\n"
-                "options:\n"
-                "  -h, --help  show this help message and exit\n"
-            ),
-            "",
+            "usage: belt sql-lint [-h] {fix,lint}\n"
+            "\n"
+            "sqlfluff over the repository's own SQL\n"
+            "\n"
+            "positional arguments:\n"
+            "  {fix,lint}\n"
+            "\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
         ),
+        "",
     )
 
 

@@ -317,11 +317,6 @@ def piped(monkeypatch: pytest.MonkeyPatch) -> Callable[[], io.BytesIO]:
     return pipe
 
 
-def same(want: list[str], got: list[str]) -> None:
-    """Assert two lists of strings are equal, typed so a literal is too."""
-    assert want == got
-
-
 def subject(record: dict[str, object]) -> str:
     """Read a finding's subject.
 
@@ -636,7 +631,7 @@ def test_only_the_find_that_raises_the_figure_is_staged(
     status = search_case.git("status", "--porcelain", "--untracked-files=all", "fuzz")
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 0, result.stderr
-    same(["fuzz/corpus/parse_marker/bbb-raise"], search_case.staged())
+    assert search_case.staged() == ["fuzz/corpus/parse_marker/bbb-raise"]
     assert (
         "- `parse_marker` (fuzz-parse-marker): corpus 10% to 11%, 1 input(s)"
         " kept, 0 crash(es); last new coverage at 0s of 300s\n"
@@ -644,12 +639,15 @@ def test_only_the_find_that_raises_the_figure_is_staged(
     assert "audit:fuzz: all targets ran 300s clean under ASan" in result.stdout
     assert "staged under" not in result.stdout
     # The nightly is checked, then searched and merged with.
-    same(
-        ["toolchain list", f"component list --installed --toolchain {NIGHTLY}"],
-        search_case.log("rustup"),
-    )
+    assert [
+        "toolchain list",
+        f"component list --installed --toolchain {NIGHTLY}",
+    ] == search_case.log("rustup")
     runs = [c for c in search_case.log("cargo-toolchain") if " fuzz run " in c]
-    same(["search", "merge"], ["merge" if "-merge=1" in c else "search" for c in runs])
+    assert ["merge" if "-merge=1" in c else "search" for c in runs] == [
+        "search",
+        "merge",
+    ]
     for call in runs:
         assert call.startswith(f"{NIGHTLY} fuzz run -s address --careful "), call
     assert (
@@ -664,7 +662,7 @@ def test_only_the_find_that_raises_the_figure_is_staged(
     )
     corpus = search_case.tree / "fuzz/corpus/parse_marker"
     names: list[str] = sorted(path.name for path in corpus.iterdir())
-    same(["seed"], names)
+    assert names == ["seed"]
     # The search wrote into a scratch finds/ handed first, never the tree.
     search = next(
         line for line in search_case.log("cargo") if "-max_total_time" in line
@@ -686,7 +684,7 @@ def test_a_run_that_finds_nothing_stages_nothing(search_case: SearchCase) -> Non
     search_case.rust()
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 0, result.stderr
-    same([], search_case.staged())
+    assert search_case.staged() == []
     assert "corpus 10% to 10%, 0 input(s) kept, 0 crash(es)" in result.stdout
 
 
@@ -761,13 +759,10 @@ def test_each_target_prints_its_figure_once(search_case: SearchCase) -> None:
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 0, result.stderr
     printed = [line for line in result.stderr.splitlines() if "corpus reaches" in line]
-    same(
-        [
-            "fuzz-parse-marker: corpus reaches 10% of the lines it links",
-            "fuzz-parse-date: corpus reaches 10% of the lines it links",
-        ],
-        printed,
-    )
+    assert printed == [
+        "fuzz-parse-marker: corpus reaches 10% of the lines it links",
+        "fuzz-parse-date: corpus reaches 10% of the lines it links",
+    ]
 
 
 def test_a_crash_is_staged_into_the_corpus_and_the_run_is_red(
@@ -778,7 +773,7 @@ def test_a_crash_is_staged_into_the_corpus_and_the_run_is_red(
     search_case.env["STUB_CRASH"] = "crash-0badc0de"
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 1, result.stdout
-    same(["fuzz/corpus/parse_marker/crash-0badc0de"], search_case.staged())
+    assert search_case.staged() == ["fuzz/corpus/parse_marker/crash-0badc0de"]
     assert (
         "audit:fuzz: fuzz/corpus/parse_marker/crash-0badc0de: parse_marker crashed"
         in result.stderr
@@ -798,7 +793,7 @@ def test_an_artifact_from_before_the_run_is_not_staged(search_case: SearchCase) 
     search_case.env["STUB_CRASH"] = "crash-new slow-unit-2"
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 1, result.stdout
-    same(["fuzz/corpus/parse_marker/crash-new"], search_case.staged())
+    assert search_case.staged() == ["fuzz/corpus/parse_marker/crash-new"]
 
 
 def test_a_search_that_fails_with_no_crash_is_named(search_case: SearchCase) -> None:
@@ -855,7 +850,7 @@ def test_a_proposal_feeds_the_base_but_its_crash_does_not(
     assert base == "base: proposed seed "
     # Measured against what is already proposed: 10% plus `proposed`.
     assert "corpus 11% to 11%" in result.stdout
-    same([], search_case.staged())
+    assert search_case.staged() == []
 
 
 def test_a_corpus_that_cannot_be_copied_is_named(search_case: SearchCase) -> None:
@@ -868,7 +863,7 @@ def test_a_corpus_that_cannot_be_copied_is_named(search_case: SearchCase) -> Non
         "audit:fuzz: could not copy fuzz/corpus/parse_marker/seed out of the tree"
     ) in result.stderr
     assert "audit:fuzz: failing target(s): parse_marker(corpus)" in result.stderr
-    same([], search_case.searched())
+    assert search_case.searched() == []
 
 
 def test_a_target_with_no_seed_has_nothing_to_merge(search_case: SearchCase) -> None:
@@ -905,7 +900,7 @@ def test_cache_finds_are_staged_under_the_package_testdata(
     status = search_case.git("status", "--porcelain", "--untracked-files=all")
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 0, result.stderr
-    same([f"{SEEDS}/bbb-raise"], search_case.staged())
+    assert [f"{SEEDS}/bbb-raise"] == search_case.staged()
     calls = search_case.log("go")
     cleaned = calls.index("clean -fuzzcache")
     first = next(i for i, c in enumerate(calls) if c.startswith("test -fuzz"))
@@ -988,7 +983,7 @@ def test_a_failing_input_is_staged_renamed_crash(search_case: SearchCase) -> Non
     status = search_case.git("status", "--porcelain", "--untracked-files=all")
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 1, result.stdout
-    same([f"{SEEDS}/crash-feedface"], search_case.staged())
+    assert [f"{SEEDS}/crash-feedface"] == search_case.staged()
     assert (
         f"audit:go-fuzz: {SEEDS}/crash-feedface: FuzzLoad in"
         " example.com/x/internal/policy failed;"
@@ -1042,15 +1037,12 @@ def test_a_rust_crash_names_its_input_and_quotes_the_panic(
         " fuzz/artifacts/parse_marker/crash-abc"
     )
     # Unstamped, from the panic to the SUMMARY line and no further.
-    same(
-        [
-            "thread '<unnamed>' panicked at src/lib.rs:7:3:",
-            "range forms disagree",
-            "==1== ERROR: libFuzzer: deadly signal",
-            "SUMMARY: libFuzzer: deadly signal",
-        ],
-        detail(crash),
-    )
+    assert detail(crash) == [
+        "thread '<unnamed>' panicked at src/lib.rs:7:3:",
+        "range forms disagree",
+        "==1== ERROR: libFuzzer: deadly signal",
+        "SUMMARY: libFuzzer: deadly signal",
+    ]
     panic = "  thread '<unnamed>' panicked at src/lib.rs:7:3:"
     assert panic in search_case.result.stderr
     assert "failing target(s)" not in search_case.result.stderr
@@ -1062,13 +1054,10 @@ def test_two_rust_crashes_are_two_findings(search_case: SearchCase) -> None:
     search_case.env["STUB_CRASH"] = "crash-abc crash-def"
     found = search_case.crashes("audit:fuzz")
     assert search_case.result.returncode == 1, search_case.result.stdout
-    same(
-        [
-            "fuzz/corpus/parse_marker/crash-abc",
-            "fuzz/corpus/parse_marker/crash-def",
-        ],
-        sorted(subject(r) for r in found),
-    )
+    assert sorted(subject(r) for r in found) == [
+        "fuzz/corpus/parse_marker/crash-abc",
+        "fuzz/corpus/parse_marker/crash-def",
+    ]
     assert "0 input(s) kept, 2 crash(es);" in search_case.result.stdout
 
 
@@ -1078,9 +1067,8 @@ def test_two_go_crashes_are_two_findings_quoting_go(search_case: SearchCase) -> 
     search_case.env["STUB_GO_CRASH"] = "beefcafe feedface"
     found = search_case.crashes("audit:go-fuzz")
     assert search_case.result.returncode == 1, search_case.result.stdout
-    same(
-        [f"{SEEDS}/crash-beefcafe", f"{SEEDS}/crash-feedface"],
-        sorted(subject(r) for r in found),
+    assert [f"{SEEDS}/crash-beefcafe", f"{SEEDS}/crash-feedface"] == sorted(
+        subject(r) for r in found
     )
     crash = next(r for r in found if r["subject"] == f"{SEEDS}/crash-feedface")
     assert (
@@ -1090,17 +1078,14 @@ def test_two_go_crashes_are_two_findings_quoting_go(search_case: SearchCase) -> 
         " example.com/x/internal/policy"
     ) == crash["message"]
     # Go's own lines, from `--- FAIL: ` to the package's `FAIL`.
-    same(
-        [
-            "--- FAIL: FuzzLoad (0.02s)",
-            "    --- FAIL: FuzzLoad (0.00s)",
-            "        load_test.go:7: range forms disagree",
-            "    Failing input written to testdata/fuzz/FuzzLoad/beefcafe",
-            "    Failing input written to testdata/fuzz/FuzzLoad/feedface",
-            "FAIL",
-        ],
-        detail(crash),
-    )
+    assert detail(crash) == [
+        "--- FAIL: FuzzLoad (0.02s)",
+        "    --- FAIL: FuzzLoad (0.00s)",
+        "        load_test.go:7: range forms disagree",
+        "    Failing input written to testdata/fuzz/FuzzLoad/beefcafe",
+        "    Failing input written to testdata/fuzz/FuzzLoad/feedface",
+        "FAIL",
+    ]
     assert "failing target(s)" not in search_case.result.stderr
     assert "0 input(s) kept, 2 crash(es);" in search_case.result.stdout
 
@@ -1113,7 +1098,7 @@ def test_a_crash_in_the_first_of_two_targets_keeps_the_run_red(
     search_case.env |= {"STUB_CRASH": "crash-abc", "STUB_CRASH_ONLY": "parse_marker"}
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 1, result.stdout
-    same(["fuzz/corpus/parse_marker/crash-abc"], search_case.staged())
+    assert search_case.staged() == ["fuzz/corpus/parse_marker/crash-abc"]
     assert "clean under ASan" not in result.stdout
 
 
@@ -1133,7 +1118,7 @@ def test_a_go_crash_in_the_first_of_two_targets_keeps_the_run_red(
     search_case.env["STUB_GO_CRASH"] = "feedface"
     crashed = search_case.run_task("audit:go-fuzz")
     assert crashed.returncode == 1, crashed.stdout
-    same([f"{SEEDS}/crash-feedface"], search_case.staged())
+    assert [f"{SEEDS}/crash-feedface"] == search_case.staged()
     assert ", clean" not in crashed.stdout
 
 
@@ -1168,7 +1153,9 @@ def test_a_crash_whose_log_says_nothing_says_so(
         search_case.env |= {"STUB_GO_CRASH": "feedface", "STUB_GO_QUIET_CRASH": "1"}
     found = search_case.crashes(task)
     assert len(found) == 1, search_case.result.stderr
-    same([f"the run's log holds no line saying what crashed {says}"], detail(found[0]))
+    assert [f"the run's log holds no line saying what crashed {says}"] == detail(
+        found[0]
+    )
 
 
 def test_a_root_package_target_is_searched_as_itself(search_case: SearchCase) -> None:
@@ -1179,7 +1166,7 @@ def test_a_root_package_target_is_searched_as_itself(search_case: SearchCase) ->
     search_case.find("bbb-raise", "raise\n")
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 0, result.stderr
-    same(["testdata/fuzz/FuzzLoad/bbb-raise"], search_case.staged())
+    assert search_case.staged() == ["testdata/fuzz/FuzzLoad/bbb-raise"]
     assert "- `FuzzLoad` in example.com/x (fuzz-load): corpus" in result.stdout
 
 
@@ -1264,7 +1251,7 @@ def test_each_search_is_announced_before_it_runs(
 
     search_case.monkeypatch.setattr(fuzz_search, "teed", search)
     assert search_case.run_task(task).returncode == 0
-    same(says, announced)
+    assert says == announced
 
 
 class QuietSteps(SearchCase):
@@ -1290,7 +1277,7 @@ class QuietSteps(SearchCase):
         assert result.returncode == 1, result.stdout
         out = result.stdout + result.stderr
         shown = [line for line in out.splitlines() if line.startswith(prefix)]
-        same([f"{prefix}{i}" for i in range(961, 1001)], shown)
+        assert [f"{prefix}{i}" for i in range(961, 1001)] == shown
         return result.stderr
 
 
@@ -1396,16 +1383,18 @@ def test_at_most_40_lines_are_quoted() -> None:
 def test_a_rust_log_is_quoted_from_its_error_line() -> None:
     """An `ERROR: ` line opens the quote as a panic does, unstamped once."""
     log = "1 #2 NEW\n2 ==7== ERROR: AddressSanitizer: 3 x\n3 SUMMARY: done\n4 after\n"
-    same(
-        ["==7== ERROR: AddressSanitizer: 3 x", "SUMMARY: done"],
-        fuzz_search.failure_lines_rust(log),
-    )
+    assert fuzz_search.failure_lines_rust(log) == [
+        "==7== ERROR: AddressSanitizer: 3 x",
+        "SUMMARY: done",
+    ]
 
 
 def test_a_log_with_no_crash_line_quotes_nothing() -> None:
     """No `panicked at`, `ERROR: ` or `--- FAIL: `: nothing."""
-    same([], fuzz_search.failure_lines_rust("1 #2 NEW cov: 1\n2 Done\n"))
-    same([], fuzz_search.failure_lines_go("fuzz: elapsed: 3s\nok\n    --- FAIL: x\n"))
+    assert fuzz_search.failure_lines_rust("1 #2 NEW cov: 1\n2 Done\n") == []
+    assert (
+        fuzz_search.failure_lines_go("fuzz: elapsed: 3s\nok\n    --- FAIL: x\n") == []
+    )
 
 
 @pytest.mark.parametrize(
@@ -1443,7 +1432,7 @@ def test_a_nested_target_runs_and_is_measured_in_its_module(
     search_case.find("bbb-raise", "raise\n")
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 0, result.stderr
-    same(["tools/gen/testdata/fuzz/FuzzLoad/bbb-raise"], search_case.staged())
+    assert search_case.staged() == ["tools/gen/testdata/fuzz/FuzzLoad/bbb-raise"]
     assert (
         "- `FuzzLoad` in example.com/x/tools/gen (fuzz-tools-gen-load):"
         " corpus 10.0% to 11.0%, 1 input(s) kept"
@@ -1509,7 +1498,7 @@ def test_fuzz_target_set_runs_that_target_alone(search_case: SearchCase) -> None
     search_case.env["FUZZ_TARGET"] = "parse_date"
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 0, result.stderr
-    same(["parse_date"], search_case.searched())
+    assert search_case.searched() == ["parse_date"]
     assert "- `parse_date` (fuzz-parse-date):" in result.stdout
     assert "- `parse_marker`" not in result.stdout
 
@@ -1519,7 +1508,7 @@ def test_fuzz_target_unset_runs_every_target(search_case: SearchCase) -> None:
     search_case.rust_two()
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 0, result.stderr
-    same(["parse_marker", "parse_date"], search_case.searched())
+    assert search_case.searched() == ["parse_marker", "parse_date"]
 
 
 def test_an_unknown_rust_target_is_red_naming_it(search_case: SearchCase) -> None:
@@ -1536,7 +1525,7 @@ def test_an_unknown_rust_target_is_red_naming_it(search_case: SearchCase) -> Non
         "  a local run names one of the targets, or leaves FUZZ_TARGET unset"
         " to run every one\n"
     )
-    same([], search_case.searched())
+    assert search_case.searched() == []
 
 
 def test_a_rust_target_with_no_fuzz_crate_is_red_naming_it(
@@ -1758,7 +1747,7 @@ def test_an_undeclared_nightly_is_red_with_its_remedy(search_case: SearchCase) -
         "  a dated nightly, never bare 'nightly' — a moving channel is not a"
         " pinned input\n"
     )
-    same([], search_case.log("cargo"))
+    assert search_case.log("cargo") == []
 
 
 def test_a_nightly_not_installed_is_red(search_case: SearchCase) -> None:
@@ -1798,7 +1787,7 @@ def test_a_failing_target_listing_is_red(search_case: SearchCase) -> None:
         1,
         "audit:fuzz: cargo fuzz list failed (above)\n",
     )
-    same([], search_case.searched())
+    assert search_case.searched() == []
 
 
 def test_the_go_task_passes_half_the_budget_to_each_pass(
@@ -1815,7 +1804,7 @@ def test_the_go_task_passes_half_the_budget_to_each_pass(
     assert passes[1].startswith("test -race"), passes
     # The race detector needs cgo; the plain pass keeps the tree's own.
     enabled = [c.split(" ", 1)[0] for c in search_case.log("go-env") if " -fuzz " in c]
-    same(["unset", "1"], enabled)
+    assert enabled == ["unset", "1"]
     assert (
         "audit:go-fuzz: FuzzLoad in example.com/x/internal/policy for 150s, plain\n"
         in result.stdout
@@ -1918,7 +1907,7 @@ def test_a_rust_target_with_no_corpus_is_refused(measure: Measure) -> None:
         "audit:fuzz: fuzz-x: fuzz target 'parse_marker' has no committed corpus — a\n"
         f"{READS_NOTHING} (lint:fuzz-build names the remedy)\n"
     )
-    same([], measure.log("cargo"))
+    assert measure.log("cargo") == []
 
 
 def test_a_rust_measurement_with_no_rustc_is_refused(measure: Measure) -> None:
@@ -1939,7 +1928,7 @@ def test_a_rust_sysroot_that_cannot_be_read_is_refused(measure: Measure) -> None
     measure.rust()
     measure.env["STUB_SYSROOT_FAIL"] = "1"
     assert measure.rust_figure() == (None, "")
-    same([], measure.log("cargo"))
+    assert measure.log("cargo") == []
 
 
 def test_a_toolchain_with_no_llvm_cov_is_refused(measure: Measure) -> None:
@@ -2074,14 +2063,11 @@ def test_a_nested_module_s_package_is_measured_in_it(measure: Measure) -> None:
     assert measure.go_figure("tools", "tools/internal/x") == ("10.0", "")
     module = f"{measure.tree}/tools"
     calls = measure.log("go-dir")
-    same(
-        [
-            f"{module} list -deps",
-            f"{module} test -count=1",
-            f"{module} tool cover",
-        ],
-        [" ".join(c.split(" ")[:3]) for c in calls],
-    )
+    assert [
+        f"{module} list -deps",
+        f"{module} test -count=1",
+        f"{module} tool cover",
+    ] == [" ".join(c.split(" ")[:3]) for c in calls]
     measured = next(c for c in calls if " test -count=1 " in c)
     assert measured.endswith(" ./internal/x"), measured
 
@@ -2130,26 +2116,20 @@ def test_a_rust_measurement_asks_each_tool_once(measure: Measure) -> None:
         f"{gate_cache_key.directory_digest(support.rustc_verbose())}"
     )
     corpus = measure.tree / "fuzz/corpus/parse_marker"
-    same(
-        [
-            (
-                "metadata --no-deps --format-version 1 --locked"
-                " --manifest-path fuzz/Cargo.toml"
-            ),
-            f"fuzz coverage -s none --target-dir {build} parse_marker {corpus}",
-        ],
-        measure.log("cargo"),
-    )
-    same(
-        [
-            (
-                "export -summary-only"
-                " -instr-profile=fuzz/coverage/parse_marker/coverage.profdata"
-                f" {build}/{HOST}/release/parse_marker {measure.tree}/src/lib.rs"
-            )
-        ],
-        measure.log("llvm-cov"),
-    )
+    assert [
+        (
+            "metadata --no-deps --format-version 1 --locked"
+            " --manifest-path fuzz/Cargo.toml"
+        ),
+        f"fuzz coverage -s none --target-dir {build} parse_marker {corpus}",
+    ] == measure.log("cargo")
+    assert [
+        (
+            "export -summary-only"
+            " -instr-profile=fuzz/coverage/parse_marker/coverage.profdata"
+            f" {build}/{HOST}/release/parse_marker {measure.tree}/src/lib.rs"
+        )
+    ] == measure.log("llvm-cov")
 
 
 def test_a_target_s_stale_raw_profiles_are_cleared(measure: Measure) -> None:
@@ -2226,27 +2206,21 @@ def test_a_go_measurement_covers_the_module_s_packages(measure: Measure) -> None
     measure.env["STUB_DEPS_ALSO"] = "example.com/x/internal/load"
     assert measure.go_figure() == ("10.0", "")
     calls = measure.log("go")
-    same(
-        [
-            (
-                "list -deps -f {{if and .Module .Module.Main}}{{.ImportPath}}{{end}}"
-                " ./internal/policy"
-            )
-        ],
-        [c for c in calls if c.startswith("list ")],
-    )
+    assert [c for c in calls if c.startswith("list ")] == [
+        (
+            "list -deps -f {{if and .Module .Module.Main}}{{.ImportPath}}{{end}}"
+            " ./internal/policy"
+        )
+    ]
     measured = next(c for c in calls if c.startswith("test "))
     profile = measured.split("-coverprofile=", 1)[1].split(" ", 1)[0]
-    same(
-        [
-            (
-                "test -count=1 -run ^FuzzLoad$ -coverpkg=example.com/x/internal/policy,"
-                f"example.com/x/internal/load -coverprofile={profile} ./internal/policy"
-            ),
-            f"tool cover -func={profile}",
-        ],
-        [c for c in calls if not c.startswith("list ")],
-    )
+    assert [
+        (
+            "test -count=1 -run ^FuzzLoad$ -coverpkg=example.com/x/internal/policy,"
+            f"example.com/x/internal/load -coverprofile={profile} ./internal/policy"
+        ),
+        f"tool cover -func={profile}",
+    ] == [c for c in calls if not c.startswith("list ")]
     assert profile.endswith("/fuzz-x.out"), profile
 
 
@@ -2340,7 +2314,7 @@ def test_only_a_higher_figure_keeps_a_candidate(
     got, err = rule.select(["10", "10", "12", "12"], files)
     assert got == ("10", "12", 1)
     assert err == "fuzz-x: corpus reaches 10% of the lines it links\n"
-    same(["fuzz/corpus/x/b"], rule.staged())
+    assert rule.staged() == ["fuzz/corpus/x/b"]
     # The corpus is left as found: nothing added stays.
     assert not any((rule.tmp / "corpus").iterdir())
 
@@ -2397,7 +2371,7 @@ def test_each_candidate_that_raises_the_figure_is_kept(rule: Select) -> None:
     files = [rule.candidate(n) for n in ("a", "b", "c")]
     got, _err = rule.select(["10", "11", "12"], files)
     assert got == ("10", "12", 2)
-    same(["fuzz/corpus/x/b", "fuzz/corpus/x/c"], rule.staged())
+    assert rule.staged() == ["fuzz/corpus/x/b", "fuzz/corpus/x/c"]
 
 
 def test_a_corpus_not_yet_made_is_made(rule: Select) -> None:
@@ -2596,7 +2570,7 @@ def test_a_proposal_writes_no_name_outside_its_directory(proposal: Proposal) -> 
     proposal.propose_tree([".", "..", "a", "a\tb"])
     dest = proposal.tmp / "new" / "dest"
     assert proposal.proposed(dest) == (["a"], "")
-    same(["a"], sorted(path.name for path in dest.iterdir()))
+    assert sorted(path.name for path in dest.iterdir()) == ["a"]
     assert (dest / "a").read_text() == "a"
 
 
@@ -2885,10 +2859,10 @@ def test_the_uploads_run_when_the_search_failed() -> None:
         if "upload-artifact" in str(s.get("uses", ""))
         and s.get("name") != "Hand the findings to the report job"
     ]
-    same(
-        [UPLOAD, UPLOAD_SUMMARY],
-        [decoded.as_str(s.get("name"), "name") for s in uploads],
-    )
+    assert [decoded.as_str(s.get("name"), "name") for s in uploads] == [
+        UPLOAD,
+        UPLOAD_SUMMARY,
+    ]
     for upload in uploads:
         assert (
             upload["if"] == "${{ !cancelled() && steps.kept.outputs.staged == 'true' }}"
@@ -2931,7 +2905,7 @@ def test_the_fuzz_matrix_is_the_applies_output() -> None:
     assert not strategy["fail-fast"]
     matrix = decoded.as_object(strategy["matrix"], "matrix")
     keys: list[str] = list(matrix)
-    same(["include"], keys)
+    assert keys == ["include"]
     assert matrix["include"] == "${{ fromJSON(needs.applies.outputs.fuzz-targets) }}"
     assert fuzz["timeout-minutes"] == TIMEOUT_MINUTES
     outputs = decoded.as_object(jobs["applies"]["outputs"], "outputs")
@@ -2970,13 +2944,10 @@ def test_each_target_uploads_its_own_artifact_and_propose_takes_all() -> None:
         decoded.as_str(decoded.as_object(step(n)["with"], "with")["name"], "name")
         for n in (UPLOAD, UPLOAD_SUMMARY)
     ]
-    same(
-        [
-            "fuzz-corpus-candidates-${{ matrix.leg }}",
-            "fuzz-corpus-summary-${{ matrix.leg }}",
-        ],
-        names,
-    )
+    assert names == [
+        "fuzz-corpus-candidates-${{ matrix.leg }}",
+        "fuzz-corpus-summary-${{ matrix.leg }}",
+    ]
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
     downloads = [
         decoded.as_object(s["with"], "with")
@@ -2988,13 +2959,10 @@ def test_each_target_uploads_its_own_artifact_and_propose_takes_all() -> None:
         for d in downloads
     ]
     temp = "${{ runner.temp }}"
-    same(
-        [
-            f"fuzz-corpus-candidates-* {temp}/fuzz-corpus-candidates True",
-            f"fuzz-corpus-summary-* {temp}/fuzz-corpus-summaries True",
-        ],
-        got,
-    )
+    assert [
+        f"fuzz-corpus-candidates-* {temp}/fuzz-corpus-candidates True",
+        f"fuzz-corpus-summary-* {temp}/fuzz-corpus-summaries True",
+    ] == got
     for download in downloads:
         assert "name" not in download
     # propose is one job, never a matrix.
@@ -3052,14 +3020,11 @@ def test_with_nothing_staged_there_is_no_mint_and_no_proposal() -> None:
         for n, s in zip(names, steps, strict=True)
         if s.get("if") == "${{ steps.staged.outputs.staged == 'true' }}"
     ]
-    same(
-        [
-            "Refuse any path outside the two corpus shapes",
-            "Mint the proposal token",
-            "Commit the inputs to fuzz-corpus and open its pull request",
-        ],
-        gated,
-    )
+    assert gated == [
+        "Refuse any path outside the two corpus shapes",
+        "Mint the proposal token",
+        "Commit the inputs to fuzz-corpus and open its pull request",
+    ]
     assert all(names.index(g) > reader for g in gated)
 
 
@@ -3072,7 +3037,7 @@ def test_only_propose_mints_a_token() -> None:
         for s in workflow_yaml.steps(job)
         if "create-github-app-token" in str(s.get("uses", ""))
     )
-    same(["propose"], minting)
+    assert minting == ["propose"]
     text = WORKFLOW.read_text()
     assert text.count("secrets.app-private-key") == 1
     assert "id-token" not in text

@@ -54,11 +54,6 @@ JOB = f"jobs:\n  ci:\n    uses: {CANON}/.github/workflows/ci.yml@{'a' * 40} # v1
 GOOD = TRIGGERS + CONCURRENCY + JOB
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def unedited(files: str) -> list[str]:
     """Build the `edited` message for some callers.
 
@@ -169,8 +164,8 @@ def test_no_workflows_is_skipped_by_name(
         capture_output=True,
         text=True,
     )
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), ["lint:gate-stub: no workflows, skipped"])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == ["lint:gate-stub: no workflows, skipped"]
 
 
 def test_a_conforming_caller_is_ok(
@@ -186,9 +181,9 @@ def test_a_conforming_caller_is_ok(
     lint.enter(monkeypatch)
     status = gate_stub.main([CANON, one, two])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), OK)
-    same(err, "")
+    assert status == 0, err
+    assert out.splitlines() == OK
+    assert err == ""
 
 
 def test_not_a_gate_caller_is_not_held(
@@ -204,8 +199,8 @@ def test_not_a_gate_caller_is_not_held(
     lint.enter(monkeypatch)
     status = gate_stub.main([CANON, *names])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), OK)
+    assert status == 0, err
+    assert out.splitlines() == OK
 
 
 def test_edited_only_in_a_comment_is_red(
@@ -219,9 +214,9 @@ def test_edited_only_in_a_comment_is_red(
     lint.enter(monkeypatch)
     status = gate_stub.main([CANON, rel])
     out, err = capfd.readouterr()
-    same(status, gate_stub.EXIT_RED)
-    same(err.splitlines(), unedited(f" {rel}"))
-    same(out, "")
+    assert status == gate_stub.EXIT_RED
+    assert err.splitlines() == unedited(f" {rel}")
+    assert out == ""
 
 
 def test_an_unindented_merge_group_is_red(
@@ -232,8 +227,8 @@ def test_an_unindented_merge_group_is_red(
     lint.enter(monkeypatch)
     status = gate_stub.main([CANON, rel])
     _out, err = capfd.readouterr()
-    same(status, gate_stub.EXIT_RED)
-    same(err.splitlines(), unqueued(f" {rel}"))
+    assert status == gate_stub.EXIT_RED
+    assert err.splitlines() == unqueued(f" {rel}")
 
 
 def test_all_three_unmet_name_every_caller(
@@ -247,10 +242,10 @@ def test_all_three_unmet_name_every_caller(
     lint.enter(monkeypatch)
     status = gate_stub.main([CANON, local, clean, bare])
     _out, err = capfd.readouterr()
-    same(status, gate_stub.EXIT_RED)
+    assert status == gate_stub.EXIT_RED
     files = f" {local} {bare}"
     expected = [*unedited(files), *unqueued(files), *ungrouped(files)]
-    same(err.splitlines(), expected)
+    assert err.splitlines() == expected
 
 
 @pytest.mark.parametrize(
@@ -277,8 +272,8 @@ def test_a_cancel_line_compares_without_its_comment(
     lint.enter(monkeypatch)
     status = gate_stub.main([CANON, rel])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), OK)
+    assert status == 0, err
+    assert out.splitlines() == OK
 
 
 @pytest.mark.parametrize(
@@ -312,9 +307,9 @@ def test_each_concurrency_line_is_held_alone(
     lint.enter(monkeypatch)
     status = gate_stub.main([CANON, rel])
     out, err = capfd.readouterr()
-    same(status, gate_stub.EXIT_RED)
-    same(err.splitlines(), ungrouped(f" {rel}"))
-    same(out, "")
+    assert status == gate_stub.EXIT_RED
+    assert err.splitlines() == ungrouped(f" {rel}")
+    assert out == ""
 
 
 def test_a_caller_after_one_that_is_not_is_held(
@@ -326,9 +321,9 @@ def test_a_caller_after_one_that_is_not_is_held(
     lint.enter(monkeypatch)
     status = gate_stub.main([CANON, other, bare])
     _out, err = capfd.readouterr()
-    same(status, gate_stub.EXIT_RED)
+    assert status == gate_stub.EXIT_RED
     files = f" {bare}"
-    same(err.splitlines(), [*unedited(files), *unqueued(files), *ungrouped(files)])
+    assert err.splitlines() == [*unedited(files), *unqueued(files), *ungrouped(files)]
 
 
 def test_not_utf8_is_an_error(
@@ -339,7 +334,7 @@ def test_not_utf8_is_an_error(
     lint.enter(monkeypatch)
     status = gate_stub.main([CANON, rel])
     _out, err = capfd.readouterr()
-    same(status, gate_stub.EXIT_ERROR)
+    assert status == gate_stub.EXIT_ERROR
     assert err.startswith(f"lint:gate-stub: {rel}: cannot be read as UTF-8:"), err
 
 
@@ -351,7 +346,7 @@ def test_missing_file_is_an_error(
     lint.enter(monkeypatch)
     status = gate_stub.main([CANON, rel])
     _out, err = capfd.readouterr()
-    same(status, gate_stub.EXIT_ERROR)
+    assert status == gate_stub.EXIT_ERROR
     assert err.startswith(f"lint:gate-stub: {rel}: cannot be read as UTF-8:"), err
 
 
@@ -402,19 +397,16 @@ def test_help_names_the_command_and_what_it_does(
     monkeypatch.setenv("COLUMNS", "200")
     with pytest.raises(SystemExit) as ended:
         gate_stub.main(["--help"])
-    same(ended.value.code, 0)
-    same(
-        capfd.readouterr(),
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
         (
-            (
-                "usage: belt gate-stub [-h] OWNER/REPO WORKFLOW [WORKFLOW ...]\n\n"
-                "Judge every gate caller named\n\n"
-                "positional arguments:\n"
-                "  OWNER/REPO\n"
-                "  WORKFLOW\n\n"
-                "options:\n"
-                "  -h, --help  show this help message and exit\n"
-            ),
-            "",
+            "usage: belt gate-stub [-h] OWNER/REPO WORKFLOW [WORKFLOW ...]\n\n"
+            "Judge every gate caller named\n\n"
+            "positional arguments:\n"
+            "  OWNER/REPO\n"
+            "  WORKFLOW\n\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
         ),
+        "",
     )

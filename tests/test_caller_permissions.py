@@ -83,11 +83,6 @@ FIX = [
 ]
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 class Planted:
     """A planted git tree, and a stub stele first on PATH."""
 
@@ -219,27 +214,27 @@ SKIPPED = ["lint:caller-permissions: no workflows, skipped"]
 def test_no_workflows_is_skipped_by_name(planted: Planted) -> None:
     """No tracked workflow: the task says it skipped, stele never runs."""
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), SKIPPED)
-    same(planted.logged(), [])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == SKIPPED
+    assert planted.logged() == []
 
 
 def test_an_untracked_workflow_is_no_workflow(planted: Planted) -> None:
     """A workflow git does not track: still skipped."""
     planted.plant("ci.yml", track=False)
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), SKIPPED)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == SKIPPED
 
 
 def test_a_pass_through_the_task(planted: Planted) -> None:
     """A tracked workflow: the body calls stele on the canon tree, PASS."""
     planted.plant("ci.yml")
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), ["lint:caller-permissions: stele: PASS"])
-    same(done.stderr.splitlines(), ["stub stele: walking"])
-    same(planted.logged(), [CALL])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == ["lint:caller-permissions: stele: PASS"]
+    assert done.stderr.splitlines() == ["stub stele: walking"]
+    assert planted.logged() == [CALL]
 
 
 def test_stele_missing_is_red(
@@ -251,11 +246,11 @@ def test_stele_missing_is_red(
     planted.enter(monkeypatch)
     status = caller_permissions.main([CANON, rel])
     out, err = capfd.readouterr()
-    same(status, caller_permissions.EXIT_RED)
-    same(out, "")
+    assert status == caller_permissions.EXIT_RED
+    assert out == ""
     expected = ["lint:caller-permissions: stele missing from the belt"]
-    same(err.splitlines(), expected)
-    same(planted.logged(), [])
+    assert err.splitlines() == expected
+    assert planted.logged() == []
 
 
 def test_a_short_grant_is_red_with_the_fix(
@@ -267,8 +262,8 @@ def test_a_short_grant_is_red_with_the_fix(
     planted.enter(monkeypatch)
     status = caller_permissions.main([CANON, rel])
     out, err = capfd.readouterr()
-    same(status, caller_permissions.EXIT_RED)
-    same(out.splitlines(), ["lint:caller-permissions: stele: FAIL"])
+    assert status == caller_permissions.EXIT_RED
+    assert out.splitlines() == ["lint:caller-permissions: stele: FAIL"]
     expected = [
         "stub stele: walking",
         "lint:caller-permissions: .github/workflows/release.yml: caller-grant",
@@ -276,8 +271,8 @@ def test_a_short_grant_is_red_with_the_fix(
         "  actual: absent",
         *FIX,
     ]
-    same(err.splitlines(), expected)
-    same(planted.logged(), [CALL])
+    assert err.splitlines() == expected
+    assert planted.logged() == [CALL]
 
 
 def test_a_pass_is_quiet(
@@ -288,8 +283,8 @@ def test_a_pass_is_quiet(
     planted.enter(monkeypatch)
     status = caller_permissions.main([CANON, rel])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ["lint:caller-permissions: stele: PASS"])
+    assert status == 0, err
+    assert out.splitlines() == ["lint:caller-permissions: stele: PASS"]
 
 
 def test_every_workflow_named_is_taken(
@@ -300,9 +295,9 @@ def test_every_workflow_named_is_taken(
     planted.enter(monkeypatch)
     status = caller_permissions.main([CANON, first, second])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ["lint:caller-permissions: stele: PASS"])
-    same(planted.logged(), [CALL])
+    assert status == 0, err
+    assert out.splitlines() == ["lint:caller-permissions: stele: PASS"]
+    assert planted.logged() == [CALL]
 
 
 def test_help_says_what_it_judges(capfd: pytest.CaptureFixture[str]) -> None:
@@ -346,4 +341,4 @@ def test_a_bad_call_is_a_usage_error(
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt caller-permissions "), err
     assert err.splitlines()[-1] == f"belt caller-permissions: error: {error}"
-    same(planted.logged(), [])
+    assert planted.logged() == []

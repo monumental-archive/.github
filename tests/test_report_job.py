@@ -40,11 +40,6 @@ HELPER = ".github/actions/standing-issue"
 Mapping = dict[str, object]
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def helper(step: Mapping) -> bool:
     """Say whether a step is the standing-issue action, by `$/` or a pin.
 
@@ -221,7 +216,7 @@ jobs:
 # The canon's own tree.
 def test_every_scheduled_workflow_reports() -> None:
     """Every workflow the set computes ends with `report`; every stub grants."""
-    same(problems(CANON), [])
+    assert problems(CANON) == []
 
 
 def test_the_set_is_not_empty() -> None:
@@ -253,21 +248,18 @@ def plant(report: str) -> list[str]:
 
 def test_as_built_passes() -> None:
     """A report needing both jobs passes."""
-    same(plant(REPORT.format(needs="      - one\n      - two")), [])
+    assert plant(REPORT.format(needs="      - one\n      - two")) == []
 
 
 def test_no_report_job() -> None:
     """A scheduled workflow with no report job is red by name."""
-    same(
-        plant(""),
-        ["planted.yml: the last job is not `report` (it is ['two'])"],
-    )
+    assert plant("") == ["planted.yml: the last job is not `report` (it is ['two'])"]
 
 
 def test_needs_misses_a_job() -> None:
     """A report whose needs: misses a job names the job."""
     found = plant(REPORT.format(needs="      - one"))
-    same(found, ["planted.yml: report's needs: misses two"])
+    assert found == ["planted.yml: report's needs: misses two"]
 
 
 def test_cancelled_run_reaches_the_helper() -> None:
@@ -276,10 +268,7 @@ def test_cancelled_run_reaches_the_helper() -> None:
         "      - if: ${{ !cancelled() }}\n        uses", "      - uses"
     )
     found = plant(report)
-    same(
-        found,
-        [f"planted.yml: report's {HELPER} step is not if: {NOT_CANCELLED}"],
-    )
+    assert found == [f"planted.yml: report's {HELPER} step is not if: {NOT_CANCELLED}"]
 
 
 def test_stub_without_grants() -> None:
@@ -296,10 +285,7 @@ def test_stub_without_grants() -> None:
             "jobs:\n  call:\n    uses: ./.github/workflows/callee.yml\n"
         )
         (root / WORKFLOWS / "stub.yml").write_text(stub)
-        same(
-            problems(root),
-            [
-                "stub.yml: call does not grant issues: write",
-                "stub.yml: call does not grant actions: read",
-            ],
-        )
+        assert problems(root) == [
+            "stub.yml: call does not grant issues: write",
+            "stub.yml: call does not grant actions: read",
+        ]

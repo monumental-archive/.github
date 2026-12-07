@@ -43,11 +43,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def sha(data: bytes) -> str:
     """Hash bytes the way the manifest records them.
 
@@ -177,7 +172,7 @@ def test_no_vendor_directory_skips_clean(
 ) -> None:
     """A linter that cannot skip cannot be universal."""
     tree.plant({"README.md": "ours\n"})
-    same(lint(capfd), (0, SKIPPED, []))
+    assert lint(capfd) == (0, SKIPPED, [])
 
 
 def test_an_untracked_vendor_tree_skips_clean(
@@ -187,7 +182,7 @@ def test_an_untracked_vendor_tree_skips_clean(
     tree.plant({"README.md": "ours\n"})
     (tree.root / "vendor").mkdir()
     (tree.root / "vendor" / "stray.md").write_text("untracked\n")
-    same(lint(capfd), (0, SKIPPED, []))
+    assert lint(capfd) == (0, SKIPPED, [])
 
 
 def test_a_correct_tree_passes_and_counts(
@@ -195,21 +190,18 @@ def test_a_correct_tree_passes_and_counts(
 ) -> None:
     """Two files listed and matching; the manifest is not counted."""
     tree.plant(skill_tree())
-    same(lint(capfd), (0, [f"{TASK}: 2 files verified against 1 manifests"], []))
+    assert lint(capfd) == (0, [f"{TASK}: 2 files verified against 1 manifests"], [])
 
 
 def test_an_unlisted_file_reds(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """Every file is covered, not only `.md` — the old check's gap."""
     tree.plant(skill_tree({"vendor/atlas/extra/run.sh": b"#!/bin/sh\n"}))
-    same(
-        lint(capfd),
-        (
-            1,
-            [],
-            red(
-                f"vendor/atlas/extra/run.sh is tracked but not listed in {MANIFEST}",
-                verified=2,
-            ),
+    assert lint(capfd) == (
+        1,
+        [],
+        red(
+            f"vendor/atlas/extra/run.sh is tracked but not listed in {MANIFEST}",
+            verified=2,
         ),
     )
 
@@ -219,15 +211,12 @@ def test_a_listed_file_that_is_not_tracked_reds(
 ) -> None:
     """Listed and not tracked: the manifest describes a tree that is not here."""
     tree.plant(skill_tree({"vendor/atlas/references/lint.md": None}))
-    same(
-        lint(capfd),
-        (
-            1,
-            [],
-            red(
-                "vendor/atlas/references/lint.md is listed in "
-                f"{MANIFEST} but not tracked under it"
-            ),
+    assert lint(capfd) == (
+        1,
+        [],
+        red(
+            "vendor/atlas/references/lint.md is listed in "
+            f"{MANIFEST} but not tracked under it"
         ),
     )
 
@@ -238,28 +227,22 @@ def test_a_tracked_file_absent_from_the_working_tree_reds(
     """Tracked, then deleted: there are no bytes to hash."""
     tree.plant(skill_tree())
     (tree.root / "vendor/atlas/SKILL.md").unlink()
-    same(
-        lint(capfd),
-        (
-            1,
-            [],
-            red("vendor/atlas/SKILL.md is tracked but absent from the working tree"),
-        ),
+    assert lint(capfd) == (
+        1,
+        [],
+        red("vendor/atlas/SKILL.md is tracked but absent from the working tree"),
     )
 
 
 def test_a_drifted_file_reds(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """Edited in place: the bytes are no longer the pinned commit's."""
     tree.plant(skill_tree({"vendor/atlas/SKILL.md": b"# edited\n"}))
-    same(
-        lint(capfd),
-        (
-            1,
-            [],
-            red(
-                f"vendor/atlas/SKILL.md does not match its sha256 in {MANIFEST} "
-                "(edited in place, or re-fetched without updating the manifest)"
-            ),
+    assert lint(capfd) == (
+        1,
+        [],
+        red(
+            f"vendor/atlas/SKILL.md does not match its sha256 in {MANIFEST} "
+            "(edited in place, or re-fetched without updating the manifest)"
         ),
     )
 
@@ -278,16 +261,13 @@ def test_a_commit_that_moves_reds(
 ) -> None:
     """Anything but 40 lowercase hex can come to name another commit."""
     tree.plant(skill_tree({MANIFEST: manifest(PINNED, commit=commit)}))
-    same(
-        lint(capfd),
-        (
-            1,
-            [],
-            red(
-                f"{MANIFEST} pins commit '{commit}' — a full 40-character commit "
-                "SHA is required; a branch, a tag or a short SHA moves",
-                verified=2,
-            ),
+    assert lint(capfd) == (
+        1,
+        [],
+        red(
+            f"{MANIFEST} pins commit '{commit}' — a full 40-character commit "
+            "SHA is required; a branch, a tag or a short SHA moves",
+            verified=2,
         ),
     )
 
@@ -298,9 +278,10 @@ def test_a_missing_key_reds(
 ) -> None:
     """repo, commit and upstream_path are each required."""
     tree.plant(skill_tree({MANIFEST: manifest(PINNED, drop=key)}))
-    same(
-        lint(capfd),
-        (1, [], red(f"{MANIFEST} is missing required key '{key}'", verified=2)),
+    assert lint(capfd) == (
+        1,
+        [],
+        red(f"{MANIFEST} is missing required key '{key}'", verified=2),
     )
 
 
@@ -310,17 +291,14 @@ def test_an_empty_head_reds_on_every_key_in_order(
     """Empty values are missing; each key is its own red, repo first."""
     text = 'repo = ""\nupstream_path = ""\n'
     tree.plant({MANIFEST: text})
-    same(
-        lint(capfd),
-        (
-            1,
-            [],
-            red(
-                f"{MANIFEST} is missing required key 'repo'",
-                f"{MANIFEST} is missing required key 'upstream_path'",
-                f"{MANIFEST} is missing required key 'commit'",
-                verified=0,
-            ),
+    assert lint(capfd) == (
+        1,
+        [],
+        red(
+            f"{MANIFEST} is missing required key 'repo'",
+            f"{MANIFEST} is missing required key 'upstream_path'",
+            f"{MANIFEST} is missing required key 'commit'",
+            verified=0,
         ),
     )
 
@@ -330,17 +308,14 @@ def test_a_missing_manifest_reds(tree: Tree, capfd: pytest.CaptureFixture[str]) 
     tree.plant(skill_tree({MANIFEST: None}))
     gone = "has no PINNED.toml in its directory or any ancestor under vendor/"
     why = "vendored text must be pinned to an upstream commit"
-    same(
-        lint(capfd),
-        (
-            1,
-            [],
-            red(
-                f"vendor/atlas/SKILL.md {gone} — {why}",
-                f"vendor/atlas/references/lint.md {gone} — {why}",
-                verified=0,
-                manifests=0,
-            ),
+    assert lint(capfd) == (
+        1,
+        [],
+        red(
+            f"vendor/atlas/SKILL.md {gone} — {why}",
+            f"vendor/atlas/references/lint.md {gone} — {why}",
+            verified=0,
+            manifests=0,
         ),
     )
 
@@ -353,15 +328,12 @@ def test_a_files_value_that_is_not_a_sha256_reds(
         f'"SKILL.md" = "{sha(SKILL)}"', '"SKILL.md" = "not-a-sha"'
     )
     tree.plant(skill_tree({MANIFEST: bad}))
-    same(
-        lint(capfd),
-        (
-            1,
-            [],
-            red(
-                f'{MANIFEST} lists "SKILL.md", which is not a "<path>" = '
-                '"<sha256>" entry (64 lowercase hex characters)'
-            ),
+    assert lint(capfd) == (
+        1,
+        [],
+        red(
+            f'{MANIFEST} lists "SKILL.md", which is not a "<path>" = '
+            '"<sha256>" entry (64 lowercase hex characters)'
         ),
     )
 
@@ -398,9 +370,10 @@ def test_a_manifest_decoded_refuses_reds_with_its_fault(
 ) -> None:
     """The one TOML reader's refusal, named by the manifest; nothing verified."""
     tree.plant(skill_tree({MANIFEST: text}))
-    same(
-        lint(capfd),
-        (1, [], red(f"{MANIFEST} cannot be read: {fault}", verified=0)),
+    assert lint(capfd) == (
+        1,
+        [],
+        red(f"{MANIFEST} cannot be read: {fault}", verified=0),
     )
 
 
@@ -411,7 +384,7 @@ def test_a_manifest_absent_from_the_working_tree_reds(
     tree.plant(skill_tree())
     (tree.root / MANIFEST).unlink()
     status, out, err = lint(capfd)
-    same((status, out, err[1:]), (1, [], red("", verified=0)[1:]))
+    assert (status, out, err[1:]) == (1, [], red("", verified=0)[1:])
     assert err[0].startswith(f"{TASK}: {MANIFEST} cannot be read: "), err
 
 
@@ -422,9 +395,10 @@ def test_a_key_that_is_not_a_string_is_missing(
     """A number where a string belongs is no value at all."""
     text = manifest(PINNED, drop=key).replace("[files]", f"{key} = 1\n[files]")
     tree.plant(skill_tree({MANIFEST: text}))
-    same(
-        lint(capfd),
-        (1, [], red(f"{MANIFEST} is missing required key '{key}'", verified=2)),
+    assert lint(capfd) == (
+        1,
+        [],
+        red(f"{MANIFEST} is missing required key '{key}'", verified=2),
     )
 
 
@@ -437,7 +411,7 @@ def test_a_manifest_without_a_trailing_newline_reads_its_last_line(
         f'[files]\n"SKILL.md" = "{sha(SKILL)}"'
     )
     tree.plant({MANIFEST: text, "vendor/atlas/SKILL.md": SKILL})
-    same(lint(capfd), (0, [f"{TASK}: 1 files verified against 1 manifests"], []))
+    assert lint(capfd) == (0, [f"{TASK}: 1 files verified against 1 manifests"], [])
 
 
 def test_the_nearest_manifest_covers_and_an_ancestor_one_reaches_down(
@@ -456,7 +430,7 @@ def test_the_nearest_manifest_covers_and_an_ancestor_one_reaches_down(
             "vendor/atlas/b/x.md": SKILL,
         })
     )
-    same(lint(capfd), (0, [f"{TASK}: 5 files verified against 2 manifests"], []))
+    assert lint(capfd) == (0, [f"{TASK}: 5 files verified against 2 manifests"], [])
 
 
 def test_a_nested_vendor_directory_is_bounded_by_its_own_root(
@@ -467,18 +441,15 @@ def test_a_nested_vendor_directory_is_bounded_by_its_own_root(
         "web/PINNED.toml": manifest({"vendor/lib.js": SKILL}),
         "web/vendor/lib.js": SKILL,
     })
-    same(
-        lint(capfd),
-        (
-            1,
-            [],
-            red(
-                "web/vendor/lib.js has no PINNED.toml in its directory or any "
-                "ancestor under web/vendor/ — vendored text must be pinned to "
-                "an upstream commit",
-                verified=0,
-                manifests=0,
-            ),
+    assert lint(capfd) == (
+        1,
+        [],
+        red(
+            "web/vendor/lib.js has no PINNED.toml in its directory or any "
+            "ancestor under web/vendor/ — vendored text must be pinned to "
+            "an upstream commit",
+            verified=0,
+            manifests=0,
         ),
     )
 
@@ -491,7 +462,7 @@ def test_a_vendor_directory_inside_one_is_covered_from_the_outer_root(
         "vendor/PINNED.toml": manifest({"lib/vendor/x.md": SKILL}),
         "vendor/lib/vendor/x.md": SKILL,
     })
-    same(lint(capfd), (0, [f"{TASK}: 1 files verified against 1 manifests"], []))
+    assert lint(capfd) == (0, [f"{TASK}: 1 files verified against 1 manifests"], [])
 
 
 def test_help_names_the_command_and_what_it_checks(
@@ -504,22 +475,19 @@ def test_help_names_the_command_and_what_it_checks(
     with pytest.raises(SystemExit) as ended:
         vendored.main(["--help"])
     out, err = capfd.readouterr()
-    same((ended.value.code, err), (0, ""))
-    same(
-        out.splitlines()[:3],
-        [
-            "usage: belt vendored [-h]",
-            "",
-            "Every tracked file under vendor/ matches its PINNED.toml",
-        ],
-    )
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt vendored [-h]",
+        "",
+        "Every tracked file under vendor/ matches its PINNED.toml",
+    ]
 
 
 def test_vendored_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> None:
     """An argument: argparse's usage error."""
     with pytest.raises(SystemExit) as raised:
         vendored.main(["vendor"])
-    same(raised.value.code, support.USAGE)
+    assert raised.value.code == support.USAGE
     _, err = capfd.readouterr()
     assert "unrecognized arguments: vendor" in err, err
 
@@ -562,5 +530,5 @@ def test_the_task_file_runs_the_lint(
         capture_output=True,
         text=True,
     )
-    same(done.returncode, status, done.stderr)
-    same((done.stdout.splitlines(), done.stderr.splitlines()), (out, err))
+    assert done.returncode == status, done.stderr
+    assert (done.stdout.splitlines(), done.stderr.splitlines()) == (out, err)

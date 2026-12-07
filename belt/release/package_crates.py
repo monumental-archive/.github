@@ -89,7 +89,7 @@ def published() -> list[tuple[str, str]]:
         (name, version) per member, in cargo metadata's order.
 
     """
-    return crates_io_members.members(cargo_workspace.workspace("cargo"))
+    return crates_io_members.members(cargo_workspace.workspace())
 
 
 def package(flags: str) -> list[str]:

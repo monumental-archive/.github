@@ -115,11 +115,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def spoke(task: str) -> list[str]:
     """Say what a red task's finding prints.
 
@@ -241,9 +236,9 @@ def test_the_task_runs_the_command(
         capture_output=True,
         text=True,
     )
-    same(done.returncode, 0, done.stdout + done.stderr)
-    same(done.stdout.splitlines()[-1], GREEN)
-    same(planted.ran(), [*FIXERS, *GATES])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.splitlines()[-1] == GREEN
+    assert planted.ran() == [*FIXERS, *GATES]
 
 
 def test_each_stub_lands_at_its_path(
@@ -253,7 +248,7 @@ def test_each_stub_lands_at_its_path(
 ) -> None:
     """A new stub lands two directories down, `.stub` stripped; none declined."""
     planted.enter(monkeypatch)
-    same(run(capfd, [])[0], 0)
+    assert run(capfd, [])[0] == 0
     listed = planted.logged()[0]["tracked"]
     assert decoded.is_strings(listed)
     assert "docs/guides/new-guide.md" in listed
@@ -270,24 +265,24 @@ def test_the_green_run_reports_and_pins_the_belt(
     """All green: the report, every task once, this commit's belt pinned."""
     planted.enter(monkeypatch)
     status, out, err = run(capfd, [])
-    same(status, 0, err)
+    assert status == 0, err
     report = [ASSEMBLED, *DECLINED, *scaffold_assembly.REPORT.splitlines(), GREEN]
-    same(out.splitlines(), report)
-    same(err, "", "mise's own words on a listing are not the run's")
-    same(planted.ran(), [*FIXERS, *GATES])
+    assert out.splitlines() == report
+    assert err == "", "mise's own words on a listing are not the run's"
+    assert planted.ran() == [*FIXERS, *GATES]
     belt = str(planted.tree / "mise/config.toml")
     first = planted.logged()[0]
-    same(first["belt"], belt)
+    assert first["belt"] == belt
     trusted = first["trusted"]
     cwd = first["cwd"]
     assert isinstance(trusted, str)
     assert isinstance(cwd, str)
-    same(Path(trusted).resolve(), Path(cwd))
+    assert Path(trusted).resolve() == Path(cwd)
     assert not Path(trusted).exists(), "the scratch tree outlives the run"
-    same(planted.listed(), [{"cwd": cwd, "belt": belt}])
-    same(first["branch"], "main")
+    assert planted.listed() == [{"cwd": cwd, "belt": belt}]
+    assert first["branch"] == "main"
     probe = f"{scaffold_assembly.NAME} <{scaffold_assembly.EMAIL}>"
-    same(first["author"], f"{probe}, {probe}")
+    assert first["author"] == f"{probe}, {probe}"
     assert first["node_modules"] is True
 
 
@@ -311,14 +306,14 @@ def test_the_probe_files_are_tracked(
         "src/mts/index.mts": scaffold_assembly.INDEX,
     }
     planted.enter(monkeypatch, STUB_PROBE=" ".join(probe))
-    same(run(capfd, [])[0], 0)
+    assert run(capfd, [])[0] == 0
     first = planted.logged()[0]
     listed = first["tracked"]
     assert decoded.is_strings(listed)
     assert set(probe) <= set(listed)
     stubs = tracked.tracked("scaffold/", root=planted.tree)
-    same(len(listed), len(probe) + len(stubs) - len(DECLINED))
-    same(first["probe"], dict[str, object](probe))
+    assert len(listed) == len(probe) + len(stubs) - len(DECLINED)
+    assert first["probe"] == dict[str, object](probe)
 
 
 def test_an_inherited_git_dir_is_scrubbed(
@@ -332,8 +327,8 @@ def test_an_inherited_git_dir_is_scrubbed(
         GIT_DIR=str(planted.tree / ".git"),
         GIT_WORK_TREE=str(planted.tree),
     )
-    same(run(capfd, [])[0], 0)
-    same(planted.logged()[0]["git_dir"], None)
+    assert run(capfd, [])[0] == 0
+    assert planted.logged()[0]["git_dir"] is None
     listed = planted.logged()[0]["tracked"]
     assert decoded.is_strings(listed)
     assert "package.json" in listed
@@ -343,7 +338,7 @@ def test_an_inherited_git_dir_is_scrubbed(
         env=support.environment(),
         capture_output=True,
     )
-    same(head.returncode, 1)
+    assert head.returncode == 1
 
 
 def test_the_task_skips_with_no_tracked_scaffold(
@@ -367,7 +362,7 @@ def test_the_task_skips_with_no_tracked_scaffold(
         capture_output=True,
         text=True,
     )
-    same((done.returncode, done.stdout, done.stderr), (0, f"{SKIPPED}\n", ""))
+    assert (done.returncode, done.stdout, done.stderr) == (0, f"{SKIPPED}\n", "")
 
 
 def test_an_unreadable_stub_is_red(
@@ -379,11 +374,11 @@ def test_an_unreadable_stub_is_red(
     (planted.tree / "scaffold/deny.toml").unlink()
     planted.enter(monkeypatch)
     status, out, err = run(capfd, [])
-    same((status, out), (scaffold_assembly.EXIT_RED, ""))
-    same(
-        err.splitlines(), [f"{TASK}: scaffold/deny.toml is tracked but unreadable here"]
-    )
-    same(planted.ran(), [])
+    assert (status, out) == (scaffold_assembly.EXIT_RED, "")
+    assert err.splitlines() == [
+        f"{TASK}: scaffold/deny.toml is tracked but unreadable here"
+    ]
+    assert planted.ran() == []
 
 
 def test_a_failed_commit_is_red(
@@ -397,9 +392,11 @@ def test_a_failed_commit_is_red(
     git.chmod(0o755)
     planted.enter(monkeypatch)
     status, out, err = run(capfd, [])
-    same((status, out), (scaffold_assembly.EXIT_RED, ""))
-    same(err.splitlines(), [f"{TASK}: the scratch repository could not be committed"])
-    same(planted.ran(), [])
+    assert (status, out) == (scaffold_assembly.EXIT_RED, "")
+    assert err.splitlines() == [
+        f"{TASK}: the scratch repository could not be committed"
+    ]
+    assert planted.ran() == []
 
 
 def test_a_mise_that_cannot_list_is_red_by_its_words(
@@ -410,13 +407,14 @@ def test_a_mise_that_cannot_list_is_red_by_its_words(
     """A mise that cannot list tasks is red in its words, not "no fixer"."""
     planted.enter(monkeypatch, STUB_LS_RC="3", STUB_TASKS=" ".join(FIXERS))
     status, out, err = run(capfd, [])
-    same(status, scaffold_assembly.EXIT_RED)
-    same(out.splitlines()[0], ASSEMBLED)
-    same(
-        err.splitlines()[-1],
-        f"{TASK}: 'mise tasks ls --hidden --json' failed (exit 3): stub mise: listing",
+    assert status == scaffold_assembly.EXIT_RED
+    assert out.splitlines()[0] == ASSEMBLED
+    assert (
+        err.splitlines()[-1]
+        == f"{TASK}: 'mise tasks ls --hidden --json' failed (exit 3):"
+        " stub mise: listing"
     )
-    same(planted.ran(), [])
+    assert planted.ran() == []
 
 
 def test_no_fixer_is_red(
@@ -427,13 +425,13 @@ def test_no_fixer_is_red(
     """No fix:* task to run: a run that checked nothing is red."""
     planted.enter(monkeypatch, STUB_TASKS=" ".join(GATES))
     status, out, err = run(capfd, [])
-    same(status, scaffold_assembly.EXIT_RED)
-    same(out.splitlines()[0], ASSEMBLED)
-    same(
-        err.splitlines()[-1],
-        f"{TASK}: the belt named no fix:* tasks inside the assembled repo",
+    assert status == scaffold_assembly.EXIT_RED
+    assert out.splitlines()[0] == ASSEMBLED
+    assert (
+        err.splitlines()[-1]
+        == f"{TASK}: the belt named no fix:* tasks inside the assembled repo"
     )
-    same(planted.ran(), [])
+    assert planted.ran() == []
 
 
 def test_no_gate_task_is_red(
@@ -444,12 +442,12 @@ def test_no_gate_task_is_red(
     """Fixers but no lint:* task: red after the fixers ran."""
     planted.enter(monkeypatch, STUB_TASKS=" ".join(FIXERS))
     status, _, err = run(capfd, [])
-    same(status, scaffold_assembly.EXIT_RED)
-    same(
-        err.splitlines()[-1],
-        f"{TASK}: the belt named no lint:* tasks inside the assembled repo",
+    assert status == scaffold_assembly.EXIT_RED
+    assert (
+        err.splitlines()[-1]
+        == f"{TASK}: the belt named no lint:* tasks inside the assembled repo"
     )
-    same(planted.ran(), FIXERS)
+    assert planted.ran() == FIXERS
 
 
 def test_a_red_fixer_stops_before_the_gate(
@@ -460,14 +458,14 @@ def test_a_red_fixer_stops_before_the_gate(
     """A fixer speaks: every fixer still runs, its last lines, no gate task."""
     planted.enter(monkeypatch, STUB_RED="fix:one")
     status, out, err = run(capfd, [])
-    same(status, scaffold_assembly.EXIT_RED)
+    assert status == scaffold_assembly.EXIT_RED
     assert GREEN not in out
     expected = [
         *spoke("fix:one"),
         f"{TASK}: a fixer failed on a repository built from scaffold/",
     ]
-    same(err.splitlines(), expected)
-    same(planted.ran(), FIXERS)
+    assert err.splitlines() == expected
+    assert planted.ran() == FIXERS
 
 
 def test_a_red_gate_names_every_task_that_spoke(
@@ -478,7 +476,7 @@ def test_a_red_gate_names_every_task_that_spoke(
     """Two gate tasks speak: both are named, then the gate's red."""
     planted.enter(monkeypatch, STUB_RED=" ".join(GATES))
     status, out, err = run(capfd, [])
-    same(status, scaffold_assembly.EXIT_RED)
+    assert status == scaffold_assembly.EXIT_RED
     assert GREEN not in out
     expected = [
         *spoke("lint:one"),
@@ -490,8 +488,8 @@ def test_a_red_gate_names_every_task_that_spoke(
         ),
         "  is judging a stub; read what it said before changing anything",
     ]
-    same(err.splitlines(), expected)
-    same(planted.ran(), [*FIXERS, *GATES])
+    assert err.splitlines() == expected
+    assert planted.ran() == [*FIXERS, *GATES]
 
 
 def test_an_argument_is_a_usage_error(
@@ -504,12 +502,12 @@ def test_an_argument_is_a_usage_error(
     with pytest.raises(SystemExit) as ended:
         scaffold_assembly.main(["extra"])
     out, err = capfd.readouterr()
-    same((ended.value.code, out), (2, ""))
-    same(
-        err.splitlines()[-1],
-        "belt scaffold-assembly: error: unrecognized arguments: extra",
+    assert (ended.value.code, out) == (2, "")
+    assert (
+        err.splitlines()[-1]
+        == "belt scaffold-assembly: error: unrecognized arguments: extra"
     )
-    same(planted.ran(), [])
+    assert planted.ran() == []
 
 
 def test_help_names_the_command_and_what_it_does(
@@ -521,15 +519,12 @@ def test_help_names_the_command_and_what_it_does(
     with pytest.raises(SystemExit) as ended:
         scaffold_assembly.main(["--help"])
     out, err = capfd.readouterr()
-    same((ended.value.code, err), (0, ""))
-    same(
-        out.splitlines()[:3],
-        [
-            "usage: belt scaffold-assembly [-h]",
-            "",
-            "A repository built from scaffold/ survives the org's own gate",
-        ],
-    )
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        "usage: belt scaffold-assembly [-h]",
+        "",
+        "A repository built from scaffold/ survives the org's own gate",
+    ]
 
 
 def test_the_report_is_flushed_before_the_tasks_run(
@@ -541,4 +536,4 @@ def test_the_report_is_flushed_before_the_tasks_run(
     assert out.getvalue().startswith(
         f"{TASK}: 3 stub(s) assembled into a scratch repository\n"
     )
-    same(out.at[-1], out.getvalue())
+    assert out.at[-1] == out.getvalue()

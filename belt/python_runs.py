@@ -17,10 +17,9 @@ say so, and only those shapes are read.
   helper starts a tool; a module constant splatted later
   (`[*SHFMT, "-"]`); a list a wrapper runs (`rust_task.run([cargo,
   ...])`). It is also called when its command is a literal tool lookup
-  (`shutil.which("x")`, `support.tool("x")`, or a module function that
-  hands its parameter to `shutil.which`). A module name bound to a
-  string constant reads as that string. A list headed
-  `cargo` whose second element is a literal word also calls
+  (`shutil.which("x")`, `support.tool("x")`). A module name bound to a
+  string constant reads as that string. A list headed `cargo` whose
+  second element is a literal word also calls
   `cargo-<word>`: `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov
   plugin, as gate_tools.py reads `cargo llvm-cov` in shell.
 - A TASK runs when it is a string inside a subprocess call's
@@ -127,34 +126,6 @@ def literal(node: ast.expr | None, names: dict[str, str]) -> str | None:
     return None
 
 
-def finders(tree: ast.Module) -> set[str]:
-    """Name the calls in this helper that find a tool by its command.
-
-    `LOOKUPS`, and each module function whose first parameter it hands
-    to `shutil.which` (gate_cache_key.py's `compiler_identity(command)`).
-
-    Returns:
-        The calls, as `call_names` spells them.
-
-    """
-    qualify = call_names.qualifier(tree)
-    out = set(LOOKUPS)
-    for node in tree.body:
-        if not isinstance(node, ast.FunctionDef) or not node.args.args:
-            continue
-        param = node.args.args[0].arg
-        for call in ast.walk(node):
-            if (
-                isinstance(call, ast.Call)
-                and qualify(call.func) == "shutil.which"
-                and call.args
-                and isinstance(call.args[0], ast.Name)
-                and call.args[0].id == param
-            ):
-                out.add(node.name)
-    return out
-
-
 def calls(tree: ast.Module) -> set[str]:
     """Name the tools a helper calls (see the module docstring).
 
@@ -165,7 +136,6 @@ def calls(tree: ast.Module) -> set[str]:
     """
     qualify = call_names.qualifier(tree)
     names = constants(tree)
-    found = finders(tree)
     out: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
@@ -175,7 +145,7 @@ def calls(tree: ast.Module) -> set[str]:
                 out.add(f"{CARGO}-{sub}")
         elif isinstance(node, ast.Call) and node.args:
             called = qualify(node.func)
-            head = literal(node.args[0], names) if called in found else None
+            head = literal(node.args[0], names) if called in LOOKUPS else None
             if called in SUBPROCESS and head is None:
                 words = (literal(node.args[0], {}) or "").split()
                 head = words[0] if words else None

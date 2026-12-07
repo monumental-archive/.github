@@ -54,11 +54,6 @@ SCRIPT = "#!/usr/bin/env bash\nset -eu\n"
 TRAP = "trap 'rm -f x' EXIT\n"
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def red(*lines: str) -> list[str]:
     """Build the bash 4+ message with some hit lines.
 
@@ -166,8 +161,8 @@ def test_nothing_to_check_is_skipped(planted: Planted) -> None:
     """No workflow or shell file: skipped, by name."""
     planted.plant("README.md", "hi\n")
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), SKIPPED)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == SKIPPED
 
 
 def test_untracked_files_are_never_read(planted: Planted) -> None:
@@ -175,8 +170,8 @@ def test_untracked_files_are_never_read(planted: Planted) -> None:
     planted.plant("a.sh", SCRIPT + "mapfile -t x\n", track=False)
     planted.plant(".github/workflows/ci.yml", "x: ${a,,}\n", track=False)
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), SKIPPED)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == SKIPPED
 
 
 def test_a_clean_tree_is_counted(planted: Planted) -> None:
@@ -185,9 +180,9 @@ def test_a_clean_tree_is_counted(planted: Planted) -> None:
     planted.plant("a.sh", SCRIPT + "echo ok\n")
     planted.plant("mise-tasks/a", SCRIPT + "true\n")
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
+    assert done.returncode == 0, done.stderr
     expected = ["exit-trap: 2 script(s), every EXIT trap guarded", clean(3)]
-    same(done.stdout.splitlines(), expected)
+    assert done.stdout.splitlines() == expected
 
 
 def test_hits_through_the_task(planted: Planted) -> None:
@@ -195,12 +190,12 @@ def test_hits_through_the_task(planted: Planted) -> None:
     planted.plant("b.sh", SCRIPT + "declare -A m\n")
     planted.plant(".github/workflows/ci.yml", "run: echo ${x^^}\n")
     done = planted.task()
-    same(done.returncode, bash_portability.EXIT_RED)
+    assert done.returncode == bash_portability.EXIT_RED
     expected = red(
         "  .github/workflows/ci.yml: 1:run: echo ${x^^}",
         "  b.sh: 2:declare -A m",
     )
-    same(done.stderr.splitlines(), expected)
+    assert done.stderr.splitlines() == expected
 
 
 @pytest.mark.parametrize(
@@ -229,8 +224,8 @@ def test_each_form_is_named(
     planted.enter(monkeypatch)
     status = bash_portability.main(planted.script(SCRIPT + line + "\n"))
     _out, err = capfd.readouterr()
-    same(status, bash_portability.EXIT_RED)
-    same(err.splitlines(), red(f"  a.sh: 2:{line}"))
+    assert status == bash_portability.EXIT_RED
+    assert err.splitlines() == red(f"  a.sh: 2:{line}")
 
 
 def test_near_misses_are_clean(
@@ -253,8 +248,8 @@ def test_near_misses_are_clean(
     planted.enter(monkeypatch)
     status = bash_portability.main(planted.script(text))
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines()[-1], clean(1))
+    assert status == 0, err
+    assert out.splitlines()[-1] == clean(1)
 
 
 def test_comments_are_dropped_before_numbering(
@@ -265,8 +260,8 @@ def test_comments_are_dropped_before_numbering(
     planted.enter(monkeypatch)
     status = bash_portability.main(planted.script(text))
     _out, err = capfd.readouterr()
-    same(status, bash_portability.EXIT_RED)
-    same(err.splitlines(), red("  a.sh: 3:echo ${v^}"))
+    assert status == bash_portability.EXIT_RED
+    assert err.splitlines() == red("  a.sh: 3:echo ${v^}")
 
 
 def test_hits_in_one_file_and_across_files(
@@ -278,9 +273,9 @@ def test_hits_in_one_file_and_across_files(
     planted.enter(monkeypatch)
     status = bash_portability.main(["--workflows", one, "--scripts", two])
     _out, err = capfd.readouterr()
-    same(status, bash_portability.EXIT_RED)
+    assert status == bash_portability.EXIT_RED
     expected = red(f"  {one}: 1:a: ${{x,}}", "3:c: ${y^}", f"  {two}: 2:mapfile x")
-    same(err.splitlines(), expected)
+    assert err.splitlines() == expected
 
 
 def test_a_path_that_is_not_a_file_is_counted_unread(
@@ -296,8 +291,8 @@ def test_a_path_that_is_not_a_file_is_counted_unread(
         "--scripts",
     ])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines()[-1], clean(2))
+    assert status == 0, err
+    assert out.splitlines()[-1] == clean(2)
 
 
 @pytest.mark.parametrize(
@@ -323,8 +318,8 @@ def test_escapes_are_expanded(
     planted.enter(monkeypatch)
     status = bash_portability.main(planted.script(SCRIPT + line + "\n"))
     _out, err = capfd.readouterr()
-    same(status, bash_portability.EXIT_RED)
-    same(err.splitlines(), red(*shown))
+    assert status == bash_portability.EXIT_RED
+    assert err.splitlines() == red(*shown)
 
 
 @pytest.mark.parametrize("stop", ["\\c", "\\0"])
@@ -340,18 +335,18 @@ def test_backslash_c_and_nul_end_the_text(
     planted.enter(monkeypatch)
     status = bash_portability.main(["--workflows", "--scripts", one, two])
     _out, err = capfd.readouterr()
-    same(status, bash_portability.EXIT_RED)
+    assert status == bash_portability.EXIT_RED
     expected = red("  a.sh: 2:echo ${v,,} x")
-    same(err.splitlines(), expected)
+    assert err.splitlines() == expected
 
 
 @pytest.mark.usefixtures("planted")
 def test_the_expansion_by_itself() -> None:
     r"""Octal past a byte wraps, a big \U stays, \e is escape."""
-    same(bash_portability.expand("\\777\\e\\E"), "\udcff\x1b\x1b")
-    same(bash_portability.expand("\\UFFFFFFFF"), "\\UFFFFFFFF")
-    same(bash_portability.expand("\\u"), "\\u")
-    same(bash_portability.expand("\\a\\b\\f\\r\\v"), "\a\b\f\r\v")
+    assert bash_portability.expand("\\777\\e\\E") == "\udcff\x1b\x1b"
+    assert bash_portability.expand("\\UFFFFFFFF") == "\\UFFFFFFFF"
+    assert bash_portability.expand("\\u") == "\\u"
+    assert bash_portability.expand("\\a\\b\\f\\r\\v") == "\a\b\f\r\v"
 
 
 def test_an_unguarded_trap_is_red_alone(
@@ -361,8 +356,8 @@ def test_an_unguarded_trap_is_red_alone(
     planted.enter(monkeypatch)
     status = bash_portability.main(planted.script(SCRIPT + TRAP))
     out, err = capfd.readouterr()
-    same(status, bash_portability.EXIT_RED)
-    same(out, "")
+    assert status == bash_portability.EXIT_RED
+    assert out == ""
     assert HEAD not in err
     assert f"{TASK}: a.sh" in err
 
@@ -374,10 +369,10 @@ def test_both_halves_red(
     planted.enter(monkeypatch)
     status = bash_portability.main(planted.script(SCRIPT + TRAP + "mapfile x\n"))
     _out, err = capfd.readouterr()
-    same(status, bash_portability.EXIT_RED)
+    assert status == bash_portability.EXIT_RED
     head, _, rest = err.partition(HEAD + "\n")
     assert f"{TASK}: a.sh" in head
-    same([HEAD, *rest.splitlines()], red("  a.sh: 3:mapfile x"))
+    assert [HEAD, *rest.splitlines()] == red("  a.sh: 3:mapfile x")
 
 
 def test_a_workflow_not_utf8_is_judged_on_its_bytes(
@@ -388,8 +383,8 @@ def test_a_workflow_not_utf8_is_judged_on_its_bytes(
     planted.enter(monkeypatch)
     status = bash_portability.main(["--workflows", rel, "--scripts"])
     _out, err = capfd.readouterr()
-    same(status, bash_portability.EXIT_RED)
-    same(err.splitlines(), red(f"  {rel}: 2:mapfile x"))
+    assert status == bash_portability.EXIT_RED
+    assert err.splitlines() == red(f"  {rel}: 2:mapfile x")
 
 
 def test_a_script_exit_trap_cannot_read_is_an_error(
@@ -405,7 +400,7 @@ def test_a_script_exit_trap_cannot_read_is_an_error(
         planted.enter(monkeypatch)
         status = bash_portability.main(["--scripts", name])
         _out, err = capfd.readouterr()
-        same(status, bash_portability.EXIT_ERROR)
+        assert status == bash_portability.EXIT_ERROR
         assert err.startswith(said), err
 
 
@@ -428,9 +423,9 @@ def test_a_bad_call_is_a_usage_error(
     with pytest.raises(SystemExit) as ended:
         bash_portability.main(argv)
     _out, err = capfd.readouterr()
-    same(ended.value.code, bash_portability.EXIT_ERROR)
+    assert ended.value.code == bash_portability.EXIT_ERROR
     assert err.startswith("usage: belt bash-portability "), err
-    same(err.splitlines()[-1], f"belt bash-portability: error: {error}")
+    assert err.splitlines()[-1] == f"belt bash-portability: error: {error}"
 
 
 # The expansion's pieces one by one, each failing fast if wrong (#1872).
@@ -454,12 +449,12 @@ def test_a_file_that_cannot_be_read_is_named(tmp_path: Path) -> None:
 )
 def test_the_expansion_of_each_form(text: str, want: str) -> None:
     """Each form expands as bash 5's `printf %b` expands it."""
-    same(bash_portability.expand(text), want)
+    assert bash_portability.expand(text) == want
 
 
 def test_digits_are_read_from_where_they_start() -> None:
     """The run begins at the offset, not at the text's start."""
-    same(bash_portability.digits("xx1019", 2, bash_portability.OCTAL, 3), "101")
+    assert bash_portability.digits("xx1019", 2, bash_portability.OCTAL, 3) == "101"
 
 
 @pytest.mark.parametrize(
@@ -476,7 +471,7 @@ def test_an_escape_ends_after_what_it_read(
     text: str, want: tuple[str, int, bool]
 ) -> None:
     """The expansion and the offset just past the escape."""
-    same(bash_portability.escape(text, 1), want)
+    assert bash_portability.escape(text, 1) == want
 
 
 @pytest.mark.parametrize(
@@ -492,7 +487,7 @@ def test_an_escape_ends_after_what_it_read(
 )
 def test_the_last_line_counts_without_a_newline(text: str, want: str) -> None:
     """Only an empty last line, a final newline's, is dropped."""
-    same(bash_portability.hits("a.sh", text), want)
+    assert bash_portability.hits("a.sh", text) == want
 
 
 def test_a_path_that_is_no_file_does_not_end_the_decoding(
@@ -515,8 +510,8 @@ def test_no_scripts_named_is_none(
     planted.enter(monkeypatch)
     status = bash_portability.main(["--workflows", rel])
     out, err = capfd.readouterr()
-    same((status, err), (0, ""))
-    same(out.splitlines()[-1], clean(1))
+    assert (status, err) == (0, "")
+    assert out.splitlines()[-1] == clean(1)
 
 
 def test_the_help_names_the_command_and_its_lists(
@@ -527,14 +522,13 @@ def test_the_help_names_the_command_and_its_lists(
     with pytest.raises(SystemExit) as ended:
         bash_portability.main(["--help"])
     out, _err = capfd.readouterr()
-    same(ended.value.code, 0)
-    same(
-        out,
+    assert ended.value.code == 0
+    assert out == (
         "usage: belt bash-portability [-h] [--workflows [WORKFLOW ...]]"
         " [--scripts [SCRIPT ...]]\n\n"
         "Check the workflows and shell files, then their EXIT traps\n\n"
         "options:\n"
         "  -h, --help            show this help message and exit\n"
         "  --workflows [WORKFLOW ...]\n"
-        "  --scripts [SCRIPT ...]\n",
+        "  --scripts [SCRIPT ...]\n"
     )

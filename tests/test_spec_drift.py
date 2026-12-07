@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from tests import support
 
 TASK = "audit:spec-drift"
+USAGE = 2  # argparse's status for a command line it refuses
 PAGE = """\
 <html><body><table>
 <tr><th>Requirement</th><th>L1</th><th>L2</th></tr>
@@ -77,11 +78,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 
 pytestmark = pytest.mark.usefixtures("_task")
-
-
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
 
 
 class Quiet(SimpleHTTPRequestHandler):
@@ -165,9 +161,10 @@ def test_agreement_is_green(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Pin, page and mappings agree: one line counting the requirements."""
-    same(
-        planted.run(capfd),
-        (0, [], f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n"),
+    assert planted.run(capfd) == (
+        0,
+        [],
+        f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n",
     )
 
 
@@ -188,17 +185,13 @@ def test_a_missing_input_is_red(
     """An input the leg reads is not tracked: red naming each, never a skip."""
     for path in gone:
         (planted.tree / path).unlink()
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                f"{TASK}: on the canon, and input(s) this leg reads are missing:"
-                + named,
-                "  a canon-only audit reds on a missing input, never skips (#738).",
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            f"{TASK}: on the canon, and input(s) this leg reads are missing:" + named,
+            "  a canon-only audit reds on a missing input, never skips (#738).",
+        ],
+        "",
     )
 
 
@@ -208,24 +201,21 @@ def test_a_missing_mapping_still_compares_the_page(
     """The mappings gone and the page moved: both said, red once."""
     (planted.tree / spec_drift.REQUIREMENTS).unlink()
     planted.serve(PAGE.replace("</table>", '<tr id="zeta"><td>✓</td></tr></table>'))
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                (
-                    f"{TASK}: on the canon, and input(s) this leg reads are missing:"
-                    f" {spec_drift.REQUIREMENTS}"
-                ),
-                "  a canon-only audit reds on a missing input, never skips (#738).",
-                *MOVED,
-                f"  +++ {planted.url}",
-                "  @@ -2,0 +3 @@",
-                "  +zeta 1",
-                *REPIN,
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            (
+                f"{TASK}: on the canon, and input(s) this leg reads are missing:"
+                f" {spec_drift.REQUIREMENTS}"
+            ),
+            "  a canon-only audit reds on a missing input, never skips (#738).",
+            *MOVED,
+            f"  +++ {planted.url}",
+            "  @@ -2,0 +3 @@",
+            "  +zeta 1",
+            *REPIN,
+        ],
+        "",
     )
 
 
@@ -234,9 +224,10 @@ def test_an_unreachable_page_is_red(
 ) -> None:
     """The page answers 404: red, and nothing was compared."""
     (planted.site / "page.html").unlink()
-    same(
-        planted.run(capfd),
-        (1, [f"{TASK}: could not fetch the spec page — nothing was compared"], ""),
+    assert planted.run(capfd) == (
+        1,
+        [f"{TASK}: could not fetch the spec page — nothing was compared"],
+        "",
     )
 
 
@@ -247,9 +238,10 @@ def test_a_refused_connection_is_red(
 ) -> None:
     """No server answers at all: the same red as a refusal."""
     monkeypatch.setattr(spec_drift, "PAGE", "http://127.0.0.1:9/page.html")
-    same(
-        planted.run(capfd),
-        (1, [f"{TASK}: could not fetch the spec page — nothing was compared"], ""),
+    assert planted.run(capfd) == (
+        1,
+        [f"{TASK}: could not fetch the spec page — nothing was compared"],
+        "",
     )
 
 
@@ -258,16 +250,13 @@ def test_a_page_with_no_rows_is_red(
 ) -> None:
     """No `<tr id>` on the page: the shape moved, and that is drift."""
     planted.serve("<html><tr class=x><td>✓</td></tr></html>\n")
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                f"{TASK}: extracted zero requirement rows — the page shape changed;",
-                "  that is itself drift: re-derive the extraction and re-map (#349 S2)",
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            f"{TASK}: extracted zero requirement rows — the page shape changed;",
+            "  that is itself drift: re-derive the extraction and re-map (#349 S2)",
+        ],
+        "",
     )
 
 
@@ -276,20 +265,17 @@ def test_a_moved_level_is_red(
 ) -> None:
     """A tick lost: the diff shows the pin's line and the page's."""
     planted.serve(PAGE.replace("<td>✓</td><td>✓</td>", "<td></td><td>✓</td>"))
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                *MOVED,
-                f"  +++ {planted.url}",
-                "  @@ -1 +1 @@",
-                "  -choose-scs 2",
-                "  +choose-scs 1",
-                *REPIN,
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            *MOVED,
+            f"  +++ {planted.url}",
+            "  @@ -1 +1 @@",
+            "  -choose-scs 2",
+            "  +choose-scs 1",
+            *REPIN,
+        ],
+        "",
     )
 
 
@@ -298,13 +284,10 @@ def test_a_new_requirement_is_red(
 ) -> None:
     """A row the pin lacks: the diff adds it."""
     planted.serve(PAGE.replace("</table>", '<tr id="zeta"><td>✓</td></tr></table>'))
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [*MOVED, f"  +++ {planted.url}", "  @@ -2,0 +3 @@", "  +zeta 1", *REPIN],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [*MOVED, f"  +++ {planted.url}", "  @@ -2,0 +3 @@", "  +zeta 1", *REPIN],
+        "",
     )
 
 
@@ -316,16 +299,13 @@ def test_an_unmapped_id_is_red(
         spec_drift.REQUIREMENTS,
         REQUIREMENTS.removesuffix('[[declined]]\nspec_id = "history"\nreason = "x"\n'),
     )
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                f"{TASK}: spec requirement(s) neither mapped nor declined: history",
-                *UNCOVERED,
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            f"{TASK}: spec requirement(s) neither mapped nor declined: history",
+            *UNCOVERED,
+        ],
+        "",
     )
 
 
@@ -337,13 +317,10 @@ def test_a_stale_mapping_is_red(
         spec_drift.REQUIREMENTS,
         REQUIREMENTS.replace('["choose-scs"]', '["choose-scs", "gone", "also"]'),
     )
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [f"{TASK}: mapping names id(s) the spec does not have: also gone", *STALE],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [f"{TASK}: mapping names id(s) the spec does not have: also gone", *STALE],
+        "",
     )
 
 
@@ -355,18 +332,15 @@ def test_both_coverage_defects_are_reported(
         spec_drift.REQUIREMENTS,
         REQUIREMENTS.replace('"history"', '"historic"'),
     )
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                f"{TASK}: spec requirement(s) neither mapped nor declined: history",
-                *UNCOVERED,
-                f"{TASK}: mapping names id(s) the spec does not have: historic",
-                *STALE,
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            f"{TASK}: spec requirement(s) neither mapped nor declined: history",
+            *UNCOVERED,
+            f"{TASK}: mapping names id(s) the spec does not have: historic",
+            *STALE,
+        ],
+        "",
     )
 
 
@@ -396,7 +370,7 @@ def test_a_malformed_mapping_is_red(
 ) -> None:
     """A mapping that is not rows of spec ids: decoded's refusal, naming it."""
     planted.write(spec_drift.REQUIREMENTS, text)
-    same(planted.run(capfd), (1, [f"{TASK}: {message}"], ""))
+    assert planted.run(capfd) == (1, [f"{TASK}: {message}"], "")
 
 
 def test_mappings_with_no_source_rows_can_cover_the_pin(
@@ -407,9 +381,10 @@ def test_mappings_with_no_source_rows_can_cover_the_pin(
         spec_drift.REQUIREMENTS,
         '[[declined]]\nspec_id = "choose-scs"\n\n[[declined]]\nspec_id = "history"\n',
     )
-    same(
-        planted.run(capfd),
-        (0, [], f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n"),
+    assert planted.run(capfd) == (
+        0,
+        [],
+        f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n",
     )
 
 
@@ -418,19 +393,16 @@ def test_every_unmapped_id_is_named(
 ) -> None:
     """No mapping at all: each pinned id named, in the pin's order."""
     planted.write(spec_drift.REQUIREMENTS, "")
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                (
-                    f"{TASK}: spec requirement(s) neither mapped nor declined:"
-                    " choose-scs history"
-                ),
-                *UNCOVERED,
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            (
+                f"{TASK}: spec requirement(s) neither mapped nor declined:"
+                " choose-scs history"
+            ),
+            *UNCOVERED,
+        ],
+        "",
     )
 
 
@@ -439,9 +411,10 @@ def test_a_row_with_more_attributes_is_read_by_its_id(
 ) -> None:
     """The anchor ends at the id's closing quote, whatever follows it."""
     planted.serve(PAGE.replace('<tr id="history">', '<tr id="history" class="x">'))
-    same(
-        planted.run(capfd),
-        (0, [], f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n"),
+    assert planted.run(capfd) == (
+        0,
+        [],
+        f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n",
     )
 
 
@@ -452,9 +425,10 @@ def test_a_page_that_is_not_utf8_is_still_read(
     (planted.site / "page.html").write_bytes(
         PAGE.encode().replace(b"<td>History", b"<td>\xff")
     )
-    same(
-        planted.run(capfd),
-        (0, [], f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n"),
+    assert planted.run(capfd) == (
+        0,
+        [],
+        f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n",
     )
 
 
@@ -470,8 +444,8 @@ def test_the_fetch_gives_up_after_its_seconds(
 
     opened = typed_std.urlopen
     monkeypatch.setattr(typed_std, "urlopen", timed)
-    same(planted.run(capfd)[0], 0)
-    same(asked, [spec_drift.FETCH_SECONDS])
+    assert planted.run(capfd)[0] == 0
+    assert asked == [spec_drift.FETCH_SECONDS]
 
 
 def test_usage_names_the_command(
@@ -483,21 +457,18 @@ def test_usage_names_the_command(
     monkeypatch.setattr(sys, "argv", ["belt"])
     with pytest.raises(SystemExit) as ended:
         spec_drift.main(["--help"])
-    same(ended.value.code, 0)
-    same(
-        capfd.readouterr(),
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
         (
-            (
-                "usage: belt spec-drift [-h]\n"
-                "\n"
-                "audit:spec-drift: the live SLSA source matrix still equals the pin"
-                " (#349 S2).\n"
-                "\n"
-                "options:\n"
-                "  -h, --help  show this help message and exit\n"
-            ),
-            "",
+            "usage: belt spec-drift [-h]\n"
+            "\n"
+            "audit:spec-drift: the live SLSA source matrix still equals the pin"
+            " (#349 S2).\n"
+            "\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
         ),
+        "",
     )
 
 
@@ -505,7 +476,7 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     """The command takes no argument: argparse's usage error."""
     with pytest.raises(SystemExit) as cm:
         spec_drift.main(["x"])
-    same(cm.value.code, 2)
+    assert cm.value.code == USAGE
     assert "unrecognized arguments: x" in capfd.readouterr().err
 
 
@@ -526,11 +497,10 @@ def test_the_task_skips_a_tree_with_no_identity(
         capture_output=True,
         text=True,
     )
-    same(
-        (done.returncode, done.stdout),
-        (0, f"{TASK}: no tracked security/identity.toml, not the canon, skipped\n"),
-        done.stderr,
-    )
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{TASK}: no tracked security/identity.toml, not the canon, skipped\n",
+    ), done.stderr
 
 
 def test_the_task_runs_the_command(
@@ -547,14 +517,10 @@ def test_the_task_runs_the_command(
         capture_output=True,
         text=True,
     )
-    same(
-        (done.returncode, done.stderr.splitlines()[0]),
+    assert (done.returncode, done.stderr.splitlines()[0]) == (
+        1,
         (
-            1,
-            (
-                f"{TASK}: on the canon, and input(s) this leg reads are missing:"
-                f" {spec_drift.MATRIX}"
-            ),
+            f"{TASK}: on the canon, and input(s) this leg reads are missing:"
+            f" {spec_drift.MATRIX}"
         ),
-        done.stderr,
-    )
+    ), done.stderr

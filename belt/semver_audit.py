@@ -255,11 +255,10 @@ def main(argv: list[str]) -> int:
         prog="belt semver-audit",
         description="Judge each published crate's API against crates.io",
     ).parse_args(argv)
-    cargo = shutil.which("cargo")
-    if cargo is None:
+    if shutil.which("cargo") is None:
         findings.finding("", NO_CARGO)
         return 1
-    members = rust_api.population(cargo_workspace.workspace(cargo))
+    members = rust_api.population(cargo_workspace.workspace())
     postgres = Postgres(members)
     verdicts = [v for m in members for v in verdicts_of(m, postgres)]
     if not verdicts:

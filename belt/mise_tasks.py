@@ -2,7 +2,7 @@
 
     mise tasks ls --hidden --json
 
-`tasks(mise)` runs that once and returns every task by name, hidden
+`tasks()` runs that once and returns every task by name, hidden
 ones included, each as mise's own object: `name`, `depends`,
 `depends_post`, `run`, `file`, `hide`, `source`, `dir`, `env` and the
 rest. "Is there a `test` task" is `"test" in tasks`; one task's
@@ -64,7 +64,7 @@ def decode(listing: bytes) -> dict[str, Task]:
 
 
 def tasks(
-    mise: str, *, cwd: Path | None = None, env: Mapping[str, str] | None = None
+    *, cwd: Path | None = None, env: Mapping[str, str] | None = None
 ) -> dict[str, Task]:
     """Ask mise for every task the tree defines.
 
@@ -76,7 +76,7 @@ def tasks(
 
     """
     done = subprocess.run(
-        [mise, "tasks", "ls", "--hidden", "--json"],
+        ["mise", "tasks", "ls", "--hidden", "--json"],
         cwd=cwd,
         env=env,
         capture_output=True,

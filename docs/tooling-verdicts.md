@@ -1263,7 +1263,7 @@ Three settings are not preferences:
   another could not become it, and the child-and-handlers stand-in
   dropped signals (three merge-queue drops; 21 of 400 local runs left
   the command running). `measured` ends in `os.execvpe` and
-  `go-test-exec` in `os.execve`; the planted file's clean row covers
+  `go-test-exec` in `os.execvp`; the planted file's clean row covers
   the call.
 
 - **`S607`, `PLW1510`, `PLW1514` and `S311` are off** (#2460). Each
@@ -1292,6 +1292,24 @@ Three settings are not preferences:
   an audit prompt; `random` is the tool for a value that is not a
   secret. No rule was added to keep the old spellings out: each one
   that returned would be two survivors on the mutation leg.
+
+- **`PLC1901` is off for test and property files** (#2602, decided
+  2026-12-07). `compare-to-empty-string` asks for `not out` in place
+  of `out == ""`, and a test asserts the exact outcome: `assert not
+  out` passes on `None`, `[]` or `0`, where `assert out == ""` fails
+  and prints the difference. Ruff 0.17.6's own page for the rule
+  (`ruff rule PLC1901`) says it is in preview, that the two forms
+  are not equivalent where the value can be another falsy thing, and
+  that its false-positive rate is high because it does not consider
+  the value's type. The rule had been kept quiet by a wrapper: a
+  helper `same(got, want)`, copied into 36 test files, whose calls
+  ruff does not read as comparisons. With the helper gone, 45 of the
+  80 findings it hid were this rule; the other 35 (magic values,
+  `== None`, long lines) were fixed in the code. The ignore joins
+  `S101` in `[lint.per-file-ignores]` for `test_*.py` and
+  `prop_*.py`, and the rule stays on for every other file;
+  `tests/test_ruff_config.py` plants a clean row in a test file and
+  a red row, by rule name, in any other.
 
 - **`target-version = "py39"` is a fact, not an aspiration.** The belt
   does not pin Python, so the script runs on whatever `python3` a machine
@@ -3330,8 +3348,9 @@ and mutation, and that command's code is tested in process too
   suite names the repository by asking git (`tests/support.py`
   `CANON`).
 - **Lint.** `tests/` and `belt/` carry no suppression: no `# ruff:
-  ignore`, no `# fmt: skip`, no `# type: ignore`. The one ignore in the
-  config is S101 for test and property files, pytest's bare `assert`.
+  ignore`, no `# fmt: skip`, no `# type: ignore`. The config's ignores
+  for test and property files are S101, pytest's bare `assert`, and
+  PLC1901, whose `not out` would weaken an exact assertion (#2602).
   Each fixture is typed `belt.testing.typed_pytest.fixture`, never
   wrapped.
 
