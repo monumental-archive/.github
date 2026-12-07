@@ -594,7 +594,12 @@ def test_a_declaration_this_cannot_compare_is_red(
     """Refuse rather than verify a promise the check never read."""
     with pytest.raises(msrv_plan.RefusedError):
         plan(metadata(member("a", "stable")), [pin("1.97.1")])
-    assert "cannot compare" in capfd.readouterr().err
+    said = (
+        f"{TASK}: a declared minimum this check cannot compare\n"
+        '  a@1.3.1 declares rust-version = "stable", which is not a bare version'
+        " this check can pin a toolchain to\n"
+    )
+    assert capfd.readouterr() == ("", said)
 
 
 def test_a_root_is_the_subject_of_each_finding_about_its_members(
@@ -620,9 +625,18 @@ def test_a_root_is_the_subject_of_each_finding_about_its_members(
             msrv_plan.checks(inputs, set(), ())
         err = capfd.readouterr().err
         assert err.startswith(f"{TASK}: {fuzz}: {said}"), err
-    msrv_plan.compile_failed(fuzz, "1.85.0", ["a@1"])
-    err = capfd.readouterr().err
-    assert err.startswith(f"{TASK}: {fuzz}: a@1 failed to compile")
+    msrv_plan.compile_failed(fuzz, "1.85.0", ["a@1", "b@2"])
+    remedy = (
+        f"{TASK}: {fuzz}: a@1 b@2 failed to compile at 1.85.0,\n"
+        "  the rust-version the rule derives\n"
+        "  the crate may not raise it: the number is the higher of Debian\n"
+        "  stable's rustc and the highest rust-version its normal and build\n"
+        "  dependencies declare, and its own code never moves it\n"
+        "  a dependency that fails to compile here declares less than it\n"
+        "  needs, and is held back: keep the version it replaced, or choose\n"
+        "  another, until it declares what it needs or the floor passes it\n"
+    )
+    assert capfd.readouterr() == ("", remedy)
 
 
 def test_a_document_of_the_wrong_shape_is_red_by_where(
@@ -661,10 +675,12 @@ def test_a_toolchain_listing_that_is_not_json_is_red(
     """No listing is not the same as no pins."""
     with pytest.raises(msrv_plan.RefusedError):
         plan(metadata(member("a", "1.82")), None)
-    head, detail, *rest = capfd.readouterr().err.splitlines()
-    assert head == f"{TASK}: `mise ls rust` did not give JSON"
-    assert detail.startswith("  ")
-    assert not rest
+    said = (
+        f"{TASK}: `mise ls rust` did not give JSON\n"
+        "  Expecting property name enclosed in double quotes:"
+        " line 1 column 2 (char 1)\n"
+    )
+    assert capfd.readouterr() == ("", said)
 
 
 # The workspace the edge filter was measured on (#1850): cargo 1.97.1's

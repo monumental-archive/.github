@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import lock_platforms
+from belt import decoded, lock_platforms
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -819,17 +819,65 @@ def test_a_publish_call_after_another_job_is_read(tmp_path: Path) -> None:
     assert calls == [{"classes": "rust-binary"}]
 
 
-def test_an_empty_with_takes_none_of_its_siblings_keys(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "after",
+    [
+        pytest.param("    classes: rust-binary\n    secrets: inherit\n", id="two"),
+        pytest.param("    secrets: inherit\n", id="the last"),
+    ],
+)
+def test_an_empty_with_takes_none_of_its_siblings_keys(
+    after: str, tmp_path: Path
+) -> None:
     """A key's body ends at its next sibling, whatever follows."""
     text = (
         "jobs:\n"
         "  publish:\n"
         "    uses: ./.github/workflows/publish.yml\n"
         "    with:\n"
-        "    classes: rust-binary\n"
-        "    secrets: inherit\n"
+        f"{after}"
     )
     assert lock_platforms.publish_calls(workflow(tmp_path, text)) == [{}]
+
+
+def test_a_call_is_read_whole_inside_its_quotes(tmp_path: Path) -> None:
+    """Spaces and quotes are stripped from the call, and nothing else.
+
+    A ref of one letter is still a ref: stripping its letter too would
+    leave a call pinned at nothing, which is no call of publish.yml.
+    """
+    text = (
+        "jobs:\n"
+        "  publish:\n"
+        '    uses: "./.github/workflows/publish.yml@X" # the branch\n'
+        "    with:\n"
+        "      classes: rust-binary\n"
+    )
+    calls = lock_platforms.publish_calls(workflow(tmp_path, text))
+    assert calls == [{"classes": "rust-binary"}]
+
+
+def test_a_workflow_with_crlf_lines_reads_as_lf(tmp_path: Path) -> None:
+    """A workflow written with CRLF line ends is read the same."""
+    text = (
+        "jobs:\r\n"
+        "  publish:\r\n"
+        "    uses: ./.github/workflows/publish.yml\r\n"
+        "    with:\r\n"
+        "      classes: rust-binary\r\n"
+    )
+    path = tmp_path / "release.yml"
+    path.write_bytes(text.encode())
+    assert lock_platforms.publish_calls(path) == [{"classes": "rust-binary"}]
+
+
+def test_a_workflow_that_is_not_utf8_is_the_loaders_refusal(tmp_path: Path) -> None:
+    """Bytes that are not UTF-8 are refused by `decoded`, naming the byte."""
+    path = tmp_path / "release.yml"
+    path.write_bytes(b"jobs: # \xff\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        lock_platforms.publish_calls(path)
+    assert str(refused.value) == "not UTF-8: byte 8 cannot be decoded"
 
 
 def test_a_comment_at_the_margin_closes_no_mapping(tmp_path: Path) -> None:
