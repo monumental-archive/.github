@@ -43,7 +43,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import project_licence, tracked
+from belt import decoded, project_licence, tracked
 from belt.project_licence import RefusedError
 
 EXIT_RED = 1
@@ -80,7 +80,7 @@ class Kept:
     title: str
     version: str
     released: str
-    concept: str = ""
+    concept: str | None = None
 
 
 def supplied(config: dict[str, object], key: str) -> str:
@@ -123,15 +123,15 @@ def first(lines: list[str], prefix: str) -> str:
     return ""
 
 
-def concept_doi(lines: list[str]) -> str:
+def concept_doi(lines: list[str]) -> str | None:
     """Read the concept DOI: the first `value:` from `identifiers:` on.
 
     Returns:
-        That line's last word, or "" when there is none.
+        That line's last word, or None when there is none.
 
     """
     after = itertools.dropwhile(lambda line: not line.startswith("identifiers:"), lines)
-    return next((line.split()[-1] for line in after if "value:" in line), "")
+    return next((line.split()[-1] for line in after if "value:" in line), None)
 
 
 def keep(text: str, kept: Kept) -> Kept:
@@ -141,7 +141,7 @@ def keep(text: str, kept: Kept) -> Kept:
         The defaults, each replaced where the file states it.
 
     """
-    lines = text.split("\n")
+    lines = text.splitlines()
     released = next(
         (m.group(1) for line in lines if (m := RELEASED.fullmatch(line))), None
     )
@@ -187,7 +187,7 @@ def render(licence: str, person: str, repo_url: str, kept: Kept) -> str:
         f"version: {kept.version}\n"
         f"date-released: {kept.released}\n"
     )
-    if kept.concept:
+    if kept.concept is not None:
         text += (
             "identifiers:\n"
             "  - type: doi\n"
@@ -211,8 +211,10 @@ def derive() -> Render | None:
 
     """
     config = project_licence.reuse()
-    licence = None if config is None else project_licence.licence(config)
-    if config is None or licence is None:
+    if config is None:
+        return None
+    licence = project_licence.licence(config)
+    if licence is None:
         return None
     if licence in {"", PLACEHOLDER}:
         msg = "REUSE.toml declares no licence expression — fill it first (lint:licence)"
@@ -233,7 +235,7 @@ def derive() -> Render | None:
         released=last_commit_date(),
     )
     if tracked.has(OUT, root=Path.cwd()):
-        kept = keep(Path(OUT).read_text(), kept)
+        kept = keep(decoded.load_text(Path(OUT).read_bytes()), kept)
     return Render(render(licence, person, repo_url, kept), licence, person)
 
 
@@ -257,7 +259,7 @@ def main(argv: list[str]) -> int:
     try:
         done = derive()
     except RefusedError as refusal:
-        print(refusal.said(CALLER), end="", flush=True)
+        print(refusal.said(CALLER), end="")
         return 0
     if done is None:
         return EXIT_RED

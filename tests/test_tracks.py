@@ -395,6 +395,24 @@ def test_a_source_that_is_not_utf8_is_said_by_the_loader(
     )
 
 
+def test_a_document_that_is_not_utf8_is_said_by_the_loader(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+) -> None:
+    """A document's bytes that are not UTF-8: the loader's refusal, named, at 0."""
+    as_task(FIX)
+    planted.canon(identity=False)
+    (planted.tree / "docs/build-track.md").write_bytes(b"\xff")
+    status = tracks.main(["fix"])
+    out, err = capfd.readouterr()
+    assert status == 0
+    assert (out, err) == (
+        f"{FIX}: {FAILED}: docs/build-track.md: not UTF-8: byte 0 cannot be decoded\n",
+        "",
+    )
+
+
 def test_a_document_gone_from_disk_is_a_failed_render(
     planted: Planted,
     capfd: pytest.CaptureFixture[str],

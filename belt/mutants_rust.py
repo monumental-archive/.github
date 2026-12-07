@@ -361,7 +361,7 @@ def read_records() -> list[Record]:
     return [
         record
         for path in tracked(*SOURCES)
-        for record in records_in(path, Path(path).read_text())
+        for record in records_in(path, decoded.load_text(Path(path).read_bytes()))
     ]
 
 
@@ -375,7 +375,9 @@ def skips() -> list[str]:
     return [
         f"{path}:{line}:{content}"
         for path in tracked(*SOURCES)
-        for line, content in enumerate(Path(path).read_text().split("\n"), start=1)
+        for line, content in enumerate(
+            decoded.load_text(Path(path).read_bytes()).split("\n"), start=1
+        )
         if SKIP in content
     ]
 
@@ -587,7 +589,7 @@ def judge_run(verdict: Verdict, run: Run | EmptyShard) -> None:
     verdict.killed += killed
     verdict.survived += missed
     # cargo-mutants makes missed.txt with its output directory.
-    text = (run.out / "mutants.out" / "missed.txt").read_text()
+    text = decoded.load_text((run.out / "mutants.out" / "missed.txt").read_bytes())
     verdict.survivors.extend(line for line in text.split("\n") if line)
 
 

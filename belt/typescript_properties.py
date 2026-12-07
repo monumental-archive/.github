@@ -150,7 +150,7 @@ TIMEOUT = re.compile(r"\btimeout\b\s*[:,}]")
 # (`test.prop([...])(`, `it.concurrent(`, `test.each(rows)(`). Read on
 # the masked source, for structure only: a finding is never decided
 # by it, since a quote in a regex literal masks to the end of a line.
-TEST_CALL = re.compile(r"(?<![\w$.])(?:test|it)((?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\(")
+TEST_CALL = re.compile(r"(?<![\w$.])(?:test|it)(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\(")
 # Chain members whose own call comes before the test's arguments.
 CURRIED = ("prop", "each", "for")
 # vitest's third argument: a test's timeout, or its options.
@@ -313,7 +313,7 @@ PROFILES = {
 }
 
 
-def _template_step(text: str, i: int, stack: list[bool]) -> tuple[int, int, int]:
+def _template_step(text: str, i: int, stack: list[str]) -> tuple[int, int, int]:
     """Take one step inside a template literal.
 
     Returns:
@@ -324,13 +324,13 @@ def _template_step(text: str, i: int, stack: list[bool]) -> tuple[int, int, int]
     if part := TEMPLATE_TEXT.match(text, i):
         return part.end(), *part.span()
     if text.startswith("${", i):
-        stack.append(False)
+        stack.append("}")
         return i + 2, i, i
     stack.pop()  # the closing backtick
     return i + 1, i, i
 
 
-def _code_step(text: str, i: int, stack: list[bool]) -> tuple[int, int, int]:
+def _code_step(text: str, i: int, stack: list[str]) -> tuple[int, int, int]:
     """Take one step in code: a comment, a string, or one character.
 
     Returns:
@@ -343,10 +343,10 @@ def _code_step(text: str, i: int, stack: list[bool]) -> tuple[int, int, int]:
     if string := STRING.match(text, i):
         return string.end(), *string.span(2)
     if text[i] == "`":
-        stack.append(True)
+        stack.append("`")
     elif text[i] == "{" and stack:
-        stack.append(False)
-    elif text[i] == "}" and stack:
+        stack.append("}")
+    elif stack and text[i] == stack[-1]:
         stack.pop()
     return i + 1, i, i
 
@@ -363,12 +363,13 @@ def masked(text: str) -> str:
 
     """
     out = list(text)
-    # One entry per open level: True a template's text, False the code
-    # of a `${` (or a brace within it). Empty is plain code.
-    stack: list[bool] = []
+    # One entry per open level, the character that closes it: a backtick
+    # for a template's text, `}` for the code of a `${` (or a brace
+    # within it). Empty is plain code.
+    stack: list[str] = []
     i = 0
     while i < len(text):
-        step = _template_step if stack and stack[-1] else _code_step
+        step = _template_step if stack and stack[-1] == "`" else _code_step
         i, start, end = step(text, i, stack)
         for k in range(start, end):
             if out[k] != "\n":
@@ -410,10 +411,10 @@ def test_calls(code: str) -> list[list[tuple[int, int]]]:
     """
     calls = []
     for match in TEST_CALL.finditer(code):
-        chain: list[str] = re.findall(r"[\w$]+", typed_std.required(match, 1))
+        head: list[str] = re.findall(r"[\w$]+", typed_std.required(match))
         at = match.end() - 1
         args, after = arguments_of(code, at)
-        for _ in range(sum(member in CURRIED for member in chain)):
+        for _ in range(sum(word in CURRIED for word in head)):
             nxt = re.compile(r"\s*\(").match(code, after)
             if nxt is None:
                 break
@@ -475,7 +476,7 @@ def carried(lockfiles: list[str]) -> set[str]:
         `fast-check` and/or `vitest`, for what any lockfile pins.
 
     """
-    texts = [Path(f).read_text() for f in lockfiles]
+    texts = [decoded.load_text(Path(f).read_bytes()) for f in lockfiles]
     return {
         name
         for name, pattern in (("fast-check", FAST_CHECK), ("vitest", VITEST))
@@ -493,9 +494,9 @@ def lint_findings(files: list[str]) -> list[str]:
     findings = []
     for name in files:
         try:
-            text = Path(name).read_text()
-        except (OSError, UnicodeDecodeError) as err:
-            findings.append(f"{name}: cannot be read ({err.__class__.__name__})")
+            text = decoded.load_text(Path(name).read_bytes())
+        except (OSError, decoded.UndecodableError) as err:
+            findings.append(f"{name}: {err}")
             continue
         if not PROPERTY.search(name):
             for number, line in enumerate(text.splitlines(), 1):
@@ -614,9 +615,11 @@ def unproven(report: Path, seeded: Path, files: list[str]) -> list[str]:
     except decoded.UndecodableError as err:
         return [f"no vitest JSON report at {report} ({err})"]
     try:
-        lines = seeded.read_text().splitlines()
-    except (OSError, UnicodeDecodeError) as err:
+        lines = decoded.load_text(seeded.read_bytes()).splitlines()
+    except OSError as err:
         return [f"no seeded list at {seeded} ({err.__class__.__name__})"]
+    except decoded.UndecodableError as err:
+        return [f"no seeded list at {seeded} ({err})"]
     under_seed = {str(Path(line).resolve()) for line in lines if line}
     found = []
     for name in files:
@@ -718,7 +721,6 @@ def collects_none(
         [vitest, "list", "--filesOnly", f"--json={listing}", "--root", Path.cwd()],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
         errors="replace",
     )
     if listed.returncode != 0:

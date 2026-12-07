@@ -987,6 +987,15 @@ def test_no_extension_is_skipped(planted: Planted) -> None:
     assert suites(done.log) == NOTHING
 
 
+def test_an_extension_after_a_plain_crate_is_tested(planted: Planted) -> None:
+    """A plain crate first in cargo's account is passed over, not the end."""
+    planted.packages.reverse()
+    planted.write_metadata()
+    done = planted.run_pgrx()
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.endswith(f"{LABEL}: 1 suite run: crates/lab-pg(pg18)\n")
+
+
 def test_an_excluded_extension_is_not_tested(planted: Planted) -> None:
     """CLIPPY_EXCLUDE holds a member off the gate's surface, this suite's too."""
     done = planted.run_pgrx(CLIPPY_EXCLUDE="lab-pg")

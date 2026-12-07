@@ -266,15 +266,16 @@ def _words(text: str) -> list[str]:
 
 
 def _task_bodies(config: bytes) -> str:
+    # A config this cannot read as tasks is searched as text, as one
+    # that is not TOML at all is.
+    text = config.decode(errors="replace")
     try:
         doc = decoded.load_toml(config)
     except decoded.UndecodableError:
-        return config.decode(errors="replace")
+        return text
     tasks = doc.get("tasks", {})
     if not decoded.is_object(tasks):
-        # A config this cannot read as tasks is searched as text, as one
-        # that is not TOML at all is.
-        return config.decode(errors="replace")
+        return text
     bodies: list[object] = []
     for task in tasks.values():
         run = task.get("run") if decoded.is_object(task) else task
@@ -349,23 +350,22 @@ def main(argv: list[str]) -> int:
     )
     config = args.table.parent / "config.toml"
     # The table and the belt's config are read apart, so one run names
-    # what is wrong with each (#2500).
-    table: dict[str, Row] = {}
-    belt: dict[str, object] = {}
-    red = False
+    # what is wrong with each (#2500); each is None when it did not read.
+    table: dict[str, Row] | None
+    belt: dict[str, object] | None
     try:
         table = load_table(args.table)
     except decoded.UndecodableError as err:
         findings.finding("", str(err), annotate=True)
-        red = True
+        table = None
     try:
         belt = decoded.as_object(
             decoded.load_toml(config.read_bytes()).get("tools"), f"{config}: [tools]"
         )
     except decoded.UndecodableError as err:
         findings.finding("", str(err), annotate=True)
-        red = True
-    if red:
+        belt = None
+    if table is None or belt is None:
         return 1
     unknown = sorted(set(belt) ^ set(table))
     if unknown:

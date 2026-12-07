@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import citation_check, project_licence
+from belt import citation_check, decoded, project_licence
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -192,16 +192,26 @@ def test_a_failed_render_is_its_own_status(citation_state: Citation) -> None:
 
 def test_an_undecided_licence_is_red_with_the_refusal(
     citation_state: Citation,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Several expressions and no `.badge-states` line: the refusal is red (#2496)."""
     citation_state.plant("REUSE.toml", source("REUSE.toml"))
     citation_state.plant("CITATION.cff", source("CITATION.cff"))
-    done = citation_state.task("REUSE.toml", "CITATION.cff")
-    assert done.returncode == citation_check.EXIT_RED
-    err = done.stderr.splitlines()
-    assert err[0] == "lint:citation: REUSE.toml names several licence expressions:"
-    assert err[-1] == f"  {project_licence.DECLARE}"
-    assert done.stdout == ""
+    citation_state.enter(monkeypatch)
+    status = citation_check.main([])
+    names = project_licence.expressions(
+        decoded.load_toml((CANON / "REUSE.toml").read_bytes())
+    )
+    assert status == citation_check.EXIT_RED
+    assert capfd.readouterr() == (
+        "",
+        "".join([
+            "lint:citation: REUSE.toml names several licence expressions:\n",
+            *(f"  {name}\n" for name in names),
+            f"  {project_licence.DECLARE}\n",
+        ]),
+    )
 
 
 def test_agreeing_citation_is_ok(
@@ -332,7 +342,22 @@ def test_not_utf8_is_an_error(
     status = citation_check.main([rel])
     err = capfd.readouterr().err
     assert status == citation_check.EXIT_ERROR
-    assert err.startswith(f"{TASK}: {rel}: cannot be read as UTF-8:"), err
+    assert err == f"{TASK}: {rel}: not UTF-8: byte 4 cannot be decoded\n"
+
+
+def test_a_workflow_that_cannot_be_opened_is_an_error(
+    citation_state: Citation,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A named workflow gone from disk is refused by name, exit 2."""
+    citation_state.enter(monkeypatch)
+    status = citation_check.main(["gone.yml"])
+    assert status == citation_check.EXIT_ERROR
+    assert capfd.readouterr() == (
+        "",
+        f"{TASK}: gone.yml: [Errno 2] No such file or directory: 'gone.yml'\n",
+    )
 
 
 # The leg's survivors, killed in this process (#1872).

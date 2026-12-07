@@ -111,7 +111,7 @@ def captured(argv: list[str], env: Mapping[str, str]) -> bytes | None:
 
     """
     try:
-        done = subprocess.run(argv, env=dict(env), stdout=subprocess.PIPE)
+        done = subprocess.run(argv, env=env, stdout=subprocess.PIPE)
     except FileNotFoundError:
         return None
     return done.stdout if done.returncode == 0 else None

@@ -53,7 +53,7 @@ from pathlib import Path
 
 from belt import findings as writer
 from belt import tsconfig
-from belt.decoded import UndecodableError, is_object, load_json
+from belt.decoded import UndecodableError, is_object, load_json, load_text
 
 NAME = "tsconfig-dials"
 TASK = "lint:tsconfig-dials"
@@ -82,7 +82,7 @@ def dials(flags_file: Path) -> tuple[dict[str, bool], list[str]]:
     """
     required: dict[str, bool] = {}
     unreadable: list[str] = []
-    for raw in flags_file.read_text().splitlines():
+    for raw in load_text(flags_file.read_bytes()).splitlines():
         line = raw.partition("#")[0].strip()
         if not line:
             continue
@@ -140,21 +140,21 @@ def check(flags: Path, name: str, document: bytes) -> int:
     elif not required:
         writer.finding("", f"{flags} names no dial at all")
 
-    stated: object = None
     try:
         resolved = load_json(document)
     except UndecodableError as bad:
         writer.finding(name, "tsc did not resolve to JSON", [str(bad)])
-    else:
-        # tsc --showConfig prints an object; anything else is not a config
-        # this can judge (#1555: an array raised AttributeError).
-        whole = is_object(resolved)
-        stated = resolved.get("compilerOptions", {}) if is_object(resolved) else None
-        if not is_object(stated):
-            what = "compilerOptions is not" if whole else "tsc did not resolve to"
-            writer.finding(name, f"{what} an object")
-
-    if unreadable or not required or not is_object(stated):
+        return 1
+    # tsc --showConfig prints an object; anything else is not a config
+    # this can judge (#1555: an array raised AttributeError).
+    if not is_object(resolved):
+        writer.finding(name, "tsc did not resolve to an object")
+        return 1
+    stated = resolved.get("compilerOptions", {})
+    if not is_object(stated):
+        writer.finding(name, "compilerOptions is not an object")
+        return 1
+    if unreadable or not required:
         return 1
     findings = judge(stated, required)
     if findings:

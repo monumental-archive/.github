@@ -604,7 +604,7 @@ class Measured:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(coverage_measure, "lines", self.measure)
 
-    def measure(self, label: str, selector: str = "all") -> list[str]:
+    def measure(self, label: str, selector: str) -> list[str]:
         """Stand in for `coverage_measure.lines`.
 
         Returns:

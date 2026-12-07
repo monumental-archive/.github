@@ -10,10 +10,15 @@ on every machine (100,000 open brackets overflow it on macOS and not on
 the runner), and a document must read the same everywhere. TOML
 refuses the same bytes, its own errors and nesting too deep for its
 pure-Python reader, whose limit is the same everywhere; its `nan` and
-`inf` are TOML and stay. Plain text is the bytes decoded as UTF-8, and
-the same bytes are refused: every file the belt reads as text is read
-through `load_text`, so a file that is not UTF-8 is refused in one
-wording wherever it is met (#2638).
+`inf` are TOML and stay. Plain text is the bytes decoded as UTF-8, the
+same bytes refused, and its lines read as `Path.read_text()` reads a
+file, with universal newlines: a CRLF and a lone CR each read as LF.
+Every file the belt reads as text is read through `load_text`, so a
+file that is not UTF-8 is refused in one wording wherever it is met,
+and a CRLF file reads as it did before (#2638). JSON and TOML are
+parsed from the decoded bytes with their line breaks untouched: each
+parser judges its own, so the lone CR TOML refuses stays refused, and
+a refusal's position counts the document's own characters.
 
 A decoded value is `object`, never `Any`: a caller narrows it with the
 readers here (`is_object`, `as_object`, ...) into its own dataclass, so
@@ -24,6 +29,7 @@ Stdlib only; a module of the belt package, imported as `from belt
 import decoded` (#2177).
 """
 
+import io
 import json
 import math
 import tomllib
@@ -41,11 +47,11 @@ class UndecodableError(ValueError):
     """A document refused: the text says what was wrong, never where."""
 
 
-def load_text(source: bytes) -> str:
-    """Decode bytes as UTF-8 text, or refuse them.
+def _utf8(source: bytes) -> str:
+    """Decode bytes as UTF-8, or refuse them.
 
     Returns:
-        The text.
+        The decoded string, every character as it was.
 
     Raises:
         UndecodableError: the bytes are not UTF-8.
@@ -56,6 +62,20 @@ def load_text(source: bytes) -> str:
     except UnicodeDecodeError as exc:
         msg = f"not UTF-8: byte {exc.start} cannot be decoded"
         raise UndecodableError(msg) from None
+
+
+def load_text(source: bytes) -> str:
+    """Decode bytes as UTF-8 text with universal newlines, or refuse them.
+
+    The lines are read as `Path.read_text()` reads a file: a CRLF and a
+    lone CR each read as LF. Bytes that are not UTF-8 are refused with
+    the parsers' own `UndecodableError`, raised by `_utf8`.
+
+    Returns:
+        The text.
+
+    """
+    return io.StringIO(_utf8(source), newline=None).read()
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -149,7 +169,7 @@ def load_json(source: bytes) -> object:
         UndecodableError: the document is refused; the text says why.
 
     """
-    text = load_text(source)
+    text = _utf8(source)
     within_depth(text)
     try:
         value: object = json.loads(
@@ -181,7 +201,7 @@ def load_toml(source: bytes) -> dict[str, object]:
         UndecodableError: the document is refused; the text says why.
 
     """
-    text = load_text(source)
+    text = _utf8(source)
     try:
         table: object = tomllib.loads(text)
     except RecursionError:

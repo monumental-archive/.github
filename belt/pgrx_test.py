@@ -393,7 +393,7 @@ def total(report: Path) -> str:
     """
     found = hit = 0
     try:
-        for line in report.read_text().splitlines():
+        for line in decoded.load_text(report.read_bytes()).splitlines():
             record, _, value = line.partition(":")
             if record == "LF":
                 found += int(value)
@@ -655,38 +655,49 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
     return {**env, **prepared}
 
 
-def execute(job: Owed, base: Mapping[str, str], env: Mapping[str, str]) -> list[str]:
-    """Run every suite owed, alone or side by side, and hold its figures.
-
-    A step that refuses raises RefusedError, named, through this.
-
-    Returns:
-        The leg lines, measured; none when the run measured nothing.
-
-    """
-    lines: list[str] = []
-    runs = list(job.runs)
-    root = job.plan.root
-    if job.measured:
-        with contextlib.ExitStack() as stack:
-            reports = reports_dir(stack, env)
-            prepared = [(run, measured_env(run, root, base)) for run in runs]
-            every_suite(prepared, measured=True)
-            lines = [figure(run, one, reports) for run, one in prepared]
-            hold(lines, runs, floor=job.floor)
-            keep(lines, reports)
-    else:
-        apart = len(runs) > 1
-        every_suite(
-            [(run, plain_env(run, root, base, apart=apart)) for run in runs],
-            measured=False,
-        )
+def said(runs: list[Run]) -> None:
+    """Say which suites ran, after every one passed."""
     if len(runs) == 1:
         print(f"{LABEL}: 1 suite run: {runs[0].dir}(pg{runs[0].major})")
     else:
         tested = "".join(f" {run.dir}(pg{run.major})" for run in runs)
         print(f"{LABEL}: {len(runs)} suite run(s):{tested}")
+
+
+def execute(job: Owed, base: Mapping[str, str], env: Mapping[str, str]) -> list[str]:
+    """Run every suite owed, measured, alone or side by side; hold its figures.
+
+    A step that refuses raises RefusedError, named, through this.
+
+    Returns:
+        The leg lines, `pgrx-pgNN <percent>`.
+
+    """
+    runs = list(job.runs)
+    root = job.plan.root
+    with contextlib.ExitStack() as stack:
+        reports = reports_dir(stack, env)
+        prepared = [(run, measured_env(run, root, base)) for run in runs]
+        every_suite(prepared, measured=True)
+        lines = [figure(run, one, reports) for run, one in prepared]
+        hold(lines, runs, floor=job.floor)
+        keep(lines, reports)
+    said(runs)
     return lines
+
+
+def plain(job: Owed, base: Mapping[str, str]) -> None:
+    """Run every suite owed, unmeasured, alone or side by side.
+
+    A step that refuses raises RefusedError, named, through this.
+    """
+    runs = list(job.runs)
+    apart = len(runs) > 1
+    every_suite(
+        [(run, plain_env(run, job.plan.root, base, apart=apart)) for run in runs],
+        measured=False,  # pragma: no mutate -- every reader tests it for truth: None reads as False does
+    )
+    said(runs)
 
 
 def test(env: Mapping[str, str]) -> None:
@@ -694,9 +705,17 @@ def test(env: Mapping[str, str]) -> None:
 
     A step that refuses raises RefusedError, named, through this.
     """
-    job = owed(env, measure=False)
-    if job is not None:
-        execute(job, provisioned(job, env), env)
+    job = owed(
+        env,
+        measure=False,  # pragma: no mutate -- every reader tests it for truth: None reads as False does
+    )
+    if job is None:
+        return
+    base = provisioned(job, env)
+    if job.measured:
+        execute(job, base, env)
+    else:
+        plain(job, base)
 
 
 def measure(env: Mapping[str, str]) -> list[str]:

@@ -567,6 +567,18 @@ def test_two_seeds_of_one_target_are_both_replayed(fuzz_build: FuzzBuild) -> Non
     assert seeded(calls) == want
 
 
+def test_a_corpus_git_cannot_list_is_named(
+    fuzz_build: FuzzBuild, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No git to start: the copy names the corpus it could not list."""
+    monkeypatch.setenv("PATH", str(fuzz_build.stubs))
+    assert fuzz_corpus.copy("parse", fuzz_build.root / "base") is None
+    assert fuzz_build.capfd.readouterr() == (
+        "",
+        "lint:fuzz-build: git could not list the tracked fuzz/corpus/parse/\n",
+    )
+
+
 @pytest.mark.parametrize(
     ("text", "printed"),
     [

@@ -127,7 +127,9 @@ def _rows(path: Path) -> list[tuple[int, str]]:
     """
     return [
         (number, line)
-        for number, raw in enumerate(path.read_text().splitlines(), start=1)
+        for number, raw in enumerate(
+            decoded.load_text(path.read_bytes()).splitlines(), start=1
+        )
         if (line := raw.partition("#")[0].strip())
     ]
 
@@ -269,14 +271,14 @@ def domains_of(explained: str) -> list[str]:
     return found
 
 
-def domain_of(explained: str) -> str:
+def domain_of(explained: str) -> str | None:
     """Read the first domain under an explanation's `Domains` heading.
 
     Returns:
-        The domain, or "" when it names none.
+        The domain, or None when it names none.
 
     """
-    return next(iter(domains_of(explained)), "")
+    return next(iter(domains_of(explained)), None)
 
 
 def triggers_of(explained: str) -> str:

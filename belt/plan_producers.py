@@ -419,10 +419,10 @@ def main(argv: list[str]) -> int:
             writer.finding(str(args.policy), str(bad))
 
     files: dict[str, str] = {}
-    unread = False
+    unread = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
     for path in args.workflows:
         try:
-            files[str(path)] = path.read_text()
+            files[str(path)] = decoded.load_text(path.read_bytes())
         except OSError as bad:
             writer.finding("", f"{path} does not read", [str(bad)])
             unread = True

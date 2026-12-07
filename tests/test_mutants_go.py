@@ -32,6 +32,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -42,7 +43,6 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 # The gomu runs a leg over the planted module makes.
 GOMU_RUNS = 2
@@ -875,6 +875,32 @@ def test_nothing_gomu_writes_lands_in_the_tree(planted: Planted) -> None:
         assert cwd != f"cwd {planted.root}"
     assert not (planted.tree / ".gomu_history.json").exists()
     assert not (planted.tree / "mutation-report.json").exists()
+
+
+def test_each_gomu_run_is_in_the_legs_own_scratch_directory(
+    planted: Planted,
+) -> None:
+    """Each file's run directory sits beside the profile, so it goes with it."""
+    planted.adopt()
+    planted.clean_reports()
+    got = planted.run_leg()
+    assert got.returncode == 0, got.stderr
+    (tested,) = planted.calls("go test")
+    profile = next(
+        arg.removeprefix("-coverprofile=")
+        for arg in tested.split()
+        if arg.startswith("-coverprofile=")
+    )
+    scratch = Path(profile).resolve().parent
+    runs = [Path(line.removeprefix("cwd ")) for line in planted.calls("cwd")]
+    assert [run.parent for run in runs] == [scratch] * GOMU_RUNS
+    assert len(set(runs)) == GOMU_RUNS
+
+
+def test_a_path_is_spelled_from_the_root() -> None:
+    """A file below the root loses the root; the root itself is ""."""
+    assert mutants_go.relative("/r/a/a.go", "/r") == "a/a.go"
+    assert mutants_go.relative("/r", "/r") == ""
 
 
 def test_a_generated_file_is_not_mutated(planted: Planted) -> None:

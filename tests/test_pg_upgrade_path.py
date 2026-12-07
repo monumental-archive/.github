@@ -807,3 +807,17 @@ def test_help_names_the_command_and_what_it_does(
         "",
         "Every published pgrx extension version reaches the current one",
     ]
+
+
+def test_every_extension_named_twice_is_said(tmp_path: Path) -> None:
+    """The read goes on past the first repeat: each one is its own line."""
+    record = tmp_path / RECORD
+    record.write_text(
+        record_file(f"{NAME} 1.3.2", f"{NAME} 1.3.1", "other 1.0", "other 1.1")
+    )
+    with pytest.raises(pg_upgrade_path.RefusedError) as refused:
+        pg_upgrade_path.read_record(str(record))
+    assert refused.value.lines[:2] == (
+        f"{record} line 5: {NAME} is named twice",
+        f"{record} line 7: other is named twice",
+    )

@@ -17,8 +17,9 @@ stated once: the licence from belt/project_licence.py (#1589), the
 concept DOI as belt/citation.py reads it, the workflows from
 belt/selections.py (#2007), the org's shield endpoints from
 belt/identity.py (#579), the continuous publisher's stub from
-`slsa/assert-policy.json` (#1303). A file counts when git tracks it
-(#2013).
+`slsa/assert-policy.json` (#1303). The policy and the identity are
+read in the tree the package sits in, belt/tree.py's ROOT, never from
+the environment (#2638). A file counts when git tracks it (#2013).
 
 Each refusal names its cause, never a mute exit 1 (#905): `lint`'s is
 a finding, and `fix` says it and exits 0, on the fixer contract (#2496)
@@ -37,7 +38,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import difflib
-import os
 import re
 import sys
 from pathlib import Path
@@ -45,6 +45,7 @@ from pathlib import Path
 from belt import citation, decoded, findings, identity, project_licence, selections
 from belt import tracked as git_tracked
 from belt.project_licence import RefusedError
+from belt.tree import ROOT
 
 EXIT_RED = 1
 FIX = "fix:badges"
@@ -116,7 +117,7 @@ def read(path: str) -> str:
 
     """
     try:
-        return Path(path).read_text()
+        return decoded.load_text(Path(path).read_bytes())
     except FileNotFoundError:
         return ""
 
@@ -490,7 +491,7 @@ def classes() -> str:
     return "".join(f" {each}" for each in found)
 
 
-def continuous_image(tree: Tree, canon: Path) -> str:
+def continuous_image(tree: Tree) -> str:
     """Name the image a continuous publisher pushes (#1303).
 
     Its stub is the tracked file the canon's policy names
@@ -506,7 +507,7 @@ def continuous_image(tree: Tree, canon: Path) -> str:
         RefusedError: the policy does not parse or does not declare both.
 
     """
-    policy = canon / POLICY
+    policy = ROOT / POLICY
     try:
         document = decoded.load_json(policy.read_bytes())
     except (OSError, decoded.UndecodableError) as error:
@@ -556,8 +557,8 @@ class Org:
     ghcr: str
 
     @classmethod
-    def load(cls, canon: Path) -> Org:
-        """Read them from the identity declaration.
+    def load(cls) -> Org:
+        """Read them from the canon's identity declaration.
 
         Returns:
             The owner and the ghcr shield's prefix.
@@ -568,13 +569,13 @@ class Org:
         """
         try:
             return cls(
-                identity.field("owner", canon), identity.field("shield-ghcr", canon)
+                identity.field("owner", ROOT), identity.field("shield-ghcr", ROOT)
             )
         except identity.IdentityError as error:
             raise RefusedError(str(error)) from None
 
 
-def registries(tree: Tree, canon: Path, refused: list[RefusedError]) -> list[str]:
+def registries(tree: Tree, refused: list[RefusedError]) -> list[str]:
     """Render the registry shields the publish classes imply.
 
     A class whose name the tree does not state is refused into
@@ -608,11 +609,11 @@ def registries(tree: Tree, canon: Path, refused: list[RefusedError]) -> list[str
                     f"(https://docs.rs/{crate})"
                 ),
             ]
-    cont_img = continuous_image(tree, canon)
+    cont_img = continuous_image(tree)
     imaged = any(c in published for c in ("oci-image", "pgrx-extension")) or cont_img
     if "wasm-npm" not in published and not imaged:
         return shields
-    org = Org.load(canon)
+    org = Org.load()
     if "wasm-npm" in published:
         pkg = tree.states.get("npm")
         if not pkg:
@@ -755,15 +756,11 @@ def block(config: dict[str, object]) -> list[str]:
     lines += coverage(tree, refused)
     cited = has("CITATION.cff")
     lines += doi(tree, cited=cited) + release(tree)
-    canon = os.environ.get("ORG_CANON_DIR")
     published: list[str] = []
-    if not canon:
-        refused.append(RefusedError(identity.NO_BELT))
-    else:
-        try:
-            published = registries(tree, Path(canon), refused)
-        except RefusedError as refusal:
-            refused.append(refusal)
+    try:
+        published = registries(tree, refused)
+    except RefusedError as refusal:
+        refused.append(refusal)
     lines += published + statics(tree, refused)
     if len(refused) == 1:
         raise refused[0]

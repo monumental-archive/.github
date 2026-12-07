@@ -5,7 +5,6 @@ import pathlib
 import re
 import subprocess
 import sys
-import tempfile
 from typing import TYPE_CHECKING
 
 import pytest
@@ -110,28 +109,28 @@ def test_non_release_url_has_no_asset_list() -> None:
 
 
 # End to end over a lock file, which is what the task runs.
-def _lock(body: str) -> pathlib.Path:
-    """Write a lock file into a temporary directory.
+def _lock(tmp_path: pathlib.Path, body: str) -> pathlib.Path:
+    """Write a lock file into the row's directory.
 
     Returns:
         The path written.
 
     """
-    tmp = tempfile.mkdtemp()
-    path = pathlib.Path(tmp) / "mise.lock"
+    path = tmp_path / "mise.lock"
     path.write_text(body)
     return path
 
 
-def test_reports_the_811_defect() -> None:
+def test_reports_the_811_defect(tmp_path: pathlib.Path) -> None:
     """The real wasm-pack entry, verbatim from a consumer's lock."""
     path = _lock(
+        tmp_path,
         '[[tools."aqua:rustwasm/wasm-pack"]]\n'
         'version = "0.15.0"\n\n'
         '[tools."aqua:rustwasm/wasm-pack"."platforms.macos-arm64"]\n'
         'checksum = "sha256:d3f1a4a3"\n'
         'url = "https://github.com/wasm-bindgen/wasm-pack/releases/'
-        'download/v0.15.0/wasm-pack-v0.15.0-x86_64-apple-darwin.tar.gz"\n'
+        'download/v0.15.0/wasm-pack-v0.15.0-x86_64-apple-darwin.tar.gz"\n',
     )
     assert lock_arch.candidates(path) == [
         lock_arch.Candidate(
@@ -147,61 +146,39 @@ def test_reports_the_811_defect() -> None:
     ]
 
 
-def test_agreeing_entry_is_silent() -> None:
+def test_agreeing_entry_is_silent(tmp_path: pathlib.Path) -> None:
     """The corrected entry must produce nothing at all."""
     path = _lock(
+        tmp_path,
         '[[tools."aqua:rustwasm/wasm-pack"]]\n'
         'version = "0.15.0"\n\n'
         '[tools."aqua:rustwasm/wasm-pack"."platforms.macos-arm64"]\n'
         'url = "https://github.com/wasm-bindgen/wasm-pack/releases/'
-        'download/v0.15.0/wasm-pack-v0.15.0-aarch64-apple-darwin.tar.gz"\n'
+        'download/v0.15.0/wasm-pack-v0.15.0-aarch64-apple-darwin.tar.gz"\n',
     )
     assert lock_arch.candidates(path) == NO_CANDIDATES
 
 
-def test_unjudgeable_asset_is_not_reported() -> None:
+def test_unjudgeable_asset_is_not_reported(tmp_path: pathlib.Path) -> None:
     """No architecture in the name means no disagreement to claim."""
     path = _lock(
+        tmp_path,
         "[[tools.shellcheck]]\n"
         'version = "0.11.0"\n\n'
         '[tools.shellcheck."platforms.windows-x64"]\n'
         'url = "https://github.com/koalaman/shellcheck/releases/'
-        'download/v0.11.0/shellcheck-v0.11.0.zip"\n'
+        'download/v0.11.0/shellcheck-v0.11.0.zip"\n',
     )
     assert lock_arch.candidates(path) == NO_CANDIDATES
 
 
-@pytest.mark.parametrize(
-    ("body", "said"),
-    [
-        ("[tools\n", "Expected ']' at the end of a table"),
-        ("tools = 1\n", "tools is not an object"),
-    ],
-)
-def test_an_unreadable_lock_is_named_and_skipped(
-    body: str, said: str, capfd: pytest.CaptureFixture[str]
+def test_a_lock_with_no_tools_says_nothing(
+    tmp_path: pathlib.Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Not TOML, or `tools` not a table: said by name, no candidate."""
-    path = _lock(body)
-    assert lock_arch.candidates(path) == NO_CANDIDATES
-    err = capfd.readouterr().err
-    assert err.startswith(f"lock-arch: cannot read {path}: {said}"), err
-
-
-def test_a_lock_that_is_not_utf8_is_named_and_skipped(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Bytes that are not UTF-8 are the loader's refusal, never a traceback."""
-    path = _lock("")
-    path.write_bytes(b"[tools] # \xff\n")
-    assert lock_arch.candidates(path) == NO_CANDIDATES
-    err = capfd.readouterr().err
-    assert err.startswith(f"lock-arch: cannot read {path}: "), err
-
-
-def test_a_lock_with_no_tools_says_nothing(capfd: pytest.CaptureFixture[str]) -> None:
     """No `tools` table at all: no candidate, nothing said."""
-    assert lock_arch.candidates(_lock("lockfile_version = 4\n")) == NO_CANDIDATES
+    assert (
+        lock_arch.candidates(_lock(tmp_path, "lockfile_version = 4\n")) == NO_CANDIDATES
+    )
     assert capfd.readouterr() == ("", "")
 
 
@@ -225,9 +202,10 @@ WASM_PACK = (
         ),
     ],
 )
-def test_every_block_of_a_tool_is_judged(tool: str) -> None:
+def test_every_block_of_a_tool_is_judged(tool: str, tmp_path: pathlib.Path) -> None:
     """A tool's entry is read whatever shape holds it."""
-    found = lock_arch.candidates(_lock(tool))
+    found = lock_arch.candidates(_lock(tmp_path, tool))
+    assert found is not None
     assert [(c.tool, c.platform) for c in found] == [("wasm-pack", "macos-arm64")]
 
 
@@ -249,9 +227,9 @@ def test_an_entry_that_cannot_disagree_is_not_judged(key: str, value: object) ->
     assert lock_arch.entry(pathlib.Path("mise.lock"), "t", key, value) is None
 
 
-def test_empty_lock_is_clean() -> None:
+def test_empty_lock_is_clean(tmp_path: pathlib.Path) -> None:
     """A lock with no tools is not an error."""
-    assert lock_arch.candidates(_lock("[tools]\n")) == NO_CANDIDATES
+    assert lock_arch.candidates(_lock(tmp_path, "[tools]\n")) == NO_CANDIDATES
 
 
 DEFECT = (
@@ -423,6 +401,75 @@ def test_an_unread_listing_leaves_the_rest_judged(
         + REMEDY
     )
     assert tree.run(capfd, str(older), str(tree.lock)) == (1, "", want)
+
+
+def cannot_read(lock: pathlib.Path, said: str) -> str:
+    """Spell the finding for a lock that did not read.
+
+    Returns:
+        Its three lines.
+
+    """
+    return (
+        f"{TASK}: CANNOT_JUDGE {lock} — the lock did not read\n"
+        f"  {said}\n"
+        "  Not judged, not passed.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        pytest.param(
+            b"[tools\n",
+            "Expected ']' at the end of a table declaration (at line 1, column 7)",
+            id="not TOML",
+        ),
+        pytest.param(b"tools = 1\n", "tools is not an object", id="tools not a table"),
+    ],
+)
+def test_an_unreadable_lock_is_red_and_named(
+    body: bytes,
+    said: str,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A lock the loader refuses: named, red, and never `ok`."""
+    tree = Planted(tmp_path, monkeypatch, None)
+    tree.lock.write_bytes(body)
+    assert tree.run(capfd) == (1, "", cannot_read(tree.lock, said))
+
+
+def test_a_lock_that_is_not_utf8_is_red_and_named(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Bytes that are not UTF-8 are the loader's refusal, never a traceback."""
+    tree = Planted(tmp_path, monkeypatch, None)
+    tree.lock.write_bytes(b"[tools] # \xff\n")
+    said = "not UTF-8: byte 10 cannot be decoded"
+    assert tree.run(capfd) == (1, "", cannot_read(tree.lock, said))
+
+
+def test_an_unreadable_lock_leaves_the_rest_judged(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The first lock does not read; the second is still judged, red."""
+    tree = Planted(tmp_path, monkeypatch, f"{NATIVE}\n")
+    unreadable = tmp_path / "broken" / "mise.lock"
+    unreadable.parent.mkdir()
+    unreadable.write_text("tools = 1\n")
+    want = (
+        cannot_read(unreadable, "tools is not an object")
+        + red_entry(tree.lock, NATIVE)
+        + f"{SUMMED} {TOOL}[macos-arm64]\n"
+        + REMEDY
+    )
+    assert tree.run(capfd, str(unreadable), str(tree.lock)) == (1, "", want)
 
 
 def test_gh_missing_cannot_judge(

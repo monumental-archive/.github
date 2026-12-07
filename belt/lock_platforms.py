@@ -38,7 +38,14 @@ import pathlib
 import re
 
 from belt import findings
-from belt.decoded import UndecodableError, as_object, is_array, is_object, load_toml
+from belt.decoded import (
+    UndecodableError,
+    as_object,
+    is_array,
+    is_object,
+    load_text,
+    load_toml,
+)
 from belt.tracked import has, stdin_paths
 
 NAME = "lint:lock-platforms"
@@ -195,12 +202,13 @@ def publish_calls(path: pathlib.Path) -> list[dict[str, str]]:
         One input map per calling job.
 
     """
-    lines = path.read_text().splitlines()
+    lines = load_text(path.read_bytes()).splitlines()
     calls = []
     for job in under(lines, blocks(lines, 0, 0, len(lines)), "jobs").values():
         keys = children(lines, job)
-        uses = COMMENT.sub("", keys["uses"][2]) if "uses" in keys else ""
-        if PUBLISH_USES.match(uses.strip(" '\"")):
+        if "uses" in keys and PUBLISH_USES.match(
+            COMMENT.sub("", keys["uses"][2]).strip(" '\"")
+        ):
             inputs = under(lines, keys, "with")
             calls.append({key: span[2] for key, span in inputs.items()})
     return calls
@@ -216,7 +224,7 @@ def canon_defaults(path: pathlib.Path) -> dict[str, str]:
         UnreadableError: an input is absent or carries no plain default.
 
     """
-    lines = path.read_text().splitlines()
+    lines = load_text(path.read_bytes()).splitlines()
     trigger = under(lines, blocks(lines, 0, 0, len(lines)), "on")
     inputs = under(lines, under(lines, trigger, "workflow_call"), "inputs")
     out: dict[str, str] = {}
