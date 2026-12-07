@@ -389,7 +389,8 @@ def test_a_shard_hands_the_runner_its_share(row: Measured) -> None:
     seen = reached(["vitest", "run"])
     assert shares == [(["vitest", "run"], 2, 3)]
     assert seen.argv == ["vitest", "run", "--shard=2/3"]
-    assert seen.env == os.environ | {"ORG_SHARD_SHARE": "share.json"}
+    assert seen.env.pop("ORG_SHARD_SHARE") == "share.json"
+    assert seen.env == os.environ
 
 
 def test_a_sharded_pytest_run_is_listed_on_the_environment(row: Measured) -> None:
