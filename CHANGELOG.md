@@ -10,6 +10,74 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.81.5](https://github.com/monumental-archive/.github/compare/v1.81.4...v1.81.5) - 2026-12-07
+
+### Changed
+
+- clear queue_head and regression_count for slice 27 ([#2581](https://github.com/monumental-archive/.github/pull/2581))
+- clear slice 19 of the one pass over belt python ([#2580](https://github.com/monumental-archive/.github/pull/2580))
+- clear slice 30's mutants, spellings and loads ([#2579](https://github.com/monumental-archive/.github/pull/2579))
+- read the forge's output as bytes ([#2586](https://github.com/monumental-archive/.github/pull/2586))
+- clear slice 15 of the fuzz search modules ([#2587](https://github.com/monumental-archive/.github/pull/2587))
+- clear slice 26 of the one pass over belt python ([#2589](https://github.com/monumental-archive/.github/pull/2589))
+- clear the slice 28 survivors in the rekor monitor ([#2583](https://github.com/monumental-archive/.github/pull/2583))
+- clear the slice 22 survivors of the mutation legs ([#2590](https://github.com/monumental-archive/.github/pull/2590))
+- clear the slice 21 survivors and workaround spellings ([#2585](https://github.com/monumental-archive/.github/pull/2585))
+- clear slice 25's mutants, spellings and loads ([#2591](https://github.com/monumental-archive/.github/pull/2591))
+- clear slice 17 of the one pass over belt python ([#2592](https://github.com/monumental-archive/.github/pull/2592))
+- clear slice 23 of the one pass over belt python ([#2596](https://github.com/monumental-archive/.github/pull/2596))
+- clear slice 20's survivors, spellings and loads ([#2594](https://github.com/monumental-archive/.github/pull/2594))
+- clear slice 16's survivors and ruff workarounds ([#2595](https://github.com/monumental-archive/.github/pull/2595))
+- clear the slice 39 survivors in security-release ([#2593](https://github.com/monumental-archive/.github/pull/2593))
+- clear slice 29 of the one pass over belt python ([#2598](https://github.com/monumental-archive/.github/pull/2598))
+- clear slice 18 of the one pass over belt python ([#2600](https://github.com/monumental-archive/.github/pull/2600))
+- clear slice 41 of the one pass over belt python ([#2601](https://github.com/monumental-archive/.github/pull/2601))
+- clear slice 37 of the one pass over belt python ([#2604](https://github.com/monumental-archive/.github/pull/2604))
+- clear slice 40 of the one pass over belt python ([#2605](https://github.com/monumental-archive/.github/pull/2605))
+- clear slice 36 of the one pass over belt python ([#2606](https://github.com/monumental-archive/.github/pull/2606))
+- clear slice 47 of the one pass over belt python ([#2609](https://github.com/monumental-archive/.github/pull/2609))
+- clear slice 38 of the one pass over belt python ([#2610](https://github.com/monumental-archive/.github/pull/2610))
+- clear slice 31, mint_doi, of the one pass ([#2607](https://github.com/monumental-archive/.github/pull/2607))
+- clear the slice 32 survivors in the release helpers ([#2608](https://github.com/monumental-archive/.github/pull/2608))
+- clear slice 24 of the one pass over belt python ([#2611](https://github.com/monumental-archive/.github/pull/2611))
+- clear slice 44 of the scaffold and security modules ([#2614](https://github.com/monumental-archive/.github/pull/2614))
+- clear slice 42 of the one pass over belt python ([#2613](https://github.com/monumental-archive/.github/pull/2613))
+- clear box p3b of the one pass over belt python ([#2612](https://github.com/monumental-archive/.github/pull/2612))
+- clear slice 33 of the one pass over belt python ([#2617](https://github.com/monumental-archive/.github/pull/2617))
+- clear box p1's ruff workarounds and loader bytes ([#2615](https://github.com/monumental-archive/.github/pull/2615))
+- clear p3a's second pass over belt python ([#2616](https://github.com/monumental-archive/.github/pull/2616))
+- clear slice 46 of the one pass over belt python ([#2618](https://github.com/monumental-archive/.github/pull/2618))
+- clear slice 48 of the one pass over belt python ([#2619](https://github.com/monumental-archive/.github/pull/2619))
+- clear box p2 of the one pass over belt python ([#2620](https://github.com/monumental-archive/.github/pull/2620))
+- clear slice 50 of the one pass over belt python ([#2623](https://github.com/monumental-archive/.github/pull/2623))
+- clear slice 45 of the one pass over belt python ([#2624](https://github.com/monumental-archive/.github/pull/2624))
+- clear box p4b of the one pass over belt python ([#2628](https://github.com/monumental-archive/.github/pull/2628))
+- clear box p4a of the one pass over belt python ([#2626](https://github.com/monumental-archive/.github/pull/2626))
+- clear slice 51 of the one pass over belt python ([#2630](https://github.com/monumental-archive/.github/pull/2630))
+- read each zizmor finding whole in zizmor-signer ([#2631](https://github.com/monumental-archive/.github/pull/2631))
+- clear slice 43, the rust helpers, of the one pass ([#2629](https://github.com/monumental-archive/.github/pull/2629))
+- start every tool by its bare name, last-1 (#2478) ([#2633](https://github.com/monumental-archive/.github/pull/2633))
+- hand the loaders bytes alone, last-2 (#2478) ([#2634](https://github.com/monumental-archive/.github/pull/2634))
+
+### Fixed
+
+- lock file maintenance ([#2603](https://github.com/monumental-archive/.github/pull/2603))
+- update monumental-archive/signer to ab6e76f ([#2625](https://github.com/monumental-archive/.github/pull/2625))
+
+### Documentation
+
+- carry #2478's rules in the code standard (#2575) ([#2576](https://github.com/monumental-archive/.github/pull/2576))
+
+### Testing
+
+- clear the slice 49 survivors and take bytes to the loaders ([#2588](https://github.com/monumental-archive/.github/pull/2588))
+- clear the slice 34 survivors and take bytes to the loaders ([#2597](https://github.com/monumental-archive/.github/pull/2597))
+- clear the slice 35 survivors and drop dead parameters ([#2599](https://github.com/monumental-archive/.github/pull/2599))
+
+### Dependencies
+
+- update monumental-archive-db to 0a408c4 ([#2632](https://github.com/monumental-archive/.github/pull/2632))
+
 ## [1.81.4](https://github.com/monumental-archive/.github/compare/v1.81.3...v1.81.4) - 2026-12-06
 
 ### Fixed
