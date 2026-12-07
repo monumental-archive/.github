@@ -1230,16 +1230,10 @@ def leg_lines(label: str, report_path: str) -> list[str]:
     return totalled(label, reports, merged)
 
 
-def totals(label: str, report_path: str) -> int:
-    """Print the two legs from every report, merged.
-
-    Returns:
-        0 with the totals printed (or none, with no PL/pgSQL function).
-
-    """
+def totals(label: str, report_path: str) -> None:
+    """Print the two legs from every report, merged (none, with no function)."""
     for line in leg_lines(label, report_path):
         print(line)
-    return 0
 
 
 class Args(argparse.Namespace):
@@ -1256,7 +1250,8 @@ def main(argv: list[str]) -> int:
     """Dispatch a subcommand.
 
     Returns:
-        The subcommand's status; argparse's 2 on a usage error.
+        collect's status, or 0 once totals has printed (a refusal is
+        raised to the launcher); argparse's 2 on a usage error.
 
     """
     parser = argparse.ArgumentParser(
@@ -1276,5 +1271,6 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
     if args.mode == "totals":
-        return totals(args.label, args.report)
+        totals(args.label, args.report)
+        return 0
     return collect(args.conninfo, tuple(args.client) or PSQL)

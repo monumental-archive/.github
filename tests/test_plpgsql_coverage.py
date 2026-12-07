@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol
 import pytest
 
 from belt import coverage_floor as cf
-from belt import findings, launcher, pytest_env
+from belt import launcher, pytest_env
 from belt import plpgsql_coverage as pc
 from belt.decoded import as_object, as_str, load_json, load_toml
 from belt.testing.typed_pytest import fixture
@@ -2377,18 +2377,17 @@ def test_a_function_no_database_runs_is_red_by_name(
     monkeypatch.setenv("ORG_PLPGSQL_COVERAGE", str(reports))
     for database in (ahead, behind):
         assert pc.main(teardown(served, database)) == 0
-    capfd.readouterr()
-    with pytest.raises(findings.RefusedError) as refused:
-        pc.main(["totals", "leg", str(reports)])
-    assert (str(refused.value), refused.value.subject, refused.value.status) == (
-        (
-            "idle(): none of its 2 statements ran in any of the 2 databases"
-            " measured — a function no test runs is red, whatever the total"
-        ),
-        "plpgsql",
+    status = totals(reports)
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (
         1,
+        "",
+        (
+            "leg: plpgsql: idle(): none of its 2 statements ran in any"
+            " of the 2 databases measured — a function no test runs is red,"
+            " whatever the total\n"
+        ),
     )
-    assert capfd.readouterr() == ("", "")
 
 
 # Two functions whose names hold a tab and a newline (#2665): psql's
