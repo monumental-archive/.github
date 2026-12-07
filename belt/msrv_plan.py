@@ -423,14 +423,12 @@ def reached(start: str, edges: dict[str, list[str]]) -> set[str]:
 
     """
     seen: set[str] = set()
-
-    def walk(node: str) -> None:
-        for dep in edges.get(node, []):
+    todo = [start]
+    while todo:
+        for dep in edges.get(todo.pop(), []):
             if dep not in seen and dep != start:
                 seen.add(dep)
-                walk(dep)
-
-    walk(start)
+                todo.append(dep)
     return seen
 
 
