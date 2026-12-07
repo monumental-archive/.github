@@ -91,7 +91,8 @@ class Planted:
     def enter(self, monkeypatch: pytest.MonkeyPatch, *, cargo: bool = True) -> None:
         """Run the row from the tree, as the plan job does, under no task."""
         path = os.environ["PATH"]
-        monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{path}" if cargo else "")
+        bare = support.git_only(self.bin.parent / "bare")
+        monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{path}" if cargo else bare)
         monkeypatch.setenv("STUB_METADATA", str(self.metadata))
         monkeypatch.setenv("STUB_RC", str(self.status))
         monkeypatch.setenv("ORG_FINDINGS", "")

@@ -440,7 +440,7 @@ def test_tsc_missing_is_a_finding(
 ) -> None:
     """Named, before any config is read."""
     planted({"tsconfig.json": SCAFFOLD})
-    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "nothing"))
     status = command()
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", f"{TASK}: tsc missing from the belt\n")

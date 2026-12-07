@@ -1079,6 +1079,18 @@ def test_an_optional_tool_is_none_when_absent(tool_state: Tool) -> None:
         )
 
 
+def test_a_git_only_path_starts_git_and_nothing_else(tmp_path: Path) -> None:
+    """The directory is made, holds the suite's git, and is the whole PATH."""
+    bare = tmp_path / "bare"
+    path = support.git_only(bare)
+    assert path == str(bare)
+    assert list(bare.iterdir()) == [bare / "git"]
+    done = subprocess.run(
+        ["git", "--version"], env={"PATH": path}, capture_output=True, check=True
+    )
+    assert done.stdout.startswith(b"git version ")
+
+
 class Rustc:
     """support.rustc prints support.rustc_verbose (#1877)."""
 

@@ -33,8 +33,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 BELT = support.MISE
-# The real git, linked into a row's narrowed PATH: the tracked list asks it.
-GIT = support.tool("git")
 SOURCE = "export const a: number = 1;\n"
 NOT_FORMATTED = "export const a: number   =   1\n"
 # A lint finding biome cannot fix: a `debugger` statement.
@@ -95,9 +93,7 @@ class Tree:
 
         """
         bins = self.root.parent / f"{self.root.name}-bin"
-        bins.mkdir()
-        (bins / "git").symlink_to(GIT)
-        self.monkeypatch.setenv("PATH", str(bins))
+        self.monkeypatch.setenv("PATH", support.git_only(bins))
         return bins
 
     def stub(self, report: str, status: int) -> None:

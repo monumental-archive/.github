@@ -186,8 +186,7 @@ def plant(
     subprocess.run(["git", "add", "-A"], cwd=tree, env=environ, check=True)
     log = root / "stub.log"
     if options.get("bare"):
-        (root / "bin").mkdir()
-        overrides["PATH"] = str(root / "bin")
+        overrides["PATH"] = support.git_only(root / "bin")
     stub = options.get("stub")
     if stub is not None:
         bindir = root / "bin"

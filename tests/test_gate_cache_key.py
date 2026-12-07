@@ -556,7 +556,7 @@ def rustc_on_path(tmp: Path, script: str) -> str:
     rustc = bin_dir / "rustc"
     rustc.write_text(f"#!/bin/sh\n{asked('-vV', script)}\n")
     rustc.chmod(rustc.stat().st_mode | stat.S_IXUSR)
-    return str(bin_dir)
+    return support.git_only(bin_dir)
 
 
 # The workflow's ORG_MISE_CONFIG_GLOBS, read from the real gate, so the

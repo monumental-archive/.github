@@ -335,6 +335,22 @@ def tool(name: str, *, path: str | None = None) -> str:
     return found
 
 
+def git_only(directory: Path) -> str:
+    """Make `directory` a PATH that holds git and what the row puts there.
+
+    A row that takes a tool away narrows PATH to one directory; the
+    belt still starts "git" by its bare name for the tracked list, so
+    the directory holds a link to the suite's git. Made when absent.
+
+    Returns:
+        The directory, as a PATH.
+
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "git").symlink_to(tool("git"))
+    return str(directory)
+
+
 def environment(
     home: Path | str | None = None,
     *,

@@ -346,7 +346,7 @@ def test_a_git_that_cannot_answer_is_red(org: Planted, tmp_path: Path) -> None:
 def test_a_missing_tool_is_red(org: Planted, tool: str, line: str) -> None:
     """The walk asks gh and stele, so either one missing is red by name."""
     (org.bin / tool).unlink()
-    org.env["PATH"] = str(org.bin)
+    org.env["PATH"] = support.git_only(org.bin)
     org.red(f"{TASK}: {line}")
 
 

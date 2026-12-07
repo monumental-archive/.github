@@ -1059,7 +1059,7 @@ class GhRead(Planted):
         (bindir / "gh").symlink_to(self.stubs.parent / "bin" / "gh")
         for name in ("bash", "sed", "base64", "tr", "date"):
             (bindir / name).symlink_to(support.tool(name))
-        self.env["PATH"] = str(bindir)
+        self.env["PATH"] = support.git_only(bindir)
 
     def judged(self, code: int, out: list[str], red: str = "") -> Done:
         """Run the walk; assert its status, its notes and its first red line.
@@ -2373,7 +2373,7 @@ def test_no_curl_is_an_empty_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Nothing came: no code and no body."""
-    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("PATH", support.git_only(tmp_path))
     assert audit_badges.ask("agent", "https://x") == audit_badges.Answer(
         code="", body=b""
     )

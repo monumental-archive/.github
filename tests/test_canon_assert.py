@@ -510,7 +510,9 @@ def test_no_stele_is_red(
     """No stele to run: stele-findings' refusal is the finding."""
     planted.plant(canon_assert.IDENTITY)
     planted.enter(monkeypatch)
-    monkeypatch.setenv("PATH", str(planted.tree))
+    monkeypatch.setenv(
+        "PATH", support.git_only(planted.tree.with_name(f"{planted.tree.name}-bin"))
+    )
     status = canon_assert.main(["evidence"])
     out, err = capfd.readouterr()
     same(status, stele_findings.EXIT_REFUSED)
