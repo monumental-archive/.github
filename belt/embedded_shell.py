@@ -88,16 +88,6 @@ SHELLCHECK_EXCLUDE = "SC1091,SC2194,SC2050,SC2153,SC2154,SC2157,SC2043"
 CANON_SOURCE_RE = re.compile(r"""^\s*(?:\.|source)\s+["']?\.org-canon/([^"'\s;]+)""")
 
 
-def canon_dir() -> Path:
-    """Name the canon tree: ORG_CANON_DIR, or the tree this belt is in.
-
-    Returns:
-        The directory `.org-canon` stands for.
-
-    """
-    return Path(os.environ.get("ORG_CANON_DIR") or ROOT)
-
-
 @contextlib.contextmanager
 def canon_source_path() -> Generator[Path]:
     """Make a directory of this run's own holding `.org-canon`.
@@ -112,7 +102,7 @@ def canon_source_path() -> Generator[Path]:
 
     """
     with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / ".org-canon").symlink_to(canon_dir())
+        (Path(tmp) / ".org-canon").symlink_to(ROOT)
         yield Path(tmp)
 
 
@@ -123,15 +113,14 @@ def unfollowed(path: Path, run: Run, script: str) -> list[str]:
         One line per such source: the file, its line and the path.
 
     """
-    canon = canon_dir()
     out: list[str] = []
     for offset, line in enumerate(script.splitlines()):
         found = CANON_SOURCE_RE.match(line)
         sourced = required(found, 1) if found else None
-        if sourced and not (canon / sourced).is_file():
+        if sourced and not (ROOT / sourced).is_file():
             out.append(
                 f"{path}:{place(run, offset)}: sources .org-canon/{sourced}, which"
-                f" the canon tree ({canon}) does not hold: shellcheck cannot"
+                f" the canon tree ({ROOT}) does not hold: shellcheck cannot"
                 " follow it, and SC1091 is not shown (#1715)"
             )
     return out
@@ -180,7 +169,8 @@ def folded_lines(lines: list[str], header: int, text: str) -> list[str]:
     count of them, and a ceiling that counted it would be an opt-out by
     punctuation (#1352). The lines are found from the parser's text, not
     from indentation: from the line after the header, each line's content
-    is the next piece of that text, until the text is spent.
+    is the next piece of that text, until the text is spent or a line is
+    not the next piece.
 
     Returns:
         The block's lines, stripped, blank lines as ''.
@@ -208,18 +198,18 @@ def runs(path: Path) -> Iterator[Run]:
     This is the one reader of `run:` values: shfmt, shellcheck and the
     line ceiling all see the values it finds, and no others. It is
     `workflow_yaml.runs()` (#1846), one record per value, whatever its
-    style and wherever it sits; a file yq cannot parse is a ValueError
-    naming it.
+    style and wherever it sits. A file that is not UTF-8, or that yq
+    cannot parse, is a ValueError naming it, once.
 
     Yields:
         One Run per non-empty value, whatever its interpreter.
 
     Raises:
-        ValueError: yq cannot read the file; the text names it.
+        ValueError: the file does not read; the text names it.
 
     """
-    lines = path.read_text().split("\n")
     try:
+        lines = decoded.load_text(path.read_bytes()).split("\n")
         values = workflow_yaml.runs(path)
     except ValueError as err:
         if str(err).startswith(f"{path}:"):
@@ -337,8 +327,10 @@ def rewrite(path: Path) -> int:
         The number of blocks rewritten.
 
     """
-    lines = path.read_text().split("\n")
-    changed, lines = rewritten(lines, list(linted(path)), shfmt)
+    # The values first: `runs` refuses a file that does not read, by name.
+    found = list(linted(path))
+    lines = decoded.load_text(path.read_bytes()).split("\n")
+    changed, lines = rewritten(lines, found, shfmt)
     if changed:
         path.write_text("\n".join(lines))
     return changed
@@ -568,7 +560,7 @@ def read_debt(path: Path, kind: Kind | None = None) -> tuple[list[Entry], list[s
     entries: list[Entry] = []
     errors: list[str] = []
     seen: set[tuple[str, str]] = set()
-    text = path.read_text()
+    text = decoded.load_text(path.read_bytes())
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip() or raw.startswith("#"):
             continue
@@ -726,7 +718,7 @@ def settled(text: str, verdict: Verdict) -> str:
 def settle(debt: Path, verdict: Verdict) -> None:
     """Write the debt file settled, when the verdict changes it."""
     if verdict.lowered or verdict.stale:
-        text = debt.read_text()
+        text = decoded.load_text(debt.read_bytes())
         debt.write_text(settled(text, verdict))
 
 
@@ -859,6 +851,14 @@ NESTED_MARKER_RE = re.compile(r"#.*\bnested-mise:\s*\S")
 COMMENT_OPENERS = frozenset(" \t\n;&|(")
 
 
+class TaskFile(NamedTuple):
+    """One task's file: its key in the debt file, and the file it is."""
+
+    config: str  # the declaring config, or the task file for an undeclared one
+    name: str
+    file: Path
+
+
 class TaskBody(NamedTuple):
     """One task's shell: its key in the debt file, and the file it is."""
 
@@ -868,15 +868,15 @@ class TaskBody(NamedTuple):
     source: str
 
 
-def task_body(config: str, name: str, file: Path) -> TaskBody:
+def task_body(task: TaskFile) -> TaskBody:
     """Read one task's shell from its file.
 
     Returns:
         The body, keyed by its config and task name.
 
     """
-    source = file.read_text()
-    return TaskBody(config, name, file, source)
+    source = decoded.load_text(task.file.read_bytes())
+    return TaskBody(task.config, task.name, task.file, source)
 
 
 def task_weight(source: str) -> int:
@@ -903,10 +903,7 @@ def config_root(path: Path) -> Path:
         `conf.d/` it sits in.
 
     """
-    root = path.parent
-    while root.name in CONFIG_DIRS:
-        root = root.parent
-    return root
+    return next(d for d in path.parents if d.name not in CONFIG_DIRS)
 
 
 def task_name(path: str) -> str | None:
@@ -997,11 +994,11 @@ def own_belt(data: dict[str, object], path: Path) -> dict[str, str]:
     return {}
 
 
-def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
-    """Read the task shell one mise config declares.
+def config_tasks(f: str) -> tuple[list[TaskFile], list[str]]:
+    """Read the task files one mise config declares.
 
     Returns:
-        Each body its stanzas name with `file`, and one finding per
+        Each file its stanzas name with `file`, and one finding per
         `run` that holds shell and per `file` that names nothing.
 
     Raises:
@@ -1019,7 +1016,7 @@ def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
     if not decoded.is_object(tasks):
         msg = f"{path}: tasks is not a table"
         raise decoded.UndecodableError(msg)
-    bodies: list[TaskBody] = []
+    declared: list[TaskFile] = []
     findings: list[str] = []
     given = own_belt(data, path)
     for name, task in tasks.items():
@@ -1039,8 +1036,8 @@ def config_tasks(f: str) -> tuple[list[TaskBody], list[str]]:
             why = target if isinstance(target, str) else f"{target} is not a file"
             findings.append(f"{path}: task '{name}': {why}")
             continue
-        bodies.append(task_body(f, name, target))
-    return bodies, findings
+        declared.append(TaskFile(f, name, target))
+    return declared, findings
 
 
 def task_files(
@@ -1052,14 +1049,15 @@ def task_files(
     stanza names is a task of its own, by its path in mise's task
     directory. A config that cannot be decoded stops only its own
     reading (#2500); with one unread, no task file is known to be
-    undeclared, so none is read as a task of its own.
+    undeclared, so none is read as a task of its own. A body that does
+    not read is not a config's refusal: it ends the command.
 
     Returns:
         Each body with its key, the configs' findings, and the refusal
         of each config that could not be decoded, by config.
 
     """
-    bodies: list[TaskBody] = []
+    tasks: list[TaskFile] = []
     findings: list[str] = []
     refused: dict[str, str] = {}
     for f in (x for x in files if x.endswith(".toml")):
@@ -1068,18 +1066,19 @@ def task_files(
         except decoded.UndecodableError as err:
             refused[f] = str(err)
             continue
-        bodies += declared
+        tasks += declared
         findings += found
-    if refused:
-        return bodies, findings, refused
-    claimed = {b.file.resolve() for b in bodies}
-    for f in (x for x in files if not x.endswith(".toml")):
-        name = task_name(f)
-        target = Path(f)
-        if name is None or target.resolve() in claimed or not target.is_file():
-            continue
-        bodies.append(task_body(f, name, target))
-    return bodies, findings, refused
+    if not refused:
+        claimed = {t.file.resolve() for t in tasks}
+        for f in (x for x in files if not x.endswith(".toml")):
+            name = task_name(f)
+            target = Path(f)
+            if name is None or target.resolve() in claimed or not target.is_file():
+                continue
+            tasks.append(TaskFile(f, name, target))
+    # The bodies are read after the configs, out of the handler's reach:
+    # a task file that does not read is no refusal of its config's.
+    return [task_body(t) for t in tasks], findings, refused
 
 
 class Scanned(NamedTuple):
@@ -1207,6 +1206,8 @@ def excused(source: str, index: int) -> bool:
     """
     scanned = scan(source)
     breaks = [at for at, char in enumerate(source) if char == "\n"]
+    # Where each line starts: the text's start, and one past each break.
+    starts = [0, *(at + 1 for at in breaks)]
     # Each comment by the line it is on: the breaks before its `#`.
     notes = {bisect.bisect_left(breaks, at): at for at in scanned.comments}
 
@@ -1215,15 +1216,14 @@ def excused(source: str, index: int) -> bool:
         return line in notes and bool(NESTED_MARKER_RE.match(source, notes[line], end))
 
     def alone(line: int) -> bool:
-        first = breaks[line - 1] + 1 if line else 0
-        return line in notes and not source[first : notes[line]].strip()
+        return line in notes and not source[starts[line] : notes[line]].strip()
 
     if marked(index):
         return True
-    # A continued command starts on its first line, and that is the line
-    # a marker sits against (#1332).
-    while index > 0 and scanned.text[breaks[index - 1]] != "\n":
-        index -= 1
+    # A continued command starts on the line after the last newline bash
+    # does not continue (`scan` blanks a continued one), and that is the
+    # line a marker sits against (#1332).
+    index = bisect.bisect_right(breaks, scanned.text[: starts[index]].rfind("\n"))
     for above in range(index - 1, -1, -1):
         if not alone(above):
             return False

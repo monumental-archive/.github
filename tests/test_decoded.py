@@ -152,7 +152,8 @@ def test_a_document_decodes() -> None:
 
 
 @pytest.mark.parametrize(
-    ("load", "source"), [(decoded.load_json, "{}"), (decoded.load_toml, "")]
+    ("load", "source"),
+    [(decoded.load_json, "{}"), (decoded.load_toml, ""), (decoded.load_text, "")],
 )
 def test_the_loaders_take_bytes_alone(
     load: Callable[[str], object], source: str
@@ -255,6 +256,36 @@ def test_bytes_that_are_not_utf8_are_refused() -> None:
     assert refused(b"[\xff]") == "not UTF-8: byte 1 cannot be decoded"
     # UTF-16 with its byte-order mark, which json.loads would accept.
     assert refused("[1]".encode("utf-16")) == "not UTF-8: byte 0 cannot be decoded"
+
+
+def test_only_a_bracket_counts_toward_the_depth() -> None:
+    """Any other character outside a string neither opens nor closes."""
+    bound = decoded.MAX_DEPTH
+    decoded.within_depth("X" * (bound + 1))
+    with pytest.raises(decoded.UndecodableError) as caught:
+        decoded.within_depth("X" + "[" * (bound + 1))
+    assert str(caught.value) == f"nested deeper than {bound} levels"
+
+
+def test_a_close_returns_exactly_one_level() -> None:
+    """After a close at the bound, one open reaches it again and two pass it."""
+    bound = decoded.MAX_DEPTH
+    decoded.within_depth("[" * bound + "]" + "[")
+    with pytest.raises(decoded.UndecodableError) as caught:
+        decoded.within_depth("[" * bound + "]" + "[[")
+    assert str(caught.value) == f"nested deeper than {bound} levels"
+
+
+def test_load_text_decodes_utf8() -> None:
+    """Text is the bytes read as UTF-8, every line break kept."""
+    assert decoded.load_text("é\r\nb\n".encode()) == "é\r\nb\n"
+
+
+def test_load_text_bytes_that_are_not_utf8_are_refused() -> None:
+    """The loaders' own refusal, naming the first byte that is not UTF-8."""
+    with pytest.raises(decoded.UndecodableError) as caught:
+        decoded.load_text(b"ok\n\xff")
+    assert str(caught.value) == "not UTF-8: byte 3 cannot be decoded"
 
 
 def test_a_syntax_error_keeps_json_s_message() -> None:

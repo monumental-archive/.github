@@ -10,7 +10,10 @@ on every machine (100,000 open brackets overflow it on macOS and not on
 the runner), and a document must read the same everywhere. TOML
 refuses the same bytes, its own errors and nesting too deep for its
 pure-Python reader, whose limit is the same everywhere; its `nan` and
-`inf` are TOML and stay.
+`inf` are TOML and stay. Plain text is the bytes decoded as UTF-8, and
+the same bytes are refused: every file the belt reads as text is read
+through `load_text`, so a file that is not UTF-8 is refused in one
+wording wherever it is met (#2638).
 
 A decoded value is `object`, never `Any`: a caller narrows it with the
 readers here (`is_object`, `as_object`, ...) into its own dataclass, so
@@ -38,8 +41,8 @@ class UndecodableError(ValueError):
     """A document refused: the text says what was wrong, never where."""
 
 
-def _text(source: bytes) -> str:
-    """Decode bytes as UTF-8, or refuse them.
+def load_text(source: bytes) -> str:
+    """Decode bytes as UTF-8 text, or refuse them.
 
     Returns:
         The text.
@@ -146,7 +149,7 @@ def load_json(source: bytes) -> object:
         UndecodableError: the document is refused; the text says why.
 
     """
-    text = _text(source)
+    text = load_text(source)
     within_depth(text)
     try:
         value: object = json.loads(
@@ -178,7 +181,7 @@ def load_toml(source: bytes) -> dict[str, object]:
         UndecodableError: the document is refused; the text says why.
 
     """
-    text = _text(source)
+    text = load_text(source)
     try:
         table: object = tomllib.loads(text)
     except RecursionError:

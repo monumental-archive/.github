@@ -25,7 +25,6 @@ import pytest
 from belt import decoded, workflow_yaml
 from belt import embedded_shell as es
 from belt.testing.typed_pytest import fixture
-from belt.tree import ROOT
 from tests import support
 
 if TYPE_CHECKING:
@@ -734,6 +733,11 @@ def test_a_file_yq_cannot_parse_is_refused_by_name(
     assert said.startswith(f"{TASK}: {path}: ")
     assert ceiling == 1
     assert err.startswith(f"lint:workflow-shell: {path}: ")
+    rewritten = es.main(["--write", str(path)])
+    out, err = capfd.readouterr()
+    assert (rewritten, out) == (1, "")
+    assert err.startswith(f"lint:workflow-shell: {path}: ")
+    assert len(err.splitlines()) == 1
 
 
 def test_an_unparsed_workflow_does_not_hide_the_rest_from_the_lint(
@@ -2293,16 +2297,25 @@ def literal(line: int, text: str) -> es.Run:
     return es.Run(line, es.LITERAL, text, es.script(text), "bash", None, alias=False)
 
 
-def test_the_canon_dir_is_the_variable_or_this_tree(
+def test_the_variable_is_not_read(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """ORG_CANON_DIR when it is set and not empty, else the belt's tree."""
-    monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path))
-    assert es.canon_dir() == tmp_path
-    monkeypatch.setenv("ORG_CANON_DIR", "")
-    assert es.canon_dir() == ROOT
-    monkeypatch.delenv("ORG_CANON_DIR")
-    assert es.canon_dir() == ROOT
+    """Both belt variables name an empty directory: the planted tree answers.
+
+    `.org-canon` is the package's own tree, never a tree the environment
+    names (#2638, section F).
+    """
+    canon, empty = tmp_path / "canon", tmp_path / "empty"
+    canon.mkdir()
+    empty.mkdir()
+    (canon / "held.sh").write_text("true\n")
+    monkeypatch.setattr(es, "ROOT", canon)
+    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
+    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
+    text = ". .org-canon/held.sh\n"
+    assert es.unfollowed(Path("w.yml"), literal(6, text), es.script(text)) == []
+    with es.canon_source_path() as source_path:
+        assert (source_path / ".org-canon").resolve() == canon.resolve()
 
 
 def test_a_canon_source_the_canon_lacks_is_named(
@@ -2310,7 +2323,7 @@ def test_a_canon_source_the_canon_lacks_is_named(
 ) -> None:
     """Each source the canon does not hold, on its line; a held one is not."""
     (tmp_path / "held.sh").write_text("true\n")
-    monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path))
+    monkeypatch.setattr(es, "ROOT", tmp_path)
     text = "echo a\n. .org-canon/held.sh\nsource '.org-canon/gone.sh'\n"
     found = es.unfollowed(Path("w.yml"), literal(6, text), es.script(text))
     assert found == [
@@ -2326,7 +2339,7 @@ def test_the_lint_names_a_canon_source_the_canon_lacks(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The check reports it by the file it read, and shellcheck adds none."""
-    monkeypatch.setenv("ORG_CANON_DIR", str(tmp_path))
+    monkeypatch.setattr(es, "ROOT", tmp_path)
     path = tmp_path / "action.yml"
     path.write_text(action("|", ". .org-canon/gone.sh"))
     found = es.check(path, fmt=False, lint=True, source_path=tmp_path)
@@ -2627,6 +2640,7 @@ SCRUB_ROWS = [
     pytest.param("a\\", "a\\", id="a last backslash"),
     pytest.param("a\\\nb", "a  b", id="an escaped newline"),
     pytest.param('"a\\\nb"', "      ", id="an escaped newline in double quotes"),
+    pytest.param('"a\\\n', "    ", id="an escaped last newline in double quotes"),
     pytest.param('"a\nb"', "  \n  ", id="a newline in double quotes"),
 ]
 
@@ -2670,6 +2684,10 @@ MARKED = "# nested-mise: why"
             [MARKED, "echo", "A=1 \\", "mise run x"], 3, False, id="code above"
         ),
         pytest.param([f"{MARKED} \\", "mise run x"], 1, True, id="a comment's \\"),
+        pytest.param([f"x {MARKED}", "mise run x"], 1, False, id="code on line one"),
+        pytest.param(
+            ["true", f"x {MARKED}", "mise run x"], 2, False, id="code before a marker"
+        ),
         # The rows #1872 found: the old walk read `\ `, `\\` and a quoted
         # marker as scan does not.
         pytest.param(
@@ -2830,3 +2848,140 @@ def test_a_marker_may_end_the_body() -> None:
     """A last line with no line break still carries its marker."""
     assert es.excused(f"mise run x  {MARKED}", 0) is True
     assert es.excused("mise run x  # nested-mise:", 0) is False
+
+
+# Rows #2638's survivors asked for: each pins a branch a caller sees.
+def test_a_folded_block_ends_at_a_line_that_is_not_its_text() -> None:
+    """A line that is not the next piece of the text is not the block's."""
+    lines = ["run: >", "  echo a", "  echo b"]
+    assert es.folded_lines(lines, 1, "echo a echo c") == ["echo a"]
+
+
+def test_every_file_is_weighed(
+    ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A block over the ceiling is red though a later file is read after it."""
+    big = ceiling_state.tree(workflow(step("Big", 16)))
+    small = ceiling_state.tree(workflow(step("Small", 2)))
+    assert es.ceiling([str(big.wf), str(small.wf)], big.debt, write=False) == 1
+    assert f"{big.wf}:8: step 'Big' holds a run: block of 16 lines" in (
+        capfd.readouterr().err
+    )
+
+
+def test_an_entry_after_a_stale_one_is_judged(
+    ceiling_state: Ceiling, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An entry naming no block does not end the judging of the next."""
+    t = ceiling_state.tree(workflow(step("Big", 16)))
+    t.debt.write_text(t.entry("Gone", 20) + t.entry("Big", 20))
+    assert es.ceiling([str(t.wf)], t.debt, write=False) == 1
+    out, err = capfd.readouterr()
+    assert out == (
+        f"{t.debt}:2: the block now holds 16 lines — {es.SETTLE} lowers the entry\n"
+    )
+    assert (
+        f"{t.debt}:1: step 'Gone' in {t.wf} names no run: block — remove the entry"
+        in err
+    )
+
+
+def test_an_undeclared_task_files_entry_is_judged(
+    tasks_state: Tasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Every config read: an entry keyed by a task file is held like any."""
+    config(tasks_state.root, lint_a=3)
+    path = tasks_state.root / "mise-tasks" / "lint" / "a"
+    tasks_state.debt.write_text(f"{path}\tlint:a\t20\t# #1544 unassigned\n")
+    tasks_state.enter(monkeypatch, "", write=False)
+    rc = es.task_ceiling(
+        [str(tasks_state.cfg), str(path)], tasks_state.debt, write=False
+    )
+    assert rc == 1
+    assert (
+        f"{tasks_state.debt}:1: task 'lint:a' in {path} now fits the ceiling (3 lines)"
+    ) in capfd.readouterr().err
+
+
+def test_a_read_configs_entry_is_judged_past_an_unread_one(
+    tasks_state: Tasks,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """One config refused: an entry keyed by another config is still held."""
+    other = tasks_state.root / "other"
+    other.mkdir()
+    second = other / "mise.toml"
+    second.write_text(config(other, lint_a=3))
+    tasks_state.debt.write_text(f"{second}\tlint:gone\t20\t# #1544 unassigned\n")
+    tasks_state.enter(monkeypatch, "lint", write=False)
+    files = [str(tasks_state.cfg), str(second)]
+    assert es.task_ceiling(files, tasks_state.debt, write=False) == 1
+    assert (
+        f"{tasks_state.debt}:1: task 'lint:gone' in {second} names no task body"
+    ) in capfd.readouterr().err
+
+
+def test_a_task_file_that_does_not_read_is_not_its_configs_refusal(
+    tasks_state: Tasks,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The body's own refusal ends the command; the config is not refused."""
+    tasks_state.enter(monkeypatch, config(tasks_state.root, lint_a=3), write=False)
+    (tasks_state.root / "mise-tasks" / "lint" / "a").write_bytes(
+        OPENING.encode() + b"\xff\n"
+    )
+    with pytest.raises(decoded.UndecodableError) as refused:
+        es.task_files([str(tasks_state.cfg)])
+    assert str(refused.value) == f"not UTF-8: byte {len(OPENING)} cannot be decoded"
+
+
+# A workflow that is not UTF-8 is refused by name, once, by each handler
+# that reads it: the lint, the ceiling and the rewrite.
+NOT_UTF8 = workflow("- run: echo a\n").encode() + b"      - run: echo \xff\n"
+
+
+def test_the_lint_names_a_workflow_that_is_not_utf8(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The file, then the loaders' refusal, and the count."""
+    path = tmp_path / "w.yml"
+    path.write_bytes(NOT_UTF8)
+    assert es.main(["--no-format", "--no-lint", str(path)]) == 1
+    at = len(NOT_UTF8) - 2
+    assert capfd.readouterr().err.splitlines()[0] == (
+        f"{TASK}: {path}: not UTF-8: byte {at} cannot be decoded"
+    )
+
+
+def test_the_ceiling_names_a_workflow_that_is_not_utf8(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The refusal of a file whose blocks were not weighed names it."""
+    path = tmp_path / "w.yml"
+    path.write_bytes(NOT_UTF8)
+    monkeypatch.setenv("MISE_TASK_NAME", "lint:workflow-shell")
+    assert es.ceiling([str(path)], tmp_path / "debt.txt", write=False) == 1
+    at = len(NOT_UTF8) - 2
+    assert capfd.readouterr().err.splitlines()[0] == (
+        f"lint:workflow-shell: {path}: not UTF-8: byte {at} cannot be decoded"
+    )
+
+
+def test_the_rewrite_names_a_workflow_that_is_not_utf8(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--write` refuses it by name and leaves it as it was."""
+    path = tmp_path / "w.yml"
+    path.write_bytes(NOT_UTF8)
+    assert es.main(["--write", str(path)]) == 1
+    at = len(NOT_UTF8) - 2
+    assert capfd.readouterr() == (
+        "",
+        f"{TASK}: {path}: not UTF-8: byte {at} cannot be decoded\n",
+    )
+    assert path.read_bytes() == NOT_UTF8
