@@ -47,7 +47,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--config", required=True, help="the delivered taplo config")
     config: str = parser.parse_args(argv).config
     files = stdin_paths()
-    red = False
+    red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     local = tracked(*LOCAL)
     if local:
         findings.finding(

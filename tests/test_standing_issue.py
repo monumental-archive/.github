@@ -1818,6 +1818,7 @@ def test_a_log_that_is_not_utf8_is_shown_replaced(
     [
         (None, "https://api.github.com"),
         ("https://ghe.example/api/v3/", "https://ghe.example/api/v3"),
+        ("https://ghe.example/X/", "https://ghe.example/X"),
     ],
 )
 def test_the_log_is_asked_of_the_api(
@@ -1957,6 +1958,25 @@ def test_a_body_that_cuts_findings_says_so() -> None:
     assert text.splitlines()[-1] == f"<!-- findings: {OWN.digest} {KNOWN.digest} -->"
 
 
+def test_a_body_that_cuts_reasons_says_so() -> None:
+    """The reasons cut from the end, said after the head the body keeps."""
+    entries = [red_job(1, standing.Excerpt("out", "step"))]
+    whole = standing.compose(red_of(1), entries, LISTING, standing.Cut())
+    text = standing.compose(red_of(1), entries, LISTING, standing.Cut(reasons=1))
+    limit = "the body would pass 60,000 characters."
+    head = text.split("\n## Findings\n")[0].splitlines()
+    assert head[:9] == whole.splitlines()[:9]
+    assert head[9:] == [
+        f"Reasons dropped for the last 1 line(s) that are not a record: {limit}",
+    ]
+
+
+def test_the_seen_hashes_are_the_last_findings_line_s() -> None:
+    """Only the hashes, and only the previous body's last findings line's."""
+    body = "<!-- findings: 0a 0b -->\ntext\n<!-- findings: 1a 1b -->\n"
+    assert standing.seen_hashes(standing.Issue(1, body)) == frozenset({"1a", "1b"})
+
+
 def test_every_finding_outside_the_job_is_said() -> None:
     """No finding of this job's own: the section says so first."""
     listing = standing.Listing(
@@ -2061,6 +2081,7 @@ def test_legs_alone_past_the_limit_cut_no_findings() -> None:
     assert "Log tails dropped for the last 600 excerpt(s)" in text
     assert "Detail dropped" not in text
     assert "are not shown" not in text
+    assert "Reasons dropped" not in text
 
 
 def test_details_are_cut_only_as_far_as_needed(
@@ -2113,6 +2134,7 @@ def test_five_thousand_bad_lines_stay_under_the_limit(
     assert shown > 0
     assert "- a.jsonl:2: Expecting value" in text
     assert "- chrono@0.4.45: RUSTSEC-2026-0543 is undecided" in text
+    assert "Detail dropped" not in text
     found = standing.listing(
         standing.read_findings(findings_body.dir),
         frozenset(),

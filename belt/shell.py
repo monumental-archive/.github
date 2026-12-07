@@ -143,7 +143,7 @@ def lint(task: str, files: list[str]) -> int:
         0 when every check passes; 1 on a finding.
 
     """
-    red = False
+    red = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     own = tracked.tracked(".shellcheckrc", "*/.shellcheckrc")
     if own:
         findings.finding(
