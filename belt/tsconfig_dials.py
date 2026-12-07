@@ -44,16 +44,20 @@ prints the keys it could read from one and exits 0. A refused config
 does not stop the others being judged; the run is red at the end, with
 one more finding counting the configs checked.
 
-Usage: belt tsconfig-dials --flags <tsc-flags.txt>
+Usage: belt tsconfig-dials
 """
 
 import argparse
 import json
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import findings as writer
 from belt import tsconfig
 from belt.decoded import UndecodableError, is_object, load_json, load_text
+from belt.tree import MISE
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 NAME = "tsconfig-dials"
 TASK = "lint:tsconfig-dials"
@@ -64,12 +68,6 @@ TASK = "lint:tsconfig-dials"
 # rather than be guessed at — a dial nobody compared is a dial nobody
 # enforced.
 LITERALS = {"true": True, "false": False}
-
-
-class Args(argparse.Namespace):
-    """The parsed command line, typed."""
-
-    flags: Path
 
 
 def dials(flags_file: Path) -> tuple[dict[str, bool], list[str]]:
@@ -186,11 +184,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt tsconfig-dials", description="the org's TypeScript level"
     )
-    parser.add_argument("--flags", type=Path, required=True)
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
+    parser.parse_args(argv)
 
     configs = tsconfig.projects()
     if not configs:
@@ -201,7 +195,7 @@ def main(argv: list[str]) -> int:
     status = 0
     for cfg in configs:
         document = tsconfig.resolve(cfg)
-        if document is None or check(args.flags, cfg, document):
+        if document is None or check(MISE / "tsc-flags.txt", cfg, document):
             status = 1
     if status:
         writer.finding(

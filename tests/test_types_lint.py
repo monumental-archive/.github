@@ -90,7 +90,7 @@ def command() -> int:
         Its status.
 
     """
-    return types_lint.main(["--flags", str(FLAGS)])
+    return types_lint.main([])
 
 
 @pytest.mark.parametrize(
@@ -544,15 +544,16 @@ def test_a_tree_entered_by_a_link_is_listed_from_it(
     )
 
 
-def test_no_flags_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
-    """No --flags: argparse's exit 2 and its error."""
+def test_a_flags_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
+    """--flags: argparse's exit 2, usage and error; the file is the belt's (#2681)."""
     with pytest.raises(SystemExit) as ended:
-        types_lint.main([])
+        types_lint.main(["--flags", "x"])
     out, err = capfd.readouterr()
     assert (ended.value.code, out) == (2, "")
-    assert err.splitlines()[-1] == (
-        "belt types-lint: error: the following arguments are required: --flags"
-    )
+    assert err.splitlines() == [
+        "usage: belt types-lint [-h]",
+        "belt types-lint: error: unrecognized arguments: --flags x",
+    ]
 
 
 def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
@@ -563,7 +564,7 @@ def test_the_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     assert (ended.value.code, err) == (0, "")
     said = [" ".join(line.split()) for line in out.splitlines()]
     assert said[:3] == [
-        "usage: belt types-lint [-h] --flags FLAGS",
+        "usage: belt types-lint [-h]",
         "",
         "the org's TypeScript type check",
     ]
