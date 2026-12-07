@@ -108,12 +108,12 @@ def test_dumps_then_load(value: object) -> None:
 def test_either_side_of_the_bound(depth: int, opener: str) -> None:
     """At or under the bound, a value; past it, the bound's refusal."""
     if opener == "[":
-        text = "[" * depth + "]" * depth
+        source = b"[" * depth + b"]" * depth
     else:
-        text = '{"k":' * depth + "0" + "}" * depth
+        source = b'{"k":' * depth + b"0" + b"}" * depth
     if depth <= decoded.MAX_DEPTH:
-        assert decoded.load_json(text) is not None
+        assert decoded.load_json(source) is not None
         return
     with pytest.raises(decoded.UndecodableError) as caught:
-        decoded.load_json(text)
+        decoded.load_json(source)
     assert f"nested deeper than {decoded.MAX_DEPTH} levels" == str(caught.value)

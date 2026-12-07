@@ -98,7 +98,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     cargo_workspace,
@@ -215,12 +215,7 @@ def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> bytes:
         RedError: the tool failed, with its status.
 
     """
-    done = subprocess.run(
-        argv,
-        stdin=subprocess.DEVNULL,  # pragma: no mutate -- go cover and llvm-cov read none
-        stdout=subprocess.PIPE,
-        env=env,
-    )
+    done = subprocess.run(argv, stdout=subprocess.PIPE, env=env)
     if done.returncode != 0:
         raise RedError(done.returncode)
     return done.stdout
@@ -297,17 +292,37 @@ def at(document: object, *keys: str | int) -> object:
     return here
 
 
-def json_file(path: Path) -> object:
-    """Read a JSON report; an unreadable one reads as no document.
+def report_document(source: bytes, name: str) -> object:
+    """Decode a JSON report a leg's tool wrote (#1676).
 
     Returns:
-        The document, or None.
+        The document.
+
+    Raises:
+        RedError: it does not decode, said with the loader's reason.
 
     """
     try:
-        return decoded.load_json(path.read_bytes())
-    except OSError, decoded.UndecodableError:
+        return decoded.load_json(source)
+    except decoded.UndecodableError as err:
+        finding(f"{name} could not be read: {err}")
+        raise RedError from err
+
+
+def json_file(path: Path, name: str) -> object:
+    """Read a JSON report a leg's tool wrote; one never written is none.
+
+    A file that does not decode is refused by `report_document`.
+
+    Returns:
+        The document, or None where no file could be read.
+
+    """
+    try:
+        source = path.read_bytes()
+    except OSError:
         return None
+    return report_document(source, name)
 
 
 @dataclass
@@ -419,7 +434,8 @@ def pgrx_surface() -> Surface:
     launcher (#2444).
 
     Raises:
-        RedError: cargo is missing.
+        RedError: cargo is missing, or its workspace_root or
+            target_directory is not a string, named by the reader (#1676).
 
     """
     cargo = shutil.which("cargo")
@@ -428,10 +444,18 @@ def pgrx_surface() -> Surface:
         raise RedError
     document = cargo_workspace.workspace(cargo)
     crates = gate_surface.surface(document, set())
-    surface = Surface(
-        workspace_root=str(at(document, "workspace_root") or ""),
-        target_directory=str(at(document, "target_directory") or ""),
-    )
+    try:
+        surface = Surface(
+            workspace_root=decoded.as_str(
+                document.get("workspace_root"), "cargo metadata's workspace_root"
+            ),
+            target_directory=decoded.as_str(
+                document.get("target_directory"), "cargo metadata's target_directory"
+            ),
+        )
+    except decoded.UndecodableError as err:
+        finding(str(err))
+        raise RedError from err
     majors: set[int] = set()
     for crate in crates:
         if crate.kind != "pgrx":
@@ -572,15 +596,25 @@ def lcov_percent(report: Path) -> str:
         text = report.read_text()
     except OSError:
         return ""
-    found = hit = 0
+    counts = {"LF": 0, "LH": 0}
     for line in text.splitlines():
-        key, _, value = line.partition(":")  # pragma: no mutate -- one colon per line
-        if key in {"LF", "LH"} and value.strip().isdecimal():
-            if key == "LF":
-                found += int(value)
-            else:
-                hit += int(value)
+        key, _, value = line.partition(
+            ":"
+        )  # pragma: no mutate -- an LF or LH line holds one colon
+        if key in counts and value.strip().isdecimal():
+            counts[key] += int(value)
+    found, hit = counts["LF"], counts["LH"]
     return f"{hit * 100 / found:.16g}" if found > 0 else ""
+
+
+def run_directory() -> str:
+    """Name this run's measurement directory, ORG_COVERAGE_RUN (coverage_run.py).
+
+    Returns:
+        The directory; empty where no run named one.
+
+    """
+    return os.environ.get("ORG_COVERAGE_RUN", "")
 
 
 @dataclass
@@ -589,7 +623,7 @@ class Leg:
 
     label: str
     out: Path
-    run: str = field(default_factory=lambda: os.environ.get("ORG_COVERAGE_RUN", ""))
+    run: str = field(default_factory=run_directory)
 
 
 def go_leg(leg: Leg) -> list[str]:
@@ -613,8 +647,7 @@ def go_leg(leg: Leg) -> list[str]:
             or the profile held no total.
 
     """
-    go = shutil.which("go")
-    if go is None:
+    if shutil.which("go") is None:
         finding("go.mod present but go missing — pin go in mise.toml")
         raise RedError
     profile = leg.out / "coverage.txt"
@@ -626,13 +659,20 @@ def go_leg(leg: Leg) -> list[str]:
                 f"through {MEASURED_START} measured (#1651), or {NO_TEST}",
             )
             raise RedError
-        to_stderr([go, "tool", "covdata", "textfmt", f"-i={counters}", f"-o={profile}"])
+        to_stderr([
+            "go",
+            "tool",
+            "covdata",
+            "textfmt",
+            f"-i={counters}",
+            f"-o={profile}",
+        ])
     else:
         # No `test` task: nothing says what the repository's suite is, so
         # the leg measures `go test ./...` itself, and says so.
         say(f"{leg.label}: go: no test task: measuring `go test ./...`")
         to_stderr([
-            go,
+            "go",
             "test",
             "./...",
             "-coverpkg=./...",
@@ -643,7 +683,7 @@ def go_leg(leg: Leg) -> list[str]:
         words[COVER_TOTAL].removesuffix("%")
         for words in (
             line.split()
-            for line in read([go, "tool", "cover", f"-func={profile}"])
+            for line in read(["go", "tool", "cover", f"-func={profile}"])
             .decode()
             .splitlines()
         )
@@ -655,7 +695,73 @@ def go_leg(leg: Leg) -> list[str]:
     return [f"go {totals[0]}"]
 
 
-def rust_leg(leg: Leg, *, export: bool = False) -> list[str]:
+class RustRun(NamedTuple):
+    """What the test run left of Rust, and how `cargo llvm-cov report` renders it."""
+
+    # The run's one report: the rows' merge, or the row's own export.
+    merged: Path
+    surface: Surface
+    env: dict[str, str]
+    # Whether the run left profiles of its own.
+    measured: bool
+
+    def report(self, path: Path) -> list[str]:
+        """Name the report of the run's profiles, written to `path`.
+
+        Returns:
+            The command.
+
+        """
+        return [
+            "cargo",
+            "llvm-cov",
+            "report",
+            *ignored(self.surface),
+            "--lcov",
+            "--output-path",
+            str(path),
+        ]
+
+
+def rust_run(label: str, run: str) -> RustRun:
+    """Read what the test run left of Rust, under the run's environment (#1653).
+
+    Returns:
+        The run's report, surface, environment and whether it measured.
+
+    Raises:
+        RedError: the surface or environment could not be derived.
+
+    """
+    surface = rust_surface()
+    try:
+        derived = coverage_run.rust_env(label)
+    except coverage_run.RustEnvError as err:
+        raise RedError from err
+    env = os.environ | derived
+    return RustRun(Path(run) / "rust-lcov.info", surface, env, profiled(run, env))
+
+
+def rust_export(label: str, run: str) -> None:
+    """Render this row's own report into the run directory it keeps (#2160).
+
+    A SPLIT TEST LEG measures Rust on every row that ran a cargo, and a
+    row's profiles need that row's own instrumented binaries to be read.
+    So each such row renders its own report into its run directory
+    (`rust-lcov.info`; a row that built no Rust writes none and says
+    so), and the coverage job's merge (coverage_merge.py) adds the rows'
+    reports into one, which the rust leg then reads.
+
+    """
+    rust = rust_run(label, run)
+    if not rust.measured:
+        say(f"{label}: rust-export: this row ran no measured Rust, nothing to keep")
+        return
+    to_stderr(rust.report(rust.merged), rust.env)
+    say(f"{label}: rust-export: kept {rust.merged}")
+
+
+def rust_leg(leg: Leg) -> list[str]:
     """Report the repository's own `test` run, measured where it ran (#1653).
 
     Its test command ran through `measured`, which instrumented every
@@ -666,62 +772,30 @@ def rust_leg(leg: Leg, *, export: bool = False) -> list[str]:
     that run wrote. coverage:check depends on `test`, so a suite that
     failed never reaches here: `report` itself exits 0 after a failed run
     (probed), and a lower figure from a failed suite could become a
-    floor.
-
-    A SPLIT TEST LEG (#2160) measures Rust on every row that ran a cargo,
-    and a row's profiles need that row's own instrumented binaries to be
-    read. So each such row renders its own report, `rust-export`, into
-    the run directory it keeps (`rust-lcov.info`; a row that built no
-    Rust writes none and says so), and the coverage job's merge
-    (coverage_merge.py) adds the rows' reports into one
-    `rust-lcov.info`, which this leg then reads in place of a report of
-    profiles.
+    floor. Where the rows' exports were merged (`rust_export`, #2160),
+    the leg reads that report in place of a report of profiles.
 
     Returns:
-        The leg's line; none for `export`.
+        The leg's line.
 
     Raises:
         RedError: the surface or environment could not be derived, the
             run measured no Rust, the report failed or held no total.
 
     """
-    run = leg.run
-    # The run's one report: the rows' merge, or the row's own export.
-    merged = Path(run) / "rust-lcov.info"
-    surface = rust_surface()
-    try:
-        derived = coverage_run.rust_env(leg.label)
-    except coverage_run.RustEnvError as err:
-        raise RedError from err
-    env = os.environ | derived
-    measured = profiled(run, env)
-    if export and not measured:
-        say(f"{leg.label}: rust-export: this row ran no measured Rust, nothing to keep")
-        return []
-    from_rows = bool(run) and merged.is_file()
-    if not from_rows and not measured:
+    rust = rust_run(leg.label, leg.run)
+    from_rows = bool(leg.run) and rust.merged.is_file()
+    if not from_rows and not rust.measured:
         finding(
             "the test task ran no measured Rust — its test command runs",
             f"through {MEASURED_START} measured (#1653), or {NO_TEST}",
         )
         raise RedError
-    report = [
-        "cargo",
-        "llvm-cov",
-        "report",
-        *ignored(surface),
-        "--lcov",
-        "--output-path",
-    ]
-    if export:
-        to_stderr([*report, str(merged)], env)
-        say(f"{leg.label}: rust-export: kept {merged}")
-        return []
     lcov = leg.out / "lcov.info"
     if from_rows:
-        shutil.copyfile(merged, lcov)
+        shutil.copyfile(rust.merged, lcov)
     else:
-        to_stderr([*report, str(lcov)], env)
+        to_stderr(rust.report(lcov), rust.env)
     # The number is read out of lcov.info, the report Codecov receives
     # (#1528): one run is both the floor's measurement and the badge's
     # upload.
@@ -731,7 +805,7 @@ def rust_leg(leg: Leg, *, export: bool = False) -> list[str]:
         raise RedError
     # The legs the gate holds elsewhere, named so a reader of this run
     # sees the extension is measured, not missing.
-    for major in surface.majors:
+    for major in rust.surface.majors:
         say(f"{leg.label}: pgrx-pg{major}: measured and held by test:pgrx")
     return [f"rust {pct}"]
 
@@ -832,11 +906,9 @@ def rust_branches_leg() -> list[str]:
         ],
         nightly | {"CARGO_TARGET_DIR": target},
     )
-    try:
-        document = decoded.load_json(report)
-    except decoded.UndecodableError:
-        document = None  # pragma: no mutate -- "" is no object or array, so `at` reads None from it as from None
-    branches = at(document, "data", 0, "totals", "branches")
+    branches = at(
+        report_document(report, "the Rust report"), "data", 0, "totals", "branches"
+    )
     count, pct = number(at(branches, "count")), number(at(branches, "percent"))
     # A count of 0 is refused, never floored: an uninstrumented run
     # reports `branches` as count 0, percent 0 (measured on stable 1.97.1
@@ -941,10 +1013,10 @@ def python_leg(leg: Leg) -> list[str]:
         raise RedError from err
     summary = leg.out / "coverage.json"  # pragma: no mutate -- only coverage reads it
     py_report(python, "json", rc, "--quiet", "-o", str(summary))
-    document = json_file(summary)
+    totals = at(json_file(summary, "the Python report"), "totals")
     summary.unlink(missing_ok=True)
-    lines = number(at(document, "totals", "percent_statements_covered"))
-    branches = number(at(document, "totals", "percent_branches_covered"))
+    lines = number(at(totals, "percent_statements_covered"))
+    branches = number(at(totals, "percent_branches_covered"))
     if not lines or not branches:
         finding("could not read a total from the Python report — a", READS_NOTHING)
         raise RedError
@@ -1024,14 +1096,14 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
     # coverage-merge totals the gate's rows.
     upload = leg.out / "lcov-typescript.info"
     if len(tasks) == 1:
-        document = json_file(tasks[0] / "coverage-summary.json")
+        summary = json_file(tasks[0] / "coverage-summary.json", "the vitest report")
         shutil.copyfile(tasks[0] / "lcov.info", upload)
     else:
         data = coverage_merge.merged_files([task / "lcov.info" for task in tasks])
-        document = coverage_merge.summary(data)
+        summary = coverage_merge.summary(data)
         upload.write_text(coverage_merge.write_lcov(data))
-    lines = number(at(document, "total", "lines", "pct"))
-    branches = number(at(document, "total", "branches", "pct"))
+    lines = number(at(summary, "total", "lines", "pct"))
+    branches = number(at(summary, "total", "branches", "pct"))
     # A total over nothing reads "Unknown", not a number.
     if not TS_FIGURE.fullmatch(lines) or not TS_FIGURE.fullmatch(branches):
         finding("could not read a total from the vitest report — a", READS_NOTHING)
@@ -1139,9 +1211,7 @@ def upload(leg: Leg) -> list[str]:
     # The leg lines themselves, beside the reports (#1622): the gate keeps
     # them for the release job, which derives the floor from this
     # measurement instead of measuring the same commit again.
-    (out / FIGURES).write_text(
-        "".join(f"{line}\n" for line in measured),
-    )
+    (out / FIGURES).write_text("".join(f"{line}\n" for line in measured))
     files = [str(out / name) for name in REPORTS if (out / name).is_file()]
     legs = [words[0] for words in map(str.split, measured) if words]
     named = [leg for leg in legs if leg in FORMATLESS]
@@ -1184,13 +1254,8 @@ def selected(label: str, selector: str) -> list[str]:
     if not tracked.has("Cargo.toml"):
         return []
     if selector == "rust-export":
-        return rust_leg(
-            Leg(
-                label,
-                Path(),  # pragma: no mutate -- rust-export writes into the run, never `out`
-            ),
-            export=True,
-        )
+        rust_export(label, run_directory())
+        return []
     return pgrx_leg() if selector == "pgrx" else rust_branches_leg()
 
 

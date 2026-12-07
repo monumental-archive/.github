@@ -944,9 +944,7 @@ def write(
         if not adopt:
             print(f"{NAME}: no {path}, skipped")
             return 0
-        path.write_text(
-            render(adopted, provenance),
-        )
+        path.write_text(render(adopted, provenance))
         print(f"{NAME}: adopted {path}: {noted}")
         return 0
 
@@ -965,9 +963,7 @@ def write(
         # floor is exactly what it exists to migrate. It still cannot
         # lower a floor whose record parses: that path falls through to
         # the ratchet below.
-        path.write_text(
-            render(adopted, provenance),
-        )
+        path.write_text(render(adopted, provenance))
         print(f"{NAME}: rewrote {path}: {noted}")
         return 0
 
@@ -984,9 +980,7 @@ def write(
         leg not in record.floors or fresh(figure).floor >= record.floors[leg].floor
         for leg, figure in measured.items()
     )
-    path.write_text(
-        render(floors, provenance if moved else record.derived),
-    )
+    path.write_text(render(floors, provenance if moved else record.derived))
     for line in said:
         print(f"{NAME}: {line}")
     return 0
@@ -1214,7 +1208,7 @@ def planned_majors(text: str) -> list[str]:
             that is not a string spelling a canonical major.
 
     """
-    value = decoded.as_array(decoded.load_json(text), "the value")
+    value = decoded.as_array(decoded.load_json(text.encode()), "the value")
     majors: list[str] = []
     for item in value:
         if not isinstance(item, str):

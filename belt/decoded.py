@@ -51,7 +51,7 @@ def _text(source: str | bytes) -> str:
     if isinstance(source, str):
         return source
     try:
-        return source.decode("utf-8")
+        return source.decode()
     except UnicodeDecodeError as exc:
         msg = f"not UTF-8: byte {exc.start} cannot be decoded"
         raise UndecodableError(msg) from None
@@ -110,26 +110,25 @@ def within_depth(chars: Iterable[str]) -> None:
     It reads the text's characters in order, once; any iterable of them
     will do, which is how a row counts that it read each once.
 
-    One pass over the characters, holding two bits of state (inside a
-    string; just after a backslash in one), so it is linear in the text
-    whatever the text holds: a scan that looked for a whole string at
-    each quote started over at every quote of an unterminated one.
+    One pass over the characters: a string is read to its closing quote
+    from where it opened, a backslash taking the character after it, so
+    it is linear in the text whatever the text holds: a scan that looked
+    for a whole string at each quote started over at every quote of an
+    unterminated one.
 
     Raises:
         UndecodableError: an array or object opens past the bound.
 
     """
     depth = 0
-    in_string = False  # pragma: no mutate -- None is as false
-    escaped = False
-    for char in chars:
-        if escaped:
-            escaped = False
-        elif in_string:
-            escaped = char == "\\"
-            in_string = char != '"'
-        elif char == '"':
-            in_string = True
+    rest = iter(chars)
+    for char in rest:
+        if char == '"':
+            for inside in rest:
+                if inside == "\\":
+                    next(rest, None)
+                elif inside == '"':
+                    break
         elif char in "[{":
             depth += 1
             if depth > MAX_DEPTH:

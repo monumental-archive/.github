@@ -129,7 +129,7 @@ def test_refuses_unchanged_or_rises(
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / ".coverage-floor"
         before = cf.render(before_floors, provenance)
-        path.write_text(before, encoding="utf-8")
+        path.write_text(before)
         with (
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
@@ -137,7 +137,7 @@ def test_refuses_unchanged_or_rises(
             status = cf.write(
                 path, {"go": second, "rust": other_second}, provenance, adopt=False
             )
-        after = path.read_text(encoding="utf-8")
+        after = path.read_text()
     falls = cf.quantise(second) < floor(first) or cf.quantise(other_second) < floor(
         other
     )
