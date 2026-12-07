@@ -14,7 +14,8 @@ this is its logic (#1911). Two checks per file:
 
 Every offender is named in one finding, in the order the files are
 given (workflows, then templates), the first floating line of a file
-by its line number. Lines are split on "\n" alone, as grep's.
+by its line number. A CRLF or a lone CR ends a line, as
+Path.read_text() reads it.
 
 Usage:
   belt runner-pin --workflows WORKFLOW... --templates TEMPLATE...

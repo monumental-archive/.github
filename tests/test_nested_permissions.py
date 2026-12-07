@@ -244,18 +244,14 @@ def test_a_second_jobs_line_closes_nothing(
 def test_trailing_blanks_and_carriage_returns(
     nested: Nested, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Trailing blanks still open a job; a carriage return stays in its name.
-
-    awk's first field keeps the carriage return, so its `:` is not
-    the last character and stays; the writer prints it escaped.
-    """
+    """Trailing blanks still open a job, and a CRLF line reads as LF."""
     blanks = nested.plant("blanks.yml", "jobs: \t\n  ci:  \n" + CALL)
     crlf = nested.plant("crlf.yml", "jobs:\r\n  ci:\r\n" + CALL)
     nested.enter(monkeypatch)
     status = nested_permissions.main([blanks, crlf])
     _out, err = capfd.readouterr()
     assert status == nested_permissions.EXIT_RED
-    assert err.splitlines() == red(f"{blanks}:ci", f"{crlf}:ci:\\r")
+    assert err.splitlines() == red(f"{blanks}:ci", f"{crlf}:ci")
 
 
 def test_not_a_job_key(

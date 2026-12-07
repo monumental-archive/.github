@@ -32,12 +32,13 @@ from belt import decoded, findings
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# awk's [[:space:]] within one line: lines split on "\n" alone, as awk's.
+# awk's [[:space:]] within one line; a CRLF or a lone CR has already
+# been read as "\n", as Path.read_text() reads it.
 SPACE = r"[ \t\r\f\v]"
 JOBS = re.compile(rf"jobs:{SPACE}*")
 # A job's line; its name is awk's first field, the run up to a blank, so
-# a carriage return stays in it, and its trailing `:` is dropped.
-JOB = re.compile(rf"  ([A-Za-z0-9_-]+:[\r\f\v]*){SPACE}*")
+# a form feed or vertical tab stays in it, and its trailing `:` is dropped.
+JOB = re.compile(rf"  ([A-Za-z0-9_-]+:[\f\v]*){SPACE}*")
 USES = "    uses:"
 PERMISSIONS = "    permissions:"
 TAIL = [
