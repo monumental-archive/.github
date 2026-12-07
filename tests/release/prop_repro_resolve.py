@@ -3,12 +3,12 @@
 The properties of `test_repro_resolve.py`'s fixed rows (#1556), over
 generated evidence manifests:
 
-- V: `first_entry_name` reads the first entry and only the first: what
+- V: `types_its_entries` reads the first entry and only the first: what
   follows it, and the order of what follows it, never moves the answer,
-  and the answer is the first entry's `name` as `jq -r` prints it
-  (a string as itself, null or false as nothing, anything else as its
-  JSON), or nothing where the first entry is not an object.
-- R: on any JSON document and any text, it answers or refuses by name
+  and the answer is whether `jq -r '.entries[0].name // empty'` prints
+  anything (null, false and "" print nothing, as does a first entry
+  that is not an object).
+- R: on any JSON document and any bytes, it answers or refuses by name
   (`StepError`); it never dies with anything else.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
@@ -16,9 +16,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
-import os
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hypothesis import example
@@ -70,47 +67,29 @@ ENTRIES_TRUE: dict[str, object] = {"entries": True}
 ENTRIES_OBJECT: dict[str, object] = {"entries": {"a": 1}}
 
 
-def written(text: str) -> Path:
-    """Write text to a fresh scratch file; the caller unlinks it.
+def model(first: object) -> bool:
+    """Say whether `jq -r '.entries[0].name // empty'` prints anything.
 
     Returns:
-        Its path.
+        True when it prints the first entry's name.
 
     """
-    fd, name = tempfile.mkstemp(suffix=".json")
-    os.close(fd)
-    path = Path(name)
-    path.write_text(text, encoding="utf-8")
-    return path
+    if not decoded.is_object(first):
+        return False
+    name = first.get("name")
+    if name is None or name is False:
+        return False
+    return bool(name if isinstance(name, str) else json.dumps(name))
 
 
-def read(doc: object) -> str:
-    """Read one manifest's first entry name.
+def read(doc: object) -> bool:
+    """Read one manifest's typing.
 
     Returns:
         The answer.
 
     """
-    path = written(json.dumps(doc))
-    try:
-        return resolve.first_entry_name(path)
-    finally:
-        path.unlink()
-
-
-def model(first: object) -> str:
-    """Say what `jq -r '.entries[0].name // empty'` prints for one entry.
-
-    Returns:
-        The name as text, or nothing.
-
-    """
-    if not decoded.is_object(first):
-        return ""
-    name = first.get("name")
-    if name is None or name is False:
-        return ""
-    return name if isinstance(name, str) else json.dumps(name)
+    return resolve.types_its_entries(json.dumps(doc).encode())
 
 
 # V: the first entry decides; the rest, in any order, do not.
@@ -131,25 +110,22 @@ def test_the_rest_never_moves_it(
 @example(ENTRIES_OBJECT)
 def test_any_json(doc: object) -> None:
     """Any JSON document: an answer, or the step's own refusal."""
-    read_text(json.dumps(doc))
+    read_bytes(json.dumps(doc).encode())
 
 
-@given(st.text())
-def test_any_text(text: str) -> None:
-    """Any text: an answer, or the step's own refusal."""
-    read_text(text)
+@given(st.binary())
+def test_any_bytes(manifest: bytes) -> None:
+    """Any bytes: an answer, or the step's own refusal."""
+    read_bytes(manifest)
 
 
-def read_text(text: str) -> None:
-    """Hold one manifest's reading to a str or a StepError."""
-    path = written(text)
+def read_bytes(manifest: bytes) -> None:
+    """Hold one manifest's reading to a bool or a StepError."""
     try:
-        name = resolve.first_entry_name(path)
+        typed = resolve.types_its_entries(manifest)
     except resolve.StepError as refused:
         said = str(refused)
     else:
-        assert isinstance(name, str)
+        assert isinstance(typed, bool)
         return
-    finally:
-        path.unlink()
-    assert said.startswith(f"{path} is not "), said
+    assert said.startswith(f"{resolve.MANIFEST} is not "), said
