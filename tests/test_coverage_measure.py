@@ -40,6 +40,8 @@ if TYPE_CHECKING:
 
 LABEL = "coverage:test"
 READS_NOTHING = "  measurement that reads nothing must not become a floor\n"
+# The loader's refusal of a report that holds `not json`.
+NOT_JSON = "Expecting value: line 1 column 1 (char 0)"
 NOTHING: list[str] = []
 
 
@@ -79,7 +81,7 @@ class Row:
     def stub(self, name: str, text: str) -> None:
         """Put a stand-in tool on PATH."""
         path = self.stubs / name
-        path.write_text(f"#!/usr/bin/env bash\n{text}", encoding="utf-8")
+        path.write_text(f"#!/usr/bin/env bash\n{text}")
         path.chmod(0o755)
 
     def tracks(self, *names: str) -> None:
@@ -264,13 +266,13 @@ def test_a_rust_report_with_no_lines_is_refused(row: Row) -> None:
 def test_the_merged_report_is_read_in_place_of_the_profiles(row: Row) -> None:
     """A split leg's merged rust-lcov.info: copied and read, no report run."""
     rust_row(row, profile=False)
-    (row.run / "rust-lcov.info").write_text("LF:4\nLH:1\n", encoding="utf-8")
+    (row.run / "rust-lcov.info").write_text("LF:4\nLH:1\n")
     row.stub("cargo", "exit 99\n")
     status, out, err = row.main()
     assert status == 0, err
     assert out == "rust 25\n"
     reports = row.tmp / "reports"
-    assert (reports / "lcov.info").read_text("utf-8") == "LF:4\nLH:1\n"
+    assert (reports / "lcov.info").read_text() == "LF:4\nLH:1\n"
 
 
 def test_an_export_with_no_measured_rust_keeps_nothing(row: Row) -> None:
@@ -288,14 +290,14 @@ def test_an_export_with_no_measured_rust_keeps_nothing(row: Row) -> None:
 def test_an_export_keeps_the_rows_report_in_the_run(row: Row) -> None:
     """The row's report goes into the run it keeps, named; stdout stays empty."""
     rust_row(row)
-    (row.run / "rust-lcov.info").write_text("an earlier row's\n", encoding="utf-8")
+    (row.run / "rust-lcov.info").write_text("an earlier row's\n")
     row.stub("cargo", 'echo "LF:2" > "${@: -1}"\necho cargo spoke\n')
     status, out, err = row.main("rust-export")
     kept = row.run / "rust-lcov.info"
     assert status == 0, err
     assert not out
     assert err == f"cargo spoke\n{LABEL}: rust-export: kept {kept}\n"
-    assert kept.read_text("utf-8") == "LF:2\n"
+    assert kept.read_text() == "LF:2\n"
 
 
 def test_a_failed_rust_environment_is_red(row: Row) -> None:
@@ -373,8 +375,8 @@ def test_no_target_directory_is_red_by_name(row: Row) -> None:
     )
 
 
-def test_a_report_that_is_not_json_counted_no_branches(row: Row) -> None:
-    """An unreadable report reads as no count: refused, never floored."""
+def test_a_report_that_is_not_json_is_refused_by_the_loader(row: Row) -> None:
+    """An undecodable report is refused with the loader's reason (#1676)."""
     row.tracks("Cargo.toml")
     row.monkeypatch.setenv("FUZZ_TOOLCHAIN", NIGHTLY)
     row.stub("rustup", f"echo {NIGHTLY}\n")
@@ -390,12 +392,8 @@ def test_a_report_that_is_not_json_counted_no_branches(row: Row) -> None:
         Answer(support.rustc_verbose(NIGHTLY)),
     )
     status, out, err = row.main("rust-branches")
-    assert status == 1
-    assert not out
-    assert err == (
-        f"{LABEL}: the Rust report counted no branches (count 'absent') — a\n"
-        f"{READS_NOTHING}"
-    )
+    assert (status, out) == (1, "")
+    assert err == f"{LABEL}: the Rust report could not be read: {NOT_JSON}\n"
 
 
 def test_no_cargo_is_red_by_name(row: Row) -> None:
@@ -447,7 +445,7 @@ def test_each_extension_leaves_the_report_its_metacharacters_escaped() -> None:
 def test_lines_found_and_hit_sum_over_every_file(tmp_path: Path) -> None:
     """LF and LH summed, printed as awk's %.16g did; other lines ignored."""
     report = tmp_path / "lcov.info"
-    report.write_text("SF:a\nLF:13\nLH:8\nSF:b\nLF:0\nLH:0\nDA:1,1\n", "utf-8")
+    report.write_text("SF:a\nLF:13\nLH:8\nSF:b\nLF:0\nLH:0\nDA:1,1\n")
     assert coverage_measure.lcov_percent(report) == "61.53846153846154"
     assert not coverage_measure.lcov_percent(tmp_path / "none")
 
@@ -455,14 +453,14 @@ def test_lines_found_and_hit_sum_over_every_file(tmp_path: Path) -> None:
 def test_a_count_int_refuses_is_ignored(tmp_path: Path) -> None:
     """`²` is a digit `int()` refuses: its line is skipped (#2422)."""
     report = tmp_path / "lcov.info"
-    report.write_text("SF:a\nLF:²\nLF:4\nLH:1\n", "utf-8")
+    report.write_text("SF:a\nLF:²\nLF:4\nLH:1\n")
     assert coverage_measure.lcov_percent(report) == "25"
 
 
 def test_only_line_counts_are_lines(tmp_path: Path) -> None:
     """Branch and function counts are not lines; one line found is a figure."""
     report = tmp_path / "lcov.info"
-    report.write_text("LF:1\nLH:1\nBRF:4\nBRH:2\nFNF:3\n", "utf-8")
+    report.write_text("LF:1\nLH:1\nBRF:4\nBRH:2\nFNF:3\n")
     assert coverage_measure.lcov_percent(report) == "100"
 
 
@@ -574,8 +572,7 @@ def test_the_tree_facts_read_the_tree(row: Row, track: support.Track) -> None:
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
     (row.tree / ".coverage-floor").write_text(
         "# band: 2\n# derived: v1\n# legs: python\n# python measured: 82.0\n"
-        "python 80.0\n",
-        encoding="utf-8",
+        "python 80.0\n"
     )
     facts = coverage_measure.tree_facts()
     assert facts.python_test
@@ -647,14 +644,25 @@ def test_no_summary_is_no_figure_with_the_remedy(row: Row) -> None:
     )
 
 
+def test_a_vitest_summary_that_is_not_json_is_refused_by_the_loader(
+    row: Row,
+) -> None:
+    """An undecodable summary is refused with the loader's reason (#1676)."""
+    ts_dir = ts_row(row)
+    (ts_dir / "coverage-summary.json").write_text("not json\n")
+    (ts_dir / "lcov.info").write_text("TN:\n")
+    status, out, err = row.main()
+    assert (status, out) == (1, "")
+    assert err == f"{LABEL}: the vitest report could not be read: {NOT_JSON}\n"
+
+
 def test_a_total_over_nothing_is_refused(row: Row) -> None:
     """Vitest's "Unknown" total is no number: refused."""
     ts_dir = ts_row(row)
     (ts_dir / "coverage-summary.json").write_text(
-        '{"total": {"lines": {"pct": "Unknown"}, "branches": {"pct": 50}}}',
-        encoding="utf-8",
+        '{"total": {"lines": {"pct": "Unknown"}, "branches": {"pct": 50}}}'
     )
-    (ts_dir / "lcov.info").write_text("TN:\n", encoding="utf-8")
+    (ts_dir / "lcov.info").write_text("TN:\n")
     status, out, err = row.main()
     assert status == 1
     assert not out
@@ -667,8 +675,7 @@ def test_a_summary_without_its_lcov_is_refused(row: Row) -> None:
     """The upload is the measured run's own report; none is red."""
     ts_dir = ts_row(row)
     (ts_dir / "coverage-summary.json").write_text(
-        '{"total": {"lines": {"pct": 91.5}, "branches": {"pct": 80}}}',
-        encoding="utf-8",
+        '{"total": {"lines": {"pct": 91.5}, "branches": {"pct": 80}}}'
     )
     status, _, err = row.main()
     assert status == 1
@@ -682,15 +689,14 @@ def test_the_typescript_leg_prints_and_keeps_its_report(row: Row) -> None:
     """Both figures as vitest wrote them, the lcov kept under its own name."""
     ts_dir = ts_row(row)
     (ts_dir / "coverage-summary.json").write_text(
-        '{"total": {"lines": {"pct": 91.5}, "branches": {"pct": 80}}}',
-        encoding="utf-8",
+        '{"total": {"lines": {"pct": 91.5}, "branches": {"pct": 80}}}'
     )
-    (ts_dir / "lcov.info").write_text("TS\n", encoding="utf-8")
+    (ts_dir / "lcov.info").write_text("TS\n")
     status, out, err = row.main()
     assert status == 0, err
     assert out == "typescript 91.5\ntypescript-branches 80\n"
     kept = row.tmp / "reports" / "lcov-typescript.info"
-    assert kept.read_text("utf-8") == "TS\n"
+    assert kept.read_text() == "TS\n"
 
 
 # Two vitest tasks' tracefiles: a.ts's three lines and its two
@@ -707,14 +713,13 @@ def test_every_tasks_reports_are_one_figure(row: Row) -> None:
         ts_dir = row.run / "typescript" / task
         ts_dir.mkdir()
         (ts_dir / "coverage-summary.json").write_text(
-            '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}',
-            encoding="utf-8",
+            '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}'
         )
-        (ts_dir / "lcov.info").write_text(text, encoding="utf-8")
+        (ts_dir / "lcov.info").write_text(text)
     status, out, err = row.main()
     assert status == 0, err
     assert out == "typescript 75.0\ntypescript-branches 50.0\n"
-    kept = (row.tmp / "reports" / "lcov-typescript.info").read_text("utf-8")
+    kept = (row.tmp / "reports" / "lcov-typescript.info").read_text()
     assert "SF:a.ts" in kept
     assert "SF:b.ts" in kept
 
@@ -723,10 +728,9 @@ def test_a_task_with_no_summary_among_several_is_refused(row: Row) -> None:
     """A task's directory with no summary beside one with: red by name."""
     ts_dir = ts_row(row)
     (ts_dir / "coverage-summary.json").write_text(
-        '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}',
-        encoding="utf-8",
+        '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}'
     )
-    (ts_dir / "lcov.info").write_text(TS_A, "utf-8")
+    (ts_dir / "lcov.info").write_text(TS_A)
     silent = row.run / "typescript" / "test%3Ab"
     silent.mkdir()
     status, out, err = row.main()
@@ -745,10 +749,9 @@ def test_a_task_with_no_lcov_among_several_is_refused(row: Row) -> None:
     for task in ("test", "test%3Ab"):
         (row.run / "typescript" / task).mkdir(exist_ok=True)
         (row.run / "typescript" / task / "coverage-summary.json").write_text(
-            '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}',
-            encoding="utf-8",
+            '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}'
         )
-    (row.run / "typescript" / "test" / "lcov.info").write_text(TS_A, "utf-8")
+    (row.run / "typescript" / "test" / "lcov.info").write_text(TS_A)
     status, _, err = row.main()
     assert status == 1
     assert err == (
@@ -849,8 +852,7 @@ def test_a_floor_that_records_a_lost_leg_names_it(row: Row) -> None:
     row.tracks()
     row.facts()
     (row.tree / ".coverage-floor").write_text(
-        "# band: 2\n# derived: v1\n# legs: go\n# go measured: 82.0\ngo 80.0\n",
-        encoding="utf-8",
+        "# band: 2\n# derived: v1\n# legs: go\n# go measured: 82.0\ngo 80.0\n"
     )
     status, out, err = row.main("reports")
     assert status == 1
@@ -993,7 +995,7 @@ def test_the_run_counters_are_merged_and_the_total_read(row: Row) -> None:
     assert status == 0, err
     assert out == "go 81.2\n"
     profile = row.tmp / "reports" / "coverage.txt"
-    assert log.read_text("utf-8") == (
+    assert log.read_text() == (
         f"tool covdata textfmt -i={row.run / 'go'} -o={profile}\n"
         f"tool cover -func={profile}\n"
     )
@@ -1008,7 +1010,7 @@ def test_no_test_task_measures_go_test_itself(row: Row) -> None:
     assert out == "go 81.2\n"
     assert err == f"{LABEL}: go: no test task: measuring `go test ./...`\n"
     profile = row.tmp / "reports" / "coverage.txt"
-    assert log.read_text("utf-8") == (
+    assert log.read_text() == (
         f"test ./... -coverpkg=./... -coverprofile={profile} -covermode=atomic\n"
         f"tool cover -func={profile}\n"
     )
@@ -1075,7 +1077,7 @@ def test_an_export_renders_under_the_runs_environment(row: Row) -> None:
     status, _, err = row.main("rust-export")
     kept = row.run / "rust-lcov.info"
     assert status == 0, err
-    assert log.read_text("utf-8") == (
+    assert log.read_text() == (
         f"llvm-cov report --lcov --output-path {kept} {profiles}/x-%p.profraw\n"
     )
 
@@ -1094,7 +1096,7 @@ def test_the_report_is_rendered_and_read(row: Row) -> None:
     assert status == 0, err
     assert out == "rust 75\n"
     assert err == f"{LABEL}: pgrx-pg17: measured and held by test:pgrx\n"
-    assert log.read_text("utf-8") == (
+    assert log.read_text() == (
         f"llvm-cov report --lcov --output-path {lcov} {profiles}/x-%p.profraw\n"
     )
 
@@ -1103,7 +1105,7 @@ def test_a_report_outside_the_run_is_not_read(row: Row) -> None:
     """No run named: a rust-lcov.info in the tree is not the rows' merge."""
     rust_row(row)
     row.monkeypatch.setenv("ORG_COVERAGE_RUN", "")
-    (row.tree / "rust-lcov.info").write_text("LF:4\nLH:1\n", encoding="utf-8")
+    (row.tree / "rust-lcov.info").write_text("LF:4\nLH:1\n")
     row.stub("cargo", "exit 99\n")
     status, out, err = row.main()
     assert (status, out) == (1, "")
@@ -1191,7 +1193,7 @@ def test_the_surface_reads_cargos_account(
 
     monkeypatch.setattr(gate_surface, "surface", surfaced)
     surface = coverage_measure.pgrx_surface()
-    assert log.read_text("utf-8") == "metadata --no-deps --format-version 1 --locked\n"
+    assert log.read_text() == "metadata --no-deps --format-version 1 --locked\n"
     assert seen == [({}, set())]
     assert (surface.workspace_root, surface.target_directory) == ("", "")
 
@@ -1302,7 +1304,7 @@ def test_the_nightly_measures_branches_into_its_own_target(row: Row) -> None:
     assert out == "rust-branches 62.5\n"
     assert asked == [NIGHTLY]
     digest = gate_cache_key.directory_digest(support.rustc_verbose(NIGHTLY))
-    assert log.read_text("utf-8") == (
+    assert log.read_text() == (
         "llvm-cov --workspace --locked --exclude ext --branch --json"
         f" --summary-only\n{NIGHTLY}\n/w/t/llvm-cov-target-{digest}\n"
     )
@@ -1381,7 +1383,19 @@ def test_the_python_leg_reads_its_totals_and_keeps_the_xml(row: Row) -> None:
     assert out == "python 90.0\npython-branches 75.5\n"
     assert err == "coverage: a note\n"
     assert not (reports / "coverage.json").exists()
-    assert (reports / "coverage.xml").read_text("utf-8") == "<coverage/>\n"
+    assert (reports / "coverage.xml").read_text() == "<coverage/>\n"
+
+
+def test_a_python_report_that_is_not_json_is_refused_by_the_loader(
+    row: Row,
+) -> None:
+    """An undecodable summary is refused with the loader's reason (#1676)."""
+    py_row(row)
+    python_run(row)
+    coverage_stub(row, 'echo not json > "${@: -1}"')
+    status, out, err = row.main()
+    assert (status, out) == (1, "")
+    assert err == f"{LABEL}: the Python report could not be read: {NOT_JSON}\n"
 
 
 def test_a_report_coverage_never_wrote_reads_nothing(row: Row) -> None:
@@ -1477,7 +1491,7 @@ class Writes:
 
         """
         for name in self.reports:
-            (leg.out / name).write_text(name, encoding="utf-8")
+            (leg.out / name).write_text(name)
         return self.lines
 
 
@@ -1499,14 +1513,14 @@ def test_the_reports_and_figures_are_named(row: Row) -> None:
         f"{LABEL}: plpgsql: no upload format, not counted as a report writer\n"
     )
     figures = reports / coverage_measure.FIGURES
-    assert figures.read_text("utf-8") == "rust 80.5\npython 70\nplpgsql 60\n"
+    assert figures.read_text() == "rust 80.5\npython 70\nplpgsql 60\n"
 
 
 def test_a_reports_run_sweeps_the_runs_gone(row: Row) -> None:
     """The run named, a sibling whose process is gone: removed first."""
     row.tracks()
     gone = subprocess.run(
-        [support.tool("sh"), "-c", "echo $$"],
+        ["sh", "-c", "echo $$"],
         capture_output=True,
         text=True,
         check=True,
@@ -1571,8 +1585,8 @@ def test_a_vitest_tree_with_a_test_task_measures_typescript(
     row: Row, track: support.Track, discover: str, facts: coverage_measure.Tree
 ) -> None:
     """No Python, a vitest lockfile and a `test` task; plpgsql under discovery."""
-    (row.tree / "package.json").write_text("{}", encoding="utf-8")
-    (row.tree / "pnpm-lock.yaml").write_text(VITEST_LOCK, encoding="utf-8")
+    (row.tree / "package.json").write_text("{}")
+    (row.tree / "pnpm-lock.yaml").write_text(VITEST_LOCK)
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
     row.monkeypatch.setenv("ORG_COVERAGE_DISCOVER", discover)
@@ -1583,7 +1597,7 @@ def test_a_floor_that_cannot_be_read_records_no_legs(
     row: Row, track: support.Track
 ) -> None:
     """An unreadable floor names no leg here, and says nothing: check reads it."""
-    (row.tree / ".coverage-floor").write_text("not a floor\n", encoding="utf-8")
+    (row.tree / ".coverage-floor").write_text("not a floor\n")
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
     row.capfd.readouterr()
@@ -1593,9 +1607,7 @@ def test_a_floor_that_cannot_be_read_records_no_legs(
 
 def test_another_runner_measures_no_typescript(row: Row, track: support.Track) -> None:
     """Jest named, never measured, even with a `test` task."""
-    (row.tree / "package.json").write_text(
-        '{"devDependencies": {"jest": "30.0.0"}}', encoding="utf-8"
-    )
+    (row.tree / "package.json").write_text('{"devDependencies": {"jest": "30.0.0"}}')
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
     facts = coverage_measure.tree_facts()
@@ -1604,7 +1616,7 @@ def test_another_runner_measures_no_typescript(row: Row, track: support.Track) -
 
 def test_a_package_json_that_is_not_json_is_red(row: Row, track: support.Track) -> None:
     """The root package.json unreadable: the runner's refusal ends the facts."""
-    (row.tree / "package.json").write_text("{", encoding="utf-8")
+    (row.tree / "package.json").write_text("{")
     track(row.tree)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
     with pytest.raises(coverage_measure.RedError):
@@ -1670,9 +1682,9 @@ def test_no_run_reads_no_typescript_directory_in_the_tree(row: Row) -> None:
     task = row.tree / "typescript" / "test"
     task.mkdir(parents=True)
     (task / "coverage-summary.json").write_text(
-        '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}', encoding="utf-8"
+        '{"total": {"lines": {"pct": 1}, "branches": {"pct": 1}}}'
     )
-    (task / "lcov.info").write_text("TS\n", encoding="utf-8")
+    (task / "lcov.info").write_text("TS\n")
     status, out, err = row.main()
     assert (status, out) == (0, "")
     assert err.startswith(f"{LABEL}: typescript: the test run measured no TypeScript")

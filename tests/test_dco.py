@@ -23,7 +23,6 @@ from tests import support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-GIT = support.tool("git")
 TASK = "lint:dco"
 SIGN_OFF = f"Signed-off-by: {support.IDENTITY_NAME} <{support.IDENTITY_EMAIL}>"
 MISSING = "lint:dco: commits missing a sign-off matching their author:"
@@ -46,7 +45,7 @@ class Tree:
 
         """
         return subprocess.run(
-            [GIT, *args],
+            ["git", *args],
             cwd=self.dir,
             env=self.env,
             input=stdin,

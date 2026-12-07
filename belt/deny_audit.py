@@ -70,7 +70,7 @@ def vex_dir() -> Path:
     return Path(os.environ.get("ORG_CANON_DIR") or ROOT) / "security" / "vex"
 
 
-def audit_root(cargo: str, manifest: str, vex: Path, scan: Path) -> bool:
+def audit_root(manifest: str, vex: Path, scan: Path) -> bool:
     """Scan one workspace and have stele judge the scan.
 
     Returns:
@@ -83,7 +83,7 @@ def audit_root(cargo: str, manifest: str, vex: Path, scan: Path) -> bool:
         findings.finding(directory, NO_POLICY)
         return False
     on = ("--manifest-path", manifest)
-    fetched = subprocess.run([cargo, "fetch", "--locked", "--quiet", *on]).returncode
+    fetched = subprocess.run(["cargo", "fetch", "--locked", "--quiet", *on]).returncode
     if fetched != 0:
         return False
     # The status is 1 for a finding and a failure alike, so it is no
@@ -124,8 +124,8 @@ def main(argv: list[str]) -> int:
     # needs another, so every one missing is said before the scan is
     # refused (#2500); only the roots need cargo.
     red = False
-    cargo = shutil.which("cargo")
-    if cargo is None:
+    no_cargo = shutil.which("cargo") is None
+    if no_cargo:
         findings.finding("", NO_CARGO)
         red = True
     if shutil.which("stele") is None:
@@ -144,7 +144,7 @@ def main(argv: list[str]) -> int:
             ],
         )
         red = True
-    if cargo is None:
+    if no_cargo:
         return 1
     roots = rust_workspaces.resolved()
     if roots == []:
@@ -155,6 +155,6 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory() as scratch:
         scan = Path(scratch) / "scan.json"  # pragma: no mutate -- only stele reads it
         for root in roots:
-            if not audit_root(cargo, root, vex, scan):
+            if not audit_root(root, vex, scan):
                 status = 1
     return status

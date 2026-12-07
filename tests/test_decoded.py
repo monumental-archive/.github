@@ -132,7 +132,7 @@ def judge(root: Path) -> list[str]:
 
 
 # Strict JSON: every input is a value or one named refusal.
-def refused(source: str | bytes) -> str:
+def refused(source: bytes) -> str:
     """Load source and return the refusal's text.
 
     Returns:
@@ -154,42 +154,48 @@ def test_a_document_decodes() -> None:
 
 def test_a_duplicate_key_is_refused() -> None:
     """I-JSON's unique keys (RFC 7493), at any depth."""
-    assert refused('{"a": 1, "a": 2}') == 'duplicate key "a"'
-    assert refused('[{"b": 1, "b": 1}]') == 'duplicate key "b"'
+    assert refused(b'{"a": 1, "a": 2}') == 'duplicate key "a"'
+    assert refused(b'[{"b": 1, "b": 1}]') == 'duplicate key "b"'
 
 
 @pytest.mark.parametrize("name", ["NaN", "Infinity", "-Infinity"])
 def test_nan_and_the_infinities_are_refused(name: str) -> None:
     """JSON has no NaN, Infinity or -Infinity."""
-    assert f"{name} is not a JSON number" == refused(f"[{name}]")
+    assert f"{name} is not a JSON number" == refused(f"[{name}]".encode())
 
 
 def test_a_number_past_a_finite_float_is_refused() -> None:
     """1e999 would decode to inf; it is refused instead."""
-    assert refused("[1e999]") == "1e999 does not fit a finite number"
+    assert refused(b"[1e999]") == "1e999 does not fit a finite number"
 
 
 def test_nesting_past_the_bound_is_refused() -> None:
     """MAX_DEPTH decodes and one more is refused, on every machine."""
     bound = decoded.MAX_DEPTH
     assert bound == PINNED_DEPTH
-    deepest = "[" * bound + "]" * bound
+    deepest = b"[" * bound + b"]" * bound
     assert decoded.load_json(deepest) is not None
     message = f"nested deeper than {bound} levels"
-    assert message == refused("[" * (bound + 1) + "]" * (bound + 1))
-    objects = '{"a":' * (bound + 1) + "1" + "}" * (bound + 1)
+    assert message == refused(b"[" * (bound + 1) + b"]" * (bound + 1))
+    objects = b'{"a":' * (bound + 1) + b"1" + b"}" * (bound + 1)
     assert message == refused(objects)
-    assert message == refused("[" * DEEP)
+    assert message == refused(b"[" * DEEP)
 
 
 def test_a_bracket_inside_a_string_is_not_nesting() -> None:
     """Brackets in a string, past an escaped quote, do not count."""
     inside = "[" * (decoded.MAX_DEPTH + 1)
     plain: list[object] = [inside]
-    assert plain == decoded.load_json(f'["{inside}"]')
+    assert plain == decoded.load_json(f'["{inside}"]'.encode())
     quoted = '"' + inside
     escaped: list[object] = [quoted]
-    assert escaped == decoded.load_json(f'["\\{quoted}"]')
+    assert escaped == decoded.load_json(f'["\\{quoted}"]'.encode())
+
+
+def test_a_backslash_that_ends_the_text_is_json_s_refusal() -> None:
+    """A string cut after its backslash: no character left to escape."""
+    message = "Unterminated string starting at: line 1 column 2 (char 1)"
+    assert refused(b'["\\') == message
 
 
 def test_an_unterminated_string_is_scanned_once() -> None:
@@ -200,7 +206,10 @@ def test_an_unterminated_string_is_scanned_once() -> None:
     quote was quadratic on exactly this text.
     """
     text = '"' + '\\"' * 1_000_000
-    assert refused(text) == "Unterminated string starting at: line 1 column 1 (char 0)"
+    assert (
+        refused(text.encode())
+        == "Unterminated string starting at: line 1 column 1 (char 0)"
+    )
     visits: list[str] = []
 
     def counted() -> Iterator[str]:
@@ -227,7 +236,7 @@ def test_a_stack_too_small_for_the_bound_is_refused(
         raise RecursionError
 
     monkeypatch.setattr("json.loads", too_deep)
-    assert refused("[]") == "nested too deep to decode"
+    assert refused(b"[]") == "nested too deep to decode"
 
 
 def test_bytes_that_are_not_utf8_are_refused() -> None:
@@ -239,11 +248,11 @@ def test_bytes_that_are_not_utf8_are_refused() -> None:
 
 def test_a_syntax_error_keeps_json_s_message() -> None:
     """The decoder's own text, which says where."""
-    assert refused("[") == "Expecting value: line 1 column 2 (char 1)"
+    assert refused(b"[") == "Expecting value: line 1 column 2 (char 1)"
 
 
 # TOML: a table or one named refusal; TOML's nan and inf stay.
-def load_toml_refused(source: str | bytes) -> str:
+def load_toml_refused(source: bytes) -> str:
     """Load source and return the refusal's text.
 
     Returns:
@@ -264,7 +273,7 @@ def test_load_toml_a_document_decodes() -> None:
 
 def test_a_toml_error_keeps_tomllib_s_message() -> None:
     """The decoder's own text, which says where."""
-    assert load_toml_refused("a =") == "Invalid value (at end of document)"
+    assert load_toml_refused(b"a =") == "Invalid value (at end of document)"
 
 
 def test_load_toml_bytes_that_are_not_utf8_are_refused() -> None:
@@ -275,7 +284,7 @@ def test_load_toml_bytes_that_are_not_utf8_are_refused() -> None:
 def test_nesting_too_deep_is_refused() -> None:
     """A depth the decoder cannot reach is a refusal, not a crash."""
     depth = 10_000
-    source = "a = " + "[" * depth + "]" * depth
+    source = b"a = " + b"[" * depth + b"]" * depth
     assert load_toml_refused(source) == "nested too deep to decode"
 
 
@@ -364,4 +373,4 @@ def test_the_loader_is_the_one_exception() -> None:
 def test_a_document_round_trips_through_the_loader() -> None:
     """What the canon writes with json.dumps, decoded.py reads back."""
     value: object = {"a": [1, 2.5, "x", None], "b": {"c": True}}
-    assert value == decoded.load_json(json.dumps(value))
+    assert value == decoded.load_json(json.dumps(value).encode())

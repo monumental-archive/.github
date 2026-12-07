@@ -129,12 +129,8 @@ def claim(target: Path, run: str) -> str | None:
     owner = target / OWNER
     with (target / LOCK).open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        held = (
-            owner.read_text().strip()
-            if owner.exists()
-            else ""  # pragma: no mutate -- no claim is an empty one
-        )
-        if held != run and live(held):
+        held = owner.read_text().strip() if owner.exists() else None
+        if held is not None and held != run and live(held):
             return held
         tag(target)
         owner.write_text(f"{run}\n")

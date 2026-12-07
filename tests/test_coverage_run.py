@@ -21,7 +21,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-SH = support.tool("sh")
 TASK = "coverage:check"
 STABLE = gate_cache_key.directory_digest(support.rustc_verbose("stable"))
 
@@ -43,7 +42,7 @@ def dead_pid() -> int:
 
     """
     done = subprocess.run(
-        [SH, "-c", "echo $$"], capture_output=True, text=True, check=True
+        ["sh", "-c", "echo $$"], capture_output=True, text=True, check=True
     )
     return int(done.stdout)
 
@@ -82,7 +81,7 @@ def test_a_run_that_cannot_be_removed_is_passed_over(tmp_path: Path) -> None:
     this = tmp_path / f"org-coverage-{dead_pid()}"
     for one in (stuck, dead, this):
         (one / "python").mkdir(parents=True)
-    (stuck / "python" / "data").write_text("", encoding="utf-8")
+    (stuck / "python" / "data").write_text("")
     (stuck / "python").chmod(0o500)
     try:
         assert coverage_run.main(["sweep", str(this)]) == 0
@@ -177,7 +176,7 @@ def stubs(
         Their directory.
 
     """
-    (tmp_path / "cargo").write_text(CARGO, encoding="utf-8")
+    (tmp_path / "cargo").write_text(CARGO)
     (tmp_path / "cargo").chmod(0o755)
     rustc(tmp_path)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
@@ -276,8 +275,7 @@ def test_a_target_directory_that_is_no_path_is_refused(
     cargo.write_text(
         cargo.read_text().replace(
             """echo '{"target_directory": "/t/target"}'""", f"echo '{target}'"
-        ),
-        encoding="utf-8",
+        )
     )
     assert coverage_run.main(["rust-env", TASK]) == 1
     assert "named no target_directory" in capsys.readouterr().err
