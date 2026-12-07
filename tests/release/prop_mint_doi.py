@@ -162,5 +162,5 @@ def test_order_insensitive(words: list[str], data: st.DataObject | None) -> None
 def test_compact_twice(value: object) -> None:
     """compact(parse(compact(v))) == compact(v), and parses to v."""
     once = mint.compact(value)
-    assert mint.compact(decoded.load_json(once)) == once
-    assert decoded.load_json(once) == value
+    assert mint.compact(decoded.load_json(once.encode())) == once
+    assert decoded.load_json(once.encode()) == value

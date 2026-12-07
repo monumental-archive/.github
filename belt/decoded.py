@@ -38,7 +38,7 @@ class UndecodableError(ValueError):
     """A document refused: the text says what was wrong, never where."""
 
 
-def _text(source: str | bytes) -> str:
+def _text(source: bytes) -> str:
     """Decode bytes as UTF-8, or refuse them.
 
     Returns:
@@ -48,8 +48,6 @@ def _text(source: str | bytes) -> str:
         UndecodableError: the bytes are not UTF-8.
 
     """
-    if isinstance(source, str):
-        return source
     try:
         return source.decode()
     except UnicodeDecodeError as exc:
@@ -138,7 +136,7 @@ def within_depth(chars: Iterable[str]) -> None:
             depth -= 1
 
 
-def load_json(source: str | bytes) -> object:
+def load_json(source: bytes) -> object:
     """Decode one strict JSON document.
 
     Returns:
@@ -170,7 +168,7 @@ def load_json(source: str | bytes) -> object:
     return value
 
 
-def load_toml(source: str | bytes) -> dict[str, object]:
+def load_toml(source: bytes) -> dict[str, object]:
     """Decode one TOML document.
 
     Returns:
