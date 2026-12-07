@@ -57,7 +57,7 @@ def fetch(url: str) -> str:
     """
     try:
         with typed_std.urlopen(typed_std.request(url), timeout=FETCH_SECONDS) as answer:
-            return answer.read().decode("utf-8", errors="replace")
+            return answer.read().decode(errors="replace")
     except urllib.error.HTTPError as err:
         # An HTTP refusal carries the answer's body; close it.
         err.close()
@@ -117,13 +117,13 @@ def mapped(text: bytes) -> list[str]:
     return sorted(ids)
 
 
-def coverage(pin: list[str], names: list[str]) -> int:
+def coverage(pin: list[str], names: list[str]) -> bool:
     """Hold the mappings to the pin, both ways.
 
     Returns:
-        0 when every pinned id is mapped or declined and every mapped id
-        is pinned; 1 with findings otherwise. The pin equals the page by
-        now, so each of its lines is `id tick-count`.
+        False when every pinned id is mapped or declined and every
+        mapped id is pinned; True with findings otherwise. The pin
+        equals the page by now, so each of its lines is `id tick-count`.
 
     """
     ids = [line.split()[0] for line in pin]
@@ -146,7 +146,7 @@ def coverage(pin: list[str], names: list[str]) -> int:
             + "".join(f" {i}" for i in stale),
             ("an anchor was renamed or removed; re-map against the live page",),
         )
-    return 1 if uncovered or stale else 0
+    return bool(uncovered or stale)
 
 
 def judge() -> int:
@@ -179,7 +179,7 @@ def judge() -> int:
             ("that is itself drift: re-derive the extraction and re-map (#349 S2)",),
         )
         return 1
-    pin = pinned(Path(MATRIX).read_text(encoding="utf-8"))
+    pin = pinned(Path(MATRIX).read_text())
     if sorted(pin) != sorted(live):
         findings.finding(
             "",

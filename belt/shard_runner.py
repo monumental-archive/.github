@@ -52,6 +52,7 @@ stdlib only.
 """
 
 import argparse
+import itertools
 import re
 import subprocess
 import sys
@@ -62,7 +63,7 @@ from belt import decoded, findings, pytest_run, shard
 from belt.coverage_js_runner import LAUNCHERS, SUBCOMMANDS
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 # go test's flags that take a value as the next argument (`go help
 # testflag`, `go help build`): the word after one is not a package.
@@ -142,14 +143,12 @@ PYTHON_M_PYTEST = 3
 # The interpreters a `<python> -m pytest` run may start with.
 PYTHONS = re.compile(r"python(3(\.[0-9]+)?)?")
 
-# `--` and at least one word of the command.
-
 
 class NoAdapterError(Exception):
     """A runner's listing failed, so its share cannot be named."""
 
 
-def run_out(argv: list[str]) -> str:
+def run_out(argv: list[str]) -> bytes:
     """Run a listing command for its standard output.
 
     Returns:
@@ -159,11 +158,10 @@ def run_out(argv: list[str]) -> str:
         NoAdapterError: it failed, naming the command.
 
     """
-    done = subprocess.run(argv, capture_output=True, text=True, check=False)
+    done = subprocess.run(argv, capture_output=True)
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
-        sys.stderr.write(done.stdout)
-        sys.stderr.write(done.stderr)
+        sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))
         msg = (
             f"`{' '.join(argv)}` failed (exit {done.returncode}),"
             " so the share cannot be listed"
@@ -189,8 +187,8 @@ def vitest(command: Sequence[str], k: int, n: int) -> list[str] | None:
         rest = rest[1:]
     head = list(command[: at + 1])
     listing = [*head, "list", "--filesOnly", *rest]
-    every = run_out(listing).splitlines()
-    mine = run_out([*listing, f"--shard={k}/{n}"]).splitlines()
+    every = run_out(listing).decode().splitlines()
+    mine = run_out([*listing, f"--shard={k}/{n}"]).decode().splitlines()
     shard.report("vitest", " ".join(rest), every, mine)
     return [*head, "run", *rest, f"--shard={k}/{n}"]
 
@@ -226,7 +224,7 @@ def nextest(command: Sequence[str], k: int, n: int) -> list[str] | None:
     return [*head, "run", *rest, "--partition", f"slice:{k}/{n}"]
 
 
-def matching(listing: str) -> list[str]:
+def matching(listing: bytes) -> list[str]:
     """Read the tests a `cargo nextest list --message-format json` selects.
 
     Returns:
@@ -271,27 +269,57 @@ def go_test(command: Sequence[str], k: int, n: int) -> list[str] | None:
         return None
     rest = words[at + 2 :]
     end = rest.index("-args") if "-args" in rest else len(rest)
-    flags: list[str] = []
-    patterns: list[str] = []
-    skip = False
-    for word in rest[:end]:
-        if skip:
-            flags.append(word)
-            skip = False
-        elif word.startswith("-"):
-            flags.append(word)
-            skip = "=" not in word and "-" + word.lstrip("-") in GO_VALUED
-        else:
-            patterns.append(word)
-    tags = [w for w in flags if w.startswith(("-tags", "--tags"))]
+    flags, patterns = parted(rest[:end], go_valued)
+    tags = [
+        w for flag in flags if flag[0].startswith(("-tags", "--tags")) for w in flag
+    ]
     every = sorted(
-        run_out([*words[: at + 1], "list", *tags, *(patterns or ["."])]).split()
+        run_out([*words[: at + 1], "list", *tags, *(patterns or ["."])])
+        .decode()
+        .split()
     )
     mine = every[k - 1 :: n]
     shard.report("go test", " ".join(patterns or ["."]), every, mine)
     if not mine:
         return ["true"]
-    return [*words[: at + 2], *flags, *mine, *rest[end:]]
+    return [*words[: at + 2], *itertools.chain(*flags), *mine, *rest[end:]]
+
+
+def go_valued(flag: str) -> bool:
+    """Say whether a go test flag takes the next word as its value.
+
+    Returns:
+        True for a flag GO_VALUED names, by one dash or two.
+
+    """
+    name = flag.lstrip("-")  # pragma: no mutate -- no go flag's name starts with X
+    return "-" + name in GO_VALUED
+
+
+def parted(
+    words: Sequence[str], valued: Callable[[str], bool]
+) -> tuple[list[list[str]], list[str]]:
+    """Split a command's words into its options and the rest.
+
+    An option `valued` names takes the next word as its value; one
+    written `-o=value` is one word, which `valued` does not name.
+
+    Returns:
+        Each option with its value, if it takes one, and the other
+        words, each in order.
+
+    """
+    options: list[list[str]] = []
+    operands: list[str] = []
+    rest = iter(words)
+    for word in rest:
+        if not word.startswith("-"):
+            operands.append(word)
+        elif valued(word):
+            options.append([word, *itertools.islice(rest, 1)])
+        else:
+            options.append([word])
+    return options, operands
 
 
 def listed(line: str) -> str:
@@ -306,8 +334,9 @@ def listed(line: str) -> str:
     """
     if line.startswith(" "):
         return ""
-    if "::" in line:
-        return line.split("::", 1)[0]
+    file, sep, _ = line.partition("::")
+    if sep:
+        return file
     counted = COUNTED.fullmatch(line)
     return counted.group(1) if counted else ""
 
@@ -331,21 +360,11 @@ def pytest(command: Sequence[str], k: int, n: int) -> list[str] | None:
         head, rest = words[:3], words[3:]
     else:
         return None
-    options: list[str] = []
-    paths: list[str] = []
-    skip = False
-    for word in rest:
-        if skip:
-            options.append(word)
-            skip = False
-        elif word.startswith("-"):
-            options.append(word)
-            skip = "=" not in word and word in PYTEST_VALUED
-        else:
-            paths.append(word)
+    parts, paths = parted(rest, PYTEST_VALUED.__contains__)
+    options = list(itertools.chain(*parts))
     belt = pytest_run.arguments()
     listing = [*head, *options, *paths, "--collect-only", "-q", *belt]
-    files = {listed(line) for line in run_out(listing).splitlines()} - {""}
+    files = {listed(line) for line in run_out(listing).decode().splitlines()} - {""}
     every = sorted(files)
     mine = every[k - 1 :: n]
     shard.report("pytest", " ".join(paths), every, mine)
@@ -391,7 +410,10 @@ def main(argv: list[str]) -> int:
         metavar="COMMAND",
         help="after --: the command and its arguments",
     )
-    args = parser.parse_args(argv, namespace=Args())
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     command = args.command
     named = shard.read()
     try:

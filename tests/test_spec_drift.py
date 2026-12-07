@@ -23,10 +23,11 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import spec_drift
+from belt import spec_drift, typed_std
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
+    import urllib.request
     from collections.abc import Callable
     from pathlib import Path
 
@@ -125,11 +126,11 @@ class Planted:
         """Write one file of the tree."""
         dest = self.tree / path
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text, encoding="utf-8")
+        dest.write_text(text)
 
     def serve(self, text: str) -> None:
         """Make the stand-in site serve this page."""
-        (self.site / "page.html").write_text(text, encoding="utf-8")
+        (self.site / "page.html").write_text(text)
 
     def run(self, capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], str]:
         """Track the tree and run the command in process.
@@ -369,26 +370,135 @@ def test_both_coverage_defects_are_reported(
     )
 
 
-@pytest.mark.parametrize(
-    ("was", "now", "where"),
-    [
-        ('["choose-scs"]', "[1]", "source[0].spec_ids[0]"),
-        ('spec_id = "history"\n', "", "declined[0].spec_id"),
-    ],
-)
+# A mapping out of shape, whole, and decoded's refusal naming the place.
+MALFORMED_MAPPING_ROWS = [
+    pytest.param("source = 1\n", "source is not a list", id="source"),
+    pytest.param("source = [1]\n", "source[0] is not an object", id="source-row"),
+    pytest.param(
+        '[[source]]\nspec_ids = "x"\n', "source[0].spec_ids is not a list", id="ids"
+    ),
+    pytest.param(
+        "[[source]]\nspec_ids = [1]\n", "source[0].spec_ids[0] is not a string", id="id"
+    ),
+    pytest.param("declined = 1\n", "declined is not a list", id="declined"),
+    pytest.param("declined = [1]\n", "declined[0] is not an object", id="declined-row"),
+    pytest.param(
+        '[[declined]]\nreason = "x"\n',
+        "declined[0].spec_id is not a string",
+        id="declined-id",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "message"), MALFORMED_MAPPING_ROWS)
 def test_a_malformed_mapping_is_red(
-    planted: Planted,
-    capfd: pytest.CaptureFixture[str],
-    was: str,
-    now: str,
-    where: str,
+    planted: Planted, capfd: pytest.CaptureFixture[str], text: str, message: str
 ) -> None:
-    """A spec id that is not a string, or absent: decoded's refusal, naming it."""
-    planted.write(spec_drift.REQUIREMENTS, REQUIREMENTS.replace(was, now))
-    status, err, out = planted.run(capfd)
-    same((status, out, len(err)), (1, "", 1))
-    assert err[0].startswith(f"{TASK}: "), err
-    assert where in err[0], err
+    """A mapping that is not rows of spec ids: decoded's refusal, naming it."""
+    planted.write(spec_drift.REQUIREMENTS, text)
+    same(planted.run(capfd), (1, [f"{TASK}: {message}"], ""))
+
+
+def test_mappings_with_no_source_rows_can_cover_the_pin(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every id declined and no `[[source]]` at all: covered."""
+    planted.write(
+        spec_drift.REQUIREMENTS,
+        '[[declined]]\nspec_id = "choose-scs"\n\n[[declined]]\nspec_id = "history"\n',
+    )
+    same(
+        planted.run(capfd),
+        (0, [], f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n"),
+    )
+
+
+def test_every_unmapped_id_is_named(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No mapping at all: each pinned id named, in the pin's order."""
+    planted.write(spec_drift.REQUIREMENTS, "")
+    same(
+        planted.run(capfd),
+        (
+            1,
+            [
+                (
+                    f"{TASK}: spec requirement(s) neither mapped nor declined:"
+                    " choose-scs history"
+                ),
+                *UNCOVERED,
+            ],
+            "",
+        ),
+    )
+
+
+def test_a_row_with_more_attributes_is_read_by_its_id(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The anchor ends at the id's closing quote, whatever follows it."""
+    planted.serve(PAGE.replace('<tr id="history">', '<tr id="history" class="x">'))
+    same(
+        planted.run(capfd),
+        (0, [], f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n"),
+    )
+
+
+def test_a_page_that_is_not_utf8_is_still_read(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A byte that is not UTF-8 is replaced, never the end of the audit."""
+    (planted.site / "page.html").write_bytes(
+        PAGE.encode().replace(b"<td>History", b"<td>\xff")
+    )
+    same(
+        planted.run(capfd),
+        (0, [], f"{TASK}: 2 requirement(s), matrix unchanged, all covered\n"),
+    )
+
+
+def test_the_fetch_gives_up_after_its_seconds(
+    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fetch is bounded: a page that never answers ends it at FETCH_SECONDS."""
+    asked: list[float] = []
+
+    def timed(request: urllib.request.Request, *, timeout: float) -> typed_std.Response:
+        asked.append(timeout)
+        return opened(request, timeout=timeout)
+
+    opened = typed_std.urlopen
+    monkeypatch.setattr(typed_std, "urlopen", timed)
+    same(planted.run(capfd)[0], 0)
+    same(asked, [spec_drift.FETCH_SECONDS])
+
+
+def test_usage_names_the_command(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        spec_drift.main(["--help"])
+    same(ended.value.code, 0)
+    same(
+        capfd.readouterr(),
+        (
+            (
+                "usage: belt spec-drift [-h]\n"
+                "\n"
+                "audit:spec-drift: the live SLSA source matrix still equals the pin"
+                " (#349 S2).\n"
+                "\n"
+                "options:\n"
+                "  -h, --help  show this help message and exit\n"
+            ),
+            "",
+        ),
+    )
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
@@ -406,7 +516,7 @@ def test_the_task_skips_a_tree_with_no_identity(
     track: support.Track,
 ) -> None:
     """Off the canon the task's guard skips clean, before the belt starts."""
-    (tmp_path / "README.md").write_text("x\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("x\n")
     track(tmp_path)
     as_mise = task_run(TASK)
     done = subprocess.run(
@@ -415,7 +525,6 @@ def test_the_task_skips_a_tree_with_no_identity(
         env=env(ORG_FINDINGS="") | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(
         (done.returncode, done.stdout),
@@ -437,7 +546,6 @@ def test_the_task_runs_the_command(
         env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(
         (done.returncode, done.stderr.splitlines()[0]),

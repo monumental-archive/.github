@@ -4,12 +4,18 @@ belt/shard.py names a shard (ORG_SHARD=k/n), writes what each shard
 ran, and holds the union of every shard's report to the population it
 chose from. These rows plant the union's two failures (a shard that
 drops an item, one that repeats one) and each of its other refusals, by
-message, then hand a pytest run over a fixture tree its share at 1/2 and 2/2
-(shard_runner.py, in process), run each share for real, and hold what
-the two shards reported to the whole suite.
+message, a report out of shape refused by its field, each report
+written or not, and the command line's answers; then hand a pytest
+run over a fixture tree its share at 1/2 and 2/2 (shard_runner.py, in
+process), run each share for real, and hold what the two shards
+reported to the whole suite.
 """
 
+import argparse
+import json
+import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -180,6 +186,277 @@ def test_the_command_line() -> None:
         assert shard.main(["union", scratch, "t=2"]) == 1
 
 
+def test_a_whole_union_names_every_sharded_task(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Green: each task planned on more than one shard, named; one shard is not."""
+    for task in ("a", "b"):
+        for k, ran in ((1, ["a", "c"]), (2, ["b", "d"])):
+            report = doc(k, 2, ran) | {"task": task}
+            (tmp_path / f"{task}.{k}.json").write_text(json.dumps(report))
+    assert shard.main(["union", str(tmp_path), "a=2", "b=2", "c=1"]) == 0
+    want = "shard: every shard's share is its whole population: a, b\n"
+    assert capfd.readouterr() == (want, "")
+
+
+def test_no_report_names_none_sharded(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Green with every task on one shard: none is named."""
+    assert shard.main(["union", str(tmp_path), "t=1"]) == 0
+    want = "shard: every shard's share is its whole population: none sharded\n"
+    assert capfd.readouterr() == (want, "")
+
+
+def test_a_report_that_is_no_object_is_refused_by_name(tmp_path: Path) -> None:
+    """The reader names the file whose document is not an object."""
+    (tmp_path / "sub").mkdir()
+    path = tmp_path / "sub" / "r.json"
+    path.write_text("[]")
+    with pytest.raises(decoded.UndecodableError) as caught:
+        shard.load(tmp_path)
+    assert str(caught.value) == f"{path} is not an object"
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("task", 1, "task is not a string"),
+        ("runner", 1, "runner is not a string"),
+        ("scope", 1, "scope is not a string"),
+        ("shard", "1", "shard is not an integer"),
+        ("of", "2", "of is not an integer"),
+        ("population", "a", "population is not a list"),
+        ("population", [1], "population is not a string"),
+        ("ran", "a", "ran is not a list"),
+        ("ran", [1], "ran is not a string"),
+    ],
+)
+def test_a_malformed_report_is_refused_by_its_field(
+    key: str, value: object, message: str
+) -> None:
+    """Each field of a report read by name, so a refusal names the field."""
+    with pytest.raises(decoded.UndecodableError) as caught:
+        shard.union([doc(1, 1, ["a", "b", "c", "d"]) | {key: value}], {"t": 1})
+    assert str(caught.value) == message
+
+
+def test_a_scope_is_named_beside_its_runner() -> None:
+    """A runner's scope, when it has one, is said with its name."""
+    report = doc(1, 2, ["a", "b", "c", "d"]) | {"scope": "src"}
+    got = shard.union([report], {"t": 2})
+    assert lines("t: r (src): shard(s) 2 of 2 reported nothing") == got
+
+
+def test_every_defect_of_every_task_is_said() -> None:
+    """A task that reported nothing, one the plan did not shard, and a gap."""
+    stray = doc(1, 2, ["a"]) | {"task": "a"}
+    got = shard.union([stray, doc(1, 2, ["a", "b", "c", "d"])], {"t": 2, "u": 2})
+    want = lines(
+        "u: planned on 2 shards, and no shard reported what it ran:"
+        " its command runs no runner that takes a share",
+        "a: r: reported by a task the plan did not shard",
+        "t: r: shard(s) 2 of 2 reported nothing",
+    )
+    assert want == got
+
+
+def test_the_first_shard_missing_is_named() -> None:
+    """Shard 1 of 2 is missing: red, naming it."""
+    got = shard.union([doc(2, 2, ["a", "b", "c", "d"])], {"t": 2})
+    assert lines("t: r: shard(s) 1 of 2 reported nothing") == got
+
+
+def test_each_missing_shard_is_named() -> None:
+    """Shards 2 and 3 of 3 are missing: red, naming both."""
+    got = shard.union([doc(1, 3, ["a", "b", "c", "d"])], {"t": 3})
+    assert lines("t: r: shard(s) 2, 3 of 3 reported nothing") == got
+
+
+def test_each_item_repeated_or_foreign_is_named() -> None:
+    """Every repeated item, and every item outside the population."""
+    got = shard.union(
+        [doc(1, 2, ["a", "c", "y"]), doc(2, 2, ["a", "b", "c", "d", "z"])], {"t": 2}
+    )
+    want = lines(
+        "t: r: ran on more than one shard: a, c",
+        "t: r: ran but is not in the population: y, z",
+    )
+    assert want == got
+
+
+def test_a_shard_of_another_count_is_red() -> None:
+    """A shard that names itself of 3 in a task planned on 2: red."""
+    got = shard.union([doc(1, 3, ["a", "c"]), doc(2, 2, ["b", "d"])], {"t": 2})
+    assert lines("t: r: a shard named itself of 3, not 2") == got
+
+
+@pytest.mark.parametrize(
+    ("text", "want"), [("t=2", ("t", 2)), ("ci:x=y=3", ("ci:x=y", 3))]
+)
+def test_a_count_is_after_the_last_equals_sign(
+    text: str, want: tuple[str, int]
+) -> None:
+    """The task is everything before the last `=`."""
+    assert shard.planned(text) == want
+
+
+@pytest.mark.parametrize("text", ["t", "=2", "t=", "t=x", "t=0"])
+def test_a_count_that_is_not_task_equals_shards_is_refused(text: str) -> None:
+    """No `=`, no task, no count, or a count below 1: refused by name."""
+    with pytest.raises(argparse.ArgumentTypeError) as caught:
+        shard.planned(text)
+    assert str(caught.value) == f"{text!r} is not <task>=<shards>"
+
+
+def test_a_malformed_shard_ends_the_reader(
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """ORG_SHARD=0/2: the reader's finding, by name, and exit 1."""
+    as_task("test:py")
+    monkeypatch.setenv("ORG_SHARD", "0/2")
+    with pytest.raises(SystemExit) as ended:
+        shard.read()
+    assert ended.value.code == 1
+    want = "test:py: ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)\n"
+    assert capfd.readouterr() == ("", want)
+
+
+@pytest.mark.parametrize(("raw", "want"), [("", None), ("1/1", None), ("2/3", (2, 3))])
+def test_the_reader_names_a_shard_other_than_one_of_one(
+    raw: str, want: tuple[int, int] | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unset, empty or 1/1 is no shard; any other share is (k, n)."""
+    monkeypatch.setenv("ORG_SHARD", raw)
+    assert shard.read() == want
+
+
+class Reported:
+    """A row's environment for `report`: where it writes, and what."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Stand in an empty directory with no report variable set."""
+        self.root = tmp_path
+        self.monkeypatch = monkeypatch
+        for name in ("ORG_SHARD", "ORG_SHARD_REPORTS", "ORG_SHARD_TASK"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.chdir(tmp_path)
+
+    def set(self, **values: str) -> None:
+        """Set each variable the row names."""
+        for name, value in values.items():
+            self.monkeypatch.setenv(name, value)
+
+    def written(self) -> list[str]:
+        """List every file under the row's directory.
+
+        Returns:
+            Their paths from the directory, sorted.
+
+        """
+        return sorted(
+            str(path.relative_to(self.root))
+            for path in self.root.rglob("*")
+            if path.is_file()
+        )
+
+
+@fixture
+def reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Reported:
+    """Give each row its own Reported.
+
+    Returns:
+        The row's Reported.
+
+    """
+    return Reported(tmp_path, monkeypatch)
+
+
+def test_a_report_is_written_where_the_row_names(reported: Reported) -> None:
+    """Below a directory not yet made, named for the task, shard and runner."""
+    reported.set(
+        ORG_SHARD="1/2", ORG_SHARD_REPORTS="out/deep", ORG_SHARD_TASK="Test:Py"
+    )
+    shard.report("go test", "./...", ["b", "a"], ["b"])
+    name = f"out/deep/Test_Py.1-of-2.go_test.{os.getpid()}.json"
+    assert reported.written() == [name]
+    assert decoded.load_json((reported.root / name).read_bytes()) == {
+        "task": "Test:Py",
+        "runner": "go test",
+        "scope": "./...",
+        "shard": 1,
+        "of": 2,
+        "population": ["a", "b"],
+        "ran": ["b"],
+    }
+
+
+def test_a_report_with_no_task_named_is_still_written(reported: Reported) -> None:
+    """No ORG_SHARD_TASK: the task is empty, and the file name keeps a `_`."""
+    reported.set(ORG_SHARD="2/2", ORG_SHARD_REPORTS="out")
+    shard.report("pytest", "", [], [])
+    name = f"out/_.2-of-2.pytest.{os.getpid()}.json"
+    assert reported.written() == [name]
+    assert decoded.load_json((reported.root / name).read_bytes()) == {
+        "task": "",
+        "runner": "pytest",
+        "scope": "",
+        "shard": 2,
+        "of": 2,
+        "population": [],
+        "ran": [],
+    }
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param({"ORG_SHARD": "1/2"}, id="no-directory"),
+        pytest.param({"ORG_SHARD": "1/2", "ORG_SHARD_REPORTS": ""}, id="empty"),
+        pytest.param({"ORG_SHARD_REPORTS": "out"}, id="not-sharded"),
+        pytest.param({"ORG_SHARD": "1/1", "ORG_SHARD_REPORTS": "out"}, id="one-of-one"),
+    ],
+)
+def test_no_report_without_a_directory_and_a_shard(
+    values: dict[str, str], reported: Reported
+) -> None:
+    """A laptop's run, or one not sharded, writes nothing anywhere."""
+    reported.set(**values)
+    shard.report("pytest", "", ["a"], ["a"])
+    none: list[str] = []
+    assert none == reported.written()
+
+
+def test_usage_names_both_modes(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        shard.main(["--help"])
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (HELP, "")
+
+
+HELP = (
+    "usage: belt shard [-h] {union,name} ...\n"
+    "\n"
+    "Read a shard; hold every shard's share to its population\n"
+    "\n"
+    "positional arguments:\n"
+    "  {union,name}\n"
+    "    union       hold the shards' reports\n"
+    "    name        print the shard a variable names, `k n`\n"
+    "\n"
+    "options:\n"
+    "  -h, --help    show this help message and exit\n"
+)
+
+
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
@@ -197,6 +474,11 @@ def test_the_command_line() -> None:
                 " REPORTS_DIR"
             ),
         ),
+        ([], "belt shard: error: the following arguments are required: mode"),
+        (
+            ["name"],
+            "belt shard name: error: the following arguments are required: VARIABLE",
+        ),
     ],
 )
 def test_a_malformed_command_line_is_a_usage_error(
@@ -207,14 +489,13 @@ def test_a_malformed_command_line_is_a_usage_error(
         shard.main(argv)
     out, err = capfd.readouterr()
     assert (ended.value.code, out) == (2, "")
-    assert err.startswith("usage: belt shard union "), err
+    assert err.startswith("usage: belt shard"), err
     assert err.splitlines()[-1] == error
 
 
 SUITE = {f"test_{name}.py": "def test_it():\n    pass\n" for name in "abcde"}
-PYTEST = support.tool("pytest")
 # The suite's pytest run, as the task hands it to the shard runner.
-PYTEST_SHARE = ["--", PYTEST, "-q", "-p", "no:cacheprovider", "suite"]
+PYTEST_SHARE = ["--", "pytest", "-q", "-p", "no:cacheprovider", "suite"]
 
 
 class Guarded:
@@ -226,7 +507,7 @@ class Guarded:
         self.root = Path(str(tmp_path))
         (self.root / "suite").mkdir()
         for name, body in SUITE.items():
-            (self.root / "suite" / name).write_text(body, encoding="utf-8")
+            (self.root / "suite" / name).write_text(body)
         self.reports = self.root / "reports"
 
     def enter(self, monkeypatch: pytest.MonkeyPatch, spec: str) -> None:
@@ -252,7 +533,6 @@ class Guarded:
             env=self.make_env(),
             capture_output=True,
             text=True,
-            check=False,
         )
 
 
@@ -318,6 +598,6 @@ def test_a_malformed_shard_is_refused(
     guarded.enter(monkeypatch, "0/2")
     with pytest.raises(SystemExit) as ended:
         shard_runner.main(PYTEST_SHARE)
-    err = capfd.readouterr().err
     assert ended.value.code == 1
-    assert "ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)" in err
+    want = "ORG_SHARD='0/2' is not a shard (k/n, 1 <= k <= n)"
+    assert capfd.readouterr().err.endswith(f": {want}\n")

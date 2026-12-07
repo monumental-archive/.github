@@ -10,15 +10,17 @@ agreement. Two rows run the task's file: its guard skips a tree with
 no identity, and on a canon tree it starts the command.
 
 The planted tree is a git repository (the `track` fixture), because the
-command asks git whether a caller is tracked. `gh` is a stand-in that
-answers only the signer's raw contents endpoint, so a row whose
+command asks git whether a caller is tracked. `gh` is a stand-in first
+on PATH that answers only the signer's raw contents endpoint, so a row whose
 endpoint is wrong fails on the read. SIGNER is the case statement of
 monumental-archive/signer's sign.yml as `gh api` served it on
 2026-12-04, its comment cut to one line.
 """
 
+import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -29,7 +31,6 @@ from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 TASK = "audit:signer-surface"
 WORKFLOW = "monumental-archive/signer/.github/workflows/sign.yml"
@@ -94,29 +95,33 @@ class Planted:
         self.write(CALLER, REQUESTS)
         self.identity(f'signer-workflow = "{WORKFLOW}"\n')
         self.signer = self.bin / "sign.yml"
-        self.signer.write_text(SIGNER, encoding="utf-8")
-        self.gh = self.bin / "gh"
-        self.gh.write_text(
-            "#!/bin/sh\n"
-            f'[ "$1 $2 $3 $4" = "api {ENDPOINT} -H '
-            'Accept: application/vnd.github.raw" ] || exit 1\n'
-            f'cat "{self.signer}"\n',
-            encoding="utf-8",
-        )
-        self.gh.chmod(0o755)
-        monkeypatch.setattr(signer_surface, "GH", str(self.gh))
+        self.signer.write_text(SIGNER)
+        self.serve(ENDPOINT)
+        self.gh_missing = False
+        monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("ORG_CANON_DIR", str(self.canon))
         monkeypatch.chdir(self.tree)
+
+    def serve(self, endpoint: str) -> None:
+        """Stand in for gh: the signer at `endpoint`, raw, and nothing else."""
+        gh = self.bin / "gh"
+        gh.write_text(
+            "#!/bin/sh\n"
+            f'[ "$1 $2 $3 $4" = "api {endpoint} -H '
+            'Accept: application/vnd.github.raw" ] || exit 1\n'
+            f'cat "{self.signer}"\n'
+        )
+        gh.chmod(0o755)
 
     def write(self, path: str, text: str) -> None:
         """Write one file of the tree."""
         dest = self.tree / path
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text, encoding="utf-8")
+        dest.write_text(text)
 
     def identity(self, text: str) -> None:
         """Write the canon's identity declaration, which the command reads."""
-        (self.canon / "security" / "identity.toml").write_text(text, encoding="utf-8")
+        (self.canon / "security" / "identity.toml").write_text(text)
 
     def run(self, capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], str]:
         """Track the tree and run the command in process.
@@ -126,6 +131,16 @@ class Planted:
 
         """
         self.track(self.tree)
+        if self.gh_missing:
+            # After the tracking: one directory can hold git beside gh.
+            self.monkeypatch.setenv(
+                "PATH",
+                os.pathsep.join(
+                    entry
+                    for entry in os.environ["PATH"].split(os.pathsep)
+                    if not (Path(entry) / "gh").exists()
+                ),
+            )
         status = signer_surface.main([])
         out, err = capfd.readouterr()
         return status, err.splitlines(), out
@@ -181,7 +196,7 @@ def test_an_untracked_declaration_reds(
     """A declaration on disk that git does not track is missing too."""
     planted.track(planted.tree)
     subprocess.run(
-        [support.tool("git"), "rm", "-q", "--cached", "security/signing-surface.toml"],
+        ["git", "rm", "-q", "--cached", "security/signing-surface.toml"],
         cwd=planted.tree,
         env=support.environment(),
         check=True,
@@ -201,7 +216,7 @@ def test_an_untracked_declaration_reds(
 
 def test_gh_missing_reds(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
     """No gh, no read: red, never a pass."""
-    planted.monkeypatch.setattr(signer_surface, "GH", None)
+    planted.gh_missing = True
     same(planted.run(capfd), (1, [f"{TASK}: gh missing"], ""))
 
 
@@ -246,7 +261,7 @@ def test_every_missing_input_is_said(
 ) -> None:
     """No declaration, no gh, no signer in the identity: all three said."""
     (planted.tree / "security" / "signing-surface.toml").unlink()
-    planted.monkeypatch.setattr(signer_surface, "GH", None)
+    planted.gh_missing = True
     planted.identity('owner = "o"\n')
     path = planted.canon / "security" / "identity.toml"
     status, err, out = planted.run(capfd)
@@ -318,8 +333,7 @@ def test_an_undeclared_arm_reds(
 ) -> None:
     """An allowlist arm with no declared row is an undeclared capability."""
     planted.signer.write_text(
-        SIGNER.replace(f"{VEX})", f"{VEX}) ;;\n              {VSA})"),
-        encoding="utf-8",
+        SIGNER.replace(f"{VEX})", f"{VEX}) ;;\n              {VSA})")
     )
     same(
         planted.run(capfd),
@@ -335,7 +349,7 @@ def test_a_row_off_the_allowlist_reds(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A declared type the signer refuses: its caller is about to break."""
-    planted.signer.write_text(SIGNER.replace(VEX, VSA), encoding="utf-8")
+    planted.signer.write_text(SIGNER.replace(VEX, VSA))
     same(
         planted.run(capfd),
         (
@@ -438,6 +452,46 @@ def test_every_disagreement_is_reported(
     )
 
 
+def test_a_signer_in_a_repository_named_github_is_read(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The workflow path is after the last `/.github/` (the path wart)."""
+    canon = "monumental-archive/.github"
+    planted.identity(f'signer-workflow = "{canon}/.github/workflows/sign.yml"\n')
+    planted.serve(f"repos/{canon}/contents/.github/workflows/sign.yml")
+    same(
+        planted.run(capfd),
+        (0, [], f"{TASK}: 1 declared type(s), allowlist and callers agree\n"),
+    )
+
+
+def test_usage_names_the_command(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """--help is read from the arguments given, never the process's."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    with pytest.raises(SystemExit) as ended:
+        signer_surface.main(["--help"])
+    same(ended.value.code, 0)
+    same(
+        capfd.readouterr(),
+        (
+            (
+                "usage: belt signer-surface [-h]\n"
+                "\n"
+                "Reconcile the signer's live allowlist with the declared surface"
+                " (#349 S5).\n"
+                "\n"
+                "options:\n"
+                "  -h, --help  show this help message and exit\n"
+            ),
+            "",
+        ),
+    )
+
+
 def test_a_stray_argument_is_a_usage_error(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -455,7 +509,7 @@ def test_the_task_skips_a_tree_with_no_identity(
     track: support.Track,
 ) -> None:
     """Off the canon the task's guard skips clean, before the belt starts."""
-    (tmp_path / "README.md").write_text("x\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("x\n")
     track(tmp_path)
     as_mise = task_run(TASK)
     done = subprocess.run(
@@ -464,7 +518,6 @@ def test_the_task_skips_a_tree_with_no_identity(
         env=env(ORG_FINDINGS="") | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(
         (done.returncode, done.stdout),
@@ -487,7 +540,6 @@ def test_the_task_runs_the_command(
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
-        check=False,
     )
     same(
         (done.returncode, done.stdout),

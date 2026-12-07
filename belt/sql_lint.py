@@ -45,7 +45,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, pg_snapshots, selections, typed_std
+from belt import findings, pg_snapshots, selections
 from belt.rust_task import belt
 
 EXIT_RED = 1
@@ -58,55 +58,52 @@ INPUT = "ORG_SQL_KEYWORD_COLUMNS"
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-class NotAWordError(ValueError):
-    """ORG_SQL_KEYWORD_COLUMNS holds a token that is not a word."""
-
-
 class Args(argparse.Namespace):
     """The command's one argument, typed as parsed."""
 
     mode: str
 
 
-def selected(mode: str) -> tuple[int, list[str] | None, int]:
+def selected(
+    mode: str, owned: list[pg_snapshots.Snapshot]
+) -> tuple[list[str], int] | None:
     """Choose the tracked SQL sqlfluff is handed: the belt's snapshots left out.
 
     Only the snapshots tracked is a skip, said here.
 
     Returns:
-        The status, the files (None on a skip or a red derivation), and
-        how many snapshots were left out.
+        The files and how many snapshots were left out; None on a skip.
 
     """
     files = selections.selected("sql")
-    status, owned = pg_snapshots.derive()
-    if status != 0:
-        return status, None, 0
     paths = {each.path for each in owned}
     linted = [file for file in files if file not in paths]
     skipped = len(files) - len(linted)
     if not linted:
         counted = f" ({skipped} pg-schema snapshot(s))" if mode == "lint" else ""
-        print(f"{mode}:sql: only belt-owned SQL tracked{counted}, skipped", flush=True)
-        return 0, None, skipped
-    return 0, linted, skipped
+        print(f"{mode}:sql: only belt-owned SQL tracked{counted}, skipped")
+        return None
+    return linted, skipped
 
 
-def keyword_columns(value: str) -> list[str]:
-    """Read the repository's keyword-named columns from the input's value.
+def keyword_columns() -> list[str] | None:
+    """Read the repository's keyword-named columns from ORG_SQL_KEYWORD_COLUMNS.
 
     Returns:
-        Each comma-separated token, trimmed, blanks dropped; empty when
-        the value is.
-
-    Raises:
-        NotAWordError: A token is not a bare word.
+        Each comma-separated token, trimmed, blanks dropped (empty when
+        the value is); None after the finding when a token is not a bare
+        word.
 
     """
-    words = [token.strip() for token in value.split(",")]
+    words = [token.strip() for token in os.environ.get(INPUT, "").split(",")]
     for word in words:
         if word and not WORD.fullmatch(word):
-            raise NotAWordError(word)
+            findings.finding(
+                "",
+                f'{INPUT} holds "{word}", which is not a word',
+                ['expected a comma-separated list of column names, e.g. "year,zone"'],
+            )
+            return None
     return [word for word in words if word]
 
 
@@ -136,14 +133,14 @@ def sqlfluff(mode: str, linted: list[str], skipped: int, config: Path) -> int:
 
     """
     argv = [
-        typed_std.on_path("sqlfluff"),
+        "sqlfluff",
         *MODES[mode],
         "--config",
         str(config),
         "--ignore-local-config",
     ]
     try:
-        status = subprocess.run([*argv, *linted], check=False).returncode
+        status = subprocess.run([*argv, *linted]).returncode
     except FileNotFoundError:
         findings.finding("", "sqlfluff is not on PATH — run: mise install")
         return EXIT_RED
@@ -156,8 +153,7 @@ def sqlfluff(mode: str, linted: list[str], skipped: int, config: Path) -> int:
         return EXIT_RED
     print(
         f"lint:sql: {len(linted)} file(s) linted,"
-        f" {skipped} pg-schema snapshot(s) left to lint:pg-schema",
-        flush=True,
+        f" {skipped} pg-schema snapshot(s) left to lint:pg-schema"
     )
     return 0
 
@@ -176,27 +172,26 @@ def main(argv: list[str]) -> int:
         prog="belt sql-lint", description="sqlfluff over the repository's own SQL"
     )
     parser.add_argument("mode", choices=("fix", "lint"))
-    args = parser.parse_args(argv, namespace=Args())
-    status, linted, skipped = selected(args.mode)
-    if linted is None and status == 0:
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
+    status, owned = pg_snapshots.derive()
+    if status != 0:
+        # A red derivation does not hide a value that is not words (#2500).
+        keyword_columns()
         return status
-    try:
-        columns = keyword_columns(os.environ.get(INPUT, ""))
-    except NotAWordError as err:
-        findings.finding(
-            "",
-            f'{INPUT} holds "{err}", which is not a word',
-            ['expected a comma-separated list of column names, e.g. "year,zone"'],
-        )
-        return status or EXIT_RED
-    if linted is None:
-        return status
+    chosen = selected(args.mode, owned)
+    if chosen is None:
+        return 0
+    columns = keyword_columns()
+    if columns is None:
+        return EXIT_RED
+    linted, skipped = chosen
     delivered = belt() / "sqlfluff.cfg"
     if not columns:
         return sqlfluff(args.mode, linted, skipped, delivered)
     with tempfile.TemporaryDirectory() as tmp:
         config = Path(tmp) / "sqlfluff.cfg"
-        config.write_text(
-            composed(delivered.read_text(encoding="utf-8"), columns), encoding="utf-8"
-        )
+        config.write_text(composed(delivered.read_text(), columns))
         return sqlfluff(args.mode, linted, skipped, config)
