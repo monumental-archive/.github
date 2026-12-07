@@ -13,12 +13,15 @@ from typing import TYPE_CHECKING
 
 from tests.test_coverage_tasks import (
     MEASURED_VITEST,
+    measure_task,
     run_in_tree,
     upload_line,
     vitest_runs,
 )
 
 if TYPE_CHECKING:
+    import pytest
+
     from tests import support
 
 # The stub vitest's count when the suite never ran.
@@ -185,11 +188,19 @@ def test_vitest_without_a_provider_reds_with_the_remedy(
 
 
 def test_mixed_python_and_typescript_prints_every_leg(
-    env: support.Env, task_run: support.TaskRunner
+    env: support.Env,
+    task_run: support.TaskRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A mixed tree measures each language it tracks."""
-    done, tree = run_in_tree(
-        "coverage:check", typescript="vitest", env=env, task_run=task_run
+    done, tree = measure_task(
+        "coverage:check",
+        typescript="vitest",
+        env=env,
+        task_run=task_run,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
     )
     assert done.returncode == 0, done.stderr
     assert (

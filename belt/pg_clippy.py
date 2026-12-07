@@ -38,6 +38,7 @@ from belt import (
     rust_task,
     rust_workspaces,
 )
+from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -103,7 +104,7 @@ def workspace(root: str) -> Linted:
             [rust_task.PIN],
         )
         return Linted(1)
-    os.environ["CLIPPY_CONF_DIR"] = str(rust_task.belt())
+    os.environ["CLIPPY_CONF_DIR"] = str(MISE)
     # The SDK, and every major's ICU headers and Postgres pin checked
     # (#1774, #1940).
     status, prepared = rust_task.register(majors)

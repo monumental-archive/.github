@@ -33,6 +33,7 @@ import pytest
 
 from belt import coverage_floor as cf
 from belt import plpgsql_coverage as pc
+from belt import pytest_env
 from belt.decoded import as_array, as_object, as_str, load_json, load_toml
 from belt.testing.typed_pytest import fixture
 from tests import support, test_coverage_tasks
@@ -1211,7 +1212,7 @@ PYTHON_HELD = (
 class Leg:
     """coverage:check's body run in a planted tree, and the floor it read."""
 
-    done: subprocess.CompletedProcess[str]
+    done: test_coverage_tasks.Measured
     floor: Path
     planted: str
 
@@ -1237,9 +1238,14 @@ def run_leg(
     tmp_path: Path,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
-    task_run: support.TaskRunner,
+    capfd: pytest.CaptureFixture[str],
 ) -> RunsLeg:
     """Lay out `coverage:check` over the plpgsql leg, decided by the floor's record.
+
+    The body past its guard runs in this process
+    (test_coverage_tasks.check_in), so the planted pytest environment
+    is the belt's (`pytest_env.MISE`) and the stub coverage.py answers
+    (#2638).
 
     Returns:
         A function that plants one tree and its run, and returns the leg.
@@ -1273,6 +1279,7 @@ def run_leg(
         (stubs / "coverage").chmod(0o755)
         (stubs / "python3").symlink_to(sys.executable)
         test_coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
+        monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")
         tree = tmp / "tree"
         tree.mkdir()
         for name, text in files.items():
@@ -1292,7 +1299,6 @@ def run_leg(
             stubs,
             answers,
             STUB_TASK=str(task),
-            ORG_BELT_DIR=str(tmp / "belt"),
             STUB_PYTHON=sys.executable,
             STUB_PY="90.0",
             STUB_BR="85.0",
@@ -1308,8 +1314,9 @@ def run_leg(
             teardown=teardown,
             monkeypatch=monkeypatch,
         )
-        as_mise = task_run("coverage:check")
-        done = run(as_mise.argv, environ | as_mise.env, tree)
+        done = test_coverage_tasks.check_in(
+            tree, environ, monkeypatch=monkeypatch, capfd=capfd
+        )
         return Leg(done, tree / ".coverage-floor", floor)
 
     return laying_out
@@ -1581,6 +1588,7 @@ def run_measure(
             (stubs / name).chmod(0o755)
         (stubs / "python3").symlink_to(sys.executable)
         test_coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
+        monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")
         tree = tmp / "tree"
         tree.mkdir()
         defs = tmp / "tasks"
@@ -1597,7 +1605,6 @@ def run_measure(
             answers,
             STUB_TASKS=str(defs),
             ORG_COVERAGE_DISCOVER="1",
-            ORG_BELT_DIR=str(tmp / "belt"),
             STUB_PYTHON=sys.executable,
             STUB_PY="90.0",
             STUB_BR="85.0",

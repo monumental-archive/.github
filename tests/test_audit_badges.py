@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 import pytest
 
-from belt import audit_badges, decoded, tracked
+from belt import audit_badges, decoded, identity, tracked
 from tests import support
 
 # The two legs that ask: the project's JSON, then its shield.
@@ -178,7 +178,6 @@ class Planted:
         self.make_env = tools.env
         self.env = self.make_env(
             tmp,
-            ORG_CANON_DIR=str(self.tree),
             GITHUB_REPOSITORY_OWNER=OWNER,
             STUBS=str(tmp / "stubs"),
             SHIELD=f"{PROJECT}/@REPO@/badge",
@@ -224,6 +223,7 @@ class Planted:
 
     def enter(self) -> None:
         """Stand in the planted tree with its environment, as the task runs."""
+        self.monkeypatch.setattr(identity, "ROOT", self.tree)
         for name, value in self.env.items():
             self.monkeypatch.setenv(name, value)
         self.monkeypatch.setenv("MISE_TASK_NAME", "audit:badges")
@@ -240,6 +240,7 @@ class Planted:
         as_mise = self.task_run("audit:badges")
         environ = self.env | {
             "ORG_BELT_DIR": str(self.tree / "mise"),
+            "ORG_CANON_DIR": str(self.tree),
             "ORG_PYTHON": os.environ.get("ORG_PYTHON") or sys.executable,
         }
         return subprocess.run(

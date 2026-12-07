@@ -130,7 +130,6 @@ class TwoRoots:
         self.log.touch()
         self.overrides = {
             "PATH": f"{bins}:{environ['PATH']}",
-            "ORG_BELT_DIR": str(BELT),
             "ORG_FINDINGS": "",
             "MISE_TASK_NAME": TASK,
             "BASH_ENV": str(BELT / "findings.sh"),
