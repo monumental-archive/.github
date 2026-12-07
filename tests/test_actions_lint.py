@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import actions_lint
+from belt import actions_lint, tree
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
@@ -230,7 +230,7 @@ def test_shellcheck_is_pointed_at_the_canon_link(
     assert (head, src.startswith("/"), src.endswith("\n")) == (prefix, True, True)
     names = (recorded / "names").read_text()
     link = (recorded / "link").read_text()
-    assert (names, link) == (".org-canon\n", f"{actions_lint.ROOT}\n")
+    assert (names, link) == (".org-canon\n", f"{tree.ROOT}\n")
 
 
 def test_the_variable_is_not_read(
