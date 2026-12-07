@@ -25,7 +25,6 @@ import pytest
 from belt import decoded
 from belt.release import tag_release
 from belt.release.notes import GROUPS, ORDER
-from belt.release.pgrx import previous_release
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -160,7 +159,6 @@ class Mint:
         monkeypatch.setenv("STUB_GH_LOG", str(tmp_path / "gh.log"))
         monkeypatch.setenv("STUB_STELE_LOG", str(tmp_path / "stele.log"))
         monkeypatch.setenv("ORG_FINDINGS", "")
-        monkeypatch.setattr(previous_release, "GH", str(self.stubs / "gh"))
         monkeypatch.setattr(sys, "argv", [COMMAND])
         monkeypatch.chdir(self.repo)
 
