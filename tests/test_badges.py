@@ -77,11 +77,6 @@ BARE = [BP_PENDING, REUSE_PENDING, LICENCE, FAIR_NONE]
 NO_BELT = f"{FIX}: {identity.NO_BELT}"
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def reuse_with(*expressions: str, repo: str = DB) -> str:
     """Return a REUSE.toml for a repository with these annotations.
 
@@ -238,15 +233,15 @@ def clean(done: Rendered) -> list[str]:
         The block's lines.
 
     """
-    same(done.status, 0, done.err)
-    same(done.err, "")
+    assert done.status == 0, done.err
+    assert done.err == ""
     return done.block
 
 
 def refused(done: Rendered, *lines: str) -> None:
     """Assert a refusal said in these stdout lines at 0, nothing written (#2496)."""
-    same((done.status, done.out.splitlines()), (0, list(lines)))
-    same((done.err, done.block), ("", list[str]()))
+    assert (done.status, done.out.splitlines()) == (0, list(lines))
+    assert (done.err, done.block) == ("", list[str]())
 
 
 def ghcr_lines(block: list[str]) -> list[str]:
@@ -282,7 +277,7 @@ def test_the_task_files_start_the_belt(
         capture_output=True,
         text=True,
     )
-    same((done.returncode, done.stdout, done.stderr), (0, f"{want}\n", ""))
+    assert (done.returncode, done.stdout, done.stderr) == (0, f"{want}\n", "")
 
 
 # fix:badges' guards and the splice.
@@ -292,21 +287,21 @@ def test_either_source_untracked_is_lint_s_skip(
 ) -> None:
     """On disk and untracked: the skip lint says, README untouched (#2496)."""
     planted.git("rm", "-q", "--cached", untrack)
-    same(badges.main(["fix"]), 0)
-    same(capfd.readouterr(), (f"{FIX}: no README or REUSE.toml, skipped\n", ""))
-    same(planted.read("README.md"), README)
+    assert badges.main(["fix"]) == 0
+    assert capfd.readouterr() == (f"{FIX}: no README or REUSE.toml, skipped\n", "")
+    assert planted.read("README.md") == README
 
 
 def test_the_block_is_spliced_between_the_markers(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Everything outside the markers is kept; the count is the shields'."""
-    same(badges.main(["fix"]), 0)
-    same(capfd.readouterr(), (f"{FIX}: rendered 2 line(s) into README.md\n", ""))
+    assert badges.main(["fix"]) == 0
+    assert capfd.readouterr() == (f"{FIX}: rendered 2 line(s) into README.md\n", "")
     want = "".join(f"{line}\n" for line in BARE)
-    same(
-        planted.read("README.md"),
-        f"# {DB}\n\n{badges.BEGIN}\n{want}{badges.END}\n\nProse.\n",
+    assert (
+        planted.read("README.md")
+        == f"# {DB}\n\n{badges.BEGIN}\n{want}{badges.END}\n\nProse.\n"
     )
 
 
@@ -329,10 +324,10 @@ def test_a_readme_with_no_begin_marker_is_a_skip(
     task = f"{half}:badges"
     as_task(task)
     planted.write("README.md", text)
-    same(badges.main([half]), 0)
+    assert badges.main([half]) == 0
     want = f"{task}: no badges:begin marker, machinery not adopted here yet, skipped\n"
-    same(capfd.readouterr(), (want, ""))
-    same(planted.read("README.md"), text)
+    assert capfd.readouterr() == (want, "")
+    assert planted.read("README.md") == text
 
 
 def test_a_begin_marker_with_no_end_is_said_and_left(
@@ -341,20 +336,20 @@ def test_a_begin_marker_with_no_end_is_said_and_left(
     """No end to splice to: said, nothing written, 0 (#2496)."""
     text = f"# x\n{badges.BEGIN}\n"
     planted.write("README.md", text)
-    same(badges.main(["fix"]), 0)
+    assert badges.main(["fix"]) == 0
     want = (
         f"{FIX}: README.md carries badges:begin and no badges:end — add it where"
         " the block ends; nothing written\n"
     )
-    same(capfd.readouterr(), (want, ""))
-    same(planted.read("README.md"), text)
+    assert capfd.readouterr() == (want, "")
+    assert planted.read("README.md") == text
 
 
 # The source facts' refusals.
 def test_a_reuse_that_does_not_parse_is_refused(render: Render) -> None:
     """REUSE.toml that is not TOML: the reader's refusal."""
     done = render({"REUSE.toml": "version = \n"})
-    same(done.status, badges.EXIT_RED)
+    assert done.status == badges.EXIT_RED
     assert done.err.startswith(f"{FIX}: REUSE.toml does not parse: "), done.err
 
 
@@ -401,7 +396,7 @@ def test_two_expressions_are_refused_by_name(
         "  say which is the project's in .badge-states: 'licence <SPDX expression>'",
     )
     as_task(LINT)
-    same(badges.main(["lint"]), badges.EXIT_RED)
+    assert badges.main(["lint"]) == badges.EXIT_RED
     err = capfd.readouterr().err
     assert err.startswith(f"{LINT}: REUSE.toml names several licence"), err
 
@@ -451,9 +446,9 @@ def test_the_shield_text_is_escaped(
 ) -> None:
     """shields.io's static-badge escaping, `%` before the rest."""
     block = clean(render({"REUSE.toml": reuse_with(expression)}))
-    same(
-        block[2],
-        f"[![license](https://img.shields.io/badge/license-{escaped}-blue)](LICENSES/)",
+    assert (
+        block[2]
+        == f"[![license](https://img.shields.io/badge/license-{escaped}-blue)](LICENSES/)"
     )
 
 
@@ -462,7 +457,7 @@ def test_a_bare_tree_renders_the_pending_steps(
     render: Render,
 ) -> None:
     """No workflow and no state: two human steps, the licence, empty dots."""
-    same(clean(render({})), BARE)
+    assert clean(render({})) == BARE
 
 
 EVERY = {
@@ -558,7 +553,7 @@ EVERY_BLOCK = [
 
 def test_every_fact_renders_its_shield(render: Render) -> None:
     """Each shield in render order; fair-software full and green."""
-    same(clean(render(EVERY)), EVERY_BLOCK)
+    assert clean(render(EVERY)) == EVERY_BLOCK
 
 
 # The gate's status shield.
@@ -593,13 +588,13 @@ def test_the_gate_shield(files: dict[str, str], want: str, render: Render) -> No
     block = clean(render(files))
     gates = [line for line in block if line.startswith("[![ci]")]
     actions = f"{ORG}/{DB}/actions/workflows/{want}"
-    same(gates, [f"[![ci]({actions}/badge.svg)]({actions})"] if want else [])
+    assert gates == ([f"[![ci]({actions}/badge.svg)]({actions})"] if want else [])
 
 
 def test_an_untracked_gate_renders_no_shield(render: Render) -> None:
     """A workflow git does not track is not the repository's."""
     files = {".github/workflows/ci.yml": "on:\n  push:\n"}
-    same(clean(render(files, untracked=tuple(files))), BARE)
+    assert clean(render(files, untracked=tuple(files))) == BARE
 
 
 # The SLSA shields: the level stub's tracks (#540).
@@ -614,7 +609,7 @@ def test_no_level_call_is_no_slsa_shield(stub: str, render: Render) -> None:
     """Only a `uses:` of level.yml is the stub."""
     files = {".github/workflows/l.yml": f"jobs:\n  l:\n{stub}      tracks: build\n"}
     block = clean(render(files))
-    same([line for line in block if "SLSA" in line], list[str]())
+    assert [line for line in block if "SLSA" in line] == list[str]()
 
 
 def test_a_stub_with_no_tracks_renders_none(render: Render) -> None:
@@ -622,7 +617,7 @@ def test_a_stub_with_no_tracks_renders_none(render: Render) -> None:
     stub = "jobs:\n  l:\n    uses: x/workflows/level.yml@v1\n    with:\n      tracks:\n"
     stub += "      other: build\n"
     block = clean(render({".github/workflows/l.yml": stub}))
-    same([line for line in block if "SLSA" in line], list[str]())
+    assert [line for line in block if "SLSA" in line] == list[str]()
 
 
 def test_a_long_level_stub_still_renders_its_tracks(
@@ -635,7 +630,7 @@ def test_a_long_level_stub_still_renders_its_tracks(
         "    with:\n" + "      tracks: dependency\n" * 4000
     )
     block = clean(render({".github/workflows/levels.yml": stub}))
-    same(len([line for line in block if "[![SLSA dependency]" in line]), 1)
+    assert len([line for line in block if "[![SLSA dependency]" in line]) == 1
 
 
 # The human-step shields.
@@ -656,7 +651,7 @@ def test_a_pending_step_says_what_to_do(states: str, want: str, render: Render) 
 def test_an_untracked_state_file_is_not_read(render: Render) -> None:
     """.badge-states on disk that git does not track says nothing (#2013)."""
     files = {".badge-states": "bestpractices 42\nreuse registered\n"}
-    same(clean(render(files, untracked=tuple(files))), BARE)
+    assert clean(render(files, untracked=tuple(files))) == BARE
 
 
 # The coverage shield is derived from the floor, never declared (#362).
@@ -664,13 +659,14 @@ def test_a_declared_state_without_a_floor_renders_no_shield(
     render: Render,
 ) -> None:
     """`coverage exemplary` once wore a shield over no data at all."""
-    same(clean(render({".badge-states": "coverage exemplary\n"})), BARE)
+    assert clean(render({".badge-states": "coverage exemplary\n"})) == BARE
 
 
 def test_an_untracked_floor_renders_no_shield(render: Render) -> None:
     """Red at 50c77201: refused for a floor no workflow feeds."""
-    same(
-        clean(render({".coverage-floor": "80\n"}, untracked=(".coverage-floor",))), BARE
+    assert (
+        clean(render({".coverage-floor": "80\n"}, untracked=(".coverage-floor",)))
+        == BARE
     )
 
 
@@ -706,7 +702,7 @@ def test_a_floor_no_workflow_feeds_is_refused_with_a_remedy_that_parses(
     stub = tmp_path / "gate.yml"
     stub.write_text("jobs:\n  ci:\n" + "".join(f"{ln}\n" for ln in REMEDY))
     pasted = workflow_yaml.jobs(workflow_yaml.document(stub))["ci"]
-    same(template["secrets"], pasted["secrets"])
+    assert template["secrets"] == pasted["secrets"]
 
 
 STRAY = ".github/workflows/stray.yml"
@@ -770,13 +766,13 @@ def test_no_doi_and_no_mint_renders_nothing(
 ) -> None:
     """No concept DOI and nothing minting: no DOI line at all."""
     block = clean(render(files, untracked=untracked))
-    same([line for line in block if "DOI" in line], list[str]())
+    assert [line for line in block if "DOI" in line] == list[str]()
 
 
 def test_a_citation_fills_its_dot(render: Render) -> None:
     """A tracked CITATION.cff fills the citation dot, DOI or not."""
     block = clean(render({"CITATION.cff": "title: x\n"}))
-    same(block[-1], FAIR_NONE.replace(f"{EMPTY}%20{EMPTY}-", f"{FULL}%20{EMPTY}-"))
+    assert block[-1] == FAIR_NONE.replace(f"{EMPTY}%20{EMPTY}-", f"{FULL}%20{EMPTY}-")
 
 
 # The release shield.
@@ -824,7 +820,7 @@ def test_a_self_publish_stub_declares_classes(render: Render) -> None:
     files = {
         ".github/workflows/self-publish.yml": publish("'oci-image'"),
     }
-    same(ghcr_lines(clean(render(files))), [ghcr(DB)])
+    assert ghcr_lines(clean(render(files))) == [ghcr(DB)]
 
 
 def test_continuous_stub_alone_renders_the_image_once(
@@ -832,7 +828,7 @@ def test_continuous_stub_alone_renders_the_image_once(
 ) -> None:
     """A continuous publisher with no publish stub wears its image (#1303)."""
     block = clean(render({CONT_PATH: CONT_STUB}))
-    same(ghcr_lines(block), [ghcr(DB)])
+    assert ghcr_lines(block) == [ghcr(DB)]
     # The registry dot of fair-software fills with the image.
     assert f"fair--software.eu-{DOTS}{FULL}%20" in block[-1]
 
@@ -842,7 +838,7 @@ def test_continuous_and_oci_image_render_the_image_once(
 ) -> None:
     """Both sources naming the repository's image render it once."""
     block = clean(render({CONT_PATH: CONT_STUB, PUBLISH: publish("oci-image")}))
-    same(ghcr_lines(block), [ghcr(DB)])
+    assert ghcr_lines(block) == [ghcr(DB)]
 
 
 def test_continuous_image_is_the_repository_lowercased(
@@ -853,7 +849,7 @@ def test_continuous_image_is_the_repository_lowercased(
         "REUSE.toml": reuse_with("0BSD", repo="Mixed-Case"),
         CONT_PATH: CONT_STUB,
     }
-    same(ghcr_lines(clean(render(files))), [ghcr("mixed-case")])
+    assert ghcr_lines(clean(render(files))) == [ghcr("mixed-case")]
 
 
 def test_continuous_and_a_ghcr_state_render_both(
@@ -861,7 +857,7 @@ def test_continuous_and_a_ghcr_state_render_both(
 ) -> None:
     """A `ghcr <name>` state still adds an image; the derived one once."""
     files = {CONT_PATH: CONT_STUB, ".badge-states": f"ghcr {DB}\nghcr other-image\n"}
-    same(ghcr_lines(clean(render(files))), [ghcr(DB), ghcr("other-image")])
+    assert ghcr_lines(clean(render(files))) == [ghcr(DB), ghcr("other-image")]
 
 
 @pytest.mark.parametrize(
@@ -891,12 +887,12 @@ def test_an_extension_alone_renders_its_crate_image_not_the_repo(
         "REUSE.toml": reuse_with("0BSD", repo="edtf"),
         PUBLISH: publish("pgrx-extension", extra),
     }
-    same(ghcr_lines(clean(render(files))), [ghcr(image)])
+    assert ghcr_lines(clean(render(files))) == [ghcr(image)]
 
 
 def test_no_stub_renders_no_image(render: Render) -> None:
     """A tree with neither stub wears no ghcr shield and no registry dot."""
-    same(clean(render({})), BARE)
+    assert clean(render({})) == BARE
 
 
 @pytest.mark.parametrize(
@@ -929,7 +925,7 @@ def test_no_continuous_call_renders_no_image(
     """The file at stubPath counts only when, tracked, it calls continuous.yml."""
     assert text != CONT_STUB or rel != CONT_PATH or untracked
     done = render({rel: text}, untracked=untracked)
-    same(ghcr_lines(clean(done)), list[str]())
+    assert ghcr_lines(clean(done)) == list[str]()
 
 
 def test_pgrx_guard_is_not_satisfied_by_the_continuous_image(
@@ -1012,7 +1008,7 @@ def test_a_policy_that_does_not_parse_refuses(
     canon = fake_canon(tmp_path, "{", identity_toml=True)
     monkeypatch.setenv("ORG_CANON_DIR", str(canon))
     done = render({})
-    same((done.status, done.err), (0, ""))
+    assert (done.status, done.err) == (0, "")
     assert done.out.startswith(
         f"{FIX}: {canon}/slsa/assert-policy.json does not parse: "
     ), done.out
@@ -1148,10 +1144,10 @@ def test_every_refusal_is_said_in_one_run(
     head = "the badge block cannot be derived — 2 refusals:"
     refused(render(files), f"{FIX}: {head}", *(f"  {line}" for line in want))
     as_task(LINT)
-    same(badges.main(["lint"]), badges.EXIT_RED)
+    assert badges.main(["lint"]) == badges.EXIT_RED
     out, err = capfd.readouterr()
-    same(out, "")
-    same(err.splitlines(), [f"{LINT}: {head}", *(f"  {line}" for line in want)])
+    assert out == ""
+    assert err.splitlines() == [f"{LINT}: {head}", *(f"  {line}" for line in want)]
 
 
 def test_a_static_message_keeps_its_inner_spaces(
@@ -1174,7 +1170,7 @@ def linted(
         The row's Planted.
 
     """
-    same(badges.main(["fix"]), 0)
+    assert badges.main(["fix"]) == 0
     capfd.readouterr()
     as_task(LINT)
     return planted
@@ -1185,8 +1181,11 @@ def test_a_rendered_block_agrees(
 ) -> None:
     """The committed block is the derivation's: ok."""
     assert linted.read("README.md") != README
-    same(badges.main(["lint"]), 0)
-    same(capfd.readouterr(), (f"{LINT}: badge block agrees with the derivation\n", ""))
+    assert badges.main(["lint"]) == 0
+    assert capfd.readouterr() == (
+        f"{LINT}: badge block agrees with the derivation\n",
+        "",
+    )
 
 
 @pytest.mark.parametrize(
@@ -1208,8 +1207,8 @@ def test_lint_skips_without_its_sources(
 ) -> None:
     """Either source untracked: the skip."""
     linted.git("rm", "-q", "-f", "--cached", untrack)
-    same(badges.main(["lint"]), 0)
-    same(capfd.readouterr(), (f"{want}\n", ""))
+    assert badges.main(["lint"]) == 0
+    assert capfd.readouterr() == (f"{want}\n", "")
 
 
 def test_lint_skips_where_the_machinery_is_not_adopted(
@@ -1217,16 +1216,10 @@ def test_lint_skips_where_the_machinery_is_not_adopted(
 ) -> None:
     """No begin marker: not adopted here yet, a skip."""
     linted.write("README.md", "# x\n")
-    same(badges.main(["lint"]), 0)
-    same(
-        capfd.readouterr(),
-        (
-            (
-                f"{LINT}: no badges:begin marker, machinery not adopted here yet,"
-                " skipped\n"
-            ),
-            "",
-        ),
+    assert badges.main(["lint"]) == 0
+    assert capfd.readouterr() == (
+        (f"{LINT}: no badges:begin marker, machinery not adopted here yet, skipped\n"),
+        "",
     )
 
 
@@ -1236,13 +1229,13 @@ def test_a_refused_derivation_is_red(
     """The derivation's refusal: said by fix at 0, red in lint (#2496)."""
     linted.write(".coverage-floor", "80\n")
     as_task(FIX)
-    same(badges.main(["fix"]), 0)
-    same(capfd.readouterr().out.splitlines()[0], COVERAGE_REFUSAL[0])
+    assert badges.main(["fix"]) == 0
+    assert capfd.readouterr().out.splitlines()[0] == COVERAGE_REFUSAL[0]
     as_task(LINT)
-    same(badges.main(["lint"]), badges.EXIT_RED)
+    assert badges.main(["lint"]) == badges.EXIT_RED
     out, err = capfd.readouterr()
-    same(out, "")
-    same(err.splitlines()[0], COVERAGE_REFUSAL[0].replace(FIX, LINT))
+    assert out == ""
+    assert err.splitlines()[0] == COVERAGE_REFUSAL[0].replace(FIX, LINT)
 
 
 def test_a_drifted_block_is_red_with_its_diff(
@@ -1250,30 +1243,26 @@ def test_a_drifted_block_is_red_with_its_diff(
 ) -> None:
     """A fact changed and the block not re-rendered: the diff, then red."""
     linted.write(".badge-states", "reuse registered\n")
-    same(badges.main(["lint"]), badges.EXIT_RED)
+    assert badges.main(["lint"]) == badges.EXIT_RED
     out, err = capfd.readouterr()
     reuse = (
         f"+[![REUSE status](https://api.reuse.software/badge/github.com/"
         f"monumental-archive/{DB})](https://api.reuse.software/info/github.com/"
         f"monumental-archive/{DB})"
     )
-    same(
-        out.splitlines(),
-        [
-            "--- README.md",
-            "+++ README.md (rendered)",
-            "@@ -1,4 +1,4 @@",
-            f" {BP_PENDING}",
-            f"-{REUSE_PENDING}",
-            reuse,
-            f" {LICENCE}",
-            f" {FAIR_NONE}",
-        ],
-    )
-    same(
-        err,
+    assert out.splitlines() == [
+        "--- README.md",
+        "+++ README.md (rendered)",
+        "@@ -1,4 +1,4 @@",
+        f" {BP_PENDING}",
+        f"-{REUSE_PENDING}",
+        reuse,
+        f" {LICENCE}",
+        f" {FAIR_NONE}",
+    ]
+    assert err == (
         f"{LINT}: the badge block drifted from the tree's facts — run fix:badges"
-        " and commit the render\n",
+        " and commit the render\n"
     )
 
 
@@ -1315,19 +1304,16 @@ def test_a_shield_outside_the_block_is_red(
         "[![s](https://example.org/p/badge)](x)\n",
     )
     linted.write("README.md", text)
-    same(badges.main(["lint"]), badges.EXIT_RED)
-    same(
-        capfd.readouterr(),
+    assert badges.main(["lint"]) == badges.EXIT_RED
+    assert capfd.readouterr() == (
+        "",
         (
-            "",
-            (
-                f"{LINT}: shield(s) outside the rendered block:\n"
-                + "".join(f"  {line}\n" for line in want)
-                + "  every badge is rendered by fix:badges — declare a claim of the"
-                " repository's own in .badge-states\n"
-                "  as 'static <path> <label>=<message>', where <path> is the tracked"
-                " file that enforces it\n"
-            ),
+            f"{LINT}: shield(s) outside the rendered block:\n"
+            + "".join(f"  {line}\n" for line in want)
+            + "  every badge is rendered by fix:badges — declare a claim of the"
+            " repository's own in .badge-states\n"
+            "  as 'static <path> <label>=<message>', where <path> is the tracked"
+            " file that enforces it\n"
         ),
     )
 
@@ -1374,9 +1360,9 @@ def test_a_stray_shield_is_said_beside_the_block_s_finding(
         ),
     )
     linted.write(*plant)
-    same(badges.main(["lint"]), badges.EXIT_RED)
+    assert badges.main(["lint"]) == badges.EXIT_RED
     err = capfd.readouterr().err
-    same(err.splitlines()[0], first)
+    assert err.splitlines()[0] == first
     assert err.endswith(STRAY_FINDING), err
 
 
@@ -1395,13 +1381,13 @@ def test_tracked_is_asked_of_the_working_tree(
 @pytest.mark.usefixtures("planted")
 def test_a_tracked_file_gone_from_disk_reads_empty() -> None:
     """A file the working tree deleted reads as no text."""
-    same(badges.read("deleted.md"), "")
+    assert badges.read("deleted.md") == ""
 
 
 @pytest.mark.usefixtures("planted")
 def test_no_state_file_is_no_lines() -> None:
     """No tracked .badge-states: no line at all."""
-    same(badges.States.load(), badges.States(()))
+    assert badges.States.load() == badges.States(())
 
 
 def test_a_level_shield_names_everything_after_the_owner(planted: Planted) -> None:
@@ -1410,15 +1396,12 @@ def test_a_level_shield_names_everything_after_the_owner(planted: Planted) -> No
     tree = badges.Tree("o/r/x", badges.States(()), ["l.yml"])
     raw = "https://raw.githubusercontent.com/o/r/x/levels"
     enc = f"{raw}/r/x/build.shield.json".replace(":", "%3A").replace("/", "%2F")
-    same(
-        badges.levels(tree),
-        [
-            (
-                f"[![SLSA build](https://img.shields.io/endpoint?url={enc})]"
-                f"({raw}/r/x/build.report.json)"
-            )
-        ],
-    )
+    assert badges.levels(tree) == [
+        (
+            f"[![SLSA build](https://img.shields.io/endpoint?url={enc})]"
+            f"({raw}/r/x/build.report.json)"
+        )
+    ]
 
 
 def test_the_doi_is_read_line_by_line(render: Render) -> None:
@@ -1436,7 +1419,7 @@ def test_each_stub_states_its_classes_unquoted(planted: Planted) -> None:
     """Both stubs' `classes:`, each without its quotes, space-joined."""
     planted.write(PUBLISH, '      classes: "rust-crate"\n')
     planted.write(".github/workflows/self-publish.yml", "      classes: 'oci-image'\n")
-    same(badges.classes(), " rust-crate oci-image")
+    assert badges.classes() == " rust-crate oci-image"
 
 
 def test_a_crate_image_is_read_from_either_stub(planted: Planted) -> None:
@@ -1445,7 +1428,7 @@ def test_a_crate_image_is_read_from_either_stub(planted: Planted) -> None:
         ".github/workflows/self-publish.yml",
         "      extension-crate-dir: 'crates/pg/Edtf-Pg'  # the crate\n",
     )
-    same(badges.crate_images(), ["edtf-pg"])
+    assert badges.crate_images() == ["edtf-pg"]
 
 
 @pytest.mark.usefixtures("planted")
@@ -1457,7 +1440,7 @@ def test_the_org_is_read_from_the_canon_named(
     want = badges.Org(
         identity.field("owner", CANON), identity.field("shield-ghcr", CANON)
     )
-    same(badges.Org.load(CANON), want)
+    assert badges.Org.load(CANON) == want
 
 
 def test_the_registries_read_the_canon_named(
@@ -1468,21 +1451,21 @@ def test_the_registries_read_the_canon_named(
     monkeypatch.delenv("ORG_CANON_DIR")
     tree = badges.Tree(f"monumental-archive/{DB}", badges.States(()), [])
     refused: list[RefusedError] = []
-    same(badges.registries(tree, CANON, refused), [ghcr(DB)])
-    same(refused, list[RefusedError]())
+    assert badges.registries(tree, CANON, refused) == [ghcr(DB)]
+    assert refused == list[RefusedError]()
 
 
 def test_a_ghcr_state_with_no_image_class_renders_nothing(render: Render) -> None:
     """A crate and no image: the `ghcr` line has nothing to add to."""
     files = {PUBLISH: publish("rust-crate"), ".badge-states": "crates c\nghcr x\n"}
-    same(ghcr_lines(clean(render(files))), list[str]())
+    assert ghcr_lines(clean(render(files))) == list[str]()
 
 
 def test_an_image_and_an_extension_render_both(render: Render) -> None:
     """oci-image's repository image, then the extension's crate image."""
     extra = "      extension-crate-dir: crates/ext\n"
     files = {PUBLISH: publish("oci-image pgrx-extension", extra)}
-    same(ghcr_lines(clean(render(files))), [ghcr(DB), ghcr("ext")])
+    assert ghcr_lines(clean(render(files))) == [ghcr(DB), ghcr("ext")]
 
 
 def test_a_static_message_keeps_its_equals_signs(render: Render) -> None:
@@ -1502,13 +1485,13 @@ def test_the_workflows_are_listed_from_the_working_tree(
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     stub = "jobs:\n  l:\n    uses: x/workflows/level.yml@v1\n      tracks: build\n"
     block = clean(render({".github/workflows/l.yml": stub}))
-    same(len([line for line in block if line.startswith("[![SLSA build]")]), 1)
+    assert len([line for line in block if line.startswith("[![SLSA build]")]) == 1
 
 
 def test_a_pending_checklist_leaves_its_dot_empty(render: Render) -> None:
     """`bestpractices pending` is no checklist: the fair dot stays empty."""
     block = clean(render({".badge-states": "bestpractices pending\n"}))
-    same(block[-1], FAIR_NONE)
+    assert block[-1] == FAIR_NONE
 
 
 def test_fix_flushes_each_line_as_it_is_printed(
@@ -1517,14 +1500,14 @@ def test_fix_flushes_each_line_as_it_is_printed(
     """The skip, then the render: each line reaches the log at once."""
     planted.git("rm", "-q", "--cached", "REUSE.toml")
     out = flushed()
-    same(badges.main(["fix"]), 0)
+    assert badges.main(["fix"]) == 0
     skipped = f"{FIX}: no README or REUSE.toml, skipped\n"
-    same(out.at[-1:], [skipped])
+    assert out.at[-1:] == [skipped]
     planted.git("add", "--", "REUSE.toml")
-    same(badges.main(["fix"]), 0)
+    assert badges.main(["fix"]) == 0
     rendered = f"{FIX}: rendered 2 line(s) into README.md\n"
-    same(out.at[-1:], [f"{skipped}{rendered}"])
-    same(out.getvalue(), f"{skipped}{rendered}")
+    assert out.at[-1:] == [f"{skipped}{rendered}"]
+    assert out.getvalue() == f"{skipped}{rendered}"
 
 
 def test_lint_flushes_each_line_as_it_is_printed(
@@ -1532,20 +1515,20 @@ def test_lint_flushes_each_line_as_it_is_printed(
 ) -> None:
     """Agreement, the not-adopted skip, the no-sources skip: each flushed."""
     out = flushed()
-    same(badges.main(["lint"]), 0)
+    assert badges.main(["lint"]) == 0
     lines = [f"{LINT}: badge block agrees with the derivation\n"]
-    same(out.at[-1:], ["".join(lines)])
+    assert out.at[-1:] == ["".join(lines)]
     linted.write("README.md", "# x\n")
-    same(badges.main(["lint"]), 0)
+    assert badges.main(["lint"]) == 0
     lines.append(
         f"{LINT}: no badges:begin marker, machinery not adopted here yet, skipped\n"
     )
-    same(out.at[-1:], ["".join(lines)])
+    assert out.at[-1:] == ["".join(lines)]
     linted.git("rm", "-q", "-f", "--cached", "README.md")
-    same(badges.main(["lint"]), 0)
+    assert badges.main(["lint"]) == 0
     lines.append(f"{LINT}: no README or REUSE.toml, skipped\n")
-    same(out.at[-1:], ["".join(lines)])
-    same(out.getvalue(), "".join(lines))
+    assert out.at[-1:] == ["".join(lines)]
+    assert out.getvalue() == "".join(lines)
 
 
 def test_the_help_names_the_command_its_halves_and_its_purpose(
@@ -1556,11 +1539,10 @@ def test_the_help_names_the_command_its_halves_and_its_purpose(
     with pytest.raises(SystemExit) as ended:
         badges.main(["--help"])
     out, _err = capfd.readouterr()
-    same(ended.value.code, 0)
-    same(
-        out,
+    assert ended.value.code == 0
+    assert out == (
         "usage: belt badges [-h] {fix,lint}\n\n"
         "Render or check the README badge block\n\n"
         "positional arguments:\n  {fix,lint}\n\n"
-        "options:\n  -h, --help  show this help message and exit\n",
+        "options:\n  -h, --help  show this help message and exit\n"
     )

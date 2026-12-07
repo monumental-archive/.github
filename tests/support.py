@@ -107,7 +107,7 @@ A row that holds a line to being flushed as it is printed stands a
 bare `print`, since pytest's captures write through.
 
     out = flushed()                               # sys.stdout, until teardown
-    same(out.at[-1], out.getvalue())              # all of it flushed
+    assert out.at[-1] == out.getvalue()           # all of it flushed
 """
 
 import ast

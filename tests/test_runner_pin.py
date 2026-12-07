@@ -54,11 +54,6 @@ TAIL = [
 ]
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def job(runs_on: str) -> str:
     """Write a workflow with one job on a runner.
 
@@ -171,16 +166,16 @@ def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> P
 def test_nothing_tracked_is_skipped_by_name(planted: Planted) -> None:
     """No workflow and no template: the task says it skipped."""
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), SKIPPED)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == SKIPPED
 
 
 def test_an_untracked_workflow_is_no_workflow(planted: Planted) -> None:
     """A workflow git does not track: still skipped, never read."""
     planted.plant(".github/workflows/ci.yml", job("ubuntu-latest"), track=False)
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), SKIPPED)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == SKIPPED
 
 
 def test_both_lists_through_the_task(planted: Planted) -> None:
@@ -189,21 +184,21 @@ def test_both_lists_through_the_task(planted: Planted) -> None:
     planted.flow("z.yml", job("self-hosted"))
     planted.flow("ok.yaml", job("ubuntu-26.04"))
     done = planted.task()
-    same(done.returncode, runner_pin.EXIT_RED)
+    assert done.returncode == runner_pin.EXIT_RED
     expected = red(
         ".github/workflows/z.yml(runs-on: self-hosted)",
         "workflow-templates/a.yaml(runs-on: macos-latest)",
         "workflow-templates/a.yaml(floating label: 3:    runs-on: macos-latest)",
     )
-    same(done.stderr.splitlines(), expected)
+    assert done.stderr.splitlines() == expected
 
 
 def test_a_template_alone_is_checked(planted: Planted) -> None:
     """Templates and no workflow: checked, not skipped."""
     planted.plant("workflow-templates/a.yml", job("ubuntu-24.04-arm"))
     done = planted.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), OK)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == OK
 
 
 @pytest.mark.parametrize(
@@ -231,8 +226,8 @@ def test_pinned_values_are_clean(
     planted.enter(monkeypatch)
     status = runner_pin.main(planted.alone(job(value)))
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), OK)
+    assert status == 0, err
+    assert out.splitlines() == OK
 
 
 @pytest.mark.parametrize(
@@ -261,8 +256,8 @@ def test_unpinned_values_are_red(
     planted.enter(monkeypatch)
     status = runner_pin.main(planted.alone(job(value)))
     _out, err = capfd.readouterr()
-    same(status, runner_pin.EXIT_RED)
-    same(err.splitlines(), red(f"{rel}(runs-on: {shown})"))
+    assert status == runner_pin.EXIT_RED
+    assert err.splitlines() == red(f"{rel}(runs-on: {shown})")
 
 
 def test_a_carriage_return_is_part_of_the_value(
@@ -277,9 +272,9 @@ def test_a_carriage_return_is_part_of_the_value(
         planted.alone("jobs:\n  a:\n    runs-on: ubuntu-24.04\r\n")
     )
     _out, err = capfd.readouterr()
-    same(status, runner_pin.EXIT_RED)
+    assert status == runner_pin.EXIT_RED
     expected = red(".github/workflows/ci.yml(runs-on: ubuntu-24.04\\r)")
-    same(err.splitlines(), expected)
+    assert err.splitlines() == expected
 
 
 def test_a_matrix_include_is_red(
@@ -295,10 +290,10 @@ def test_a_matrix_include_is_red(
     planted.enter(monkeypatch)
     status = runner_pin.main(planted.alone(text))
     _out, err = capfd.readouterr()
-    same(status, runner_pin.EXIT_RED)
+    assert status == runner_pin.EXIT_RED
     named = "        os: [ubuntu-latest, windows-latest]"
     expected = red(f".github/workflows/ci.yml(floating label: 5:{named})")
-    same(err.splitlines(), expected)
+    assert err.splitlines() == expected
 
 
 def test_a_comment_is_not_a_label(
@@ -309,8 +304,8 @@ def test_a_comment_is_not_a_label(
     planted.enter(monkeypatch)
     status = runner_pin.main(planted.alone(text))
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), OK)
+    assert status == 0, err
+    assert out.splitlines() == OK
 
 
 def test_a_trailing_comment_still_counts(
@@ -321,10 +316,10 @@ def test_a_trailing_comment_still_counts(
     planted.enter(monkeypatch)
     status = runner_pin.main(planted.alone(text))
     _out, err = capfd.readouterr()
-    same(status, runner_pin.EXIT_RED)
+    assert status == runner_pin.EXIT_RED
     line = "      - run: echo ubuntu-latest # no"
     expected = red(f".github/workflows/ci.yml(floating label: 6:{line})")
-    same(err.splitlines(), expected)
+    assert err.splitlines() == expected
 
 
 def test_the_order_is_the_arguments(
@@ -337,14 +332,14 @@ def test_the_order_is_the_arguments(
     planted.enter(monkeypatch)
     status = runner_pin.main(["--workflows", one, two, "--templates", three])
     _out, err = capfd.readouterr()
-    same(status, runner_pin.EXIT_RED)
+    assert status == runner_pin.EXIT_RED
     expected = red(
         f"{one}(runs-on: ubuntu-latest)",
         f"{one}(floating label: 3:    runs-on: ubuntu-latest)",
         f"{two}(runs-on: x)",
         f"{three}(runs-on: y)",
     )
-    same(err.splitlines(), expected)
+    assert err.splitlines() == expected
 
 
 def test_nothing_given_is_clean(
@@ -354,8 +349,8 @@ def test_nothing_given_is_clean(
     planted.enter(monkeypatch)
     status = runner_pin.main(["--workflows", "--templates"])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), OK)
+    assert status == 0, err
+    assert out.splitlines() == OK
 
 
 def test_no_option_is_nothing_given(
@@ -365,8 +360,8 @@ def test_no_option_is_nothing_given(
     planted.enter(monkeypatch)
     status = runner_pin.main([])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), OK)
+    assert status == 0, err
+    assert out.splitlines() == OK
 
 
 def test_help_names_the_command_and_its_lists(
@@ -379,18 +374,15 @@ def test_help_names_the_command_and_its_lists(
     with pytest.raises(SystemExit) as ended:
         runner_pin.main(["--help"])
     out, err = capfd.readouterr()
-    same((ended.value.code, err), (0, ""))
-    same(
-        out.splitlines()[:3],
-        [
-            (
-                "usage: belt runner-pin [-h] [--workflows [WORKFLOW ...]]"
-                " [--templates [TEMPLATE ...]]"
-            ),
-            "",
-            "Check every runs-on in the workflows and the templates",
-        ],
-    )
+    assert (ended.value.code, err) == (0, "")
+    assert out.splitlines()[:3] == [
+        (
+            "usage: belt runner-pin [-h] [--workflows [WORKFLOW ...]]"
+            " [--templates [TEMPLATE ...]]"
+        ),
+        "",
+        "Check every runs-on in the workflows and the templates",
+    ]
 
 
 def test_not_utf8_is_an_error(
@@ -401,7 +393,7 @@ def test_not_utf8_is_an_error(
     planted.enter(monkeypatch)
     status = runner_pin.main(["--workflows", rel, "--templates"])
     _out, err = capfd.readouterr()
-    same(status, runner_pin.EXIT_ERROR)
+    assert status == runner_pin.EXIT_ERROR
     assert err.startswith(f"{TASK}: {rel}: cannot be read as UTF-8:"), err
 
 
@@ -416,7 +408,7 @@ def test_a_missing_file_is_an_error(
         "workflow-templates/gone.yml",
     ])
     _out, err = capfd.readouterr()
-    same(status, runner_pin.EXIT_ERROR)
+    assert status == runner_pin.EXIT_ERROR
     assert err.startswith(
         f"{TASK}: workflow-templates/gone.yml: cannot be read as UTF-8:"
     ), err
@@ -430,9 +422,9 @@ def test_a_file_no_option_names_is_a_usage_error(
     with pytest.raises(SystemExit) as ended:
         runner_pin.main([".github/workflows/ci.yml"])
     _out, err = capfd.readouterr()
-    same(ended.value.code, runner_pin.EXIT_ERROR)
+    assert ended.value.code == runner_pin.EXIT_ERROR
     assert err.startswith("usage: belt runner-pin "), err
-    same(
-        err.splitlines()[-1],
-        "belt runner-pin: error: unrecognized arguments: .github/workflows/ci.yml",
+    assert (
+        err.splitlines()[-1]
+        == "belt runner-pin: error: unrecognized arguments: .github/workflows/ci.yml"
     )

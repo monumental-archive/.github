@@ -252,11 +252,6 @@ CASES: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
 }
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 class ColdAttested:
     """Planted workflows; the lint's verdict on them."""
 
@@ -334,9 +329,9 @@ def cold_attested_state(
 def test_no_workflows_is_skipped_by_name(cold_attested_state: ColdAttested) -> None:
     """No workflow file: the task says it skipped."""
     done = cold_attested_state.task()
-    same(done.returncode, 0, done.stderr)
+    assert done.returncode == 0, done.stderr
     skipped = ["lint:cold-attested: no workflows, skipped"]
-    same(done.stdout.splitlines(), skipped)
+    assert done.stdout.splitlines() == skipped
 
 
 def test_a_clean_tree_passes_through_the_task(
@@ -345,8 +340,8 @@ def test_a_clean_tree_passes_through_the_task(
     """No cache anywhere: green, the summary on stdout."""
     cold_attested_state.plant({"a.yml": HEAD + CHECKOUT})
     done = cold_attested_state.task()
-    same((done.returncode, done.stderr), (0, ""))
-    same(done.stdout.splitlines(), CLEAN)
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout.splitlines() == CLEAN
 
 
 def test_each_finding_is_its_own_line_through_the_task(
@@ -355,13 +350,10 @@ def test_each_finding_is_its_own_line_through_the_task(
     """A default-cache step and a stray marker: two findings, in order."""
     cold_attested_state.plant({"a.yml": HEAD + MISE + MARK + "\n"})
     done = cold_attested_state.task()
-    same((done.returncode, done.stdout), (1, ""))
-    same(
-        done.stderr.splitlines(),
-        red(
-            (f"{WF}/a.yml:7", cold_attested.NO_STEP),
-            (f"{WF}/a.yml:6", default("mise-action")),
-        ),
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr.splitlines() == red(
+        (f"{WF}/a.yml:7", cold_attested.NO_STEP),
+        (f"{WF}/a.yml:6", default("mise-action")),
     )
 
 
@@ -371,12 +363,9 @@ def test_an_unmarked_cache_is_red_through_the_task(
     """The task body hands the helper every workflow, in glob order."""
     cold_attested_state.plant({"a.yaml": HEAD + CACHE, "b.yml": HEAD + MARK + CACHE})
     done = cold_attested_state.task()
-    same(done.returncode, cold_attested.EXIT_RED)
-    same(done.stdout, "")
-    same(
-        done.stderr.splitlines(),
-        red((f"{WF}/a.yaml:6", cold_attested.NO_MARKER)),
-    )
+    assert done.returncode == cold_attested.EXIT_RED
+    assert done.stdout == ""
+    assert done.stderr.splitlines() == red((f"{WF}/a.yaml:6", cold_attested.NO_MARKER))
 
 
 @pytest.mark.parametrize("case", CASES.values(), ids=list(CASES))
@@ -391,9 +380,9 @@ def test_cases(
     cold_attested_state.enter(monkeypatch)
     done = cold_attested.main([*cold_attested_state.plant(files)])
     said, complained = capfd.readouterr()
-    same(done, status, complained)
-    same(said.splitlines(), out)
-    same(complained.splitlines(), err)
+    assert done == status, complained
+    assert said.splitlines() == out
+    assert complained.splitlines() == err
 
 
 def test_no_workflow_is_a_usage_error(
@@ -422,8 +411,8 @@ def test_a_missing_workflow_is_a_read_error(
     cold_attested_state.enter(monkeypatch)
     status = cold_attested.main([f"{WF}/gone.yml"])
     out, err = capfd.readouterr()
-    same(status, cold_attested.EXIT_ERROR)
-    same(out, "")
+    assert status == cold_attested.EXIT_ERROR
+    assert out == ""
     assert err.startswith(f"{TASK}: {WF}/gone.yml: cannot be read as UTF-8: "), err
 
 
@@ -437,8 +426,8 @@ def test_a_workflow_not_utf8_is_a_read_error(
     cold_attested_state.enter(monkeypatch)
     status = cold_attested.main([f"{WF}/a.yml"])
     out, err = capfd.readouterr()
-    same(status, cold_attested.EXIT_ERROR)
-    same(out, "")
+    assert status == cold_attested.EXIT_ERROR
+    assert out == ""
     assert err.startswith(f"{TASK}: {WF}/a.yml: cannot be read as UTF-8: "), err
 
 
@@ -446,7 +435,7 @@ def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     """Its prog, its description, and its one argument (#1872)."""
     with pytest.raises(SystemExit) as ended:
         cold_attested.main(["--help"])
-    same(ended.value.code, 0)
+    assert ended.value.code == 0
     said = " ".join(capfd.readouterr().out.split())
     usage = (
         "usage: belt cold-attested [-h] WORKFLOW [WORKFLOW ...]"

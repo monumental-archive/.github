@@ -47,11 +47,6 @@ MARKER = "# capability-boundary: signs only; runs no caller step\n"
 JOBS = "jobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n      - run: true\n"
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def red(*files: str) -> list[str]:
     """Build the red message naming some workflows.
 
@@ -144,9 +139,9 @@ def boundary(
 def test_no_workflows_is_skipped_by_name(boundary: Boundary) -> None:
     """No workflow file: the task says it skipped."""
     done = boundary.task()
-    same(done.returncode, 0, done.stderr)
+    assert done.returncode == 0, done.stderr
     skipped = ["lint:capability-boundary: no workflows, skipped"]
-    same(done.stdout.splitlines(), skipped)
+    assert done.stdout.splitlines() == skipped
 
 
 def test_breach_is_red_through_the_task(boundary: Boundary) -> None:
@@ -154,8 +149,8 @@ def test_breach_is_red_through_the_task(boundary: Boundary) -> None:
     boundary.plant("clean.yml", CALLED + JOBS)
     bad = boundary.plant("sign.yaml", CALLED + GRANT + JOBS)
     done = boundary.task()
-    same(done.returncode, capability_boundary.EXIT_RED)
-    same(done.stderr.splitlines(), red(bad))
+    assert done.returncode == capability_boundary.EXIT_RED
+    assert done.stderr.splitlines() == red(bad)
 
 
 def test_inside_the_boundary_is_ok(
@@ -177,9 +172,9 @@ def test_inside_the_boundary_is_ok(
         boundary.enter(monkeypatch)
         status = capability_boundary.main([rel])
         out, err = capfd.readouterr()
-        same(status, 0, err)
-        same(out.splitlines(), OK)
-        same(err, "")
+        assert status == 0, err
+        assert out.splitlines() == OK
+        assert err == ""
 
 
 def test_breaches_are_red_and_named(
@@ -198,9 +193,9 @@ def test_breaches_are_red_and_named(
     boundary.enter(monkeypatch)
     status = capability_boundary.main([bare, clean, prose, tabbed])
     out, err = capfd.readouterr()
-    same(status, capability_boundary.EXIT_RED)
-    same(err.splitlines(), red(bare, prose, tabbed))
-    same(out, "")
+    assert status == capability_boundary.EXIT_RED
+    assert err.splitlines() == red(bare, prose, tabbed)
+    assert out == ""
 
 
 def test_a_line_is_split_on_newline_alone(
@@ -214,8 +209,8 @@ def test_a_line_is_split_on_newline_alone(
     boundary.enter(monkeypatch)
     status = capability_boundary.main([rel])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), OK)
+    assert status == 0, err
+    assert out.splitlines() == OK
 
 
 def test_not_utf8_is_an_error(
@@ -228,7 +223,7 @@ def test_not_utf8_is_an_error(
     boundary.enter(monkeypatch)
     status = capability_boundary.main([rel])
     _out, err = capfd.readouterr()
-    same(status, capability_boundary.EXIT_ERROR)
+    assert status == capability_boundary.EXIT_ERROR
     assert err.startswith(
         f"lint:capability-boundary: {rel}: cannot be read as UTF-8:"
     ), err
@@ -243,7 +238,7 @@ def test_missing_file_is_an_error(
     boundary.enter(monkeypatch)
     status = capability_boundary.main([".github/workflows/gone.yml"])
     _out, err = capfd.readouterr()
-    same(status, capability_boundary.EXIT_ERROR)
+    assert status == capability_boundary.EXIT_ERROR
     assert err.startswith(
         "lint:capability-boundary: .github/workflows/gone.yml: cannot be read as UTF-8:"
     ), err
@@ -278,7 +273,7 @@ def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
     """Its prog, its description, and its one argument (#1872)."""
     with pytest.raises(SystemExit) as ended:
         capability_boundary.main(["--help"])
-    same(ended.value.code, 0)
+    assert ended.value.code == 0
     said = " ".join(capfd.readouterr().out.split())
     usage = (
         "usage: belt capability-boundary [-h] WORKFLOW [WORKFLOW ...]"

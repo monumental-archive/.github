@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 TASK = "audit:signer-surface"
+USAGE = 2  # argparse's status for a command line it refuses
 WORKFLOW = "monumental-archive/signer/.github/workflows/sign.yml"
 ENDPOINT = "repos/monumental-archive/signer/contents/.github/workflows/sign.yml"
 VEX = "https://openvex.dev/ns/v0.2.0"
@@ -66,11 +67,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 
 pytestmark = pytest.mark.usefixtures("_task")
-
-
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
 
 
 class Planted:
@@ -164,9 +160,10 @@ def planted(
 
 def test_agreement_passes(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
     """The live arm, the row and the caller agree: one line, green."""
-    same(
-        planted.run(capfd),
-        (0, [], f"{TASK}: 1 declared type(s), allowlist and callers agree\n"),
+    assert planted.run(capfd) == (
+        0,
+        [],
+        f"{TASK}: 1 declared type(s), allowlist and callers agree\n",
     )
 
 
@@ -175,21 +172,18 @@ def test_a_missing_declaration_reds(
 ) -> None:
     """On the canon, a missing input is red by name, never a skip (#738)."""
     (planted.tree / "security" / "signing-surface.toml").unlink()
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                (
-                    f"{TASK}: on the canon, and the input this leg reads is"
-                    " missing: security/signing-surface.toml"
-                ),
-                "  the declaration is one half of the reconciliation, so without it",
-                "  there is nothing to compare the signer against; a canon-only audit",
-                "  reds on a missing input, never skips (#738).",
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            (
+                f"{TASK}: on the canon, and the input this leg reads is"
+                " missing: security/signing-surface.toml"
+            ),
+            "  the declaration is one half of the reconciliation, so without it",
+            "  there is nothing to compare the signer against; a canon-only audit",
+            "  reds on a missing input, never skips (#738).",
+        ],
+        "",
     )
 
 
@@ -205,14 +199,11 @@ def test_an_untracked_declaration_reds(
         check=True,
     )
     status = signer_surface.main([])
-    same(
-        (status, capfd.readouterr().err.splitlines()[0]),
+    assert (status, capfd.readouterr().err.splitlines()[0]) == (
+        1,
         (
-            1,
-            (
-                f"{TASK}: on the canon, and the input this leg reads is"
-                " missing: security/signing-surface.toml"
-            ),
+            f"{TASK}: on the canon, and the input this leg reads is"
+            " missing: security/signing-surface.toml"
         ),
     )
 
@@ -220,7 +211,7 @@ def test_an_untracked_declaration_reds(
 def test_gh_missing_reds(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
     """No gh, no read: red, never a pass."""
     planted.gh_missing = True
-    same(planted.run(capfd), (1, [f"{TASK}: gh missing"], ""))
+    assert planted.run(capfd) == (1, [f"{TASK}: gh missing"], "")
 
 
 def test_an_unreadable_signer_reds(
@@ -228,13 +219,10 @@ def test_an_unreadable_signer_reds(
 ) -> None:
     """A signer gh cannot read is said: no comparison was made."""
     planted.identity('signer-workflow = "o/r/.github/workflows/sign.yml"\n')
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [f"{TASK}: could not read the signer's sign.yml — no comparison was made"],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [f"{TASK}: could not read the signer's sign.yml — no comparison was made"],
+        "",
     )
 
 
@@ -244,18 +232,15 @@ def test_no_signer_in_the_identity_reds(
     """An identity naming no signer workflow is refused, never defaulted."""
     planted.identity('owner = "o"\n')
     path = planted.canon / "security" / "identity.toml"
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                (
-                    f"{TASK}: field 'signer-workflow' missing from {path} —"
-                    " declare it; a task never defaults an identity (#579)"
-                )
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            (
+                f"{TASK}: field 'signer-workflow' missing from {path} —"
+                " declare it; a task never defaults an identity (#579)"
+            )
+        ],
+        "",
     )
 
 
@@ -268,23 +253,20 @@ def test_every_missing_input_is_said(
     planted.identity('owner = "o"\n')
     path = planted.canon / "security" / "identity.toml"
     status, err, out = planted.run(capfd)
-    same(
-        (status, err[0], err[4:], out),
+    assert (status, err[0], err[4:], out) == (
+        1,
         (
-            1,
-            (
-                f"{TASK}: on the canon, and the input this leg reads is"
-                " missing: security/signing-surface.toml"
-            ),
-            [
-                f"{TASK}: gh missing",
-                (
-                    f"{TASK}: field 'signer-workflow' missing from {path} —"
-                    " declare it; a task never defaults an identity (#579)"
-                ),
-            ],
-            "",
+            f"{TASK}: on the canon, and the input this leg reads is"
+            " missing: security/signing-surface.toml"
         ),
+        [
+            f"{TASK}: gh missing",
+            (
+                f"{TASK}: field 'signer-workflow' missing from {path} —"
+                " declare it; a task never defaults an identity (#579)"
+            ),
+        ],
+        "",
     )
 
 
@@ -294,19 +276,13 @@ def test_a_malformed_declaration_does_not_hide_the_signer(
     """A declaration that is not rows and a signer gh cannot read: both."""
     planted.write("security/signing-surface.toml", "surface = 1\n")
     planted.identity('signer-workflow = "o/r/.github/workflows/sign.yml"\n')
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                f"{TASK}: surface is not a list",
-                (
-                    f"{TASK}: could not read the signer's sign.yml —"
-                    " no comparison was made"
-                ),
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            f"{TASK}: surface is not a list",
+            (f"{TASK}: could not read the signer's sign.yml — no comparison was made"),
+        ],
+        "",
     )
 
 
@@ -328,7 +304,7 @@ def test_a_malformed_declaration_reds(
 ) -> None:
     """A declaration that is not rows of type and caller is refused by name."""
     planted.write("security/signing-surface.toml", text)
-    same(planted.run(capfd), (1, [f"{TASK}: {message}"], ""))
+    assert planted.run(capfd) == (1, [f"{TASK}: {message}"], "")
 
 
 def test_an_undeclared_arm_reds(
@@ -338,13 +314,10 @@ def test_an_undeclared_arm_reds(
     planted.signer.write_text(
         SIGNER.replace(f"{VEX})", f"{VEX}) ;;\n              {VSA})")
     )
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [DISAGREE, f"  allowlist arm has no declared row: {VSA}", *ADVICE],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [DISAGREE, f"  allowlist arm has no declared row: {VSA}", *ADVICE],
+        "",
     )
 
 
@@ -353,18 +326,15 @@ def test_a_row_off_the_allowlist_reds(
 ) -> None:
     """A declared type the signer refuses: its caller is about to break."""
     planted.signer.write_text(SIGNER.replace(VEX, VSA))
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                DISAGREE,
-                f"  allowlist arm has no declared row: {VSA}",
-                f"  declared type is not on the signer's allowlist: {VEX}",
-                *ADVICE,
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            DISAGREE,
+            f"  allowlist arm has no declared row: {VSA}",
+            f"  declared type is not on the signer's allowlist: {VEX}",
+            *ADVICE,
+        ],
+        "",
     )
 
 
@@ -373,17 +343,14 @@ def test_a_missing_caller_reds(
 ) -> None:
     """A row whose caller is not tracked names it and its type."""
     (planted.tree / CALLER).unlink()
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                DISAGREE,
-                f"  declared caller does not exist: {CALLER} (for {VEX})",
-                *ADVICE,
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            DISAGREE,
+            f"  declared caller does not exist: {CALLER} (for {VEX})",
+            *ADVICE,
+        ],
+        "",
     )
 
 
@@ -392,17 +359,14 @@ def test_a_dead_capability_reds(
 ) -> None:
     """A caller that no longer requests its type is a dead capability."""
     planted.write(CALLER, f"      predicate-type: {VSA}\n")
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                DISAGREE,
-                f"  declared caller {CALLER} does not request {VEX} — dead capability",
-                *ADVICE,
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            DISAGREE,
+            f"  declared caller {CALLER} does not request {VEX} — dead capability",
+            *ADVICE,
+        ],
+        "",
     )
 
 
@@ -411,21 +375,18 @@ def test_an_empty_declaration_reds(
 ) -> None:
     """No rows declares nothing, and the live arm is then undeclared."""
     planted.write("security/signing-surface.toml", "# no rows\n")
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                DISAGREE,
-                f"  allowlist arm has no declared row: {VEX}",
-                (
-                    "  signing-surface.toml declares no rows — an empty"
-                    " declaration declares nothing"
-                ),
-                *ADVICE,
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            DISAGREE,
+            f"  allowlist arm has no declared row: {VEX}",
+            (
+                "  signing-surface.toml declares no rows — an empty"
+                " declaration declares nothing"
+            ),
+            *ADVICE,
+        ],
+        "",
     )
 
 
@@ -439,19 +400,16 @@ def test_every_disagreement_is_reported(
         f'{ROW}\n[[surface]]\ntype = "{VSA}"\ncaller = "{gone}"\n',
     )
     planted.write(CALLER, "nothing\n")
-    same(
-        planted.run(capfd),
-        (
-            1,
-            [
-                DISAGREE,
-                f"  declared type is not on the signer's allowlist: {VSA}",
-                f"  declared caller {CALLER} does not request {VEX} — dead capability",
-                f"  declared caller does not exist: {gone} (for {VSA})",
-                *ADVICE,
-            ],
-            "",
-        ),
+    assert planted.run(capfd) == (
+        1,
+        [
+            DISAGREE,
+            f"  declared type is not on the signer's allowlist: {VSA}",
+            f"  declared caller {CALLER} does not request {VEX} — dead capability",
+            f"  declared caller does not exist: {gone} (for {VSA})",
+            *ADVICE,
+        ],
+        "",
     )
 
 
@@ -462,9 +420,10 @@ def test_a_signer_in_a_repository_named_github_is_read(
     canon = "monumental-archive/.github"
     planted.identity(f'signer-workflow = "{canon}/.github/workflows/sign.yml"\n')
     planted.serve(f"repos/{canon}/contents/.github/workflows/sign.yml")
-    same(
-        planted.run(capfd),
-        (0, [], f"{TASK}: 1 declared type(s), allowlist and callers agree\n"),
+    assert planted.run(capfd) == (
+        0,
+        [],
+        f"{TASK}: 1 declared type(s), allowlist and callers agree\n",
     )
 
 
@@ -477,21 +436,18 @@ def test_usage_names_the_command(
     monkeypatch.setattr(sys, "argv", ["belt"])
     with pytest.raises(SystemExit) as ended:
         signer_surface.main(["--help"])
-    same(ended.value.code, 0)
-    same(
-        capfd.readouterr(),
+    assert ended.value.code == 0
+    assert capfd.readouterr() == (
         (
-            (
-                "usage: belt signer-surface [-h]\n"
-                "\n"
-                "Reconcile the signer's live allowlist with the declared surface"
-                " (#349 S5).\n"
-                "\n"
-                "options:\n"
-                "  -h, --help  show this help message and exit\n"
-            ),
-            "",
+            "usage: belt signer-surface [-h]\n"
+            "\n"
+            "Reconcile the signer's live allowlist with the declared surface"
+            " (#349 S5).\n"
+            "\n"
+            "options:\n"
+            "  -h, --help  show this help message and exit\n"
         ),
+        "",
     )
 
 
@@ -501,7 +457,7 @@ def test_a_stray_argument_is_a_usage_error(
     """The command takes no argument; argparse refuses one."""
     with pytest.raises(SystemExit) as cm:
         signer_surface.main(["x"])
-    same(cm.value.code, 2)
+    assert cm.value.code == USAGE
     assert "unrecognized arguments: x" in capfd.readouterr().err
 
 
@@ -522,11 +478,10 @@ def test_the_task_skips_a_tree_with_no_identity(
         capture_output=True,
         text=True,
     )
-    same(
-        (done.returncode, done.stdout),
-        (0, f"{TASK}: no tracked security/identity.toml, not the canon, skipped\n"),
-        done.stderr,
-    )
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{TASK}: no tracked security/identity.toml, not the canon, skipped\n",
+    ), done.stderr
 
 
 def test_the_task_runs_the_command(
@@ -544,8 +499,7 @@ def test_the_task_runs_the_command(
         capture_output=True,
         text=True,
     )
-    same(
-        (done.returncode, done.stdout),
-        (0, f"{TASK}: 1 declared type(s), allowlist and callers agree\n"),
-        done.stderr,
-    )
+    assert (done.returncode, done.stdout) == (
+        0,
+        f"{TASK}: 1 declared type(s), allowlist and callers agree\n",
+    ), done.stderr

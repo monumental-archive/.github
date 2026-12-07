@@ -62,11 +62,6 @@ TAIL = [
 ]
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def template(uses: str, sha: str) -> str:
     """Write a template with one canon pin beside a foreign one.
 
@@ -202,21 +197,21 @@ def test_no_templates_is_skipped_by_name(pins: Pins) -> None:
     """No workflow-templates/: the task says it skipped."""
     shutil.rmtree(pins.tree / "workflow-templates")
     done = pins.task()
-    same(done.returncode, 0, done.stderr)
+    assert done.returncode == 0, done.stderr
     skipped = ["lint:template-pins: no workflow-templates/, skipped"]
-    same(done.stdout.splitlines(), skipped)
+    assert done.stdout.splitlines() == skipped
 
 
 def test_canon_action_pin_passes(pins: Pins) -> None:
     """The canon action, at a released SHA, is scorecard's one pin."""
     pins.plant(SCORECARD, template(ACTION, pins.sha))
     done = pins.task()
-    same(done.returncode, 0, done.stderr)
+    assert done.returncode == 0, done.stderr
     expected = (
         "lint:template-pins: 1 pins at one ancestor SHA, scorecard calls no"
         " reusable, released as v1.0.0"
     )
-    same(done.stdout.splitlines(), [expected])
+    assert done.stdout.splitlines() == [expected]
 
 
 def test_both_canon_actions_on_one_released_sha_pass(
@@ -227,12 +222,12 @@ def test_both_canon_actions_on_one_released_sha_pass(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, SCORECARD])
     out, err = capfd.readouterr()
-    same(status, 0, err)
+    assert status == 0, err
     expected = (
         "lint:template-pins: 2 pins at one ancestor SHA, scorecard calls no"
         " reusable, released as v1.0.0"
     )
-    same(out.splitlines(), [expected])
+    assert out.splitlines() == [expected]
 
 
 def test_canon_actions_on_two_shas_are_red(
@@ -244,9 +239,9 @@ def test_canon_actions_on_two_shas_are_red(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, SCORECARD])
     err = capfd.readouterr().err
-    same(status, 1)
+    assert status == 1
     violation = f"(templates disagree, 2 distinct SHAs: {pins.sha} {newer})"
-    same(err.splitlines(), red(violation))
+    assert err.splitlines() == red(violation)
 
 
 def test_reusable_workflow_pin_is_red(
@@ -257,9 +252,9 @@ def test_reusable_workflow_pin_is_red(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, SCORECARD])
     err = capfd.readouterr().err
-    same(status, 1)
+    assert status == 1
     violation = f"{SCORECARD}(pins a reusable workflow: self-contained by design)"
-    same(err.splitlines(), red(violation))
+    assert err.splitlines() == red(violation)
 
 
 def test_short_sha_is_red(
@@ -270,9 +265,9 @@ def test_short_sha_is_red(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, STUB])
     err = capfd.readouterr().err
-    same(status, 1)
+    assert status == 1
     violation = f"{STUB}(pin is not a full 40-hex SHA)"
-    same(err.splitlines(), red(violation))
+    assert err.splitlines() == red(violation)
 
 
 def test_a_side_branch_is_red(
@@ -288,8 +283,8 @@ def test_a_side_branch_is_red(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, STUB])
     err = capfd.readouterr().err
-    same(status, 1)
-    same(err.splitlines(), red(f"{STUB}({side[:8]} not an ancestor of HEAD)"))
+    assert status == 1
+    assert err.splitlines() == red(f"{STUB}({side[:8]} not an ancestor of HEAD)")
 
 
 def test_foreign_history_is_red(
@@ -304,9 +299,9 @@ def test_foreign_history_is_red(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, STUB])
     err = capfd.readouterr().err
-    same(status, 1)
+    assert status == 1
     violation = f"{STUB}({foreign[:8]} not an ancestor of HEAD)"
-    same(err.splitlines(), red(violation))
+    assert err.splitlines() == red(violation)
 
 
 def test_two_templates_on_one_sha_count_every_pin(
@@ -318,12 +313,12 @@ def test_two_templates_on_one_sha_count_every_pin(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, STUB, SCORECARD])
     out, err = capfd.readouterr()
-    same(status, 0, err)
+    assert status == 0, err
     expected = (
         "lint:template-pins: 2 pins at one ancestor SHA, scorecard calls no"
         " reusable, released as v1.0.0"
     )
-    same(out.splitlines(), [expected])
+    assert out.splitlines() == [expected]
 
 
 def test_a_violation_stands_when_a_later_template_holds(
@@ -335,8 +330,8 @@ def test_a_violation_stands_when_a_later_template_holds(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, STUB, SCORECARD])
     err = capfd.readouterr().err
-    same(status, 1)
-    same(err.splitlines(), red(f"{STUB}(pin is not a full 40-hex SHA)"))
+    assert status == 1
+    assert err.splitlines() == red(f"{STUB}(pin is not a full 40-hex SHA)")
 
 
 def test_every_pin_of_a_template_is_judged(
@@ -349,12 +344,12 @@ def test_every_pin_of_a_template_is_judged(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, STUB])
     err = capfd.readouterr().err
-    same(status, 1)
+    assert status == 1
     unreleased = (
         f"({untagged[:8]} names no released tag — pins must name a release,"
         " not any ancestor)"
     )
-    same(err.splitlines(), red(f"{STUB}(pin is not a full 40-hex SHA)", unreleased))
+    assert err.splitlines() == red(f"{STUB}(pin is not a full 40-hex SHA)", unreleased)
 
 
 def test_templates_disagree_is_red(
@@ -367,9 +362,9 @@ def test_templates_disagree_is_red(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, STUB, SCORECARD])
     err = capfd.readouterr().err
-    same(status, 1)
+    assert status == 1
     violation = f"(templates disagree, 2 distinct SHAs: {pins.sha} {newer})"
-    same(err.splitlines(), red(violation))
+    assert err.splitlines() == red(violation)
 
 
 def test_unreleased_sha_is_red(
@@ -381,12 +376,12 @@ def test_unreleased_sha_is_red(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, STUB])
     err = capfd.readouterr().err
-    same(status, 1)
+    assert status == 1
     violation = (
         f"({untagged[:8]} names no released tag — pins must name a release,"
         " not any ancestor)"
     )
-    same(err.splitlines(), red(violation))
+    assert err.splitlines() == red(violation)
 
 
 def test_a_tag_that_is_not_a_release_names_none(
@@ -398,12 +393,12 @@ def test_a_tag_that_is_not_a_release_names_none(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, STUB])
     err = capfd.readouterr().err
-    same(status, 1)
+    assert status == 1
     violation = (
         f"({marked[:8]} names no released tag — pins must name a release,"
         " not any ancestor)"
     )
-    same(err.splitlines(), red(violation))
+    assert err.splitlines() == red(violation)
 
 
 def test_no_release_tag_skips_the_release_check_by_name(
@@ -416,13 +411,13 @@ def test_no_release_tag_skips_the_release_check_by_name(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, STUB])
     out, err = capfd.readouterr()
-    same(status, 0, err)
+    assert status == 0, err
     expected = (
         "lint:template-pins: 1 pins at one ancestor SHA, scorecard calls no"
         " reusable, released as (no tags in this clone, released-tag check"
         " skipped)"
     )
-    same(out.splitlines(), [expected])
+    assert out.splitlines() == [expected]
 
 
 def test_not_utf8_is_an_error(
@@ -433,7 +428,7 @@ def test_not_utf8_is_an_error(
     pins.enter(monkeypatch)
     status = template_pins.main([CANON, STUB])
     err = capfd.readouterr().err
-    same(status, template_pins.EXIT_ERROR)
+    assert status == template_pins.EXIT_ERROR
     assert err.startswith(f"lint:template-pins: {STUB}: cannot be read as UTF-8:"), err
 
 
@@ -488,15 +483,12 @@ def test_the_help_says_the_command_and_its_arguments(
         template_pins.main(["--help"])
     out, err = capfd.readouterr()
     assert (ended.value.code, err) == (0, "")
-    same(
-        out.splitlines()[:7],
-        [
-            "usage: belt template-pins [-h] OWNER/REPO [TEMPLATE ...]",
-            "",
-            "Check every template's canon pins",
-            "",
-            "positional arguments:",
-            "  OWNER/REPO",
-            "  TEMPLATE",
-        ],
-    )
+    assert out.splitlines()[:7] == [
+        "usage: belt template-pins [-h] OWNER/REPO [TEMPLATE ...]",
+        "",
+        "Check every template's canon pins",
+        "",
+        "positional arguments:",
+        "  OWNER/REPO",
+        "  TEMPLATE",
+    ]

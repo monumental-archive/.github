@@ -50,11 +50,6 @@ MINT = "jobs:\n  r:\n    with:\n      mint-doi: true\n"
 SKIPPED = ["lint:citation: no CITATION.cff and no mint-doi request, skipped"]
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def source(name: str) -> str:
     """Read one of this repository's citation sources.
 
@@ -156,8 +151,8 @@ def test_no_tracked_workflow_is_skipped_by_name(citation_state: Citation) -> Non
     """No workflow tracked, a minting one untracked: the task skips."""
     citation_state.plant(".github/workflows/loose.yml", MINT)
     done = citation_state.task()
-    same(done.returncode, 0, done.stderr)
-    same(done.stdout.splitlines(), SKIPPED)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == SKIPPED
 
 
 def test_drift_is_red_through_the_task(citation_state: Citation) -> None:
@@ -165,9 +160,9 @@ def test_drift_is_red_through_the_task(citation_state: Citation) -> None:
     drifted = source("CITATION.cff").replace("license: 0BSD", "license: MIT")
     citation_state.sources(drifted)
     done = citation_state.task("REUSE.toml", ".badge-states", "CITATION.cff")
-    same(done.returncode, citation_check.EXIT_RED)
+    assert done.returncode == citation_check.EXIT_RED
     diff = done.stdout.splitlines()
-    same(diff[0].split("\t")[0], "--- CITATION.cff")
+    assert diff[0].split("\t")[0] == "--- CITATION.cff"
     assert "-license: MIT" in diff
     assert "+license: 0BSD" in diff
     want = [
@@ -176,7 +171,7 @@ def test_drift_is_red_through_the_task(citation_state: Citation) -> None:
             " REUSE.toml (or the human fields) and run fix:citation"
         )
     ]
-    same(done.stderr.splitlines(), want)
+    assert done.stderr.splitlines() == want
 
 
 def test_a_failed_render_is_its_own_status(citation_state: Citation) -> None:
@@ -184,15 +179,15 @@ def test_a_failed_render_is_its_own_status(citation_state: Citation) -> None:
     citation_state.plant("REUSE.toml", "x = 1\n")
     citation_state.plant("CITATION.cff", source("CITATION.cff"))
     done = citation_state.task("REUSE.toml", "CITATION.cff")
-    same(done.returncode, 1)
+    assert done.returncode == 1
     want = [
         (
             "lint:citation: REUSE.toml declares no licence expression — fill"
             " it first (lint:licence)"
         )
     ]
-    same(done.stderr.splitlines(), want)
-    same(done.stdout, "")
+    assert done.stderr.splitlines() == want
+    assert done.stdout == ""
 
 
 def test_an_undecided_licence_is_red_with_the_refusal(
@@ -202,11 +197,11 @@ def test_an_undecided_licence_is_red_with_the_refusal(
     citation_state.plant("REUSE.toml", source("REUSE.toml"))
     citation_state.plant("CITATION.cff", source("CITATION.cff"))
     done = citation_state.task("REUSE.toml", "CITATION.cff")
-    same(done.returncode, citation_check.EXIT_RED)
+    assert done.returncode == citation_check.EXIT_RED
     err = done.stderr.splitlines()
-    same(err[0], "lint:citation: REUSE.toml names several licence expressions:")
-    same(err[-1], f"  {project_licence.DECLARE}")
-    same(done.stdout, "")
+    assert err[0] == "lint:citation: REUSE.toml names several licence expressions:"
+    assert err[-1] == f"  {project_licence.DECLARE}"
+    assert done.stdout == ""
 
 
 def test_agreeing_citation_is_ok(
@@ -219,9 +214,9 @@ def test_agreeing_citation_is_ok(
     citation_state.enter(monkeypatch)
     status = citation_check.main([])
     out, err = capfd.readouterr()
-    same(status, 0, err)
+    assert status == 0, err
     want = ["lint:citation: CITATION.cff agrees with REUSE.toml"]
-    same(out.splitlines(), want)
+    assert out.splitlines() == want
 
 
 def test_no_reuse_is_red(
@@ -234,14 +229,14 @@ def test_no_reuse_is_red(
     citation_state.enter(monkeypatch)
     status = citation_check.main([])
     err = capfd.readouterr().err
-    same(status, citation_check.EXIT_RED)
+    assert status == citation_check.EXIT_RED
     want = [
         (
             "lint:citation: CITATION.cff exists but REUSE.toml (its source of"
             " truth) does not"
         )
     ]
-    same(err.splitlines(), want)
+    assert err.splitlines() == want
 
 
 def test_an_untracked_citation_is_no_citation(
@@ -255,8 +250,8 @@ def test_an_untracked_citation_is_no_citation(
     citation_state.enter(monkeypatch, untracked=("CITATION.cff",))
     status = citation_check.main([rel])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), SKIPPED)
+    assert status == 0, err
+    assert out.splitlines() == SKIPPED
 
 
 def test_an_untracked_reuse_is_no_source(
@@ -269,14 +264,14 @@ def test_an_untracked_reuse_is_no_source(
     citation_state.enter(monkeypatch, untracked=("REUSE.toml",))
     status = citation_check.main([])
     err = capfd.readouterr().err
-    same(status, citation_check.EXIT_RED)
+    assert status == citation_check.EXIT_RED
     want = [
         (
             "lint:citation: CITATION.cff exists but REUSE.toml (its source of"
             " truth) does not"
         )
     ]
-    same(err.splitlines(), want)
+    assert err.splitlines() == want
 
 
 def test_no_minting_request_is_skipped(
@@ -295,9 +290,9 @@ def test_no_minting_request_is_skipped(
         citation_state.enter(monkeypatch)
         status = citation_check.main([rel])
         out, err = capfd.readouterr()
-        same(status, 0, err)
-        same(out.splitlines(), SKIPPED)
-        same(err, "")
+        assert status == 0, err
+        assert out.splitlines() == SKIPPED
+        assert err == ""
 
 
 def test_minting_without_a_citation_is_red(
@@ -312,7 +307,7 @@ def test_minting_without_a_citation_is_red(
     citation_state.enter(monkeypatch)
     status = citation_check.main([one, clean, two])
     out, err = capfd.readouterr()
-    same(status, citation_check.EXIT_RED)
+    assert status == citation_check.EXIT_RED
     want = [
         (
             "lint:citation: mint-doi: true with no CITATION.cff — a citable repo"
@@ -322,8 +317,8 @@ def test_minting_without_a_citation_is_red(
         f"  {two}",
         "  run fix:citation (REUSE.toml is the source), commit the render",
     ]
-    same(err.splitlines(), want)
-    same(out, "")
+    assert err.splitlines() == want
+    assert out == ""
 
 
 def test_not_utf8_is_an_error(
@@ -336,7 +331,7 @@ def test_not_utf8_is_an_error(
     citation_state.enter(monkeypatch)
     status = citation_check.main([rel])
     err = capfd.readouterr().err
-    same(status, citation_check.EXIT_ERROR)
+    assert status == citation_check.EXIT_ERROR
     assert err.startswith(f"{TASK}: {rel}: cannot be read as UTF-8:"), err
 
 
@@ -361,13 +356,13 @@ def test_drift_is_red_in_process(
     citation_state.enter(monkeypatch)
     status = citation_check.main([])
     out, err = capfd.readouterr()
-    same(status, citation_check.EXIT_RED)
+    assert status == citation_check.EXIT_RED
     diff = out.splitlines()
-    same(diff[0].split("\t")[0], "--- CITATION.cff")
+    assert diff[0].split("\t")[0] == "--- CITATION.cff"
     assert "-license: MIT" in diff
     assert "+license: 0BSD" in diff
-    same(err.splitlines(), [DRIFT])
-    same(list(scratch.iterdir()), [])
+    assert err.splitlines() == [DRIFT]
+    assert list(scratch.iterdir()) == []
 
 
 def test_a_request_after_a_comment_line_is_named(
@@ -380,8 +375,8 @@ def test_a_request_after_a_comment_line_is_named(
     citation_state.enter(monkeypatch)
     status = citation_check.main([rel])
     out, err = capfd.readouterr()
-    same((status, out), (citation_check.EXIT_RED, ""))
-    same(err.splitlines()[1], f"  {rel}")
+    assert (status, out) == (citation_check.EXIT_RED, "")
+    assert err.splitlines()[1] == f"  {rel}"
 
 
 def test_a_git_dir_naming_another_repository_moves_nothing(
@@ -399,8 +394,8 @@ def test_a_git_dir_naming_another_repository_moves_nothing(
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     status = citation_check.main([])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ["lint:citation: CITATION.cff agrees with REUSE.toml"])
+    assert status == 0, err
+    assert out.splitlines() == ["lint:citation: CITATION.cff agrees with REUSE.toml"]
 
 
 def test_help_names_the_command_and_its_argument(
@@ -409,7 +404,7 @@ def test_help_names_the_command_and_its_argument(
     """Its prog, its description, and its argument's metavar and help."""
     with pytest.raises(SystemExit) as ended:
         citation_check.main(["--help"])
-    same(ended.value.code, 0)
+    assert ended.value.code == 0
     said = " ".join(capfd.readouterr().out.split())
     assert said.startswith(
         "usage: belt citation-check [-h] [FILE ...]"

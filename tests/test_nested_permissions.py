@@ -51,11 +51,6 @@ TAIL = [
 ]
 
 
-def same[T](got: T, want: T, msg: str = "") -> None:
-    """Assert two values equal, `want` typed by `got` (mypy.ini: no Any)."""
-    assert got == want, msg or None
-
-
 def ok(checked: int) -> list[str]:
     """Build the summary line for some checked workflows.
 
@@ -155,9 +150,9 @@ def nested(
 def test_no_workflows_is_skipped_by_name(nested: Nested) -> None:
     """No workflow file: the task says it skipped."""
     done = nested.task()
-    same(done.returncode, 0, done.stderr)
+    assert done.returncode == 0, done.stderr
     skipped = ["lint:nested-permissions: no workflows, skipped"]
-    same(done.stdout.splitlines(), skipped)
+    assert done.stdout.splitlines() == skipped
 
 
 def test_offender_is_red_through_the_task(nested: Nested) -> None:
@@ -165,8 +160,8 @@ def test_offender_is_red_through_the_task(nested: Nested) -> None:
     nested.plant("clean.yml", "jobs:\n  ci:\n" + CALL + GRANT)
     bad = nested.plant("stub.yaml", "jobs:\n  ci:\n" + CALL)
     done = nested.task()
-    same(done.returncode, nested_permissions.EXIT_RED)
-    same(done.stderr.splitlines(), red(f"{bad}:ci"))
+    assert done.returncode == nested_permissions.EXIT_RED
+    assert done.stderr.splitlines() == red(f"{bad}:ci")
 
 
 def test_stated_permissions_are_clean(
@@ -185,9 +180,9 @@ def test_stated_permissions_are_clean(
     nested.enter(monkeypatch)
     status = nested_permissions.main([none, one, two])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ok(2))
-    same(err, "")
+    assert status == 0, err
+    assert out.splitlines() == ok(2)
+    assert err == ""
 
 
 def test_offenders_are_named_in_file_order(
@@ -202,12 +197,9 @@ def test_offenders_are_named_in_file_order(
     nested.enter(monkeypatch)
     status = nested_permissions.main([first, second])
     out, err = capfd.readouterr()
-    same(status, nested_permissions.EXIT_RED)
-    same(
-        err.splitlines(),
-        red(f"{first}:a", f"{first}:c", f"{second}:n"),
-    )
-    same(out, "")
+    assert status == nested_permissions.EXIT_RED
+    assert err.splitlines() == red(f"{first}:a", f"{first}:c", f"{second}:n")
+    assert out == ""
 
 
 def test_keys_before_jobs_are_not_jobs(
@@ -219,8 +211,8 @@ def test_keys_before_jobs_are_not_jobs(
     nested.enter(monkeypatch)
     status = nested_permissions.main([rel])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ok(1))
+    assert status == 0, err
+    assert out.splitlines() == ok(1)
 
 
 def test_a_line_before_the_first_job_belongs_to_none(
@@ -232,8 +224,8 @@ def test_a_line_before_the_first_job_belongs_to_none(
     nested.enter(monkeypatch)
     status = nested_permissions.main([rel])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ok(1))
+    assert status == 0, err
+    assert out.splitlines() == ok(1)
 
 
 def test_a_second_jobs_line_closes_nothing(
@@ -245,8 +237,8 @@ def test_a_second_jobs_line_closes_nothing(
     nested.enter(monkeypatch)
     status = nested_permissions.main([rel])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ok(1))
+    assert status == 0, err
+    assert out.splitlines() == ok(1)
 
 
 def test_trailing_blanks_and_carriage_returns(
@@ -262,8 +254,8 @@ def test_trailing_blanks_and_carriage_returns(
     nested.enter(monkeypatch)
     status = nested_permissions.main([blanks, crlf])
     _out, err = capfd.readouterr()
-    same(status, nested_permissions.EXIT_RED)
-    same(err.splitlines(), red(f"{blanks}:ci", f"{crlf}:ci:\\r"))
+    assert status == nested_permissions.EXIT_RED
+    assert err.splitlines() == red(f"{blanks}:ci", f"{crlf}:ci:\\r")
 
 
 def test_not_a_job_key(
@@ -275,8 +267,8 @@ def test_not_a_job_key(
     nested.enter(monkeypatch)
     status = nested_permissions.main([rel])
     out, err = capfd.readouterr()
-    same(status, 0, err)
-    same(out.splitlines(), ok(1))
+    assert status == 0, err
+    assert out.splitlines() == ok(1)
 
 
 def test_not_utf8_is_an_error(
@@ -287,7 +279,7 @@ def test_not_utf8_is_an_error(
     nested.enter(monkeypatch)
     status = nested_permissions.main([rel])
     _out, err = capfd.readouterr()
-    same(status, nested_permissions.EXIT_ERROR)
+    assert status == nested_permissions.EXIT_ERROR
     assert err.startswith(
         f"lint:nested-permissions: {rel}: cannot be read as UTF-8:"
     ), err
@@ -300,7 +292,7 @@ def test_missing_file_is_an_error(
     nested.enter(monkeypatch)
     status = nested_permissions.main([".github/workflows/gone.yml"])
     _out, err = capfd.readouterr()
-    same(status, nested_permissions.EXIT_ERROR)
+    assert status == nested_permissions.EXIT_ERROR
     assert err.startswith(
         "lint:nested-permissions: .github/workflows/gone.yml: cannot be read as UTF-8:"
     ), err
@@ -339,11 +331,10 @@ def test_the_help_names_the_command_and_its_workflows(
     with pytest.raises(SystemExit) as ended:
         nested_permissions.main(["--help"])
     out, _err = capfd.readouterr()
-    same(ended.value.code, 0)
-    same(
-        out,
+    assert ended.value.code == 0
+    assert out == (
         "usage: belt nested-permissions [-h] WORKFLOW [WORKFLOW ...]\n\n"
         "Check every workflow named\n\n"
         "positional arguments:\n  WORKFLOW\n\n"
-        "options:\n  -h, --help  show this help message and exit\n",
+        "options:\n  -h, --help  show this help message and exit\n"
     )
