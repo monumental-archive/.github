@@ -109,9 +109,13 @@ A whole run (shard `k/1`) that holds no mutant mutated nothing and is
 not judged; one shard of several may hold none, when its files give no
 mutant. The report is read, then removed from the tree.
 
-Prints each survivor (file:line:column, the mutator, the change) and
-one summary line; given MUTANTS_SUMMARY_DIR, writes `typescript.tsv`
-there for the job that states the totals, when everything was judged:
+Prints each survivor (file:line:column, the mutator, the change) and,
+under it, each test StrykerJS ran against it, as the report's
+`coveredBy` and `testFiles` name it: `tests ran: <test file>: <test
+name>`, `test <id>` for an id the report does not name, or `none
+recorded` (#2638). Then one summary line; given MUTANTS_SUMMARY_DIR,
+writes `typescript.tsv` there for the job that states the totals, when
+everything was judged:
 `k/n`, the counts, and `shard`, since the excluded count is this
 shard's own files'. Exit 1 on any red.
 
@@ -127,6 +131,7 @@ import sys
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from belt import decoded, tracked
 from belt import findings as writer
@@ -150,6 +155,14 @@ TAIL = 40
 MARK = "// Stryker disable next-line <Mutator>: <reason>"
 
 
+class Survivor(NamedTuple):
+    """A survivor's place and change, and the tests StrykerJS ran on it."""
+
+    where: str
+    # Each `<test file>: <test name>`, sorted; none when the report names none.
+    tests: tuple[str, ...]
+
+
 @dataclass
 class Verdict:
     """What the report says, classed."""
@@ -158,7 +171,7 @@ class Verdict:
     killed: int = 0
     excluded: int = 0
     not_viable: int = 0
-    survived: list[str] = field(default_factory=list)
+    survived: list[Survivor] = field(default_factory=list)
     not_covered: list[str] = field(default_factory=list)
     unjudged: list[str] = field(default_factory=list)
     red: list[str] = field(default_factory=list)
@@ -533,6 +546,18 @@ class Mutant:
     status: str
     # Why it is ignored; "" when the report gives no reason.
     reason: str
+    # The ids of the tests StrykerJS ran against it; none when it names none.
+    covered_by: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Report:
+    """StrykerJS's JSON report, as the verdict reads it."""
+
+    # Each file's mutants, by path.
+    files: dict[str, tuple[Mutant, ...]]
+    # Each test's id to `<test file>: <test name>`.
+    tests: dict[str, str]
 
 
 def optional_object(value: object, where: str) -> dict[str, object]:
@@ -545,12 +570,22 @@ def optional_object(value: object, where: str) -> dict[str, object]:
     return {} if value is None else decoded.as_object(value, where)
 
 
+def optional_array(value: object, where: str) -> list[object]:
+    """Read an array the report may leave out.
+
+    Returns:
+        The array, or an empty one when it is absent or null.
+
+    """
+    return [] if value is None else decoded.as_array(value, where)
+
+
 def read_mutant(value: object, where: str) -> Mutant:
     """Decode one mutant of the report.
 
     Returns:
         The mutant; a place, mutator or replacement left out reads as
-        `?`, `?` and "".
+        `?`, `?` and "", and no `coveredBy` as no test.
 
     """
     mutant = decoded.as_object(value, where)
@@ -560,6 +595,7 @@ def read_mutant(value: object, where: str) -> Mutant:
     mutator = mutant.get("mutatorName")
     replacement = mutant.get("replacement")
     reason = mutant.get("statusReason")
+    covered = optional_array(mutant.get("coveredBy"), f"{where}.coveredBy")
     return Mutant(
         line="?" if line is None else str(decoded.as_int(line, f"{where}.line")),
         column="?"
@@ -575,21 +611,46 @@ def read_mutant(value: object, where: str) -> Mutant:
         reason=""
         if reason is None
         else decoded.as_str(reason, f"{where}.statusReason"),
+        covered_by=tuple(
+            decoded.as_str(item, f"{where}.coveredBy[{index}]")
+            for index, item in enumerate(covered)
+        ),
     )
 
 
-def read_report(report: object) -> dict[str, tuple[Mutant, ...]] | None:
-    """Decode StrykerJS's JSON report: each file's mutants.
+def read_tests(report: dict[str, object]) -> dict[str, str]:
+    """Name each test of the report's `testFiles` by its id.
+
+    Returns:
+        Each test's id to `<test file>: <test name>`; none when the
+        report has no `testFiles`.
+
+    """
+    names: dict[str, str] = {}
+    for path, entry in optional_object(report.get("testFiles"), "testFiles").items():
+        where = f'testFiles["{path}"]'
+        tests = optional_object(entry, where).get("tests")
+        for index, item in enumerate(optional_array(tests, f"{where}.tests")):
+            at = f"{where}.tests[{index}]"
+            test = decoded.as_object(item, at)
+            name = decoded.as_str(test.get("name"), f"{at}.name")
+            names[decoded.as_str(test.get("id"), f"{at}.id")] = f"{path}: {name}"
+    return names
+
+
+def read_report(report: object) -> Report | None:
+    """Decode StrykerJS's JSON report: each file's mutants, and its tests.
 
     A field of another shape is refused by name, through `decoded`'s
     readers.
 
     Returns:
-        Each file's mutants, by path; None when the report has no
-        `files` object.
+        The report; None when it has no `files` object.
 
     """
-    files = report.get("files") if decoded.is_object(report) else None
+    if not decoded.is_object(report):
+        return None
+    files = report.get("files")
     if not decoded.is_object(files):
         return None
     out: dict[str, tuple[Mutant, ...]] = {}
@@ -598,11 +659,9 @@ def read_report(report: object) -> dict[str, tuple[Mutant, ...]] | None:
         mutants = optional_object(entry, where).get("mutants")
         out[path] = tuple(
             read_mutant(item, f"{where}.mutants[{index}]")
-            for index, item in enumerate(
-                [] if mutants is None else decoded.as_array(mutants, f"{where}.mutants")
-            )
+            for index, item in enumerate(optional_array(mutants, f"{where}.mutants"))
         )
-    return out
+    return Report(files=out, tests=read_tests(report))
 
 
 def site(path: str, mutant: Mutant) -> str:
@@ -620,13 +679,20 @@ def site(path: str, mutant: Mutant) -> str:
     )
 
 
-def class_mutant(verdict: Verdict, mutant: Mutant, where: str) -> None:
-    """Class one mutant by its status into the verdict."""
+def class_mutant(
+    verdict: Verdict, mutant: Mutant, where: str, tests: dict[str, str]
+) -> None:
+    """Class one mutant by its status into the verdict.
+
+    A survivor keeps the tests that ran against it, each named from
+    `tests`, or `test <id>` where the report names no such test.
+    """
     status = mutant.status
     if status in KILLED:
         verdict.killed += 1
     elif status == "Survived":
-        verdict.survived.append(where)
+        ran = sorted(tests.get(test, f"test {test}") for test in mutant.covered_by)
+        verdict.survived.append(Survivor(where, tuple(ran)))
     elif status == "NoCoverage":
         verdict.not_covered.append(where)
     elif status == "Ignored":
@@ -641,7 +707,7 @@ def class_mutant(verdict: Verdict, mutant: Mutant, where: str) -> None:
         verdict.unjudged.append(f"{status}: {where}")
 
 
-def classify(files: dict[str, tuple[Mutant, ...]] | None, *, whole: bool) -> Verdict:
+def classify(report: Report | None, *, whole: bool) -> Verdict:
     """Class every mutant of every file in the report.
 
     A whole run that holds no mutant mutated nothing, and is not
@@ -653,13 +719,13 @@ def classify(files: dict[str, tuple[Mutant, ...]] | None, *, whole: bool) -> Ver
 
     """
     verdict = Verdict()
-    if files is None:
+    if report is None:
         verdict.unjudged.append("the report has no `files` object")
         return verdict
-    for path in sorted(files):
-        for mutant in files[path]:
+    for path in sorted(report.files):
+        for mutant in report.files[path]:
             verdict.total += 1
-            class_mutant(verdict, mutant, site(path, mutant))
+            class_mutant(verdict, mutant, site(path, mutant), report.tests)
     if verdict.total == 0 and whole:
         verdict.unjudged.append("the report holds no mutant — nothing was mutated")
     return verdict
@@ -673,13 +739,15 @@ def judge(path: str, summary_dir: str | None, shard: str = "1/1") -> int:
 
     """
     try:
-        files = read_report(decoded.load_json(Path(path).read_bytes()))
+        report = read_report(decoded.load_json(Path(path).read_bytes()))
     except (OSError, decoded.UndecodableError) as err:
         writer.finding(LANGUAGE, f"no readable report at {path}: {err}")
         return 1
-    verdict = classify(files, whole=shard.endswith("/1"))
-    for where in verdict.survived:
-        print(f"{LABEL}: survived: {where}")
+    verdict = classify(report, whole=shard.endswith("/1"))
+    for survivor in verdict.survived:
+        print(f"{LABEL}: survived: {survivor.where}")
+        for test in survivor.tests or ("none recorded",):
+            print(f"    tests ran: {test}")
     for where in verdict.not_covered:
         print(f"{LABEL}: not covered: {where}")
     for line in verdict.unjudged:
@@ -756,7 +824,7 @@ def refused() -> bool:
         True when a finding refuses the run.
 
     """
-    red = False
+    red = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
     if not os.environ.get("CI"):
         writer.finding(
             LANGUAGE,

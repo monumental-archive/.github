@@ -57,7 +57,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from belt import findings, pg_snapshots, rust_task, tracked
+from belt import decoded, findings, pg_snapshots, rust_task, tracked
 
 LINT = "lint:pg-schema"
 FIX = "fix:pg-schema"
@@ -92,9 +92,9 @@ def surface(raw: str) -> str | None:
 
     """
     try:
-        text = Path(raw).read_text()
-    except (OSError, UnicodeDecodeError) as err:
-        findings.finding("", f"cannot read the generated schema: {err}")
+        text = decoded.load_text(Path(raw).read_bytes())
+    except (OSError, decoded.UndecodableError) as err:
+        findings.finding("", f"cannot read the generated schema: {raw}: {err}")
         return None
     generated = normalise(text)
     if not generated:
@@ -122,8 +122,8 @@ def check(raw: str, snapshot: str) -> int:
     recorded = None
     if tracked.has(snapshot):
         try:
-            recorded = Path(snapshot).read_text()
-        except (OSError, UnicodeDecodeError) as err:
+            recorded = decoded.load_text(Path(snapshot).read_bytes())
+        except (OSError, decoded.UndecodableError) as err:
             findings.finding("", f"cannot read {snapshot}: {err}")
     else:
         findings.finding(
@@ -246,7 +246,7 @@ def generated(
     out = Path(os.environ.get("CARGO_TARGET_DIR") or "target") / "pg-schema"
     out.mkdir(parents=True, exist_ok=True)
     judged = check if mode == "check" else write
-    red = 0
+    reds: list[int] = []
     done = ""
     for each in owned:
         status = generate(each, out, prepared)
@@ -255,9 +255,9 @@ def generated(
         if status == 0:
             done += f" {each.name}(pg{each.major})"
         else:
-            red = red or status
-    if red:
-        return red
+            reds.append(status)
+    if reds:
+        return reds[0]
     if mode == "check":
         print(f"{LINT}: SQL surface matches the snapshot:{done}")
     else:

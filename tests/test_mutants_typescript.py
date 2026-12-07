@@ -3,11 +3,13 @@
 The leg (`belt mutants-typescript`) is called in process in a planted
 git tree, with StrykerJS as a stub at `node_modules/.bin/stryker`,
 where the leg runs the repository's own copy. No row runs StrykerJS:
-the first real run is the audit job's. The leg was proven against
-StrykerJS 10.1.1's real output once, on one file with one worker
-(#1358's standup comment); the report the stub writes has that
-output's shape (mutation-testing-report-schema 1.0: per mutant
-`mutatorName`, `replacement`, `status`, `statusReason`, `location`).
+the first real run is the audit job's. The report the stub writes has
+the shape of StrykerJS 10.1.1's real output (mutation-testing-report-
+schema 1.0: per mutant `mutatorName`, `replacement`, `status`,
+`statusReason`, `coveredBy`, `location`, and the report's
+`testFiles`), and one row judges a real report itself, recorded in
+`testdata/stryker-10.1.1-report.json` (`testdata/SOURCE.md` gives its
+recipe, #2638).
 
 The stub logs its arguments, may change a tracked file (as an
 interrupted in-place run would leave it), copies the planted report to
@@ -84,6 +86,11 @@ CALL = (
 )
 # The share line every run of the planted one-file tree prints first.
 SHARED = f"{LABEL}: shard 1/1: 1 of 1 files"
+# The line under a survivor whose report names no test that ran.
+NONE_RAN = "    tests ran: none recorded"
+# StrykerJS 10.1.1's own report over a recorded project
+# (tests/testdata/SOURCE.md): 8 mutants, two of them survivors.
+RECORDED = Path(__file__).parent / "testdata" / "stryker-10.1.1-report.json"
 
 
 def mutant(
@@ -906,6 +913,7 @@ def test_one_survivor_is_red_by_file_and_line(planted_state: Planted) -> None:
     want = [
         SHARED,
         f"{LABEL}: survived: src/add.ts:7:54: ArithmeticOperator: a - b",
+        NONE_RAN,
         (
             f"{LABEL}: 3 mutants, 2 killed, 1 survived, 0 not covered,"
             " 0 not viable, 0 excluded"
@@ -1168,6 +1176,7 @@ def test_a_tree_left_changed_and_a_survivor_are_both_said(
     want = [
         SHARED,
         f"{LABEL}: survived: src/add.ts:7:54: ArithmeticOperator: a - b",
+        NONE_RAN,
         (
             f"{LABEL}: 3 mutants, 2 killed, 1 survived, 0 not covered,"
             " 0 not viable, 0 excluded"
@@ -1498,3 +1507,109 @@ def test_the_help_names_the_command_and_its_purpose(
         "The TypeScript leg of `audit:mutants`: would the suite fail? (#1358).\n\n"
         "options:\n  -h, --help  show this help message and exit\n"
     )
+
+
+def test_a_survivor_names_the_tests_that_ran(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """StrykerJS's own report: each survivor, then the tests it ran (#2638)."""
+    status = mutants_typescript.judge(str(RECORDED), "")
+    out, err = capfd.readouterr()
+    assert status == 1
+    ran = "    tests ran: src/add.test.js: adds two small numbers"
+    assert out.splitlines() == [
+        f"{LABEL}: survived: src/add.js:2:7: ConditionalExpression: false",
+        ran,
+        f"{LABEL}: survived: src/add.js:2:7: EqualityOperator: a >= 100",
+        ran,
+        f"{LABEL}: not covered: src/add.js:2:16: BlockStatement: {{}}",
+        f"{LABEL}: not covered: src/add.js:2:25: ArithmeticOperator: a + b",
+        (
+            f"{LABEL}: 8 mutants, 4 killed, 2 survived, 2 not covered,"
+            " 0 not viable, 0 excluded"
+        ),
+    ]
+    assert err == RED_TAIL + "\n"
+
+
+def test_a_survivor_no_test_ran_says_none_recorded(
+    capfd: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """An empty `coveredBy`: one line saying so, under the survivor."""
+    path = write("mutation.json", report(mutant("Survived", 3)), tmp_path=tmp_path)
+    assert mutants_typescript.judge(str(path), "") == 1
+    out = capfd.readouterr().out
+    assert out.splitlines()[:2] == [
+        f"{LABEL}: survived: src/add.ts:3:54: ArithmeticOperator: a - b",
+        NONE_RAN,
+    ]
+
+
+def test_a_test_the_report_does_not_name_is_its_id(
+    capfd: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """A covering id with no test in `testFiles`: `test <id>`, after the named."""
+    survivor = mutant("Survived", 3) | {"coveredBy": ["7", "0"]}
+    value = report(survivor) | {
+        "testFiles": {"src/add.test.ts": {"tests": [{"id": "0", "name": "adds"}]}}
+    }
+    path = write("mutation.json", value, tmp_path=tmp_path)
+    assert mutants_typescript.judge(str(path), "") == 1
+    out = capfd.readouterr().out
+    assert out.splitlines()[:3] == [
+        f"{LABEL}: survived: src/add.ts:3:54: ArithmeticOperator: a - b",
+        "    tests ran: src/add.test.ts: adds",
+        "    tests ran: test 7",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        (
+            "coveredBy",
+            "0",
+            'files["src/add.ts"].mutants[0].coveredBy is not a list',
+        ),
+        (
+            "coveredBy",
+            [0],
+            'files["src/add.ts"].mutants[0].coveredBy[0] is not a string',
+        ),
+        ("testFiles", [], "testFiles is not an object"),
+        (
+            "testFiles",
+            {"t.ts": {"tests": {}}},
+            'testFiles["t.ts"].tests is not a list',
+        ),
+        (
+            "testFiles",
+            {"t.ts": {"tests": [{"id": 0, "name": "adds"}]}},
+            'testFiles["t.ts"].tests[0].id is not a string',
+        ),
+        (
+            "testFiles",
+            {"t.ts": {"tests": [{"id": "0"}]}},
+            'testFiles["t.ts"].tests[0].name is not a string',
+        ),
+    ],
+)
+def test_covering_tests_of_another_shape_refuse_the_report(
+    capfd: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    field: str,
+    value: object,
+    message: str,
+) -> None:
+    """`coveredBy` and `testFiles` are read through decoded, refused by name."""
+    survivor = mutant("Survived", 3)
+    document = report(survivor)
+    if field == "coveredBy":
+        survivor[field] = value
+    else:
+        document[field] = value
+    path = write("mutation.json", document, tmp_path=tmp_path)
+    assert mutants_typescript.judge(str(path), "") == 1
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert err == f"{LABEL}: no readable report at {path}: {message}\n"

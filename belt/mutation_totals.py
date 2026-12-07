@@ -44,7 +44,7 @@ import os
 import re
 from pathlib import Path
 
-from belt import findings
+from belt import decoded, findings
 
 # The task this command reports for, where mise named none (#1934).
 TASK = "audit:mutants"
@@ -96,7 +96,7 @@ def rows(directory: Path, language: str) -> list[str]:
     if not directory.is_dir():
         return []
     files = sorted(p for p in directory.rglob(f"{language}.tsv") if p.is_file())
-    text = "".join(p.read_text() for p in files).rstrip("\n")
+    text = "".join(decoded.load_text(p.read_bytes()) for p in files).rstrip("\n")
     if not text:
         return []
     return sorted(text.split("\n"), key=shard_order)
