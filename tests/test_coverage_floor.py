@@ -1318,27 +1318,6 @@ def test_read_dispatches(capfd: pytest.CaptureFixture[str]) -> None:
     assert got == (0, "python 83.4\n", "")
 
 
-def test_write_reads_the_legs_from_stdin(capfd: pytest.CaptureFixture[str]) -> None:
-    """The belt convention: the task enumerates, the helper consumes."""
-    with Tree(record(planted("go", "83.4", "85.4"))) as tree:
-        stdin = sys.stdin
-        sys.stdin = io.StringIO("go 86.8\n")
-        try:
-            status = cf.main([
-                "--path",
-                str(tree.path),
-                "write",
-                "--provenance",
-                "v0.21.0",
-            ])
-            got = (status, *capfd.readouterr())
-        finally:
-            sys.stdin = stdin
-        parsed = clean(tree.written())
-    assert got == (0, "coverage-floor: go 83.4 -> 84.8 (measured 86.8)\n", "")
-    assert (held("84.8", "86.8"), "v0.21.0") == (parsed.floors["go"], parsed.derived)
-
-
 REMEDY = (
     "  {needs}; or record the leg's removal on purpose:"
     " `# dropped: {leg} <reason>` in .coverage-floor\n"
@@ -2187,16 +2166,14 @@ OPTIONS = "options:\n  -h, --help            show this help message and exit\n"
         (
             ["--help"],
             "usage: belt coverage-floor [-h] [--path PATH]"
-            " {read,write,legs,hold,planned} ...\n"
+            " {read,legs,hold,planned} ...\n"
             "\n"
             "the derived coverage floor\n"
             "\n"
             "positional arguments:\n"
-            "  {read,write,legs,hold,planned}\n"
+            "  {read,legs,hold,planned}\n"
             "    read                print each gate leg's floor to enforce,"
             " refusing drift\n"
-            "    write               re-derive the floor from `<leg> <percent>`"
-            " lines on stdin\n"
             "    legs                print the legs the floor's record names\n"
             "    hold                hold `<leg> <percent>` lines on stdin to the"
             " floor and its record\n"
@@ -2210,14 +2187,6 @@ OPTIONS = "options:\n  -h, --help            show this help message and exit\n"
             "\n" + OPTIONS + "  --leg {rust-branches,go-branches}\n"
             "                        print the floor of a leg read off the gate"
             " (empty when it has none)\n",
-        ),
-        (
-            ["write", "--help"],
-            "usage: belt coverage-floor write [-h] --provenance PROVENANCE"
-            " [--adopt]\n"
-            "\n" + OPTIONS + "  --provenance PROVENANCE\n"
-            "  --adopt               write a floor this repository has none of,"
-            " or migrate a recordless one\n",
         ),
         (
             ["legs", "--help"],
@@ -2268,7 +2237,6 @@ def test_the_help_says_what_each_command_does(
     ("argv", "refusal"),
     [
         ([], "the following arguments are required: command"),
-        (["write"], "the following arguments are required: --provenance"),
         (["hold", "--job", "gate"], "the following arguments are required: --label"),
         (["hold", "--label", "lbl"], "the following arguments are required: --job"),
         (
