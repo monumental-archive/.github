@@ -20,12 +20,8 @@ import argparse
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from belt import cargo_workspace, decoded, findings, workflow_command
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 UNSET = "PLAN_DOC_PREFIX is unset — the step states the planned prefix of the class"
 
@@ -81,7 +77,7 @@ def the_package(names: list[str]) -> str:
     return names[0]
 
 
-def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
+def main(argv: list[str]) -> int:
     """Run the plan step.
 
     Returns:
@@ -92,21 +88,24 @@ def main(argv: list[str], *, env: Mapping[str, str] | None = None) -> int:
         prog="belt wasm-inventory-plan",
         description="Emit the wasm-npm inventory plan",
     ).parse_args(argv)
-    env = os.environ if env is None else env
-    prefix = env.get("PLAN_DOC_PREFIX", "")
+    prefix = os.environ.get("PLAN_DOC_PREFIX")
     if not prefix:
         findings.finding("", UNSET)
         return 1
     try:
-        names = packages(env["UNTRUSTED_CRATE_DIR"])
+        names = packages(os.environ["UNTRUSTED_CRATE_DIR"])
         name = the_package(names)
     except RefusedError as e:
         findings.finding("", str(e))
         return 1
     doc = prefix + name
     entries = [{"class": "wasm-npm", "doc": doc, "params": {"cargoPackage": name}}]
-    Path("plan").mkdir(parents=True, exist_ok=True)
-    text = json.dumps(entries, indent=2, ensure_ascii=False)
+    Path("plan").mkdir(exist_ok=True)
+    text = json.dumps(
+        entries,
+        indent=2,
+        ensure_ascii=False,  # pragma: no mutate -- None is as false
+    )
     Path("plan/plan.json").write_text(f"{text}\n")
     workflow_command.notice(f"plans inventory {doc} for package {name}")
     return 0

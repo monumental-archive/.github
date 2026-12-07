@@ -89,12 +89,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NoReturn
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings
 from belt.release.notes import GROUPS, ORDER
 from belt.release.pgrx import previous_release
 
@@ -106,30 +108,21 @@ class StoppedError(RuntimeError):
 
     def __init__(self, status: int) -> None:
         """Keep the status the step exits with."""
-        super().__init__(status)
+        super().__init__()
         self.status = status
 
 
 def git(*args: str) -> str:
-    """Run one git read the step cannot do without.
+    """Run one git step the mint cannot do without; a failing git ends it.
 
     Returns:
-        Its output, trailing newlines dropped.
-
-    Raises:
-        StoppedError: git failed; it said why.
+        Its output.
 
     """
     sys.stdout.flush()
-    done = subprocess.run(
-        [typed_std.on_path("git"), *args],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    if done.returncode != 0:
-        raise StoppedError(done.returncode)
-    return done.stdout.rstrip("\n")
+    return subprocess.run(
+        ["git", *args], stdout=subprocess.PIPE, text=True, check=True
+    ).stdout
 
 
 def version_key(tag: str) -> tuple[int, ...]:
@@ -150,7 +143,7 @@ def resumed() -> str:
         The tag, or empty when HEAD carries none.
 
     """
-    tags = git("tag", "--points-at", "HEAD", "--list", "v[0-9]*").split()
+    tags = git("tag", "--points-at", "HEAD", "v[0-9]*").split()
     return max(tags, key=version_key) if tags else ""
 
 
@@ -169,7 +162,7 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
     sys.stdout.flush()
     done = subprocess.run(
         [
-            typed_std.on_path("stele"),
+            "stele",
             "derive",
             "release-plan",
             "--git-dir",
@@ -189,7 +182,6 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
             "--out",
             str(plan),
         ],
-        check=False,
     )
     if done.returncode != 0:
         findings.finding(
@@ -202,8 +194,7 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
             ],
         )
         raise StoppedError(1)
-    text = plan.read_text(encoding="utf-8")
-    return decoded.as_object(decoded.load_json(text), "the release plan")
+    return decoded.as_object(decoded.load_json(plan.read_bytes()), "the release plan")
 
 
 def field(document: dict[str, object], *path: str) -> str:
@@ -219,7 +210,7 @@ def field(document: dict[str, object], *path: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def refuse(message: str) -> None:
+def refuse(message: str) -> NoReturn:
     """Say why nothing is minted.
 
     Raises:
@@ -283,16 +274,19 @@ def mint(tag: str, version: str) -> None:
     """Sign the tag with gitsign and push it.
 
     Raises:
-        StoppedError: the tag could not be signed, or its push failed.
+        StoppedError: gitsign is not on PATH, or the push failed.
 
     """
+    gitsign = shutil.which("gitsign")
+    if gitsign is None:
+        refuse(f"gitsign is not on PATH, so {tag} cannot be signed; nothing was minted")
     git(
         "-c",
         "gpg.format=x509",
         "-c",
-        f"gpg.x509.program={typed_std.on_path('gitsign')}",
+        f"gpg.x509.program={gitsign}",
         "-c",
-        "gitsign.rekorMode=offline",
+        "gitsign.rekorMode=offline",  # pragma: no mutate -- git reads a config key in any case
         "tag",
         "-s",
         tag,
@@ -301,10 +295,7 @@ def mint(tag: str, version: str) -> None:
     )
     sys.stdout.flush()
     push = subprocess.run(
-        [typed_std.on_path("git"), "push", "origin", tag],
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
+        ["git", "push", "origin", tag], stderr=subprocess.PIPE, text=True
     )
     if push.returncode != 0 and WORKFLOW_REFUSAL in push.stderr:
         git("tag", "-d", tag)
@@ -325,7 +316,7 @@ def mint(tag: str, version: str) -> None:
     sys.stderr.flush()
     if push.returncode != 0:
         raise StoppedError(push.returncode)
-    print(f"pushed {tag} (signed)", flush=True)
+    print(f"pushed {tag} (signed)")
 
 
 def tag_release(plan_path: Path) -> None:
@@ -337,7 +328,7 @@ def tag_release(plan_path: Path) -> None:
     """
     already = resumed()
     if already:
-        print(f"already minted, nothing to do: {already}", flush=True)
+        print(f"already minted, nothing to do: {already}")
         return
     repo = os.environ["GITHUB_REPOSITORY"]
     plan = derive(plan_path, repo)
@@ -345,7 +336,9 @@ def tag_release(plan_path: Path) -> None:
     if not tag or not version:
         refuse("the plan names no tag to mint")
     subject = field(plan, "commit", "subject")
-    head_subject = git("log", "-1", "--pretty=%s")
+    if not subject:
+        refuse(f"the plan names no release commit for {tag}")
+    (head_subject,) = git("log", "-1", "--pretty=%s").splitlines()
     if not head_subject.startswith(subject):
         findings.finding(
             "",
@@ -356,9 +349,9 @@ def tag_release(plan_path: Path) -> None:
     check_upgrade_paths(repo, tag, version)
     mint(tag, version)
     sys.stdout.flush()
-    draft = subprocess.run(
+    subprocess.run(
         [
-            typed_std.on_path("gh"),
+            "gh",
             "release",
             "create",
             tag,
@@ -370,11 +363,9 @@ def tag_release(plan_path: Path) -> None:
         ],
         input=field(plan, "notes") + "\n",
         text=True,
-        check=False,
+        check=True,
     )
-    if draft.returncode != 0:
-        raise StoppedError(draft.returncode)
-    print(f"created draft release {tag}", flush=True)
+    print(f"created draft release {tag}")
 
 
 def main(argv: list[str]) -> int:
@@ -393,7 +384,14 @@ def main(argv: list[str]) -> int:
         return 1
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            tag_release(Path(scratch) / "tag-plan.json")
+            tag_release(
+                Path(
+                    scratch,
+                    "tag-plan.json",  # pragma: no mutate -- only stele, handed the path, reads the name
+                )
+            )
     except StoppedError as stopped:
         return stopped.status
+    except subprocess.CalledProcessError as failed:
+        return failed.returncode
     return 0
