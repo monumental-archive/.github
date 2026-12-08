@@ -12,11 +12,13 @@ designed to write, beside the shard's report of what it ran
              `duration_ms`, for a task that ran (`passed` or `failed`);
              a skipped, cached, cancelled or unrun one records nothing.
     pytest   the JUnit report, xunit1: each testcase's `file` and
-             `time`, summed per file.
+             `time`, summed per file; the Python property runner's
+             (`python-properties`) is the same report.
     nextest  the JUnit report of a profile: each testcase's `classname`
              (the binary id) and `name`, as `<binary> <test>`.
     vitest   the belt's plugin (mise/vitest-shards.mjs): each file's
-             milliseconds.
+             milliseconds; the TypeScript property runner's
+             (`typescript-properties`) is the same plugin's.
     go test  this module's reader: each package's summary line, `ok`
              or `FAIL`, and its seconds; `(cached)` records nothing.
 
@@ -198,6 +200,8 @@ FORMATS: dict[str, tuple[str, Callable[[bytes], Times]]] = {
     "nextest": (".nextest.xml", nextest_report),
     "vitest": (".vitest.json", vitest_report),
     "go test": (".go.json", go_report),
+    "python-properties": (".pytest.xml", pytest_report),
+    "typescript-properties": (".vitest.json", vitest_report),
 }
 
 
