@@ -714,7 +714,9 @@ flags the *absence* of trusted publishing.
 `security:minimumReleaseAgeNpm` (3 days, npm only) and
 `:maintainLockFilesWeekly`. An extended preset's packageRules outrank a
 top-level option, so the org states its own ages as its first packageRules
-— seven days, three for npm — rather than at top level (#2097). The mise
+— seven days, three for npm — rather than at top level (#2097), and a
+third takes the `deb` datasource out of the floor, because a deb release
+carries no timestamp and the floor would hold it for good (#2709). The mise
 manager detects `mise/config.toml` and supports `mise.lock`, but
 refreshing it runs `mise lock`, which requires
 **`allowedUnsafeExecutions`** — a **self-hosted-only** setting that "must
