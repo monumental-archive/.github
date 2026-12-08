@@ -513,13 +513,11 @@ def rust_surface(toolchain: str | None = None) -> Surface:
                 ),
                 (
                     "says what it leaves out (cargo test --workspace --exclude"
-                    " <member>);"
-                    " delete"
+                    " <member>); delete"
                 ),
                 (
                     "the variable from mise.toml's [env] (a pgrx extension needs no"
-                    " line:"
-                    " test:pgrx"
+                    " line: test:pgrx"
                 ),
                 "measures it)",
             ],
@@ -848,9 +846,8 @@ def rust_branches_leg() -> list[str]:
             msg,
             [
                 (
-                    "(cargo llvm-cov --branch passes -Z flags stable refuses)."
-                    " Declare the"
-                    " dated"
+                    "(cargo llvm-cov --branch passes -Z flags stable refuses). Declare"
+                    " the dated"
                 ),
                 "nightly in this repo's mise.toml, both toolchains under one rust pin:",
                 (
@@ -868,8 +865,7 @@ def rust_branches_leg() -> list[str]:
             [
                 (
                     "it rides the rust pin in mise.toml so it installs before tasks"
-                    " run,"
-                    " never mid-run"
+                    " run, never mid-run"
                 )
             ],
         )
@@ -975,9 +971,8 @@ def python_leg(leg: Leg) -> list[str]:
         the floor's record decides whether that is red (#1666).
 
     Raises:
-        findings.RefusedError: the environment cannot be built, or coverage
-            could not read
-            a total.
+        findings.RefusedError: the environment cannot be built, or
+            coverage could not read a total.
 
     """
     python = pytest_env.python(f"{leg.label}: python")
