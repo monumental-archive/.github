@@ -161,6 +161,7 @@ def run_body(
     )
 
 
+@pytest.mark.belt_child
 def test_a_leaking_test_is_red_and_never_reaches_the_repository(
     task: Task, env: support.Env
 ) -> None:
@@ -178,6 +179,7 @@ def test_a_leaking_test_is_red_and_never_reaches_the_repository(
     assert "staged: A\tleak.txt" in r.stderr
 
 
+@pytest.mark.belt_child
 def test_a_scrubbed_test_is_green(task: Task, env: support.Env) -> None:
     """The same tree, with the scrub its neighbours carry, passes."""
     tree, real = task.plant(scrubbed=True)
