@@ -26,8 +26,9 @@ cargo install cargo-pgrx --version "${PGRX_VERSION}" --locked
 # #2710). cargo-pgrx owns the cargo invocation, so cargo-auditable goes
 # in through its documented wrapper mechanism (REPLACING_CARGO.md): a
 # cargo shim first on PATH that delegates to the real cargo with the
-# auditable subcommand. Every binary pgrx builds then carries its dependency tree
-# in the .dep-v0 linker section, which the split keeps and asserts.
+# auditable subcommand. Every binary pgrx builds then carries its
+# dependency tree in the .dep-v0 linker section, which the split keeps
+# and asserts.
 real_cargo=$(command -v cargo)
 mkdir -p "${HOME}/cargo-shim"
 printf "#!/bin/sh\nexec %s auditable \"\$@\"\n" \
