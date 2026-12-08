@@ -25,7 +25,10 @@ The age rows (#2097) hold where the release-age floor sits and what it
 says. Renovate applies an extended preset's packageRules before this
 file's own, so a top-level age loses to any of them; the floor is this
 file's FIRST rule, the npm rule follows it, and both agree with the
-belt's mise and pnpm numbers, read from mise/config.toml.
+belt's mise and pnpm numbers, read from mise/config.toml. A rule
+takes the deb datasource out of the floor at zero (#2709): Renovate
+gives a deb release no timestamp, and the floor holds an undated
+update for good.
 
 The limit rows (#2162) hold that no concurrency or hourly limit
 applies to the deliveries the org depends on: lock file maintenance
@@ -390,6 +393,13 @@ def age_findings(doc: dict[str, object], belt: dict[str, object]) -> list[str]:
             found.append(
                 f"default.json: npm waits {age}, the belt's pnpm {pnpm} minutes"
             )
+    deb = [
+        decoded.as_str(r["minimumReleaseAge"], "deb rule")
+        for r in rules
+        if r.get("matchDatasources") == ["deb"] and "minimumReleaseAge" in r
+    ]
+    if 0 not in [hours(age, "deb rule") for age in deb]:
+        found.append("default.json: no rule takes the deb datasource out of the floor")
     return found
 
 
@@ -458,6 +468,40 @@ def test_npm_rule_missing_is_refused() -> None:
     found = age_findings(doc, belt())
     where = "default.json: the npm age rule sits at []"
     want: list[str] = [f"{where}, not right after the floor"]
+    assert found == want
+
+
+def test_a_missing_deb_rule_is_refused() -> None:
+    """Planted: without the deb rule, the floor holds every deb for good."""
+    doc = preset()
+    raw = decoded.as_array(doc["packageRules"], "packageRules")
+    kept = [
+        r
+        for r in raw
+        if decoded.as_object(r, "packageRules[]").get("matchDatasources") != ["deb"]
+    ]
+    assert len(kept) == len(raw) - 1
+    found = age_findings({**doc, "packageRules": kept}, belt())
+    want: list[str] = [
+        "default.json: no rule takes the deb datasource out of the floor"
+    ]
+    assert found == want
+
+
+def test_a_deb_rule_with_an_age_is_refused() -> None:
+    """Planted: a deb rule that still waits leaves every deb held."""
+    doc = preset()
+    raw = decoded.as_array(doc["packageRules"], "packageRules")
+    planted = [
+        {**decoded.as_object(r, "packageRules[]"), "minimumReleaseAge": "1 days"}
+        if decoded.as_object(r, "packageRules[]").get("matchDatasources") == ["deb"]
+        else r
+        for r in raw
+    ]
+    found = age_findings({**doc, "packageRules": planted}, belt())
+    want: list[str] = [
+        "default.json: no rule takes the deb datasource out of the floor"
+    ]
     assert found == want
 
 
