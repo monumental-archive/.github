@@ -39,9 +39,11 @@ Nothing reads a finding back out of a log.
    own. A security release takes the second: it files its own issue
    and its job is green.
 5. **A finding is red** (#2280). `belt/findings.py` counts the
-   findings its process writes, and the launcher (`belt/launcher.py`)
-   turns a command's 0 into 1 when that count is not 0, so a belt
-   command that wrote a finding never exits 0. A message that is not
+   findings its process writes, and the launcher's `ended`
+   (`belt/launcher.py`) turns a command's 0 into 1 when that count
+   rose during the command, so a belt command that wrote a finding
+   never exits 0, and a test that ends a command through `ended` sees
+   the status production gives (#2690). A message that is not
    a defect, with nothing to fix, is printed, not a finding. Shell
    task bodies are not covered; #2191 moves them into the belt.
 

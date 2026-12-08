@@ -32,6 +32,7 @@ import pytest
 from belt import (
     findings,
     gate_surface,
+    launcher,
     msrv_lint,
     msrv_plan,
     pgrx_env,
@@ -563,21 +564,25 @@ def test_the_variable_is_not_read(
 def test_each_step_that_fails_stops_the_run_with_its_status(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The first failure's own status, and no step after it."""
+    """The first failure's own status and words, and no step after it."""
     rows = {
-        "mise-rust": (3, 1),
-        "cargo-fetch": (101, 2),
-        "cargo-metadata": (101, 3),
-        "plan": (1, 5),
+        "mise-rust": (MISE_FAILED, 1, f"{PINS} exited {MISE_FAILED}"),
+        "cargo-fetch": (101, 2, f"{FETCH} exited 101"),
+        "cargo-metadata": (101, 3, f"{METADATA} exited 101"),
     }
-    for step, (code, calls) in rows.items():
+    for step, (code, calls, words) in rows.items():
         planted.log.write_text("")
         planted.env["PLANT_FAIL"] = step
         planted.enter(monkeypatch)
-        status = msrv_lint.main([])
-        said = capfd.readouterr().out.splitlines()
-        assert (code, NONE) == (status, said)
+        status = launcher.ended(lambda: msrv_lint.main([]))
+        assert (code, ("", f"{TASK}: {words}\n")) == (status, capfd.readouterr())
         assert planned()[:calls] == planted.logged()
+    planted.log.write_text("")
+    planted.env["PLANT_FAIL"] = "plan"
+    planted.enter(monkeypatch)
+    assert launcher.ended(lambda: msrv_lint.main([])) == 1
+    assert not capfd.readouterr().out
+    assert planned() == planted.logged()
 
 
 @pytest.mark.parametrize(
@@ -622,7 +627,7 @@ def test_a_workspace_manifest_reaches_every_cargo_call(
     """`workspace` at a manifest: the fetch, the graph and each compile name it."""
     planted.plant(PLAIN, planned_as(CHECK))
     planted.enter(monkeypatch)
-    assert msrv_lint.workspace("fuzz/Cargo.toml", b"[]") == 1
+    assert msrv_lint.workspace("fuzz/Cargo.toml", b"[]") == msrv_lint.Compiled(0, 1)
     at = "--manifest-path fuzz/Cargo.toml"
     logged = planted.logged()
     assert f"cargo fetch --locked {at}" == logged[0]
@@ -667,7 +672,7 @@ def test_a_tree_whose_roots_cannot_be_named_is_red(
     """rust_workspaces.resolved said why: status 1, no workspace run.
 
     The pins are still read, since they do not need the roots; a run
-    whose pins also fail ends with mise's status.
+    whose pins also fail ends with mise's status and words.
     """
     planted.enter(monkeypatch, roots=None)
     status = msrv_lint.main([])
@@ -677,7 +682,8 @@ def test_a_tree_whose_roots_cannot_be_named_is_red(
     planted.log.write_text("")
     planted.env["PLANT_FAIL"] = "mise-rust"
     planted.enter(monkeypatch, roots=None)
-    assert msrv_lint.main([]) == MISE_FAILED
+    assert launcher.ended(lambda: msrv_lint.main([])) == MISE_FAILED
+    assert capfd.readouterr().err == f"{TASK}: {PINS} exited {MISE_FAILED}\n"
     assert planted.logged() == [PINS]
 
 
@@ -890,4 +896,4 @@ def test_a_line_is_flushed_before_any_command_writes(
 
 def test_no_root_is_green_with_nothing_compiled() -> None:
     """No workspace to run: status 0, no group."""
-    assert msrv_lint.every_root([], b"[]") == 0
+    assert msrv_lint.every_root([], b"[]") == msrv_lint.Compiled(0, 0)

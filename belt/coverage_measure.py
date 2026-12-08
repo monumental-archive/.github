@@ -158,28 +158,9 @@ LLVM_WHEN = "(installed with the toolchain, before tasks run — never mid-run)"
 REGEX_META = str.maketrans({c: f"\\{c}" for c in "[]\\.*^$+?(){}|"})
 NO_SOURCE = re.compile(r"No source for code: '([^']*)'")
 TS_FIGURE = re.compile(r"[0-9.]+")
-EXIT_RED = 1
 # `go tool cover -func`'s total line: `total: (statements) <percent>%`,
 # the percent its third word, as awk's `$3`.
 COVER_TOTAL = 2
-
-
-class RedError(Exception):
-    """The measurement stops; the reason is already printed.
-
-    `status` is the process's: 1 for a finding, a tool's own when the
-    tool failed.
-    """
-
-    def __init__(self, status: int = EXIT_RED) -> None:
-        """Carry the status the measurement ends with."""
-        super().__init__()
-        self.status = status
-
-
-def finding(message: str, *detail: str) -> None:
-    """Print one finding, the task's own subject."""
-    findings.finding("", message, detail)
 
 
 def say(line: str) -> None:
@@ -191,7 +172,8 @@ def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None
     """Run a tool, its output on stderr so stdout stays data.
 
     Raises:
-        RedError: the tool failed, with its status.
+        findings.RefusedError: the tool failed, its own words on stderr
+            above, with its status.
 
     """
     sys.stdout.flush()
@@ -202,7 +184,8 @@ def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None
         env=env,
     )
     if done.returncode != 0:
-        raise RedError(done.returncode)
+        msg = f"{' '.join(argv)} exited {done.returncode}"
+        raise findings.RefusedError(msg, status=done.returncode)
 
 
 def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> bytes:
@@ -213,12 +196,14 @@ def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> bytes:
         loader as bytes (#2478).
 
     Raises:
-        RedError: the tool failed, with its status.
+        findings.RefusedError: the tool failed, its own words on stderr
+            above, with its status.
 
     """
     done = subprocess.run(argv, stdout=subprocess.PIPE, env=env)
     if done.returncode != 0:
-        raise RedError(done.returncode)
+        msg = f"{' '.join(argv)} exited {done.returncode}"
+        raise findings.RefusedError(msg, status=done.returncode)
     return done.stdout
 
 
@@ -251,14 +236,13 @@ def test_task() -> bool:
         True when mise lists the task.
 
     Raises:
-        RedError: mise is missing or could not list the tree's tasks.
+        findings.RefusedError: mise is missing or could not list the tree's tasks.
 
     """
     try:
         return "test" in mise_tasks.tasks()
     except mise_tasks.MiseUnanswerableError as err:
-        finding(str(err))
-        raise RedError from err
+        raise findings.RefusedError(str(err)) from err
 
 
 def number(value: object) -> str:
@@ -296,14 +280,14 @@ def report_document(source: bytes, name: str) -> object:
         The document.
 
     Raises:
-        RedError: it does not decode, said with the loader's reason.
+        findings.RefusedError: it does not decode, said with the loader's reason.
 
     """
     try:
         return decoded.load_json(source)
     except decoded.UndecodableError as err:
-        finding(f"{name} could not be read: {err}")
-        raise RedError from err
+        msg = f"{name} could not be read: {err}"
+        raise findings.RefusedError(msg) from err
 
 
 def json_file(path: Path, name: str) -> object:
@@ -426,13 +410,12 @@ def pgrx_surface() -> Surface:
     launcher (#2444).
 
     Raises:
-        RedError: cargo is missing, or its workspace_root or
+        findings.RefusedError: cargo is missing, or its workspace_root or
             target_directory is not a string, named by the reader (#1676).
 
     """
     if shutil.which("cargo") is None:
-        finding(rust_task.NO_CARGO)
-        raise RedError
+        raise findings.RefusedError(rust_task.NO_CARGO)
     document = cargo_workspace.workspace()
     crates = gate_surface.surface(document)
     try:
@@ -445,8 +428,7 @@ def pgrx_surface() -> Surface:
             ),
         )
     except decoded.UndecodableError as err:
-        finding(str(err))
-        raise RedError from err
+        raise findings.RefusedError(str(err)) from err
     majors: set[int] = set()
     for crate in crates:
         if crate.kind != "pgrx":
@@ -469,26 +451,32 @@ def llvm_tools(toolchain: str | None) -> None:
     remedy, never installs it.
 
     Raises:
-        RedError: the component is missing.
+        findings.RefusedError: the component is missing.
 
     """
     if rust_task.has(rust_task.installed_components(toolchain), "llvm-tools"):
         return
     if toolchain is None:
-        finding(
-            "llvm-tools component missing — declare it with the",
-            'rust pin in mise.toml: rust = { version = "1.xx.x", components ='
-            ' "llvm-tools" }',
-            LLVM_WHEN,
+        msg = "llvm-tools component missing — declare it with the"
+        raise findings.RefusedError(
+            msg,
+            [
+                (
+                    'rust pin in mise.toml: rust = { version = "1.xx.x", components ='
+                    ' "llvm-tools" }'
+                ),
+                LLVM_WHEN,
+            ],
         )
-        raise RedError
-    finding(
-        f"llvm-tools component missing on {toolchain} — declare it with",
-        "the nightly's pin in mise.toml:",
-        f'  {{ version = "{toolchain}", components = "rust-src,llvm-tools" }}',
-        LLVM_WHEN,
+    msg = f"llvm-tools component missing on {toolchain} — declare it with"
+    raise findings.RefusedError(
+        msg,
+        [
+            "the nightly's pin in mise.toml:",
+            f'  {{ version = "{toolchain}", components = "rust-src,llvm-tools" }}',
+            LLVM_WHEN,
+        ],
     )
-    raise RedError
 
 
 def rust_surface(toolchain: str | None = None) -> Surface:
@@ -509,23 +497,33 @@ def rust_surface(toolchain: str | None = None) -> Surface:
         The pgrx surface, whose extensions the legs leave out.
 
     Raises:
-        RedError: COVERAGE_EXCLUDE is set, llvm-tools is missing, or the
+        findings.RefusedError: COVERAGE_EXCLUDE is set, llvm-tools is missing, or the
             surface could not be derived.
 
     """
     exclude = os.environ.get("COVERAGE_EXCLUDE")
     if exclude:
-        finding(
-            f"COVERAGE_EXCLUDE is set ({exclude}) — it is removed (#1653):",
-            "the rust leg measures what the test task's own command builds, so"
-            " the command",
-            "says what it leaves out (cargo test --workspace --exclude <member>);"
-            " delete",
-            "the variable from mise.toml's [env] (a pgrx extension needs no line:"
-            " test:pgrx",
-            "measures it)",
+        msg = f"COVERAGE_EXCLUDE is set ({exclude}) — it is removed (#1653):"
+        raise findings.RefusedError(
+            msg,
+            [
+                (
+                    "the rust leg measures what the test task's own command builds, so"
+                    " the command"
+                ),
+                (
+                    "says what it leaves out (cargo test --workspace --exclude"
+                    " <member>);"
+                    " delete"
+                ),
+                (
+                    "the variable from mise.toml's [env] (a pgrx extension needs no"
+                    " line:"
+                    " test:pgrx"
+                ),
+                "measures it)",
+            ],
         )
-        raise RedError
     llvm_tools(toolchain)
     return pgrx_surface()
 
@@ -635,22 +633,22 @@ def go_leg(leg: Leg) -> list[str]:
         The leg's line.
 
     Raises:
-        RedError: go is missing, the run measured no Go, a tool failed,
+        findings.RefusedError: go is missing, the run measured no Go, a tool failed,
             or the profile held no total.
 
     """
     if shutil.which("go") is None:
-        finding("go.mod present but go missing — pin go in mise.toml")
-        raise RedError
+        msg = "go.mod present but go missing — pin go in mise.toml"
+        raise findings.RefusedError(msg)
     profile = leg.out / "coverage.txt"
     if test_task():
         counters = None if leg.run is None else leg.run / "go"
         if counters is None or not any(counters.glob("covcounters.*")):
-            finding(
-                "the test task ran no measured Go — its test command runs",
-                f"through {MEASURED_START} measured (#1651), or {NO_TEST}",
+            msg = "the test task ran no measured Go — its test command runs"
+            raise findings.RefusedError(
+                msg,
+                [f"through {MEASURED_START} measured (#1651), or {NO_TEST}"],
             )
-            raise RedError
         to_stderr([
             "go",
             "tool",
@@ -682,8 +680,8 @@ def go_leg(leg: Leg) -> list[str]:
         if len(words) > COVER_TOTAL and words[0].startswith("total:")
     ]
     if not totals or not totals[0]:
-        finding("could not read a total from the Go profile — a", READS_NOTHING)
-        raise RedError
+        msg = "could not read a total from the Go profile — a"
+        raise findings.RefusedError(msg, [READS_NOTHING])
     return [f"go {totals[0]}"]
 
 
@@ -768,7 +766,7 @@ def rust_leg(leg: Leg) -> list[str]:
         The leg's line.
 
     Raises:
-        RedError: the surface or environment could not be derived, the
+        findings.RefusedError: the surface or environment could not be derived, the
             run measured no Rust, the report failed or held no total.
 
     """
@@ -780,18 +778,18 @@ def rust_leg(leg: Leg) -> list[str]:
     elif rust.export is not None:
         to_stderr(rust.report(lcov), rust.env)
     else:
-        finding(
-            "the test task ran no measured Rust — its test command runs",
-            f"through {MEASURED_START} measured (#1653), or {NO_TEST}",
+        msg = "the test task ran no measured Rust — its test command runs"
+        raise findings.RefusedError(
+            msg,
+            [f"through {MEASURED_START} measured (#1653), or {NO_TEST}"],
         )
-        raise RedError
     # The number is read out of lcov.info, the report Codecov receives
     # (#1528): one run is both the floor's measurement and the badge's
     # upload.
     pct = lcov_percent(lcov)
     if not pct:
-        finding("could not read a total from the Rust report — a", READS_NOTHING)
-        raise RedError
+        msg = "could not read a total from the Rust report — a"
+        raise findings.RefusedError(msg, [READS_NOTHING])
     # The legs the gate holds elsewhere, named so a reader of this run
     # sees the extension is measured, not missing.
     for major in rust.surface.majors:
@@ -808,19 +806,15 @@ def pgrx_leg() -> list[str]:
     Returns:
         The `pgrx-pgNN <percent>` lines.
 
-    Raises:
-        RedError: the measurement failed, with its status.
+    A refusal of the measurement ends the command at the launcher,
+    with its status.
 
     """
     with (
         coverage_run.overriding({"ORG_PGRX_MAJOR": ""}),
         contextlib.redirect_stdout(sys.stderr),
     ):
-        try:
-            return pgrx_test.measure(dict(os.environ))
-        except findings.RefusedError as refused:
-            refused.write()
-            raise RedError(refused.status) from refused
+        return pgrx_test.measure(dict(os.environ))
 
 
 def rust_branches_leg() -> list[str]:
@@ -842,31 +836,43 @@ def rust_branches_leg() -> list[str]:
         The leg's line.
 
     Raises:
-        RedError: the nightly is not declared or not installed, the
+        findings.RefusedError: the nightly is not declared or not installed, the
             surface could not be derived, cargo failed, or the report
             counted no branches.
 
     """
     toolchain = os.environ.get("FUZZ_TOOLCHAIN")
     if not toolchain:
-        finding(
-            "FUZZ_TOOLCHAIN is not declared — Rust branch coverage needs a nightly",
-            "(cargo llvm-cov --branch passes -Z flags stable refuses). Declare the"
-            " dated",
-            "nightly in this repo's mise.toml, both toolchains under one rust pin:",
-            '  rust = ["1.xx.x", { version = "nightly-YYYY-MM-DD", components ='
-            ' "rust-src,llvm-tools" }]',
-            '  [env] FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"',
+        msg = "FUZZ_TOOLCHAIN is not declared — Rust branch coverage needs a nightly"
+        raise findings.RefusedError(
+            msg,
+            [
+                (
+                    "(cargo llvm-cov --branch passes -Z flags stable refuses)."
+                    " Declare the"
+                    " dated"
+                ),
+                "nightly in this repo's mise.toml, both toolchains under one rust pin:",
+                (
+                    '  rust = ["1.xx.x", { version = "nightly-YYYY-MM-DD", components ='
+                    ' "rust-src,llvm-tools" }]'
+                ),
+                '  [env] FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"',
+            ],
         )
-        raise RedError
     installed = quiet(["rustup", "toolchain", "list"]).splitlines()
     if not any(line.startswith(toolchain) for line in installed):
-        finding(
-            f"FUZZ_TOOLCHAIN='{toolchain}' is declared but not installed",
-            "it rides the rust pin in mise.toml so it installs before tasks run,"
-            " never mid-run",
+        msg = f"FUZZ_TOOLCHAIN='{toolchain}' is declared but not installed"
+        raise findings.RefusedError(
+            msg,
+            [
+                (
+                    "it rides the rust pin in mise.toml so it installs before tasks"
+                    " run,"
+                    " never mid-run"
+                )
+            ],
         )
-        raise RedError
     surface = rust_surface(toolchain)
     nightly = os.environ | {"RUSTUP_TOOLCHAIN": toolchain}
     try:
@@ -874,13 +880,10 @@ def rust_branches_leg() -> list[str]:
             gate_cache_key.rustc_verbose(nightly)
         )
     except (OSError, ValueError) as err:
-        finding(str(err))
-        raise RedError from err
+        raise findings.RefusedError(str(err)) from err
     if not surface.target_directory:
-        finding(
-            "cargo metadata named no target_directory — nowhere to measure Rust into"
-        )
-        raise RedError
+        msg = "cargo metadata named no target_directory — nowhere to measure Rust into"
+        raise findings.RefusedError(msg)
     excludes = [word for name in surface.names for word in ("--exclude", name)]
     target = f"{surface.target_directory}/llvm-cov-target-{compiler}"
     report = read(
@@ -905,11 +908,11 @@ def rust_branches_leg() -> list[str]:
     # without --branch), so a zero count is the shape of a run that
     # measured no branches rather than one that covered none.
     if not count or not pct or count == "0":
-        finding(
-            f"the Rust report counted no branches (count '{count or 'absent'}') — a",
-            READS_NOTHING,
+        msg = f"the Rust report counted no branches (count '{count or 'absent'}') — a"
+        raise findings.RefusedError(
+            msg,
+            [READS_NOTHING],
         )
-        raise RedError
     return [f"rust-branches {pct}"]
 
 
@@ -924,14 +927,12 @@ def py_report(python: str, *args: str) -> None:
     loses a file would hold a floor over less than it says.
 
     Raises:
-        RedError: coverage failed; named when it named the file.
+        findings.RefusedError: coverage failed; named when it named the file.
 
     """
+    argv = [python, "-m", "coverage", *args]
     done = subprocess.run(
-        [python, "-m", "coverage", *args],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
+        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
     )
     out = done.stdout.removesuffix("\n")
     if done.returncode == 0:
@@ -943,14 +944,20 @@ def py_report(python: str, *args: str) -> None:
     )
     if missing is None:
         say(out)
-        raise RedError
-    finding(
-        f"coverage recorded '{missing}', which no file in the tree matches —",
-        "a test ran a Python child under measurement from a directory other than the",
-        "repository root, and its files were recorded relative to that directory;",
-        "start the child from the repository root",
+        msg = f"{' '.join(argv)} exited {done.returncode}"
+        raise findings.RefusedError(msg)
+    msg = f"coverage recorded '{missing}', which no file in the tree matches —"
+    raise findings.RefusedError(
+        msg,
+        [
+            (
+                "a test ran a Python child under measurement from a directory other"
+                " than the"
+            ),
+            "repository root, and its files were recorded relative to that directory;",
+            "start the child from the repository root",
+        ],
     )
-    raise RedError
 
 
 def python_leg(leg: Leg) -> list[str]:
@@ -968,7 +975,8 @@ def python_leg(leg: Leg) -> list[str]:
         the floor's record decides whether that is red (#1666).
 
     Raises:
-        RedError: the environment cannot be built, or coverage could not read
+        findings.RefusedError: the environment cannot be built, or coverage
+            could not read
             a total.
 
     """
@@ -993,12 +1001,12 @@ def python_leg(leg: Leg) -> list[str]:
     # --keep: the run's data stays for any other reader in the same run.
     try:
         to_stderr([python, "-m", "coverage", "combine", "--keep", rc, "--quiet"])
-    except RedError as err:
-        finding(
-            "the test task ran no measured Python — a measurement",
-            "that reads nothing must not become a floor",
-        )
-        raise RedError from err
+    except findings.RefusedError as err:
+        msg = "the test task ran no measured Python — a measurement"
+        raise findings.RefusedError(
+            msg,
+            ["that reads nothing must not become a floor"],
+        ) from err
     summary = leg.out / "coverage.json"  # pragma: no mutate -- only coverage reads it
     py_report(python, "json", rc, "--quiet", "-o", str(summary))
     totals = at(json_file(summary, "the Python report"), "totals")
@@ -1006,8 +1014,8 @@ def python_leg(leg: Leg) -> list[str]:
     lines = number(at(totals, "percent_statements_covered"))
     branches = number(at(totals, "percent_branches_covered"))
     if not lines or not branches:
-        finding("could not read a total from the Python report — a", READS_NOTHING)
-        raise RedError
+        msg = "could not read a total from the Python report — a"
+        raise findings.RefusedError(msg, [READS_NOTHING])
     # The report Codecov receives is rendered from this measurement's own
     # data, so the badge and the floor read one run (#707's law).
     py_report(python, "xml", rc, "--quiet", "-o", str(leg.out / "coverage.xml"))
@@ -1028,25 +1036,28 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
         and the floor's record decides whether that is red (#1666).
 
     Raises:
-        RedError: no provider or both, or the report held no total or no
+        findings.RefusedError: no provider or both, or the report held no total or no
             lcov.info.
 
     """
     provider = runner.removeprefix("vitest ")
     if provider == "none":
-        finding(
-            "vitest runs the suite but the lockfile pins no coverage provider —",
-            "add @vitest/coverage-v8 to devDependencies at vitest's own version",
-            "(the belt pins no provider: the repository's lockfile owns it, #1357)",
+        msg = "vitest runs the suite but the lockfile pins no coverage provider —"
+        raise findings.RefusedError(
+            msg,
+            [
+                "add @vitest/coverage-v8 to devDependencies at vitest's own version",
+                "(the belt pins no provider: the repository's lockfile owns it, #1357)",
+            ],
         )
-        raise RedError
     if provider == "both":
-        finding(
-            "the lockfile pins both @vitest/coverage-v8 and"
-            " @vitest/coverage-istanbul —",
-            "the leg does not choose between them; keep the one the suite uses",
+        msg = (
+            "the lockfile pins both @vitest/coverage-v8 and @vitest/coverage-istanbul —"
         )
-        raise RedError
+        raise findings.RefusedError(
+            msg,
+            ["the leg does not choose between them; keep the one the suite uses"],
+        )
     ts_dir = None if leg.run is None else leg.run / "typescript"
     found = sorted(
         task
@@ -1064,20 +1075,22 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
     # `measured` makes a task's directory only for a vitest run: one
     # with no summary beside one with a summary is a task that left no
     # report, and the figure would be the others' alone.
-    silent = [task for task in found if task not in tasks]
-    for task in silent:
-        finding(
-            f"the vitest task directory {task} left no coverage-summary.json —",
-            "every vitest task's report is the figure's, so one missing is red",
-        )
+    silent = [str(task) for task in found if task not in tasks]
     if silent:
-        raise RedError
-    if any(not (task / "lcov.info").is_file() for task in tasks):
-        finding(
-            "the vitest run wrote a summary and no lcov.info — the",
-            "upload is the measured run's own report",
+        msg = "the vitest task directories below left no coverage-summary.json —"
+        raise findings.RefusedError(
+            msg,
+            [
+                *silent,
+                "every vitest task's report is the figure's, so one missing is red",
+            ],
         )
-        raise RedError
+    if any(not (task / "lcov.info").is_file() for task in tasks):
+        msg = "the vitest run wrote a summary and no lcov.info — the"
+        raise findings.RefusedError(
+            msg,
+            ["upload is the measured run's own report"],
+        )
     # The upload is this run's own lcov (#707's law), under a name of its
     # own: lcov.info is the Rust leg's. One task's figure is its vitest's
     # own; several tasks' (#2407) are their reports merged, totalled as
@@ -1094,8 +1107,8 @@ def typescript_leg(leg: Leg, runner: str) -> list[str]:
     branches = number(at(summary, "total", "branches", "pct"))
     # A total over nothing reads "Unknown", not a number.
     if not TS_FIGURE.fullmatch(lines) or not TS_FIGURE.fullmatch(branches):
-        finding("could not read a total from the vitest report — a", READS_NOTHING)
-        raise RedError
+        msg = "could not read a total from the vitest report — a"
+        raise findings.RefusedError(msg, [READS_NOTHING])
     return [f"typescript {lines}", f"typescript-branches {branches}"]
 
 
@@ -1107,15 +1120,10 @@ def plpgsql_leg(label: str, reports: Path) -> list[str]:
     Returns:
         Its leg lines.
 
-    Raises:
-        RedError: it refused.
+    Its refusal ends the command at the launcher.
 
     """
-    try:
-        return plpgsql_coverage.leg_lines(label, str(reports))
-    except findings.RefusedError as refused:
-        refused.write()
-        raise RedError(refused.status) from refused
+    return plpgsql_coverage.leg_lines(label, str(reports))
 
 
 def measure(leg: Leg) -> list[str]:
@@ -1177,7 +1185,7 @@ def upload(leg: Leg) -> list[str]:
         The leg lines, then `<label>: upload <paths>` (or `upload none`).
 
     Raises:
-        RedError: nothing was measured, or nothing written.
+        findings.RefusedError: nothing was measured, or nothing written.
 
     """
     label, out = leg.label, leg.out
@@ -1197,8 +1205,8 @@ def upload(leg: Leg) -> list[str]:
             "",
             frozenset({coverage_floor.GATE_JOB}),
         )
-        finding("no leg was measured — a check that reads nothing must not pass")
-        raise RedError
+        msg = "no leg was measured — a check that reads nothing must not pass"
+        raise findings.RefusedError(msg)
     # The leg lines themselves, beside the reports (#1622): the gate keeps
     # them for the release job, which derives the floor from this
     # measurement instead of measuring the same commit again.
@@ -1221,8 +1229,8 @@ def upload(leg: Leg) -> list[str]:
             ),
         ]
     if not files:
-        finding("the legs measured wrote no report — nothing for the badge to upload")
-        raise RedError
+        msg = "the legs measured wrote no report — nothing for the badge to upload"
+        raise findings.RefusedError(msg)
     return [*measured, f"{label}: upload {','.join(files)}"]
 
 
@@ -1271,19 +1279,12 @@ def lines(label: str, selector: str) -> list[str]:
     Returns:
         The selector's lines.
 
-    Raises:
-        RedError: the measurement stopped, its reason printed: a
-            refusal is written here, under the label.
+    A refusal is raised inside the naming, so it is written under the
+    label wherever it is written (#1934, #2690).
 
     """
     with task_named(label):
-        try:
-            return selected(label, selector)
-        except findings.RefusedError as refused:
-            # Written under the label, which names the task only inside
-            # this naming (#1934, #2675).
-            refused.write()
-            raise RedError(refused.status) from refused
+        return selected(label, selector)
 
 
 class Args(argparse.Namespace):
@@ -1297,7 +1298,8 @@ def main(argv: list[str]) -> int:
     """Measure the selected legs and print their lines.
 
     Returns:
-        0; 1 on a finding; a tool's own status when it failed.
+        0. A refusal ends the command at the launcher: 1, or a tool's
+        own status when it failed.
 
     """
     parser = argparse.ArgumentParser(
@@ -1311,10 +1313,6 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    try:
-        measured = lines(args.label, args.selector)
-    except RedError as err:
-        return err.status
-    for line in measured:
+    for line in lines(args.label, args.selector):
         print(line)
     return 0

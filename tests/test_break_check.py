@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import break_check, cargo_workspace, decoded, workflow_yaml
+from belt import break_check, decoded, findings, workflow_yaml
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -633,9 +633,12 @@ def test_a_head_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
     planted.crates([package("core")], [package("core")])
     planted.git("rm", "-q", "metadata.json")
     planted.git("commit", "-q", "--amend", "--no-edit")
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         planted.run_check()
-    assert failed.value.status == 1
+    assert (str(failed.value), failed.value.status) == (
+        f"{support.METADATA} exited 1",
+        1,
+    )
     assert not planted.capfd.readouterr().out
     assert_lines(measurements(planted.log.read_text().splitlines()), [])
 
@@ -645,9 +648,12 @@ def test_a_base_cargo_cannot_read_raises_its_status(planted: Planted) -> None:
     planted.merge(
         {"Cargo.toml": "[workspace]\n"}, {"metadata.json": metadata(package("core"))}
     )
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         planted.run_check()
-    assert failed.value.status == 1
+    assert (str(failed.value), failed.value.status) == (
+        f"{support.METADATA} exited 1",
+        1,
+    )
     assert not planted.capfd.readouterr().out
     assert_lines(measurements(planted.log.read_text().splitlines()), [])
 

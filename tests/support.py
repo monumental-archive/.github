@@ -176,6 +176,10 @@ CARGO_FAILED = 101  # cargo's, for a build, check or lint that failed
 NOT_FOUND = 127  # the shell's, for a command it could not find
 GIT_FATAL = 128  # git's, for a fatal error
 
+# cargo's account of the workspace as belt/cargo_workspace.py asks for
+# it: a failed read is refused as `<this> <where> exited <status>`.
+METADATA = "cargo metadata --no-deps --format-version 1 --locked"
+
 # A belt command as a call site names it (#2177): the launcher's
 # directory, then the command,
 # `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt"

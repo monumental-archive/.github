@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import coverage_floor, coverage_measure
+from belt import coverage_floor, coverage_measure, findings, launcher
 from belt.release import coverage_figures as figures
 from belt.release import derive_coverage_floor
 from belt.testing.typed_pytest import fixture
@@ -88,24 +88,26 @@ def measure(label: str, selector: str = "all") -> list[str]:
         The selector's lines.
 
     Raises:
-        coverage_measure.RedError: the row's refusal, with its status.
+        findings.RefusedError: the row's refusal, in its words and with
+            its status.
 
     """
     if label != derive_coverage_floor.LABEL:
-        print(f"coverage-measure asked as {label}", file=sys.stderr)
-        raise coverage_measure.RedError(ASKED_AS_ANOTHER)
+        msg = f"coverage-measure asked as {label}"
+        raise findings.RefusedError(msg, status=ASKED_AS_ANOTHER)
     if selector == "pgrx-majors":
         if os.environ.get("STUB_MAJORS_FAIL"):
-            raise coverage_measure.RedError(MAJORS_FAILED)
+            msg = "the stub majors listing failed"
+            raise findings.RefusedError(msg, status=MAJORS_FAILED)
         return os.environ.get("STUB_MAJORS", "").split()
     if selector != "pgrx":
-        print("coverage-measure measured outside mise: no run to read", file=sys.stderr)
-        raise coverage_measure.RedError(OUTSIDE_MISE)
+        msg = "coverage-measure measured outside mise: no run to read"
+        raise findings.RefusedError(msg, status=OUTSIDE_MISE)
     with (Path(os.environ["STUB_DIR"]) / "measured.log").open("a") as log:
         log.write("pgrx\n")
     if os.environ.get("STUB_NO_MEASURE"):
-        print("the stub measurement (pgrx) was called", file=sys.stderr)
-        raise coverage_measure.RedError(MEASURED_WHEN_FORBIDDEN)
+        msg = "the stub measurement (pgrx) was called"
+        raise findings.RefusedError(msg, status=MEASURED_WHEN_FORBIDDEN)
     return os.environ["STUB_PGRX_LEGS"].splitlines()
 
 
@@ -245,7 +247,7 @@ class Derive:
             self.monkeypatch.delenv("STUB_NO_MEASURE", raising=False)
         else:
             self.monkeypatch.setenv("STUB_NO_MEASURE", "1")
-        status = derive_coverage_floor.main([])
+        status = launcher.ended(lambda: derive_coverage_floor.main([]))
         return (status, *self.capfd.readouterr())
 
     def measured(self) -> list[str]:
@@ -442,6 +444,9 @@ def test_a_failed_majors_listing_is_the_steps_status(
     monkeypatch.setenv("STUB_MAJORS_FAIL", "1")
     status, _, err = derive_state.derive(measure=False)
     assert status == MAJORS_FAILED, err
+    assert err.endswith(
+        f"{derive_coverage_floor.LABEL}: the stub majors listing failed\n"
+    ), err
     assert derive_state.emitted() is None
 
 

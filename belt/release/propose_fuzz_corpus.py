@@ -49,7 +49,7 @@ from pathlib import Path
 
 from belt import decoded, findings, fuzz_search
 from belt.release import forge
-from belt.release.release_pr import FailedError, run, unset
+from belt.release.release_pr import run, unset
 
 BRANCH = "fuzz-corpus"
 TITLE = "test(fuzz): add inputs that reach new code"
@@ -281,7 +281,7 @@ def propose(candidates: Path, files: list[str]) -> None:
     A refused forge call is forge.RefusedError, carrying its words.
 
     Raises:
-        FailedError: a pull-request call failed; gh said why.
+        findings.RefusedError: a pull-request call failed; gh said why.
 
     """
     repo = forge.repository()
@@ -335,7 +335,7 @@ def propose(candidates: Path, files: list[str]) -> None:
         default = os.environ["DEFAULT_BRANCH"]
         call = ("create", "--repo", repo, "--head", BRANCH, "--base", default)
         done = "opened the fuzz corpus PR"
-    if forge.gh(
+    status = forge.gh(
         "pr",
         *call,
         "--title",
@@ -343,8 +343,10 @@ def propose(candidates: Path, files: list[str]) -> None:
         "--body",
         words,
         capture=False,  # pragma: no mutate -- None leaves gh's output uncaptured as False does
-    ).returncode:
-        raise FailedError
+    ).returncode
+    if status:
+        msg = f"gh pr {call[0]} exited {status}"
+        raise findings.RefusedError(msg)
     print(done)
 
 
@@ -391,14 +393,11 @@ def propose_mode() -> int:
     A refused artifact or forge call ends the command at the launcher.
 
     Returns:
-        1 when a pull-request call fails, else 0.
+        0.
 
     """
     candidates = Path(os.environ["CANDIDATES"])
-    try:
-        propose(candidates, check(candidates))
-    except FailedError:
-        return 1
+    propose(candidates, check(candidates))
     return 0
 
 

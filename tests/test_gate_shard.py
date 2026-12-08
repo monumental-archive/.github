@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_measure, decoded, gate_shard, shard
+from belt import coverage_measure, decoded, findings, gate_shard, launcher, shard
 from belt.testing.typed_pytest import fixture
 from belt.tracked import tracked
 from tests import support
@@ -1641,6 +1641,33 @@ def test_a_measured_rust_row_exports_its_profiles(
     assert gate.calls() == ["1/1|run test:ts", "|env --json"]
     assert seen == [(["test:ts", "rust-export"], str(gate.bin / "run"), "set")]
     assert "PLANT_MISE_ENV" not in os.environ
+
+
+def test_a_refused_export_is_written_under_the_rows_task(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Outside mise, the export's refusal names the row's task (#2690).
+
+    It is raised inside the measurement's naming and written after it,
+    at the launcher.
+    """
+    measure = coverage_measure.main
+    plant_export(gate, track)
+    gate.monkeypatch.setattr(coverage_measure, "main", measure)
+    gate.monkeypatch.delenv("MISE_TASK_NAME", raising=False)
+
+    def refusing(label: str, selector: str) -> list[str]:
+        assert (label, selector) == ("test:ts", "rust-export")
+        msg = "planted export refusal"
+        raise findings.RefusedError(msg)
+
+    gate.monkeypatch.setattr(coverage_measure, "selected", refusing)
+    capfd.readouterr()
+    status = launcher.ended(
+        lambda: gate_shard.main(["run", "test", "test:ts", "1", "1"])
+    )
+    assert status == 1
+    assert capfd.readouterr().err.endswith("test:ts: planted export refusal\n")
 
 
 def test_a_failed_export_is_the_rows_status(gate: Gate, track: support.Track) -> None:

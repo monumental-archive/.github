@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, launcher
 from belt.release import security_release
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -295,7 +295,7 @@ class Repo:
         self.monkeypatch.setattr(security_release, "ROOT", self.canon)
         self.monkeypatch.chdir(self.tree)
         self.capfd.readouterr()
-        status = security_release.main([])
+        status = launcher.ended(lambda: security_release.main([]))
         out, err = self.capfd.readouterr()
         return status, out, err
 

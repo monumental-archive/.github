@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import cargo_workspace, workflow_yaml
+from belt import findings, workflow_yaml
 from belt.release import wasm_inventory_plan
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -224,9 +224,15 @@ def test_cargos_status_is_the_steps(
 ) -> None:
     """A failing cargo ends the step with its own status and words."""
     work = lay([], mode="fail")
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         wasm_inventory_plan.main([])
-    assert failed.value.status == CARGO_FAILED
+    assert (str(failed.value), failed.value.status) == (
+        (
+            f"{support.METADATA} --manifest-path crates/edtf-wasm/Cargo.toml"
+            f" exited {CARGO_FAILED}"
+        ),
+        CARGO_FAILED,
+    )
     assert capfd.readouterr() == ("", "error: failed to parse manifest\n")
     assert not (work / "plan").exists()
 

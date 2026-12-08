@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_drafts
+from belt import audit_drafts, findings, launcher
 from belt.release import forge
 from belt.testing.typed_pytest import fixture
 
@@ -173,7 +173,7 @@ class Walk:
             The status, stdout and stderr.
 
         """
-        status = audit_drafts.main([])
+        status = launcher.ended(lambda: audit_drafts.main([]))
         out, err = self.capfd.readouterr()
         return status, out, err
 
@@ -331,6 +331,7 @@ def test_an_unreadable_org_is_no_population(walk: Walk) -> None:
     assert err.endswith(
         f"{TASK}: could not enumerate the org's repositories — no population,"
         " no audit\n"
+        f"  gh api orgs/{OWNER}/repos --paginate --slurp exited 1\n"
     )
 
 
@@ -353,6 +354,7 @@ def test_an_unreadable_repository_is_never_clean(walk: Walk) -> None:
     assert not out
     assert err.endswith(
         f"{TASK}: could not list edtf's releases — unreadable is never clean\n"
+        f"  gh api repos/{OWNER}/edtf/releases --paginate --slurp exited 1\n"
     )
 
 
@@ -368,12 +370,14 @@ def test_an_unreadable_repository_does_not_hide_the_others(walk: Walk) -> None:
     assert status == 1
     assert not out
     lines = [line for line in err.splitlines() if line != "HTTP 502"]
-    assert lines[:3] == [
+    assert lines[:5] == [
         f"{TASK}: could not list edtf's releases — unreadable is never clean",
+        f"  gh api repos/{OWNER}/edtf/releases --paginate --slurp exited 1",
         f"{TASK}: could not list stele's releases — unreadable is never clean",
+        f"  gh api repos/{OWNER}/stele/releases --paginate --slurp exited 1",
         f"{TASK}: 4 repo(s) walked, 1 draft(s) that explain nothing:",
     ], err
-    assert lines[3] == "  canon@v1.24.0 — draft for 3d, no draft-record", err
+    assert lines[5] == "  canon@v1.24.0 — draft for 3d, no draft-record", err
 
 
 def test_a_release_the_walk_cannot_read_is_never_clean(walk: Walk) -> None:
@@ -504,20 +508,25 @@ def test_a_listing_is_read_whole_every_page(monkeypatch: pytest.MonkeyPatch) -> 
 @pytest.mark.parametrize(
     ("status", "stdout", "cause"),
     [
-        pytest.param(1, b"", None, id="the call failed"),
+        pytest.param(
+            1,
+            b"",
+            f"gh api {ENDPOINT} --paginate --slurp exited 1",
+            id="the call failed",
+        ),
         pytest.param(0, b"{}", f"{ENDPOINT} is not a list", id="not a list"),
         pytest.param(0, b"[1]", f"{ENDPOINT} is not a list", id="a page not a list"),
         pytest.param(0, b"[[1]]", f"{ENDPOINT} is not an object", id="an item"),
     ],
 )
 def test_an_unreadable_listing_is_blind_naming_it(
-    monkeypatch: pytest.MonkeyPatch, status: int, stdout: bytes, cause: str | None
+    monkeypatch: pytest.MonkeyPatch, status: int, stdout: bytes, cause: str
 ) -> None:
     """A reader's refusal names the endpoint in its own words."""
     answer(monkeypatch, status, stdout)
-    with pytest.raises(audit_drafts.BlindError) as blind:
+    with pytest.raises(findings.RefusedError) as blind:
         audit_drafts.listed(ENDPOINT)
-    assert blind.value.reason == cause
+    assert (str(blind.value), blind.value.status) == (cause, 1)
 
 
 @pytest.mark.parametrize(
@@ -542,9 +551,9 @@ def test_a_release_of_the_wrong_shape_is_blind_naming_the_endpoint(
         return [item]
 
     monkeypatch.setattr(audit_drafts, "listed", listed)
-    with pytest.raises(audit_drafts.BlindError) as blind:
+    with pytest.raises(findings.RefusedError) as blind:
         audit_drafts.releases("example/canon")
-    assert blind.value.reason == f"{ENDPOINT} is not a string"
+    assert str(blind.value) == f"{ENDPOINT} is not a string"
 
 
 def test_the_probe_asks_for_a_marked_draft_by_name(
@@ -593,29 +602,34 @@ def test_the_probe_asks_for_a_marked_draft_by_name(
 
 
 @pytest.mark.parametrize(
-    "faults",
+    ("fault", "said"),
     [
-        pytest.param(("probe-refused",), id="not made"),
-        pytest.param(("blind",), id="not seen"),
-        pytest.param(("delete-refused",), id="not deleted"),
+        pytest.param(
+            "probe-refused",
+            "draft visibility is unproven, so no listing is believed and no count"
+            " is reported. A number from a blind token is worse than no number.",
+            id="not made",
+        ),
+        pytest.param("blind", "this token cannot see draft releases.", id="not seen"),
+        pytest.param(
+            "delete-refused", "could not delete the visibility probe", id="not deleted"
+        ),
     ],
 )
-def test_a_failed_probe_is_blind_with_its_finding_written(
-    walk: Walk, faults: tuple[str, ...]
+def test_a_failed_probe_is_refused_in_its_words(
+    walk: Walk, fault: str, said: str
 ) -> None:
-    """Each way the probe fails raises with no reason left to say."""
-    for fault in faults:
-        walk.switch(fault)
-    with pytest.raises(audit_drafts.BlindError) as blind:
+    """Each way the probe fails raises a refusal carrying its finding (#2690)."""
+    walk.switch(fault)
+    with pytest.raises(findings.RefusedError) as blind:
         audit_drafts.probe(PROBE_REPO, "s")
-    assert blind.value.said() == []
+    assert (str(blind.value), blind.value.status) == (said, 1)
 
 
 def test_a_blind_token_says_all_of_it(walk: Walk) -> None:
     """The whole finding a filtered listing earns, word for word."""
     walk.switch("blind")
-    with pytest.raises(audit_drafts.BlindError):
-        audit_drafts.probe(PROBE_REPO, "s")
+    assert launcher.ended(lambda: audit_drafts.probe(PROBE_REPO, "s")) == 1
     _out, err = walk.capfd.readouterr()
     tag = f"audit-visibility-probe-s-{os.getpid()}"
     assert err.splitlines() == [
@@ -648,8 +662,7 @@ def test_only_the_probe_itself_is_a_sighting(
     """
     walk.switch("blind")
     walk.releases("canon", listing)
-    with pytest.raises(audit_drafts.BlindError):
-        audit_drafts.probe(PROBE_REPO, "s")
+    assert launcher.ended(lambda: audit_drafts.probe(PROBE_REPO, "s")) == 1
     _out, err = walk.capfd.readouterr()
     blind = f"{TASK}: this token cannot see draft releases."
     assert blind in err.splitlines(), err
@@ -663,47 +676,53 @@ def test_a_blind_listing_is_asked_three_times_two_pauses_between(
     monkeypatch.setattr(audit_drafts, "PAUSE", 0.5)
     monkeypatch.setattr(audit_drafts, "time", SimpleNamespace(sleep=pauses.append))
     walk.switch("blind")
-    with pytest.raises(audit_drafts.BlindError):
+    with pytest.raises(findings.RefusedError):
         audit_drafts.probe(PROBE_REPO, "s")
     assert pauses == [0.5, 0.5]
 
 
-ENUMERATE = (
-    f"{TASK}: could not enumerate the org's repositories — no population, no audit"
-)
+ENUMERATE = "could not enumerate the org's repositories — no population, no audit"
 
 
 @pytest.mark.parametrize(
     ("repos", "said"),
     [
-        pytest.param(None, [ENUMERATE], id="unreadable"),
+        pytest.param(
+            None,
+            (
+                ENUMERATE,
+                (f"gh api orgs/{OWNER}/repos --paginate --slurp exited 1",),
+            ),
+            id="unreadable",
+        ),
         pytest.param(
             [],
-            [
+            (
                 (
-                    f"{TASK}: the org listing named zero repositories — the walk"
-                    " is broken, not the org"
-                )
-            ],
+                    "the org listing named zero repositories — the walk is broken,"
+                    " not the org"
+                ),
+                (),
+            ),
             id="empty",
         ),
         pytest.param(
             [{"fork": False}],
-            [ENUMERATE, f"  {OWNER} is not a string"],
+            (ENUMERATE, (f"{OWNER} is not a string",)),
             id="unnamed",
         ),
     ],
 )
 def test_a_population_it_cannot_take_names_the_org(
-    walk: Walk, repos: list[dict[str, object]] | None, said: list[str]
+    walk: Walk,
+    repos: list[dict[str, object]] | None,
+    said: tuple[str, tuple[str, ...]],
 ) -> None:
-    """Each refusal of the org listing raises; its finding says why."""
+    """Each refusal of the org listing raises, carrying why."""
     walk.org(repos)
-    with pytest.raises(audit_drafts.BlindError) as blind:
+    with pytest.raises(findings.RefusedError) as blind:
         audit_drafts.population(OWNER)
-    assert blind.value.reason is None
-    _out, err = walk.capfd.readouterr()
-    assert err.splitlines()[-len(said) :] == said
+    assert (str(blind.value), blind.value.detail) == said
 
 
 MOMENT = dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
@@ -722,7 +741,7 @@ def at(moment: dt.datetime) -> str:
 def test_the_probe_is_stamped_with_the_walk_moment(walk: Walk) -> None:
     """The probe's tag carries the moment to the second, then the pid."""
     walk.switch("blind")
-    status = audit_drafts.walk(OWNER, PROBE_REPO, MOMENT)
+    status = launcher.ended(lambda: audit_drafts.walk(OWNER, PROBE_REPO, MOMENT))
     _out, err = walk.capfd.readouterr()
     assert status == 1
     tag = f"audit-visibility-probe-20260102030405-{os.getpid()}"

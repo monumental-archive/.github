@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, findings, pgrx_env
+from belt import decoded, findings, launcher, pgrx_env
 from belt import mutants_rust as helper
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -370,7 +370,7 @@ class Planted:
         self.monkeypatch.setattr(pgrx_env, "check", self.check)
         self.monkeypatch.setattr(pgrx_env, "compile_env", self.compile_env)
         self.capfd.readouterr()
-        status = helper.main([])
+        status = launcher.ended(lambda: helper.main([]))
         out, err = self.capfd.readouterr()
         return Ran(status, out, err, self.log.read_text().splitlines())
 
@@ -810,40 +810,37 @@ def test_a_missing_cargo_mutants_is_red_with_its_install(planted: Planted) -> No
 
 
 def test_a_failing_cargo_metadata_stops_the_leg(planted: Planted) -> None:
-    """Cargo's own words are the finding; nothing is listed or judged."""
+    """Cargo's status, its argv's refusal; nothing is listed or judged."""
     planted.plant(package("alpha", str(planted.tree)))
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
-        planted.run_leg(PLANT_METADATA_STATUS="101")
-    assert failed.value.status == support.CARGO_FAILED
-    assert planted.capfd.readouterr() == ("", "")
-    assert calls(planted.log.read_text().splitlines()) == [METADATA]
+    ran = planted.run_leg(PLANT_METADATA_STATUS="101")
+    assert (ran.returncode, ran.stdout) == (support.CARGO_FAILED, "")
+    want = f"{TASK}: {support.METADATA} exited {support.CARGO_FAILED}\n"
+    assert ran.stderr == want
+    assert calls(ran.log) == [METADATA]
 
 
-def test_metadata_that_is_not_json_is_raised_after_its_finding(
-    planted: Planted,
-) -> None:
-    """Not JSON: the read's finding, then 1 for the launcher (#2444)."""
+def test_metadata_that_is_not_json_is_refused(planted: Planted) -> None:
+    """Not JSON: the read's refusal and 1, for the launcher (#2444, #2690)."""
     planted.plant(package("alpha", str(planted.tree)))
     planted.files["metadata.json"].write_text("{")
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
-        planted.run_leg()
-    assert failed.value.status == 1
-    head, detail = planted.capfd.readouterr().err.splitlines()
-    assert head == f"{TASK}: cargo metadata did not give JSON"
-    assert detail.startswith("  ")
-    assert calls(planted.log.read_text().splitlines()) == [METADATA]
+    ran = planted.run_leg()
+    with pytest.raises(decoded.UndecodableError) as loader:
+        decoded.load_json(b"{")
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert ran.stderr == (
+        f"{TASK}: cargo metadata did not give JSON\n  {loader.value}\n"
+    )
+    assert calls(ran.log) == [METADATA]
 
 
-def test_metadata_naming_no_workspace_is_raised(planted: Planted) -> None:
+def test_metadata_naming_no_workspace_is_refused(planted: Planted) -> None:
     """Not an object never reads as an empty workspace (#2444)."""
     planted.plant(package("alpha", str(planted.tree)))
     planted.files["metadata.json"].write_text("[]")
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
-        planted.run_leg()
-    assert failed.value.status == 1
-    err = planted.capfd.readouterr().err
-    assert err == f"{TASK}: cargo metadata is not a JSON object\n"
-    assert calls(planted.log.read_text().splitlines()) == [METADATA]
+    ran = planted.run_leg()
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert ran.stderr == f"{TASK}: cargo metadata is not a JSON object\n"
+    assert calls(ran.log) == [METADATA]
 
 
 def test_a_workspace_with_no_crate_is_red_by_name(planted: Planted) -> None:
@@ -857,14 +854,13 @@ def test_a_workspace_with_no_crate_is_red_by_name(planted: Planted) -> None:
 
 
 def test_a_failing_listing_stops_the_leg(planted: Planted) -> None:
-    """cargo-mutants' own words are the finding; nothing runs after."""
+    """cargo-mutants' own words, then its argv's refusal; nothing runs after."""
     planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
     ran = planted.run_leg(PLANT_LIST_STATUS="1")
-    assert ran.returncode == 1
-    assert not ran.stdout
-    assert not ran.stderr
-    want = [METADATA, "cargo mutants --list --no-config --package alpha"]
-    assert calls(ran.log) == want
+    listed = "cargo mutants --list --no-config --package alpha"
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert ran.stderr == f"{LABEL}: {listed} exited 1\n"
+    assert calls(ran.log) == [METADATA, listed]
 
 
 def test_pgrx_crate_runs_under_its_default_major(planted: Planted) -> None:

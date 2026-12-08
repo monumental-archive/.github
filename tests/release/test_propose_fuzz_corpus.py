@@ -654,14 +654,14 @@ def test_no_commit_in_the_answer_is_refused(forge: Forge) -> None:
 
 @pytest.mark.parametrize("failing", ["list", "create", "edit"])
 def test_a_failed_pr_call_stops_the_run(forge: Forge, failing: str) -> None:
-    """The forge says why; the run is red and says it opened or updated nothing."""
+    """The forge says why, then the refusal; it opened or updated nothing."""
     forge.plant("fuzz/corpus/parse_marker/abc")
     if failing == "edit":
         (forge.state / "open").write_text("17\n")
     (forge.state / f"pr-fails-{failing}").write_text("")
     status, out, err = forge.run("propose")
     assert status == 1, out
-    assert err == "gh: HTTP 502\n"
+    assert err == f"gh: HTTP 502\n{COMMAND}: gh pr {failing} exited 1\n"
     assert "opened the fuzz corpus PR" not in out
     assert "updated PR" not in out
 

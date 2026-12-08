@@ -14,12 +14,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import (
-    cargo_workspace,
     findings,
     gate_surface,
     pgrx_env,
@@ -27,9 +25,7 @@ from belt import (
     rust_task,
 )
 from belt.testing.typed_pytest import fixture
-
-if TYPE_CHECKING:
-    from tests import support
+from tests import support
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
@@ -269,23 +265,29 @@ def test_the_surface_is_gate_surfaces_reading_of_cargos_metadata(
 
 @pytest.mark.usefixtures("planted")
 def test_a_failed_cargo_is_raised_with_its_status() -> None:
-    """Cargo's own status rides the read's error to the launcher (#2444)."""
+    """Cargo's own status rides the refusal to the launcher (#2444, #2690)."""
     os.environ["PLANT_CARGO_STATUS"] = str(FAILED)
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         rust_task.surface()
-    assert failed.value.status == FAILED
+    assert (str(failed.value), failed.value.status) == (
+        f"{support.METADATA} exited {FAILED}",
+        FAILED,
+    )
 
 
 @pytest.mark.usefixtures("planted")
 def test_a_document_that_names_no_workspace_is_raised(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Not an object: the read's finding and 1, never an empty workspace."""
+    """Not an object: the read's refusal and 1, never an empty workspace."""
     os.environ["PLANT_CARGO_OUT"] = "[]"
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         rust_task.surface()
-    assert failed.value.status == 1
-    assert capfd.readouterr().err.endswith(": cargo metadata is not a JSON object\n")
+    assert (str(failed.value), failed.value.status) == (
+        "cargo metadata is not a JSON object",
+        1,
+    )
+    assert not capfd.readouterr().err
 
 
 def test_a_cargo_absent_from_path_is_not_started(planted: Planted) -> None:

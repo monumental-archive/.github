@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, pg_snapshots, sql_lint
+from belt import findings, pg_snapshots, sql_lint
 from belt.rust_task import NO_CARGO
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -433,9 +433,13 @@ def test_a_red_derivation_reds_before_sqlfluff(
     planted.sql("db/up.sql", CLEAN_SQL)
     # No metadata document: the shim exits 101.
     planted.packages.clear()
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         run(mode)
-    assert (failed.value.status, capfd.readouterr().out) == (support.CARGO_FAILED, "")
+    assert (str(failed.value), failed.value.status, capfd.readouterr().out) == (
+        f"{support.METADATA} exited {support.CARGO_FAILED}",
+        support.CARGO_FAILED,
+        "",
+    )
     assert planted.handed() == []
 
 

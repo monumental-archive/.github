@@ -1343,6 +1343,18 @@ STRAY_FINDING = (
             COVERAGE_REFUSAL[0].replace(FIX, LINT),
             id="refusal",
         ),
+        pytest.param(
+            (
+                "REUSE.toml",
+                reuse_with()
+                + '\n[[annotations]]\npath = "**"\nSPDX-License-Identifier = 1\n',
+            ),
+            (
+                f"{LINT}: REUSE.toml: annotations[0].SPDX-License-Identifier is"
+                " not a string or a list of strings"
+            ),
+            id="annotation",
+        ),
     ],
 )
 def test_a_stray_shield_is_said_beside_the_block_s_finding(

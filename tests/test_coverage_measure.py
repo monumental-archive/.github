@@ -747,8 +747,9 @@ def test_a_task_with_no_summary_among_several_is_refused(row: Row) -> None:
     assert status == 1
     assert not out
     assert err == (
-        f"{LABEL}: the vitest task directory {silent} left no"
+        f"{LABEL}: the vitest task directories below left no"
         " coverage-summary.json —\n"
+        f"  {silent}\n"
         "  every vitest task's report is the figure's, so one missing is red\n"
     )
 
@@ -846,7 +847,7 @@ def test_a_python_report_with_no_totals_is_refused(row: Row) -> None:
 
 
 def test_a_report_that_fails_otherwise_is_coverages_own_words(row: Row) -> None:
-    """A failure that names no file: coverage's output, then red."""
+    """A failure that names no file: coverage's output, then its refusal."""
     py_row(row)
     python_run(row)
     row.stub(
@@ -855,7 +856,10 @@ def test_a_report_that_fails_otherwise_is_coverages_own_words(row: Row) -> None:
     status, out, err = row.main()
     assert status == 1
     assert not out
-    assert err == "coverage broke\n"
+    said, refused = err.splitlines()
+    assert said == "coverage broke"
+    assert refused.startswith(f"{LABEL}: {row.stubs / 'python'} -m coverage json ")
+    assert refused.endswith(" exited 2")
 
 
 # The `reports` selector's floor-named refusal.
@@ -918,15 +922,14 @@ def test_a_measurement_with_no_figure_is_refused(
 def test_a_failed_measurement_is_its_status(
     row: Row, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The measurement's own red is the audit's, nothing more said."""
+    """The measurement's own refusal is the audit's: its words and status."""
     failed = 4
     monkeypatch.setattr(coverage_floor, "floor_of", Answer(Decimal("70.0")))
-    monkeypatch.setattr(
-        coverage_measure, "lines", Refusing(coverage_measure.RedError(failed))
-    )
+    refusal = findings.RefusedError(PLANTED, status=failed)
+    monkeypatch.setattr(coverage_measure, "lines", Refusing(refusal))
     row.capfd.readouterr()
     assert launcher.ended(lambda: coverage_branches.main([])) == failed
-    assert row.capfd.readouterr() == ("", "")
+    assert row.capfd.readouterr() == ("", f"{refusal.task}: {PLANTED}\n")
 
 
 def test_a_floor_that_cannot_be_read_is_red(row: Row) -> None:

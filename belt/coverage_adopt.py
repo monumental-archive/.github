@@ -22,9 +22,9 @@ tree measures, the pgrx majors, the rust-branches line where the
 repository declares its nightly (#1359) and the go-branches line where
 go.mod is (#1546), then coverage_floor's writer, in this process,
 writes it. coverage_measure.py's `lines` is called in this process
-(#2444), and its RedError's status is the step's; the go-branches line is
-belt/coverage_go_branches.py's, in this process, and its finding is a
-red step.
+(#2444), and a refusal of it ends the step at the launcher; the
+go-branches line is belt/coverage_go_branches.py's, in this process, and
+its refusal does the same.
 """
 
 import argparse
@@ -36,6 +36,7 @@ from belt import (
     coverage_measure,
     coverage_run,
     findings,
+    go_toolchain,
     mise_tasks,
     tracked,
 )
@@ -95,8 +96,7 @@ def legs() -> list[str] | None:
         None when the tree has no measurable language, after saying so.
 
     Raises:
-        RedError: the go-branches measurement was refused, after its
-            finding; coverage_measure's own, with its status.
+        findings.RefusedError: the go-branches measurement was refused.
 
     """
     with coverage_run.overriding({"ORG_COVERAGE_DISCOVER": "1"}):
@@ -111,10 +111,10 @@ def legs() -> list[str] | None:
         else:
             print(NO_NIGHTLY)
     if tracked.has("go.mod"):
-        go_branches = coverage_go_branches.measured()
-        if go_branches is None:
-            raise coverage_measure.RedError
-        out.append(go_branches)
+        try:
+            out.append(coverage_go_branches.measure())
+        except go_toolchain.RefusedError as refused:
+            raise findings.RefusedError(refused.message, refused.detail) from refused
     return out
 
 
@@ -122,13 +122,11 @@ def write() -> int:
     """Measure the run `test` left and write the floor from it.
 
     Returns:
-        A process exit status: a measuring script's own when it fails.
+        A process exit status; a refused measurement ends the step at
+        the launcher, with its status.
 
     """
-    try:
-        found = legs()
-    except coverage_measure.RedError as failed:
-        return failed.status
+    found = legs()
     if found is None:
         return 0
     source = "\n".join(found) + "\n"

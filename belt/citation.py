@@ -214,8 +214,6 @@ def derive() -> Render | None:
     if config is None:
         return None
     licence = project_licence.licence(config)
-    if licence is None:
-        return None
     if licence in {"", PLACEHOLDER}:
         msg = "REUSE.toml declares no licence expression — fill it first (lint:licence)"
         raise RefusedError(msg)

@@ -737,7 +737,7 @@ def test_a_failing_read_is_cargos_words_then_the_finding(
     monkeypatch: pytest.MonkeyPatch,
     task_run: support.TaskRunner,
 ) -> None:
-    """The read refused for the top root: cargo's line, the finding; fuzz judged."""
+    """The read refused for the top root: cargo's line, the refusal; fuzz judged."""
     TwoRoots(
         tmp_path, failing=("METADATA", "Cargo.toml"), env=env, task_run=task_run
     ).enter(monkeypatch)
@@ -746,7 +746,7 @@ def test_a_failing_read_is_cargos_words_then_the_finding(
     assert (status, out) == (1, "")
     assert err.startswith(
         "error: planted: no account of Cargo.toml\n"
-        f"{TASK}: Cargo.toml: cargo metadata failed\n"
+        f"{TASK}: {support.METADATA} --manifest-path Cargo.toml exited 101\n"
         f"{TASK}: "
     ), err
     assert INERT_IN_FUZZ in err

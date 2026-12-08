@@ -1947,7 +1947,13 @@ def test_a_toolchain_with_no_llvm_cov_is_refused(measure: Measure) -> None:
 @pytest.mark.parametrize(
     ("metadata", "says"),
     [
-        ("fail", ""),
+        (
+            "fail",
+            (
+                f"audit:fuzz: {support.METADATA} --manifest-path fuzz/Cargo.toml"
+                " exited 1\n"
+            ),
+        ),
         (
             "none",
             "audit:fuzz: cargo metadata's target_directory for fuzz/ is not a string\n",

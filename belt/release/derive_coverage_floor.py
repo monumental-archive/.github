@@ -180,11 +180,7 @@ def derive(version: str) -> int:
     legs = read(sha) or measured(sha)
     if legs is None:
         return 1
-    try:
-        pgrx = extension(sha)
-    except coverage_measure.RedError as failed:
-        return failed.status
-    source = f"{legs}\n{pgrx}\n"
+    source = f"{legs}\n{extension(sha)}\n"
     status = coverage_floor.derive(
         coverage_floor.DEFAULT_PATH,
         source,

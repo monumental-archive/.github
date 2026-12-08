@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import citation, decoded
+from belt import citation, decoded, launcher
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -143,7 +143,7 @@ def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], list[str]]:
         Its status, and its stdout and stderr lines.
 
     """
-    status = citation.main([])
+    status = launcher.ended(lambda: citation.main([]))
     out, err = capfd.readouterr()
     return status, out.splitlines(), err.splitlines()
 
@@ -354,7 +354,7 @@ def test_a_committed_file_that_is_not_utf8_is_refused_by_the_loader(
 def test_an_annotation_that_does_not_decode_is_red(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
-    """A licence identifier of the wrong shape: the reader's finding, red."""
+    """A licence identifier of the wrong shape: the reader's refusal, red."""
     shape = '[[annotations]]\npath = "**"\nSPDX-License-Identifier = 1\n'
     repo.plant({"REUSE.toml": "version = 1\n" + SUPPLIER + LOCATION + shape})
     status, out, err = run(capfd)

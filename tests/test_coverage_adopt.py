@@ -2,9 +2,10 @@
 
 Each row plants a git tree, a stand-in for `coverage_measure.lines`
 (called in this process, #2444) and one for
-`coverage_go_branches.measured`; both log how they were called and
-print the row's planted lines. The row calls the command's `main` in
-this process from the tree and asserts its status, stdout and stderr.
+`coverage_go_branches.measure`; both log how they were called and
+print the row's planted lines. The row ends the command's `main` in
+this process from the tree as the launcher does, and asserts its
+status, stdout and stderr.
 The floor itself is written by coverage_floor's writer, for real:
 `start`'s refusal and its empty floor, `write`'s nothing-to-measure,
 each leg it adds by what the tree tracks, a measurement's failure, a
@@ -22,7 +23,14 @@ from pathlib import Path
 
 import pytest
 
-from belt import coverage_adopt, coverage_go_branches, coverage_measure, tracked
+from belt import (
+    coverage_adopt,
+    coverage_go_branches,
+    coverage_measure,
+    findings,
+    go_toolchain,
+    launcher,
+)
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -43,7 +51,7 @@ def measure(label: str, selector: str = "all") -> list[str]:
         The planted lines.
 
     Raises:
-        coverage_measure.RedError: STUB_FAIL names the selector, with
+        findings.RefusedError: STUB_FAIL names the selector, with
             MEASURE_FAILED.
 
     """
@@ -55,24 +63,29 @@ def measure(label: str, selector: str = "all") -> list[str]:
             f" task={os.environ.get('MISE_TASK_NAME', '')}\n"
         )
     if os.environ.get("STUB_FAIL") == selector:
-        raise coverage_measure.RedError(MEASURE_FAILED)
+        msg = f"planted: {selector} refused"
+        raise findings.RefusedError(msg, status=MEASURE_FAILED)
     if selector == "rust-branches":
         return ["rust-branches 77.0"]
     return os.environ.get(PLANTED_OUTPUT[selector], "").splitlines()
 
 
-def go_branches() -> str | None:
-    """Stand in for `coverage_go_branches.measured`, logging its call.
+def go_branches() -> str:
+    """Stand in for `coverage_go_branches.measure`, logging its call.
 
     Returns:
-        The planted line; None, as after a finding, where the row
-        names go-branches in STUB_FAIL.
+        The planted line.
+
+    Raises:
+        go_toolchain.RefusedError: the row names go-branches in
+            STUB_FAIL.
 
     """
     with Path(os.environ["STUB_LOG"]).open("a") as log:
         log.write(f"measured task={os.environ.get('MISE_TASK_NAME', '')}\n")
     if os.environ.get("STUB_FAIL") == "go-branches":
-        return None
+        msg = "planted: go-branches refused"
+        raise go_toolchain.RefusedError(msg, ["its detail"])
     return "go-branches 80.0"
 
 
@@ -111,7 +124,7 @@ class Planted:
         belt_dir = belt(
             tmp_path / "canon",
         )
-        monkeypatch.setattr(coverage_go_branches, "measured", go_branches)
+        monkeypatch.setattr(coverage_go_branches, "measure", go_branches)
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
         (bin_dir / "mise").write_text(MISE)
@@ -177,7 +190,7 @@ def said(capfd: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
         The status, stdout and stderr.
 
     """
-    status = coverage_adopt.main(list(argv))
+    status = launcher.ended(lambda: coverage_adopt.main(list(argv)))
     out, err = capfd.readouterr()
     return status, out, err
 
@@ -387,26 +400,31 @@ def test_write_adds_the_go_branches_line_where_go_mod_is(
 @pytest.mark.parametrize(
     "failure",
     [
-        ("probe", 3, [PROBED]),
-        ("all", 3, [PROBED, ALL]),
-        ("pgrx", 3, [PROBED, ALL, PGRX]),
-        ("go-branches", 1, [PROBED, ALL, PGRX, GO_BRANCHES]),
+        ("probe", 3, [PROBED], "planted: probe refused\n"),
+        ("all", 3, [PROBED, ALL], "planted: all refused\n"),
+        ("pgrx", 3, [PROBED, ALL, PGRX], "planted: pgrx refused\n"),
+        (
+            "go-branches",
+            1,
+            [PROBED, ALL, PGRX, GO_BRANCHES],
+            "planted: go-branches refused\n  its detail\n",
+        ),
     ],
 )
 def test_a_failing_measurement_is_the_steps_status_and_writes_nothing(
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
-    failure: tuple[str, int, list[str]],
+    failure: tuple[str, int, list[str], str],
 ) -> None:
-    """A failed measurement ends the step, a script with its own status."""
-    failing, status, ran = failure
+    """A failed measurement ends the step in its words and with its status."""
+    failing, status, ran, words = failure
     planted.files("go.mod")
     monkeypatch.setenv("STUB_PROBE", "go")
     monkeypatch.setenv("STUB_LEGS", "go 95.0")
     monkeypatch.setenv("STUB_FAIL", failing)
     assert (said(capfd, "write"), planted.calls(), planted.floor()) == (
-        (status, "", ""),
+        (status, "", f"{coverage_adopt.LABEL}: {words}"),
         ran,
         None,
     )
@@ -420,15 +438,12 @@ def test_a_git_that_cannot_answer_is_red(
     monkeypatch.setenv("STUB_PROBE", "python")
     monkeypatch.setenv("STUB_LEGS", "python 90.0")
     monkeypatch.setenv("GIT_DIR", str(planted.tree / "nowhere"))
-    with pytest.raises(
-        tracked.GitUnanswerableError,
-        match=(
-            r"^git could not say whether Cargo\.toml is tracked"
-            rf" \(exit {support.GIT_FATAL}\): fatal: not a git repository"
-        ),
-    ):
-        said(capfd, "write")
-    assert (capfd.readouterr(), planted.floor()) == (("", ""), None)
+    status, out, err = said(capfd, "write")
+    assert (status, out, planted.floor()) == (1, "", None)
+    assert err.startswith(
+        f"{coverage_adopt.LABEL}: git could not say whether Cargo.toml is tracked"
+        f" (exit {support.GIT_FATAL}): fatal: not a git repository"
+    )
 
 
 def test_the_task_mise_named_is_kept(

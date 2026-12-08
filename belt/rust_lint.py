@@ -38,7 +38,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
-    cargo_workspace,
     clippy_ladder,
     findings,
     rust_suppressions,
@@ -544,8 +543,9 @@ def lint_root(
     # among them: its status, and the next root.
     try:
         listed = surface(("--manifest-path", root))
-    except cargo_workspace.WorkspaceError as failed:
-        return failed.status, []
+    except findings.RefusedError as refused:
+        refused.write()
+        return refused.status, []
     if not listed:
         findings.finding(
             root, "a Cargo.toml is tracked but cargo metadata names no workspace member"
@@ -697,8 +697,9 @@ def fix_passes(root: str, flags: list[str]) -> int:
     # is two populations (#813).
     try:
         found = surface(("--manifest-path", root))
-    except cargo_workspace.WorkspaceError as failed:
-        return failed.status
+    except findings.RefusedError as refused:
+        refused.write()
+        return refused.status
     pairs, majors = pgrx_pairs(found)
     return fix_workspace(root, found, pairs, (majors, flags))
 

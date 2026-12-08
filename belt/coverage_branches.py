@@ -50,10 +50,7 @@ def main(argv: list[str]) -> int:
     if floor is None:
         print(f"{TASK}: no {LEG} line in .coverage-floor, skipped")
         return 0
-    try:
-        measured = coverage_measure.lines(TASK, LEG)
-    except coverage_measure.RedError as failed:
-        return failed.status
+    measured = coverage_measure.lines(TASK, LEG)
     words = [word for line in measured for word in line.split()]
     pct = figure(words[1]) if len(words) > 1 and words[0] == LEG else None
     if pct is None:

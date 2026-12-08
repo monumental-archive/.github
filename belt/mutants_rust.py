@@ -157,10 +157,6 @@ NO_SINGLE_MAJOR = (
 )
 
 
-class StoppedError(Exception):
-    """The leg ends red here; what stopped it is already said."""
-
-
 def entry_text(line: str) -> str:
     """Spell a list entry as the message names it.
 
@@ -678,18 +674,15 @@ def listing(flags: list[str], env: Mapping[str, str]) -> list[str]:
         Each mutant's name.
 
     Raises:
-        StoppedError: cargo-mutants failed, its own words above.
+        findings.RefusedError: cargo-mutants failed, its own words above.
 
     """
     sys.stdout.flush()
-    done = subprocess.run(
-        ["cargo", "mutants", "--list", *flags],
-        stdout=subprocess.PIPE,
-        text=True,
-        env=env,
-    )
+    argv = ["cargo", "mutants", "--list", *flags]
+    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env)
     if done.returncode != 0:
-        raise StoppedError
+        msg = f"{' '.join(argv)} exited {done.returncode}"
+        raise findings.RefusedError(msg, subject=LANGUAGE)
     return mutant_names(done.stdout)
 
 
@@ -760,17 +753,11 @@ def at(major: str | None, env: Mapping[str, str]) -> dict[str, str]:
     """Take the environment one compile at `major` runs in.
 
     Returns:
-        `env` with that major's variables; `env` itself for no major.
-
-    Raises:
-        StoppedError: the major could not be provisioned, as said.
+        `env` with that major's variables; `env` itself for no major. A
+        major that could not be provisioned is pgrx_env's refusal.
 
     """
-    try:
-        return {**env, **pgrx_env.compile_env(major, env)}
-    except findings.RefusedError as err:
-        err.write()
-        raise StoppedError from err
+    return {**env, **pgrx_env.compile_env(major, env)}
 
 
 def pinned_icu(major: str, env: Mapping[str, str]) -> bool:
@@ -798,14 +785,14 @@ def extensions(
     rest still run.
 
     Raises:
-        StoppedError: the metadata names no packages' defaults, as said.
+        findings.RefusedError: the metadata names no packages' defaults.
 
     """
     try:
         packages = pgrx_env.read_metadata(document)
     except decoded.UndecodableError as err:
-        findings.finding(LANGUAGE, f"cargo metadata: {err}")
-        raise StoppedError from err
+        msg = f"cargo metadata: {err}"
+        raise findings.RefusedError(msg, subject=LANGUAGE) from err
     env = os.environ
     for name in pgrx:
         major = pgrx_env.default_major(packages, name)
@@ -839,15 +826,15 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
     leg still runs the rest.
 
     Raises:
-        StoppedError: no crate, or a step that cannot go on, as said.
+        findings.RefusedError: no crate, or a step that cannot go on.
 
     """
     crates = gate_surface.surface(document)
     plain = [crate.name for crate in crates if crate.kind == "plain"]
     pgrx = [crate.name for crate in crates if crate.kind == "pgrx"]
     if not plain and not pgrx:
-        findings.finding(LANGUAGE, f"{ADOPTION} tracked but no crate in the workspace")
-        raise StoppedError
+        msg = f"{ADOPTION} tracked but no crate in the workspace"
+        raise findings.RefusedError(msg, subject=LANGUAGE)
     env = os.environ
     default: str | None = None
     provisioned = True
@@ -873,27 +860,25 @@ def tools() -> None:
     """Find cargo and cargo-mutants.
 
     Raises:
-        StoppedError: either is missing, with its remedy.
+        findings.RefusedError: either is missing, with its remedy.
 
     """
     if shutil.which("cargo") is None:
-        findings.finding(
-            LANGUAGE, f"{ADOPTION} present but cargo missing — pin rust in mise.toml"
-        )
-        raise StoppedError
+        msg = f"{ADOPTION} present but cargo missing — pin rust in mise.toml"
+        raise findings.RefusedError(msg, subject=LANGUAGE)
     if shutil.which("cargo-mutants") is None:
-        findings.finding(
-            LANGUAGE,
-            "cargo-mutants missing — the belt pins it lazy; install it by name:",
+        msg = "cargo-mutants missing — the belt pins it lazy; install it by name:"
+        raise findings.RefusedError(
+            msg,
             ["  mise install cargo:cargo-mutants"],
+            subject=LANGUAGE,
         )
-        raise StoppedError
 
 
 def mutate_all(named: tuple[int, int], found: Sequence[Record]) -> Verdict:
     """Run every crate's mutants on this shard, and judge them.
 
-    A step that cannot go on stops it with StoppedError, as said.
+    A step that cannot go on stops it with a refusal carrying its finding.
 
     Returns:
         The verdict, judged while the runs' outputs still exist.
@@ -940,11 +925,7 @@ def run(named: tuple[int, int]) -> int:
     found = read_records()
     if not sound(found):
         return EXIT_RED
-    try:
-        verdict = mutate_all(named, found)
-    except StoppedError:
-        return EXIT_RED
-    return report(verdict, named)
+    return report(mutate_all(named, found), named)
 
 
 def main(argv: list[str]) -> int:

@@ -95,10 +95,6 @@ ESCAPES = (
 )
 
 
-class SaidError(Exception):
-    """A reader could not read REUSE.toml, and has said why as its finding."""
-
-
 def has(path: str) -> bool:
     """Say whether git tracks `path` in the working directory's tree.
 
@@ -366,17 +362,12 @@ def licence(config: dict[str, object], refused: list[RefusedError]) -> list[str]
     Returns:
         The shield, or none when refused.
 
-    Raises:
-        SaidError: an annotation did not decode, and the reader said why.
-
     """
     try:
         chosen = project_licence.licence(config)
     except RefusedError as refusal:
         refused.append(refusal)
         return []
-    if chosen is None:
-        raise SaidError
     if not chosen:
         msg = (
             "REUSE.toml carries no SPDX-License-Identifier — the licence shield"
@@ -783,7 +774,8 @@ def derive() -> list[str] | None:
     """Derive the block.
 
     REUSE.toml must be tracked; the caller asks. A RefusedError from the
-    derivation is the caller's to say, in its half's way.
+    derivation is the caller's to say, in its half's way; an annotation
+    that does not decode is the reader's findings.RefusedError (#2690).
 
     Returns:
         The block's lines, or None when REUSE.toml cannot be read,
@@ -793,10 +785,7 @@ def derive() -> list[str] | None:
     config = project_licence.reuse()
     if config is None:
         return None
-    try:
-        return block(config)
-    except SaidError:
-        return None
+    return block(config)
 
 
 def adopted(half: str) -> str | None:
@@ -849,7 +838,8 @@ def fix() -> int:
     On the fixer contract (#2496): what lint skips is skipped, and what
     lint reds and no render can mend is said and left, at 0. A
     REUSE.toml its reader cannot read is that reader's finding, which
-    the launcher reds (#2280).
+    the launcher reds (#2280); an annotation that does not decode is
+    the reader's refusal, which the launcher writes (#2690).
 
     Returns:
         0 on a skip, a render or a refusal said; EXIT_RED when
@@ -920,6 +910,11 @@ def lint() -> int:
         lines = derive()
     except RefusedError as refusal:
         findings.finding("", refusal.message, refusal.detail)
+        lines = None
+    except findings.RefusedError as refused:
+        # An annotation that does not decode: written here, and the
+        # stray shields are still read (#2690).
+        refused.write()
         lines = None
     red = lines is None
     current, outside = regions(text)

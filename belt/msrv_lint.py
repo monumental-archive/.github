@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import argparse
 import shutil
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     cargo_workspace,
@@ -97,14 +97,6 @@ def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
     return status
 
 
-class RedError(Exception):
-    """A step was red, with the task's status for it, its words already said."""
-
-    def __init__(self, status: int) -> None:
-        """Hold the status the task ends with."""
-        self.status = status
-
-
 def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
     """Read one workspace and plan its checks.
 
@@ -119,25 +111,27 @@ def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
         The plan, and the majors its extensions are built at.
 
     Raises:
-        RedError: a step failed, with the first failure's status.
+        findings.RefusedError: a step failed, with its status.
 
     """
     at = ["--manifest-path", root]
-    status = run(["cargo", "fetch", "--locked", *at])
+    fetch = ["cargo", "fetch", "--locked", *at]
+    status = run(fetch)
     if status != 0:
-        raise RedError(status)
-    graph = ["cargo", "metadata", "--format-version", "1", "--locked", *at]
-    status, metadata = output([*graph, *features()])
+        msg = f"{' '.join(fetch)} exited {status}"
+        raise findings.RefusedError(msg, status=status)
+    graph = ["cargo", "metadata", "--format-version", "1", "--locked", *at, *features()]
+    status, metadata = output(graph)
     if status != 0:
-        raise RedError(status)
+        msg = f"{' '.join(graph)} exited {status}"
+        raise findings.RefusedError(msg, status=status)
     try:
         document = decoded.load_json(metadata)
     except decoded.UndecodableError as bad:
-        findings.finding("", "cargo metadata did not give JSON", [str(bad)])
-        raise RedError(1) from bad
+        msg = "cargo metadata did not give JSON"
+        raise findings.RefusedError(msg, [str(bad)]) from bad
     if not decoded.is_object(document):
-        findings.finding("", cargo_workspace.NOT_AN_OBJECT)
-        raise RedError(1)
+        raise findings.RefusedError(cargo_workspace.NOT_AN_OBJECT)
     # belt/pgrx_env.py says, once, which major each extension is built at:
     # its highest, the same major lint:pg-clippy and fix:rust build it
     # at (#813, #1795). A pgrx crate cannot be compiled with
@@ -148,38 +142,41 @@ def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
     return msrv_plan.checks(inputs, pairs), majors
 
 
-def compile_plan(plan: msrv_plan.Plan, root: str, prepared: Mapping[str, str]) -> int:
-    """Say each note, then compile each check, in the plan's order.
+class Compiled(NamedTuple):
+    """What compiling went: the first red status, 0 for none, and the groups."""
+
+    status: int
+    groups: int
+
+
+def compile_plan(
+    plan: msrv_plan.Plan, root: str, prepared: Mapping[str, str]
+) -> Compiled:
+    """Compile each check, in the plan's order.
 
     Every group is compiled, an earlier red stopping none after it: no
-    group reads another's result.
+    group reads another's result. Each red one is msrv_plan.py's
+    finding, written by `check`.
 
     Returns:
-        How many groups were compiled.
-
-    Raises:
-        RedError: a compile was red, with the first red one's status.
+        The first red compile's status, and how many groups were compiled.
 
     """
     status = 0
     for each in plan.checks:
         red = check(each, root, prepared)
         status = status or red
-    if status != 0:
-        raise RedError(status)
-    return len(plan.checks)
+    return Compiled(status, len(plan.checks))
 
 
-def workspace(root: str, listing: bytes) -> int:
+def workspace(root: str, listing: bytes) -> Compiled:
     """Plan one workspace's declared minimums and compile each.
 
     `root` is the workspace's manifest, as rust_workspaces.py names it.
 
     Returns:
-        How many groups were compiled.
-
-    Raises:
-        RedError: a step was red, with the first failure's status.
+        The compiles; a failed registration's status and no group. A
+        workspace that could not be planned is `planned`'s refusal.
 
     """
     plan, majors = planned(root, listing)
@@ -189,63 +186,61 @@ def workspace(root: str, listing: bytes) -> int:
     if any(each.major is not None for each in plan.checks):
         status, prepared = rust_task.register(majors)
         if status != 0:
-            raise RedError(status)
+            return Compiled(status, 0)
     return compile_plan(plan, root, prepared)
 
 
-def every_root(roots: Sequence[str], listing: bytes) -> int:
+def every_root(roots: Sequence[str], listing: bytes) -> Compiled:
     """Run every workspace, an earlier red stopping none after it.
 
     A refusal is written here, and the next root still runs (#2675).
 
     Returns:
-        How many groups were compiled across every root.
-
-    Raises:
-        RedError: a root was red, with the first red root's status.
+        The first red root's status, 0 for none, and the groups compiled
+        across every root.
 
     """
     status = 0
-    checked = 0
+    groups = 0
     for root in roots:
         # A cargo-fuzz crate is compiled with `--cfg fuzzing`, as
         # cargo-fuzz builds it (#2093).
         try:
             with rust_workspaces.built_as(root):
-                checked += workspace(root, listing)
-        except RedError as red:
-            status = status or red.status
+                done = workspace(root, listing)
         except findings.RefusedError as refused:
             refused.write()
-            status = status or refused.status
-    if status != 0:
-        raise RedError(status)
-    return checked
+            done = Compiled(refused.status, 0)
+        status = status or done.status
+        groups += done.groups
+    return Compiled(status, groups)
 
 
-def verified() -> int:
+def verified() -> Compiled:
     """Read the tree's workspaces and the pins once, then run every root.
 
     The roots and the pins are read whatever the other gave: neither
     reads the other, so a run missing both says both.
 
     Returns:
-        How many groups were compiled.
+        every_root's; 1 and no group when the roots could not be named
+        (said by rust_workspaces.py).
 
     Raises:
-        RedError: with mise's status when the pins could not be read,
-            else 1 when the roots could not be named (said by
-            rust_workspaces.py), else every_root's.
+        findings.RefusedError: the pins could not be read, with mise's
+            status.
 
     """
     roots = rust_workspaces.resolved()
     # Read once, before any workspace: the pins are the machine's, not a
     # workspace's.
-    status, listed = output(["mise", "ls", "rust", "--json"])
-    if roots is None:
-        raise RedError(status or 1)
+    pins = ["mise", "ls", "rust", "--json"]
+    status, listed = output(pins)
     if status != 0:
-        raise RedError(status)
+        msg = f"{' '.join(pins)} exited {status}"
+        raise findings.RefusedError(msg, status=status)
+    if roots is None:
+        return Compiled(1, 0)
     return every_root(roots, listed)
 
 
@@ -275,10 +270,9 @@ def main(argv: list[str]) -> int:
         return 1
     if red:
         return 1
-    try:
-        checked = verified()
-    except RedError as failed:
-        return failed.status
+    status, checked = verified()
+    if status != 0:
+        return status
     # Both directions printed, the lint:rust precedent: a run that
     # verified nothing must not read like a run that verified everything.
     if checked == 0:

@@ -131,10 +131,6 @@ class DeclinedError(Exception):
     """The decision is "do not release", in the sentence that says why."""
 
 
-class FailedError(Exception):
-    """The run cannot decide: a finding, and a red step."""
-
-
 def emit(*lines: str) -> None:
     """Append step outputs, where the run has a file for them."""
     outputs = os.environ.get("GITHUB_OUTPUT")
@@ -150,14 +146,14 @@ def read_json(source: bytes, where: str) -> object:
         The value.
 
     Raises:
-        FailedError: the document is refused, named by `where`.
+        findings.RefusedError: the document is refused, named by `where`.
 
     """
     try:
         return decoded.load_json(source)
     except decoded.UndecodableError as exc:
         msg = f"{where} is not readable: {exc}"
-        raise FailedError(msg) from None
+        raise findings.RefusedError(msg) from None
 
 
 def releasable(plan: dict[str, object]) -> tuple[str, str]:
@@ -194,7 +190,7 @@ def release_pr(repo: str, branch: str, subject: str) -> int:
         The Release PR's number.
 
     Raises:
-        FailedError: the pull requests could not be read. A failed read
+        findings.RefusedError: the pull requests could not be read. A failed read
             is never "no PR".
         DeclinedError: no open PR, a stale one, a held one or one that
             cannot merge as it stands.
@@ -214,7 +210,7 @@ def release_pr(repo: str, branch: str, subject: str) -> int:
     )
     if done.returncode != 0:
         msg = "could not read this repository's pull requests"
-        raise FailedError(msg)
+        raise findings.RefusedError(msg)
     listed = decoded.as_array(read_json(done.stdout, "gh pr list"), "gh pr list")
     if not listed:
         msg = f"no open Release PR on {branch}"
@@ -253,7 +249,7 @@ def blast_radius(repo: str) -> dict[str, object]:
 
     Raises:
         DeclinedError: stele cannot judge the published SBOMs.
-        FailedError: stele gave no verdict.
+        findings.RefusedError: stele gave no verdict.
 
     """
     canonical = ROOT / "slsa" / "assert-policy.json"
@@ -287,7 +283,7 @@ def blast_radius(repo: str) -> dict[str, object]:
         raise DeclinedError(msg)
     if done.returncode not in VERDICTS:
         msg = f"stele assert blast-radius exited {done.returncode}"
-        raise FailedError(msg)
+        raise findings.RefusedError(msg)
     return decoded.as_object(read_json(done.stdout, "stele's report"), "the report")
 
 
@@ -345,14 +341,14 @@ def go(*args: str) -> str:
         What it printed.
 
     Raises:
-        FailedError: it failed.
+        findings.RefusedError: it failed.
 
     """
     sys.stdout.flush()
     done = subprocess.run(["go", *args], stdout=subprocess.PIPE, text=True)
     if done.returncode != 0:
         msg = f"go {args[0]} exited {done.returncode}"
-        raise FailedError(msg)
+        raise findings.RefusedError(msg)
     return done.stdout
 
 
@@ -370,12 +366,12 @@ def resolved_go() -> Resolved:
         Each module, and the stdlib at the toolchain's version.
 
     Raises:
-        FailedError: no go to resolve it with.
+        findings.RefusedError: no go to resolve it with.
 
     """
     if shutil.which("go") is None:
         msg = "go.mod present but go missing — pin go in mise.toml"
-        raise FailedError(msg)
+        raise findings.RefusedError(msg)
     modules = go("list", "-m", "-f", GO_MODULE, "all").splitlines()
     toolchain = go("env", "GOVERSION").strip().removeprefix("go")
     stdlib = Package("Go", f"stdlib@v{toolchain}")
@@ -389,14 +385,14 @@ def resolved_crates() -> Resolved:
         Each package of the lockfile.
 
     Raises:
-        FailedError: the lockfile is not TOML.
+        findings.RefusedError: the lockfile is not TOML.
 
     """
     try:
         lock = decoded.load_toml(Path("Cargo.lock").read_bytes())
     except decoded.UndecodableError as exc:
         msg = f"Cargo.lock is not readable: {exc}"
-        raise FailedError(msg) from None
+        raise findings.RefusedError(msg) from None
     out = set()
     for listed in decoded.as_array(lock.get("package") or [], "Cargo.lock's packages"):
         package = decoded.as_object(listed, "a Cargo.lock package")
@@ -501,7 +497,7 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
 
     Raises:
         DeclinedError: always, with `why`.
-        FailedError: the issues could not be read or the issue not
+        findings.RefusedError: the issues could not be read or the issue not
             opened. A failed read is never read as "no issue yet":
             that files a duplicate on every run for as long as the
             forge is degraded.
@@ -522,7 +518,7 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
         )
         if done.returncode != 0:
             msg = "could not read this repository's issues"
-            raise FailedError(msg)
+            raise findings.RefusedError(msg)
         listed = decoded.as_array(read_json(done.stdout, "gh issue list"), "issues")
         if not listed:
             body = ISSUE_BODY.format(supported=supported, why=why, detail=detail)
@@ -538,7 +534,7 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
             )
             if created.returncode != 0:
                 msg = "could not open the needs-a-maintainer issue"
-                raise FailedError(msg)
+                raise findings.RefusedError(msg)
             print("security-release: opened an issue — this one needs a maintainer")
     raise DeclinedError(why)
 
@@ -623,7 +619,8 @@ def main(argv: list[str]) -> int:
     """Decide whether this repository releases itself.
 
     Returns:
-        0 on a decision, yes or no; 1 when none could be made.
+        0 on a decision, yes or no; 1 when none could be made, a
+        refusal ending the command at the launcher.
 
     """
     argparse.ArgumentParser(
@@ -649,9 +646,6 @@ def main(argv: list[str]) -> int:
         print(f"security-release: no — {no}")
         emit("merge=false", f"reason={no}")
         return 0
-    except FailedError as failed:
-        findings.finding("", str(failed))
-        return 1
     except decoded.UndecodableError as shape:
         findings.finding("", f"cannot decide: {shape}")
         return 1

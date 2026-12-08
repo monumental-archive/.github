@@ -94,22 +94,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import NoReturn
 
 from belt import decoded, findings
 from belt.release.notes import GROUPS, ORDER
 from belt.release.pgrx import previous_release
 
 WORKFLOW_REFUSAL = "refusing to allow a GitHub App to create or update workflow"
-
-
-class StoppedError(RuntimeError):
-    """The mint stopped; its status is the step's, and why has been said."""
-
-    def __init__(self, status: int) -> None:
-        """Keep the status the step exits with."""
-        super().__init__()
-        self.status = status
 
 
 def git(*args: str) -> str:
@@ -154,8 +144,9 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
         The plan document.
 
     Raises:
-        StoppedError: stele refused the plan; its refusal is printed
-            above. A plan file may exist after a refusal; it is not read.
+        findings.RefusedError: stele refused the plan; its refusal is
+            printed above. A plan file may exist after a refusal; it is
+            not read.
 
     """
     url = f"https://github.com/{repo}"
@@ -184,16 +175,15 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
         ],
     )
     if done.returncode != 0:
-        findings.finding(
-            "",
-            "the release plan was refused — see the refusal above",
+        msg = "the release plan was refused — see the refusal above"
+        raise findings.RefusedError(
+            msg,
             [
                 "Nothing was minted and no version was spent. A 'tag-taken'",
                 "refusal means the namespace already carries this version:",
                 "the release is done, or the tag was minted outside this job.",
             ],
         )
-        raise StoppedError(1)
     return decoded.as_object(decoded.load_json(plan.read_bytes()), "the release plan")
 
 
@@ -210,22 +200,12 @@ def field(document: dict[str, object], *path: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def refuse(message: str) -> NoReturn:
-    """Say why nothing is minted.
-
-    Raises:
-        StoppedError: always, with status 1.
-
-    """
-    findings.finding("", message)
-    raise StoppedError(1)
-
-
 def check_upgrade_paths(repo: str, tag: str, version: str) -> None:
     """Refuse the mint where a pgrx extension has no path from its predecessor.
 
     Raises:
-        StoppedError: the listing could not be read, or a path is missing.
+        findings.RefusedError: the listing could not be read, or a path
+            is missing.
 
     """
     controls = git("ls-files", "*.control").splitlines()
@@ -234,12 +214,11 @@ def check_upgrade_paths(repo: str, tag: str, version: str) -> None:
     status, rows = previous_release.listing(repo)
     if status != 0:
         _, name = previous_release.control_parts(controls[0])
-        findings.finding(
-            "",
-            f"refusing to mint {tag} — the release listing could not be read",
+        msg = f"refusing to mint {tag} — the release listing could not be read"
+        raise findings.RefusedError(
+            msg,
             [f"to find {name}'s predecessor; nothing was minted, re-run this job."],
         )
-        raise StoppedError(1)
     for control in controls:
         sql_dir, name = previous_release.control_parts(control)
         graph = previous_release.upgrade_graph(sql_dir, name)
@@ -248,10 +227,12 @@ def check_upgrade_paths(repo: str, tag: str, version: str) -> None:
             continue
         upgrade = f"{Path(control).parent}/sql/{name}--{prev.version}--{version}.sql"
         if not Path(upgrade).is_file():
-            findings.finding(
-                "",
+            msg = (
                 f"refusing to mint {tag} — no upgrade path {upgrade}"
-                f" from published {prev.version} ({prev.tag})",
+                f" from published {prev.version} ({prev.tag})"
+            )
+            raise findings.RefusedError(
+                msg,
                 [
                     (
                         f"The Release PR derived its path before {prev.tag}"
@@ -267,19 +248,20 @@ def check_upgrade_paths(repo: str, tag: str, version: str) -> None:
                     "release commit.",
                 ],
             )
-            raise StoppedError(1)
 
 
 def mint(tag: str, version: str) -> None:
     """Sign the tag with gitsign and push it.
 
     Raises:
-        StoppedError: gitsign is not on PATH, or the push failed.
+        findings.RefusedError: gitsign is not on PATH, or the push
+            failed.
 
     """
     gitsign = shutil.which("gitsign")
     if gitsign is None:
-        refuse(f"gitsign is not on PATH, so {tag} cannot be signed; nothing was minted")
+        msg = f"gitsign is not on PATH, so {tag} cannot be signed; nothing was minted"
+        raise findings.RefusedError(msg)
     git(
         "-c",
         "gpg.format=x509",
@@ -294,13 +276,11 @@ def mint(tag: str, version: str) -> None:
         tag,
     )
     sys.stdout.flush()
-    push = subprocess.run(
-        ["git", "push", "origin", tag], stderr=subprocess.PIPE, text=True
-    )
+    argv = ["git", "push", "origin", tag]
+    push = subprocess.run(argv, stderr=subprocess.PIPE, text=True)
     if push.returncode != 0 and WORKFLOW_REFUSAL in push.stderr:
         git("tag", "-d", tag)
-        findings.finding(
-            "",
+        msg = (
             f"the push of {tag} was refused: a workflow-changing commit reached"
             " the default branch after the release commit, so its workflow files"
             " differ from the release commit's, and GitHub will not let the"
@@ -308,14 +288,17 @@ def mint(tag: str, version: str) -> None:
             f" been minted and {version} is not spent. Land one change on the"
             " default branch that makes its workflow files equal to the release"
             " commit's again (the commit that moved them, reverted), then re-run"
-            " this job (docs/runbook.md).",
+            " this job (docs/runbook.md)."
+        )
+        raise findings.RefusedError(
+            msg,
             annotate=True,
         )
-        raise StoppedError(1)
     sys.stderr.write(push.stderr)
     sys.stderr.flush()
     if push.returncode != 0:
-        raise StoppedError(push.returncode)
+        msg = f"{' '.join(argv)} exited {push.returncode}"
+        raise findings.RefusedError(msg, status=push.returncode)
     print(f"pushed {tag} (signed)")
 
 
@@ -323,7 +306,8 @@ def tag_release(plan_path: Path) -> None:
     """Resume, or derive the plan, check it, mint the tag and cut the draft.
 
     Raises:
-        StoppedError: a refusal or a failed step, with the step's status.
+        findings.RefusedError: a refusal or a failed step, with the
+            step's status.
 
     """
     already = resumed()
@@ -334,18 +318,19 @@ def tag_release(plan_path: Path) -> None:
     plan = derive(plan_path, repo)
     version, tag = field(plan, "version"), field(plan, "tag")
     if not tag or not version:
-        refuse("the plan names no tag to mint")
+        msg = "the plan names no tag to mint"
+        raise findings.RefusedError(msg)
     subject = field(plan, "commit", "subject")
     if not subject:
-        refuse(f"the plan names no release commit for {tag}")
+        msg = f"the plan names no release commit for {tag}"
+        raise findings.RefusedError(msg)
     (head_subject,) = git("log", "-1", "--pretty=%s").splitlines()
     if not head_subject.startswith(subject):
-        findings.finding(
-            "",
-            f"HEAD is not the release commit for {tag}",
+        msg = f"HEAD is not the release commit for {tag}"
+        raise findings.RefusedError(
+            msg,
             [f"expected: {subject}", f"subject:  {head_subject}"],
         )
-        raise StoppedError(1)
     check_upgrade_paths(repo, tag, version)
     mint(tag, version)
     sys.stdout.flush()
@@ -390,8 +375,6 @@ def main(argv: list[str]) -> int:
                     "tag-plan.json",  # pragma: no mutate -- only stele, handed the path, reads the name
                 )
             )
-    except StoppedError as stopped:
-        return stopped.status
     except subprocess.CalledProcessError as failed:
         return failed.returncode
     return 0

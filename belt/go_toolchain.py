@@ -37,7 +37,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, typed_std
+from belt import decoded, findings, typed_std
 
 # A Go release as `go version` spells it: go1.27, go1.27.4, go1.28rc1.
 GO_RELEASE = re.compile(r"go(\d+)\.(\d+)(?:\.(\d+))?")
@@ -52,15 +52,6 @@ class RefusedError(Exception):
         super().__init__(message)
         self.message = message
         self.detail = detail or []
-
-
-class NoBuildInfoError(Exception):
-    """go read no build information from a binary."""
-
-    def __init__(self, status: int) -> None:
-        """Keep go's exit status: 0 when it printed what does not decode."""
-        super().__init__(status)
-        self.status = status
 
 
 @dataclass(frozen=True)
@@ -130,28 +121,25 @@ def decode(report: bytes) -> BuildInfo | None:
     return BuildInfo(go_version, path, settings)
 
 
-def build_info(binary: str, env: dict[str, str] | None = None) -> BuildInfo:
+def build_info(binary: str, env: dict[str, str] | None = None) -> BuildInfo | None:
     """Read a binary's build information with `go version -m -json`.
 
     `env` is the environment go runs in; its PATH says which go that is.
 
     Returns:
-        The build information.
+        The build information; None when go printed what does not decode.
 
     Raises:
-        NoBuildInfoError: go exited non-zero, or printed what does not
-            decode.
+        findings.RefusedError: go exited non-zero, its own words on
+            stderr above, with its status.
 
     """
-    done = subprocess.run(
-        ["go", "version", "-m", "-json", binary], stdout=subprocess.PIPE, env=env
-    )
+    argv = ["go", "version", "-m", "-json", binary]
+    done = subprocess.run(argv, stdout=subprocess.PIPE, env=env)
     if done.returncode != 0:
-        raise NoBuildInfoError(done.returncode)
-    info = decode(done.stdout)
-    if info is None:
-        raise NoBuildInfoError(0)
-    return info
+        msg = f"{' '.join(argv)} exited {done.returncode}"
+        raise findings.RefusedError(msg, status=done.returncode)
+    return decode(done.stdout)
 
 
 def release(spelled: str) -> tuple[int, int, int] | None:
@@ -216,12 +204,11 @@ def built_with(tool: str, pin: str, env: dict[str, str]) -> str:
 
     """
     try:
-        version = build_info(tool, env).go_version
-    except NoBuildInfoError:
-        pass
-    else:
-        if GO_RELEASE.fullmatch(version):
-            return version
+        info = build_info(tool, env)
+    except findings.RefusedError:
+        info = None
+    if info is not None and GO_RELEASE.fullmatch(info.go_version):
+        return info.go_version
     msg = f"{tool} carries no Go build information — {REBUILD}"
     raise RefusedError(msg, [f"  mise install {pin}"])
 

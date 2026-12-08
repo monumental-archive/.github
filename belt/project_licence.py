@@ -143,21 +143,23 @@ def reuse() -> dict[str, object] | None:
         return None
 
 
-def licence(config: dict[str, object]) -> str | None:
+def licence(config: dict[str, object]) -> str:
     """Decide the project's licence expression from REUSE.toml's table.
 
     A refusal is `decide`'s RefusedError, passed to the caller to say.
 
     Returns:
-        The expression ("" when REUSE.toml names none), or None when an
-        annotation does not decode, written as a finding.
+        The expression; "" when REUSE.toml names none.
+
+    Raises:
+        findings.RefusedError: an annotation does not decode, in the
+            reader's words, REUSE.toml its subject (#2690).
 
     """
     try:
         names = expressions(config)
     except UndecodableError as error:
-        findings.finding("REUSE.toml", str(error))
-        return None
+        raise findings.RefusedError(str(error), subject="REUSE.toml") from error
     # A declaration counts when the repository tracks it (#2013); the
     # tree is the working directory's, whatever GIT_DIR a hook carries.
     states = pathlib.Path(".badge-states")

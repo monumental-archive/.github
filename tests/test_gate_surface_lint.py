@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, gate_surface_lint
+from belt import findings, gate_surface_lint
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -189,9 +189,12 @@ def test_cargo_failing_is_red_with_cargos_status(
 ) -> None:
     """No metadata on a red cargo: cargo's own status, cargo's words alone."""
     tree.cargo("", status=101)
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         judged(capfd)
-    assert failed.value.status == support.CARGO_FAILED
+    assert (str(failed.value), failed.value.status) == (
+        f"{support.METADATA} exited {support.CARGO_FAILED}",
+        support.CARGO_FAILED,
+    )
     assert capfd.readouterr() == ("", "")
 
 
@@ -200,9 +203,12 @@ def test_cargo_red_after_good_metadata_keeps_cargos_status(
 ) -> None:
     """The check passing does not hide cargo's own failure."""
     tree.cargo(metadata("a"), status=101)
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         judged(capfd)
-    assert failed.value.status == support.CARGO_FAILED
+    assert (str(failed.value), failed.value.status) == (
+        f"{support.METADATA} exited {support.CARGO_FAILED}",
+        support.CARGO_FAILED,
+    )
     assert capfd.readouterr() == ("", "")
 
 

@@ -32,7 +32,6 @@ import shutil
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
-    cargo_workspace,
     clippy_ladder,
     findings,
     rust_task,
@@ -67,8 +66,9 @@ def derive(
     # read among them: its status, and the next.
     try:
         found = rust_task.surface(where)
-    except cargo_workspace.WorkspaceError as failed:
-        return failed.status, [], []
+    except findings.RefusedError as refused:
+        refused.write()
+        return refused.status, [], []
     pairs, majors = rust_task.pgrx_pairs(found)
     return 0, pairs, majors
 
