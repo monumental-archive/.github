@@ -5,7 +5,7 @@
 // keeps the share it was handed and writes what vitest measured. A
 // repository names it once in its vitest config:
 //
-//   const { default: orgShards } = await import(
+//   const { orgShards } = await import(
 //     `${process.env.ORG_CANON_DIR}/mise/vitest-shards.mjs`
 //   );
 //   export default { plugins: [orgShards()] };
@@ -22,8 +22,13 @@
 //                        slices run.
 //   ORG_SHARD_DURATIONS  where to write `{file: milliseconds}`, each
 //                        file's `diagnostic().duration`; unset, nothing.
+//
+// vitest loads this plugin into its own Node process, never a browser.
+// biome-ignore lint/correctness/noNodejsModules: reads the share, writes times
 import { readFile, writeFile } from "node:fs/promises";
+// biome-ignore lint/correctness/noNodejsModules: names files from vitest's root
 import { relative } from "node:path";
+// biome-ignore lint/correctness/noNodejsModules: the belt's handoff is the env
 import process from "node:process";
 
 function named(root, spec) {
@@ -56,13 +61,16 @@ function recording(root, file) {
   };
 }
 
-export default function orgShards() {
+export function orgShards() {
   return {
     name: "org-shards",
     configureVitest({ vitest }) {
       const { config } = vitest;
-      const { ORG_SHARD_SHARE: share, ORG_SHARD_DURATIONS: durations } =
-        process.env;
+      // The belt hands each shard its share and its durations' file here
+      // (#2664): vitest gives a plugin no other way in.
+      // biome-ignore lint/style/noProcessEnv: the belt's handoff (#2664)
+      const handed = process.env;
+      const { ORG_SHARD_SHARE: share, ORG_SHARD_DURATIONS: durations } = handed;
       config.sequence.sequencer = sharing(
         config.sequence.sequencer,
         config.root,

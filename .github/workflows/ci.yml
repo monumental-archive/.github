@@ -186,12 +186,21 @@ jobs:
       # a plan that finds none names none, and every shard deals by count.
       # The times decide which runner runs what, never what runs, and
       # this job builds and signs nothing.
+      #
+      # The fallback is unconditional, on the default branch too: the one
+      # named exception to the standing above (#2664, ruled 2026-12-08).
+      # Each push saves under its own commit, so on the default branch
+      # there is never an exact hit; ORG_GATE_CACHE_FALLBACK, false
+      # there, would leave every push's plan dealing by count. What it
+      # carries forward is one time per unit, a few kilobytes, never a
+      # tool or build output per version (#1285).
       - name: Find the shard times the default branch kept
         id: shard-times
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/shard-times.json
           key: shard-times-none
+          restore-keys: shard-times-
           lookup-only: true
   # Everything the gate runs except the extension's own suite, which the
   # `pgrx` legs below run one major each. This was the job named `ci`;
@@ -1036,17 +1045,20 @@ jobs:
           REPORTS: ${{ runner.temp }}/shard-reports
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}/belt" gate-shard union "${REPORTS}"'
 
-      # unattested-path: the times, kept (#2664), on the cache standing
-      # (#1406): on a push to the default branch, this run's times laid
-      # over the entry the plan found, a unit measured here replacing its
-      # stored time and every other unit keeping it, saved under this
-      # commit. This job signs and publishes nothing.
-      - name: Restore the shard times the plan found (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && needs.plan.outputs.shard-times != '' }}
+      # unattested-path: the times, kept (#2664): on a push to the
+      # default branch, this run's times laid over the newest entry, a
+      # unit measured here replacing its stored time and every other unit
+      # keeping it, saved under this commit. The fallback is the plan's
+      # named exception, unconditional: without it, the default branch
+      # would restore nothing, and every unit this run skipped or cached
+      # would lose its stored time. This job signs and publishes nothing.
+      - name: Restore the newest shard times (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/shard-times.json
-          key: ${{ needs.plan.outputs.shard-times }}
+          key: shard-times-none
+          restore-keys: shard-times-
 
       - name: Lay this run's shard times over the stored ones (default branch only)
         if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}

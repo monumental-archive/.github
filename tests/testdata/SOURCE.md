@@ -3,7 +3,8 @@
 - `shard-times/`, 2026-12-08 (#2664): each runner's own report of
   each unit's time, as `tests/test_shard_times.py` reads it, captured
   on macOS arm64 and unedited beyond the whitespace biome formats JSON
-  to (each document decodes identically).
+  to and the final newline pytest's report lacks (each document decodes
+  identically).
   - `mise-2026.12.2-lints.json`: `mise run --report-file <file>
     lint:toml ::: lint:task-shell ::: lint:go` in this repository,
     mise 2026.12.2; three tasks `passed`.
