@@ -95,7 +95,7 @@ def sharded(spec: str) -> bool:
 def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) -> None:
     """Every belt run's arguments, the plugin, the profile; workers capped."""
     names = [Path(f"prop_{i}.py") for i in range(files)]
-    argv = property_runner.arguments("gate", names, seed=None, count=count)
+    argv = property_runner.arguments("gate", names, seed=None, count=count, report=None)
     assert argv[:6] == [
         "-c",
         str(support.MISE / "pytest.toml"),

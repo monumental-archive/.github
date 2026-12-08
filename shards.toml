@@ -5,8 +5,9 @@
 # mise/gate-shards.toml: one runner per task, four lint shards.
 #
 # The canon's `test` runs pytest through `measured`, which hands each
-# runner its share of the test files (ORG_SHARD=k/n, #2177): every
-# eighth file by name, on eight runners.
+# runner its share of the test files (ORG_SHARD=k/n, #2177), dealt on
+# eight runners longest first by the times the default branch's last
+# push kept (#2664).
 [test]
 test = 8
 

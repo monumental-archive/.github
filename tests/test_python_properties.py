@@ -20,6 +20,7 @@ scored on exit alone can pass for the wrong reason.
 """
 
 import dataclasses
+import json
 import os
 import re
 import subprocess
@@ -374,23 +375,32 @@ def test_the_audit_prints_its_seed_and_honours_a_given_one(
 SHARD_FILES = {"a/prop_one.py": HOLDS, "b/prop_two.py": HOLDS, "prop_three.py": HOLDS}
 
 
-# ORG_SHARD=k/n runs one shard of the files (#1631, #2160).
-def test_a_shard_runs_every_nth_sorted_file(
-    env: support.Env, task_run: support.TaskRunner
+# ORG_SHARD=k/n runs one shard of the files, dealt longest first by the
+# times the default branch kept (#1631, #2160, #2664).
+def test_a_shard_runs_its_dealt_files(
+    env: support.Env, task_run: support.TaskRunner, tmp_path: Path
 ) -> None:
-    """2/2 of three sorted files is the second: named, then run."""
+    """prop_three.py took longest: 2/2 is the other two, named, then run."""
+    times = tmp_path / "times.json"
+    stored = {"a/prop_one.py": 1.0, "b/prop_two.py": 1.0, "prop_three.py": 10.0}
+    kept: dict[str, dict[str, float]] = {"test:python-properties": stored}
+    times.write_text(json.dumps(kept))
     done = run(
         task_run(GATE),
         SHARD_FILES,
         tool_dir=real_tool_dir(),
-        env={"ORG_SHARD": "2/2"},
+        env={
+            "ORG_SHARD": "2/2",
+            "ORG_SHARD_TASK": "test:python-properties",
+            "ORG_SHARD_TIMES": str(times),
+        },
         make_env=env,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.startswith("test:python-properties: shard 2/2, 1 of 3 file(s)\n")
-    assert "b/prop_two.py: 1\n" in done.stdout
-    assert "1 passed" in done.stdout
-    assert done.stdout.endswith("test:python-properties: 1 file(s) held\n")
+    assert done.stdout.startswith("test:python-properties: shard 2/2, 2 of 3 file(s)\n")
+    assert "a/prop_one.py: 1\nb/prop_two.py: 1\n" in done.stdout
+    assert "2 passed" in done.stdout
+    assert done.stdout.endswith("test:python-properties: 2 file(s) held\n")
 
 
 @pytest.mark.parametrize("spec", ["3/2", "0/8", "x/8", "1/0", "\u00b2/8"])
