@@ -9,6 +9,7 @@ own rows, in test_property_profiles.py.
 from __future__ import annotations
 
 import functools
+import json
 import os
 import random
 import sys
@@ -245,12 +246,39 @@ def test_a_shard_runs_on_one_worker(
     collect, run_ = stub.calls
     assert "-n" not in collect
     assert run_[run_.index("-n") + 1] == "1"
+    assert "--junitxml" not in run_
     assert run_[-2:] == ["prop_a.py", "prop_c.py"]
+
+
+def test_a_recording_shard_s_run_writes_its_junit_report(
+    labelled: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """ORG_SHARD_REPORTS named: the run, not the collection, writes xunit1."""
+    stub = Pytest((0, []), (0, []))
+    labelled("gate")
+    monkeypatch.setattr(
+        property_runner,
+        "run",
+        functools.partial(property_runner.run, pytest_main=stub),
+    )
+    monkeypatch.setenv(shard.VARIABLE, "1/2")
+    monkeypatch.setenv(shard.REPORTS, str(tmp_path))
+    monkeypatch.setenv(shard.TASK, GATE_LABEL)
+    assert property_runner.main(["gate", "prop_a.py", "prop_b.py"]) == 0
+    collect, run_ = stub.calls
+    assert "--junitxml" not in collect
+    junit = shard.recording(property_runner.REPORTED, ".pytest.xml")
+    at = run_.index("--junitxml")
+    assert run_[at : at + 4] == ["--junitxml", str(junit), "-o", "junit_family=xunit1"]
 
 
 def test_a_run_never_names_no_worker() -> None:
     """A count of none is one worker: xdist reads `-n 0` as this process."""
-    argv = property_runner.arguments("gate", [Path("prop_x.py")], seed=None, count=0)
+    argv = property_runner.arguments(
+        "gate", [Path("prop_x.py")], seed=None, count=0, report=None
+    )
     assert argv[argv.index("-n") + 1] == "1"
 
 
@@ -421,10 +449,10 @@ def test_one_of_one_is_every_file_unsharded(
     assert property_runner.WORKERS not in environ
 
 
-def test_a_named_shard_takes_its_sorted_share_on_one_worker(
+def test_a_named_shard_takes_its_dealt_share_on_one_worker(
     ran: Ran, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """2/2 of three files is the second sorted one, on one worker."""
+    """2/2 of three files, no times kept: the count deal's second hand."""
     monkeypatch.setenv(shard.VARIABLE, "2/2")
     argv = ["gate", "c/prop_z.py", "a/prop_x.py", "b/prop_y.py"]
     assert property_runner.main(argv) == 0
@@ -442,6 +470,22 @@ def test_a_shard_sorts_the_files_as_text(
     assert property_runner.main(["gate", "a/prop_x.py", "a-b/prop_y.py"]) == 0
     ((_, files, _),) = ran.calls
     assert files == [Path("a-b/prop_y.py")]
+
+
+def test_a_shard_is_dealt_by_the_stored_times(
+    ran: Ran, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The first file by name took longest: shard 1 of 2 holds it alone."""
+    times = tmp_path / "times.json"
+    stored = {"a/prop_x.py": 10.0, "b/prop_y.py": 1.0, "c/prop_z.py": 1.0}
+    kept: dict[str, dict[str, float]] = {GATE_LABEL: stored}
+    times.write_text(json.dumps(kept))
+    monkeypatch.setenv(shard.VARIABLE, "1/2")
+    monkeypatch.setenv(shard.TASK, GATE_LABEL)
+    monkeypatch.setenv(shard.TIMES, str(times))
+    assert property_runner.main(["gate", *stored]) == 0
+    ((_, files, _),) = ran.calls
+    assert files == [Path("a/prop_x.py")]
 
 
 def test_a_shard_reports_what_it_chose_from_and_kept(

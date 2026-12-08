@@ -43,12 +43,17 @@ the tree the belt package sits in on each process's path (pytest's
 repository.
 
 ORG_SHARD=k/n (1 <= k <= n, the one variable every belt adapter reads,
-belt/shard.py, #2160) takes one shard of the files (#1631): the files
-sorted, every n-th starting at the k-th. Unset, or 1/1, is every file,
-as given. A value that is not k/n is refused by name; a shard that
-holds no file says so and exits 0. A shard reports the files it chose
-from and the ones it kept, and the gate holds the union of every
-shard's to the whole list. The audit runs n legs with one seed.
+belt/shard.py, #2160) takes one shard of the files (#1631): shard k's
+hand of the belt's one deal (`shard.dealt`, #2664), longest first by
+the times the default branch's last push kept, a count deal where it
+kept none. Unset, or 1/1, is every file, as given. A value that is not
+k/n is refused by name; a shard that holds no file says so and exits 0.
+A shard reports the files it chose from and the ones it kept, and the
+gate holds the union of every shard's to the whole list. Where the row
+records (ORG_SHARD_REPORTS), the run also writes pytest's xunit1 JUnit
+report beside it (`shard.recording`), each file's time for the next
+deal (belt/shard_times.py). The audit runs n legs with one seed and no
+stored times: its seed is random, so last week's time says nothing.
 
 Unsharded, the files are spread over pytest-xdist's workers (#1741):
 ORG_TEST_WORKERS sets their count, at most eight by default, and 1 runs
@@ -82,7 +87,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 EXIT_USAGE = 2
-# A profile name and at least one file.
 # The default worker count's ceiling, and the variable that sets it.
 MAX_WORKERS = 8
 WORKERS = "ORG_TEST_WORKERS"
@@ -92,6 +96,9 @@ SEED = "ORG_PROPERTY_SEED"
 STORAGE = "HYPOTHESIS_STORAGE_DIRECTORY"
 # The pytest plugin every run loads: the profiles and the refusals.
 PLUGIN = "belt.testing.property_profiles"
+# The runner a shard's report and its recorded times name
+# (belt/shard_times.py's FORMATS).
+REPORTED = "python-properties"
 
 
 def refused() -> list[str]:
@@ -126,17 +133,23 @@ def workers(environ: dict[str, str]) -> int:
 
 
 def arguments(
-    profile: str, files: list[Path], *, seed: int | None, count: int | None
+    profile: str,
+    files: list[Path],
+    *,
+    seed: int | None,
+    count: int | None,
+    report: Path | None,
 ) -> list[str]:
     """Build the pytest command line one run takes.
 
     A collection names no count and runs in this process. A run names
     one and always goes to workers: at least one, at most a file each,
-    since xdist reads `-n 0` as this process.
+    since xdist reads `-n 0` as this process. A run that records names
+    its JUnit report, xunit1, as the pytest adapter does.
 
     Returns:
         The arguments: every belt run's, this plugin, the profile, the
-        seed, the workers, then the files.
+        seed, the workers, the report, then the files.
 
     """
     args = [
@@ -149,6 +162,8 @@ def arguments(
         args += [f"--hypothesis-seed={seed}", "--durations=10"]
     if count is not None:
         args += ["-n", str(max(1, min(count, len(files))))]
+    if report is not None:
+        args += ["--junitxml", str(report), "-o", "junit_family=xunit1"]
     return [*args, *(str(f) for f in files)]
 
 
@@ -184,7 +199,7 @@ def run(
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     collected = pytest_main([
-        *arguments(profile, files, seed=None, count=None),
+        *arguments(profile, files, seed=None, count=None, report=None),
         "--collect-only",
         "-q",
     ])
@@ -196,7 +211,15 @@ def run(
     if collected != 0:
         findings.finding("", f"pytest could not collect the files (exit {collected})")
         return 1
-    status = pytest_main(arguments(profile, files, seed=seed, count=workers(environ)))
+    status = pytest_main(
+        arguments(
+            profile,
+            files,
+            seed=seed,
+            count=workers(environ),
+            report=shard.recording(REPORTED, ".pytest.xml"),
+        )
+    )
     if status == 0:
         print(f"{label}: {len(files)} file(s) held")
         return 0
@@ -245,23 +268,21 @@ def main(argv: list[str]) -> int:
         findings.finding("", str(bad))
         return EXIT_USAGE
     chosen = files
+    environ = dict(os.environ)
     if named is not None and named != (1, 1):
         k, n = named
-        chosen = sorted(files, key=str)[k - 1 :: n]
-        shard.report(
-            "python-properties",
-            label,
-            [str(f) for f in files],
-            [str(f) for f in chosen],
-        )
-        if not chosen:
+        # A unit is named one way: as the shard reports it and pytest's
+        # JUnit report records it, so a stored time finds its file.
+        every = sorted(str(f) for f in files)
+        mine = shard.dealt(every, k, n)
+        shard.report(REPORTED, label, every, mine)
+        if not mine:
             held = f"holds none of the {len(files)} file(s), skipped"
             print(f"{label}: shard {k}/{n} {held}")
             return 0
-        print(f"{label}: shard {k}/{n}, {len(chosen)} of {len(files)} file(s)")
-    # A named shard is one runner's share: it runs on one worker.
-    # Unsharded (or 1/1), the run fans out over the machine's workers.
-    environ = dict(os.environ)
-    if named is not None and named != (1, 1):
+        print(f"{label}: shard {k}/{n}, {len(mine)} of {len(files)} file(s)")
+        chosen = [Path(f) for f in mine]
+        # A named shard is one runner's share: it runs on one worker.
+        # Unsharded (or 1/1), the run fans out over the machine's workers.
         environ[WORKERS] = "1"
     return run(args.mode, chosen, environ)

@@ -78,7 +78,8 @@ test("one", () => {
 # runs one without the belt's setup file, so it prints no seed line and
 # is not in the seeded list; STUB_EXIT is its exit status, and
 # STUB_SIGNAL has it die by SIGTERM, and STUB_NO_REPORT writes no
-# report. Asked to `list`, it answers with
+# report. It records ORG_SHARD_DURATIONS, the belt's plugin's file.
+# Asked to `list`, it answers with
 # STUB_COLLECTS, the repository's own collection; STUB_LISTING is a
 # listing written as it is, STUB_UNLISTED writes none, and
 # STUB_LIST_STDERR has it warn on stderr in bytes that are not UTF-8.
@@ -107,6 +108,7 @@ if [[ $1 == list ]]; then
 fi
 printf '%s\\n' "$@" > "${out}/argv"
 echo "${ORG_PROPERTY_SEED} ${ORG_PROPERTY_RUNS}" > "${out}/env"
+printf '%s' "${ORG_SHARD_DURATIONS:-}" > "${out}/durations"
 config=""
 files=()
 while (($#)); do
@@ -182,6 +184,7 @@ class Ran:
     seed: str | None
     runs: str | None
     wrapper: str | None
+    durations: str | None
 
     def handed(self) -> list[str]:
         """Read what the runner was handed, where a row needs it to have run.
@@ -229,7 +232,8 @@ class Leg(Protocol):
 
         Returns:
             The exit status, stdout and stderr, and the stub's records
-            (`argv`, `seed`, `runs`, `wrapper`; None where it never ran).
+            (`argv`, `seed`, `runs`, `wrapper`, `durations`; None where
+            it never ran).
 
         """
         ...
@@ -287,6 +291,7 @@ def leg(
             seed=seed,
             runs=runs_,
             wrapper=(out / "wrapper").read_text() if argv.exists() else None,
+            durations=((out / "durations").read_text() if argv.exists() else None),
         )
 
     make_env = env
@@ -1068,7 +1073,7 @@ def sharded(monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], None]:
 def test_two_shards_hold_every_file_once(
     sharded: Callable[[str, str], None], capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """1/2 and 2/2: sorted, every second file, the union whole."""
+    """1/2 and 2/2, no times kept: the count deal, the union whole."""
     with tempfile.TemporaryDirectory() as reports:
         got_shares: list[list[str] | None] = []
         said: list[str] = []
@@ -1099,6 +1104,22 @@ def test_two_shards_hold_every_file_once(
         none: list[str] = []
         got = shard.union(shard.load(Path(reports)), {"test:typescript-properties": 2})
         assert none == got
+
+
+def test_a_shard_is_dealt_by_the_stored_times(
+    sharded: Callable[[str, str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The first file by name took longest: shard 1 of 2 holds it alone."""
+    times = tmp_path / "times.json"
+    stored = {"a.prop.test.ts": 10.0, "b.prop.test.mts": 1.0, "c.prop.test.ts": 1.0}
+    kept: dict[str, dict[str, float]] = {"test:typescript-properties": stored}
+    times.write_text(json.dumps(kept))
+    sharded("1/2", str(tmp_path / "reports"))
+    monkeypatch.setenv(shard.TIMES, str(times))
+    mine: list[str] | None = ["a.prop.test.ts"]
+    assert mine == tp.share("x", list(FILES))
 
 
 def test_no_shard_is_every_file(
@@ -1145,6 +1166,30 @@ def test_a_shard_runs_only_its_files(leg: Leg, tmp_path: Path) -> None:
     assert done.stdout.startswith(
         "test:typescript-properties: shard 2/2, 1 of 2 file(s)\n"
     ), done.stdout
+
+
+def test_a_recording_shard_names_the_plugin_s_durations(
+    leg: Leg, tmp_path: Path
+) -> None:
+    """ORG_SHARD_REPORTS named: the run hands vitest the durations' file."""
+    reports = tmp_path / "reports"
+    task = "test:typescript-properties"
+    env = {
+        "ORG_SHARD": "2/2",
+        "ORG_SHARD_REPORTS": str(reports),
+        "ORG_SHARD_TASK": task,
+    }
+    done = leg(GATE, GATE_FILES, env=env)
+    assert done.returncode == 0, done.stderr
+    stem = f"{shard.slug(task)}.2-of-2.{tp.REPORTED}.{os.getpid()}"
+    assert done.durations == str(reports / f"{stem}.vitest.json")
+
+
+def test_an_unsharded_run_names_no_durations(leg: Leg) -> None:
+    """No shard: nothing is recorded, so vitest is handed no durations' file."""
+    done = leg(GATE, GATE_FILES)
+    assert done.returncode == 0, done.stderr
+    assert not done.durations
 
 
 def test_a_malformed_shard_is_the_usage_exit(leg: Leg) -> None:
@@ -1278,6 +1323,9 @@ def test_the_stage_writes_the_wrapper_and_the_setup(
     assert f"const files = {json.dumps(staged)};" in lines
     setup = tmp_path / "org-property-setup.mts"
     assert f"const setup = {json.dumps(str(setup))};" in lines
+    assert tp.PLUGIN.is_file()
+    assert f"import {{ orgShards }} from {json.dumps(str(tp.PLUGIN))};" in lines
+    assert "    plugins: [...(config.plugins ?? []), orgShards()]," in lines
     assert setup.read_text() == tp.SETUP
 
 

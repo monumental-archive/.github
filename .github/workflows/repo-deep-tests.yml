@@ -459,7 +459,7 @@ jobs:
       - python-properties-seed
     if: ${{ needs.applies.outputs.python-properties == 'true' }}
     runs-on: ubuntu-26.04
-    # Legs by position, not by directory: a repository may keep every
+    # Legs dealt by file, not by directory: a repository may keep every
     # property under one (#1631). The count is the plan's (#2160): the
     # repository's `[deep-tests] python`, else the canon's eight.
     # Measured on the canon's 58 files at eight, audit run 44669302615
