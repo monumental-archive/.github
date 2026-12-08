@@ -10,6 +10,62 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [1.82.0](https://github.com/monumental-archive/.github/compare/v1.81.5...v1.82.0) - 2026-12-08
+
+### Added
+
+- deal each shard by measured time and pin cargo-nextest ([#2693](https://github.com/monumental-archive/.github/pull/2693))
+- deal each property runner's share by measured time ([#2699](https://github.com/monumental-archive/.github/pull/2699))
+- judge python mutants from one tree, child rows left out ([#2702](https://github.com/monumental-archive/.github/pull/2702))
+
+### Changed
+
+- read LOOKUPS directly, dropping python_runs.finders ([#2643](https://github.com/monumental-archive/.github/pull/2643))
+
+### Fixed
+
+- end go-test-exec in os.execvp, as measured does ([#2642](https://github.com/monumental-archive/.github/pull/2642))
+- run the property tests on a worker at every setting ([#2644](https://github.com/monumental-archive/.github/pull/2644))
+- drop the same() test helper for pytest's assert (#2602) ([#2648](https://github.com/monumental-archive/.github/pull/2648))
+- start cargo and mise by their bare names ([#2647](https://github.com/monumental-archive/.github/pull/2647))
+- make the pytest environment a uv project renovate reads ([#2649](https://github.com/monumental-archive/.github/pull/2649))
+- update hypothesis to ==6.170.26 ([#2651](https://github.com/monumental-archive/.github/pull/2651))
+- update coverage to ==7.18.0 ([#2652](https://github.com/monumental-archive/.github/pull/2652))
+- add decoded.load_text and clear slice 4's mutants ([#2653](https://github.com/monumental-archive/.github/pull/2653))
+- update hypothesis to ==6.170.27 ([#2654](https://github.com/monumental-archive/.github/pull/2654))
+- clear slice 1's mutants and its text and canon reads ([#2657](https://github.com/monumental-archive/.github/pull/2657))
+- clear slice 5's mutants and read its text through decoded ([#2659](https://github.com/monumental-archive/.github/pull/2659))
+- read load_text with universal newlines ([#2658](https://github.com/monumental-archive/.github/pull/2658))
+- clear slice 9's mutants and read text through decoded ([#2660](https://github.com/monumental-archive/.github/pull/2660))
+- clear slice 2's mutants and read its text through decoded ([#2662](https://github.com/monumental-archive/.github/pull/2662))
+- clear slice 3's mutants and read its text through decoded ([#2663](https://github.com/monumental-archive/.github/pull/2663))
+- clear slice 6 mutants, red lock-arch on an unread lock ([#2668](https://github.com/monumental-archive/.github/pull/2668))
+- update mutmut to ==3.9.0 ([#2655](https://github.com/monumental-archive/.github/pull/2655))
+- clear slice 7's mutants and print ts survivors' tests ([#2670](https://github.com/monumental-archive/.github/pull/2670))
+- count a python mutant that times out as killed ([#2673](https://github.com/monumental-archive/.github/pull/2673))
+- update monumental-archive/signer to 86819e0 ([#2674](https://github.com/monumental-archive/.github/pull/2674))
+- clear slice 8's mutants and read patches by position ([#2669](https://github.com/monumental-archive/.github/pull/2669))
+- clear slice 10's release mutants ([#2671](https://github.com/monumental-archive/.github/pull/2671))
+- read slice 12's text files through decoded.load_text ([#2661](https://github.com/monumental-archive/.github/pull/2661))
+- read slice 11's text files through decoded.load_text ([#2656](https://github.com/monumental-archive/.github/pull/2656))
+- read the belt and the canon tree from belt.tree (#2638) ([#2680](https://github.com/monumental-archive/.github/pull/2680))
+- read the belt's own files from belt.tree ([#2684](https://github.com/monumental-archive/.github/pull/2684))
+- assert the canon link against belt.tree's root (#2685) ([#2686](https://github.com/monumental-archive/.github/pull/2686))
+- carry each refusal's finding and delete CLIPPY_EXCLUDE ([#2691](https://github.com/monumental-archive/.github/pull/2691))
+- read each test database as one JSON document ([#2692](https://github.com/monumental-archive/.github/pull/2692))
+- update typos to 1.53.0 ([#2694](https://github.com/monumental-archive/.github/pull/2694))
+- update trivy to 0.77.0 ([#2700](https://github.com/monumental-archive/.github/pull/2700))
+- give every belt refusal its words and end red in ended ([#2705](https://github.com/monumental-archive/.github/pull/2705))
+- take the deb datasource out of the age floor ([#2712](https://github.com/monumental-archive/.github/pull/2712))
+- pin rumdl by its aqua key and drop its renovate rule ([#2713](https://github.com/monumental-archive/.github/pull/2713))
+- update aqua:astral-sh/uv to 0.13.11 ([#2714](https://github.com/monumental-archive/.github/pull/2714))
+- update shfmt to 3.15.0 ([#2715](https://github.com/monumental-archive/.github/pull/2715))
+- mount mise's cargo-auditable in the pgrx build ([#2716](https://github.com/monumental-archive/.github/pull/2716))
+
+### Testing
+
+- mark the git-decoy rows that run the belt's test task ([#2708](https://github.com/monumental-archive/.github/pull/2708))
+
 ## [1.81.5](https://github.com/monumental-archive/.github/compare/v1.81.4...v1.81.5) - 2026-12-07
 
 ### Changed
