@@ -931,7 +931,7 @@ def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
 
 
 @pytest.mark.belt_child
-def test_canon_is_the_repository_its_directory_sits_in_whatever_git_dir_names(
+def test_canon_is_the_repository_around_it_whatever_git_dir_names(
     tmp_path: Path, track: support.Track, env: support.Env
 ) -> None:
     """Untracked in a repository, with GIT_DIR at another: CANON is the first."""
