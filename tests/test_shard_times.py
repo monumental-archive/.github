@@ -219,10 +219,39 @@ def test_a_run_s_reports_are_collected_by_task(tmp_path: Path) -> None:
     assert sorted(got["test:ts"]) == ["t/b.test.js", "t/merge.test.js"]
 
 
+@pytest.mark.parametrize(
+    ("runner", "suffix", "source", "units"),
+    [
+        (
+            "python-properties",
+            ".pytest.xml",
+            "pytest-9.2.0-xunit1.xml",
+            ["tests/test_arguments.py", "tests/test_findings.py"],
+        ),
+        (
+            "typescript-properties",
+            ".vitest.json",
+            "vitest-5.1.2-durations.json",
+            ["t/b.test.js", "t/merge.test.js"],
+        ),
+    ],
+)
+def test_a_property_runner_s_times_are_collected(
+    runner: str, suffix: str, source: str, units: list[str], tmp_path: Path
+) -> None:
+    """Each property runner's report beside its shard's: its files' times."""
+    stem = f"test_p.1-of-2.{runner}.7"
+    plant(tmp_path, stem, runner, "test:p")
+    (tmp_path / f"{stem}{suffix}").write_bytes(recorded(source))
+    got = shard_times.collect(tmp_path)
+    assert sorted(got) == ["test:p"]
+    assert sorted(got["test:p"]) == units
+
+
 def test_a_report_with_no_times_beside_it_adds_none(tmp_path: Path) -> None:
     """A runner that recorded nothing, and one with no format of its own."""
     plant(tmp_path, "test_py.1-of-2.pytest.7", "pytest", "test:py")
-    plant(tmp_path, "test_p.1-of-2.python-properties.8", "python-properties", "test:p")
+    plant(tmp_path, "test_m.1-of-2.stryker.8", "stryker", "test:m")
     (tmp_path / "lint-notes.json").write_text("{}")
     assert shard_times.collect(tmp_path) == {}
 

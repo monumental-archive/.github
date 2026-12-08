@@ -48,8 +48,8 @@ time, in the report the runner is designed to write
               would test `.`).
 
 A command with none of the four goes unchanged: `measured` also runs
-a task's setup lines, and the belt's property runners read ORG_SHARD
-themselves. The plan refuses a
+a task's setup lines, and the belt's property runners take their share
+from the same deal themselves (`shard.dealt`). The plan refuses a
 count above 1 on a task whose command names no adapter before any
 runner starts, and the gate's union check reds a sharded task none of
 whose shards reported a share, so a whole suite run on every shard is
