@@ -21,7 +21,9 @@ A tool is needed when any of:
   caller's mise config, its file-task directories, and each tracked file
   a task body names by path. A call the scan cannot see (a tool spawned
   by a compiled test) fails loudly as "command not found": every tool is
-  absent, never stale.
+  absent, never stale. A command a task runs through the belt's
+  `measured` (CONTRIBUTING.md, "Coverage comes from the one test run")
+  is a call, as one behind `exec`, `time` or `env` is.
 
 The tools the tree does not need are DISABLED, not listed: the gate job
 sets `MISE_DISABLE_TOOLS` and installs with no `install_args`, so the
@@ -76,10 +78,12 @@ TASK_DIRS = (
 CONFIGS = ("mise.toml", ".mise.toml", "mise/config.toml", ".config/mise.toml")
 
 # A command stands at the start of a line, after a separator or
-# keyword, or behind `xargs` and its flags, with any VAR=value prefixes.
+# keyword, behind `xargs` and its flags, or behind the belt's
+# `measured`, which runs its arguments as a command; with any
+# VAR=value prefixes.
 _LEAD = (
     r"(?:^|[|;&(!]|\{\s|\$\(|`"
-    r"|\b(?:xargs(?:\s+-[-\w=]+)*|then|do|else|if|elif|while|until|exec|time"
+    r"|\b(?:xargs(?:\s+-[-\w=]+)*|then|do|else|if|elif|while|until|exec|time|measured"
     r"|command\s+-v|env(?:\s+-u\s+\w+)*))"
     r"\s*(?:[A-Za-z_]\w*=[^\s(`]*\s+)*"
 )

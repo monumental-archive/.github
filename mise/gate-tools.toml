@@ -368,12 +368,14 @@ when = ["*/Cargo.toml", "Cargo.toml", "scaffold/"]
 
 [tools."github:nextest-rs/nextest"]
 # No belt task calls it (#2666): a Rust repository's own `test` does,
-# `measured cargo nextest run`, which the scan of its own tasks finds.
+# `measured cargo nextest run`, which the scan of its own tasks finds
+# as a call of `cargo-nextest`, the binary's name (#2717).
 # The canon's suite runs it on a planted workspace
 # (tests/test_shard_runner.py), a call no scan can see, so the canon
 # installs it.
 tasks = []
 when = ["scaffold/"]
+run = ["cargo-nextest"]
 
 [tools."aqua:hadolint/hadolint"]
 tasks = ["lint:hadolint", "lint:scaffold-assembly"]
