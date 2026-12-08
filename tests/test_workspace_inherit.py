@@ -770,6 +770,7 @@ def test_roots_that_cannot_be_derived_are_red_and_nothing_judged(
     assert "[workspace.package]" not in err
 
 
+@pytest.mark.belt_child
 def test_the_task_reads_the_roots_and_judges_both(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -780,6 +781,7 @@ def test_the_task_reads_the_roots_and_judges_both(
     assert INERT_IN_FUZZ in done.stderr
 
 
+@pytest.mark.belt_child
 def test_the_task_stops_when_the_derivation_fails(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> None:

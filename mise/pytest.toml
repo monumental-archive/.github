@@ -34,7 +34,11 @@
 #                              not collected a second time
 #
 # No tests collected is pytest's own exit 5, red with no option. The
-# cache is off: it would be written into the working tree.
+# cache is off: it would be written into the working tree. One marker
+# is the belt's (#2696): `belt_child`, on a row that starts the belt's
+# Python as a child, which the mutation run leaves out
+# (belt/mutants_python.py); registered here, so every repository's run
+# knows it and one with no such row deselects nothing.
 [pytest]
 minversion = "9.2.0"
 strict = true
@@ -44,3 +48,4 @@ empty_parameter_set_mark = "fail_at_collect"
 collect_imported_tests = false
 required_plugins = ["pytest-xdist", "hypothesis"]
 addopts = ["-p", "no:cacheprovider", "-ra"]
+markers = ["belt_child: the row starts the belt's Python as a child process"]

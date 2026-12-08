@@ -17,7 +17,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from tests import support
+
+pytestmark = pytest.mark.belt_child
 
 BELT = support.MISE
 # Tracked files, each named long enough that the listing passes 600 KB.

@@ -296,6 +296,7 @@ def test_no_govulncheck_is_red_naming_the_pin(
     assert tree.calls() == []
 
 
+@pytest.mark.belt_child
 def test_no_module_prints_the_skip_line(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> None:

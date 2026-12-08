@@ -30,6 +30,8 @@ from belt import decoded
 from belt.testing.typed_pytest import fixture
 from tests import support
 
+pytestmark = pytest.mark.belt_child
+
 if TYPE_CHECKING:
     from pathlib import Path
 

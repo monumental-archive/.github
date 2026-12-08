@@ -5,7 +5,7 @@ written at its site, on the line it excludes:
 
     x = 3  # pragma: no mutate -- the fixture's width, no caller
 
-Only that line form exists. mutmut 3.8.1 also reads a region: `# pragma:
+Only that line form exists. mutmut also reads a region: `# pragma:
 no mutate block` (the statement it trails, with its body), and the
 context opened by `start` and closed by `end`
 (mutmut/mutation/pragma_handling.py). Each of those is red by name. A

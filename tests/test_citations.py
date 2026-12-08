@@ -356,6 +356,7 @@ def test_not_the_canon_skips(env: support.Env, task_run: support.TaskRunner) -> 
     ) == (done.returncode, done.stdout)
 
 
+@pytest.mark.belt_child
 def test_the_canon_reaches_the_helper(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:

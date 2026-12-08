@@ -121,6 +121,7 @@ def lint(
     return run
 
 
+@pytest.mark.belt_child
 def test_an_ignore_over_a_live_finding_is_clean(
     lint: Callable[[dict[str, str]], subprocess.CompletedProcess[str]],
 ) -> None:
@@ -130,6 +131,7 @@ def test_an_ignore_over_a_live_finding_is_clean(
     assert not dead(done)
 
 
+@pytest.mark.belt_child
 def test_an_ignore_over_nothing_is_red(
     lint: Callable[[dict[str, str]], subprocess.CompletedProcess[str]],
 ) -> None:
@@ -140,6 +142,7 @@ def test_an_ignore_over_nothing_is_red(
     assert dead(done) == [said(line, AUDIT)]
 
 
+@pytest.mark.belt_child
 def test_a_comma_list_reds_its_dead_audit_only(
     lint: Callable[[dict[str, str]], subprocess.CompletedProcess[str]],
 ) -> None:

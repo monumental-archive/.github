@@ -540,6 +540,7 @@ def run_mise(
     )
 
 
+@pytest.mark.belt_child
 def test_ci_runs_the_suite_once_and_measures_every_worker(env: support.Env) -> None:
     """One run: the depend's own path kept, both workers measured, the figures."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -553,6 +554,7 @@ def test_ci_runs_the_suite_once_and_measures_every_worker(env: support.Env) -> N
         assert "ci: all gates green" in out
 
 
+@pytest.mark.belt_child
 def test_no_floor_runs_test_once_and_measures_nothing(env: support.Env) -> None:
     """Without a floor `measured` is plain exec and coverage:check skips."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -565,6 +567,7 @@ def test_no_floor_runs_test_once_and_measures_nothing(env: support.Env) -> None:
         assert "leg holds its floor" not in out
 
 
+@pytest.mark.belt_child
 def test_coverage_check_alone_runs_test_once(env: support.Env) -> None:
     """Run on its own, coverage:check runs `test` and holds its floor."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -577,6 +580,7 @@ def test_coverage_check_alone_runs_test_once(env: support.Env) -> None:
             assert line in out
 
 
+@pytest.mark.belt_child
 def test_a_suite_outside_measured_is_red_by_the_record(env: support.Env) -> None:
     """Not through `measured`: the recorded legs are named, with the remedy."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -597,6 +601,7 @@ def test_a_suite_outside_measured_is_red_by_the_record(env: support.Env) -> None
             ) in done.stderr
 
 
+@pytest.mark.belt_child
 def test_measured_reaches_a_file_task(env: support.Env) -> None:
     """A file task with a `#!/bin/sh` shebang runs through `measured` too."""
     with tempfile.TemporaryDirectory() as tmp:

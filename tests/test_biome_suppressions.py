@@ -556,11 +556,13 @@ def assert_clean(source: str, *, env: support.Env) -> None:
     assert "lint:biome: clean across" in out
 
 
+@pytest.mark.belt_child
 def test_a_file_wide_ignore_is_red(env: support.Env) -> None:
     """`biome-ignore-all`, which biome never reports unused."""
     assert_red(ALL, "src/plant.ts:1: biome-ignore-all", env=env)
 
 
+@pytest.mark.belt_child
 def test_a_range_ignore_is_red(env: support.Env) -> None:
     """`biome-ignore-start` and `-end`, both named."""
     assert_red(
@@ -571,11 +573,13 @@ def test_a_range_ignore_is_red(env: support.Env) -> None:
     )
 
 
+@pytest.mark.belt_child
 def test_a_one_line_ignore_is_clean(env: support.Env) -> None:
     """The form that expires, suppressing the finding it names."""
     assert_clean(ONE_LINE, env=env)
 
 
+@pytest.mark.belt_child
 def test_the_form_in_a_string_is_clean(env: support.Env) -> None:
     """Text in a literal is not a suppression."""
     assert_clean(IN_STRING, env=env)

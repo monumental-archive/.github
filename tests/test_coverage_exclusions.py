@@ -243,6 +243,7 @@ def test_no_measured_language_skips_clean_by_name(
     ) in r.stdout
 
 
+@pytest.mark.belt_child
 def test_a_tracked_marker_is_red(
     task: Task, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -254,6 +255,7 @@ def test_a_tracked_marker_is_red(
     assert "src/a.py:1: python: pragma no cover" in r.stderr
 
 
+@pytest.mark.belt_child
 def test_vendor_is_not_read(
     task: Task, env: support.Env, task_run: support.TaskRunner
 ) -> None:

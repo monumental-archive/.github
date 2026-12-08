@@ -251,12 +251,12 @@ Belt Python is tested in the process that runs the tests, and only
 there ([#2177]): a test imports the module and calls its functions,
 or its `main(argv)` with pytest's `capsys` and `monkeypatch` where the
 command line is the unit. A test starts a process to test what is
-not belt Python: git, stele, a shell task body, a tool. When that
-process starts the belt, it runs the repository's tracked belt under
-`ORG_PYTHON`, since the suite names the repository by asking git
-([#2199]). One row, `tests/test_launcher.py`, runs the launcher
-itself, for what only a real process shows: dispatch, `-I` and the
-exit status.
+not belt Python: git, stele, a shell task body, a tool. A row that
+starts the belt in that process carries the `belt_child` marker, and
+the mutation run leaves it out: mutmut links a row to a mutant only
+through calls in the row's own process. One row,
+`tests/test_launcher.py`, runs the launcher itself, for what only a
+real process shows: dispatch, `-I` and the exit status.
 
 Coverage and mutation see only what runs in the test's process:
 mutmut's map is one baseline run's, and a function only a child
@@ -265,7 +265,6 @@ red. An in-process row also skips an interpreter start, 0.06 s on the
 runner ([#1766]), and its failure names the function.
 
 [#1766]: https://github.com/monumental-archive/.github/issues/1766
-[#2199]: https://github.com/monumental-archive/.github/issues/2199
 
 ### A copied fixture keeps its source's licence
 

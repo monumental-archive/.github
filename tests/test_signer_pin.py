@@ -104,6 +104,7 @@ def lint(
 
 
 # The `uses:` lines are the signer identity, and nothing else is (#317).
+@pytest.mark.belt_child
 def test_the_uses_lines_alone_pass(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -113,6 +114,7 @@ def test_the_uses_lines_alone_pass(
     assert f"lint:signer-pin: all signer references agree on {SHA}\n" == done.stdout
 
 
+@pytest.mark.belt_child
 def test_no_workflows_is_skipped_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -122,6 +124,7 @@ def test_no_workflows_is_skipped_by_name(
     assert done.stdout == "lint:signer-pin: no workflows, skipped\n"
 
 
+@pytest.mark.belt_child
 def test_a_pin_file_beside_them_is_refused(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -141,6 +144,7 @@ def test_a_pin_file_beside_them_is_refused(
     ) in done.stderr
 
 
+@pytest.mark.belt_child
 def test_a_workflow_reading_the_pin_is_refused(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:

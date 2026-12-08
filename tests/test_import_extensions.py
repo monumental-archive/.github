@@ -20,7 +20,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from tests import support
+
+pytestmark = pytest.mark.belt_child
 
 # The imports the row plants without their extension, one finding each.
 PLANTED_IMPORTS = 2

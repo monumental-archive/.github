@@ -117,7 +117,7 @@ def findings(root: Path) -> list[str]:
     for rel in python_files(root):
         if rel == MODULE:
             continue
-        source = (root / rel).read_text()
+        source = support.source(root / rel)
         out += [f"{rel}:{line}" for line in command_strings(source)]
     return out
 

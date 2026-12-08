@@ -460,6 +460,7 @@ def test_a_named_task_is_kept(tree: Planter) -> None:
 
 
 # The task files: the one shell step, the skip with no Cargo.lock.
+@pytest.mark.belt_child
 @pytest.mark.parametrize("task", [LINT, AUDIT])
 @pytest.mark.parametrize(
     "files",

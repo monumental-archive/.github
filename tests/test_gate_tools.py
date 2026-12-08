@@ -357,7 +357,7 @@ def ran(tree: Tree, name: str, seen: set[str]) -> list[tuple[str, str]]:
 @cache
 def _source(tree: Tree, name: str) -> str:
     home = tree.package if name.endswith(".py") else tree.belt
-    return (home / name).read_text()
+    return support.source(home / name)
 
 
 @cache

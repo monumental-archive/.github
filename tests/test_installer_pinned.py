@@ -131,6 +131,7 @@ def pinned(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Pi
     return Pinned(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_no_tracked_workflows_is_skipped_by_name(pinned: Pinned) -> None:
     """An untracked workflow only: the task says it skipped."""
     pinned.plant("loose.yml", STEP)
@@ -140,6 +141,7 @@ def test_no_tracked_workflows_is_skipped_by_name(pinned: Pinned) -> None:
     assert done.stdout.splitlines() == skipped
 
 
+@pytest.mark.belt_child
 def test_shortfall_is_red_through_the_task(pinned: Pinned) -> None:
     """The task body hands the helper the tracked workflows only."""
     good = pinned.plant("good.yml", STEP + PIN)

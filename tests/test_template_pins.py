@@ -193,6 +193,7 @@ def pins(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Pins
     return Pins(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_no_templates_is_skipped_by_name(pins: Pins) -> None:
     """No workflow-templates/: the task says it skipped."""
     shutil.rmtree(pins.tree / "workflow-templates")
@@ -202,6 +203,7 @@ def test_no_templates_is_skipped_by_name(pins: Pins) -> None:
     assert done.stdout.splitlines() == skipped
 
 
+@pytest.mark.belt_child
 def test_canon_action_pin_passes(pins: Pins) -> None:
     """The canon action, at a released SHA, is scorecard's one pin."""
     pins.plant(SCORECARD, template(ACTION, pins.sha))

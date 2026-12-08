@@ -638,6 +638,7 @@ def task(tmp_path: Path, env: support.Env) -> Task:
     return Task(tmp_path, env=env)
 
 
+@pytest.mark.belt_child
 def test_the_quoted_report_is_the_records_and_pinact_s_red(
     task: Task, task_run: support.TaskRunner
 ) -> None:
@@ -648,6 +649,7 @@ def test_the_quoted_report_is_the_records_and_pinact_s_red(
     assert len(task.log.read_text().splitlines()) == 1
 
 
+@pytest.mark.belt_child
 def test_a_clean_report_is_no_record_and_pinact_s_green(
     task: Task, task_run: support.TaskRunner
 ) -> None:

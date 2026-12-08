@@ -290,6 +290,7 @@ def test_go_missing_with_go_mod_tracked_is_refused(go_fuzz_seeds: GoFuzzSeeds) -
     assert (code, out, err, calls) == (1, "", NO_GO, [])
 
 
+@pytest.mark.belt_child
 def test_no_go_mod_skips(
     go_fuzz_seeds: GoFuzzSeeds, env: support.Env, task_run: support.TaskRunner
 ) -> None:

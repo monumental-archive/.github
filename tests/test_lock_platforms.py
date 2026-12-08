@@ -296,6 +296,7 @@ def test_the_baseline_is_red(
     assert_red(tree(), capfd=capfd, checked=checked)
 
 
+@pytest.mark.belt_child
 def test_no_mise_config_skips(env: support.Env, task_run: support.TaskRunner) -> None:
     """No config: nothing installs, nothing to cover."""
     assert_body_out(
@@ -303,6 +304,7 @@ def test_no_mise_config_skips(env: support.Env, task_run: support.TaskRunner) ->
     )
 
 
+@pytest.mark.belt_child
 def test_no_lock_skips(env: support.Env, task_run: support.TaskRunner) -> None:
     """No lock: --locked is not in play."""
     assert_body_out(
@@ -310,6 +312,7 @@ def test_no_lock_skips(env: support.Env, task_run: support.TaskRunner) -> None:
     )
 
 
+@pytest.mark.belt_child
 def test_an_untracked_config_is_no_config(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -323,6 +326,7 @@ def test_an_untracked_config_is_no_config(
     )
 
 
+@pytest.mark.belt_child
 def test_an_untracked_lock_is_no_lock(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -510,6 +514,7 @@ def assert_refused(
     )
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize(
     ("files", "said"),
     [

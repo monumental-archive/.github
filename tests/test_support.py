@@ -3,8 +3,8 @@
 The helper: a variable the suite's process carries reaches a fixture
 only if INHERITED or a named tool extension names it; a row's override
 always does. Its reader names the files a checkout tracks (#1618).
-Its CANON is the repository git names, even imported from mutmut's
-copy with a decoy's GIT_DIR in force (#2199).
+Its CANON is the repository git names for the directory support.py
+sits in, a decoy's GIT_DIR in force or not (#2199, #2696).
 The law: no
 test file in the four discovery roots builds a fixture's environment by
 copying the caller's, or asks git for a plain listing of what a tree
@@ -909,7 +909,7 @@ IMPORT_COPY = (
 
 
 def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
-    """Import a copy of support.py planted in `tests`, as mutmut's copy holds it.
+    """Import a copy of support.py planted in `tests`, wherever that sits.
 
     The copy is imported in a process of its own, ahead of the suite's
     own `tests` package, under the row's overrides.
@@ -930,20 +930,22 @@ def imported_copy(tests: Path, env: support.Env, **overrides: str) -> str:
     return ran.stdout + ran.stderr
 
 
-def test_canon_is_the_repository_git_names_from_mutmuts_copy(
+@pytest.mark.belt_child
+def test_canon_is_the_repository_around_it_whatever_git_dir_names(
     tmp_path: Path, track: support.Track, env: support.Env
 ) -> None:
-    """Under mutants/tests/, untracked, with GIT_DIR at another repository."""
+    """Untracked in a repository, with GIT_DIR at another: CANON is the first."""
     repo, other = tmp_path / "repo", tmp_path / "other"
     for tree in (repo, other):
         tree.mkdir()
         (tree / "README.md").write_text("A tree.\n")
         track(tree)
-    said = imported_copy(repo / "mutants" / "tests", env, GIT_DIR=str(other / ".git"))
+    said = imported_copy(repo / "nested" / "tests", env, GIT_DIR=str(other / ".git"))
     top = repo.resolve()
     assert said == f"{top}\n{top / 'mise'}\n"
 
 
+@pytest.mark.belt_child
 def test_canon_in_no_repository_is_red_by_name(
     tmp_path: Path, env: support.Env
 ) -> None:
@@ -954,6 +956,32 @@ def test_canon_in_no_repository_is_red_by_name(
         f"RuntimeError: support.CANON: {tests.resolve()} is in no git repository: "
         in said
     )
+
+
+def test_a_canon_file_is_read_from_the_index(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On disk the file is rewritten; the index holds it as written (#2696)."""
+    canon = tmp_path / "canon"
+    canon.mkdir()
+    (canon / "a.py").write_text("written\n")
+    track(canon)
+    (canon / "a.py").write_text("rewritten\n")
+    monkeypatch.setattr(support, "CANON", canon.resolve())
+    linked = tmp_path / "plant" / "a.py"
+    linked.parent.mkdir()
+    linked.symlink_to(canon / "a.py")
+    assert [support.source(canon / "a.py"), support.source(linked)] == [
+        "written\n",
+        "written\n",
+    ]
+
+
+def test_a_file_a_row_wrote_is_read_as_written(tmp_path: Path) -> None:
+    """Outside the canon there is no index to ask: the file is the text."""
+    planted = tmp_path / "stub.py"
+    planted.write_text("planted\n")
+    assert support.source(planted) == "planted\n"
 
 
 @contextlib.contextmanager

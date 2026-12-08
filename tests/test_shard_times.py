@@ -308,6 +308,7 @@ def reader(out: Path) -> subprocess.Popen[bytes]:
     )
 
 
+@pytest.mark.belt_child
 def test_the_reader_copies_gos_output_and_times_each_package(tmp_path: Path) -> None:
     """Its output is go's, byte for byte; its file names every summary line."""
     output = recorded("go-1.27.4-test.txt") + b"--- FAIL: TestC\nFAIL\tex/c\t1.250s\n"
@@ -322,6 +323,7 @@ def test_the_reader_copies_gos_output_and_times_each_package(tmp_path: Path) -> 
     }
 
 
+@pytest.mark.belt_child
 def test_the_reader_passes_a_partial_line_on_at_once(tmp_path: Path) -> None:
     """A chunk is written on as it arrives, not held for its newline."""
     with reader(tmp_path / "times.json") as proc:
@@ -334,6 +336,7 @@ def test_the_reader_passes_a_partial_line_on_at_once(tmp_path: Path) -> None:
         assert proc.wait() == 0
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize(
     "number", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT]
 )

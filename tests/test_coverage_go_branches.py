@@ -374,6 +374,7 @@ def go_branch_case_run_task(
     return done, tmp, calls
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("go_branch_case")
 def test_a_floor_held(env: support.Env, task_run: support.TaskRunner) -> None:
     """A measurement at or above the line holds it, by name."""
@@ -382,6 +383,7 @@ def test_a_floor_held(env: support.Env, task_run: support.TaskRunner) -> None:
     assert f"{TASK}: go-branches holds its floor 80.0 (84%)\n" == done.stdout
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("go_branch_case")
 def test_below_the_floor_reds_by_name(
     env: support.Env, task_run: support.TaskRunner
@@ -406,6 +408,7 @@ def test_no_go_module_skips_clean(
     assert calls == EMPTY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("go_branch_case")
 def test_no_such_line_skips_clean(
     env: support.Env, task_run: support.TaskRunner
@@ -417,6 +420,7 @@ def test_no_such_line_skips_clean(
     assert calls == EMPTY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("go_branch_case")
 def test_no_floor_file_skips_clean(
     env: support.Env, task_run: support.TaskRunner
@@ -428,6 +432,7 @@ def test_no_floor_file_skips_clean(
     assert calls == EMPTY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("go_branch_case")
 def test_a_typed_line_is_refused_as_drift(
     env: support.Env, task_run: support.TaskRunner
@@ -443,6 +448,7 @@ def test_a_typed_line_is_refused_as_drift(
     assert calls == EMPTY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("go_branch_case")
 def test_check_measures_statements_beside_a_go_branches_line(
     env: support.Env, task_run: support.TaskRunner
@@ -459,6 +465,7 @@ def test_check_measures_statements_beside_a_go_branches_line(
     assert calls == EMPTY
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("go_branch_case")
 def test_adopt_writes_a_derived_go_branches_line(
     env: support.Env, task_run: support.TaskRunner
@@ -482,6 +489,7 @@ def test_adopt_writes_a_derived_go_branches_line(
     assert len(calls) == GO_CALLS
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("go_branch_case")
 def test_adopt_cannot_lower_the_go_branches_line(
     env: support.Env, task_run: support.TaskRunner
@@ -498,6 +506,7 @@ def test_adopt_cannot_lower_the_go_branches_line(
     assert (tmp / "tree" / ".coverage-floor").read_text() == MAIN + BRANCH
 
 
+@pytest.mark.belt_child
 @pytest.mark.usefixtures("go_branch_case")
 def test_adopt_with_gobco_missing_writes_nothing(
     env: support.Env, task_run: support.TaskRunner

@@ -13,13 +13,14 @@ root: a `[mutmut]` section in `setup.cfg`, the one file
 `lint:test-adoption` names. Without one the leg skips clean, by name.
 A repository's section holds only what is
 mutated (`source_paths`) and the tests that judge it
-(`pytest_add_cli_args_test_selection`); mutmut 3.8.1's defaults are
-its maximum (`mutate_only_covered_lines` false, `max_stack_depth` -1,
+(`pytest_add_cli_args_test_selection`); mutmut's defaults are its
+maximum (`mutate_only_covered_lines` false, `max_stack_depth` -1,
 nothing excluded, no `type_check_command`). The org writes every
 repository's section, so the leg does not police it.
 
 The belt adds what is not the repository's: pytest reads the belt's
-own `mise/pytest.toml` (`-c`), and the copy holds every tracked
+own `mise/pytest.toml` (`-c`), a row marked `belt_child` is left out
+(`-m`), and the copy holds every tracked
 top-level path (`also_copy`), since the package reads the files that
 travel beside it (`mise/`, `release/`, …) from where it sits. mutmut
 runs in a process of its own, which imports nothing of the package
@@ -37,13 +38,16 @@ the end, `mutants/` wins wherever the package is the one mutated; and
 in the canon mutmut drops the entry anyway, as it drops every entry
 that is the working directory.
 
-`mutants/` IS WHERE THE REWRITTEN PACKAGE IS IMPORTED FROM, never a
-checkout (#2199): it holds no `.git`. The suite names the repository
-by asking git (tests/support.py `CANON`), so a child a test starts
-runs the tracked belt under the belt's own Python, a planted tree links
-tracked files, and a source file a test reads as data is the tracked
-one. Only what a test imports in process comes from the copy, which is
-all mutmut can judge.
+`mutants/` IS THE ONE TREE THE SUITE RUNS IN (#2696). Before mutmut
+starts, the leg writes `mutants/.git`, one line naming the
+repository's git directory (`git rev-parse --absolute-git-dir`), so
+git answers in the copy: a suite that names its tree by asking git
+(tests/support.py `CANON`) names the copy, the directory the package
+sits in. The copy shares the repository's index, which the suite only
+reads. A row that starts the belt's Python as a child carries the
+`belt_child` marker and is left out of the run: that Python is bare,
+so it cannot import mutmut's rewritten module, and mutmut links a row
+to a mutant only through calls made in the row's own process.
 
 EVERY EXCLUSION CARRIES ITS REASON, the line form only
 (belt/mutation_pragmas.py): a pragma with no reason, or a region form
@@ -55,11 +59,10 @@ the suite noticed, by hanging. mutmut's limit is CPU time,
 it, and a mutant that only slows the code needs about thirty times the
 tests' own time. A survivor is red by its module and function; a
 mutant no test reaches in process (`no tests`) is red by name, since
-belt logic is tested in process and a child the suite starts runs the
-tracked belt, which mutmut never sees (#2177, #2199); so is every
-other outcome that is not a kill (`suspicious`, `segfault`, `not
-checked`). The counts are written for the totals job, a timeout among
-the killed.
+belt logic is tested in process, and a call in a child is never
+linked to a mutant (#2177); so is every other outcome that is not a
+kill (`suspicious`, `segfault`, `not checked`). The counts are
+written for the totals job, a timeout among the killed.
 
 SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes every n-th of the population's modules, sorted, from the
@@ -119,8 +122,9 @@ RESULT = re.compile(r"\s*(\S+): (.+)")
 # (`x_<function>`, or `xǁ<class>ǁ<method>`), then its number.
 MUTANT = re.compile(r"(?P<module>.+)\.x[_ǁ](?P<function>[^.]+)__mutmut_[0-9]+")
 
-# Run in mutmut's own process: the belt's policy added to the
-# repository's configuration, the tree the belt package sits in at the
+# Run in mutmut's own process: the belt's policy (its pytest
+# configuration, and no row that starts the belt as a child) added to
+# the repository's configuration, the tree the belt package sits in at the
 # end of the path, then mutmut's command line.
 BOOTSTRAP = """\
 import json
@@ -133,7 +137,14 @@ from mutmut import configuration
 loaded = configuration._load_config()
 configuration._config = replace(
     loaded,
-    pytest_add_cli_args=["-c", sys.argv[1], "-p", "no:cacheprovider"],
+    pytest_add_cli_args=[
+        "-c",
+        sys.argv[1],
+        "-p",
+        "no:cacheprovider",
+        "-m",
+        "not belt_child",
+    ],
     also_copy=[*loaded.also_copy, *(Path(p) for p in json.loads(sys.argv[3]))],
 )
 sys.path.append(sys.argv[2])
@@ -173,7 +184,7 @@ def configuration() -> tuple[str, dict[str, str]] | None:
 
 
 def source_paths(keys: dict[str, str]) -> list[str]:
-    """Read what the repository mutates, as mutmut 3.8.1 reads it.
+    """Read what the repository mutates, as mutmut reads it.
 
     The value is a list one path a line: configparser has stripped
     each line, and mutmut drops the empty ones and keeps each other
@@ -379,6 +390,9 @@ def prepare() -> list[str] | None:
 def judge(venv: str, mine: list[str], where: str) -> int:
     """Run mutmut on this shard's modules and judge what it found.
 
+    The copy is made a fresh directory whose `.git` names the
+    repository's git directory, before mutmut writes into it.
+
     mutmut's list is read whatever the run's exit: the one place the
     leg looks past mutmut's status, and only to tell a shard with no
     mutant from a run that failed (#2405).
@@ -389,6 +403,14 @@ def judge(venv: str, mine: list[str], where: str) -> int:
 
     """
     shutil.rmtree(COPY, ignore_errors=True)
+    Path(COPY).mkdir()
+    git_dir = subprocess.run(
+        ["git", "rev-parse", "--absolute-git-dir"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.removesuffix("\n")
+    (Path(COPY) / ".git").write_text(f"gitdir: {git_dir}\n")
     done = mutmut(venv, "run", *patterns(mine))
     every = listed(
         mutmut(

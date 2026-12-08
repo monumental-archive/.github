@@ -286,6 +286,7 @@ def test_the_planted_snapshot_is_one_sqlfluff_reds(planted: Planted) -> None:
     assert "RF06" in done.stdout
 
 
+@pytest.mark.belt_child
 def test_the_lint_task_leaves_the_snapshot_out(planted: Planted) -> None:
     """lint:sql's own file: the snapshot sqlfluff would red is not handed it."""
     planted.member("crates/ext", pgrx=True)
@@ -299,6 +300,7 @@ def test_the_lint_task_leaves_the_snapshot_out(planted: Planted) -> None:
     ) in done.stdout
 
 
+@pytest.mark.belt_child
 def test_the_fix_task_leaves_the_snapshot_byte_for_byte(planted: Planted) -> None:
     """fix:sql's own file hands sqlfluff the same list and never rewrites it."""
     planted.member("crates/ext", pgrx=True)
@@ -312,6 +314,7 @@ def test_the_fix_task_leaves_the_snapshot_byte_for_byte(planted: Planted) -> Non
     assert fixed != LAB_SNAPSHOT
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize("mode", ["lint", "fix"])
 def test_no_sql_is_a_skip(mode: str, planted: Planted) -> None:
     """The task's guard: no SQL tracked (vendor/ is not the repository's)."""

@@ -1244,6 +1244,7 @@ def task(
     return Task(tmp_path, canon=canon, env=env, track=track, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_a_remaining_finding_is_recorded_and_zizmor_s_red(task: Task) -> None:
     """A third-party stale ref: one record, zizmor's 11, one run."""
     third = repointed(REAL[0], "actions/checkout@" + "d" * 40)
@@ -1258,6 +1259,7 @@ def test_a_remaining_finding_is_recorded_and_zizmor_s_red(task: Task) -> None:
     assert record["subject"] == ".github/workflows/continuous.yml"
 
 
+@pytest.mark.belt_child
 def test_a_clean_run_is_no_record_and_green(task: Task) -> None:
     """No findings: no record, 0."""
     done = task.run_task([], 0)

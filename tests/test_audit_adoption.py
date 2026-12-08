@@ -554,6 +554,7 @@ def test_an_argument_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
     )
 
 
+@pytest.mark.belt_child
 def test_the_task_runs_the_command_in_the_canon(org: Planted) -> None:
     """The task's file: guard passed, the command's own verdict.
 

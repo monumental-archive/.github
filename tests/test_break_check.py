@@ -561,6 +561,7 @@ def test_one_parent_is_red_by_name(planted: Planted) -> None:
     assert_lines(log, [])
 
 
+@pytest.mark.belt_child
 def test_no_cargo_toml_is_skipped_by_the_task(
     env: support.Env, task_run: support.TaskRunner, tmp_path: Path
 ) -> None:

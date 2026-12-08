@@ -1318,6 +1318,7 @@ def coverage_tasks(
     return CoverageTasks(planted, belt=belt, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_the_task_file_skips_a_tree_with_no_cargo_toml(
     coverage_tasks: CoverageTasks,
 ) -> None:
@@ -1332,6 +1333,7 @@ def test_the_task_file_skips_a_tree_with_no_cargo_toml(
     assert log == NOTHING
 
 
+@pytest.mark.belt_child
 def test_the_task_file_starts_the_command(coverage_tasks: CoverageTasks) -> None:
     """A tracked manifest: the belt's one start, `belt pgrx-test`."""
     task = coverage_tasks.task_run(LABEL)
@@ -1341,6 +1343,7 @@ def test_the_task_file_starts_the_command(coverage_tasks: CoverageTasks) -> None
     assert len(suites(log)) == 1
 
 
+@pytest.mark.belt_child
 def test_check_runs_no_suite_names_the_legs_and_excludes_the_crate(
     coverage_tasks: CoverageTasks,
 ) -> None:
@@ -1373,6 +1376,7 @@ def test_check_runs_no_suite_names_the_legs_and_excludes_the_crate(
     assert "coverage:check: rust leg holds its floor 80.0 (90%)" in done.stdout
 
 
+@pytest.mark.belt_child
 def test_coverage_exclude_naming_the_extension_is_refused(
     coverage_tasks: CoverageTasks,
 ) -> None:

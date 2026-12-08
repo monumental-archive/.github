@@ -178,6 +178,7 @@ def run(
 
 
 # The shapes the leg passes or skips clean, by name.
+@pytest.mark.belt_child
 def test_a_matching_entry_passes(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -189,6 +190,7 @@ def test_a_matching_entry_passes(
     assert log == f"curl {URL}\n"
 
 
+@pytest.mark.belt_child
 def test_a_readme_ahead_of_a_long_listing_is_found(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -239,6 +241,7 @@ def test_a_null_justification_equals_an_empty_one() -> None:
     assert drift.drift(words, site) == expected
 
 
+@pytest.mark.belt_child
 def test_a_repository_with_no_badge_is_skipped_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -253,6 +256,7 @@ def test_a_repository_with_no_badge_is_skipped_by_name(
     assert not log
 
 
+@pytest.mark.belt_child
 def test_a_commented_out_badge_is_not_a_badge(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -266,6 +270,7 @@ def test_a_commented_out_badge_is_not_a_badge(
     assert not log
 
 
+@pytest.mark.belt_child
 def test_a_repository_with_no_readme_is_skipped_by_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -301,6 +306,7 @@ def assert_red(
     assert done.stderr == message
 
 
+@pytest.mark.belt_child
 def test_a_status_that_differs_is_red_by_criterion(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -314,6 +320,7 @@ def test_a_status_that_differs_is_red_by_criterion(
     )
 
 
+@pytest.mark.belt_child
 def test_a_baseline_status_is_read_under_its_display_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -327,6 +334,7 @@ def test_a_baseline_status_is_read_under_its_display_name(
     )
 
 
+@pytest.mark.belt_child
 def test_a_justification_that_differs_is_red(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -340,6 +348,7 @@ def test_a_justification_that_differs_is_red(
     )
 
 
+@pytest.mark.belt_child
 def test_both_fields_of_one_criterion_are_one_line(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -357,6 +366,7 @@ def test_both_fields_of_one_criterion_are_one_line(
     )
 
 
+@pytest.mark.belt_child
 def test_a_criterion_the_site_lacks_is_red(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -372,6 +382,7 @@ def test_a_criterion_the_site_lacks_is_red(
     )
 
 
+@pytest.mark.belt_child
 def test_an_issuer_that_does_not_answer_is_red_not_drift(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -386,6 +397,7 @@ def test_an_issuer_that_does_not_answer_is_red_not_drift(
     )
 
 
+@pytest.mark.belt_child
 def test_curl_answering_nothing_is_red_not_drift(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -400,6 +412,7 @@ def test_curl_answering_nothing_is_red_not_drift(
     )
 
 
+@pytest.mark.belt_child
 def test_an_answer_that_is_not_json_is_red(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -411,6 +424,7 @@ def test_an_answer_that_is_not_json_is_red(
     )
 
 
+@pytest.mark.belt_child
 def test_an_answer_that_is_not_an_object_is_red(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -423,6 +437,7 @@ def test_an_answer_that_is_not_an_object_is_red(
     )
 
 
+@pytest.mark.belt_child
 def test_a_site_answer_that_is_not_a_string_is_refused(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -435,6 +450,7 @@ def test_a_site_answer_that_is_not_a_string_is_refused(
     )
 
 
+@pytest.mark.belt_child
 def test_a_baseline_answer_is_refused_under_its_display_name(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -448,6 +464,7 @@ def test_a_baseline_answer_is_refused_under_its_display_name(
     )
 
 
+@pytest.mark.belt_child
 def test_two_entries_on_one_readme_are_red(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:

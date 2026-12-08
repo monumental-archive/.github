@@ -339,6 +339,7 @@ def fuzz_case(
     )
 
 
+@pytest.mark.belt_child
 def test_a_floor_with_no_fuzz_line_passes_and_no_target_is_measured(
     fuzz_case: FuzzCase,
 ) -> None:
@@ -358,6 +359,7 @@ def test_a_floor_with_no_fuzz_line_passes_and_no_target_is_measured(
     assert fuzz_case.fuzz_calls() == NO_LINES
 
 
+@pytest.mark.belt_child
 def test_a_fuzz_line_and_its_record_are_refused_by_name(fuzz_case: FuzzCase) -> None:
     """`fuzz-x 50` and its record: red before anything is measured."""
     fuzz_case.both()

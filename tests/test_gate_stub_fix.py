@@ -121,6 +121,7 @@ def assert_rewritten(
     return after
 
 
+@pytest.mark.belt_child
 def test_the_pre_1617_stub_is_rewritten_and_then_passes(
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
@@ -133,6 +134,7 @@ def test_the_pre_1617_stub_is_rewritten_and_then_passes(
     assert lint(after, env=env, track=track, task_run=task_run).returncode == 0
 
 
+@pytest.mark.belt_child
 def test_the_pre_1195_stub_is_rewritten_and_then_passes(
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
@@ -149,6 +151,7 @@ def test_the_pre_1195_stub_is_rewritten_and_then_passes(
     assert lint(after, env=env, track=track, task_run=task_run).returncode == 0
 
 
+@pytest.mark.belt_child
 def test_a_missing_cancel_line_is_written(
     capfd: pytest.CaptureFixture[str],
     env: support.Env,

@@ -553,6 +553,7 @@ def test_the_help_is_the_modules_own(
     ), out
 
 
+@pytest.mark.belt_child
 def test_no_lock_prints_the_skip_line(
     tmp_path: Path, env: support.Env, task_run: support.TaskRunner
 ) -> None:

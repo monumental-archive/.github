@@ -285,6 +285,7 @@ def test_no_orchestrator_tracked_is_skipped_by_name(tree: Tree) -> None:
     assert done.stderr == ""
 
 
+@pytest.mark.belt_child
 def test_a_red_graph_is_red_through_the_task(tree: Tree) -> None:
     """The task hands the helper each tracked orchestrator; both are judged."""
     tree.plant(fixture_graph("commit-point"))

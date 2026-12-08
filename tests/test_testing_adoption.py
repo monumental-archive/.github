@@ -123,7 +123,7 @@ def legs() -> dict[str, str]:
 
     """
     return {
-        language.leg: (support.PACKAGE / language.leg).read_text()
+        language.leg: support.source(support.PACKAGE / language.leg)
         for language in testing_adoption.LANGUAGES
     }
 
@@ -283,6 +283,7 @@ def test_a_nested_go_mod_is_not_shipped_go(lint: Lint) -> None:
     assert done.stdout == SKIPPED
 
 
+@pytest.mark.belt_child
 def test_the_canon_tree_is_green(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:

@@ -425,6 +425,7 @@ def run_task(
     )
 
 
+@pytest.mark.belt_child
 def test_the_task_skips_a_tree_with_no_workflow(
     tmp_path: Path,
     env: support.Env,
@@ -438,6 +439,7 @@ def test_the_task_skips_a_tree_with_no_workflow(
     assert (done.returncode, done.stdout) == (0, f"{TASK}: no workflows, skipped\n")
 
 
+@pytest.mark.belt_child
 def test_the_task_reds_an_unforwarded_input(
     tmp_path: Path,
     env: support.Env,

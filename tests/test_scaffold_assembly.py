@@ -224,6 +224,7 @@ def run(capfd: pytest.CaptureFixture[str], argv: list[str]) -> tuple[int, str, s
     return status, out, err
 
 
+@pytest.mark.belt_child
 def test_the_task_runs_the_command(
     planted: Planted, task_run: support.TaskRunner
 ) -> None:

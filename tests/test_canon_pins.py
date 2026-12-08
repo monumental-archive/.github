@@ -209,6 +209,7 @@ def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> P
     return Planted(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_nothing_names_the_canon_is_skipped(planted: Planted) -> None:
     """No reference anywhere: the task says it skipped."""
     planted.plant(".github/workflows/ci.yml", steps("      - run: true\n"))
@@ -217,6 +218,7 @@ def test_nothing_names_the_canon_is_skipped(planted: Planted) -> None:
     assert done.stdout.splitlines() == SKIPPED
 
 
+@pytest.mark.belt_child
 def test_every_surface_through_the_task(planted: Planted) -> None:
     """Each surface's offender, in surface order, one finding."""
     flow = planted.plant(".github/workflows/ci.yml", steps(PIN, checkout()))
@@ -236,6 +238,7 @@ def test_every_surface_through_the_task(planted: Planted) -> None:
     assert done.stderr.splitlines() == expected
 
 
+@pytest.mark.belt_child
 def test_untracked_files_are_never_read(planted: Planted) -> None:
     """A tracked versioned pin, and offenders git does not track: clean."""
     planted.plant(".github/workflows/ci.yml", steps(PIN))

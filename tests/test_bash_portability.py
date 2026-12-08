@@ -157,6 +157,7 @@ def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> P
     return Planted(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_nothing_to_check_is_skipped(planted: Planted) -> None:
     """No workflow or shell file: skipped, by name."""
     planted.plant("README.md", "hi\n")
@@ -165,6 +166,7 @@ def test_nothing_to_check_is_skipped(planted: Planted) -> None:
     assert done.stdout.splitlines() == SKIPPED
 
 
+@pytest.mark.belt_child
 def test_untracked_files_are_never_read(planted: Planted) -> None:
     """Offending files git does not track: still a skip."""
     planted.plant("a.sh", SCRIPT + "mapfile -t x\n", track=False)
@@ -174,6 +176,7 @@ def test_untracked_files_are_never_read(planted: Planted) -> None:
     assert done.stdout.splitlines() == SKIPPED
 
 
+@pytest.mark.belt_child
 def test_a_clean_tree_is_counted(planted: Planted) -> None:
     """Workflows and shell files counted, a task file among them (#2189)."""
     planted.plant(".github/workflows/ci.yml", "jobs: {}\n")
@@ -185,6 +188,7 @@ def test_a_clean_tree_is_counted(planted: Planted) -> None:
     assert done.stdout.splitlines() == expected
 
 
+@pytest.mark.belt_child
 def test_hits_through_the_task(planted: Planted) -> None:
     """A workflow's hit and a shell file's, workflows first."""
     planted.plant("b.sh", SCRIPT + "declare -A m\n")

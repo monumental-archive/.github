@@ -271,6 +271,7 @@ def test_a_command_on_path_that_cannot_run_is_a_shells_126(
     assert capsys.readouterr().err == "measured: suite: Permission denied\n"
 
 
+@pytest.mark.belt_child
 def test_a_command_is_found_on_its_environments_path(row: Measured) -> None:
     """Run as its own: the program is the one the command's PATH names."""
     tree = row.plant(floor=False)
@@ -325,6 +326,7 @@ def launched(
     )
 
 
+@pytest.mark.belt_child
 def test_the_exit_status_is_the_commands(row: Measured) -> None:
     """Run as its own: the status comes back unchanged."""
     tree = row.plant(floor=False)
@@ -332,6 +334,7 @@ def test_the_exit_status_is_the_commands(row: Measured) -> None:
     assert done.returncode == CHILD_STATUS, done.stderr
 
 
+@pytest.mark.belt_child
 def test_a_signal_is_the_commands(row: Measured) -> None:
     """A command killed by a signal is reported killed by that signal."""
     tree = row.plant(floor=False)
@@ -339,6 +342,7 @@ def test_a_signal_is_the_commands(row: Measured) -> None:
     assert done.returncode == -signal.SIGTERM, done.stderr
 
 
+@pytest.mark.belt_child
 def test_the_launched_process_is_the_command(row: Measured) -> None:
     """Exec, not a child: the pid the command prints is the launcher's."""
     tree = row.plant(floor=False)
@@ -354,6 +358,7 @@ def test_the_launched_process_is_the_command(row: Measured) -> None:
     assert (call.returncode, out) == (0, f"{call.pid}\n"), err
 
 
+@pytest.mark.belt_child
 def test_it_starts_from_an_sh_line(row: Measured) -> None:
     """Named from an `sh -c` line, as a task with `shell = "sh -c"` does."""
     tree = row.plant()
@@ -499,6 +504,7 @@ def test_a_command_naming_its_own_config_is_given_the_belts_last(
     assert reached(argv).argv == [VENV, "-m", "pytest", *own, *belt_arguments()]
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize(
     ("mark", "status", "said"),
     [
@@ -1066,6 +1072,7 @@ def test_the_clean_runs_in_this_process(
     assert (rust.row.tmp / "run" / "rust").is_dir()
 
 
+@pytest.mark.belt_child
 def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:
     """Two calls in one run, side by side: both build after the clean (#2061).
 
@@ -1452,6 +1459,7 @@ def go_times(row: Measured) -> object:
     return decoded.load_json(path.read_bytes())
 
 
+@pytest.mark.belt_child
 def test_a_sharded_go_tests_output_is_gos_byte_for_byte(row: Measured) -> None:
     """Through the reader, unchanged; its file names each summary line."""
     env = sharded_go(row)
@@ -1467,6 +1475,7 @@ def test_a_sharded_go_tests_output_is_gos_byte_for_byte(row: Measured) -> None:
     assert go_times(row) == {"ex/a": None, "ex/b": 0.552}
 
 
+@pytest.mark.belt_child
 def test_a_signal_reaches_go_test_not_the_reader(row: Measured) -> None:
     """SIGTERM to `measured`'s process: go dies of it; the reader reads on."""
     env = sharded_go(row) | {"STUB_WAIT": "1"}

@@ -436,6 +436,7 @@ def task(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> Task
     return Task(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_a_broken_link_is_the_record_and_lychee_s_red(task: Task) -> None:
     """`other.md` missing: one record read back, lychee's 2."""
     done = task.run_task()
@@ -453,6 +454,7 @@ def test_a_broken_link_is_the_record_and_lychee_s_red(task: Task) -> None:
     assert records(task.file) == want
 
 
+@pytest.mark.belt_child
 def test_a_sound_link_is_no_record_and_lychee_s_green(task: Task) -> None:
     """`other.md` present: no record, lychee's 0."""
     (task.root / "other.md").write_text("# other\n")

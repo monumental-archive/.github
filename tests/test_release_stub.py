@@ -206,6 +206,7 @@ def test_no_release_yml_tracked_is_skipped_by_name(tree: Tree) -> None:
     assert done.stderr == ""
 
 
+@pytest.mark.belt_child
 def test_a_versioned_repo_is_green_through_the_task(tree: Tree) -> None:
     """The task hands the tree to the command, which passes the templates."""
     tree.versioned()

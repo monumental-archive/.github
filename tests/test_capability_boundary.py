@@ -136,6 +136,7 @@ def boundary(
     return Boundary(tmp_path, env=env, track=track, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_no_workflows_is_skipped_by_name(boundary: Boundary) -> None:
     """No workflow file: the task says it skipped."""
     done = boundary.task()
@@ -144,6 +145,7 @@ def test_no_workflows_is_skipped_by_name(boundary: Boundary) -> None:
     assert done.stdout.splitlines() == skipped
 
 
+@pytest.mark.belt_child
 def test_breach_is_red_through_the_task(boundary: Boundary) -> None:
     """The task body hands the helper every workflow; a breach is red."""
     boundary.plant("clean.yml", CALLED + JOBS)

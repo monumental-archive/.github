@@ -512,6 +512,7 @@ TASK_ROWS = [
 ]
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize("row", TASK_ROWS)
 def test_the_task_file_runs_the_lint(
     tree: Tree,

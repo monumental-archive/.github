@@ -149,7 +149,7 @@ def task_guard(name: str, tasks: reading.Tasks) -> Guard:
     text = "\n".join(t for _, t in lines)
     floors = frozenset(reading.found(FLOOR_LEG, text)).union(
         *(
-            module_floor_legs((support.PACKAGE / kind[3:]).read_text())
+            module_floor_legs(support.source(support.PACKAGE / kind[3:]))
             for kind, _ in lines
             if kind.startswith("py:")
         )

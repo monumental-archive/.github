@@ -235,6 +235,7 @@ def test_audit_skips_clean_by_name(
     assert done.stdout == "audit:python-properties: no prop_*.py tracked, skipped\n"
 
 
+@pytest.mark.belt_child
 def test_a_prop_file_without_uv_is_red(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -249,6 +250,7 @@ def test_a_prop_file_without_uv_is_red(
     )
 
 
+@pytest.mark.belt_child
 def test_an_ordinary_test_importing_hypothesis_is_red(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -267,6 +269,7 @@ def test_an_ordinary_test_importing_hypothesis_is_red(
     assert "  pkg/test_leak.py\n" in done.stderr
 
 
+@pytest.mark.belt_child
 def test_hypothesis_source_in_a_string_is_not_an_import(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -287,6 +290,7 @@ def test_hypothesis_source_in_a_string_is_not_an_import(
 
 
 # Rows that run a property on the belt's Hypothesis.
+@pytest.mark.belt_child
 def test_a_passing_file_holds(env: support.Env, task_run: support.TaskRunner) -> None:
     """One property that holds: exit 0, the test and the count."""
     done = run(
@@ -300,6 +304,7 @@ def test_a_passing_file_holds(env: support.Env, task_run: support.TaskRunner) ->
     assert done.stdout.endswith("test:python-properties: 1 file(s) held\n")
 
 
+@pytest.mark.belt_child
 def test_a_failing_property_is_red_with_its_example(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -317,6 +322,7 @@ def test_a_failing_property_is_red_with_its_example(
     assert done.stderr == ("test:python-properties: pytest exited 1; failures above\n")
 
 
+@pytest.mark.belt_child
 def test_a_file_with_no_property_is_refused(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -333,6 +339,7 @@ def test_a_file_with_no_property_is_refused(
     ) in done.stderr
 
 
+@pytest.mark.belt_child
 def test_a_test_restating_a_bound_is_refused(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -350,6 +357,7 @@ def test_a_test_restating_a_bound_is_refused(
     ) in done.stderr
 
 
+@pytest.mark.belt_child
 def test_the_audit_prints_its_seed_and_honours_a_given_one(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -377,6 +385,7 @@ SHARD_FILES = {"a/prop_one.py": HOLDS, "b/prop_two.py": HOLDS, "prop_three.py": 
 
 # ORG_SHARD=k/n runs one shard of the files, dealt longest first by the
 # times the default branch kept (#1631, #2160, #2664).
+@pytest.mark.belt_child
 def test_a_shard_runs_its_dealt_files(
     env: support.Env, task_run: support.TaskRunner, tmp_path: Path
 ) -> None:
@@ -403,6 +412,7 @@ def test_a_shard_runs_its_dealt_files(
     assert done.stdout.endswith("test:python-properties: 2 file(s) held\n")
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize("spec", ["3/2", "0/8", "x/8", "1/0", "\u00b2/8"])
 def test_a_malformed_shard_is_refused_by_name(
     spec: str, env: support.Env, task_run: support.TaskRunner
@@ -421,6 +431,7 @@ def test_a_malformed_shard_is_refused_by_name(
     ) in done.stderr
 
 
+@pytest.mark.belt_child
 def test_two_shards_run_every_file_once(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -451,6 +462,7 @@ def test_two_shards_run_every_file_once(
         assert none == shard.union(got, {"test:python-properties": 2})
 
 
+@pytest.mark.belt_child
 def test_an_empty_shard_says_so_and_passes(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -469,6 +481,7 @@ def test_an_empty_shard_says_so_and_passes(
     )
 
 
+@pytest.mark.belt_child
 def test_the_audit_times_its_slowest_tests(
     env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -583,6 +596,7 @@ def fan_out(tmp_path: Path) -> FanOut:
     return FanOut(tmp_path)
 
 
+@pytest.mark.belt_child
 def test_four_files_run_side_by_side(
     fan_out: FanOut, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -595,6 +609,7 @@ def test_four_files_run_side_by_side(
     assert done.stdout.endswith("test:python-properties: 4 file(s) held\n")
 
 
+@pytest.mark.belt_child
 def test_files_run_in_turn_never_meet(
     fan_out: FanOut, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -607,6 +622,7 @@ def test_files_run_in_turn_never_meet(
     assert len(pids(meet)) == 1, done.stdout
 
 
+@pytest.mark.belt_child
 def test_one_worker_runs_every_file_in_one_worker_process(
     fan_out: FanOut, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -618,6 +634,7 @@ def test_one_worker_runs_every_file_in_one_worker_process(
     assert done.stdout.endswith("test:python-properties: 4 file(s) held\n")
 
 
+@pytest.mark.belt_child
 def test_a_named_shard_runs_on_one_worker(
     fan_out: FanOut, env: support.Env, task_run: support.TaskRunner
 ) -> None:
@@ -631,6 +648,7 @@ def test_a_named_shard_runs_on_one_worker(
     assert done.stdout.endswith("test:python-properties: 2 file(s) held\n")
 
 
+@pytest.mark.belt_child
 def test_one_of_one_is_the_whole_run(
     fan_out: FanOut, env: support.Env, task_run: support.TaskRunner
 ) -> None:

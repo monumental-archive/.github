@@ -300,6 +300,7 @@ def test_a_stray_argument_is_a_usage_error(
     assert planted.ran() == []
 
 
+@pytest.mark.belt_child
 def test_the_task_runs_the_command(
     planted: Planted, env: support.Env, task_run: support.TaskRunner
 ) -> None:

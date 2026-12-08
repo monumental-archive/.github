@@ -92,6 +92,7 @@ def planted(tmp_path: Path, env: support.Env, task_run: support.TaskRunner) -> P
     return Planted(tmp_path, env=env, task_run=task_run)
 
 
+@pytest.mark.belt_child
 def test_python_formats_past_a_finding_ruff_cannot_fix(planted: Planted) -> None:
     """The finding is left at 0, and the long line is still rewrapped."""
     planted.plant("a.py", PYTHON)
@@ -103,6 +104,7 @@ def test_python_formats_past_a_finding_ruff_cannot_fix(planted: Planted) -> None
     assert '    "alpha": 1111111111,\n' in after
 
 
+@pytest.mark.belt_child
 def test_markdown_fixes_past_a_finding_rumdl_cannot_fix(planted: Planted) -> None:
     """The raw HTML is left at 0, and the trailing spaces are removed."""
     planted.plant("a.md", MARKDOWN)
@@ -124,6 +126,7 @@ def test_markdown_under_a_config_rumdl_refuses_is_red(
     assert planted.read("a.md") == MARKDOWN
 
 
+@pytest.mark.belt_child
 @pytest.mark.parametrize("task", ["fix:python", "fix:markdown"])
 def test_nothing_tracked_is_a_skip(task: str, planted: Planted) -> None:
     """No file of the kind: the skip, at 0."""
