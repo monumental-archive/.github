@@ -541,18 +541,19 @@ def test_a_graph_that_already_reaches_the_version_derives_nothing(
     assert result.returncode == 0, result.stderr
 
 
-# The pins come from `belt caller-pins`, as the build leg's do (#1333).
+# The pins come from `belt caller-pins`, as the build leg's do (#1333),
+# each by its exact key (#2710).
 def test_an_unpinned_cargo_pgrx_is_refused_with_its_remedy(rig: Rig) -> None:
-    """The reader names the tool, the command keeps its own finding."""
+    """The reader names the key, the command keeps its own finding."""
     with TemporaryDirectory() as d:
         repo = Repo(d, EDTF, "1.3.1", EDTF_EDGES, rig=rig)
         (repo.root / "mise.toml").write_text('[tools]\nrust = "1.97.1"\n')
         result = repo.derive("1.3.1", "1.3.0", "edtf-releases.json")
     assert result.returncode == 1
     assert result.stderr == (
-        "::error::generate-pgrx-upgrade: cargo-pgrx missing — pin cargo-pgrx"
-        " in this repository's mise config; it is a build input of the"
-        " pgrx-extension class\n"
+        "::error::generate-pgrx-upgrade: cargo:cargo-pgrx missing — pin"
+        " cargo:cargo-pgrx in this repository's mise config; it is a build"
+        " input of the pgrx-extension class\n"
         "generate-pgrx-upgrade: rust and cargo:cargo-pgrx must be pinned"
         " in this"
         " repository's mise config\n"

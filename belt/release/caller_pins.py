@@ -16,13 +16,20 @@ mise still applies the config entry's options to it (measured on
 config's `version_prefix`, and 404s without the config), so a pinned
 toolchain keeps its components.
 
-BY TOOL, UNDER ANY BACKEND KEY. `cargo:cargo-pgrx` and
+INSTALL READS BY TOOL, UNDER ANY BACKEND KEY. `cargo:cargo-pgrx` and
 `github:pgcentralfoundation/cargo-pgrx` are the same tool, as are both
-forms of cargo-auditable (#1334), and the canon reads either without
+forms of cargo-auditable (#1334), and `install` reads either without
 being told which; the key the caller wrote is the key emitted, so mise
 and the lockfile see exactly the caller's pin.
 The same tool under two keys is refused: mise would install both and put
 one of them on PATH, and nothing here would say which.
+
+ENV READS BY KEY (#2710). `env` hands a bare value to an installer
+other than mise, and a value means what its key says it is: a
+`github:` pin is a release tag (`v0.7.8`), a `cargo:` pin a crate
+version. So `env` names the exact `[tools]` key, and a repository
+that pins the tool under another key is refused as missing that key,
+never answered with a value of another kind.
 
 THE VERSION. A list of versions is a repository declaring a second
 toolchain beside the first (a dated nightly for audit:fuzz, an MSRV pin):
@@ -52,9 +59,10 @@ Two outputs, one reader:
             [--major TOOL=SPEC]... TOOL...
         prints `install=<key@version ...>` for $GITHUB_OUTPUT, the job's
         `install_args`.
-    belt caller-pins env --input-of TEXT VAR=TOOL...
-        prints `VAR=<version>` lines for $GITHUB_ENV, for a build that
-        installs inside its own container (the pgrx-extension class).
+    belt caller-pins env --input-of TEXT VAR=KEY...
+        prints `VAR=<version>` lines for $GITHUB_ENV, each KEY's own,
+        for a build that installs inside its own container (the
+        pgrx-extension class).
 
 The config is the first of `mise.toml`, `.mise.toml` and
 `mise/config.toml` in the working directory, the rule the pgrx build
@@ -242,6 +250,68 @@ def pinned_names(root: Path) -> set[str]:
     return names
 
 
+def caller_tools(
+    root: Path, names: list[str], input_of: str
+) -> tuple[str, dict[str, Pin]]:
+    """Read the caller's config's `[tools]` table, for `names`.
+
+    Returns:
+        The config's file name and each key's pin.
+
+    Raises:
+        RefusalError: no config, naming `names`, or a `tools` that is
+            not a table.
+
+    """
+    config = find_config(root)
+    if config is None:
+        msg = (
+            f"no mise config in this repository ({', '.join(CANDIDATES)}),"
+            f" so {', '.join(names)} cannot be read; pin them in this"
+            f" repository's mise config: they are build inputs of {input_of}"
+        )
+        raise RefusalError(msg)
+    tools = tools_of(config)
+    if tools is None:
+        msg = (
+            f"tools in {config.name} is not a table, so no tool is pinned"
+            f" there; pin the build inputs of {input_of} under [tools]"
+        )
+        raise RefusalError(msg)
+    return config.name, tools
+
+
+def missing(name: str, input_of: str) -> str:
+    """Spell the refusal of a needed tool or key the config does not pin.
+
+    Returns:
+        The refusal, naming its remedy and the class it is an input of.
+
+    """
+    return (
+        f"{name} missing — pin {name} in this repository's mise"
+        f" config; it is a build input of {input_of}"
+    )
+
+
+def read_keys(root: Path, keys: list[str], input_of: str) -> dict[str, str]:
+    """Read the version each exact `[tools]` key puts on PATH.
+
+    Returns:
+        Key to its own version, for every key named.
+
+    Raises:
+        RefusalError: no config, a `tools` that is not a table, or a key
+            the config does not pin; every such key is named.
+
+    """
+    _, tools = caller_tools(root, keys, input_of)
+    unpinned = [key for key in keys if key not in tools or not tools[key].first]
+    if unpinned:
+        raise RefusalError("\n".join(missing(key, input_of) for key in unpinned))
+    return {key: tools[key].first for key in keys}
+
+
 def read_pins(
     root: Path,
     needed: list[str],
@@ -264,22 +334,7 @@ def read_pins(
 
     """
     majors = {name: wanted for name, wanted in (majors or {}).items() if wanted}
-    config = find_config(root)
-    if config is None:
-        names = ", ".join([*needed, *majors])
-        msg = (
-            f"no mise config in this repository ({', '.join(CANDIDATES)}),"
-            f" so {names} cannot be read; pin them in this repository's mise"
-            f" config: they are build inputs of {input_of}"
-        )
-        raise RefusalError(msg)
-    tools = tools_of(config)
-    if tools is None:
-        msg = (
-            f"tools in {config.name} is not a table, so no tool is pinned"
-            f" there; pin the build inputs of {input_of} under [tools]"
-        )
-        raise RefusalError(msg)
+    config, tools = caller_tools(root, [*needed, *majors], input_of)
     keys: dict[str, list[str]] = {}
     for key in tools:
         keys.setdefault(tool_name(key), []).append(key)
@@ -289,14 +344,14 @@ def read_pins(
         found = keys.get(name, [])
         if len(found) > 1:
             errors.append(
-                f"{name} is pinned under {len(found)} keys in {config.name}"
+                f"{name} is pinned under {len(found)} keys in {config}"
                 f" ({', '.join(found)}); mise would install each and put one"
                 " on PATH, so pin it under one key"
             )
             continue
         if found and name in majors:
             chosen, refused = select_majors(
-                name, config.name, tools[found[0]].entries, majors[name], input_of
+                name, config, tools[found[0]].entries, majors[name], input_of
             )
             errors += refused
             pins[name] = (found[0], chosen)
@@ -305,10 +360,7 @@ def read_pins(
         if version:
             pins[name] = (found[0], [version])
         elif name in needed or name in majors:
-            errors.append(
-                f"{name} missing — pin {name} in this repository's mise"
-                f" config; it is a build input of {input_of}"
-            )
+            errors.append(missing(name, input_of))
     if errors:
         raise RefusalError("\n".join(errors))
     return pins
@@ -346,18 +398,17 @@ def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
 
 
 def env(parser: argparse.ArgumentParser, args: Args) -> list[str]:
-    """Read the pin each VAR=TOOL pair names.
+    """Read the pin each VAR=KEY pair names, by its exact key.
 
     Returns:
         One `VAR=<version>` line per pair.
 
     """
     pairs = [p.partition("=") for p in args.pairs]
-    if any(not var or not name for var, _, name in pairs):
-        parser.error("env takes VAR=TOOL pairs")
-    needed = [name for _, _, name in pairs]
-    pins = read_pins(Path.cwd(), needed, [], args.input_of)
-    return [f"{var}={pins[name][1][0]}" for var, _, name in pairs]
+    if any(not var or not key for var, _, key in pairs):
+        parser.error("env takes VAR=KEY pairs")
+    versions = read_keys(Path.cwd(), [key for _, _, key in pairs], args.input_of)
+    return [f"{var}={versions[key]}" for var, _, key in pairs]
 
 
 def main(argv: list[str]) -> int:

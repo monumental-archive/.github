@@ -225,10 +225,27 @@ def mounts(argv: list[str]) -> None:
     assert "ORG_FINDINGS_WRITER=/opt/org/findings.sh" in argv
 
 
-def test_the_build_mounts_the_canon_and_the_writer(
-    containers: Containers, env: support.Env
-) -> None:
-    """One docker run, build-root.sh in the build image."""
+# The cargo-auditable mise installed on the runner (#2710): a stand-in
+# `mise` that answers `which` with a planted path, and one that fails as
+# mise does for a tool that is not installed.
+AUDITABLE = "/planted/installs/cargo-auditable/0.7.8/cargo-auditable"
+MISE_WHICH = f"""#!/usr/bin/env bash
+[[ "$*" == "which cargo-auditable" ]] || exit 2
+printf '%s\\n' '{AUDITABLE}'
+"""
+MISE_FAILS = """#!/usr/bin/env bash
+echo "mise ERROR cargo-auditable is not a mise bin" >&2
+exit 1
+"""
+
+
+def build(containers: Containers, env: support.Env) -> subprocess.CompletedProcess[str]:
+    """Run the build step in a one-commit checkout.
+
+    Returns:
+        The finished process.
+
+    """
     containers.stub("docker")
     subprocess.run(["git", "init", "-q"], cwd=containers.work, check=True, env=env())
     subprocess.run(
@@ -237,20 +254,41 @@ def test_the_build_mounts_the_canon_and_the_writer(
         check=True,
         env=env(),
     )
-    done = containers.run_script(
+    return containers.run_script(
         PGRX / "build-in-container.sh",
         BUILD_IMAGE="postgres:17@sha256:planted",
         UNTRUSTED_VERSION="1.2.3",
         UNTRUSTED_CRATE_DIR="ext",
     )
+
+
+def test_the_build_mounts_the_canon_and_the_writer(
+    containers: Containers, env: support.Env
+) -> None:
+    """One docker run, build-root.sh in the build image, cargo-auditable on PATH."""
+    containers.stub("mise", MISE_WHICH)
+    done = build(containers, env)
     assert done.returncode == 0, done.stderr
     (argv,) = containers.calls()
     assert argv[:3] == strings("docker", "run", "--rm")
     mounts(argv)
+    assert f"{AUDITABLE}:/usr/local/bin/cargo-auditable:ro" in argv
     assert "VERSION=1.2.3" in argv
     assert argv[-4:] == strings(
         "postgres:17@sha256:planted", "bash", "/pgrx/build-root.sh", "/pgrx/build.sh"
     )
+
+
+def test_no_installed_cargo_auditable_runs_no_container(
+    containers: Containers, env: support.Env
+) -> None:
+    """No binary for mise to name: its words, a red step, no docker."""
+    containers.stub("mise", MISE_FAILS)
+    done = build(containers, env)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr == "mise ERROR cargo-auditable is not a mise bin\n"
+    none: list[list[str]] = []
+    assert containers.calls() == none
 
 
 def test_the_upgrade_runs_and_says_so(containers: Containers) -> None:

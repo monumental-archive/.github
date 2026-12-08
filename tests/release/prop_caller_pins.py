@@ -6,8 +6,8 @@ generated mise configs:
 - T: a pin written under any backend key, in any of the three value
   forms a `[tools]` entry takes (a string, a list whose first entry is
   the one on PATH, an inline table's `version`), is read back by
-  `install` as the caller's own `key@version`, and by `env` as the
-  version.
+  `install` as the caller's own `key@version`, and by `env`, asked by
+  that key, as the version.
 - R: on any TOML document, whatever shape its `tools` value takes, the
   reader answers or refuses by name (exit 0 or 1, the refusal on
   stderr as `::error::`); it never dies with a traceback. The same
@@ -247,7 +247,7 @@ def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
     assert (code, err) == (0, ""), config
     want = " ".join(f"{key}@{version}" for _, key, version, _ in pins)
     assert out == f"install={want}\n"
-    pairs = [f"V{i}={name}" for i, name in enumerate(names)]
+    pairs = [f"V{i}={key}" for i, (_, key, _, _) in enumerate(pins)]
     stdout, stderr = io.StringIO(), io.StringIO()
     with (
         tempfile.TemporaryDirectory() as tmp,
