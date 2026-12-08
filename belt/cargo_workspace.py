@@ -33,18 +33,6 @@ if TYPE_CHECKING:
 NOT_AN_OBJECT = "cargo metadata is not a JSON object"
 
 
-class WorkspaceError(Exception):
-    """cargo's account of the workspace could not be read.
-
-    `status` is cargo's own when cargo failed, else 1 after the finding
-    that says what cargo printed instead of its account.
-    """
-
-    def __init__(self, status: int) -> None:
-        """Carry the status the caller exits with."""
-        self.status = status
-
-
 def workspace(
     where: Sequence[str] = (),
     *,
@@ -61,26 +49,30 @@ def workspace(
         The decoded document, a JSON object as cargo prints it.
 
     Raises:
-        WorkspaceError: cargo failed (its status), or printed what is
-            not JSON or not an object (1, after the finding that says
-            so): either names no workspace, and must never read as one
-            with no crates (#1555).
+        findings.RefusedError: cargo failed (its status, its own words
+            on stderr above), or printed what is not JSON or not an
+            object (1): either names no workspace, and must never read
+            as one with no crates (#1555).
 
     """
-    done = subprocess.run(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked", *where],
-        cwd=cwd,
-        env=env,
-        stdout=subprocess.PIPE,
-    )
+    argv = [
+        "cargo",
+        "metadata",
+        "--no-deps",
+        "--format-version",
+        "1",
+        "--locked",
+        *where,
+    ]
+    done = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE)
     if done.returncode != 0:
-        raise WorkspaceError(done.returncode)
+        msg = f"{' '.join(argv)} exited {done.returncode}"
+        raise findings.RefusedError(msg, status=done.returncode)
     try:
         document = decoded.load_json(done.stdout)
     except decoded.UndecodableError as bad:
-        findings.finding("", "cargo metadata did not give JSON", [str(bad)])
-        raise WorkspaceError(1) from bad
+        msg = "cargo metadata did not give JSON"
+        raise findings.RefusedError(msg, [str(bad)]) from bad
     if not decoded.is_object(document):
-        findings.finding("", NOT_AN_OBJECT)
-        raise WorkspaceError(1)
+        raise findings.RefusedError(NOT_AN_OBJECT)
     return document

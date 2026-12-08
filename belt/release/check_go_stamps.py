@@ -36,18 +36,15 @@ def check(binary: Path, head: str) -> None:
 
     Raises:
         RefusedError: no build information, another revision or none, a
-            modified tree, or no module stamp.
-        NoBuildInfoError: go could not read the binary, with its status.
+            modified tree, or no module stamp. A go that could not read
+            the binary is go_toolchain's refusal, with go's status.
 
     """
     name = binary.name
-    try:
-        info = go_toolchain.build_info(str(binary))
-    except go_toolchain.NoBuildInfoError as e:
-        if e.status:
-            raise
+    info = go_toolchain.build_info(str(binary))
+    if info is None:
         msg = f"{name}: carries no Go build information"
-        raise RefusedError(msg) from None
+        raise RefusedError(msg)
     rev = info.settings.get("vcs.revision")
     modified = info.settings.get("vcs.modified")
     if rev != head:
@@ -98,6 +95,4 @@ def main(argv: list[str]) -> int:
         return 1
     except subprocess.CalledProcessError as e:
         return e.returncode
-    except go_toolchain.NoBuildInfoError as e:
-        return e.status
     return 0

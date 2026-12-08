@@ -29,7 +29,13 @@ from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
 
-from belt import coverage_branches, coverage_measure, gate_cache_key, launcher
+from belt import (
+    coverage_branches,
+    coverage_measure,
+    findings,
+    gate_cache_key,
+    launcher,
+)
 from belt import coverage_floor as cf
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -303,6 +309,8 @@ def branch_case_run_task(
 
 
 TASK = "audit:coverage-branches"
+# The words a planted refusal of the measurement carries.
+PLANTED = "planted refusal"
 
 
 @pytest.mark.belt_child
@@ -626,12 +634,12 @@ class Measured:
             The row's measurement, as lines.
 
         Raises:
-            coverage_measure.RedError: the row's status, when it is not 0.
+            findings.RefusedError: the row's status, when it is not 0.
 
         """
         self.calls.append([label, selector])
         if self.status:
-            raise coverage_measure.RedError(self.status)
+            raise findings.RefusedError(PLANTED, status=self.status)
         return self.out.splitlines()
 
     def run(self, floor: str, out: str) -> tuple[int, list[list[str]]]:
@@ -728,10 +736,10 @@ def test_in_process_a_floor_off_its_record_measures_nothing(
 def test_in_process_a_failed_measurement_is_red(
     measured: Measured, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The measurement's status is the audit's, and nothing is judged."""
+    """The measurement's status and words are the audit's; nothing is judged."""
     measured.status = 3
     assert measured.run(MAIN + BRANCH, "rust-branches 75.5\n") == (3, ASKED)
-    assert capfd.readouterr() == ("", "")
+    assert capfd.readouterr() == ("", f"{TASK}: {PLANTED}\n")
 
 
 def test_help_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:

@@ -1,7 +1,8 @@
 """Table tests for belt/cargo_workspace.py, the belt's one read of the workspace.
 
 One row per branch of `workspace` (#2455): cargo exits non-zero; cargo
-prints what is not JSON, or JSON that is no object (#2444); the read
+prints what is not JSON, or JSON that is no object (#2444), each a
+refusal carrying its words (#2690); the read
 that succeeds, its `where` on cargo's argv, its `cwd` and `env` cargo's
 own; and no cargo on PATH. cargo is a stub, first on PATH, that logs
 its argv and directory and prints the row's answer.
@@ -13,8 +14,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, decoded
+from belt import cargo_workspace, decoded, findings
 from belt.testing.typed_pytest import fixture
+from tests import support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -63,41 +65,45 @@ def logged(cargo: Path) -> list[str]:
 def test_a_failed_cargo_is_its_status(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Cargo's own status, and no finding: cargo said why on its stderr."""
+    """Cargo's own status, refused in its argv's words: cargo said why on stderr."""
     monkeypatch.setenv("PLANT_STATUS", str(FAILED))
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         cargo_workspace.workspace()
+    assert (str(failed.value), failed.value.detail) == (
+        f"{support.METADATA} exited {FAILED}",
+        (),
+    )
     assert failed.value.status == FAILED
     assert not capfd.readouterr().err
 
 
 @pytest.mark.usefixtures("cargo")
-def test_output_that_is_not_json_is_1_after_the_finding(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+def test_output_that_is_not_json_is_refused_with_the_loaders_text(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Never a workspace with no crates: 1, the finding naming the loader's text."""
+    """Never a workspace with no crates: 1, the refusal naming the loader's text."""
     monkeypatch.setenv("PLANT_OUT", "{")
-    with pytest.raises(cargo_workspace.WorkspaceError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         cargo_workspace.workspace()
-    assert refused.value.status == 1
-    head, detail, *rest = capfd.readouterr().err.splitlines()
-    assert head == f"{TASK}: cargo metadata did not give JSON"
     with pytest.raises(decoded.UndecodableError) as loader:
         decoded.load_json(b"{")
-    assert detail == f"  {loader.value}"
-    assert not rest
+    assert (str(refused.value), refused.value.detail, refused.value.status) == (
+        "cargo metadata did not give JSON",
+        (str(loader.value),),
+        1,
+    )
 
 
 @pytest.mark.usefixtures("cargo")
-def test_output_that_is_no_object_is_1_after_the_finding(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_output_that_is_no_object_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """`[]` names no workspace, and never reads as one with no crates (#1555)."""
     monkeypatch.setenv("PLANT_OUT", "[]")
-    with pytest.raises(cargo_workspace.WorkspaceError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         cargo_workspace.workspace()
-    assert refused.value.status == 1
-    assert capfd.readouterr().err == f"{TASK}: cargo metadata is not a JSON object\n"
+    assert (str(refused.value), refused.value.status) == (
+        "cargo metadata is not a JSON object",
+        1,
+    )
 
 
 def test_where_reaches_cargos_argv(cargo: Path) -> None:

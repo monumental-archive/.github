@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import workflow_yaml
+from belt import launcher, workflow_yaml
 from belt.release import check_go_stamps
 from belt.testing.typed_pytest import fixture
 from tests import support
@@ -382,12 +382,15 @@ def test_a_report_that_does_not_decode_is_refused(
 def test_a_file_go_cannot_read_fails_the_step(
     capfd: pytest.CaptureFixture[str], stamp: Stamp
 ) -> None:
-    """Not a Go binary: go's run.returncode and message."""
+    """Not a Go binary: go's status and message, then its refusal (#2690)."""
     stamping = stamp({"tool": info("{head}")}, fail=True)
-    status = check_go_stamps.main([])
+    status = launcher.ended(lambda: check_go_stamps.main([]))
     run = stamping.ran(status, capfd.readouterr())
     assert run.returncode == 1
-    assert run.stderr == "go: not a Go binary\n"
+    assert run.stderr == (
+        "go: not a Go binary\n"
+        "check-go-stamps: go version -m -json staged/tool exited 1\n"
+    )
     assert not run.stdout
 
 

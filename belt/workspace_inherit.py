@@ -354,8 +354,8 @@ def account(manifest: str) -> tuple[int, object]:
     """Fetch one workspace's dependencies and read cargo's account of it.
 
     A refused fetch is the finding that carries cargo's text. A refused
-    read is cargo's own stderr, as cargo wrote it, then the finding
-    naming the manifest (#2455): the read is belt/cargo_workspace.py's.
+    read is cargo's own stderr, as cargo wrote it, then the refusal's
+    finding (#2455, #2690): the read is belt/cargo_workspace.py's.
 
     Returns:
         0 and the decoded document; 1 and nothing when cargo refused,
@@ -372,8 +372,8 @@ def account(manifest: str) -> tuple[int, object]:
         return 1, None
     try:
         return 0, cargo_workspace.workspace(path)
-    except cargo_workspace.WorkspaceError:
-        findings.finding(manifest, "cargo metadata failed")
+    except findings.RefusedError as refused:
+        refused.write()
         return 1, None
 
 

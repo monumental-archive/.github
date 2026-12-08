@@ -159,9 +159,9 @@ def build_dir(tools: Toolchain) -> Path | None:
     empty directory, never an old compiler's binary read as this one's.
 
     Returns:
-        The directory; None when cargo fails, and after a finding when
-        its target_directory is not a string, named by the reader
-        (#1676), or is empty.
+        The directory; None after a finding when cargo's account could
+        not be read, or its target_directory is not a string, named by
+        the reader (#1676), or is empty.
 
     """
     try:
@@ -170,7 +170,8 @@ def build_dir(tools: Toolchain) -> Path | None:
             document.get("target_directory"),
             "cargo metadata's target_directory for fuzz/",
         )
-    except cargo_workspace.WorkspaceError:
+    except findings.RefusedError as refused:
+        refused.write()
         return None
     except decoded.UndecodableError as err:
         findings.finding("", str(err))

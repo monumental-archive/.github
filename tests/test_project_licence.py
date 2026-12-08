@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, findings
 from belt import project_licence as pl
 from belt.testing.typed_pytest import fixture
 
@@ -218,10 +218,16 @@ def test_a_wrong_shape_is_red_by_where(
     capfd: pytest.CaptureFixture[str],
     repo: Callable[[dict[str, str]], None],
 ) -> None:
-    """An annotation of the wrong shape is refused, naming where."""
+    """An annotation of the wrong shape is refused, naming where (#2690)."""
     repo({"REUSE.toml": reuse})
-    assert read() is None
-    assert capfd.readouterr() == ("", f"fix:test: REUSE.toml: {where}\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        read()
+    assert (refused.value.subject, str(refused.value), refused.value.status) == (
+        "REUSE.toml",
+        where,
+        1,
+    )
+    assert capfd.readouterr() == ("", "")
 
 
 # The refusal its callers say (#2496).

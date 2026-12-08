@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, launcher
 from belt.release import tag_release
 from belt.release.notes import GROUPS, ORDER
 from belt.testing.typed_pytest import fixture
@@ -209,7 +209,7 @@ class Mint:
 
         """
         self.capfd.readouterr()
-        status = tag_release.main([])
+        status = launcher.ended(lambda: tag_release.main([]))
         out, err = self.capfd.readouterr()
         return status, out.rpartition(STELE_SUMMARY_END)[2], err
 
@@ -446,6 +446,7 @@ def test_an_unrelated_push_failure_keeps_gits_own_output(mint: Mint) -> None:
     assert status == 1, err
     assert "remote: error: some other rule said no" in err
     assert "[remote rejected] v1.1.0 -> v1.1.0" in err
+    assert err.endswith(f"{COMMAND}: git push origin v1.1.0 exited 1\n")
     assert "::error::" not in err
     assert not out
     assert mint.tags(mint.repo) == "v1.1.0\n"

@@ -831,13 +831,15 @@ def test_a_queued_release_pr_is_dequeued_and_regenerated(
     Measured on the canon: Release PR #1476 was queued and removed four
     times in an hour, planned at a commit main had passed, because the
     run that met this 422 exited without moving it and no later push
-    came.
+    came. The 422 is handled: no finding, and 0 as production ends it
+    (#2690).
     """
     before = forge.queue_release_pr()
     (forge.state / "ahead").write_text(ahead + "\n")
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert status == 0, err
+    assert f"{COMMAND}:" not in err
     said = (
         f"taken out of the merge queue: {landed} landed after this release"
         f" was planned; regenerated at {PLANNED}; queue it again"
@@ -867,6 +869,7 @@ def test_a_queued_pr_planned_nowhere_is_dequeued_without_a_count(
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert status == 0, err
+    assert f"{COMMAND}:" not in err
     assert out.endswith(
         "#77 taken out of the merge queue: commits landed after this release"
         f" was planned; regenerated at {PLANNED}; queue it again\n"
@@ -897,7 +900,8 @@ def test_a_refused_dequeue_takes_the_permitted_response(
 
     Each answer carries one mark of a refusal for want of permission,
     and each is enough. The pull request's body says where it stays
-    planned, as far as it says.
+    planned, as far as it says. Handled: the printed line says why, no
+    finding is written, and production ends it 0 (#2690).
     """
     body, planned, calls = queued
     before = forge.queue_release_pr(body)
@@ -905,6 +909,7 @@ def test_a_refused_dequeue_takes_the_permitted_response(
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert status == 0, err
+    assert f"{COMMAND}:" not in err
     assert (
         "the forge refused to take #77 out of the merge queue; it stays"
         f" planned at {planned}; the next push to the default branch"
@@ -1050,7 +1055,7 @@ def test_a_pr_list_that_fails_is_red(
     status, out, err = forge.run("open", capfd)
     assert status == 1
     assert out == f"committed {OID} to release/next, signature verified\n"
-    assert err == "gh: HTTP 502\n"
+    assert err == f"gh: HTTP 502\n{COMMAND}: gh pr list exited 1\n"
     assert [*PROCEEDED[:9], DROP] == forge.calls()
 
 
@@ -1179,12 +1184,13 @@ def test_a_list_that_fails_is_never_read_as_none_open(
 def test_a_close_that_fails_stops_the_run(
     forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A close gh cannot make is red, gh saying why; no later close."""
+    """A close gh cannot make is red, gh saying why, then its refusal."""
     forge.forge(PLANNED)
     (forge.state / "open").write_text("245\n248\n")
     (forge.state / "close-fails").write_text("")
     status, out, err = forge.run("close", capfd)
-    assert (status, out, err) == (1, "", "gh: HTTP 502\n")
+    said = f"gh: HTTP 502\n{COMMAND}: gh pr close exited 1\n"
+    assert (status, out, err) == (1, "", said)
     assert forge.calls() == [HEAD, CLOSE_LIST, close("245")]
 
 

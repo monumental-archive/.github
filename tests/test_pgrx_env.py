@@ -33,15 +33,12 @@ import sys
 from collections import ChainMap
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, decoded, findings, gate_surface, launcher, pgrx_env
+from belt import decoded, findings, gate_surface, launcher, pgrx_env
 from belt.testing.typed_pytest import fixture
-
-if TYPE_CHECKING:
-    from tests import support
+from tests import support
 
 # The task a finding names: here test:pgrx.
 TASK = "test:pgrx"
@@ -163,11 +160,12 @@ def icu_check(majors: str) -> None:
     pgrx_env.icu_check(majors, os.environ)
 
 
-def refused(call: object) -> None:
-    """Assert a step refuses, and write its finding as the launcher would."""
+def refused(call: object, status: int = 1) -> None:
+    """Assert a step refuses with `status`; write its finding as the launcher does."""
     assert callable(call)
     with pytest.raises(findings.RefusedError) as refusal:
         call()
+    assert refusal.value.status == status
     refusal.value.write()
 
 
@@ -451,17 +449,11 @@ def test_no_target_directory_is_red(
     }
     for text, want in rows.items():
         metadata.write_text(text)
-        if text in {"[]", "not json"}:
-            # cargo_workspace.py's own finding; the launcher ends on its status.
-            with pytest.raises(cargo_workspace.WorkspaceError):
-                built(PLANT_METADATA=str(metadata))
-        else:
-            refused(lambda: built(PLANT_METADATA=str(metadata)))
+        refused(lambda: built(PLANT_METADATA=str(metadata)))
         assert want == capsys.readouterr().err.splitlines()[:1]
     stubs(postgres_case.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
-    with pytest.raises(cargo_workspace.WorkspaceError):
-        built()
-    assert not capsys.readouterr().err
+    refused(built, support.CARGO_FAILED)
+    assert capsys.readouterr().err == f"{TASK}: {support.METADATA} exited 101\n"
 
 
 def test_an_unpinned_major_is_red(
@@ -752,14 +744,13 @@ def test_unreadable_metadata_is_red(
     err = capsys.readouterr().err.splitlines()
     assert err == [f"{TASK}: cargo metadata: packages is not a list"]
     provision_state.metadata("[]")
-    with pytest.raises(cargo_workspace.WorkspaceError):
-        pgrx_env.provision(os.environ)
+    refused(lambda: pgrx_env.provision(os.environ))
     err = capsys.readouterr().err.splitlines()
     assert err == [f"{TASK}: cargo metadata is not a JSON object"]
     stubs(provision_state.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
-    with pytest.raises(cargo_workspace.WorkspaceError):
-        pgrx_env.provision(os.environ)
-    assert not capsys.readouterr().err
+    refused(lambda: pgrx_env.provision(os.environ), support.CARGO_FAILED)
+    want = f"{TASK}: {support.METADATA} exited 101\n"
+    assert capsys.readouterr().err == want
 
 
 def test_every_extensions_majors_are_checked_for_pins(

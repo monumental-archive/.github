@@ -13,12 +13,16 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, findings, launcher, tracked
+from belt import findings, launcher, tracked
 from belt.testing import property_runner
 from tests import support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 PYTHON = os.environ.get("ORG_PYTHON") or sys.executable
 USAGE = "usage: belt [-h] command\n"
@@ -304,23 +308,23 @@ def test_the_help_is_argparses(
 
 
 class Raising:
-    """A command module whose `main` raises the error it holds."""
+    """A command module whose `main` raises the error it makes, as the command."""
 
-    def __init__(self, error: Exception) -> None:
-        """Hold the error `main` raises."""
-        self.error = error
+    def __init__(self, make: Callable[[], Exception]) -> None:
+        """Hold how `main` makes the error it raises."""
+        self.make = make
 
     def main(self, argv: list[str]) -> int:
-        """Raise the held error, always."""
+        """Raise the error, made inside the command, always."""
         assert not argv
-        raise self.error
+        raise self.make()
 
 
-def raising(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
-    """Make `planted` the command whose `main` raises `error`."""
+def raising(monkeypatch: pytest.MonkeyPatch, make: Callable[[], Exception]) -> None:
+    """Make `planted` the command whose `main` raises what `make` makes."""
     monkeypatch.setattr(findings, "_count", [0])
     monkeypatch.setattr(sys, "argv", ["belt"])
-    planted = Raising(error)
+    planted = Raising(make)
 
     def found(command: str) -> Raising:
         assert command == "planted"
@@ -333,7 +337,7 @@ def test_a_git_that_cannot_answer_is_one_finding(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The one error is reported once, here, as one finding (#2453)."""
-    raising(monkeypatch, tracked.GitUnanswerableError("x"))
+    raising(monkeypatch, lambda: tracked.GitUnanswerableError("x"))
     assert launcher.launch(["planted"]) == 1
     assert capsys.readouterr() == ("", "planted: x\n")
     assert findings.written() == 1
@@ -343,8 +347,10 @@ def test_a_refusal_is_its_one_finding_and_its_status(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The refusal carries its words; the launcher writes them once (#2675)."""
-    refusal = findings.RefusedError("m", ["d"], subject="s", status=REFUSED_STATUS)
-    raising(monkeypatch, refusal)
+    raising(
+        monkeypatch,
+        lambda: findings.RefusedError("m", ["d"], subject="s", status=REFUSED_STATUS),
+    )
     assert launcher.launch(["planted"]) == REFUSED_STATUS
     assert capsys.readouterr() == ("", "planted: s: m\n  d\n")
     assert findings.written() == 1
@@ -375,19 +381,58 @@ def test_ended_writes_a_refusal_once_and_is_its_status(
     assert findings.written() == 1
 
 
-def test_a_failed_workspace_read_is_its_status_and_nothing_written(
+def test_ended_writes_an_annotated_refusal_as_its_annotation(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Cargo has said why on its own stderr: its status, no finding (#2444)."""
-    raising(monkeypatch, cargo_workspace.WorkspaceError(101))
-    assert launcher.launch(["planted"]) == support.CARGO_FAILED
-    assert capsys.readouterr() == ("", "")
-    assert findings.written() == 0
+    """A refusal that asks for an annotation is written as one (#2690)."""
+    monkeypatch.setattr(findings, "_count", [0])
+    monkeypatch.setenv("MISE_TASK_NAME", "t")
+    refusal = findings.RefusedError("m", ["d"], annotate=True)
+
+    def refuses() -> int:
+        raise refusal
+
+    assert launcher.ended(refuses) == 1
+    assert capsys.readouterr() == ("", "::error::t: m\n  d\n")
+
+
+def test_ended_holds_a_finding_red_per_call(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A 0 after a finding is 1; the next call, writing none, is 0 (#2690).
+
+    The count is compared per call, so one test process ends many
+    commands as production ends each.
+    """
+    monkeypatch.setattr(findings, "_count", [0])
+    monkeypatch.setenv("MISE_TASK_NAME", "t")
+
+    def writes() -> int:
+        findings.finding("", "m")
+        return 0
+
+    assert launcher.ended(writes) == 1
+    assert launcher.ended(lambda: 0) == 0
+    assert capsys.readouterr() == ("", "t: m\n")
+    assert findings.written() == 1
+
+
+def test_ended_keeps_a_red_status_after_a_finding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A body that wrote and returned its own red: that status, not 1."""
+    monkeypatch.setattr(findings, "_count", [0])
+
+    def writes() -> int:
+        findings.finding("", "m")
+        return REFUSED_STATUS
+
+    assert launcher.ended(writes) == REFUSED_STATUS
 
 
 def test_any_other_error_keeps_its_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
     """Only the one error is caught: another is never a finding."""
-    raising(monkeypatch, RuntimeError("y"))
+    raising(monkeypatch, lambda: RuntimeError("y"))
     with pytest.raises(RuntimeError, match=r"^y$"):
         launcher.launch(["planted"])
     assert findings.written() == 0

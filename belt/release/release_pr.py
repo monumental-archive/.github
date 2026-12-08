@@ -89,10 +89,6 @@ class Args(argparse.Namespace):
     leg: str
 
 
-class FailedError(RuntimeError):
-    """A step failed, and what said so has been said."""
-
-
 def unset(inputs: tuple[tuple[str, str], ...]) -> bool:
     """Name the first input the step did not set, as a finding.
 
@@ -114,12 +110,15 @@ def run(*args: str) -> str:
         Its output, as `$(...)` would read it.
 
     Raises:
-        FailedError: gh exited non-zero.
+        findings.RefusedError: gh exited non-zero, its own words on
+            stderr above; named by its command, not its values (a body
+            is pages long).
 
     """
     done = forge.gh(*args)
     if done.returncode != 0:
-        raise FailedError
+        msg = f"gh {' '.join(args[:2])} exited {done.returncode}"
+        raise findings.RefusedError(msg)
     return forge.output(done.stdout.decode())
 
 
@@ -347,7 +346,6 @@ class Release:
                 and refused.said("queued for merging cannot be updated")
             ):
                 raise
-            refused.write()
             dequeued = self.dequeue(head)
             self.patch(self.branch, oid, what)
             return dequeued
@@ -361,7 +359,8 @@ class Release:
             once it is regenerated at `head`.
 
         Raises:
-            FailedError: the queued pull request could not be read.
+            findings.RefusedError: the queued pull request could not be
+                read.
             DequeueRefusedError: the forge refused the dequeue for want of
                 permission; said, and the run exits 0.
             RefusedError: a forge call failed otherwise, by name.
@@ -369,10 +368,8 @@ class Release:
         """
         done = forge.gh("pr", "view", self.branch, "--json", "number,id,body")
         if done.returncode != 0:
-            findings.finding(
-                "", f"could not read the queued pull request for {self.branch}"
-            )
-            raise FailedError
+            msg = f"could not read the queued pull request for {self.branch}"
+            raise findings.RefusedError(msg)
         where = "the pull request"
         pr = decoded.as_object(decoded.load_json(done.stdout), where)
         number = decoded.as_int(pr.get("number"), f"{where}'s number")
@@ -405,7 +402,6 @@ class Release:
                 r'^HTTP/[0-9.]+ 403|"type": *"FORBIDDEN"'
                 "|Resource not accessible by integration"
             ):
-                refused.write()
                 print(
                     f"the forge refused to take #{number} out of the merge queue;"
                     f" it stays planned at {planned};"
@@ -495,8 +491,6 @@ def open_release(plan_path: str) -> int:
         release.propose(dequeued, head)
     except DequeueRefusedError:
         return 0
-    except FailedError:
-        return 1
     finally:
         forge.quietly(release.ref(release.staging), "--method", "DELETE")
     return 0
@@ -541,18 +535,15 @@ def close_release() -> int:
         return 0
     why = f"main holds nothing to release at {head}"
     for number in numbers:
-        try:
-            run(
-                "pr",
-                "close",
-                number,
-                "--repo",
-                repo,
-                "--comment",
-                f"{why}; closed by the release workflow",
-            )
-        except FailedError:
-            return 1
+        run(
+            "pr",
+            "close",
+            number,
+            "--repo",
+            repo,
+            "--comment",
+            f"{why}; closed by the release workflow",
+        )
         print(f"closed PR #{number}: {why}")
     return 0
 

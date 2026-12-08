@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, pg_snapshots
+from belt import findings, pg_snapshots
 from belt.pg_snapshots import Snapshot
 from belt.rust_task import NO_CARGO
 from belt.testing.typed_pytest import fixture
@@ -194,22 +194,29 @@ def test_a_failed_cargo_is_its_status(
     """Cargo metadata fails: its status, never an empty answer."""
     planted.member("crates/ext", pgrx=True)
     planted.metadata.unlink()
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         pg_snapshots.derive()
-    assert (failed.value.status, *capfd.readouterr()) == (support.CARGO_FAILED, "", "")
+    assert (str(failed.value), failed.value.status, *capfd.readouterr()) == (
+        f"{support.METADATA} exited {support.CARGO_FAILED}",
+        support.CARGO_FAILED,
+        "",
+        "",
+    )
 
 
 def test_unreadable_metadata_is_the_reads_red(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A document that is not JSON: cargo_workspace.py's finding, status 1."""
+    """A document that is not JSON: cargo_workspace.py's refusal, status 1."""
     planted.member("crates/ext", pgrx=True)
     planted.metadata.write_text("not json\n")
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         pg_snapshots.derive()
-    out, err = capfd.readouterr()
-    assert (failed.value.status, out) == (1, "")
-    assert err.splitlines()[0] == f"{TASK}: cargo metadata did not give JSON"
+    assert (str(failed.value), failed.value.status) == (
+        "cargo metadata did not give JSON",
+        1,
+    )
+    assert capfd.readouterr() == ("", "")
 
 
 def test_an_extension_with_no_directory_is_red(

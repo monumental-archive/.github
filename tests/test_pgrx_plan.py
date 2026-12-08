@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, pgrx_plan, tracked
+from belt import decoded, findings, pgrx_plan, tracked
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -212,32 +212,31 @@ def test_cargos_failure_is_its_status(
     """Cargo's own words and status, and no plan printed."""
     planted.answer("{}", support.CARGO_FAILED)
     planted.enter(monkeypatch)
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         said(capfd)
-    assert failed.value.status == support.CARGO_FAILED
+    assert (str(failed.value), failed.value.status) == (
+        f"{support.METADATA} exited {support.CARGO_FAILED}",
+        support.CARGO_FAILED,
+    )
     assert capfd.readouterr() == ("", "stub cargo: reading the workspace\n")
 
 
 def test_an_account_that_is_not_json_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Not JSON: the finding, and the decoder's reason under it."""
+    """Not JSON: the refusal, and the decoder's reason under it."""
     planted.answer("not json")
     planted.enter(monkeypatch)
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         said(capfd)
-    out, err = capfd.readouterr()
-    lines = err.splitlines()
-    assert (failed.value.status, out, lines[:2]) == (
+    with pytest.raises(decoded.UndecodableError) as loader:
+        decoded.load_json(b"not json")
+    assert (str(failed.value), failed.value.detail, failed.value.status) == (
+        "cargo metadata did not give JSON",
+        (str(loader.value),),
         1,
-        "",
-        [
-            "stub cargo: reading the workspace",
-            "pgrx-plan: cargo metadata did not give JSON",
-        ],
     )
-    assert len(lines) == len(["stub", "finding", "reason"])
-    assert lines[2].startswith("  ")
+    assert capfd.readouterr() == ("", "stub cargo: reading the workspace\n")
 
 
 def test_an_account_that_is_not_an_object_is_red(
@@ -246,16 +245,13 @@ def test_an_account_that_is_not_an_object_is_red(
     """An array names no workspace, and is not read as one with no crates."""
     planted.answer("[]")
     planted.enter(monkeypatch)
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         said(capfd)
-    assert failed.value.status == 1
-    assert capfd.readouterr() == (
-        "",
-        (
-            "stub cargo: reading the workspace\n"
-            "pgrx-plan: cargo metadata is not a JSON object\n"
-        ),
+    assert (str(failed.value), failed.value.status) == (
+        "cargo metadata is not a JSON object",
+        1,
     )
+    assert capfd.readouterr() == ("", "stub cargo: reading the workspace\n")
 
 
 def test_an_argument_is_a_usage_error(

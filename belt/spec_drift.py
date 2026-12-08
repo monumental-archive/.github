@@ -41,8 +41,7 @@ ANCHOR = 'id="'
 TICK = "<td>✓"
 
 
-class FetchError(Exception):
-    """The spec page could not be fetched."""
+UNFETCHED = "could not fetch the spec page — nothing was compared"
 
 
 def fetch(url: str) -> str:
@@ -52,7 +51,7 @@ def fetch(url: str) -> str:
         Its text.
 
     Raises:
-        FetchError: it could not be fetched.
+        findings.RefusedError: it could not be fetched.
 
     """
     try:
@@ -61,9 +60,9 @@ def fetch(url: str) -> str:
     except urllib.error.HTTPError as err:
         # An HTTP refusal carries the answer's body; close it.
         err.close()
-        raise FetchError from err
+        raise findings.RefusedError(UNFETCHED) from err
     except OSError as err:
-        raise FetchError from err
+        raise findings.RefusedError(UNFETCHED) from err
 
 
 def extract(page: str) -> list[str]:
@@ -153,7 +152,8 @@ def judge() -> int:
     """Compare the live page with the pin, then the mappings with the pin.
 
     Returns:
-        The process exit status.
+        The process exit status. A page that could not be fetched is
+        `fetch`'s refusal: nothing was compared.
 
     """
     missing = [f for f in (MATRIX, REQUIREMENTS) if not tracked.has(f)]
@@ -167,11 +167,7 @@ def judge() -> int:
     if MATRIX in missing:
         # The comparison and the coverage both read the pin.
         return 1
-    try:
-        live = extract(fetch(PAGE))
-    except FetchError:
-        findings.finding("", "could not fetch the spec page — nothing was compared")
-        return 1
+    live = extract(fetch(PAGE))
     if not live:
         findings.finding(
             "",

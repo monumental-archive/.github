@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import go_toolchain
-from belt.go_toolchain import BuildInfo, NoBuildInfoError, RefusedError
+from belt import findings, go_toolchain
+from belt.go_toolchain import BuildInfo, RefusedError
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
@@ -30,6 +30,8 @@ PIN = "go:example.com/probe"
 NEEDED = "go.mod present"
 REBUILD = "rebuild it with the repository's go:"
 INSTALL = f"  mise install {PIN}"
+# go's own status for a file it cannot read, as a row plants it.
+GO_FAILED = 3
 
 GO_STUB = """#!/usr/bin/env bash
 case "$1 $2 $3" in
@@ -179,7 +181,7 @@ def test_a_missing_tool_is_refused_with_its_install(plant: Plant) -> None:
     assert caught.value.detail == [INSTALL]
 
 
-# build_info: the decoded object, and go's failure kept for its caller.
+# build_info: the decoded object, none, or go's failure refused.
 def test_build_info_reads_settings_by_key_and_the_main_module(
     plant: Plant,
 ) -> None:
@@ -206,42 +208,41 @@ def test_build_info_with_no_main_module_reads_it_empty(plant: Plant) -> None:
 
 
 @pytest.mark.parametrize(
-    ("report", "status", "kept"),
+    "report",
     [
-        pytest.param("", 3, 3, id="go's exit status"),
-        pytest.param("probe: go1.27.4\n", 0, 0, id="undecodable"),
-        pytest.param('{"GoVersion": "go1.27.4", "Main": []}', 0, 0, id="bad Main"),
+        pytest.param("probe: go1.27.4\n", id="undecodable"),
+        pytest.param('{"GoVersion": "go1.27.4", "Main": []}', id="bad Main"),
         pytest.param(
             '{"GoVersion": "go1.27.4", "Settings": [{"Key": "k"}]}',
-            0,
-            0,
             id="a setting with no value",
         ),
+        pytest.param('{"GoVersion": "go1.27.4", "Main": {"Path": 1}}', id="bad Path"),
+        pytest.param('{"GoVersion": "go1.27.4", "Settings": {}}', id="bad Settings"),
         pytest.param(
-            '{"GoVersion": "go1.27.4", "Main": {"Path": 1}}', 0, 0, id="bad Path"
-        ),
-        pytest.param(
-            '{"GoVersion": "go1.27.4", "Settings": {}}', 0, 0, id="bad Settings"
-        ),
-        pytest.param(
-            '{"GoVersion": "go1.27.4", "Settings": ["k"]}', 0, 0, id="a bad setting"
+            '{"GoVersion": "go1.27.4", "Settings": ["k"]}', id="a bad setting"
         ),
         pytest.param(
             '{"GoVersion": "go1.27.4", "Settings": [{"Key": 1, "Value": "v"}]}',
-            0,
-            0,
             id="a setting with no key",
         ),
     ],
 )
-def test_build_info_refuses_what_it_cannot_read(
-    plant: Plant, report: str, status: int, kept: int
+def test_build_info_reads_none_from_what_does_not_decode(
+    plant: Plant, report: str
 ) -> None:
-    """Go's own status is kept; a report that does not decode is 0."""
-    tool = plant(report, status=status)
-    with pytest.raises(NoBuildInfoError) as caught:
+    """Go exits 0 with what is not its object: no build information."""
+    assert go_toolchain.build_info(plant(report)) is None
+
+
+def test_build_info_refuses_gos_failure_in_its_words(plant: Plant) -> None:
+    """Go's own status, refused as its argv exited (#2690)."""
+    tool = plant("", status=GO_FAILED)
+    with pytest.raises(findings.RefusedError) as caught:
         go_toolchain.build_info(tool)
-    assert (caught.value.status, str(caught.value)) == (kept, str(kept))
+    assert (str(caught.value), caught.value.status) == (
+        f"go version -m -json {tool} exited {GO_FAILED}",
+        GO_FAILED,
+    )
 
 
 # The comparison: an older or unreadable build Go cannot be trusted.

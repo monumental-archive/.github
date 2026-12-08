@@ -80,10 +80,6 @@ RECORD = ".pgrx-installable"
 INPUT_OF = "the pgrx-extension class"
 
 
-class RefusedError(Exception):
-    """A stop with a finding already printed; the run exits 1."""
-
-
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
@@ -118,7 +114,8 @@ def pins() -> dict[str, str]:
         The build containers' RUST_VERSION and PGRX_VERSION.
 
     Raises:
-        RefusedError: either is unpinned, each refusal said.
+        findings.RefusedError: either is unpinned, after each refusal of
+            the reader's.
 
     """
     try:
@@ -126,11 +123,10 @@ def pins() -> dict[str, str]:
     except caller_pins.RefusalError as refusal:
         for line in str(refusal).splitlines():
             findings.finding("", line, annotate=True)
-        findings.finding(
-            "",
-            "rust and cargo:cargo-pgrx must be pinned in this repository's mise config",
+        msg = (
+            "rust and cargo:cargo-pgrx must be pinned in this repository's mise config"
         )
-        raise RefusedError from refusal
+        raise findings.RefusedError(msg) from refusal
     return {
         "RUST_VERSION": read["rust"][1][0],
         "PGRX_VERSION": read["cargo-pgrx"][1][0],
@@ -223,15 +219,18 @@ def previous_schema(
         The package root and the previous generated schema.
 
     Raises:
-        RefusedError: the archive has neither layout, or no schema.
+        findings.RefusedError: the archive has neither layout, or no
+            schema.
 
     """
     prev_root = package_root(work / "prevroot")
     if not (prev_root / "usr" / "lib" / "postgresql" / pg / "lib").is_dir():
-        findings.finding(
-            "",
+        msg = (
             f"{prev.tag} tarball has no usr/lib/postgresql/{pg}/lib under its"
-            " package root",
+            " package root"
+        )
+        raise findings.RefusedError(
+            msg,
             [
                 f"looked in {prev_root.relative_to(work)} (of prev.tar.gz)",
                 (
@@ -241,17 +240,14 @@ def previous_schema(
                 "pgrx package tarball has; nothing downstream can read it",
             ],
         )
-        raise RefusedError
     # The first match is the one: a package root has one schema per
     # version (#682 stopped the shell's walk at it).
     prev_schema = first_file(prev_root, f"{name}--{prev.version}.sql")
     if prev_schema is None:
-        findings.finding(
-            "",
-            f"{prev.tag} tarball carries no generated schema"
-            f" {name}--{prev.version}.sql",
+        msg = (
+            f"{prev.tag} tarball carries no generated schema {name}--{prev.version}.sql"
         )
-        raise RefusedError
+        raise findings.RefusedError(msg)
     return prev_root, prev_schema
 
 
@@ -334,7 +330,7 @@ def build(cell: Cell, env: dict[str, str]) -> Path:
         The candidate's generated schema.
 
     Raises:
-        RefusedError: the build produced none.
+        findings.RefusedError: the build produced none.
 
     """
     crate_dir = str(Path(cell.control).parent)
@@ -355,8 +351,8 @@ def build(cell: Cell, env: dict[str, str]) -> Path:
     schema = f"{cell.name}--{cell.version}.sql"
     new_schema = first_file(cell.work / "out" / "pkgroot", schema)
     if new_schema is None:
-        findings.finding("", f"candidate build produced no generated schema {schema}")
-        raise RefusedError
+        msg = f"candidate build produced no generated schema {schema}"
+        raise findings.RefusedError(msg)
     return new_schema
 
 
@@ -403,7 +399,8 @@ def derive(cell: Cell, repo: str, env: dict[str, str]) -> list[str]:
         The paths the release commit adds or removes.
 
     Raises:
-        RefusedError: the generator refused, its findings said.
+        findings.RefusedError: the generator refused, its findings
+            above.
 
     """
     say(f"deriving {cell.name}: {cell.prev.version} -> {cell.version} (pg{cell.pg})")
@@ -418,7 +415,11 @@ def derive(cell: Cell, repo: str, env: dict[str, str]) -> list[str]:
     release = upgrade_script.Release(cell.name, cell.prev.version, cell.version)
     upgrade = cell.work / "upgrade.sql"
     if upgrade_script.write(release, prev_schema, new_schema, upgrade, data) != 0:
-        raise RefusedError
+        msg = (
+            f"no upgrade script derived for {cell.name} {cell.prev.version} ->"
+            f" {cell.version}: the generator refused it (above)"
+        )
+        raise findings.RefusedError(msg)
     prove(cell, prev_root)
     placed = cell.sql / f"{cell.name}--{cell.prev.version}--{cell.version}.sql"
     placed.parent.mkdir(exist_ok=True)
@@ -447,18 +448,18 @@ def start(
         The cell.
 
     Raises:
-        RefusedError: the predecessor shipped no major the mapping carries.
+        findings.RefusedError: the predecessor shipped no major the
+            mapping carries.
 
     """
     name = Path(control).name.removesuffix(".control")
     picked = cell_of(rows, prev, name)
     if picked is None:
-        findings.finding(
-            "",
+        msg = (
             f"{prev.tag} shipped {name} tarballs, but none for a PG major the"
-            " base-image mapping carries",
+            " base-image mapping carries"
         )
-        raise RefusedError
+        raise findings.RefusedError(msg)
     pg, image = picked
     return Cell(control, prev, version, pg, image, work_dir())
 
@@ -590,8 +591,6 @@ def main(argv: list[str]) -> int:
     )
     try:
         return generate(args)
-    except RefusedError:
-        return 1
     except subprocess.CalledProcessError as failed:
         return failed.returncode
     except tarfile.TarError as error:

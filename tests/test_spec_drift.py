@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import spec_drift, typed_std
+from belt import launcher, spec_drift, typed_std
 from belt.testing.typed_pytest import fixture
 
 if TYPE_CHECKING:
@@ -136,7 +136,7 @@ class Planted:
 
         """
         self.track(self.tree)
-        status = spec_drift.main([])
+        status = launcher.ended(lambda: spec_drift.main([]))
         out, err = capfd.readouterr()
         return status, err.splitlines(), out
 
@@ -226,7 +226,7 @@ def test_an_unreachable_page_is_red(
     (planted.site / "page.html").unlink()
     assert planted.run(capfd) == (
         1,
-        [f"{TASK}: could not fetch the spec page — nothing was compared"],
+        [f"{TASK}: {spec_drift.UNFETCHED}"],
         "",
     )
 
@@ -240,7 +240,7 @@ def test_a_refused_connection_is_red(
     monkeypatch.setattr(spec_drift, "PAGE", "http://127.0.0.1:9/page.html")
     assert planted.run(capfd) == (
         1,
-        [f"{TASK}: could not fetch the spec page — nothing was compared"],
+        [f"{TASK}: {spec_drift.UNFETCHED}"],
         "",
     )
 

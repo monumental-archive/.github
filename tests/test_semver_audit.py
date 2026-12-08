@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, findings, pgrx_env, semver_audit
+from belt import findings, pgrx_env, semver_audit
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -699,11 +699,14 @@ def test_unread_metadata_ends_with_cargos_status(planted: Planted) -> None:
     """Cargo's own refusal is the status: never a workspace with no crate."""
     planted.plant(package("alpha", str(planted.tree)))
     planted.metadata.unlink()
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         planted.run_helper()
-    assert failed.value.status == 1
+    assert (str(failed.value), failed.value.status) == (
+        f"{support.METADATA} exited 1",
+        1,
+    )
     log = planted.log.read_text().splitlines()
-    assert log == ["cargo metadata --no-deps --format-version 1 --locked"]
+    assert log == [support.METADATA]
     assert not planted.capfd.readouterr().out
 
 

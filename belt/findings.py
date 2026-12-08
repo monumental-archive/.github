@@ -34,14 +34,16 @@ raises nothing: the finding was printed, and the report falls back to
 the step's output.
 
 Each finding is also counted, apart from the records file: `written()`
-is how many this process has written, and the launcher reads it, so a
-command that wrote a finding never exits 0 (#2280). A message that is
+is how many this process has written, and the launcher's `ended` reads
+it before and after each command, so a command that wrote a finding
+never exits 0 (#2280, #2690). A message that is
 not a defect, with nothing to fix, is printed, not a finding.
 
 A failure carries its finding (#2675): the code that finds one raises
 `RefusedError` holding its words, and they are written once, by its
 `write`: the launcher's, or that of a caller that catches it and goes on.
-Nothing relies on a finding having been written before a raise.
+Nothing relies on a finding having been written before a raise. The
+task it is written under is the one named where it was raised (#2690).
 
 Every belt module reaches it the one way, `from belt import findings`
 (#2177).
@@ -204,7 +206,10 @@ class RefusedError(Exception):
     """A refusal carrying its finding, written by the launcher (#2675).
 
     `str()` is the message; `subject` is the file it concerns, empty
-    when there is none; `detail` its lines; `status` the exit status.
+    when there is none; `detail` its lines; `status` the exit status;
+    `annotate` writes its first line as an error annotation. `task` is
+    `task_name()` where it is raised, and the finding is written under
+    it, wherever it is written (#2690).
     """
 
     def __init__(
@@ -214,16 +219,19 @@ class RefusedError(Exception):
         *,
         subject: str = "",
         status: int = 1,
+        annotate: bool = False,
     ) -> None:
         """Keep the finding's words and the status it ends with."""
         super().__init__(message)
         self.subject = subject
         self.detail = tuple(detail)
         self.status = status
+        self.annotate = annotate
+        self.task = task_name()
 
     def write(self) -> None:
         """Write the finding it carries: the launcher's, or a catcher's that goes on."""
-        finding(self.subject, str(self), self.detail)
+        _write(self.task, self.subject, str(self), self.detail, annotate=self.annotate)
 
 
 def finding(
@@ -234,8 +242,20 @@ def finding(
     annotate: bool = False,
 ) -> None:
     """Print one finding, record it, and count it."""
+    _write(task_name(), subject, message, detail, annotate=annotate)
+
+
+def _write(
+    task: str,
+    subject: str,
+    message: str,
+    detail: Iterable[str],
+    *,
+    annotate: bool,
+) -> None:
+    """Print one finding under `task`, record it, and count it."""
     _count[0] += 1
-    task = _text(task_name())
+    task = _text(task)
     subject = _text(subject)
     message = _text(message)
     lines = [_text(line) for line in detail]

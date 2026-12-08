@@ -87,29 +87,6 @@ it went red saying so. Nothing was tagged and nothing was published.
 """
 
 
-class BlindError(RuntimeError):
-    """The walk cannot trust what it would read.
-
-    `reason` is the reader's refusal, which the caller's finding
-    carries; None when the forge refused the read, or the finding is
-    already written.
-    """
-
-    def __init__(self, reason: str | None = None) -> None:
-        """Hold why a reader refused what was read."""
-        super().__init__()
-        self.reason = reason
-
-    def said(self) -> list[str]:
-        """Give the reader's refusal as a finding's lines.
-
-        Returns:
-            The reason, or nothing when there is none.
-
-        """
-        return [] if self.reason is None else [self.reason]
-
-
 @dataclass(frozen=True)
 class Release:
     """One release of a listing, as far as the walk reads it."""
@@ -130,13 +107,16 @@ def listed(endpoint: str) -> list[dict[str, object]]:
         The listing's objects, every page's, in order.
 
     Raises:
-        BlindError: the listing errored or is not a list of objects:
-            unreadable is never clean.
+        findings.RefusedError: the listing errored (gh's own words on
+            stderr above) or is not a list of objects: unreadable is
+            never clean.
 
     """
-    done = forge.gh("api", endpoint, "--paginate", "--slurp")
+    argv = ("api", endpoint, "--paginate", "--slurp")
+    done = forge.gh(*argv)
     if done.returncode != 0:
-        raise BlindError
+        msg = f"gh {' '.join(argv)} exited {done.returncode}"
+        raise findings.RefusedError(msg, status=done.returncode)
     try:
         pages = decoded.as_array(decoded.load_json(done.stdout), endpoint)
         return [
@@ -145,7 +125,7 @@ def listed(endpoint: str) -> list[dict[str, object]]:
             for item in decoded.as_array(page, endpoint)
         ]
     except decoded.UndecodableError as err:
-        raise BlindError(str(err)) from None
+        raise findings.RefusedError(str(err)) from None
 
 
 def releases(repo: str) -> list[Release]:
@@ -157,7 +137,7 @@ def releases(repo: str) -> list[Release]:
         a record.
 
     Raises:
-        BlindError: the listing could not be read.
+        findings.RefusedError: the listing could not be read.
 
     """
     endpoint = f"repos/{repo}/releases"
@@ -178,7 +158,7 @@ def releases(repo: str) -> list[Release]:
                 )
             )
         except (decoded.UndecodableError, ValueError) as err:
-            raise BlindError(str(err)) from None
+            raise findings.RefusedError(str(err)) from None
     return found
 
 
@@ -192,7 +172,7 @@ def sighted(repo: str, tag: str) -> bool:
 
     """
     for attempt in range(ATTEMPTS):
-        with contextlib.suppress(BlindError):
+        with contextlib.suppress(findings.RefusedError):
             if any(r.draft and r.tag == tag for r in releases(repo)):
                 return True
         if attempt < ATTEMPTS - 1:
@@ -208,8 +188,8 @@ def probe(repo: str, stamp: str) -> None:
     important of the two findings, so it is the one reported first.
 
     Raises:
-        BlindError: the probe could not be made, was not seen, or could
-            not be deleted; the finding is written.
+        findings.RefusedError: the probe could not be made, was not
+            seen, or could not be deleted.
 
     """
     # Not v-prefixed, deliberately: nothing here creates a tag (a
@@ -235,17 +215,18 @@ def probe(repo: str, stamp: str) -> None:
         )
     except forge.RefusedError as refused:
         refused.write()
-        findings.finding(
-            "",
+        msg = (
             "draft visibility is unproven, so no listing is believed and no count"
-            " is reported. A number from a blind token is worse than no number.",
+            " is reported. A number from a blind token is worse than no number."
+        )
+        raise findings.RefusedError(
+            msg,
             [
                 "The token needs Contents: read and write on the audited repositories",
                 "— read to see drafts at all, write to make the one that proves it.",
                 "slsa.yml carries the environment-scoped AUDIT_TOKEN for this.",
             ],
-        )
-        raise BlindError from None
+        ) from None
     seen = sighted(repo, tag)
     delete = f"repos/{repo}/releases/{made}"
     deleted = forge.quietly("-X", "DELETE", delete)
@@ -259,9 +240,9 @@ def probe(repo: str, stamp: str) -> None:
                 by_hand,
             ]
         )
-        findings.finding(
-            "",
-            "this token cannot see draft releases.",
+        msg = "this token cannot see draft releases."
+        raise findings.RefusedError(
+            msg,
             [
                 f"The probe draft {repo}@{tag} was created and GitHub's own",
                 (
@@ -279,11 +260,10 @@ def probe(repo: str, stamp: str) -> None:
                 *hand,
             ],
         )
-        raise BlindError
     if not deleted:
-        findings.finding(
-            "",
-            "could not delete the visibility probe",
+        msg = "could not delete the visibility probe"
+        raise findings.RefusedError(
+            msg,
             [
                 f"{repo}@{tag} (release id {made}).",
                 "It carries a draft-record marker, so it will not be reported as",
@@ -291,7 +271,6 @@ def probe(repo: str, stamp: str) -> None:
                 by_hand,
             ],
         )
-        raise BlindError
 
 
 def walked(repos: list[dict[str, object]], owner: str) -> list[str]:
@@ -301,8 +280,8 @@ def walked(repos: list[dict[str, object]], owner: str) -> list[str]:
         The names, not archived and not forks, in the listing's order.
 
     Raises:
-        BlindError: an entry has no name, the reader's refusal its
-            reason.
+        findings.RefusedError: an entry has no name, in the reader's
+            words.
 
     """
     try:
@@ -312,7 +291,7 @@ def walked(repos: list[dict[str, object]], owner: str) -> list[str]:
             if r.get("archived") is not True and r.get("fork") is not True
         ]
     except decoded.UndecodableError as err:
-        raise BlindError(str(err)) from None
+        raise findings.RefusedError(str(err)) from None
 
 
 def population(owner: str) -> list[str]:
@@ -322,24 +301,23 @@ def population(owner: str) -> list[str]:
         The repository names, as the org listing orders them.
 
     Raises:
-        BlindError: the listing could not be read, or named none.
+        findings.RefusedError: the listing could not be read, or named
+            none.
 
     """
     try:
         names = walked(listed(f"orgs/{owner}/repos"), owner)
-    except BlindError as err:
-        findings.finding(
-            "",
-            "could not enumerate the org's repositories — no population, no audit",
-            err.said(),
-        )
-        raise BlindError from None
+    except findings.RefusedError as err:
+        msg = "could not enumerate the org's repositories — no population, no audit"
+        raise findings.RefusedError(
+            msg,
+            [str(err)],
+        ) from None
     if not names:
-        findings.finding(
-            "",
-            "the org listing named zero repositories — the walk is broken, not the org",
+        msg = (
+            "the org listing named zero repositories — the walk is broken, not the org"
         )
-        raise BlindError
+        raise findings.RefusedError(msg)
     return names
 
 
@@ -353,11 +331,11 @@ def listing(owner: str, name: str) -> list[Release] | None:
     """
     try:
         return releases(f"{owner}/{name}")
-    except BlindError as err:
+    except findings.RefusedError as err:
         findings.finding(
             "",
             f"could not list {name}'s releases — unreadable is never clean",
-            err.said(),
+            [str(err)],
         )
         return None
 
@@ -370,14 +348,13 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
 
     Returns:
         The exit status: 1 on any draft past the grace with no record,
-        or on anything the walk could not read.
+        or on a listing the walk could not read. Unproven visibility,
+        or a population that could not be read, is a refusal that ends
+        the command at the launcher.
 
     """
-    try:
-        probe(probe_repo, now.strftime("%Y%m%d%H%M%S"))
-        names = population(owner)
-    except BlindError:
-        return 1
+    probe(probe_repo, now.strftime("%Y%m%d%H%M%S"))
+    names = population(owner)
     epoch = int(now.timestamp())
     listings = {name: listing(owner, name) for name in names}
     unexplained: list[str] = []

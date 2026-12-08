@@ -58,7 +58,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, pg_upgrade_path, tracked
+from belt import decoded, launcher, pg_upgrade_path
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.testing.typed_pytest import fixture
@@ -393,7 +393,8 @@ class Repo:
             mp.setenv("GITHUB_OUTPUT", str(forge.output))
         mp.chdir(self.root)
         args = ["--repo", "monumental-archive/under-test", "--version", version]
-        status = generate.main([*args, "--prev-manifest", prev_manifest])
+        argv = [*args, "--prev-manifest", prev_manifest]
+        status = launcher.ended(lambda: generate.main(argv))
         out, err = self.rig.capfd.readouterr()
         calls = gh_log.read_text().splitlines() if gh_log.exists() else []
         return Derived(status, out, err, calls)
@@ -573,7 +574,8 @@ exec {GIT} "$@"
 def test_a_failed_listing_is_not_read_as_not_applicable(rig: Rig) -> None:
     """A failed git read as no rows would be "not applicable", exit 0.
 
-    It raises the one error instead, git's status and words in it.
+    It raises the one error instead, ended as one finding in git's
+    status and words.
     """
     with TemporaryDirectory() as d:
         repo = Repo(d, EDTF, "1.3.1", EDTF_EDGES, rig=rig)
@@ -581,16 +583,12 @@ def test_a_failed_listing_is_not_read_as_not_applicable(rig: Rig) -> None:
         stub.write_text(GIT_LS_FILES_FAILS)
         stub.chmod(0o755)
         rig.monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
-        with pytest.raises(
-            tracked.GitUnanswerableError,
-            match=(
-                rf"^git could not list the tracked files \(exit {support.GIT_FATAL}\):"
-                " fatal: not a git repository"
-            ),
-        ):
-            repo.derive("1.3.1", "1.3.0", "edtf-releases.json")
-    said = rig.capfd.readouterr()
-    assert "not applicable" not in said.out + said.err
+        derived = repo.derive("1.3.1", "1.3.0", "edtf-releases.json")
+    assert (derived.returncode, derived.stdout) == (1, "")
+    assert derived.stderr.startswith(
+        "generate-pgrx-upgrade: git could not list the tracked files"
+        f" (exit {support.GIT_FATAL}): fatal: not a git repository"
+    )
 
 
 RECORD = ".pgrx-installable"
@@ -1244,6 +1242,10 @@ def test_a_refused_derivation_stops_before_the_proof(rig: Rig) -> None:
         "generate-pgrx-upgrade: candidate schema lab_pg--0.29.0.sql carries the"
         " reserved $pgrx_floor$ tag"
     ) in run.result.stderr
+    assert run.result.stderr.endswith(
+        "generate-pgrx-upgrade: no upgrade script derived for lab_pg 0.28.1 ->"
+        " 0.29.0: the generator refused it (above)\n"
+    )
     assert len(run.calls) == 1
     assert run.placed is None
 

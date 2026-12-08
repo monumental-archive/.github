@@ -1472,6 +1472,21 @@ def applied(org: Org) -> list[str]:
     return done.out.splitlines()
 
 
+def unread(org: Org) -> list[str]:
+    """Run the apply where a read failed, and read its lines.
+
+    A read that failed checked nothing, so the run ends red, as
+    production ends it (#2690).
+
+    Returns:
+        What it printed, line by line.
+
+    """
+    done = org.apply()
+    assert done.status == 1, done.out + done.err
+    return done.out.splitlines()
+
+
 def test_a_clean_apply_writes_the_baseline_to_every_repository(org: Org) -> None:
     """Settings, labels, OIDC and the queue, in that order, per repository."""
     assert applied(org) == [f"applied: {r}" for r in ROSTER]
@@ -1522,7 +1537,7 @@ def test_an_unreadable_label_is_not_written(org: Org) -> None:
     """A POST on a guess would 422 over a label that was there all along."""
     org.forge.refuse(HOLD, REFUSED)
     done = org.apply()
-    assert done.status == 0
+    assert done.status == 1
     assert refused(f"{REPO}'s hold label", HOLD, "Issues: read") in done.err
     assert ("PATCH", HOLD) not in org.forge.writes()
     assert ("POST", f"repos/{ORG}/{REPO}/labels") not in org.forge.writes()
@@ -1545,7 +1560,7 @@ def test_a_reusable_publish_yml_gets_no_environment(org: Org) -> None:
 def test_an_unreadable_publish_yml_stops_the_repository_there(org: Org) -> None:
     """Creating the environment where none belongs is a change nobody asked for."""
     org.forge.refuse(PUBLISH, REFUSED)
-    lines = applied(org)
+    lines = unread(org)
     assert lines[0] == (
         f"applied: {REPO} (settings and OIDC only — publish.yml unreadable)"
     )
@@ -1557,6 +1572,7 @@ def test_an_unreadable_visibility_leaves_the_queue(org: Org) -> None:
     """The queue is written only where it is known to be offered."""
     org.forge.refuse(f"repos/{ORG}/{REPO}", REFUSED)
     done = org.apply()
+    assert done.status == 1
     assert done.err == refused(
         f"{REPO}'s visibility", f"repos/{ORG}/{REPO}", "Metadata: read"
     )
@@ -1578,6 +1594,7 @@ def test_an_unshaped_visibility_leaves_the_queue(org: Org) -> None:
     """A repository body that is not an object is unreadable by name."""
     org.forge.answer(f"repos/{ORG}/{REPO}", [])
     done = org.apply()
+    assert done.status == 1
     assert (
         cannot_read(
             f"{REPO}'s visibility",
@@ -1595,7 +1612,7 @@ def test_an_unreadable_plan_leaves_a_private_queue(org: Org) -> None:
     """A private repository with the plan unread gets no ruleset on a guess."""
     org.forge.refuse(PLAN, REFUSED)
     org.forge.settings(REPO, visibility="private")
-    lines = applied(org)
+    lines = unread(org)
     assert lines[0] == (
         f"applied: {REPO} (settings only — org plan unreadable, queue untouched)"
     )
@@ -1617,7 +1634,7 @@ def test_a_private_repository_on_team_gets_no_queue(org: Org) -> None:
 def test_an_unreadable_rulesets_listing_leaves_the_queue(org: Org) -> None:
     """Which write the queue needs is unknown, so neither is made."""
     org.forge.refuse(RULESETS, REFUSED)
-    lines = applied(org)
+    lines = unread(org)
     assert lines[0] == (
         f"applied: {REPO} (settings only — rulesets unreadable, queue untouched)"
     )

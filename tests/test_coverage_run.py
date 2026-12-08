@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, coverage_run, findings, gate_cache_key, launcher
+from belt import coverage_run, findings, gate_cache_key, launcher
 from belt.testing.typed_pytest import fixture
 from tests import support
 
@@ -250,11 +250,14 @@ def test_a_failing_show_env_prints_nothing(
 def test_a_failing_workspace_read_is_raised_with_its_status(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Cargo's status rides to the launcher (#2444); nothing is printed."""
+    """Cargo's status rides the refusal to the launcher (#2444); nothing is printed."""
     monkeypatch.setenv("STUB_METADATA_FAILS", "1")
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         coverage_run.main(["rust-env", TASK])
-    assert failed.value.status == support.CARGO_FAILED
+    assert (str(failed.value), failed.value.status) == (
+        f"{support.METADATA} exited {support.CARGO_FAILED}",
+        support.CARGO_FAILED,
+    )
     assert not capsys.readouterr().out
 
 
@@ -262,13 +265,15 @@ def test_a_failing_workspace_read_is_raised_with_its_status(
 def test_a_metadata_that_is_no_object_is_named(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A metadata answer that is not an object: the read's finding and 1."""
+    """A metadata answer that is not an object: the read's refusal and 1."""
     monkeypatch.setenv("STUB_METADATA_ARRAY", "1")
-    with pytest.raises(cargo_workspace.WorkspaceError) as failed:
+    with pytest.raises(findings.RefusedError) as failed:
         coverage_run.main(["rust-env", TASK])
-    assert failed.value.status == 1
-    expected = f"{TASK}: cargo metadata is not a JSON object\n"
-    assert capsys.readouterr() == ("", expected)
+    assert (str(failed.value), failed.value.status) == (
+        "cargo metadata is not a JSON object",
+        1,
+    )
+    assert capsys.readouterr() == ("", "")
 
 
 @pytest.mark.parametrize(

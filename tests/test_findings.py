@@ -551,3 +551,16 @@ def test_each_finding_is_counted_once(monkeypatch: pytest.MonkeyPatch) -> None:
     findings.finding("", "one")
     findings.finding("", "two")
     assert findings.written() == before + 2
+
+
+def test_a_refusal_is_written_under_the_task_it_was_raised_in(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Raised under one task, written after the name moved: the first (#2690)."""
+    monkeypatch.setenv("ORG_FINDINGS", "")
+    monkeypatch.setenv("MISE_TASK_NAME", "coverage:check")
+    refusal = findings.RefusedError("m", ["d"])
+    monkeypatch.setenv("MISE_TASK_NAME", "lint:demo")
+    capfd.readouterr()
+    refusal.write()
+    assert capfd.readouterr() == ("", "coverage:check: m\n  d\n")
